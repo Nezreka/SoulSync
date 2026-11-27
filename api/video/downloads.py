@@ -1247,6 +1247,10 @@ def register_routes(bp):
         if any(db.get_setting(k) != was for k, was in folders_before.items()):
             from core.video.libraries import attribute_files
             attribute_files(db)
+        # an anime library that just got its folder starts with the settings
+        # anime was using (once)
+        from core.video.libraries import copy_anime_settings
+        copy_anime_settings(db)
         return jsonify({"status": "saved"})
 
     # ── import lists (arr-parity P6). Nested under /downloads/config so the
