@@ -3956,6 +3956,38 @@ class VideoDatabase:
         finally:
             conn.close()
 
+    def anime_side_refs(self, *, show_ids=(), server_ids=(), tmdb_ids=()) -> dict:
+        """Which of these shows are on the anime side, by however a caller
+        names them: library show ids, (server, server id) pairs, or TMDB ids
+        (anime_tmdb_sql). {'ids': set, 'server_ids': set of pairs, 'tmdb_ids':
+        set}, every set empty while no anime library is usable. Never raises."""
+        out = {"ids": set(), "server_ids": set(), "tmdb_ids": set()}
+        conn = self._get_connection()
+        try:
+            if not conn.execute("SELECT " + ANIME_SIDE_ON_SQL).fetchone()[0]:
+                return out
+            ids = sorted({int(i) for i in show_ids if str(i).isdigit()})
+            for i in range(0, len(ids), 500):
+                chunk = ids[i:i + 500]
+                out["ids"] |= {int(r[0]) for r in conn.execute(
+                    "SELECT s.id FROM shows s WHERE s.id IN (%s) AND %s"
+                    % (",".join("?" * len(chunk)), anime_side_sql("s", gated=False)), chunk)}
+            pairs = sorted({(str(a), str(b)) for a, b in server_ids if a and b})
+            for source in sorted({a for a, _b in pairs}):
+                sids = [b for a, b in pairs if a == source]
+                out["server_ids"] |= {(source, sid) for sid in self.anime_side_server_ids(source, sids)}
+            tmdbs = sorted({int(t) for t in tmdb_ids if str(t).isdigit()})
+            for i in range(0, len(tmdbs), 500):
+                chunk = tmdbs[i:i + 500]
+                out["tmdb_ids"] |= {int(r[0]) for r in conn.execute(
+                    "SELECT j.value FROM json_each(?) j WHERE %s" % anime_tmdb_sql("j.value", gated=False),
+                    (json.dumps(chunk),))}
+            return out
+        except sqlite3.Error:
+            return {"ids": set(), "server_ids": set(), "tmdb_ids": set()}
+        finally:
+            conn.close()
+
     def anime_side_on(self) -> bool:
         """An anime library is usable (the anime folder is set), so the
         library page has an Anime tab and its counts split shows from anime
