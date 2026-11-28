@@ -34,7 +34,14 @@ def _iso_utc(value):
 def video_stats(db, server_source=None, profile_id=1) -> dict:
     """library, database, downloads and wishlist counts. library numbers are
     scoped to the video server when one is given, same as the dashboard, so
-    plex and jellyfin rows never add up together."""
+    plex and jellyfin rows never add up together.
+
+    while an anime library is usable anime is counted apart: library.anime,
+    anime_episodes, anime_episodes_missing and wishlist.anime_episodes, with
+    shows / episodes / episodes_missing leaving it out. with none, the shape
+    is as it was."""
+    from database.video_database import ANIME_SIDE_ON_SQL, anime_side_sql, anime_tmdb_sql
+
     mw = " WHERE server_source=?" if server_source else ""
     sw = " AND s.server_source=?" if server_source else ""
     sv = (server_source,) if server_source else ()
@@ -44,11 +51,16 @@ def video_stats(db, server_source=None, profile_id=1) -> dict:
         def scalar(sql, params=()):
             return conn.execute(sql, params).fetchone()[0] or 0
 
-        episodes = conn.execute(
-            "SELECT SUM(CASE WHEN e.has_file=1 THEN 1 ELSE 0 END), "
+        anime_on = bool(scalar("SELECT " + ANIME_SIDE_ON_SQL))
+        side = anime_side_sql("s", gated=False) if anime_on else "0"
+        # each show's side once, then its episodes summed on that side
+        by_side = {int(r[0]): r[1:] for r in conn.execute(
+            f"WITH t AS MATERIALIZED (SELECT s.id, {side} AS anime FROM shows s WHERE 1=1{sw}) "
+            "SELECT t.anime, COUNT(DISTINCT t.id), SUM(CASE WHEN e.has_file=1 THEN 1 ELSE 0 END), "
             "SUM(CASE WHEN e.has_file=0 AND e.monitored=1 AND e.air_date IS NOT NULL "
             "AND e.air_date <= date('now') THEN 1 ELSE 0 END) "
-            "FROM episodes e JOIN shows s ON s.id=e.show_id WHERE 1=1" + sw, sv).fetchone()
+            "FROM t LEFT JOIN episodes e ON e.show_id = t.id GROUP BY t.anime", sv)}
+        episodes = by_side.get(0, (0, 0, 0))[1:]
         size_bytes = scalar(
             "SELECT COALESCE(SUM(size_bytes), 0) FROM media_files mf "
             "WHERE mf.movie_id IN (SELECT id FROM movies WHERE server_source=?) "
@@ -66,11 +78,19 @@ def video_stats(db, server_source=None, profile_id=1) -> dict:
 
         library = {
             "movies": scalar("SELECT COUNT(*) FROM movies" + mw, sv),
-            "shows": scalar("SELECT COUNT(*) FROM shows" + mw, sv),
+            "shows": by_side.get(0, (0,))[0] or 0,
             "episodes": episodes[0] or 0,
             "episodes_missing": episodes[1] or 0,
             "size_bytes": size_bytes,
         }
+        anime_wished = 0
+        if anime_on:
+            anime = by_side.get(1, (0, 0, 0))
+            library.update(anime=anime[0] or 0, anime_episodes=anime[1] or 0,
+                           anime_episodes_missing=anime[2] or 0)
+            anime_wished = scalar(
+                "SELECT COUNT(*) FROM video_wishlist w WHERE w.profile_id=? AND w.kind='episode' AND "
+                + anime_tmdb_sql("w.tmdb_id", gated=False), (int(profile_id),))
     finally:
         conn.close()
 
@@ -105,7 +125,8 @@ def video_stats(db, server_source=None, profile_id=1) -> dict:
         },
         "wishlist": {
             "movies": wished.get("movie", 0),
-            "episodes": wished.get("episode", 0),
+            "episodes": wished.get("episode", 0) - anime_wished,
+            **({"anime_episodes": anime_wished} if anime_on else {}),
             "videos": yt.get("video", 0),
             "total": wished.get("total", 0) + yt.get("video", 0),
         },

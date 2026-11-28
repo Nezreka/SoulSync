@@ -1035,6 +1035,17 @@ def anime_side_sql(alias: str, *, gated: bool = True) -> str:
     return f"({ANIME_SIDE_ON_SQL} AND {side})" if gated else side
 
 
+def anime_tmdb_sql(tmdb_expr: str, *, gated: bool = True) -> str:
+    """SQL, true when the show with TMDB id ``tmdb_expr`` is on the anime side,
+    for rows that name a show by its id (wishlist episodes): by its library
+    rows when the library has the show (any of them on the anime side), else
+    by its routing type (the stored hint). Gated like :func:`anime_side_sql`."""
+    rows = f"(SELECT 1 FROM shows x WHERE x.tmdb_id = {tmdb_expr})"
+    side = (f"(CASE WHEN EXISTS {rows} THEN EXISTS (SELECT 1 FROM shows x WHERE x.tmdb_id = {tmdb_expr} "
+            f"AND {anime_side_sql('x', gated=False)}) "
+            f"ELSE COALESCE({_show_type_sql(tmdb_expr, with_genre=False)}, '') = 'anime' END)")
+    return f"({ANIME_SIDE_ON_SQL} AND {side})" if gated else side
+
 def _naming_needs(conn) -> tuple:
     """(absolute, series_type): which of the anime naming columns the saved
     naming templates read. $absolute in either episode template needs the
