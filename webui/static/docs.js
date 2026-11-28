@@ -1134,7 +1134,7 @@
         ] },
         { title: 'Video', desc: 'The full video v1 surface: library, search, wishlist, watchlist, scans, downloads, calendar, and requests.', eps: [
             _ddE('GET', '/video/library', 'What\u2019s in the video library', { q: [
-                ['kind', 'string', 0, '"movies" or "shows"'],
+                ['kind', 'string', 0, '"movies", "shows" or "anime" (with the anime folder set, shows leaves anime out)'],
                 ['search', 'string', 0, 'Title search'],
                 ['letter', 'string', 0, 'First-letter filter'],
                 ['sort', 'string', 0, 'Sort order'],

@@ -3892,7 +3892,7 @@ for the whole filtered set.
 
 | Name | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
-| kind | string | no | \`movies\` | \`movies\`, \`shows\`, or \`channels\`. \`channels\` is the followed-YouTube-channels view (ownership comes from the permanent download history, no media server involved). |
+| kind | string | no | \`movies\` | \`movies\`, \`shows\`, \`anime\` or \`channels\`. While the anime folder is set, \`anime\` is the shows the library page lists under Anime and \`shows\` leaves them out; with none, \`anime\` is empty and \`shows\` is every show. \`channels\` is the followed-YouTube-channels view (ownership comes from the permanent download history, no media server involved). |
 | search | string | no | — | Case-insensitive substring filter on title. |
 | letter | string | no | — | A–Z filter on the first letter of the sort title; \`#\` matches non-letters; \`all\` disables. |
 | sort | string | no | \`title\` | Result ordering (UI sort key). |
@@ -4414,6 +4414,7 @@ database, where the download queue stands, and the wishlist.
 | \`library.episodes\` | integer | Episodes with a file on disk. |
 | \`library.episodes_missing\` | integer | Monitored episodes that have aired but have no file. |
 | \`library.size_bytes\` | integer | Total size of the library's files. |
+| \`library.anime\` / \`anime_episodes\` / \`anime_episodes_missing\` | integer | Only while the anime folder is set: anime counted on its own, as the library page's Anime tab lists it. \`shows\`, \`episodes\` and \`episodes_missing\` then leave anime out. |
 | \`database.size_mb\` | number/null | Video database file size. |
 | \`database.last_update\` | string/null | Last change to a library row, ISO UTC. |
 | \`database.last_scan\` | string/null | Start of the last full library scan, ISO UTC. |
@@ -4425,6 +4426,7 @@ database, where the download queue stands, and the wishlist.
 | \`downloads.speed_bps\` | integer | Combined speed of everything downloading right now. |
 | \`downloads.completed_all_time\` | integer | Completed grabs in the permanent history (survives clearing the list). |
 | \`wishlist.movies\` / \`episodes\` / \`videos\` / \`total\` | integer | Wishlist counts (\`videos\` is YouTube). |
+| \`wishlist.anime_episodes\` | integer | Only while the anime folder is set: anime episodes on the wishlist, left out of \`episodes\`. |
 
 \`\`\`json
 {

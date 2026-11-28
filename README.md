@@ -812,7 +812,7 @@ Plus a background YouTube upload-date enricher.
 
 ## Library manager
 
-The Library page is your movies and shows three ways: posters, a sortable table of titles with the columns you pick, and a table of the files themselves.
+The Library page is your movies and shows three ways: posters, a sortable table of titles with the columns you pick, and a table of the files themselves. With an anime folder set, anime gets a tab of its own beside Shows, and the dashboard, the stats API and the automation results count it apart.
 
 - **Filters that manage**: missing, below your quality target, extra copies, unmatched, no subtitles, unmonitored, unwatched, locked, and by resolution, codec, HDR, audio and subtitle language, drive, library, quality profile, genre and year. Save any set as a named **view**.
 - **Bulk operations** on a selection or on everything a filter matches, each with a preview where it changes files.

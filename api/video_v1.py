@@ -174,7 +174,8 @@ def register_routes(bp):
     @bp.route("/video/library", methods=["GET"])
     @require_api_key
     def video_library():
-        """What is in the video library. ?kind=movies|shows&search=&letter=&sort=&status=&genre=&page=&limit="""
+        """What is in the video library. ?kind=movies|shows|anime&search=&letter=&sort=&status=&genre=&page=&limit=
+        While the anime folder is set, anime is the shows on the Anime tab and shows leaves them out."""
         return _relay("video_library")
 
     @bp.route("/video/library/genres", methods=["GET"])
