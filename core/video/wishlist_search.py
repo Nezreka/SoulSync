@@ -142,12 +142,13 @@ class _Budget:
 
 
 def _one(item: Dict[str, Any], media_type: str, target: str, *, all_sources: bool = False,
-         budget: "_Budget | None" = None) -> bool:
+         budget: "_Budget | None" = None, user_initiated: bool = True) -> bool:
     budget = budget or _Budget()
     try:
         if not budget.open():
             return False
-        item = {**item, "_user_initiated": True}
+        if user_initiated:
+            item = {**item, "_user_initiated": True}
         found = _all_source_search(item, media_type) if all_sources else vpw._default_search(item, media_type)
         cands = found[0] if isinstance(found, tuple) else found
         best = vpw.pick_best(cands or [], int(item.get("_min_rank") or 0))
@@ -169,7 +170,7 @@ def _one(item: Dict[str, Any], media_type: str, target: str, *, all_sources: boo
 
 
 def _run_batch(todo: List[Dict[str, Any]], media_type: str, *, all_sources: bool = False,
-               cap=None) -> int:
+               cap=None, user_initiated: bool = True) -> int:
     """Search and grab each item; the number grabbed."""
     grabbed = 0
     try:
@@ -181,7 +182,8 @@ def _run_batch(todo: List[Dict[str, Any]], media_type: str, *, all_sources: bool
         budget = _Budget(cap)
         with ThreadPoolExecutor(max_workers=3, thread_name_prefix="wl-manual") as ex:
             grabbed = sum(1 for ok in ex.map(
-                lambda it: _one(it, media_type, target, all_sources=all_sources, budget=budget), todo) if ok)
+                lambda it: _one(it, media_type, target, all_sources=all_sources,
+                                budget=budget, user_initiated=user_initiated), todo) if ok)
         logger.info("manual wishlist search: %d/%d %s item(s) grabbed%s%s", grabbed, len(todo), media_type,
                     (", %d left for later (cap %d)" % (budget.deferred, cap)) if budget.deferred else "",
                     (", %d skipped (stopped by cancel all)" % budget.stopped) if budget.stopped else "")
@@ -221,18 +223,28 @@ def manual_search(scope: str, tmdb_id, season_number=None, episode_number=None,
         items = [dict(it, quality_profile_id=int(quality_profile_id)) for it in items]
     if not items:
         return {"queued": 0, "skipped": 0, "total": 0}
-    todo = _prepare(items, media_type, user_initiated=True)
+    # only an explicit single-item click (one movie or one episode) allows
+    # equal-quality replacement. bulk show/season searches must keep the normal
+    # upgrade-until-cutoff guard so already-owned episodes are never overwritten
+    # by equal-quality releases.
+    single_item = scope in ("movie", "episode")
+    todo = _prepare(items, media_type, user_initiated=single_item)
     if todo and not vpw._default_target_dir(media_type):
         _finish(todo, media_type)
         return {"queued": 0, "skipped": len(items) - len(todo), "total": len(items),
                 "missing_target": media_type}
     if todo and wait:
-        grabbed = _run_batch(todo, media_type, all_sources=all_sources)
+        grabbed = _run_batch(todo, media_type, all_sources=all_sources, user_initiated=single_item)
         return {"queued": len(todo), "skipped": len(items) - len(todo), "total": len(items),
                 "grabbed": grabbed}
     if todo:
-        threading.Thread(target=_run_batch, args=(todo, media_type), kwargs={"all_sources": all_sources},
-                         daemon=True, name="wishlist-manual-search").start()
+        threading.Thread(
+            target=_run_batch,
+            args=(todo, media_type),
+            kwargs={"all_sources": all_sources, "user_initiated": single_item},
+            daemon=True,
+            name="wishlist-manual-search",
+        ).start()
     return {"queued": len(todo), "skipped": len(items) - len(todo), "total": len(items)}
 
 
@@ -266,7 +278,10 @@ def search_all() -> Dict[str, str]:
             # release-window gate can skip cinema-only films
             vpw._backfill_movie_available_dates()
         items = fetch() or []
-        todo = _prepare(items, media_type, user_initiated=True)
+        # search_all is a bulk sweep ("search all missing"): never treat owned
+        # items as equal-quality replacements; run the normal upgrade-until-cutoff
+        # guard so only missing or strictly-better upgrades are grabbed.
+        todo = _prepare(items, media_type, user_initiated=False)
         if not todo:
             out[media_type] = "empty"
             continue
@@ -280,7 +295,7 @@ def search_all() -> Dict[str, str]:
                 _finish(todo, media_type)
                 return
             try:
-                _run_batch(todo, media_type, cap=vpw._default_max_downloads(media_type))
+                _run_batch(todo, media_type, cap=vpw._default_max_downloads(media_type), user_initiated=False)
             finally:
                 vpw._release(media_type)
 
