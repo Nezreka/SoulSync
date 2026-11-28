@@ -11,11 +11,13 @@ import type { BulkStatus, Facets, FileRow, TitleRow } from './types';
 
 import { filterParams } from './api';
 import {
+  NEED_COPY,
   codecName,
   countFilters,
   formatSize,
   languageCodes,
   languageName,
+  noun,
   shortPath,
 } from './format';
 import { describeDone } from './manager-bulk';
@@ -163,6 +165,8 @@ interface Server {
   shelf: boolean;
   bulk: BulkStatus;
   views: unknown[];
+  /** an anime library is usable: facets say so, and there is an Anime tab */
+  animeSide: boolean;
 }
 
 let server: Server;
@@ -191,7 +195,12 @@ function answer(url: string, method: string): unknown {
   if (path.startsWith('/api/video/manager/') && server.forbidden)
     return { __status: 403, error: 'Admin only.' };
   if (path === '/api/video/manager/facets')
-    return { success: true, ...FACETS, kind: u.searchParams.get('kind') };
+    return {
+      success: true,
+      ...FACETS,
+      kind: u.searchParams.get('kind'),
+      anime_side: server.animeSide,
+    };
   if (path === '/api/video/manager/titles') {
     const needs = u.searchParams.get('needs') || '';
     const rows = [title(), ALIEN].filter((r) => !needs.includes('copies') || r.extra_copies > 0);
@@ -387,6 +396,7 @@ beforeEach(() => {
     forbidden: false,
     shelf: false,
     views: [],
+    animeSide: false,
     bulk: {
       running: false,
       done: 2,
@@ -942,6 +952,75 @@ describe('history, undo and the tools beside the list', () => {
     await waitFor(() =>
       expect(onChanged).toHaveBeenCalledWith({ batch: 'b2', text: '1 file filed under Season 2' }),
     );
+  });
+});
+
+describe('the anime tab', () => {
+  const tabs = () => screen.getAllByRole('tab').map((t) => t.textContent?.replace(/[\d,]+$/, ''));
+
+  it('there is no Anime tab without an anime library', async () => {
+    await mount();
+    await waitFor(() => expect(called('manager/facets').length).toBeGreaterThan(0));
+    expect(tabs()).toEqual(['Movies', 'Shows', 'Channels']);
+  });
+
+  it('with an anime library, Anime is a tab of its own beside Shows with its own count', async () => {
+    server.animeSide = true;
+    await mount();
+    await waitFor(() => expect(tabs()).toEqual(['Movies', 'Shows', 'Anime', 'Channels']));
+    fireEvent.click(screen.getByRole('tab', { name: /Anime/ }));
+    await waitFor(() => expect(lastCall('manager/titles')?.url).toContain('kind=anime'));
+    expect(lastCall('manager/facets')?.url).toContain('kind=anime');
+    // its count, its own words
+    await waitFor(() =>
+      expect(screen.getByRole('tab', { name: /Anime/ }).textContent).toBe('Anime2'),
+    );
+    expect(document.querySelector('.pgf-status')?.textContent).toMatch(/^2 anime/);
+    expect(window.localStorage.getItem('vmgr:tab')).toBe('"anime"');
+  });
+
+  it('a remembered Anime tab opens Shows once there is no anime library', async () => {
+    window.localStorage.setItem('vmgr:tab', '"anime"');
+    render(<ManagerPage />);
+    await waitFor(() => expect(lastCall('manager/facets')?.url).toContain('kind=shows'));
+    await waitFor(() => expect(lastCall('manager/titles')?.url).toContain('kind=shows'));
+    expect(tabs()).toEqual(['Movies', 'Shows', 'Channels']);
+    expect(window.localStorage.getItem('vmgr:tab')).toBe('"shows"');
+  });
+
+  it('a saved Anime view says Anime and brings the Anime tab back', async () => {
+    server.animeSide = true;
+    server.views = [
+      {
+        name: 'Subbed',
+        state: { tab: 'anime', view: 'table', filters: {}, sort: { by: 'title', dir: 'asc' } },
+      },
+    ];
+    await mount();
+    fireEvent.click(screen.getByRole('button', { name: /Views/ }));
+    const item = await screen.findByRole('menuitem', { name: /Subbed/ });
+    expect(item.textContent).toBe('SubbedAnime');
+    fireEvent.click(item);
+    await waitFor(() => expect(lastCall('manager/titles')?.url).toContain('kind=anime'));
+  });
+
+  it('acting on anime acts on shows: they are shows underneath', async () => {
+    server.animeSide = true;
+    window.localStorage.setItem('vmgr:tab', '"anime"');
+    await mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Titles' }));
+    await screen.findByText('Alien');
+    fireEvent.click(screen.getByLabelText('Select this page'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Get missing' }));
+    await waitFor(() =>
+      expect(lastCall('bulk/start')?.body).toMatchObject({ kind: 'show', ids: [1, 2] }),
+    );
+  });
+
+  it('says anime in anime words', () => {
+    expect(noun('anime', 1)).toBe('anime');
+    expect(noun('anime', 41)).toBe('anime');
+    expect(NEED_COPY.missing.anime).toBe('Anime with aired episodes you do not have');
   });
 });
 

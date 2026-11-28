@@ -228,6 +228,8 @@ export function UndoStrip({
 
 /* ── saved views ──────────────────────────────────────────────────────────── */
 
+const VIEW_TAB: Record<Side, string> = { movies: 'Movies', shows: 'Shows', anime: 'Anime' };
+
 export function ViewsMenu({
   current,
   onApply,
@@ -319,9 +321,7 @@ export function ViewsMenu({
                     }}
                   >
                     {view.name}
-                    <span className={s.muted}>
-                      {view.state.tab === 'shows' ? 'Shows' : 'Movies'}
-                    </span>
+                    <span className={s.muted}>{VIEW_TAB[view.state.tab] ?? 'Movies'}</span>
                   </button>
                   <button
                     type="button"

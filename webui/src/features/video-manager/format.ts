@@ -98,51 +98,60 @@ export const plural = (n: number, one: string, many: string) =>
   `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
 /** the "needs a look" filters, in the words the page uses for them */
-export const NEED_COPY: Record<Need, { label: string; movies: string; shows: string }> = {
+export const NEED_COPY: Record<Need, { label: string } & Record<Side, string>> = {
   missing: {
     label: 'Missing',
     movies: 'Wanted movies with no file yet',
     shows: 'Shows with aired episodes you do not have',
+    anime: 'Anime with aired episodes you do not have',
   },
   below_cutoff: {
     label: 'Below quality',
     movies: 'Movies below the quality their profile asks for',
     shows: 'Shows with episodes below the quality their profile asks for',
+    anime: 'Anime with episodes below the quality their profile asks for',
   },
   copies: {
     label: 'Extra copies',
     movies: 'Movies with more than one file',
     shows: 'Shows with an episode that has more than one file',
+    anime: 'Anime with an episode that has more than one file',
   },
   unmatched: {
     label: 'Unmatched',
     movies: 'Movies SoulSync could not identify',
     shows: 'Shows SoulSync could not identify',
+    anime: 'Anime SoulSync could not identify',
   },
   no_subtitles: {
     label: 'No subtitles',
     movies: 'Movies with a file that has no subtitle track',
     shows: 'Shows with a file that has no subtitle track',
+    anime: 'Anime with a file that has no subtitle track',
   },
   unprobed: {
     label: 'Not read yet',
     movies: 'Movies whose audio and subtitle languages have not been read',
     shows: 'Shows with files whose languages have not been read',
+    anime: 'Anime with files whose languages have not been read',
   },
   unmonitored: {
     label: 'Not monitored',
     movies: 'Movies SoulSync is not looking after',
     shows: 'Shows SoulSync is not looking after',
+    anime: 'Anime SoulSync is not looking after',
   },
   unwatched: {
     label: 'Unwatched',
     movies: 'Movies you own and have not watched',
     shows: 'Shows you own and have not started',
+    anime: 'Anime you own and have not started',
   },
   not_owned: {
     label: 'Not in library',
     movies: 'Movies listed with no file',
     shows: 'Shows listed with no episodes on disk',
+    anime: 'Anime listed with no episodes on disk',
   },
 };
 
@@ -157,6 +166,7 @@ export const NEED_ORDER: Need[] = [
 ];
 
 export function noun(side: Side, n: number): string {
+  if (side === 'anime') return 'anime';
   return side === 'movies' ? (n === 1 ? 'movie' : 'movies') : n === 1 ? 'show' : 'shows';
 }
 
