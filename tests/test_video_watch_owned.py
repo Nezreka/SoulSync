@@ -118,6 +118,8 @@ def test_watch_library_search_is_owned_only_and_bus_safe(monkeypatch):
                     {"id": 6, "tmdb_id": None, "title": "Unmatched", "year": None,
                      "rating": None, "has_poster": 0},   # no tmdb id → not nominate-able
                 ]}
+            if kind == "anime":
+                return {"items": []}            # the anime side (none here)
             return {"items": [
                 {"id": 9, "tmdb_id": 1399, "title": "Game of Thrones", "year": 2011,
                  "rating": 9.2, "has_poster": 1, "owned_count": 50, "episode_count": 73},

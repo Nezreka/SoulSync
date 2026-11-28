@@ -1,6 +1,6 @@
 """The video library manager's API (admin).
 
-GET /api/video/manager/titles          one page of movies or shows, as rows
+GET /api/video/manager/titles          one page of movies, shows or anime, as rows
 GET /api/video/manager/files           one page of video files, as rows
 GET /api/video/manager/facets          what there is to filter by, with counts
 GET /api/video/manager/ids             every id the filters match ("select all")
@@ -75,7 +75,7 @@ def _shelf_life(db, kind: str):
     nothing for that side: a score nobody refreshes would read as a live
     verdict. the manager is the admin's, so this is too."""
     from core.video import shelf_life
-    sl_kind = "show" if kind == "shows" else "movie"
+    sl_kind = "show" if kind in ("shows", "anime") else "movie"
     try:
         from core.video.repair.worker import get_video_repair_worker
         cfg = get_video_repair_worker().job_config("shelf_life")
@@ -143,12 +143,15 @@ def register_routes(bp):
     def video_manager_facets():
         from core.video import library_manager
         from core.video import quality_profile as qp
-        from core.video.libraries import list_libraries
+        from core.video.libraries import ANIME_BUILTINS, list_libraries
         try:
             db, server, watcher = _ctx()
             kind = request.args.get("kind", "movies")
             out = library_manager.facets(db, kind, server_source=server, watcher=watcher)
-            title_kind = "show" if kind == "shows" else "movie"
+            title_kind = "show" if kind in ("shows", "anime") else "movie"
+            # with an anime library usable the page has an Anime tab, and
+            # each tab's library pick lists that side's libraries only
+            anime_on = library_manager.anime_side_on(db)
             try:
                 profiles = [{"id": p.get("id"), "name": p.get("name")}
                             for p in qp.list_profiles(db) if p.get("id")]
@@ -159,11 +162,13 @@ def register_routes(bp):
                 # titles in each library, by where their files sit (#2501): a
                 # movie with a 1080p and a 4K version counts in both
                 libraries = [{"id": x["id"], "name": x["name"], "count": int(counts.get(str(x["id"]), 0))}
-                             for x in list_libraries(db, title_kind) if x.get("usable")]
+                             for x in list_libraries(db, title_kind) if x.get("usable")
+                             and (title_kind == "movie" or not anime_on
+                                  or (x.get("builtin") in ANIME_BUILTINS) == (kind == "anime"))]
             except Exception:   # noqa: BLE001
                 libraries = []
             return jsonify({"success": True, **out, "quality_profiles": profiles,
-                            "libraries": libraries})
+                            "libraries": libraries, "anime_side": anime_on})
         except Exception:
             logger.exception("library manager facets failed")
             return jsonify({"success": False, "error": "Could not load the filters"}), 500

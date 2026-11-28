@@ -27,7 +27,15 @@ from utils.logging_config import get_logger
 
 logger = get_logger("video.library_manager")
 
-KINDS = ("movies", "shows")
+#: the sides of the library. anime is a side of its own and still a show
+#: underneath: its rows are the shows on the anime side (anime_side_sql),
+#: summed up with the rest of the shows, and each row's kind stays 'show'
+KINDS = ("movies", "shows", "anime")
+
+
+def _base(kind: str) -> str:
+    """the table a side is read from: anime is shows"""
+    return "shows" if kind == "anime" else kind
 
 #: resolution as a rank: 4 = 4K, 3 = 1080p, 2 = 720p, 1 = SD, 0 = unknown.
 #: the same ladder quality_eval.resolution_rank climbs, in SQL
@@ -201,6 +209,7 @@ _version = itertools.count(1)
 def forget(db=None) -> None:
     """drop every summed-up row (files moved underneath us and nobody knows
     whose they were)"""
+    _side_cache.clear()
     with _snap_lock:
         if db is None:
             _snapshots.clear()
@@ -218,6 +227,7 @@ def expire(db=None) -> None:
     keep answering while each side is summed again in the background, so
     the page that is open never waits on a cold build."""
     path = str(getattr(db, "database_path", "")) if db is not None else None
+    _side_cache.clear()
     with _snap_lock:
         for store in (_snapshots, _file_snaps):
             for key, snap in store.items():
@@ -230,7 +240,7 @@ def warm(db, kind: str, server_source) -> None:
     """sum one side up in the background if it has not been yet. the page
     asks for the side it opens on; the other is ready by the time its tab
     is clicked."""
-    kind = kind if kind in KINDS else "movies"
+    kind = _base(kind) if kind in KINDS else "movies"
     key = _snap_key(db, kind, server_source)
     with _snap_lock:
         if key in _snapshots or key in _warming:
@@ -270,12 +280,16 @@ def _build_rows(db, kind: str, server_source, ids: Optional[List[int]] = None) -
         marks = "SELECT value FROM json_each(?)"
         scope = json.dumps([int(i) for i in ids])
     if is_shows:
+        from database.video_database import anime_side_sql
         e_scope = f" WHERE ep.show_id IN ({marks})" if ids is not None else ""
         f_scope = f" WHERE ep.show_id IN ({marks})" if ids is not None else ""
         ctes = _show_ctes(e_scope, f_scope)
         joins = "LEFT JOIN e ON e.tid = t.id LEFT JOIN f ON f.tid = t.id"
+        # which side the show is on is asked of every row; whether there is an
+        # anime side at all is asked per request (_sided), so setting or
+        # clearing the anime folder moves the rows without a rebuild
         cols = ("e.seasons, e.total, e.owned, e.missing, t.network, t.series_type, "
-                "t.watched_episodes AS plays, ")
+                f"t.watched_episodes AS plays, {anime_side_sql('t', gated=False)} AS anime_side, ")
         gjoin = ("(SELECT GROUP_CONCAT(g.name, '|') FROM show_genres xg JOIN genres g "
                  "ON g.id = xg.genre_id WHERE xg.show_id = t.id)")
         if ids is not None:
@@ -337,7 +351,7 @@ def _build_rows(db, kind: str, server_source, ids: Optional[List[int]] = None) -
                 "seasons": int(r["seasons"] or 0), "episodes_total": int(r["total"] or 0),
                 "episodes_owned": int(r["owned"] or 0), "episodes_missing": int(r["missing"] or 0),
                 "network": r["network"], "series_type": r["series_type"],
-                "owned": int(r["owned"] or 0) > 0,
+                "owned": int(r["owned"] or 0) > 0, "anime": bool(r["anime_side"]),
             })
         else:
             item.update({"owned": bool(r["has_file"]), "studio": r["studio"]})
@@ -398,7 +412,46 @@ def _file_facts(row: Any, drive_of) -> Dict[str, Any]:
     }
 
 
+# whether there is an anime side at all (an anime library is usable). the page
+# asks on every page turn and every filter, and the Files view must not ask the
+# database for a page turn: the answer is kept a few seconds, the way the
+# active server is (api/video/manager.py), and dropped by a scan
+_SIDE_TTL = 15.0
+_side_cache: Dict[str, tuple] = {}
+
+
+def anime_side_on(db) -> bool:
+    """is there an anime side: VideoDatabase.anime_side_on, kept a few seconds"""
+    key = str(getattr(db, "database_path", ""))
+    now = time.monotonic()
+    hit = _side_cache.get(key)
+    if hit and now - hit[0] < _SIDE_TTL:
+        return hit[1]
+    on = bool(db.anime_side_on())
+    if len(_side_cache) > 16:
+        _side_cache.clear()
+    _side_cache[key] = (now, on)
+    return on
+
+
+def _sided(db, kind: str, rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """one side's rows out of its table's: Anime is the shows on the anime
+    side, Shows the rest. with no anime library usable there is no anime
+    side: Anime is empty and Shows is every show."""
+    if kind == "movies":
+        return rows
+    if not anime_side_on(db):
+        return [] if kind == "anime" else rows
+    want = kind == "anime"
+    return [r for r in rows if bool(r.get("anime")) == want]
+
+
 def _snapshot(db, kind: str, server_source) -> List[Dict[str, Any]]:
+    """the summed-up rows of one side"""
+    return _sided(db, kind, _table_snapshot(db, _base(kind), server_source))
+
+
+def _table_snapshot(db, kind: str, server_source) -> List[Dict[str, Any]]:
     key = _snap_key(db, kind, server_source)
     now = time.monotonic()
     with _snap_lock:
@@ -432,7 +485,7 @@ def _snapshot(db, kind: str, server_source) -> List[Dict[str, Any]]:
 def refresh(db, kind: str, ids, *, server_source=None) -> int:
     """sum these titles up again and put them back in the snapshot (after a
     write). a title that is gone leaves it. returns rows refreshed."""
-    kind = kind if kind in KINDS else ("shows" if kind == "show" else "movies")
+    kind = _base(kind) if kind in KINDS else ("shows" if kind == "show" else "movies")
     wanted = sorted({int(i) for i in ids or []})
     if not wanted:
         return 0
@@ -458,7 +511,7 @@ def refresh(db, kind: str, ids, *, server_source=None) -> int:
 
 def _snapshot_version(db, kind: str, server_source) -> int:
     with _snap_lock:
-        return int((_snapshots.get(_snap_key(db, kind, server_source)) or {}).get("v") or 0)
+        return int((_snapshots.get(_snap_key(db, _base(kind), server_source)) or {}).get("v") or 0)
 
 
 def _watched_ids(db, kind: str, watcher) -> Optional[set]:
@@ -467,7 +520,7 @@ def _watched_ids(db, kind: str, watcher) -> Optional[set]:
         return None
     conn = db._get_connection()
     try:
-        if kind == "shows":
+        if _base(kind) == "shows":
             sql = ("SELECT DISTINCT we.show_id FROM video_watch_state ws JOIN episodes we "
                    "ON we.id = ws.item_id WHERE ws.profile_id = ? AND ws.kind = 'episode' "
                    "AND ws.play_count > 0")
@@ -663,7 +716,7 @@ def _with_names(db, kind: str, rows: List[Dict[str, Any]]) -> List[Dict[str, Any
     try:
         conn = db._get_connection()
         try:
-            names = display_titles.lookup(conn, "show" if kind == "shows" else "movie")
+            names = display_titles.lookup(conn, "movie" if kind == "movies" else "show")
         finally:
             conn.close()
     except Exception:   # noqa: BLE001 - the server's titles, as before
@@ -1010,13 +1063,19 @@ def _file_public(f: tuple, kind: str, drive_of, episode_titles: Dict[int, Any]) 
 
 def files(db, args: Optional[Dict[str, Any]] = None, *, server_source=None) -> Dict[str, Any]:
     """One page of video files, each with the title it belongs to.
-    ``kind`` = movies | shows narrows it to one side."""
+    ``kind`` = movies | shows | anime narrows it to one side."""
     from core.video.drive_map import drive_root
 
     args = dict(args or {})
-    kind = str(args.get("kind") or "movies")
-    kind = kind if kind in KINDS else "movies"
+    side = str(args.get("kind") or "movies")
+    side = side if side in KINDS else "movies"
+    kind = _base(side)
     rows = _file_snapshot(db, kind, server_source)
+    if kind == "shows" and not _int(args.get("title_id")) and (side == "anime" or anime_side_on(db)):
+        # the files of the titles on this side (one title's own files are
+        # asked for by its id, whichever side it is on)
+        on_side = {r["id"] for r in _snapshot(db, side, server_source)}
+        rows = [f for f in rows if f[F_TITLE_ID] in on_side]
     tests = _file_tests(db, kind, args, rows)
     if tests:
         rows = [f for f in rows if all(test(f) for test in tests)]
@@ -1038,7 +1097,7 @@ def files(db, args: Optional[Dict[str, Any]] = None, *, server_source=None) -> D
     shown = rows[(page - 1) * limit: page * limit]
     episode_titles = _episode_titles(db, [f[F_EP_ID] for f in shown]) if kind == "shows" else {}
     return {"items": [_file_public(f, kind, drive_root, episode_titles) for f in shown],
-            "kind": kind,
+            "kind": side,
             "totals": {"files": total, "size_bytes": sum(f[F_SIZE] or 0 for f in rows)},
             "pagination": {"page": page, "limit": limit, "total_pages": pages,
                            "total_count": total, "has_prev": page > 1, "has_next": page < pages}}
@@ -1066,8 +1125,10 @@ def facets(db, kind: str, *, server_source=None, watcher: Any = None) -> Dict[st
     rows = _snapshot(db, kind, server_source)
     version = _snapshot_version(db, kind, server_source)
     watched = _watched_ids(db, kind, watcher)
-    # a profile's own watched titles change the unwatched count, and nothing else
-    cache_key = (_snap_key(db, kind, server_source), None if watched is None else len(watched),
+    # a profile's own watched titles change the unwatched count, and nothing
+    # else; whether there is an anime side changes which rows Shows holds
+    cache_key = (_snap_key(db, kind, server_source), kind != "movies" and anime_side_on(db),
+                 None if watched is None else len(watched),
                  None if watched is None else hash(frozenset(watched)))
     hit = _facet_cache.get(cache_key)
     if hit and hit[0] == version and version:
@@ -1136,5 +1197,5 @@ def facets(db, kind: str, *, server_source=None, watcher: Any = None) -> Dict[st
     return dict(out)
 
 
-__all__ = ["KINDS", "NEEDS", "RES_LABELS", "expire", "facets", "files", "forget",
+__all__ = ["KINDS", "NEEDS", "RES_LABELS", "anime_side_on", "expire", "facets", "files", "forget",
            "forget_facets", "refresh", "res_rank_sql", "title_ids", "titles", "warm"]

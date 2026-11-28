@@ -989,6 +989,51 @@ def _show_type_sql(tmdb_expr: str, *, with_genre: bool) -> str:
     parts = [hand, lib, hint] + ([genre] if with_genre else [])
     return "COALESCE(" + ", ".join(part.format(t=tmdb_expr) for part in parts) + ")"
 
+
+def _show_routing_type_sql(alias: str) -> str:
+    """SQL for the routing type of the show row ``alias``, the rule
+    routing_series_type answers: by its TMDB id (set by hand, then an
+    anime-marked library, never the genre); a row with no TMDB id judged by
+    itself (set by hand, else its own library marked anime). NULL = standard."""
+    own_lib = (f"(SELECT 'anime' WHERE {alias}.library_name IN (SELECT j.value FROM json_each(COALESCE("
+               "(SELECT CASE WHEN json_valid(vs.value) THEN vs.value END FROM video_settings vs "
+               f"WHERE vs.key = {alias}.server_source || '.anime_libraries'), '[]')) j))")
+    return (f"(CASE WHEN {alias}.tmdb_id IS NOT NULL THEN "
+            + _show_type_sql(f"{alias}.tmdb_id", with_genre=False)
+            + f" ELSE COALESCE({alias}.series_type, {own_lib}) END)")
+
+
+#: an anime library is usable: the anime folder is set (no anime folder, no
+#: anime library and no Anime 4K either)
+ANIME_SIDE_ON_SQL = ("EXISTS (SELECT 1 FROM video_settings WHERE key = 'anime_path' "
+                     "AND TRIM(COALESCE(value, '')) <> '')")
+
+
+def anime_side_sql(alias: str, *, gated: bool = True) -> str:
+    """SQL, true when the show row ``alias`` is on the anime side: the library
+    page's Anime tab and every count that splits shows from anime.
+
+    A show with a library (``video_library_id``, stamped by folder after each
+    scan) is anime when that library is Anime or Anime 4K, else a show. A show
+    with no library (no files yet, or none in a library folder) is anime when
+    its routing type says so (:func:`_show_routing_type_sql`). Every show is on
+    exactly one side.
+
+    ``gated`` (the default) is false whenever no anime library is usable, so
+    every show stays a show and nothing splits. Pass False only where the gate
+    is asked separately (:meth:`VideoDatabase.anime_side_on`).
+
+    The row is judged through its own alias (``a_side``): the type lookups
+    name their inner rows ``s``, which would otherwise capture a caller's
+    ``s``."""
+    me = "a_side"
+    lib = (f"{me}.video_library_id IN (SELECT vl.id FROM video_libraries vl "
+           "WHERE vl.builtin IN ('anime', 'anime4k'))")
+    rule = f"COALESCE({_show_routing_type_sql(me)}, '') = 'anime'"
+    side = (f"COALESCE((SELECT CASE WHEN {me}.video_library_id IS NOT NULL THEN {lib} ELSE {rule} END "
+            f"FROM shows {me} WHERE {me}.id = {alias}.id), 0)")
+    return f"({ANIME_SIDE_ON_SQL} AND {side})" if gated else side
+
 def _naming_needs(conn) -> tuple:
     """(absolute, series_type): which of the anime naming columns the saved
     naming templates read. $absolute in either episode template needs the
@@ -1037,13 +1082,8 @@ def _episode_naming_sql(conn, show_id=None) -> tuple:
         cols[0] = ("CASE WHEN e.season_number >= 1 AND e.episode_number >= 1 THEN ab.n END "
                    "AS absolute_number")
     if series_type:
-        own_lib = ("(SELECT 'anime' WHERE x.library_name IN (SELECT j.value FROM json_each(COALESCE("
-                   "(SELECT CASE WHEN json_valid(vs.value) THEN vs.value END FROM video_settings vs "
-                   "WHERE vs.key = x.server_source || '.anime_libraries'), '[]')) j))")
         with_sql = ("WITH show_types AS MATERIALIZED (SELECT x.id AS show_id, "
-                    "CASE WHEN x.tmdb_id IS NOT NULL THEN "
-                    + _show_type_sql("x.tmdb_id", with_genre=False)
-                    + " ELSE COALESCE(x.series_type, " + own_lib + ") END AS series_type "
+                    + _show_routing_type_sql("x") + " AS series_type "
                     "FROM shows x" + only_show + ") ")
         joins += " LEFT JOIN show_types st ON st.show_id = e.show_id"
         cols[1] = "st.series_type AS series_type"
@@ -3880,6 +3920,18 @@ class VideoDatabase:
                 "SELECT value FROM video_settings WHERE key = ?", (key,)
             ).fetchone()
             return row["value"] if row is not None else default
+        finally:
+            conn.close()
+
+    def anime_side_on(self) -> bool:
+        """An anime library is usable (the anime folder is set), so the
+        library page has an Anime tab and its counts split shows from anime
+        (:func:`anime_side_sql`). Never raises: unreadable means no."""
+        conn = self._get_connection()
+        try:
+            return bool(conn.execute("SELECT " + ANIME_SIDE_ON_SQL).fetchone()[0])
+        except sqlite3.Error:
+            return False
         finally:
             conn.close()
 
@@ -17969,13 +18021,19 @@ class VideoDatabase:
         Returns {items, total_size_bytes, pagination:{...}}.
 
         ``watcher``: whose watch state the watched/unwatched filters and the
-        play counts read (see _watch_cols)."""
+        play counts read (see _watch_cols).
+
+        ``kind='anime'`` is the shows on the anime side (anime_side_sql) and
+        ``kind='shows'`` the rest, so every show is on exactly one. while no
+        anime library is usable there is no anime side: anime is empty and
+        shows is every show."""
         try:
             page = max(1, int(page or 1))
             limit = max(1, min(500, int(limit or 75)))
         except (TypeError, ValueError):
             page, limit = 1, 75
-        is_shows = kind == "shows"
+        side = kind
+        is_shows = kind in ("shows", "anime")
         alias = "s" if is_shows else "m"
         tbl = "shows" if is_shows else "movies"
         if is_shows:
@@ -18010,6 +18068,10 @@ class VideoDatabase:
         if server_source:
             where.append(f"{alias}.server_source = ?")
             params.append(server_source)
+        if side == "anime":
+            where.append(anime_side_sql(alias))
+        elif side == "shows":
+            where.append(f"NOT {anime_side_sql(alias)}")
         # the video library its files sit in (#2029, stamped by the scan)
         try:
             vlib = int(video_library) if video_library not in (None, "", "0", 0) else None
