@@ -172,9 +172,12 @@ def safe_move(cur: str, want: str, *, progress: Optional[Callable[[int], None]] 
         if os.path.getsize(part) != size:
             raise OSError("the copy came out a different size than the original")
         try:
-            shutil.copystat(cur, part)
+            st = os.stat(cur)
+            os.utime(part, (st.st_atime, st.st_mtime))
         except OSError:
-            pass   # times and modes are a nicety; the bytes are what matter
+            pass   # times are a nicety; the bytes are what matter
+        from core.video.importer import ensure_accessible_mode
+        ensure_accessible_mode(part)
         os.replace(part, want)
     except BaseException:
         try:

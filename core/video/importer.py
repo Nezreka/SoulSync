@@ -729,6 +729,36 @@ def run_import(dl: dict, src_path: str, *, fs: Any, prober: Callable | None = No
     return patch
 
 
+def ensure_accessible_mode(path: str) -> None:
+    """Repair broken file permissions (such as mode 000 from a torrent client or
+    archive extractor) using the process's active UMASK so SoulSync and media
+    servers can always read imported files. Best-effort on SMB/NFS shares."""
+    if os.name == "nt":
+        return
+    try:
+        st = os.stat(path)
+        if (st.st_mode & 0o600) == 0o600:
+            return
+        umask = os.umask(0o022)
+        os.umask(umask)
+        want = 0o666 & ~umask
+        if (want & 0o600) != 0o600:
+            want |= 0o644
+        os.chmod(path, want)
+    except OSError as e:
+        logger.debug("video import: could not adjust permissions on %s (%s)", os.path.basename(str(path)), e)
+
+
+def _copy_timestamps_only(src: str, dst: str) -> None:
+    """Copy atime/mtime without copying broken source permission bits like 000."""
+    try:
+        st = os.stat(src)
+        os.utime(dst, (st.st_atime, st.st_mtime))
+    except OSError as e:
+        logger.info("video import: kept the copy of %s without its timestamps (%s)",
+                    os.path.basename(str(dst)), e)
+
+
 def atomic_verified_copy(src: str, dst: str) -> None:
     """Copy ``src`` to ``dst`` without ever exposing a partial file at the
     final name, and refuse to accept a short copy.
@@ -751,16 +781,11 @@ def atomic_verified_copy(src: str, dst: str) -> None:
     tmp = os.path.join(os.path.dirname(d) or ".",
                        os.path.basename(d) + ".tmp." + uuid.uuid4().hex[:8])
     try:
-        # the data first, then the metadata as a courtesy. copy2 did both, and
-        # on shares that refuse chmod/utime/xattrs (unraid shfs, nfs with squash,
-        # smb) the metadata step raised "[Errno 13] Permission denied" AFTER the
-        # data was safely copied, failing an import that had worked (a user's report, sept 25 2026)
+        # copy bytes first, then timestamps only (never copystat mode bits: a
+        # torrent download with mode 000 would stamp 000 onto the library copy).
         shutil.copyfile(src, tmp)
-        try:
-            shutil.copystat(src, tmp)
-        except OSError as e:
-            logger.info("video import: kept the copy of %s without its timestamps/permissions (%s)",
-                        os.path.basename(d), e)
+        _copy_timestamps_only(src, tmp)
+        ensure_accessible_mode(tmp)
         src_size = os.path.getsize(src)
         tmp_size = os.path.getsize(tmp)
         if src_size != tmp_size:
@@ -786,6 +811,7 @@ def atomic_verified_move(src: str, dst: str) -> None:
     os.makedirs(os.path.dirname(str(dst)) or ".", exist_ok=True)
     try:
         os.replace(str(src), str(dst))
+        ensure_accessible_mode(str(dst))
         return
     except OSError as e:
         if getattr(e, "errno", None) != errno.EXDEV:
