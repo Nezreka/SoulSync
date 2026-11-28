@@ -435,3 +435,15 @@ export function timeAgo(utc: string | null | undefined, now: number): string | n
 export function isSpecial(ep: CalendarEpisode): boolean {
   return Number(ep.season_number) === 0;
 }
+
+const episodes = (n: number, what = 'episode') => `${n} ${what}${n === 1 ? '' : 's'}`;
+
+/** what Add missing to wishlist says it did. anime is counted apart while an
+ *  anime library is usable (``animeAdded`` is then a number) */
+export function wishedLine(added: number, animeAdded?: number | null): string {
+  if (!added && !animeAdded) return 'Nothing new to add';
+  const anime = episodes(animeAdded ?? 0, 'anime episode');
+  if (!animeAdded) return `Added ${episodes(added)} to the wishlist`;
+  if (!added) return `Added ${anime} to the wishlist`;
+  return `Added ${episodes(added)} and ${anime} to the wishlist`;
+}
