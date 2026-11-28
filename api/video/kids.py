@@ -200,6 +200,8 @@ def _kind(k):
     k = str(k or "").lower()
     if k in ("movie", "movies", "m"):
         return "movie"
+    if k == "anime":
+        return "show"      # anime is a show until it has access settings of its own
     if k in ("show", "shows", "tv", "t", "episode"):
         return "show"
     return None

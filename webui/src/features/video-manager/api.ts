@@ -229,6 +229,13 @@ export async function fetchLegacyLibrary(
   return send(`/api/video/library?${params}`);
 }
 
+/** is there an anime side (an anime library is usable), for a profile the
+ *  manager is not for: the library names any profile can read say */
+export async function fetchAnimeSide(): Promise<boolean> {
+  const data = await send<{ anime_side?: boolean }>('/api/video/library/video-libraries');
+  return Boolean(data.anime_side);
+}
+
 export interface TitleDetail {
   id: number;
   title: string;

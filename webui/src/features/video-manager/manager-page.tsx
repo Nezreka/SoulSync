@@ -31,7 +31,14 @@ import type {
   ViewMode,
 } from './types';
 
-import { fetchFacets, fetchFiles, fetchMatchingIds, fetchTitles, ManagerError } from './api';
+import {
+  fetchAnimeSide,
+  fetchFacets,
+  fetchFiles,
+  fetchMatchingIds,
+  fetchTitles,
+  ManagerError,
+} from './api';
 import { NEED_COPY, NEED_ORDER, countFilters, formatSize, noun, plural } from './format';
 import { BulkBar } from './manager-bulk';
 import { HistoryDialog, UndoStrip, ViewsMenu } from './manager-extras';
@@ -261,6 +268,26 @@ export function ManagerPage() {
       live = false;
     };
   }, [side, tab, restricted, reloadKey]);
+
+  // a profile the manager is not for reads no facets: the library names say
+  // whether there is an Anime tab
+  useEffect(() => {
+    if (!restricted) return;
+    let live = true;
+    void fetchAnimeSide()
+      .catch(() => false)
+      .then((on) => {
+        if (!live) return;
+        setAnimeSide(on);
+        if (!on && tab === 'anime') {
+          setTab('shows');
+          remember('vmgr:tab', 'shows');
+        }
+      });
+    return () => {
+      live = false;
+    };
+  }, [restricted, tab]);
 
   // the rows
   const searchKey = filters.search;

@@ -2,6 +2,11 @@
 
 GET /api/video/library -> {"movies": [...], "shows": [...]}
 Reads what the last scan mirrored from the media server into video.db.
+
+``kind=anime`` lists the shows on the anime side and ``kind=shows`` the rest
+(while no anime library is usable there is no anime side: anime is empty and
+shows is every show). Anime is gated like TV: a profile asks the kids code
+about 'anime' by name, which answers as it does for shows.
 """
 
 from __future__ import annotations
@@ -134,15 +139,18 @@ def register_routes(bp):
         """The video libraries (#2029) for the library, wanted and activity
         filters: [{id, name, kind}] of the ones switched on with a folder.
         Names only, so any profile with video access can read it (the full
-        config is the admin-only /libraries/folders)."""
+        config is the admin-only /libraries/folders). ``anime_side``: an
+        anime library is usable, so the library page has an Anime tab."""
         from . import get_video_db
         from core.video.libraries import list_libraries
         try:
+            db = get_video_db()
             return jsonify({"libraries": [{"id": x["id"], "name": x["name"], "kind": x["kind"]}
-                                          for x in list_libraries(get_video_db()) if x["usable"]]})
+                                          for x in list_libraries(db) if x["usable"]],
+                            "anime_side": db.anime_side_on()})
         except Exception:
             logger.exception("Failed to list video library names")
-            return jsonify({"libraries": []})
+            return jsonify({"libraries": [], "anime_side": False})
 
     @bp.route("/library/resolutions", methods=["GET"])
     def video_library_resolutions():

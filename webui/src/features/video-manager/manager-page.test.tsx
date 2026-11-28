@@ -374,6 +374,8 @@ function answer(url: string, method: string): unknown {
       series_type: 'standard',
       hands_off: false,
     };
+  if (path === '/api/video/library/video-libraries')
+    return { libraries: [], anime_side: server.animeSide };
   if (path === '/api/video/library' && u.searchParams.get('kind') === 'channels')
     return page([
       {
@@ -1015,6 +1017,27 @@ describe('the anime tab', () => {
     await waitFor(() =>
       expect(lastCall('bulk/start')?.body).toMatchObject({ kind: 'show', ids: [1, 2] }),
     );
+  });
+
+  it('a profile the manager is not for gets the Anime tab too, and its Shows drops anime', async () => {
+    server.forbidden = true;
+    server.animeSide = true;
+    render(<ManagerPage />);
+    expect(await screen.findByText('Plain Poster')).toBeInTheDocument();
+    await waitFor(() => expect(tabs()).toEqual(['Movies', 'Shows', 'Anime', 'Channels']));
+    fireEvent.click(screen.getByRole('tab', { name: 'Shows' }));
+    await waitFor(() => expect(lastCall('/api/video/library?')?.url).toContain('kind=shows'));
+    fireEvent.click(screen.getByRole('tab', { name: 'Anime' }));
+    await waitFor(() => expect(lastCall('/api/video/library?')?.url).toContain('kind=anime'));
+  });
+
+  it('a profile the manager is not for has no Anime tab without an anime library', async () => {
+    server.forbidden = true;
+    window.localStorage.setItem('vmgr:tab', '"anime"');
+    render(<ManagerPage />);
+    await waitFor(() => expect(lastCall('/api/video/library?')?.url).toContain('kind=shows'));
+    expect(tabs()).toEqual(['Movies', 'Shows', 'Channels']);
+    expect(window.localStorage.getItem('vmgr:tab')).toBe('"shows"');
   });
 
   it('says anime in anime words', () => {
