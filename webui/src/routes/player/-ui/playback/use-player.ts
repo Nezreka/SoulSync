@@ -12,6 +12,7 @@ import type { PlayItem } from '../../-engine/types';
 import { browserDeps } from '../../-engine/browser';
 import { PlayerEngine } from '../../-engine/engine';
 import { MEDIA_KIND } from '../../-engine/types';
+import { fetchUpNext } from '../../-lib/video-playlists';
 
 let engine: PlayerEngine | null = null;
 
@@ -54,10 +55,32 @@ export function useVideoOpen(): [boolean, (open: boolean) => void] {
   return [open, setVideoOpen];
 }
 
-/** play these from ``start``; a video opens full screen */
+/** play these from ``start``; a video opens full screen.
+ * For manual single-item episode or collection-movie playback (never Guide/live),
+ * automatically appends subsequent episodes or collection movies so playback
+ * continues seamlessly when the current title finishes. */
 export function playItems(items: PlayItem[], start = 0, options?: PlayOptions) {
   if (!items.length) return;
-  getEngine().playItems(items, start, options);
+  const eng = getEngine();
+  eng.playItems(items, start, options);
   const first = items[Math.min(start, items.length - 1)];
   setVideoOpen(MEDIA_KIND[first.type] === 'video');
+
+  if (!options?.live && items.length === 1 && (first.type === 'episode' || first.type === 'movie')) {
+    const startedType = first.type;
+    const startedId = String(first.id);
+    void fetchUpNext(startedType, startedId)
+      .then((res) => {
+        if (!res.items.length) return;
+        const cur = eng.getState();
+        if (
+          cur.item?.type === startedType &&
+          String(cur.item.id) === startedId &&
+          cur.queue.items.length === 1
+        ) {
+          eng.append(res.items);
+        }
+      })
+      .catch(() => {});
+  }
 }

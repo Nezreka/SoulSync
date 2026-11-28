@@ -25099,6 +25099,8 @@ from api.subtitle_tools import bp as _bp_subtitle_tools
 app.register_blueprint(_bp_subtitle_tools)
 from api.hls_vod import bp as _bp_hls_vod
 app.register_blueprint(_bp_hls_vod)
+from api.player_playlists import bp as _bp_player_video_playlists
+app.register_blueprint(_bp_player_video_playlists)
 # ...and its home videos (core/video/home_videos.py)
 from api.player_home import create_blueprint as _bp_player_home
 app.register_blueprint(_bp_player_home())
