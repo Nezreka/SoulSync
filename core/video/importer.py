@@ -22,6 +22,7 @@ import json
 import os
 import re
 import shutil
+import threading
 import uuid
 from typing import Any, Callable
 
@@ -729,6 +730,24 @@ def run_import(dl: dict, src_path: str, *, fs: Any, prober: Callable | None = No
     return patch
 
 
+_UMASK_LOCK = threading.Lock()
+
+
+def _current_umask() -> int:
+    """Read the process umask without racing other threads on Linux."""
+    try:
+        with open("/proc/self/status", encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("Umask:"):
+                    return int(line.split(":", 1)[1].strip(), 8)
+    except OSError:
+        pass
+    with _UMASK_LOCK:
+        umask = os.umask(0o022)
+        os.umask(umask)
+        return umask
+
+
 def ensure_accessible_mode(path: str) -> None:
     """Repair broken file permissions (such as mode 000 from a torrent client or
     archive extractor) using the process's active UMASK so SoulSync and media
@@ -739,8 +758,7 @@ def ensure_accessible_mode(path: str) -> None:
         st = os.stat(path)
         if (st.st_mode & 0o600) == 0o600:
             return
-        umask = os.umask(0o022)
-        os.umask(umask)
+        umask = _current_umask()
         want = 0o666 & ~umask
         if (want & 0o600) != 0o600:
             want |= 0o644
