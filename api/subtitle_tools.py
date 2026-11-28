@@ -22,14 +22,21 @@ def subtitle_capabilities():
     })
 
 
+def _require_srt_path(raw: str) -> str:
+    path = str(raw or "").strip()
+    if not path or not path.lower().endswith(".srt"):
+        raise ValueError("srt_path must point to a .srt file.")
+    return path
+
+
 @bp.route("/api/video/subtitles/sync/preview", methods=["POST"])
 @admin_only
 def subtitle_sync_preview():
     body = request.get_json(silent=True) or {}
-    srt_path = str(body.get("srt_path") or "").strip()
     video_path = str(body.get("video_path") or "").strip() or None
     offset_ms = body.get("offset_ms")
     try:
+        srt_path = _require_srt_path(body.get("srt_path", ""))
         res = sync_preview.preview_sync(
             srt_path,
             video_path=video_path,
@@ -44,10 +51,10 @@ def subtitle_sync_preview():
 @admin_only
 def subtitle_sync_apply():
     body = request.get_json(silent=True) or {}
-    srt_path = str(body.get("srt_path") or "").strip()
     synced_srt = body.get("synced_srt")
     offset_ms = body.get("offset_ms")
     try:
+        srt_path = _require_srt_path(body.get("srt_path", ""))
         res = sync_preview.apply_sync(
             srt_path,
             synced_srt=str(synced_srt) if synced_srt is not None else None,
@@ -62,12 +69,12 @@ def subtitle_sync_apply():
 @admin_only
 def subtitle_translate():
     body = request.get_json(silent=True) or {}
-    srt_path = str(body.get("srt_path") or "").strip()
     source_lang = str(body.get("source_lang") or "en").strip()
     target_lang = str(body.get("target_lang") or "").strip()
     if not target_lang:
         return jsonify({"success": False, "error": "target_lang is required."}), 400
     try:
+        srt_path = _require_srt_path(body.get("srt_path", ""))
         out_path = translate.translate_subtitle_file(
             srt_path, source_lang=source_lang, target_lang=target_lang
         )

@@ -28,11 +28,6 @@ def _music_db():
     return get_database()
 
 
-def _video_db():
-    from api.video import get_video_db
-    return get_video_db()
-
-
 def _track_file_path(db, track_id: int) -> Optional[str]:
     with db._get_connection() as conn:
         row = conn.execute(
@@ -44,15 +39,14 @@ def _track_file_path(db, track_id: int) -> Optional[str]:
 
 
 def _video_file_path(kind: str, item_id: int) -> Optional[str]:
-    vdb = _video_db()
-    with vdb._get_connection() as conn:
-        if kind == "movie":
-            row = conn.execute("SELECT file_path FROM movies WHERE id = ?", (int(item_id),)).fetchone()
-        elif kind == "episode":
-            row = conn.execute("SELECT file_path FROM episodes WHERE id = ?", (int(item_id),)).fetchone()
-        else:
-            return None
-    return str(row["file_path"]) if row and row["file_path"] else None
+    if kind not in ("movie", "episode", "youtube", "home"):
+        return None
+    from core.player import playable
+    try:
+        src = playable.resolve(kind, item_id)
+        return str(src.path) if src and src.path else None
+    except playable.Refused:
+        return None
 
 
 # ── music analysis (waveform, transitions, BPM, key) ─────────────────────
