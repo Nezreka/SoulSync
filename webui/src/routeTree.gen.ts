@@ -40,6 +40,7 @@ import { Route as AudiobooksIndexRouteImport } from './routes/audiobooks/index'
 import { Route as PodcastsPodcastIdRouteImport } from './routes/podcasts/$podcastId'
 import { Route as PlayerWatchlistRouteImport } from './routes/player/watchlist'
 import { Route as PlayerWatchingRouteImport } from './routes/player/watching'
+import { Route as PlayerVideoPlaylistsRouteImport } from './routes/player/video-playlists'
 import { Route as PlayerSettingsRouteImport } from './routes/player/settings'
 import { Route as PlayerHomeVideosRouteImport } from './routes/player/home-videos'
 import { Route as PlayerGuideRouteImport } from './routes/player/guide'
@@ -237,6 +238,11 @@ const PlayerWatchlistRoute = PlayerWatchlistRouteImport.update({
 const PlayerWatchingRoute = PlayerWatchingRouteImport.update({
   id: '/watching',
   path: '/watching',
+  getParentRoute: () => PlayerRouteRoute,
+} as any)
+const PlayerVideoPlaylistsRoute = PlayerVideoPlaylistsRouteImport.update({
+  id: '/video-playlists',
+  path: '/video-playlists',
   getParentRoute: () => PlayerRouteRoute,
 } as any)
 const PlayerSettingsRoute = PlayerSettingsRouteImport.update({
@@ -498,6 +504,7 @@ export interface FileRoutesByFullPath {
   '/player/guide': typeof PlayerGuideRoute
   '/player/home-videos': typeof PlayerHomeVideosRoute
   '/player/settings': typeof PlayerSettingsRoute
+  '/player/video-playlists': typeof PlayerVideoPlaylistsRoute
   '/player/watching': typeof PlayerWatchingRoute
   '/player/watchlist': typeof PlayerWatchlistRoute
   '/podcasts/$podcastId': typeof PodcastsPodcastIdRoute
@@ -570,6 +577,7 @@ export interface FileRoutesByTo {
   '/player/guide': typeof PlayerGuideRoute
   '/player/home-videos': typeof PlayerHomeVideosRoute
   '/player/settings': typeof PlayerSettingsRoute
+  '/player/video-playlists': typeof PlayerVideoPlaylistsRoute
   '/player/watching': typeof PlayerWatchingRoute
   '/player/watchlist': typeof PlayerWatchlistRoute
   '/podcasts/$podcastId': typeof PodcastsPodcastIdRoute
@@ -647,6 +655,7 @@ export interface FileRoutesById {
   '/player/guide': typeof PlayerGuideRoute
   '/player/home-videos': typeof PlayerHomeVideosRoute
   '/player/settings': typeof PlayerSettingsRoute
+  '/player/video-playlists': typeof PlayerVideoPlaylistsRoute
   '/player/watching': typeof PlayerWatchingRoute
   '/player/watchlist': typeof PlayerWatchlistRoute
   '/podcasts/$podcastId': typeof PodcastsPodcastIdRoute
@@ -725,6 +734,7 @@ export interface FileRouteTypes {
     | '/player/guide'
     | '/player/home-videos'
     | '/player/settings'
+    | '/player/video-playlists'
     | '/player/watching'
     | '/player/watchlist'
     | '/podcasts/$podcastId'
@@ -797,6 +807,7 @@ export interface FileRouteTypes {
     | '/player/guide'
     | '/player/home-videos'
     | '/player/settings'
+    | '/player/video-playlists'
     | '/player/watching'
     | '/player/watchlist'
     | '/podcasts/$podcastId'
@@ -873,6 +884,7 @@ export interface FileRouteTypes {
     | '/player/guide'
     | '/player/home-videos'
     | '/player/settings'
+    | '/player/video-playlists'
     | '/player/watching'
     | '/player/watchlist'
     | '/podcasts/$podcastId'
@@ -1158,6 +1170,13 @@ declare module '@tanstack/react-router' {
       path: '/watching'
       fullPath: '/player/watching'
       preLoaderRoute: typeof PlayerWatchingRouteImport
+      parentRoute: typeof PlayerRouteRoute
+    }
+    '/player/video-playlists': {
+      id: '/player/video-playlists'
+      path: '/video-playlists'
+      fullPath: '/player/video-playlists'
+      preLoaderRoute: typeof PlayerVideoPlaylistsRouteImport
       parentRoute: typeof PlayerRouteRoute
     }
     '/player/settings': {
@@ -1513,6 +1532,7 @@ interface PlayerRouteRouteChildren {
   PlayerGuideRoute: typeof PlayerGuideRoute
   PlayerHomeVideosRoute: typeof PlayerHomeVideosRoute
   PlayerSettingsRoute: typeof PlayerSettingsRoute
+  PlayerVideoPlaylistsRoute: typeof PlayerVideoPlaylistsRoute
   PlayerWatchingRoute: typeof PlayerWatchingRoute
   PlayerWatchlistRoute: typeof PlayerWatchlistRoute
   PlayerIndexRoute: typeof PlayerIndexRoute
@@ -1551,6 +1571,7 @@ const PlayerRouteRouteChildren: PlayerRouteRouteChildren = {
   PlayerGuideRoute: PlayerGuideRoute,
   PlayerHomeVideosRoute: PlayerHomeVideosRoute,
   PlayerSettingsRoute: PlayerSettingsRoute,
+  PlayerVideoPlaylistsRoute: PlayerVideoPlaylistsRoute,
   PlayerWatchingRoute: PlayerWatchingRoute,
   PlayerWatchlistRoute: PlayerWatchlistRoute,
   PlayerIndexRoute: PlayerIndexRoute,

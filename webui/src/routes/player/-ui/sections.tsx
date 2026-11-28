@@ -149,6 +149,14 @@ export const NAV: NavEntry[] = [
     visible: (a) => a.video,
   },
   {
+    to: '/player/video-playlists',
+    label: 'Video playlists',
+    short: 'Playlists',
+    group: 'watch',
+    icon: <PlaylistIcon />,
+    visible: (a) => a.video,
+  },
+  {
     to: '/player/music',
     label: 'Music',
     group: 'listen',

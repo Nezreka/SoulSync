@@ -36,6 +36,7 @@ import { PlayerBootOverlay } from './boot-loader';
 import { ContextMenuHost } from './context-menu';
 import { BackIcon, CamcorderIcon, ChevronIcon, ExitIcon, GearIcon, MoreIcon } from './icons';
 import { ItemInfoHost } from './item-info';
+import { AddToVideoPlaylistHost } from './add-to-video-playlist';
 import { AddToPlaylistHost } from './music/add-to-playlist';
 import { NoticeHost } from './notice';
 import { NotificationBell } from './notifications';
@@ -70,6 +71,7 @@ const TOP_LEVEL_PATHS = new Set([
   '/player/downloads',
   '/player/admin-users',
   '/player/collections',
+  '/player/video-playlists',
   '/player/settings',
   '/player/home-videos',
 ]);
@@ -565,6 +567,7 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
       <ServerOrderHost />
       <ReminderBell />
       <AddToPlaylistHost />
+      <AddToVideoPlaylistHost />
       <ContextMenuHost />
       <ItemInfoHost />
       {gate && profiles ? (

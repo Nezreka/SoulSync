@@ -37,6 +37,7 @@ import {
   WatchlistIcon,
   XIcon,
 } from './icons';
+import { openAddToVideoPlaylist } from './add-to-video-playlist';
 import { openItemInfo } from './item-info';
 import { openAddToPlaylist } from './music/add-to-playlist';
 import { getEngine, playItems } from './playback/use-player';
@@ -616,6 +617,28 @@ export function ContextMenuHost() {
       icon: <PlusIcon />,
       run: song ? () => openAddToPlaylist([song]) : () => runAddAlbumToPlaylist(),
       keepOpen: !song,
+    });
+  }
+  const videoPlaylistKind: 'movie' | 'episode' | 'youtube' | 'home' | null =
+    target.kind === 'movie' || target.kind === 'episode' || target.kind === 'youtube'
+      ? target.kind
+      : info?.type === 'home'
+        ? 'home'
+        : null;
+  const videoPlaylistId = videoPlaylistKind === 'home' ? info?.id : target.id;
+  if (isOwned && videoPlaylistKind && videoPlaylistId) {
+    items.push({
+      key: 'video-playlist',
+      label: 'Add to video playlist',
+      icon: <PlusIcon />,
+      run: () =>
+        openAddToVideoPlaylist({
+          item_type: videoPlaylistKind,
+          item_id: String(videoPlaylistId),
+          title: target.title,
+          subtitle: target.subtitle ?? '',
+          artwork: target.artwork ?? null,
+        }),
     });
   }
   if (!isOwned && target.onRequest) {
