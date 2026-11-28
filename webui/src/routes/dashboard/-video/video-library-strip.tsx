@@ -207,7 +207,7 @@ function AdminVideoLibraryStrip({
               <div className="library-status-bar-fill" style={{ width: `${pct ?? 100}%` }}></div>
             </div>
             <div className="library-status-progress-detail">
-              {`${current?.movies ?? 0} movies, ${current?.shows ?? 0} shows${pct != null ? ` · ${pct}%` : ''}`}
+              {`${current?.movies ?? 0} movies, ${current?.shows ?? 0} shows${current?.anime != null ? `, ${current.anime} anime` : ''}${pct != null ? ` · ${pct}%` : ''}`}
             </div>
           </div>
         ) : null}

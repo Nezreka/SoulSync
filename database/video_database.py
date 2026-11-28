@@ -1034,6 +1034,7 @@ def anime_side_sql(alias: str, *, gated: bool = True) -> str:
             f"FROM shows {me} WHERE {me}.id = {alias}.id), 0)")
     return f"({ANIME_SIDE_ON_SQL} AND {side})" if gated else side
 
+
 def _naming_needs(conn) -> tuple:
     """(absolute, series_type): which of the anime naming columns the saved
     naming templates read. $absolute in either episode template needs the
@@ -3923,6 +3924,27 @@ class VideoDatabase:
         finally:
             conn.close()
 
+    def anime_side_server_ids(self, server_source, server_ids) -> set:
+        """Which of these shows (the server's ids) are on the anime side;
+        none while no anime library is usable. Never raises."""
+        ids = [str(i) for i in (server_ids or []) if i is not None]
+        if not ids:
+            return set()
+        conn = self._get_connection()
+        try:
+            out = set()
+            for i in range(0, len(ids), 500):
+                chunk = ids[i:i + 500]
+                out |= {str(r[0]) for r in conn.execute(
+                    "SELECT s.server_id FROM shows s WHERE s.server_source = ? AND s.server_id IN (%s) AND %s"
+                    % (",".join("?" * len(chunk)), anime_side_sql("s")),
+                    [server_source] + chunk)}
+            return out
+        except sqlite3.Error:
+            return set()
+        finally:
+            conn.close()
+
     def anime_side_on(self) -> bool:
         """An anime library is usable (the anime folder is set), so the
         library page has an Anime tab and its counts split shows from anime
@@ -6244,7 +6266,8 @@ class VideoDatabase:
         """Newest movies + shows for the dashboard's Recently Added row. A SHOW ranks by its
         NEWEST EPISODE's add-date (so a show with a freshly-added episode surfaces — matching
         Plex's own Recently Added), falling back to the show's own add-date. Movies rank by
-        their add-date. [{kind, id, title, year, added_at}], newest first."""
+        their add-date. [{kind, id, title, year, added_at, anime}], newest first; ``anime``
+        is true for a show on the anime side while an anime library is usable."""
         limit = max(1, min(50, int(limit)))
         m_where = "server_id IS NOT NULL AND server_id <> '' AND added_at IS NOT NULL"
         s_where = "s.server_id IS NOT NULL AND s.server_id <> ''"
@@ -6257,8 +6280,10 @@ class VideoDatabase:
             # each half takes its own newest `limit` first. one ORDER BY over
             # the union read every movie row (wide ones) before it could sort,
             # this way movies walk idx_movies_server_added and stop
+            # anime is worked out for the rows shown, not for every show
             rows = conn.execute(
-                "SELECT kind, id, title, year, added_at FROM ("
+                "SELECT kind, id, title, year, added_at, "
+                f"(kind = 'show' AND {anime_side_sql('r')}) AS anime FROM ("
                 "  SELECT * FROM ("
                 f"    SELECT 'movie' AS kind, id, title, year, added_at FROM movies WHERE {m_where}"
                 "    ORDER BY added_at DESC, id DESC LIMIT ?)"
@@ -6272,9 +6297,9 @@ class VideoDatabase:
                 "                      s.added_at) AS added_at "
                 f"      FROM shows s WHERE {s_where}"
                 "    ) WHERE added_at IS NOT NULL ORDER BY added_at DESC, id DESC LIMIT ?)"
-                ") ORDER BY added_at DESC, id DESC LIMIT ?",
+                ") r ORDER BY added_at DESC, id DESC LIMIT ?",
                 p + [limit] + p + [limit] + [limit]).fetchall()
-            return [dict(r) for r in rows]
+            return [dict(r, anime=bool(r["anime"])) for r in rows]
         except sqlite3.Error:
             logger.exception("recently_added query failed")
             return []
@@ -6465,17 +6490,42 @@ class VideoDatabase:
         VideoDatabase._size_cache[key] = (time.monotonic(), size)
         return size
 
+    def _show_counts(self, conn, server_source=None) -> dict:
+        """{shows, episodes} scoped to the server, and while an anime library
+        is usable {shows, episodes, anime, anime_episodes} with anime counted
+        apart (anime_side_sql). An episode counts when it has a file: tmdb
+        backfill adds the ones you don't have."""
+        sw = " WHERE s.server_source=?" if server_source else ""
+        sv = (server_source,) if server_source else ()
+        try:
+            on = bool(conn.execute("SELECT " + ANIME_SIDE_ON_SQL).fetchone()[0])
+        except sqlite3.Error:
+            on = False
+        side = anime_side_sql("s", gated=False) if on else "0"
+        row = conn.execute(
+            f"WITH t AS MATERIALIZED (SELECT s.id, {side} AS anime FROM shows s{sw}) "
+            "SELECT COALESCE(SUM(t.anime = 0), 0), COALESCE(SUM(t.anime = 1), 0), "
+            "(SELECT COUNT(*) FROM episodes e JOIN t ON t.id = e.show_id "
+            " WHERE e.has_file = 1 AND t.anime = 0), "
+            "(SELECT COUNT(*) FROM episodes e JOIN t ON t.id = e.show_id "
+            " WHERE e.has_file = 1 AND t.anime = 1) FROM t", sv).fetchone()
+        out = {"shows": int(row[0] or 0), "episodes": int(row[2] or 0)}
+        if on:
+            out.update(anime=int(row[1] or 0), anime_episodes=int(row[3] or 0))
+        return out
+
     def dashboard_stats(self, server_source=None) -> dict:
         """Live counts for the video dashboard, straight from video.db. Library
         counts are scoped to the active video server (``server_source``) so Plex
         and Jellyfin never commingle.
 
         Shape is stable so the frontend can map it directly; with an empty
-        database every number is a real 0 (not a stub).
+        database every number is a real 0 (not a stub). While an anime
+        library is usable, ``library`` counts anime apart (``anime``,
+        ``anime_episodes``) and ``shows`` / ``episodes`` leave it out.
         """
         # server_source given → scope to that server; None → all servers.
         mw = " WHERE server_source=?" if server_source else ""
-        sw = " WHERE s.server_source=?" if server_source else ""
         sv = (server_source,) if server_source else ()
         size_sql = ("SELECT COALESCE(SUM(size_bytes), 0) FROM media_files mf "
                     "WHERE mf.movie_id IN (SELECT id FROM movies WHERE server_source=?) "
@@ -6488,17 +6538,13 @@ class VideoDatabase:
             def scalar(sql: str, params=()):
                 return conn.execute(sql, params).fetchone()[0]
 
+            library = {
+                "movies": scalar("SELECT COUNT(*) FROM movies" + mw, sv),
+                **self._show_counts(conn, server_source),
+                "size_bytes": self._library_size(conn, server_source, size_sql, sv),
+            }
             return {
-                "library": {
-                    "movies": scalar("SELECT COUNT(*) FROM movies" + mw, sv),
-                    "shows": scalar("SELECT COUNT(*) FROM shows" + mw, sv),
-                    # an episode row is not an owned episode: tmdb backfill adds the
-                    # ones you don't have, so only count the ones with a file
-                    "episodes": scalar(
-                        "SELECT COUNT(*) FROM episodes e JOIN shows s ON s.id=e.show_id"
-                        + (sw + " AND" if sw else " WHERE") + " e.has_file=1", sv),
-                    "size_bytes": self._library_size(conn, server_source, size_sql, sv),
-                },
+                "library": library,
                 # video_downloads is the live queue. the old downloads table is
                 # never written, so reading it kept these tiles at 0
                 "downloads": {
