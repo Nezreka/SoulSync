@@ -184,6 +184,25 @@ def _soulseek_size_error(dl, src) -> str | None:
     return None
 
 
+def _drop_refused_soulseek_copy(db, dl: dict, upd: dict) -> bool:
+    """A finished Soulseek download refused as "Not an upgrade" will never be
+    imported: the library already holds as good a copy. Nothing seeds it, so
+    delete it instead of leaving it in the download folder, the way a finished
+    import reclaims its copy. Only a file inside the Soulseek download folder."""
+    if str(dl.get("source") or "").lower() != "soulseek" \
+            or not str(upd.get("error") or "").startswith("Not an upgrade"):
+        return False
+    from core.settings import config_manager
+    root = os.path.realpath(str(config_manager.get("soulseek.download_path", "") or ""))
+    path = str(upd.get("dest_path") or "")
+    if not path or root in ("", "/") or not os.path.realpath(path).startswith(root + os.sep):
+        return False
+    _reclaim_source(path)
+    db.update_video_download(dl["id"], status="failed",
+                             error=str(upd.get("error")) + " · removed the download")
+    return True
+
+
 def _reclaim_source(path) -> None:
     """Remove a download copy AFTER its import row is persisted (best-effort)."""
     if not path:
@@ -2334,6 +2353,8 @@ def _tick(db) -> bool:
                 # rejects (pack / wrong episode / not-an-upgrade) are NOT tagged.
                 if upd.get("_bad_release") and dl.get("username") and dl.get("filename"):
                     _blocklist_release(db, dl, upd.get("error") or "Bad release")
+                if upd.get("status") == "import_failed":
+                    _drop_refused_soulseek_copy(db, dl, upd)
             # The import placed the file and the row is persisted — NOW reclaim the
             # download copy. Reclaiming before the persist (the old order) meant a
             # restart in between left a correctly-placed library file with a stuck
