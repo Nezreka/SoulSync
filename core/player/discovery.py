@@ -601,13 +601,13 @@ def _without_blocked(cards: List[Dict[str, Any]], blocked, holiday: Any = None) 
     return out
 
 
-def _holiday_card(db: Any, pid: int) -> List[Dict[str, Any]]:
+def _holiday_card(db: Any, pid: int, *, cached_only: bool = True) -> List[Dict[str, Any]]:
     """#2332: in season, a mix of the holiday music you own"""
     from core.holiday_music import holiday_mix, policy
     if not policy(db).shows_holiday_mix:
         return []
     from core.personalized.for_you import _owned
-    ids = [str(r["id"]) for r in holiday_mix(db)]
+    ids = [str(r["id"]) for r in holiday_mix(db, cached_only=cached_only)]
     if not ids:
         return []
     with db._get_connection() as conn:

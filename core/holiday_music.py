@@ -570,11 +570,47 @@ _LIKE_WORDS = ("christmas", "xmas", "x-mas", "navidad", "noel", "noël", "weihna
                "let it snow", "rudolph", "frosty", "drummer boy", "joy to the world", "santa",
                "carol", "holiday", "manger", "herald", "tannenbaum", "stille nacht", "merry")
 
+_LIKE_RE = re.compile("|".join(re.escape(w) for w in _LIKE_WORDS), re.IGNORECASE)
+
 _library_cache: Dict[str, Any] = {"at": 0.0, "db": None, "rows": None}
-_LIBRARY_SECONDS = 600.0
+_library_build_lock = threading.Lock()
+_library_warming: set[int] = set()
+_LIBRARY_SECONDS = 1800.0
 
 
-def library_tracks(database: Any = None, *, limit: int = 0, use_cache: bool = True) -> List[Dict[str, Any]]:
+def warm_library_tracks_bg(database: Any = None) -> None:
+    """Populate the holiday library cache in a background thread."""
+    database = _database(database)
+    if database is None:
+        return
+    key = id(database)
+    with _cache_lock:
+        if (_library_cache["db"] == key and _library_cache["rows"] is not None
+                and time.monotonic() - _library_cache["at"] < _LIBRARY_SECONDS):
+            return
+        if key in _library_warming:
+            return
+        _library_warming.add(key)
+
+    def _run() -> None:
+        try:
+            library_tracks(database, use_cache=True)
+        except Exception:  # noqa: BLE001 - optional background warm
+            logger.debug("holiday background warm failed", exc_info=True)
+        finally:
+            with _cache_lock:
+                _library_warming.discard(key)
+
+    threading.Thread(target=_run, daemon=True, name="holiday-library-warm").start()
+
+
+def library_tracks(
+    database: Any = None,
+    *,
+    limit: int = 0,
+    use_cache: bool = True,
+    cached_only: bool = False,
+) -> List[Dict[str, Any]]:
     """every owned library track that is holiday music: the keyword guess on
     titles and genres, plus the hand flags (a flag off takes a track out).
     rows: id, title, album, artist, album_id, artist_id, duration, cover"""
@@ -587,68 +623,93 @@ def library_tracks(database: Any = None, *, limit: int = 0, use_cache: bool = Tr
                 and time.monotonic() - _library_cache["at"] < _LIBRARY_SECONDS):
             rows = list(_library_cache["rows"])
             return rows[:limit] if limit else rows
-    overrides = load_overrides(database)
-    # one string a row, so each word is one LIKE (LIKE is case blind for ascii)
-    text = ("(COALESCE(t.title, '') || ' ' || COALESCE(al.title, '') || ' ' || COALESCE(al.genres, '')"
-            " || ' ' || COALESCE(ar.genres, '') || ' ' || COALESCE(ar.mood, '') || ' '"
-            " || COALESCE(ar.style, ''))")
-    likes = [f"{text} LIKE ?" for _ in _LIKE_WORDS]
-    params = [f"%{word}%" for word in _LIKE_WORDS]
-    on = {"artist": set(), "album": set(), "track": set()}
-    for (scope, mkey), value in overrides.items():
-        if value:
-            on[scope].add(mkey)
-    select = (
-        "SELECT t.id, t.title, al.title AS album, ar.name AS artist, t.album_id,"
-        " al.primary_artist_id AS artist_id, t.duration, COALESCE(al.image_url, ar.image_url) AS cover,"
-        " al.genres AS album_genres, ar.genres AS artist_genres, ar.mood, ar.style"
-        " FROM lib2_tracks t JOIN lib2_albums al ON al.id = t.album_id"
-        " JOIN lib2_artists ar ON ar.id = al.primary_artist_id"
-        " WHERE EXISTS (SELECT 1 FROM lib2_track_files f WHERE f.track_id = t.id"
-        " AND COALESCE(f.file_state, 'active') = 'active' AND f.path IS NOT NULL AND TRIM(f.path) <> '')")
-    found: Dict[int, Dict[str, Any]] = {}
-    try:
-        with database._get_connection() as conn:
-            def fetch(sql: str, args: List[Any]) -> List[Dict[str, Any]]:
-                cur = conn.execute(sql, args)
-                cols = [d[0] for d in cur.description]
-                return [dict(zip(cols, r, strict=False)) for r in cur.fetchall()]
-
-            conn_rows = fetch(f"{select} AND ({' OR '.join(likes)})", params)
-            # a hand flag no keyword would catch: every track of the flagged
-            # artist comes back, and resolve() keeps the flagged ones
-            names = {k.split("|")[0] for s in on.values() for k in s if k}
-            extra = []
-            if names:
-                ids = [r[0] for r in conn.execute("SELECT id, name FROM lib2_artists").fetchall()
-                       if norm(r[1]) in names]
-                for i in range(0, len(ids), 400):
-                    chunk = ids[i:i + 400]
-                    extra.extend(fetch(
-                        f"{select} AND al.primary_artist_id IN ({','.join('?' * len(chunk))})",
-                        chunk))
-    except Exception as exc:  # noqa: BLE001 - no library tables, no holiday music
-        logger.debug("holiday library read failed: %s", exc)
+    if cached_only:
+        warm_library_tracks_bg(database)
         return []
-    for row in conn_rows + extra:
-        if row["id"] in found:
-            continue
-        genres = _genre_list(row.pop("album_genres"))
-        artist_genres = [*_genre_list(row.pop("artist_genres"))[:1],
-                         *_genre_list(row.pop("mood"))[:1], *_genre_list(row.pop("style"))[:1]]
-        if resolve(row["title"], row["album"], row["artist"], genres, overrides, artist_genres)[0]:
-            found[row["id"]] = row
-    rows = sorted(found.values(), key=lambda r: (norm(r["artist"]), norm(r["album"]), r["id"]))
-    with _cache_lock:
-        _library_cache.update(at=time.monotonic(), db=key, rows=list(rows))
-    return rows[:limit] if limit else rows
+
+    with _library_build_lock:
+        with _cache_lock:
+            if (use_cache and _library_cache["db"] == key and _library_cache["rows"] is not None
+                    and time.monotonic() - _library_cache["at"] < _LIBRARY_SECONDS):
+                rows = list(_library_cache["rows"])
+                return rows[:limit] if limit else rows
+
+        overrides = load_overrides(database)
+        on = {"artist": set(), "album": set(), "track": set()}
+        for (scope, mkey), value in overrides.items():
+            if value:
+                on[scope].add(mkey)
+        flagged_artists = {k.split("|")[0] for s in on.values() for k in s if k}
+
+        cols = (
+            "id", "title", "album", "artist", "album_id", "artist_id",
+            "duration", "cover", "album_genres", "artist_genres", "mood", "style",
+        )
+        base_sql = (
+            "SELECT t.id, t.title, al.title AS album, ar.name AS artist, t.album_id,"
+            " al.primary_artist_id AS artist_id, t.duration, COALESCE(al.image_url, ar.image_url) AS cover,"
+            " al.genres AS album_genres, ar.genres AS artist_genres, ar.mood, ar.style"
+            " FROM lib2_tracks t JOIN lib2_albums al ON al.id = t.album_id"
+            " JOIN lib2_artists ar ON ar.id = al.primary_artist_id"
+        )
+        candidates: List[Dict[str, Any]] = []
+        active_ids: set[int] = set()
+        try:
+            with database._get_connection() as conn:
+                for raw in conn.execute(base_sql):
+                    # Fast single-pass compiled regex over title/album/genres/mood/style
+                    haystack = " ".join(
+                        str(v) for v in (raw[1], raw[2], raw[8], raw[9], raw[10], raw[11]) if v
+                    )
+                    if (haystack and _LIKE_RE.search(haystack)) or (
+                        flagged_artists and norm(raw[3] or "") in flagged_artists
+                    ):
+                        candidates.append(dict(zip(cols, raw, strict=False)))
+
+                if candidates:
+                    cand_ids = [int(r["id"]) for r in candidates]
+                    for i in range(0, len(cand_ids), 400):
+                        chunk = cand_ids[i:i + 400]
+                        placeholders = ",".join("?" * len(chunk))
+                        for r in conn.execute(
+                            f"SELECT DISTINCT track_id FROM lib2_track_files"
+                            f" WHERE track_id IN ({placeholders})"
+                            f" AND COALESCE(file_state, 'active') = 'active'"
+                            f" AND path IS NOT NULL AND TRIM(path) <> ''",
+                            chunk,
+                        ):
+                            active_ids.add(int(r[0]))
+        except Exception as exc:  # noqa: BLE001 - no library tables, no holiday music
+            logger.debug("holiday library read failed: %s", exc)
+            return []
+
+        found: Dict[int, Dict[str, Any]] = {}
+        for row in candidates:
+            tid = int(row["id"])
+            if tid in found or tid not in active_ids:
+                continue
+            genres = _genre_list(row.pop("album_genres"))
+            artist_genres = [*_genre_list(row.pop("artist_genres"))[:1],
+                             *_genre_list(row.pop("mood"))[:1], *_genre_list(row.pop("style"))[:1]]
+            if resolve(row["title"], row["album"], row["artist"], genres, overrides, artist_genres)[0]:
+                found[tid] = row
+        rows = sorted(found.values(), key=lambda r: (norm(r["artist"]), norm(r["album"]), r["id"]))
+        with _cache_lock:
+            _library_cache.update(at=time.monotonic(), db=key, rows=list(rows))
+        return rows[:limit] if limit else rows
 
 
-def holiday_mix(database: Any = None, *, size: int = 50, seed: Any = None) -> List[Dict[str, Any]]:
+def holiday_mix(
+    database: Any = None,
+    *,
+    size: int = 50,
+    seed: Any = None,
+    cached_only: bool = False,
+) -> List[Dict[str, Any]]:
     """a shuffled mix of the library's holiday music, three songs an artist
     at most. the same day gives the same mix"""
     import random
-    rows = library_tracks(database)
+    rows = library_tracks(database, cached_only=cached_only)
     rng = random.Random(str(seed if seed is not None else date.today().isoformat()))
     rng.shuffle(rows)
     out, per = [], {}
