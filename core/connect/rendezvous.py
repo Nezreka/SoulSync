@@ -23,6 +23,7 @@ import ssl
 import threading
 import time
 
+from . import answer as connect_answer
 from . import dns_labels
 from .acme import CertificateStore, Dns01Broker, RequestsHttp, ensure_certificate as _acme_ensure
 from .ctwatch import check_ct_log
@@ -274,6 +275,66 @@ def _is_live(db, code_hash_hex: str) -> bool:
     except Exception:  # noqa: BLE001
         return False
     return row is not None
+
+
+# -- pairing on the home network, no connect service ------------------------------
+#
+# an app on the same network asks this server directly for the sealed answer the
+# connect service would have relayed: the same build_sealed_answer, so the app
+# runs the same verification (signature, lookup_id, code_hash inside the payload,
+# hpke info bound to the code_hash) and the code stays the authorisation.
+#
+# nothing that identifies the code crosses the network: the app names it by a
+# one-way selector of its code_hash, and only something that knows the
+# code_hash can seal an answer the app will open. a box on the network that
+# answers instead cannot. the raw code is still only ever sent to /redeem, over
+# the pinned https the answer sets up.
+
+LOCAL_SELECTOR_LABEL = b"soulsync-connect-local-selector-v1\n"
+
+
+def local_selector(code_hash_hex: str) -> str:
+    """the name an app gives a code on the home network: 32 hex chars of
+    SHA-256(label || code_hash). it reveals neither the code nor its hash."""
+    import hashlib
+
+    return hashlib.sha256(LOCAL_SELECTOR_LABEL + str(code_hash_hex).encode("ascii")).hexdigest()[:32]
+
+
+def local_hello(get_database, config_manager) -> dict | None:
+    """what a probe on the home network learns: that this is a SoulSync that
+    can pair, and its public fingerprint for the human compare. None until the
+    server has a certificate (an answer the app can't pin is worse than none)."""
+    identity, store = _identity_and_store(get_database, config_manager)
+    if not store.fingerprint():
+        return None
+    return {"soulsync": True, "v": 1, "fingerprint": identity.fingerprint,
+            "lookup_id": identity.lookup_id, "https_port": connect_tls_port(config_manager)}
+
+
+def local_answer(get_database, config_manager, selector: str, reply_key: bytes) -> bytes | None:
+    """the sealed answer for the live code ``selector`` names, sealed to the
+    app's one-time key; None for no such live code, a bad key, or no certificate."""
+    import hmac
+
+    sel = str(selector or "").strip().lower()
+    if len(sel) != 32 or len(reply_key or b"") != 32:
+        return None
+    identity, store = _identity_and_store(get_database, config_manager)
+    fingerprint = store.fingerprint()
+    if not fingerprint:
+        return None
+    for code_hash_hex, _ttl in _registrations(get_database()):
+        if hmac.compare_digest(local_selector(code_hash_hex), sel):
+            addresses = build_address_list(
+                identity,
+                observed_public_ip=_best_public_ip(None),
+                lan_ips=_lan_ips_with_hint(config_manager),
+                port=connect_tls_port(config_manager),
+                external_port=_upnp_mapper.external_port if _upnp_mapper else None,
+            )
+            return connect_answer.build_sealed_answer(identity, code_hash_hex, addresses, fingerprint, reply_key)
+    return None
 
 
 # -- lifecycle ------------------------------------------------------------------

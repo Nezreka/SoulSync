@@ -401,6 +401,66 @@ def _secure_enough() -> bool:
     return ip.startswith("127.") or ip == "::1" or is_home_address(ip)
 
 
+_local_lookup_limiter = AttemptLimiter(max_attempts=10, window_seconds=60)
+
+
+def _home_network_request() -> bool:
+    """this machine or the home network, https or not: the local pairing routes
+    answer nothing to the internet."""
+    from core.connect.addresses import is_home_address
+    ip = request.remote_addr or ""
+    return ip.startswith("127.") or ip == "::1" or is_home_address(ip)
+
+
+@bp.route("/api/devices/local/hello", methods=["GET"])
+@public
+def local_hello():
+    """an app on the home network probing for this server, to pair without the
+    connect service. home network only; nothing secret, just the fingerprint."""
+    if not _home_network_request():
+        return jsonify({"success": False, "error": "home_network_only"}), 403
+    from core.connect import rendezvous
+    try:
+        hello = rendezvous.local_hello(get_database, config_manager)
+    except Exception:  # noqa: BLE001
+        logger.debug("local pairing hello failed", exc_info=True)
+        hello = None
+    if hello is None:
+        return jsonify({"success": False, "error": "not_ready",
+                        "message": "This server is still setting up pairing."}), 503
+    return jsonify({"success": True, **hello})
+
+
+@bp.route("/api/devices/local/lookup", methods=["POST"])
+@public
+def local_lookup():
+    """{selector, reply_key} -> {sealed}: the sealed answer the connect service
+    would relay, for an app on the home network (core/connect/rendezvous.py
+    local_answer). the app verifies it the same way; it still redeems the code
+    over the pinned https the answer sets up. every failure reads the same."""
+    if not _home_network_request():
+        return jsonify({"success": False, "error": "home_network_only"}), 403
+    ip = request.remote_addr or "unknown"
+    now = time.time()
+    locked, retry = _local_lookup_limiter.is_locked(ip, now)
+    if locked:
+        return (jsonify({"success": False, "error": "rate_limited", "retry_after_seconds": retry}),
+                429, {"Retry-After": str(retry)})
+    body = request.get_json(silent=True) or {}
+    from core.connect import rendezvous
+    from core.connect.identity import b64url_decode, b64url_encode
+    sealed = None
+    try:
+        reply_key = b64url_decode(str(body.get("reply_key") or ""))
+        sealed = rendezvous.local_answer(get_database, config_manager, str(body.get("selector") or ""), reply_key)
+    except Exception:  # noqa: BLE001 - a malformed request is a failed lookup
+        logger.debug("local pairing lookup failed", exc_info=True)
+    if sealed is None:
+        _local_lookup_limiter.record_failure(ip, now)
+        return jsonify({"success": False, "error": "lookup_failed"}), 404
+    return jsonify({"success": True, "sealed": b64url_encode(sealed)})
+
+
 @bp.route("/api/devices/redeem", methods=["POST"])
 @public
 def redeem_code():

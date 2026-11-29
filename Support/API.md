@@ -287,6 +287,8 @@ Admin:
 Open, no sign-in (these pass the login, launch PIN and profile gates):
 
 - `POST /api/devices/redeem` `{code, name, platform?, app?}`: `201 {token, device_id, pick_seconds, server: {lookup_id, fingerprint, public_key}}`. Burns the code; the token is shown this once and starts unprofiled. Every bad code answers `404 unknown_or_expired_code` the same way. Wrong codes from one address are held to 10 a minute (`429`, `Retry-After`), and 5 wrong tries on one code lock it. Plain http only works from this machine or the home network; anything else gets `403 https_required`.
+- `GET /api/devices/local/hello`: `{soulsync: true, v, fingerprint, lookup_id, https_port}`. How an app on the same network finds this server to pair without connect.ssync.net. Home network only (`403 home_network_only` otherwise); `503 not_ready` until the server has its certificate.
+- `POST /api/devices/local/lookup` `{selector, reply_key}`: `{sealed}`, the same sealed, signed answer connect.ssync.net would relay, so the app verifies it the same way and still redeems the code over the pinned https it sets up. `selector` is the first 32 hex of SHA-256(`soulsync-connect-local-selector-v1\n` + code_hash); neither the code nor its hash is sent. Home network only, 10 failed lookups a minute per address (`429`).
 - `GET /api/devices/reachability/<nonce>`: the one-time probe URL. `{soulsync_probe: <nonce>}` (a small page for a browser) while the probe lives, else `404`.
 
 The device itself:
