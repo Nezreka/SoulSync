@@ -54,6 +54,7 @@ OPTED_IN = {
     "player.continue_rail": A.PLAYBACK,
     "player.video_catalog": A.PLAYBACK,
     "player.youtube_poster": A.PLAYBACK,
+    "video_api.video_discover_morelike": A.PLAYBACK,
     "player.collections": A.PLAYBACK,
     "player.youtube_home": A.PLAYBACK,
     "player.youtube_channel": A.PLAYBACK,

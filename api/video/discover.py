@@ -87,7 +87,10 @@ def register_routes(bp):
             logger.exception("discover taste failed")
             return jsonify({"movie": [], "show": []})
 
+    from core.connect.device_gate import device_playback
+
     @bp.route("/discover/morelike", methods=["GET"])
+    @device_playback
     def video_discover_morelike():
         """'More like <owned title>' rails — TMDB recommendations seeded from a few
         random titles you already own (interleaved movie/show, max 3 rails)."""
