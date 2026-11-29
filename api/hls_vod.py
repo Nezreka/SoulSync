@@ -7,6 +7,7 @@ from typing import Optional
 
 from flask import Blueprint, jsonify, request, send_from_directory
 
+from core.connect.device_access import device_playback
 from core.permissions import requires_any
 from core.player import hls_vod
 
@@ -26,6 +27,7 @@ def _video_file_path(kind: str, item_id: int) -> Optional[str]:
 
 
 @bp.route("/api/player/hls/capabilities", methods=["GET"])
+@device_playback
 @requires_any(*VIEWER_SECTIONS)
 def hls_capabilities():
     mgr = hls_vod.get_hls_manager()
@@ -41,6 +43,7 @@ def hls_capabilities():
 
 
 @bp.route("/api/player/hls/start", methods=["POST"])
+@device_playback
 @requires_any(*VIEWER_SECTIONS)
 def hls_start():
     body = request.get_json(silent=True) or {}
@@ -76,6 +79,7 @@ def hls_start():
 
 
 @bp.route("/api/player/hls/<session_id>/<path:filename>", methods=["GET"])
+@device_playback
 @requires_any(*VIEWER_SECTIONS)
 def hls_serve_file(session_id: str, filename: str):
     if "/" in filename or "\\" in filename or ".." in filename:
@@ -96,6 +100,7 @@ def hls_serve_file(session_id: str, filename: str):
 
 
 @bp.route("/api/player/hls/<session_id>", methods=["DELETE"])
+@device_playback
 @requires_any(*VIEWER_SECTIONS)
 def hls_stop(session_id: str):
     hls_vod.get_hls_manager().stop(session_id)

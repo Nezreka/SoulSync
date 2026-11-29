@@ -14,6 +14,7 @@ import time
 
 from flask import Blueprint, g, jsonify, request, send_from_directory
 
+from core.connect.device_access import device_playback
 from core.permissions import requires_any
 from core.player.live import dvr, hdhomerun, refresh, relay, store
 from core.profile_context import admin_only
@@ -109,6 +110,7 @@ def live_hdhomerun_discover():
 # ── channels & EPG ───────────────────────────────────────────────────────
 
 @bp.route("/api/live/channels", methods=["GET"])
+@device_playback
 @requires_any(*VIEWER_SECTIONS)
 def live_channels_list():
     include_disabled = (request.args.get("all") == "1") and bool(getattr(g, "is_admin", False))
@@ -127,6 +129,7 @@ def live_channel_update(channel_id):
 
 
 @bp.route("/api/live/programs", methods=["GET"])
+@device_playback
 @requires_any(*VIEWER_SECTIONS)
 def live_programs_window():
     now = time.time()
@@ -144,6 +147,7 @@ def live_programs_window():
 # ── tuning & shared HLS relay ────────────────────────────────────────────
 
 @bp.route("/api/live/tune/<channel_id>", methods=["POST"])
+@device_playback
 @requires_any(*VIEWER_SECTIONS)
 def live_tune(channel_id):
     ch = store.get_channel(_db(), channel_id)
@@ -158,6 +162,7 @@ def live_tune(channel_id):
 
 
 @bp.route("/api/live/leave/<channel_id>", methods=["POST"])
+@device_playback
 @requires_any(*VIEWER_SECTIONS)
 def live_leave(channel_id):
     relay.get_supervisor().leave(channel_id, _viewer_id())
@@ -165,6 +170,7 @@ def live_leave(channel_id):
 
 
 @bp.route("/api/live/stream/<channel_id>/<path:filename>", methods=["GET"])
+@device_playback
 @requires_any(*VIEWER_SECTIONS)
 def live_stream_file(channel_id, filename):
     if "/" in filename or "\\" in filename or ".." in filename:
@@ -185,6 +191,7 @@ def live_stream_file(channel_id, filename):
 
 
 @bp.route("/api/live/heartbeat/<channel_id>", methods=["POST"])
+@device_playback
 @requires_any(*VIEWER_SECTIONS)
 def live_heartbeat(channel_id):
     work_dir = relay.get_supervisor().touch(channel_id, _viewer_id())
@@ -194,6 +201,7 @@ def live_heartbeat(channel_id):
 
 
 @bp.route("/api/live/sessions/<channel_id>/timeshift", methods=["GET"])
+@device_playback
 @requires_any(*VIEWER_SECTIONS)
 def live_timeshift(channel_id):
     info = relay.get_supervisor().timeshift_status(channel_id)
@@ -242,6 +250,7 @@ def live_dvr_rules_delete(rule_id):
 
 
 @bp.route("/api/live/dvr/recordings", methods=["GET"])
+@device_playback
 @requires_any(*VIEWER_SECTIONS)
 def live_dvr_recordings_list():
     status = request.args.get("status")

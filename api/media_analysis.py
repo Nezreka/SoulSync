@@ -11,6 +11,7 @@ from typing import Optional
 from flask import Blueprint, jsonify, request, send_file
 
 from core.analysis import music_analysis, sonic
+from core.connect.device_access import device_playback
 from core.permissions import requires_any
 from core.profile_context import admin_only
 from core.video import trickplay
@@ -52,6 +53,7 @@ def _video_file_path(kind: str, item_id: int) -> Optional[str]:
 # ── music analysis (waveform, transitions, BPM, key) ─────────────────────
 
 @bp.route("/api/analysis/track/<int:track_id>", methods=["GET"])
+@device_playback
 @requires_any(*VIEWER_SECTIONS)
 def get_track_analysis(track_id: int):
     data = music_analysis.get_track_analysis(_music_db(), track_id)
@@ -80,6 +82,7 @@ def run_track_analysis(track_id: int):
 # ── sonic similarity & sonic adventure ───────────────────────────────────
 
 @bp.route("/api/analysis/track/<int:track_id>/similar", methods=["GET"])
+@device_playback
 @requires_any(*VIEWER_SECTIONS)
 def get_similar_tracks(track_id: int):
     try:
@@ -91,6 +94,7 @@ def get_similar_tracks(track_id: int):
 
 
 @bp.route("/api/analysis/sonic-adventure", methods=["GET"])
+@device_playback
 @requires_any(*VIEWER_SECTIONS)
 def get_sonic_adventure():
     try:
@@ -108,6 +112,7 @@ def get_sonic_adventure():
 # ── video trickplay seek thumbnails ──────────────────────────────────────
 
 @bp.route("/api/analysis/video/<kind>/<int:item_id>/trickplay", methods=["GET"])
+@device_playback
 @requires_any(*VIEWER_SECTIONS)
 def get_trickplay(kind: str, item_id: int):
     vpath = _video_file_path(kind, item_id)
@@ -122,6 +127,7 @@ def get_trickplay(kind: str, item_id: int):
 
 
 @bp.route("/api/analysis/video/<kind>/<int:item_id>/trickplay/<int:sprite_idx>.jpg", methods=["GET"])
+@device_playback
 @requires_any(*VIEWER_SECTIONS)
 def get_trickplay_sprite(kind: str, item_id: int, sprite_idx: int):
     vpath = _video_file_path(kind, item_id)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from flask import Blueprint, jsonify, request
 
+from core.connect.device_access import device_playback
 from core.permissions import requires_any
 from core.profile_context import admin_only
 from core.video.subtitles import autosync, sync_preview, translate
@@ -13,6 +14,7 @@ VIEWER_SECTIONS = ("movies.access", "tv.access")
 
 
 @bp.route("/api/video/subtitles/capabilities", methods=["GET"])
+@device_playback
 @requires_any(*VIEWER_SECTIONS)
 def subtitle_capabilities():
     return jsonify({
