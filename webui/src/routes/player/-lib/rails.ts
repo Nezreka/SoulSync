@@ -28,8 +28,6 @@ import {
   libraryThumb,
   posterSet,
   remoteImage,
-  stillSet,
-  WIDE_SIZES,
   youtubeThumb,
   type ImgSize,
 } from './images';
@@ -306,11 +304,12 @@ export function recentEpisodeCards(
     key: `episode:${e.id}`,
     title: e.show_title,
     subtitle: `S${e.season_number} E${e.episode_number}${e.title ? ` · ${e.title}` : ''}`,
-    ...(e.has_still
-      ? { art: stillSet(e.id).src, artSet: stillSet(e.id).srcSet, artSizes: WIDE_SIZES }
-      : { art: posterUrl('show', e.show_id, 342) }),
+    // the season's poster, else the show's, like plex: not the episode still
+    ...(e.has_season_poster && e.season_id
+      ? posterArt('season', e.season_id)
+      : posterArt('show', e.show_id)),
     href: `/player/tv/${e.show_id}`,
-    shape: 'wide' as const,
+    shape: 'poster' as const,
   }));
 }
 
@@ -331,9 +330,11 @@ export function recentYoutubeCards(videos: readonly CatalogYoutube[], limit = 20
     key: `youtube:${v.id}`,
     title: v.title,
     subtitle: v.channel_title ?? undefined,
-    art: youtubeThumb(v.thumbnail_url, 'card', v.id),
+    // the year's season poster soulsync composed for the channel, like the tv
+    // app; the still when the server is older and sends none
+    art: v.season_poster ? appURL(v.season_poster) : youtubeThumb(v.thumbnail_url, 'card', v.id),
     href: v.channel_id ? `/player/youtube/${encodeURIComponent(v.channel_id)}` : '/player/youtube',
-    shape: 'wide' as const,
+    shape: (v.season_poster ? 'poster' : 'wide') as 'poster' | 'wide',
     badge: v.duration_seconds ? clockDurationShort(v.duration_seconds) : undefined,
   }));
 }
@@ -346,7 +347,7 @@ export function bookCover(book: OwnedBook, size: ImgSize = 'card'): string {
     : appURL(`/api/audiobooks/library/${encodeURIComponent(book.asin)}/cover`);
 }
 
-function posterArt(kind: 'movie' | 'show', id: number) {
+function posterArt(kind: 'movie' | 'show' | 'season', id: number) {
   const set = posterSet(kind, id);
   return { art: set.src, artSet: set.srcSet, artSizes: CARD_SIZES };
 }

@@ -75,6 +75,9 @@ export interface CatalogRecentEpisode {
   added_at: string | null;
   /** its length, for the guide's premiere slot */
   runtime_seconds?: number | null;
+  /** the season's own poster, when it has one: home rows show it like plex */
+  season_id?: number | null;
+  has_season_poster?: boolean;
 }
 
 export interface CatalogYoutube {
@@ -88,6 +91,8 @@ export interface CatalogYoutube {
   channel_id: string | null;
   channel_title: string | null;
   added_at: string | null;
+  /** the year's season poster soulsync wrote next to the download (api/player.py) */
+  season_poster?: string | null;
 }
 
 /**
