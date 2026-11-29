@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, Response, jsonify, request, stream_with_context
+import requests
 
 from core.permissions import requires_any
+from core.player import trailer_stream as TS
 from core.player import video_playlists as VP
 from core.profile_context import get_current_profile_id
 
@@ -123,3 +125,61 @@ def video_playlists_remove_item(playlist_id: int, entry_id: int):
     if not VP.remove_item(_pdb(), _pid(), playlist_id, entry_id):
         return jsonify({"success": False, "error": "Item not found."}), 404
     return jsonify({"success": True})
+
+
+# ── In-App Trailer Stream Proxy ──────────────────────────────────────────
+
+@bp.route("/api/player/trailer/<youtube_key>/stream", methods=["GET", "HEAD"])
+@requires_any(*VIDEO_SECTIONS)
+def player_trailer_stream(youtube_key: str):
+    """Proxy a resolved YouTube trailer stream with Range support for in-app playback."""
+    resolved = TS.resolve_trailer(youtube_key)
+    if not resolved:
+        return jsonify({"success": False, "error": "Trailer stream unavailable."}), 404
+
+    req_headers = dict(resolved.headers)
+    range_hdr = request.headers.get("Range")
+    if range_hdr:
+        req_headers["Range"] = range_hdr
+
+    try:
+        upstream = requests.get(
+            resolved.url,
+            headers=req_headers,
+            stream=True,
+            timeout=(10, 30),
+        )
+    except requests.RequestException:
+        return jsonify({"success": False, "error": "Could not reach trailer stream."}), 502
+
+    if upstream.status_code >= 400:
+        upstream.close()
+        return jsonify({"success": False, "error": f"Upstream returned {upstream.status_code}"}), 502
+
+    resp_headers: dict[str, str] = {
+        "Content-Type": upstream.headers.get("Content-Type", resolved.content_type),
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "private, max-age=300",
+    }
+    for hdr in ("Content-Length", "Content-Range"):
+        val = upstream.headers.get(hdr)
+        if val:
+            resp_headers[hdr] = val
+
+    if request.method == "HEAD":
+        upstream.close()
+        return Response(b"", status=upstream.status_code, headers=resp_headers)
+
+    def _generate():
+        try:
+            for chunk in upstream.iter_content(chunk_size=65536):
+                if chunk:
+                    yield chunk
+        finally:
+            upstream.close()
+
+    return Response(
+        stream_with_context(_generate()),
+        status=upstream.status_code,
+        headers=resp_headers,
+    )

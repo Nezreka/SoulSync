@@ -74,3 +74,42 @@ def test_video_playlists_crud_and_profile_isolation(tmp_path):
     assert VP.get_playlist(pdb, 1, pl["id"])["item_count"] == 1
     assert VP.delete_playlist(pdb, 1, pl["id"]) is True
     assert VP.list_playlists(pdb, 1) == []
+
+
+def test_trailer_stream_resolver_validates_and_caches():
+    from core.player import trailer_stream as TS
+
+    TS.clear_cache()
+    assert TS.validate_key("bad/key") is None
+    assert TS.validate_key("dQw4w9WgXcQ") == "dQw4w9WgXcQ"
+
+    calls = {"n": 0}
+
+    class FakeYDL:
+        def __init__(self, opts):
+            self.opts = opts
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def extract_info(self, url, download=False):
+            calls["n"] += 1
+            return {
+                "title": "Official Trailer",
+                "duration": 142,
+                "url": "https://cdn.example.com/trailer.mp4",
+                "ext": "mp4",
+                "http_headers": {"User-Agent": "test-agent"},
+            }
+
+    first = TS.resolve_trailer("dQw4w9WgXcQ", ydl_factory=FakeYDL)
+    second = TS.resolve_trailer("dQw4w9WgXcQ", ydl_factory=FakeYDL)
+    assert first is not None
+    assert first.url == "https://cdn.example.com/trailer.mp4"
+    assert first.content_type == "video/mp4"
+    assert second == first
+    assert calls["n"] == 1
+    TS.clear_cache()
