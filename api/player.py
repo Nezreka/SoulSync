@@ -462,7 +462,7 @@ def youtube_poster(video_id):
     SoulSync saves alongside downloaded YouTube videos, falling back to the
     channel avatar URL when no local file is reachable."""
     import os
-    from flask import abort, redirect, send_file
+    from flask import Response, abort, send_file
     from core.video.path_resolver import resolve_video_file_path, video_base_dirs
 
     vid = str(video_id or "").strip()
@@ -513,10 +513,24 @@ def youtube_poster(video_id):
                     resp.headers["Cache-Control"] = "public, max-age=3600"
                     return resp
 
-    if avatar_url and (avatar_url.startswith("http://") or avatar_url.startswith("https://")):
-        if "yt3.googleusercontent.com/" in avatar_url and avatar_url.endswith("=s0"):
+    # stream the avatar from here, never redirect: the app loads server images
+    # through a client pinned to this server's cert, so a hop to google's host
+    # fails tls and the tile draws blank. youtube avatar hosts only.
+    from urllib.parse import urlparse
+    host = (urlparse(avatar_url or "").hostname or "").lower()
+    if host in ("yt3.googleusercontent.com", "yt3.ggpht.com"):
+        if avatar_url.endswith("=s0"):
             avatar_url = avatar_url[:-3] + "=s512"
-        return redirect(avatar_url, code=302)
+        try:
+            import requests
+            r = requests.get(avatar_url, timeout=8)
+            ctype = r.headers.get("Content-Type", "")
+            if r.status_code == 200 and ctype.startswith("image/"):
+                resp = Response(r.content, mimetype=ctype.split(";")[0])
+                resp.headers["Cache-Control"] = "public, max-age=3600"
+                return resp
+        except Exception:  # noqa: BLE001 - a missing avatar is a 404, not a 500
+            logger.debug("youtube poster avatar fetch failed for %s", vid, exc_info=True)
     abort(404)
 
 
