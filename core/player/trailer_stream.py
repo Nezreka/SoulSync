@@ -38,15 +38,7 @@ def validate_key(key: str | None) -> str | None:
 
 
 def _pick_stream(info: dict[str, Any]) -> tuple[str | None, str, dict[str, str]]:
-    """Choose a single progressive audio+video URL from yt-dlp info."""
-    direct = info.get("url")
-    if isinstance(direct, str) and direct.startswith(("http://", "https://")):
-        ext = str(info.get("ext") or "mp4").lower()
-        ctype = "video/webm" if ext == "webm" else "video/mp4"
-        raw_hdrs = info.get("http_headers") or {}
-        hdrs = {str(k): str(v) for k, v in raw_hdrs.items() if isinstance(k, str) and v is not None}
-        return direct, ctype, hdrs
-
+    """Choose a single progressive audio+video HTTPS URL from yt-dlp info."""
     formats = info.get("formats") or []
     best_fmt: dict[str, Any] | None = None
     best_score = -1
@@ -55,6 +47,9 @@ def _pick_stream(info: dict[str, Any]) -> tuple[str | None, str, dict[str, str]]
             continue
         url = fmt.get("url")
         if not isinstance(url, str) or not url.startswith(("http://", "https://")):
+            continue
+        protocol = str(fmt.get("protocol") or "").lower()
+        if protocol and protocol not in ("https", "http"):
             continue
         vcodec = str(fmt.get("vcodec") or "none")
         acodec = str(fmt.get("acodec") or "none")
@@ -69,13 +64,22 @@ def _pick_stream(info: dict[str, Any]) -> tuple[str | None, str, dict[str, str]]
             best_score = score
             best_fmt = fmt
 
-    if not best_fmt:
-        return None, "video/mp4", {}
-    ext = str(best_fmt.get("ext") or "mp4").lower()
-    ctype = "video/webm" if ext == "webm" else "video/mp4"
-    raw_hdrs = best_fmt.get("http_headers") or info.get("http_headers") or {}
-    hdrs = {str(k): str(v) for k, v in raw_hdrs.items() if isinstance(k, str) and v is not None}
-    return str(best_fmt["url"]), ctype, hdrs
+    if best_fmt:
+        ext = str(best_fmt.get("ext") or "mp4").lower()
+        ctype = "video/webm" if ext == "webm" else "video/mp4"
+        raw_hdrs = best_fmt.get("http_headers") or info.get("http_headers") or {}
+        hdrs = {str(k): str(v) for k, v in raw_hdrs.items() if isinstance(k, str) and v is not None}
+        return str(best_fmt["url"]), ctype, hdrs
+
+    direct = info.get("url")
+    if isinstance(direct, str) and direct.startswith(("http://", "https://")):
+        ext = str(info.get("ext") or "mp4").lower()
+        ctype = "video/webm" if ext == "webm" else "video/mp4"
+        raw_hdrs = info.get("http_headers") or {}
+        hdrs = {str(k): str(v) for k, v in raw_hdrs.items() if isinstance(k, str) and v is not None}
+        return direct, ctype, hdrs
+
+    return None, "video/mp4", {}
 
 
 def resolve_trailer(key: str, *, ydl_factory: Any = None) -> ResolvedTrailer | None:
@@ -99,16 +103,12 @@ def resolve_trailer(key: str, *, ydl_factory: Any = None) -> ResolvedTrailer | N
             return None
 
     opts = {
-        "format": (
-            "best[ext=mp4][acodec!=none][vcodec!=none][height<=1080]/"
-            "best[acodec!=none][vcodec!=none][height<=1080]/"
-            "best[acodec!=none][vcodec!=none]/best"
-        ),
         "quiet": True,
         "no_warnings": True,
         "noplaylist": True,
         "skip_download": True,
         "socket_timeout": 15,
+        "extractor_args": {"youtube": {"player_client": ["ios", "android", "web"]}},
     }
     try:
         with ydl_factory(opts) as ydl:
