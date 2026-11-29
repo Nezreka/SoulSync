@@ -147,6 +147,7 @@ def _ctx(dl: dict) -> dict:
         "video_title": sc.get("video_title"),
         "published_at": sc.get("published_at"),
         "youtube_id": sc.get("youtube_id"),
+        "picked_by_user": bool(sc.get("picked_by_user")),
         # the scene (TVDB) numbering, when it differs (core/video/numbering.py)
         "alt_season": sc.get("alt_season"),
         "alt_episode": sc.get("alt_episode"),
@@ -390,7 +391,7 @@ def plan_import(dl: dict, src_path: str, *, list_dir: Callable, probe: dict | No
             return _reject("Looks like a sample, not the feature", bad_release=True)
         if scope not in ("movie", "episode", "youtube"):
             return _reject("Season/complete packs need manual import")
-        if scope in ("movie", "episode"):
+        if scope in ("movie", "episode") and not ctx.get("picked_by_user"):
             other = _names_other_title(dl, name, probe, want_titles)
             if other:
                 return _reject("This is %s, not %s" % (other, ctx.get("title") or "this title"),

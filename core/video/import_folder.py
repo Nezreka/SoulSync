@@ -366,7 +366,7 @@ def _identity(g: Dict[str, Any], m: Dict[str, Any], override: Optional[Dict[str,
             ident["scope"] = "movie" if kind == "movie" else ("series" if g.get("episodes") and g.get("scope") == "series" else "episode")
         ident.update({"kind": kind, "tmdb_id": o.get("tmdb_id"), "title": o.get("title") or ident["title"],
                       "year": o.get("year") if o.get("year") not in ("", None) else None,
-                      "poster_url": o.get("poster_url")})
+                      "poster_url": o.get("poster_url"), "picked": True})
         if ident["scope"] == "episode":
             for k in ("season", "episode"):
                 if o.get(k) not in (None, ""):
@@ -417,6 +417,10 @@ def import_entry(db, entry: Dict[str, Any], ident: Dict[str, Any], *,
         scope = ident["scope"]
         ctx = {"scope": scope, "title": ident.get("title"), "year": ident.get("year"),
                "via": "import_folder"}
+        if ident.get("picked"):
+            # the user said what this is: a file name that reads as another
+            # title ('S01E07 - Prison Without Walls') must not overrule them
+            ctx["picked_by_user"] = True
         if scope == "episode":
             ctx.update({"season": ident["season"], "episode": ident["episode"]})
         src = (entry.get("main") or _main_file(entry.get("files") or [])) if scope != "series" else None
