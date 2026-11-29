@@ -486,9 +486,116 @@ def merge_media_server_continue(
                             "updated_at": _iso(srv_ts) if srv_ts else None,
                         },
                     )
+
+                # 4. Plex-style "On Deck / Next Up": recently finished episode N -> next unwatched owned episode N+1
+                if watcher_rows is not None:
+                    nd_rows = conn.execute(
+                        """WITH last_w AS (
+                               SELECT e.show_id, e.season_number, e.episode_number, w.last_viewed_at,
+                                      ROW_NUMBER() OVER (
+                                          PARTITION BY e.show_id
+                                          ORDER BY w.last_viewed_at DESC, e.season_number DESC, e.episode_number DESC
+                                      ) AS rn
+                               FROM video_watch_state w
+                               JOIN episodes e ON e.id = w.item_id
+                               WHERE w.profile_id = ? AND w.kind = 'episode'
+                                 AND w.play_count > 0 AND w.last_viewed_at IS NOT NULL AND e.season_number > 0
+                           )
+                           SELECT e2.id, e2.show_id, s.title, e2.season_id, e2.season_number,
+                                  e2.episode_number, e2.title, e2.runtime_minutes,
+                                  se.poster_url IS NOT NULL, lw.last_viewed_at
+                           FROM last_w lw
+                           JOIN shows s ON s.id = lw.show_id
+                           JOIN episodes e2 ON e2.show_id = lw.show_id
+                           LEFT JOIN seasons se ON se.id = e2.season_id
+                           LEFT JOIN video_watch_state w2
+                               ON w2.profile_id = ? AND w2.kind = 'episode' AND w2.item_id = e2.id
+                           WHERE lw.rn = 1 AND e2.has_file = 1 AND e2.season_number > 0
+                             AND COALESCE(w2.play_count, 0) = 0
+                             AND (e2.season_number > lw.season_number
+                                  OR (e2.season_number = lw.season_number AND e2.episode_number > lw.episode_number))
+                           ORDER BY lw.last_viewed_at DESC, e2.season_number ASC, e2.episode_number ASC
+                           LIMIT ?""",
+                        (int(watcher_rows), int(watcher_rows), cap * 3),
+                    ).fetchall()
+                else:
+                    nd_rows = conn.execute(
+                        """WITH last_w AS (
+                               SELECT show_id, season_number, episode_number, last_viewed_at,
+                                      ROW_NUMBER() OVER (
+                                          PARTITION BY show_id
+                                          ORDER BY last_viewed_at DESC, season_number DESC, episode_number DESC
+                                      ) AS rn
+                               FROM episodes
+                               WHERE play_count > 0 AND last_viewed_at IS NOT NULL AND season_number > 0
+                           )
+                           SELECT e2.id, e2.show_id, s.title, e2.season_id, e2.season_number,
+                                  e2.episode_number, e2.title, e2.runtime_minutes,
+                                  se.poster_url IS NOT NULL, lw.last_viewed_at
+                           FROM last_w lw
+                           JOIN shows s ON s.id = lw.show_id
+                           JOIN episodes e2 ON e2.show_id = lw.show_id
+                           LEFT JOIN seasons se ON se.id = e2.season_id
+                           WHERE lw.rn = 1 AND e2.has_file = 1 AND e2.season_number > 0
+                             AND COALESCE(e2.play_count, 0) = 0
+                             AND (e2.season_number > lw.season_number
+                                  OR (e2.season_number = lw.season_number AND e2.episode_number > lw.episode_number))
+                           ORDER BY lw.last_viewed_at DESC, e2.season_number ASC, e2.episode_number ASC
+                           LIMIT ?""",
+                        (cap * 3,),
+                    ).fetchall()
+                seen_on_deck_shows = set()
+                for r in nd_rows:
+                    eid, sid, show_title, season_id, snum, enum, ep_title, runtime_min, has_se_poster, viewed_at = r
+                    if sid in seen_on_deck_shows:
+                        continue
+                    seen_on_deck_shows.add(sid)
+                    srv_ts = _parse_ts(viewed_at)
+                    key = ("episode", str(eid))
+                    if key in merged:
+                        continue
+                    dur_s = float(runtime_min * 60) if runtime_min else None
+                    art = (
+                        f"/api/video/poster/season/{season_id}?w=342"
+                        if has_se_poster and season_id
+                        else f"/api/video/poster/show/{sid}?w=342"
+                    )
+                    merged[key] = (
+                        srv_ts,
+                        {
+                            "item_type": "episode",
+                            "item_id": str(eid),
+                            "position_seconds": 0.0,
+                            "duration_seconds": dur_s,
+                            "finished": False,
+                            "meta": {
+                                "title": ep_title or f"Episode {enum}",
+                                "subtitle": f"{show_title} · Up Next S{snum} E{enum}",
+                                "artwork": art,
+                                "backdrop": f"/api/video/backdrop/show/{sid}?w=780",
+                                "href": f"/player/tv/{sid}?season={snum}",
+                                "parent_id": str(sid),
+                                "parent_title": show_title or "",
+                            },
+                            "updated_at": _iso(srv_ts) if srv_ts else None,
+                        },
+                    )
     except Exception as exc:  # noqa: BLE001 - never break Continue Watching if video DB is unavailable
         import logging
         logging.getLogger("player.progress").debug("media server continue merge skipped: %s", exc)
 
     ranked = sorted(merged.values(), key=lambda pair: pair[0], reverse=True)
-    return [row for _, row in ranked[:cap]]
+    # Collapse duplicate episodes of the same show so each show appears once (most recent wins)
+    deduped: List[Dict[str, Any]] = []
+    seen_shows: set = set()
+    for _, row in ranked:
+        if row.get("item_type") == "episode":
+            pid_str = (row.get("meta") or {}).get("parent_id")
+            if pid_str:
+                if pid_str in seen_shows:
+                    continue
+                seen_shows.add(pid_str)
+        deduped.append(row)
+        if len(deduped) >= cap:
+            break
+    return deduped
