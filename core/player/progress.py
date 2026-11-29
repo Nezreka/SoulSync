@@ -93,7 +93,9 @@ def clean_meta(value: Any) -> Optional[Dict[str, str]]:
         text = str(raw).strip()[:META_VALUE_MAX]
         if not text:
             continue
-        if key in ("artwork", "backdrop") and "/api/image-cache" in text:
+        if key in ("artwork", "backdrop") and (
+            "/api/image-cache" in text or text.lower().startswith(("file://", "content://"))
+        ):
             continue
         out[key] = text
     return out or None
