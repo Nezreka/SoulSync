@@ -332,7 +332,13 @@ def merge_media_server_continue(
     cap = clamp_limit(limit)
     merged: Dict[tuple, tuple] = {}
     for row in items:
-        key = (row.get("item_type"), str(row.get("item_id")))
+        # Ignore <15s accidental opens on movies/episodes/youtube so brief test taps
+        # never crowd out real Plex/SoulSync Continue Watching progress.
+        itype = row.get("item_type")
+        pos_s = float(row.get("position_seconds") or 0.0)
+        if itype in ("movie", "episode", "youtube") and 0.0 < pos_s < 15.0:
+            continue
+        key = (itype, str(row.get("item_id")))
         merged[key] = (_parse_ts(row.get("updated_at")), row)
 
     try:
@@ -488,6 +494,7 @@ def merge_media_server_continue(
                     )
 
                 # 4. Plex-style "On Deck / Next Up": recently finished episode N -> next unwatched owned episode N+1
+                #    Use ep_rn = 1 per show BEFORE LIMIT so one show with 50 unwatched episodes never crowds out other shows.
                 if watcher_rows is not None:
                     nd_rows = conn.execute(
                         """WITH last_w AS (
@@ -500,23 +507,33 @@ def merge_media_server_continue(
                                JOIN episodes e ON e.id = w.item_id
                                WHERE w.profile_id = ? AND w.kind = 'episode'
                                  AND w.play_count > 0 AND w.last_viewed_at IS NOT NULL AND e.season_number > 0
+                           ),
+                           candidates AS (
+                               SELECT e2.id, e2.show_id, s.title AS show_title, e2.season_id, e2.season_number,
+                                      e2.episode_number, e2.title, e2.runtime_minutes,
+                                      se.poster_url IS NOT NULL AS has_se_poster, lw.last_viewed_at,
+                                      ROW_NUMBER() OVER (
+                                          PARTITION BY e2.show_id
+                                          ORDER BY e2.season_number ASC, e2.episode_number ASC
+                                      ) AS ep_rn
+                               FROM last_w lw
+                               JOIN shows s ON s.id = lw.show_id
+                               JOIN episodes e2 ON e2.show_id = lw.show_id
+                               LEFT JOIN seasons se ON se.id = e2.season_id
+                               LEFT JOIN video_watch_state w2
+                                   ON w2.profile_id = ? AND w2.kind = 'episode' AND w2.item_id = e2.id
+                               WHERE lw.rn = 1 AND e2.has_file = 1 AND e2.season_number > 0
+                                 AND COALESCE(w2.play_count, 0) = 0
+                                 AND (e2.season_number > lw.season_number
+                                      OR (e2.season_number = lw.season_number AND e2.episode_number > lw.episode_number))
                            )
-                           SELECT e2.id, e2.show_id, s.title, e2.season_id, e2.season_number,
-                                  e2.episode_number, e2.title, e2.runtime_minutes,
-                                  se.poster_url IS NOT NULL, lw.last_viewed_at
-                           FROM last_w lw
-                           JOIN shows s ON s.id = lw.show_id
-                           JOIN episodes e2 ON e2.show_id = lw.show_id
-                           LEFT JOIN seasons se ON se.id = e2.season_id
-                           LEFT JOIN video_watch_state w2
-                               ON w2.profile_id = ? AND w2.kind = 'episode' AND w2.item_id = e2.id
-                           WHERE lw.rn = 1 AND e2.has_file = 1 AND e2.season_number > 0
-                             AND COALESCE(w2.play_count, 0) = 0
-                             AND (e2.season_number > lw.season_number
-                                  OR (e2.season_number = lw.season_number AND e2.episode_number > lw.episode_number))
-                           ORDER BY lw.last_viewed_at DESC, e2.season_number ASC, e2.episode_number ASC
+                           SELECT id, show_id, show_title, season_id, season_number, episode_number,
+                                  title, runtime_minutes, has_se_poster, last_viewed_at
+                           FROM candidates
+                           WHERE ep_rn = 1
+                           ORDER BY last_viewed_at DESC
                            LIMIT ?""",
-                        (int(watcher_rows), int(watcher_rows), cap * 3),
+                        (int(watcher_rows), int(watcher_rows), cap),
                     ).fetchall()
                 else:
                     nd_rows = conn.execute(
@@ -528,21 +545,31 @@ def merge_media_server_continue(
                                       ) AS rn
                                FROM episodes
                                WHERE play_count > 0 AND last_viewed_at IS NOT NULL AND season_number > 0
+                           ),
+                           candidates AS (
+                               SELECT e2.id, e2.show_id, s.title AS show_title, e2.season_id, e2.season_number,
+                                      e2.episode_number, e2.title, e2.runtime_minutes,
+                                      se.poster_url IS NOT NULL AS has_se_poster, lw.last_viewed_at,
+                                      ROW_NUMBER() OVER (
+                                          PARTITION BY e2.show_id
+                                          ORDER BY e2.season_number ASC, e2.episode_number ASC
+                                      ) AS ep_rn
+                               FROM last_w lw
+                               JOIN shows s ON s.id = lw.show_id
+                               JOIN episodes e2 ON e2.show_id = lw.show_id
+                               LEFT JOIN seasons se ON se.id = e2.season_id
+                               WHERE lw.rn = 1 AND e2.has_file = 1 AND e2.season_number > 0
+                                 AND COALESCE(e2.play_count, 0) = 0
+                                 AND (e2.season_number > lw.season_number
+                                      OR (e2.season_number = lw.season_number AND e2.episode_number > lw.episode_number))
                            )
-                           SELECT e2.id, e2.show_id, s.title, e2.season_id, e2.season_number,
-                                  e2.episode_number, e2.title, e2.runtime_minutes,
-                                  se.poster_url IS NOT NULL, lw.last_viewed_at
-                           FROM last_w lw
-                           JOIN shows s ON s.id = lw.show_id
-                           JOIN episodes e2 ON e2.show_id = lw.show_id
-                           LEFT JOIN seasons se ON se.id = e2.season_id
-                           WHERE lw.rn = 1 AND e2.has_file = 1 AND e2.season_number > 0
-                             AND COALESCE(e2.play_count, 0) = 0
-                             AND (e2.season_number > lw.season_number
-                                  OR (e2.season_number = lw.season_number AND e2.episode_number > lw.episode_number))
-                           ORDER BY lw.last_viewed_at DESC, e2.season_number ASC, e2.episode_number ASC
+                           SELECT id, show_id, show_title, season_id, season_number, episode_number,
+                                  title, runtime_minutes, has_se_poster, last_viewed_at
+                           FROM candidates
+                           WHERE ep_rn = 1
+                           ORDER BY last_viewed_at DESC
                            LIMIT ?""",
-                        (cap * 3,),
+                        (cap,),
                     ).fetchall()
                 seen_on_deck_shows = set()
                 for r in nd_rows:
