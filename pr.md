@@ -29,6 +29,7 @@
 ## the player
 
 - **auto-play next and video playlists.** finishing an episode or collection movie automatically queues what is next, and you can build and play your own video playlists.
+- **two-way plex and jellyfin continue watching sync.** in-progress movies and episodes from plex or jellyfin merge straight into soulsync's continue watching rail (with season/show posters), items finished on plex drop out automatically, and resume offsets + watched marks from soulsync player push back to plex and jellyfin in the background.
 - **in-app trailers.** server-side trailer stream proxy plays trailers straight inside the native player on web, mobile and tv without broken embeds.
 - **better search and home defaults.** main search now includes live channels, video playlists and music playlists; home rows have cleaner default order and labels; and open player sits cleanly under dashboard on both music and video sidebars.
 - **fast discover mixes.** for-you mixes and holiday mixes warm in the background with single-flight caching (~120-250 ms instead of blocking), and on repeat / repeat rewind populate even before the manager discover cache warms.

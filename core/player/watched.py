@@ -12,6 +12,8 @@ and the player doesn't wait on it.
 from __future__ import annotations
 
 import threading
+import time
+from datetime import datetime, timezone
 from typing import Callable, Optional
 
 from utils.logging_config import get_logger
@@ -20,6 +22,10 @@ logger = get_logger("player.watched")
 
 # what counts as watched: this much of the way through
 WATCHED_AT = 0.92
+# push resume offsets to Plex/Jellyfin at most once per 30s per (watcher, item)
+PROGRESS_PUSH_INTERVAL_S = 30.0
+_progress_push_lock = threading.Lock()
+_progress_push_last: dict = {}
 
 KINDS = {"movie": "movie", "episode": "episode"}
 
@@ -54,6 +60,83 @@ def mark(item_type: str, item_id, *, spawn: Optional[Callable] = None) -> bool:
                 logger.info("player: %s %s not marked watched (%s)", kind, vid, res.get("error"))
         except Exception:  # noqa: BLE001 - a missed mark never breaks playback
             logger.warning("player: marking %s %s watched failed", kind, vid, exc_info=True)
+
+    (spawn or _spawn)(run)
+    return True
+
+
+def sync_progress(
+    item_type: str,
+    item_id,
+    position_seconds: float,
+    duration_seconds: Optional[float] = None,
+    *,
+    spawn: Optional[Callable] = None,
+) -> bool:
+    """Push a SoulSync Player resume position back to local video_library.db and
+    Plex/Jellyfin (throttled to once every 30s per item so playback never spams)."""
+    kind = KINDS.get(str(item_type or ""))
+    if not kind:
+        return False
+    try:
+        vid = int(item_id)
+        pos_ms = max(0, int(float(position_seconds or 0) * 1000))
+        dur_ms = int(float(duration_seconds) * 1000) if duration_seconds else None
+    except (TypeError, ValueError):
+        return False
+    if pos_ms < 5000:
+        return False
+    from core.video.watch_scope import current_watcher
+    watcher = current_watcher()
+    if not watcher.can_mark:
+        return False
+
+    key = (watcher.rows, kind, vid)
+    now = time.monotonic()
+    with _progress_push_lock:
+        last = _progress_push_last.get(key, 0.0)
+        if now - last < PROGRESS_PUSH_INTERVAL_S:
+            return False
+        _progress_push_last[key] = now
+
+    from api.video import get_video_db
+    db = get_video_db()
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+    def run():
+        try:
+            tbl = "movies" if kind == "movie" else "episodes"
+            server_source = None
+            server_id = None
+            with db._get_connection() as conn:
+                r = conn.execute(
+                    f"SELECT server_source, server_id FROM {tbl} WHERE id = ?",
+                    (vid,),
+                ).fetchone()
+                if r:
+                    server_source, server_id = r[0], r[1]
+                if watcher.rows is not None:
+                    conn.execute(
+                        """INSERT INTO video_watch_state (profile_id, kind, item_id, play_count, last_viewed_at, view_offset_ms)
+                           VALUES (?, ?, ?, 0, ?, ?)
+                           ON CONFLICT(profile_id, kind, item_id) DO UPDATE SET
+                               last_viewed_at = excluded.last_viewed_at,
+                               view_offset_ms = excluded.view_offset_ms""",
+                        (int(watcher.rows), kind, vid, now_iso, pos_ms),
+                    )
+                else:
+                    conn.execute(
+                        f"UPDATE {tbl} SET view_offset_ms = ?, last_viewed_at = ? WHERE id = ?",
+                        (pos_ms, now_iso, vid),
+                    )
+                conn.commit()
+            if watcher.push and server_id and server_source in ("plex", "jellyfin"):
+                from core.video.sources import get_video_source
+                src = get_video_source(server_source, member_token=watcher.token) if server_source == "plex" else get_video_source(server_source)
+                if src and hasattr(src, "set_progress"):
+                    src.set_progress(server_id, pos_ms, duration_ms=dur_ms, kind=kind)
+        except Exception:  # noqa: BLE001 - never break playback on a background progress sync
+            logger.debug("player: syncing progress for %s %s failed", kind, vid, exc_info=True)
 
     (spawn or _spawn)(run)
     return True

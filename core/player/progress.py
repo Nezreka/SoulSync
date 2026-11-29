@@ -287,3 +287,208 @@ def continue_list(db: Any, profile_id: int, item_types: Optional[List[str]] = No
     with db._get_connection() as conn:
         rows = conn.execute(sql, params).fetchall()
     return [row_to_dict(r) for r in rows]
+
+
+def _parse_ts(raw: Any) -> float:
+    """Parse an ISO / SQLite UTC timestamp string into unix epoch seconds."""
+    if not raw:
+        return 0.0
+    if isinstance(raw, (int, float)):
+        return float(raw)
+    text = str(raw).strip()
+    if not text:
+        return 0.0
+    try:
+        from datetime import datetime, timezone
+        clean = text.replace(" ", "T")
+        if clean.endswith("Z"):
+            clean = clean[:-1] + "+00:00"
+        dt = datetime.fromisoformat(clean)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
+def merge_media_server_continue(
+    items: List[Dict[str, Any]],
+    video_db: Any,
+    watcher_rows: Optional[int],
+    item_types: Optional[List[str]] = None,
+    limit: Any = CONTINUE_DEFAULT,
+) -> List[Dict[str, Any]]:
+    """Merge Plex/Jellyfin in-progress movies and episodes (view_offset_ms > 0)
+    into SoulSync's Continue Watching rail, and drop local rows that were
+    finished on Plex/Jellyfin more recently."""
+    if video_db is None:
+        return items
+    types = {clean_item_type(t) for t in (item_types or []) if str(t or "").strip()}
+    want_movies = (not types) or ("movie" in types)
+    want_episodes = (not types) or ("episode" in types)
+    if not want_movies and not want_episodes:
+        return items
+
+    cap = clamp_limit(limit)
+    merged: Dict[tuple, tuple] = {}
+    for row in items:
+        key = (row.get("item_type"), str(row.get("item_id")))
+        merged[key] = (_parse_ts(row.get("updated_at")), row)
+
+    try:
+        with video_db._get_connection() as conn:
+            # 1. Check if any local movie/episode in Continue Watching was finished on Plex/Jellyfin later
+            for key in list(merged.keys()):
+                itype, iid = key
+                if itype not in ("movie", "episode"):
+                    continue
+                try:
+                    int_id = int(iid)
+                except (TypeError, ValueError):
+                    continue
+                local_ts = merged[key][0]
+                if watcher_rows is not None:
+                    r = conn.execute(
+                        "SELECT play_count, view_offset_ms, last_viewed_at FROM video_watch_state "
+                        "WHERE profile_id = ? AND kind = ? AND item_id = ?",
+                        (int(watcher_rows), itype, int_id),
+                    ).fetchone()
+                else:
+                    tbl = "movies" if itype == "movie" else "episodes"
+                    r = conn.execute(
+                        f"SELECT play_count, view_offset_ms, last_viewed_at FROM {tbl} WHERE id = ?",
+                        (int_id,),
+                    ).fetchone()
+                if r:
+                    pc = int(r[0] or 0)
+                    off = int(r[1] or 0)
+                    srv_ts = _parse_ts(r[2])
+                    if pc > 0 and off == 0 and srv_ts > local_ts:
+                        merged.pop(key, None)
+
+            # 2. Pull in-progress movies from Plex/Jellyfin
+            if want_movies:
+                if watcher_rows is not None:
+                    m_rows = conn.execute(
+                        """SELECT m.id, m.title, m.year, m.runtime_minutes, m.has_file,
+                                  w.view_offset_ms, w.last_viewed_at
+                           FROM video_watch_state w
+                           JOIN movies m ON m.id = w.item_id
+                           WHERE w.profile_id = ? AND w.kind = 'movie'
+                             AND w.view_offset_ms > 0 AND m.has_file = 1
+                           ORDER BY w.last_viewed_at DESC LIMIT ?""",
+                        (int(watcher_rows), cap),
+                    ).fetchall()
+                else:
+                    m_rows = conn.execute(
+                        """SELECT id, title, year, runtime_minutes, has_file,
+                                  view_offset_ms, last_viewed_at
+                           FROM movies
+                           WHERE view_offset_ms > 0 AND has_file = 1
+                           ORDER BY last_viewed_at DESC LIMIT ?""",
+                        (cap,),
+                    ).fetchall()
+                seen_movie_titles = set()
+                for r in m_rows:
+                    mid, title, year, runtime_min, _hf, offset_ms, viewed_at = r
+                    pos_s = float(offset_ms or 0) / 1000.0
+                    dur_s = float(runtime_min * 60) if runtime_min else None
+                    if pos_s < 10.0 or is_effectively_finished(pos_s, dur_s):
+                        continue
+                    # Collapse duplicate 4K/HD copies of the same movie on Plex
+                    tkey = (str(title or "").strip().lower(), year)
+                    if tkey in seen_movie_titles:
+                        continue
+                    seen_movie_titles.add(tkey)
+                    srv_ts = _parse_ts(viewed_at)
+                    key = ("movie", str(mid))
+                    if key in merged and merged[key][0] >= srv_ts:
+                        continue
+                    merged[key] = (
+                        srv_ts,
+                        {
+                            "item_type": "movie",
+                            "item_id": str(mid),
+                            "position_seconds": pos_s,
+                            "duration_seconds": dur_s,
+                            "finished": False,
+                            "meta": {
+                                "title": title or "Movie",
+                                "subtitle": str(year) if year else "",
+                                "artwork": f"/api/video/poster/movie/{mid}?w=342",
+                                "backdrop": f"/api/video/backdrop/movie/{mid}?w=780",
+                                "href": f"/player/movies/{mid}",
+                            },
+                            "updated_at": _iso(srv_ts) if srv_ts else None,
+                        },
+                    )
+
+            # 3. Pull in-progress episodes from Plex/Jellyfin
+            if want_episodes:
+                if watcher_rows is not None:
+                    e_rows = conn.execute(
+                        """SELECT e.id, e.show_id, s.title, e.season_id, e.season_number,
+                                  e.episode_number, e.title, e.runtime_minutes,
+                                  se.poster_url IS NOT NULL, w.view_offset_ms, w.last_viewed_at
+                           FROM video_watch_state w
+                           JOIN episodes e ON e.id = w.item_id
+                           JOIN shows s ON s.id = e.show_id
+                           LEFT JOIN seasons se ON se.id = e.season_id
+                           WHERE w.profile_id = ? AND w.kind = 'episode'
+                             AND w.view_offset_ms > 0 AND e.has_file = 1
+                           ORDER BY w.last_viewed_at DESC LIMIT ?""",
+                        (int(watcher_rows), cap),
+                    ).fetchall()
+                else:
+                    e_rows = conn.execute(
+                        """SELECT e.id, e.show_id, s.title, e.season_id, e.season_number,
+                                  e.episode_number, e.title, e.runtime_minutes,
+                                  se.poster_url IS NOT NULL, e.view_offset_ms, e.last_viewed_at
+                           FROM episodes e
+                           JOIN shows s ON s.id = e.show_id
+                           LEFT JOIN seasons se ON se.id = e.season_id
+                           WHERE e.view_offset_ms > 0 AND e.has_file = 1
+                           ORDER BY e.last_viewed_at DESC LIMIT ?""",
+                        (cap,),
+                    ).fetchall()
+                for r in e_rows:
+                    eid, sid, show_title, season_id, snum, enum, ep_title, runtime_min, has_se_poster, offset_ms, viewed_at = r
+                    pos_s = float(offset_ms or 0) / 1000.0
+                    dur_s = float(runtime_min * 60) if runtime_min else None
+                    if pos_s < 10.0 or is_effectively_finished(pos_s, dur_s):
+                        continue
+                    srv_ts = _parse_ts(viewed_at)
+                    key = ("episode", str(eid))
+                    if key in merged and merged[key][0] >= srv_ts:
+                        continue
+                    art = (
+                        f"/api/video/poster/season/{season_id}?w=342"
+                        if has_se_poster and season_id
+                        else f"/api/video/poster/show/{sid}?w=342"
+                    )
+                    merged[key] = (
+                        srv_ts,
+                        {
+                            "item_type": "episode",
+                            "item_id": str(eid),
+                            "position_seconds": pos_s,
+                            "duration_seconds": dur_s,
+                            "finished": False,
+                            "meta": {
+                                "title": ep_title or f"Episode {enum}",
+                                "subtitle": f"{show_title} · S{snum} E{enum}",
+                                "artwork": art,
+                                "backdrop": f"/api/video/backdrop/show/{sid}?w=780",
+                                "href": f"/player/tv/{sid}?season={snum}",
+                                "parent_id": str(sid),
+                                "parent_title": show_title or "",
+                            },
+                            "updated_at": _iso(srv_ts) if srv_ts else None,
+                        },
+                    )
+    except Exception as exc:  # noqa: BLE001 - never break Continue Watching if video DB is unavailable
+        import logging
+        logging.getLogger("player.progress").debug("media server continue merge skipped: %s", exc)
+
+    ranked = sorted(merged.values(), key=lambda pair: pair[0], reverse=True)
+    return [row for _, row in ranked[:cap]]

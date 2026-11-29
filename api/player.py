@@ -94,6 +94,14 @@ def put_progress():
         return _bad(e)
     except Exception:  # noqa: BLE001
         return _failed("save")
+    # Sync resume offset or completion back to Plex/Jellyfin in the background
+    itype = body.get("item_type")
+    iid = body.get("item_id")
+    if itype in ("movie", "episode") and _may_see_title(str(itype), str(iid or "")):
+        if row.get("finished"):
+            watched.mark(itype, iid)
+        else:
+            watched.sync_progress(itype, iid, row.get("position_seconds") or 0, row.get("duration_seconds"))
     return jsonify({"success": True, "progress": row})
 
 
@@ -183,6 +191,10 @@ def continue_rail():
     types = [t for t in raw.split(",") if t.strip()]
     try:
         items = progress.continue_list(player_db(), pid, types, request.args.get("limit"))
+        from core.video.watch_scope import current_watcher
+        items = progress.merge_media_server_continue(
+            items, get_video_db(), current_watcher().rows, types, request.args.get("limit"),
+        )
     except progress.ProgressError as e:
         return _bad(e)
     except Exception:  # noqa: BLE001

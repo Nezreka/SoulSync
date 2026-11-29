@@ -6,7 +6,7 @@
 
 **AI Subtitles & Music Analysis.** Dedicated Whisper subtitle queue, ffsubsync auto-sync and translation. Music gets waveforms, BPM/key, Sweet Fades, Sonic Radio and ReplayGain volume levelling everywhere.
 
-**Player & Big-Library Speed.** Auto-play next episode/collection movie, Video Playlists, in-app trailers, Live Channels & Playlists in search, Holiday Music in-season routing (#2332), and big SQLite index + cache speedups (~120-250ms Discover playlists).
+**Player & Big-Library Speed.** Auto-play next episode/collection movie, Video Playlists, in-app trailers, two-way Plex/Jellyfin Continue Watching & watched sync, Live Channels & Playlists in search, Holiday Music in-season routing (#2332), and big SQLite index + cache speedups (~120-250ms Discover playlists).
 
 **SoulSync Player App 0.5.5.** Brings the HLS VOD quality picker, Trickplay scrub previews, real Live TV in the Guide, in-app trailers, Video Playlists, AI subtitles, watched offline auto-delete (#2340), Music Playlists hub overhaul, and TV D-pad Back-focus restoration to Android & Shield TV.
 Release 0.5.5: <https://github.com/Nezreka/soulsync-mobile-app/releases/tag/v0.5.5>
