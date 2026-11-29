@@ -454,6 +454,72 @@ def _read_catalog(sees_movies, sees_shows, sees_youtube, *, force: bool = False)
         return raw
 
 
+@bp.route("/api/player/youtube-poster/<video_id>", methods=["GET"])
+@device_playback
+@requires_any("movies.access", "tv.access")
+def youtube_poster(video_id):
+    """Serve the composed per-year season poster (or channel poster.jpg) that
+    SoulSync saves alongside downloaded YouTube videos, falling back to the
+    channel avatar URL when no local file is reachable."""
+    import os
+    from flask import abort, redirect, send_file
+    from core.video.path_resolver import resolve_video_file_path, video_base_dirs
+
+    vid = str(video_id or "").strip()
+    if not vid or len(vid) > 32:
+        abort(404)
+    kind = str(request.args.get("kind") or "season").strip().lower()
+    vdb = get_video_db()
+    conn = vdb._get_connection()
+    try:
+        row = conn.execute(
+            "SELECT dest_path, published_at, channel_id FROM video_download_history "
+            "WHERE source = 'youtube' AND outcome = 'completed' AND pruned_at IS NULL "
+            "AND media_id = ? AND dest_path IS NOT NULL ORDER BY completed_at DESC LIMIT 1",
+            (vid,),
+        ).fetchone()
+        avatar_url = None
+        if row and row[2]:
+            arow = conn.execute(
+                "SELECT avatar_url FROM youtube_channel_meta WHERE channel_id = ? LIMIT 1",
+                (row[2],),
+            ).fetchone()
+            if arow and arow[0]:
+                avatar_url = str(arow[0])
+    finally:
+        conn.close()
+
+    if row and row[0]:
+        local_video = resolve_video_file_path(row[0], video_base_dirs(vdb))
+        if local_video:
+            season_dir = os.path.dirname(os.path.abspath(local_video))
+            channel_dir = os.path.dirname(season_dir)
+            year = str(row[1] or "")[:4]
+            if kind == "channel":
+                candidates = [
+                    os.path.join(channel_dir, "poster.jpg"),
+                    os.path.join(season_dir, "poster.jpg"),
+                ]
+            else:
+                candidates = [
+                    os.path.join(season_dir, "poster.jpg"),
+                ]
+                if year.isdigit():
+                    candidates.append(os.path.join(channel_dir, f"season{year}-poster.jpg"))
+                candidates.append(os.path.join(channel_dir, "poster.jpg"))
+            for path in candidates:
+                if os.path.isfile(path):
+                    resp = send_file(path, conditional=True)
+                    resp.headers["Cache-Control"] = "public, max-age=3600"
+                    return resp
+
+    if avatar_url and (avatar_url.startswith("http://") or avatar_url.startswith("https://")):
+        if "yt3.googleusercontent.com/" in avatar_url and avatar_url.endswith("=s0"):
+            avatar_url = avatar_url[:-3] + "=s512"
+        return redirect(avatar_url, code=302)
+    abort(404)
+
+
 @bp.route("/api/player/video-catalog", methods=["GET"])
 @device_playback
 @requires_any("movies.access", "tv.access")

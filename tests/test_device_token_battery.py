@@ -53,6 +53,7 @@ OPTED_IN = {
     "player.delete_progress": A.PLAYBACK,
     "player.continue_rail": A.PLAYBACK,
     "player.video_catalog": A.PLAYBACK,
+    "player.youtube_poster": A.PLAYBACK,
     "player.collections": A.PLAYBACK,
     "player.youtube_home": A.PLAYBACK,
     "player.youtube_channel": A.PLAYBACK,

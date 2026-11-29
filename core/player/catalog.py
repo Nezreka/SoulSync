@@ -197,6 +197,7 @@ def downloaded_youtube(conn, limit: int = YOUTUBE_MAX) -> List[Dict[str, Any]]:
                     "channel_id": entry.get("channel_id"),
                     "channel_title": ch_title,
                     "channel_avatar": ch_avatar,
+                    "season_poster": f"/api/player/youtube-poster/{vid}",
                     "view_count": view_count,
                     "quality": entry.get("quality"),
                     "added_at": entry.get("completed_at")})
