@@ -249,7 +249,7 @@ def probe_duration(ffprobe: str, source: str) -> Optional[float]:
     try:
         out = subprocess.run(  # noqa: S603 - our own argv
             [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", source],
-            capture_output=True, text=True, timeout=60).stdout.strip()
+            capture_output=True, text=True, errors="replace", timeout=60).stdout.strip()
         v = float(out.splitlines()[0]) if out else 0.0
         return v if v > 0 else None
     except (OSError, ValueError, subprocess.SubprocessError, IndexError):

@@ -119,7 +119,8 @@ def fetch_jellyfin(base_url: str, api_key: str, item_id: Any) -> Optional[List[D
     base = str(base_url or "").rstrip("/")
     if not base or not api_key or not str(item_id or "").strip():
         return None
-    headers = {"X-Emby-Token": api_key, "Accept": "application/json"}
+    from core.jellyfin_client import jellyfin_auth_headers
+    headers = jellyfin_auth_headers(api_key, {"Accept": "application/json"})
     data = _get(f"{base}/MediaSegments/{item_id}", headers)
     found = parse_jellyfin_segments(data) if data is not None else []
     if found:
