@@ -114,3 +114,9 @@ def test_a_signed_out_app_reaches_the_local_routes_and_nothing_else_opens():
     assert not no_profile_request_is_blocked("/api/devices/local/lookup", "POST")
     assert no_profile_request_is_blocked("/api/devices/local/lookup", "GET")
     assert no_profile_request_is_blocked("/api/devices/list", "GET")
+
+
+def test_the_selector_is_pinned_with_the_apps():
+    # the app computes the same value (soulsync-mobile-app PairingCodeTest)
+    code_hash = "f6bae887878e96e428a1474ff1ce607b038e1a689dab35a7c72840b3fb610586"  # K7M9P2X4Q8RTW3ZA
+    assert rendezvous.local_selector(code_hash) == "997cb600e8a39daa31823a2e0d26d96a"
