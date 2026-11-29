@@ -5429,6 +5429,23 @@ class VideoDatabase:
         finally:
             conn.close()
 
+    def refused_release_pairs(self, media_id, season_number=None, episode_number=None) -> set:
+        """{(username, filename)} this one title (one episode) already downloaded
+        and refused at import: wrong title, not an upgrade. Such a file is fine
+        in general, so it is not blocklisted, but grabbing it again for the same
+        title ends the same way; the wishlist re-grabbed one file 100 times."""
+        if media_id is None or str(media_id) == "":
+            return set()
+        conn = self._get_connection()
+        try:
+            return {(r["username"], r["filename"]) for r in conn.execute(
+                """SELECT DISTINCT username, filename FROM video_download_history
+                    WHERE outcome = 'import_failed' AND COALESCE(filename,'') <> ''
+                      AND media_id = ? AND season_number IS ? AND episode_number IS ?""",
+                (str(media_id), season_number, episode_number))}
+        finally:
+            conn.close()
+
     def block_video_source(self, username, reason=None) -> int:
         """Block a whole uploader/peer: every release from this username is skipped by
         future searches (a SOURCE-wide block, stored with the '' filename sentinel so it
