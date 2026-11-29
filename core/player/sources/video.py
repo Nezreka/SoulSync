@@ -20,12 +20,15 @@ from core.player.playable import Refused, Source
 def _title(conn, kind: str, item_id: int) -> Optional[Dict[str, Any]]:
     """the rating that applies and the tmdb handle the media server relay needs"""
     if kind == "movie":
-        r = conn.execute("SELECT content_rating, tmdb_id FROM movies WHERE id = ?", (item_id,)).fetchone()
-        return {"rating": r[0], "tmdb_id": r[1]} if r else None
+        r = conn.execute(
+            "SELECT content_rating, tmdb_id, runtime_minutes FROM movies WHERE id = ?", (item_id,)
+        ).fetchone()
+        return {"rating": r[0], "tmdb_id": r[1], "runtime_minutes": r[2]} if r else None
     r = conn.execute(
-        "SELECT s.content_rating, s.tmdb_id, e.season_number, e.episode_number "
+        "SELECT s.content_rating, s.tmdb_id, e.season_number, e.episode_number, e.runtime_minutes "
         "FROM episodes e JOIN shows s ON s.id = e.show_id WHERE e.id = ?", (item_id,)).fetchone()
-    return {"rating": r[0], "tmdb_id": r[1], "season": r[2], "episode": r[3]} if r else None
+    return {"rating": r[0], "tmdb_id": r[1], "season": r[2], "episode": r[3],
+            "runtime_minutes": r[4]} if r else None
 
 
 def _file(conn, kind: str, item_id: int, part: Any) -> Optional[Dict[str, Any]]:
@@ -81,16 +84,26 @@ def locate(kind: str, item_id: str, part: Any = None) -> Source:
         raise Refused(404, "no_file", "There's no file for that yet.")
 
     verdict = direct_play_verdict(f["path"], f["video_codec"], f["audio_codec"])
+    duration = float(f["runtime"]) if f["runtime"] else None
+    if not duration and title.get("runtime_minutes"):
+        try:
+            mins = float(title["runtime_minutes"])
+            if mins > 0:
+                duration = mins * 60.0
+        except (TypeError, ValueError):
+            pass
+    local = resolve_video_file_path(f["path"], video_base_dirs(db), size_bytes=f["size"])
+    if not duration and local:
+        from core.player.sources.youtube import _probe_duration
+        duration = _probe_duration(local)
     # what stats for nerds shows about the file (never where it is)
     extra = {"file_id": f["id"], "file": {"height": f["height"], "size_bytes": f["size"],
                                           "dynamic_range": f["dynamic_range"],
-                                          "runtime_seconds": f["runtime"]}}
+                                          "runtime_seconds": duration or f["runtime"]}}
     private = {"video_codec": f["video_codec"], "audio_codec": f["audio_codec"],
                "height": f["height"], "dynamic_range": f["dynamic_range"],
                # its loudness is kept by file name + size (core/video/loudness)
                "file_name": re.split(r"[\\/]", str(f["path"] or ""))[-1], "size_bytes": f["size"]}
-    duration = float(f["runtime"]) if f["runtime"] else None
-    local = resolve_video_file_path(f["path"], video_base_dirs(db), size_bytes=f["size"])
     if local:
         return Source("file", mime_for(local), path=local, duration=duration, verdict=verdict,
                       extra=extra, private=private)
