@@ -22,7 +22,7 @@ from __future__ import annotations
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 EPISODE_SAMPLE = 10
-RECENT_EPISODES = 40
+RECENT_EPISODES = 50
 YOUTUBE_MAX = 3000
 
 MOVIE_FIELDS = ("id", "title", "year", "runtime_seconds", "content_rating", "rating",

@@ -172,7 +172,7 @@ function PlayerHome() {
     retry: false,
   });
   const albums = useQuery({
-    ...albumsQuery({ sort: 'added', limit: 20 }),
+    ...albumsQuery({ sort: 'added', limit: 50 }),
     enabled: sections.music && secondaryReady,
   });
   const books = useQuery({ ...booksQuery(), enabled: sections.audiobooks && secondaryReady });
@@ -350,7 +350,7 @@ function PlayerHome() {
         .slice(0, 60)
         .map(movieCard),
       copies,
-    ).slice(0, 18);
+    ).slice(0, 50);
     return { title: theme.title, cards };
   }, [movies, copies]);
   const watching = useMemo(
@@ -365,7 +365,7 @@ function PlayerHome() {
       out[id] = [{ title, cards, more: more ? { to: more } : undefined }];
     };
     // each title once, the card on the main library's copy (cut after, so a row stays full)
-    const once = (cards: RailCard[], n = 20) => oneCardPerTitle(cards, copies).slice(0, n);
+    const once = (cards: RailCard[], n = 50) => oneCardPerTitle(cards, copies).slice(0, n);
     out.continue = watching.map((r) => ({ title: r.label, cards: r.cards }));
     one('live-guide', 'On Live TV right now', liveGuideCards, '/player/guide');
     one('premieres', 'Premieres tonight', premiereCards, '/player/guide');
@@ -458,7 +458,7 @@ function PlayerHome() {
     one(
       'podcasts',
       'Your podcasts',
-      (podcasts.data ?? []).slice(0, 20).map((p) => ({
+      (podcasts.data ?? []).slice(0, 50).map((p) => ({
         key: `podcast:${p.id}`,
         title: p.title,
         subtitle: p.author ?? undefined,
@@ -590,7 +590,7 @@ function PlayerHome() {
             title="SoulSync Discovery Playlists"
             more={{ to: '/player/music?tab=playlists', label: `All ${discoverCards.length}` }}
           >
-            {discoverCards.slice(0, 24).map((pl) => (
+            {discoverCards.slice(0, 50).map((pl) => (
               <DiscoverCard key={pl.key} card={pl} />
             ))}
           </Rail>,

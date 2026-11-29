@@ -29,8 +29,8 @@ ITEM_TYPE_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 ITEM_ID_MAX = 200
 # ten days. nothing anyone plays is longer, and it keeps junk numbers out
 SECONDS_MAX = 864000.0
-CONTINUE_DEFAULT = 20
-CONTINUE_MAX = 50
+CONTINUE_DEFAULT = 50
+CONTINUE_MAX = 100
 
 META_KEYS = ("title", "subtitle", "artwork", "backdrop", "href", "parent_id", "parent_title")
 META_VALUE_MAX = 500
