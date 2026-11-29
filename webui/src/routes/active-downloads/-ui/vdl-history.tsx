@@ -147,7 +147,11 @@ function HistoryRow({
           </div>
           <div className="vdh-row-sub">{sub}</div>
           {!open && item.error ? (
-            <div className="vdh-row-sub" style={{ color: 'var(--error-color, #f87171)' }} title={item.error}>
+            <div
+              className="vdh-row-sub"
+              style={{ color: 'var(--danger-light)' }}
+              title={item.error}
+            >
               {item.error}
             </div>
           ) : null}
