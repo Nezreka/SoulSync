@@ -5,6 +5,7 @@ from __future__ import annotations
 from flask import Blueprint, Response, jsonify, request, stream_with_context
 import requests
 
+from core.connect.device_access import device_playback
 from core.permissions import requires_any
 from core.player import trailer_stream as TS
 from core.player import video_playlists as VP
@@ -34,6 +35,7 @@ def _pid() -> int:
 # ── Up-Next for manual playback (TV episodes & movie collections) ────────
 
 @bp.route("/api/player/up-next/<item_type>/<int:item_id>", methods=["GET"])
+@device_playback
 @requires_any(*VIDEO_SECTIONS)
 def player_up_next(item_type: str, item_id: int):
     try:
@@ -47,12 +49,14 @@ def player_up_next(item_type: str, item_id: int):
 # ── Video Playlists CRUD ─────────────────────────────────────────────────
 
 @bp.route("/api/player/video-playlists", methods=["GET"])
+@device_playback
 @requires_any(*VIDEO_SECTIONS)
 def video_playlists_list():
     return jsonify({"success": True, "playlists": VP.list_playlists(_pdb(), _pid())})
 
 
 @bp.route("/api/player/video-playlists", methods=["POST"])
+@device_playback
 @requires_any(*VIDEO_SECTIONS)
 def video_playlists_create():
     body = request.get_json(silent=True) or {}
@@ -70,6 +74,7 @@ def video_playlists_create():
 
 
 @bp.route("/api/player/video-playlists/<int:playlist_id>", methods=["GET"])
+@device_playback
 @requires_any(*VIDEO_SECTIONS)
 def video_playlists_get(playlist_id: int):
     pl = VP.get_playlist(_pdb(), _pid(), playlist_id)
@@ -79,6 +84,7 @@ def video_playlists_get(playlist_id: int):
 
 
 @bp.route("/api/player/video-playlists/<int:playlist_id>", methods=["PATCH"])
+@device_playback
 @requires_any(*VIDEO_SECTIONS)
 def video_playlists_update(playlist_id: int):
     body = request.get_json(silent=True) or {}
@@ -99,6 +105,7 @@ def video_playlists_update(playlist_id: int):
 
 
 @bp.route("/api/player/video-playlists/<int:playlist_id>", methods=["DELETE"])
+@device_playback
 @requires_any(*VIDEO_SECTIONS)
 def video_playlists_delete(playlist_id: int):
     if not VP.delete_playlist(_pdb(), _pid(), playlist_id):
@@ -107,6 +114,7 @@ def video_playlists_delete(playlist_id: int):
 
 
 @bp.route("/api/player/video-playlists/<int:playlist_id>/items", methods=["POST"])
+@device_playback
 @requires_any(*VIDEO_SECTIONS)
 def video_playlists_add_item(playlist_id: int):
     body = request.get_json(silent=True) or {}
@@ -120,6 +128,7 @@ def video_playlists_add_item(playlist_id: int):
 
 
 @bp.route("/api/player/video-playlists/<int:playlist_id>/items/<int:entry_id>", methods=["DELETE"])
+@device_playback
 @requires_any(*VIDEO_SECTIONS)
 def video_playlists_remove_item(playlist_id: int, entry_id: int):
     if not VP.remove_item(_pdb(), _pid(), playlist_id, entry_id):
@@ -130,6 +139,7 @@ def video_playlists_remove_item(playlist_id: int, entry_id: int):
 # ── In-App Trailer Stream Proxy ──────────────────────────────────────────
 
 @bp.route("/api/player/trailer/<youtube_key>/stream", methods=["GET", "HEAD"])
+@device_playback
 @requires_any(*VIDEO_SECTIONS)
 def player_trailer_stream(youtube_key: str):
     """Proxy a resolved YouTube trailer stream with Range support for in-app playback."""
