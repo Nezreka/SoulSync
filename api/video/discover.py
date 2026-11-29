@@ -87,7 +87,7 @@ def register_routes(bp):
             logger.exception("discover taste failed")
             return jsonify({"movie": [], "show": []})
 
-    from core.connect.device_gate import device_playback
+    from core.connect.device_access import device_playback
 
     @bp.route("/discover/morelike", methods=["GET"])
     @device_playback
