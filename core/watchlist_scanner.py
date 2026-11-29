@@ -3774,6 +3774,12 @@ class WatchlistScanner:
         Uses MusicMap to find similar artists and matches them against available metadata providers.
         """
         try:
+            # the same switch that pauses the similar-artists worker: MusicMap is
+            # the only source either of them asks
+            from core.settings import config_manager
+            if config_manager.get('similar_artists_enrichment_paused', False):
+                return True
+
             logger.info(f"Fetching similar artists for {watchlist_artist.artist_name}")
 
             # Get similar artists from MusicMap (returns list of artist dicts with provider IDs)
