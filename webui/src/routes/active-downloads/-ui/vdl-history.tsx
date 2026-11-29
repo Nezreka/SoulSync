@@ -146,6 +146,11 @@ function HistoryRow({
             {sxe ? <span className="vdh-sxe"> {sxe}</span> : null}
           </div>
           <div className="vdh-row-sub">{sub}</div>
+          {!open && item.error ? (
+            <div className="vdh-row-sub" style={{ color: 'var(--error-color, #f87171)' }} title={item.error}>
+              {item.error}
+            </div>
+          ) : null}
         </div>
         <div className="vdh-row-right">
           <span className={`vdh-oc ${ocClass}`}>{ocLabel}</span>
