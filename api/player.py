@@ -278,6 +278,7 @@ def continue_rail():
         from core.video.watch_scope import current_watcher
         items = progress.merge_media_server_continue(
             items, get_video_db(), current_watcher().rows, types, request.args.get("limit"),
+            finished_here=progress.finished_at(player_db(), pid),
         )
     except progress.ProgressError as e:
         return _bad(e)

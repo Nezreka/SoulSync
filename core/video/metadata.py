@@ -105,4 +105,6 @@ def set_watched(db, kind: str, item_id: int, watched: bool, source=_UNSET,
             server_links.push_toggle(db, kind, item_id, watched)
         except Exception:   # noqa: BLE001 - the next compare carries it over
             logger.debug("linked server not told about a watched toggle", exc_info=True)
-    return {"ok": True, "watched": watched, "pushed": pushed}
+    # on_server: the item lives on a media server, so an unpushed mark can be undone by its next scan
+    return {"ok": True, "watched": watched, "pushed": pushed,
+            "on_server": bool(target and target.get("server_id"))}

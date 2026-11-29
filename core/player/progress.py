@@ -323,16 +323,36 @@ def _parse_ts(raw: Any) -> float:
         return 0.0
 
 
+def finished_at(db: Any, profile_id: int) -> Dict[tuple, float]:
+    """(item_type, item_id) -> updated_at of every movie and episode this
+    profile finished in the player, for merge_media_server_continue."""
+    ensure_schema(db)
+    with db._get_connection() as conn:
+        rows = conn.execute(
+            f"SELECT item_type, item_id, updated_at FROM {TABLE} WHERE profile_id = ? "
+            "AND finished = 1 AND item_type IN ('movie', 'episode')",
+            (int(profile_id),),
+        ).fetchall()
+    return {(str(r[0]), str(r[1])): float(r[2] or 0.0) for r in rows}
+
+
 def merge_media_server_continue(
     items: List[Dict[str, Any]],
     video_db: Any,
     watcher_rows: Optional[int],
     item_types: Optional[List[str]] = None,
     limit: Any = CONTINUE_DEFAULT,
+    finished_here: Optional[Dict[tuple, float]] = None,
 ) -> List[Dict[str, Any]]:
     """Merge Plex/Jellyfin in-progress movies and episodes (view_offset_ms > 0)
     into SoulSync's Continue Watching rail, and drop local rows that were
-    finished on Plex/Jellyfin more recently."""
+    finished on Plex/Jellyfin more recently.
+
+    ``finished_here`` ((item_type, item_id) -> when it was finished in the
+    player, from finished_at()): a server resume point older than that is not
+    brought back. a watched mark the server never took (or a later sync undid)
+    kept pulling a finished episode back into the rail."""
+    finished_here = finished_here or {}
     if video_db is None:
         return items
     types = {clean_item_type(t) for t in (item_types or []) if str(t or "").strip()}
@@ -418,6 +438,8 @@ def merge_media_server_continue(
                     if tkey in seen_movie_titles:
                         continue
                     seen_movie_titles.add(tkey)
+                    if finished_here.get(("movie", str(mid)), 0.0) >= _parse_ts(viewed_at):
+                        continue
                     srv_ts = _parse_ts(viewed_at)
                     key = ("movie", str(mid))
                     if key in merged and merged[key][0] >= srv_ts:
@@ -478,6 +500,8 @@ def merge_media_server_continue(
                     srv_ts = _parse_ts(viewed_at)
                     key = ("episode", str(eid))
                     if key in merged and merged[key][0] >= srv_ts:
+                        continue
+                    if finished_here.get(key, 0.0) >= srv_ts:
                         continue
                     art = (
                         f"/api/video/poster/season/{season_id}?w=342"
@@ -592,6 +616,9 @@ def merge_media_server_continue(
                     srv_ts = _parse_ts(viewed_at)
                     key = ("episode", str(eid))
                     if key in merged:
+                        continue
+                    # never offer as up next an episode already finished in the player
+                    if key in finished_here:
                         continue
                     dur_s = float(runtime_min * 60) if runtime_min else None
                     art = (

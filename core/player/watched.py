@@ -60,6 +60,10 @@ def mark(item_type: str, item_id, *, watched: bool = True, spawn: Optional[Calla
                                   watcher=watcher.rows, member_token=watcher.token)
             if not res.get("ok"):
                 logger.info("player: %s %s not marked watched=%s (%s)", kind, vid, flag, res.get("error"))
+            elif watcher.push and res.get("on_server") and not res.get("pushed"):
+                # local only: the next scan reads the server and can undo it
+                logger.warning("player: %s %s marked watched=%s here but the media server was not told",
+                               kind, vid, flag)
         except Exception:  # noqa: BLE001 - a missed mark never breaks playback
             logger.warning("player: marking %s %s watched=%s failed", kind, vid, flag, exc_info=True)
 

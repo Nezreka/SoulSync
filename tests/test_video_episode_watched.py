@@ -93,7 +93,7 @@ def test_the_server_gets_the_episode_not_the_show(tmp_path):
 
     src = _Plex()
     res = med.set_watched(db, "episode", eps["E1"]["id"], True, source=src)
-    assert res == {"ok": True, "watched": True, "pushed": True}
+    assert res == {"ok": True, "watched": True, "pushed": True, "on_server": True}
     med.set_watched(db, "season", seasons[2], True, source=src)
     assert src.calls == [("ep1", True, "episode"), ("se2", True, "season")]
 
