@@ -371,7 +371,7 @@ function PlayerHome() {
     one('premieres', 'Premieres tonight', premiereCards, '/player/guide');
     one(
       'new-episodes',
-      'New episodes',
+      'Recently added episodes',
       cat && shows ? recentEpisodeCards(cat.recent_episodes) : [],
       '/player/tv',
     );
@@ -404,7 +404,7 @@ function PlayerHome() {
       recentAlbumCards(albums.data?.albums ?? []),
       '/player/music',
     );
-    one('youtube', 'New on YouTube', cat ? recentYoutubeCards(cat.youtube) : [], '/player/youtube');
+    one('youtube', 'Recently added YouTube', cat ? recentYoutubeCards(cat.youtube) : [], '/player/youtube');
     const topGenre = movies ? genresOf(movies)[0] : undefined;
     one(
       'genre-picks',
