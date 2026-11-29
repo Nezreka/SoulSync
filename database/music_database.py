@@ -2350,6 +2350,26 @@ class MusicDatabase:
                 # driven from _autostart_library_v2_bootstrap_import.
                 ensure_library_v2_schema(conn, run_backfills=False)
                 self._record_migration(cursor, 'library_v2_schema')
+                # Hot-path covering & partial indexes for big libraries (50k-100k+ tracks)
+                for idx_sql in (
+                    "CREATE INDEX IF NOT EXISTS idx_lib2_track_files_active_track "
+                    "ON lib2_track_files(track_id) "
+                    "WHERE path IS NOT NULL AND path <> '' AND COALESCE(file_state, 'active') = 'active'",
+                    "CREATE INDEX IF NOT EXISTS idx_lib2_msm_source_type_id "
+                    "ON lib2_media_server_mappings(server_source, entity_type, id DESC)",
+                    "CREATE INDEX IF NOT EXISTS idx_lib2_artists_source_upd "
+                    "ON lib2_artists(server_source, updated_at)",
+                    "CREATE INDEX IF NOT EXISTS idx_lib2_albums_source_upd "
+                    "ON lib2_albums(server_source, updated_at)",
+                    "CREATE INDEX IF NOT EXISTS idx_lib2_tracks_source_upd "
+                    "ON lib2_tracks(server_source, updated_at)",
+                    "CREATE INDEX IF NOT EXISTS idx_mce_type_source_artist_lower "
+                    "ON metadata_cache_entities(entity_type, source, LOWER(artist_name))",
+                ):
+                    try:
+                        cursor.execute(idx_sql)
+                    except Exception as idx_err:
+                        logger.debug("Optional perf index skipped: %s", idx_err)
             except Exception as lib2_err:
                 logger.error(f"Library schema init failed: {lib2_err}")
                 raise
@@ -8281,6 +8301,12 @@ class MusicDatabase:
     # owned-library genre shares, per database and scope (get_genre_own_vs_play)
     _owned_genres_cache: Dict[Any, Any] = {}
     _OWNED_GENRES_TTL = 600.0
+    # short TTL caches for heavy stats queries that scan full lib2_* tables
+    _stats_ttl_cache: Dict[Any, Any] = {}
+    _stats_ttl_lock = threading.Lock()
+    _NEGLECTED_ALBUMS_TTL = 120.0
+    _LIBRARY_HEALTH_TTL = 120.0
+    _GENRE_OWN_VS_PLAY_TTL = 60.0
 
     def get_genre_own_vs_play(self, time_range='all', limit=12, profile_id=None):
         """What share of the library each genre is, against what share of plays.
@@ -8295,6 +8321,12 @@ class MusicDatabase:
         conn = None
         try:
             owner = self._listening_owner(profile_id)
+            result_key = ('genre_own_vs_play', str(self.database_path), time_range, int(limit), owner)
+            now = time.monotonic()
+            with MusicDatabase._stats_ttl_lock:
+                cached = MusicDatabase._stats_ttl_cache.get(result_key)
+                if cached and now - cached[0] < self._GENRE_OWN_VS_PLAY_TTL:
+                    return [dict(r) for r in cached[1]]
             conn = self._get_connection()
             cursor = conn.cursor()
 
@@ -8348,7 +8380,10 @@ class MusicDatabase:
                 })
 
             rows.sort(key=lambda r: abs(r['gap']), reverse=True)
-            return rows[:limit]
+            result = rows[:limit]
+            with MusicDatabase._stats_ttl_lock:
+                MusicDatabase._stats_ttl_cache[result_key] = (time.monotonic(), [dict(r) for r in result])
+            return result
         except Exception as e:
             logger.error(f"Error building own-vs-play: {e}")
             return []
@@ -8361,6 +8396,12 @@ class MusicDatabase:
 
         ``unplayed_count`` was already on the page as a dead number. An album
         you can act on is worth more than a total you cannot."""
+        cache_key = ('neglected_albums', str(self.database_path), int(limit))
+        now = time.monotonic()
+        with MusicDatabase._stats_ttl_lock:
+            cached = MusicDatabase._stats_ttl_cache.get(cache_key)
+            if cached and now - cached[0] < self._NEGLECTED_ALBUMS_TTL:
+                return [dict(r) for r in cached[1]]
         conn = None
         try:
             conn = self._get_connection()
@@ -8377,10 +8418,13 @@ class MusicDatabase:
                 ORDER BY tracks DESC
                 LIMIT ?
             """, (limit,))
-            return [
+            result = [
                 {'id': row[0], 'name': row[1], 'artist': row[2], 'tracks': row[3]}
                 for row in cursor.fetchall()
             ]
+            with MusicDatabase._stats_ttl_lock:
+                MusicDatabase._stats_ttl_cache[cache_key] = (time.monotonic(), [dict(r) for r in result])
+            return result
         except Exception as e:
             logger.error(f"Error finding neglected albums: {e}")
             return []
@@ -8730,6 +8774,16 @@ class MusicDatabase:
         would report a library nobody has. Formats and bytes come from the file
         rows (ADR-03) and skip files that only exist as history.
         """
+        cache_key = ('library_health', str(self.database_path))
+        now = time.monotonic()
+        with MusicDatabase._stats_ttl_lock:
+            cached = MusicDatabase._stats_ttl_cache.get(cache_key)
+            if cached and now - cached[0] < self._LIBRARY_HEALTH_TTL:
+                return {
+                    **cached[1],
+                    'format_breakdown': dict(cached[1]['format_breakdown']),
+                    'enrichment_coverage': dict(cached[1]['enrichment_coverage']),
+                }
         conn = None
         try:
             conn = self._get_connection()
@@ -8803,7 +8857,7 @@ class MusicDatabase:
                 enrichment[service] = (round(matched / total_artists * 100, 1)
                                        if total_artists else 0)
 
-            return {
+            result = {
                 'total_tracks': total_tracks,
                 'unplayed_count': unplayed,
                 'unplayed_percentage': round(unplayed / total_tracks * 100, 1) if total_tracks else 0,
@@ -8811,6 +8865,16 @@ class MusicDatabase:
                 'total_duration_ms': total_duration_ms,
                 'enrichment_coverage': enrichment,
             }
+            with MusicDatabase._stats_ttl_lock:
+                MusicDatabase._stats_ttl_cache[cache_key] = (
+                    time.monotonic(),
+                    {
+                        **result,
+                        'format_breakdown': dict(format_breakdown),
+                        'enrichment_coverage': dict(enrichment),
+                    },
+                )
+            return result
         except Exception as e:
             logger.error(f"Error getting library health: {e}")
             return {}
