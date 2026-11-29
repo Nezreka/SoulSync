@@ -3743,6 +3743,10 @@
   opacity: 0.48;
 }
 
+.episodeCard[data-upcoming='true'] .episodeStill img {
+  opacity: 0.3;
+}
+
 .episodeStill:hover img {
   transform: scale(1.04);
 }
@@ -3829,6 +3833,16 @@
   font-size: calc(var(--u) * 0.68);
   font-weight: 800;
   letter-spacing: 0.08em;
+}
+
+.episodeMissingPill[data-state='missing'] {
+  color: var(--warning);
+  border-color: var(--warning);
+}
+
+.episodeMissingPill[data-state='upcoming'] {
+  color: var(--info);
+  border-color: var(--info);
 }
 
 .episodeRuntimeBadge {
