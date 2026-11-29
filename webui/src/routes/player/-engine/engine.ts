@@ -249,6 +249,8 @@ export interface PlayOptions {
 }
 
 const SAVE_EVERY_MS = 10_000;
+/** how long a seek past a converted stream's buffer waits for the next one */
+const RESTART_SETTLE_MS = 350;
 /** within this of the start, there's nothing worth resuming */
 const RESUME_MIN = 15;
 
@@ -444,7 +446,16 @@ export class PlayerEngine {
       // a converted stream seeks inside what's arrived; past it, a new one starts there
       const inside = target >= this.streamOffset && target <= this.state.buffered;
       if (inside) el.currentTime = target - this.streamOffset;
-      else void this.loadPart(0, target, !el.paused);
+      else {
+        // past it: a new stream. held arrow keys send a burst of these, and each
+        // one started a transcode on the server; only the settled one does now
+        if (this.pendingRestart) clearTimeout(this.pendingRestart);
+        const play = !el.paused;
+        this.pendingRestart = setTimeout(() => {
+          this.pendingRestart = null;
+          void this.loadPart(0, target, play);
+        }, RESTART_SETTLE_MS);
+      }
     } else if (this.state.parts.length > 1 && index !== this.partIndex) {
       void this.loadPart(index, offset, !el.paused);
     } else {
@@ -669,6 +680,8 @@ export class PlayerEngine {
   }
 
   private delaySave: ReturnType<typeof setTimeout> | null = null;
+  /** a converted stream's restart waiting for a burst of seeks to settle */
+  private pendingRestart: ReturnType<typeof setTimeout> | null = null;
 
   /** the delay saved for this subtitle file, when the server has one */
   private delayFor(id: string | null): number | null {

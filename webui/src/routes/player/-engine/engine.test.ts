@@ -354,6 +354,7 @@ describe('converted video', () => {
     expect(el.src).toBe('/t/movie/1?q=original&part=7');
     expect(el.currentTime).toBe(60);
     t.engine.seek(3000.6);
+    await settle();
     await t.flush();
     // the stream starts at the keyframe (3000) and the clock knows it
     expect(el.src).toBe('/t/movie/1?q=original&part=7&t=3000.30');
@@ -817,13 +818,41 @@ describe('two quick seeks on a converted stream', () => {
     const deps = (t.engine as unknown as { deps: EngineDeps }).deps;
     deps.transcodeStart = (_url, at) => (answers[at] = deferred()).promise;
     t.engine.seek(1000);
+    await settle();
     t.engine.seek(3000);
+    await settle();
     answers[3000].resolve({ start: 3000, seek: 3000 });
     await t.flush();
     answers[1000].resolve({ start: 1000, seek: 1000 });
     await t.flush();
     expect(t.media.video!.src).toBe('/t/1?t=3000.00');
     expect(t.engine.getState().position).toBe(3000);
+  });
+});
+
+describe('a burst of seeks past a converted stream', () => {
+  it('starts one stream, at the last one', async () => {
+    const asked: number[] = [];
+    const t = setup({
+      playable: () => ({
+        url: '/t/1',
+        duration: 5000,
+        transcode: { video: 'copy', audio: 'aac', reasons: [] },
+      }),
+    });
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    const deps = (t.engine as unknown as { deps: EngineDeps }).deps;
+    deps.transcodeStart = async (_url, at) => {
+      asked.push(at);
+      return { start: at, seek: at };
+    };
+    for (const at of [1010, 1020, 1030, 1040]) t.engine.seek(at);
+    expect(t.engine.getState().position).toBe(1040); // the clock moves at once
+    await settle();
+    await t.flush();
+    expect(asked).toEqual([1040]);
+    expect(t.media.video!.src).toBe('/t/1?t=1040.00');
   });
 });
 
@@ -992,3 +1021,8 @@ describe('volume levelling', () => {
     expect(t.engine.getState().level).toBeNull();
   });
 });
+
+/** past the engine's wait for a burst of seeks to settle (RESTART_SETTLE_MS) */
+function settle() {
+  return new Promise((resolve) => setTimeout(resolve, 400));
+}
