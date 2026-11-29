@@ -21,7 +21,16 @@ import { appURL } from '@/platform/url-base';
 
 import type { PlayItem } from '../-engine/types';
 
+import {
+  autoChannels,
+  numberChannels,
+  specChannel,
+  studioCollectionChannels,
+  type Channel,
+} from '../-lib/channels';
 import { albumArtwork, libraryThumb, remoteImage, youtubeThumb } from '../-lib/images';
+import { fetchLiveChannels } from '../-lib/live';
+import { fetchVideoPlaylists } from '../-lib/video-playlists';
 import { youtubeItems } from '../-lib/play-items';
 import { bookCover, posterUrl } from '../-lib/rails';
 import { parseQuery, rank, scoreHit, type Query } from '../-lib/search';
@@ -30,14 +39,18 @@ import {
   albumsQuery,
   artistsQuery,
   booksQuery,
+  guideChannelsQuery,
+  playlistsQuery,
   podcastSubsQuery,
   songsQuery,
+  studioCollectionsQuery,
   tmdbSearchQuery,
   videoCatalogQuery,
   youtubeHomeQuery,
 } from '../-player.api';
 import { SearchIcon } from './icons';
 import { PlayerLink } from './kit';
+import { tuneIn } from './playback/tuner';
 import { playItems } from './playback/use-player';
 import s from './player.module.css';
 import { NAV, useSections } from './sections';
@@ -54,6 +67,8 @@ interface Hit {
   type: string;
   /** a song or a video: picking it plays it, instead of opening its page */
   playNow?: PlayItem;
+  /** custom action (e.g. tuning directly into a live guide channel) */
+  onSelect?: () => void;
 }
 
 interface Group {
@@ -148,6 +163,24 @@ export function Search() {
   });
   const catalog = useQuery({ ...videoCatalogQuery(), enabled: open && sections.video });
   const youtube = useQuery({ ...youtubeHomeQuery(), enabled: open && sections.video });
+  const guideSaved = useQuery({
+    ...guideChannelsQuery(),
+    enabled: open && (sections.video || sections.music),
+  });
+  const studioCols = useQuery({ ...studioCollectionsQuery(), enabled: open && sections.video });
+  const liveTv = useQuery({
+    queryKey: ['live', 'channels'],
+    queryFn: () => fetchLiveChannels(),
+    enabled: open && sections.video,
+    staleTime: 60_000,
+  });
+  const musicPlaylists = useQuery({ ...playlistsQuery(), enabled: open && sections.music });
+  const videoPlaylists = useQuery({
+    queryKey: ['player', 'video-playlists'],
+    queryFn: fetchVideoPlaylists,
+    enabled: open && sections.video,
+    staleTime: 30_000,
+  });
   const tmdb = useQuery({ ...tmdbSearchQuery(remote), enabled: searching && sections.video });
   const podcasts = useQuery({ ...podcastSubsQuery(), enabled: open && sections.podcasts });
   const books = useQuery({ ...booksQuery(), enabled: open && sections.audiobooks });
@@ -163,6 +196,97 @@ export function Search() {
     const push = (id: string, label: string, hits: Hit[]) =>
       hits.length && out.push({ id, label, hits });
     const cat = catalog.data;
+    const guideChannels = (() => {
+      const list: Channel[] = [];
+      if (cat && sections.video) {
+        list.push(...autoChannels(cat));
+        if (studioCols.data?.length) {
+          list.push(...studioCollectionChannels(studioCols.data, cat));
+        }
+        for (const saved of [
+          ...(guideSaved.data?.server ?? []),
+          ...(guideSaved.data?.mine ?? []),
+        ]) {
+          const ch = specChannel(saved, cat, Date.now());
+          if (ch) list.push(ch);
+        }
+      }
+      const numbered = numberChannels(list);
+      return numbered;
+    })();
+    const liveHits: Hit[] = [
+      ...ranked(
+        guideChannels,
+        q,
+        (ch) => [ch.name, [ch.number ? `Ch ${ch.number}` : null, ch.blurb]],
+        (ch) => ({
+          key: `lch:${ch.id}`,
+          title: ch.name,
+          sub: [ch.number ? `Ch ${ch.number}` : null, ch.blurb || 'Live Channel']
+            .filter(Boolean)
+            .join(' · '),
+          art: ch.pool[0]?.art ?? null,
+          href: '/player/guide',
+          type: 'Live Channel',
+          onSelect: () => {
+            if (!tuneIn(ch)) void navigate({ to: '/player/guide' });
+          },
+        }),
+      ),
+      ...ranked(
+        liveTv.data ?? [],
+        q,
+        (ch) => [ch.display_name || ch.name, [ch.guide_number ? `Ch ${ch.guide_number}` : null, ch.group_title]],
+        (ch) => ({
+          key: `ltv:${ch.id}`,
+          title: ch.display_name || ch.name,
+          sub: [ch.guide_number ? `Ch ${ch.guide_number}` : null, ch.group_title || 'Live TV']
+            .filter(Boolean)
+            .join(' · '),
+          art: ch.logo_url ?? null,
+          href: '/player/guide',
+          type: 'Live TV',
+        }),
+      ),
+    ]
+      .sort((a, b) => b.score - a.score)
+      .slice(0, EXPANDED);
+    push('live-channels', 'Live Channels', liveHits);
+    const playlistHits: Hit[] = [
+      ...(sections.video
+        ? ranked(
+            videoPlaylists.data ?? [],
+            q,
+            (p) => [p.name, [p.description]],
+            (p) => ({
+              key: `vpl:${p.id}`,
+              title: p.name,
+              sub: `Video playlist · ${p.item_count} ${p.item_count === 1 ? 'video' : 'videos'}`,
+              art: p.cover_artwork ?? null,
+              href: '/player/video-playlists',
+              type: 'Video Playlist',
+            }),
+          )
+        : []),
+      ...(sections.music
+        ? ranked(
+            [...(musicPlaylists.data?.yours ?? []), ...(musicPlaylists.data?.mirrored ?? [])],
+            q,
+            (p) => [p.name],
+            (p) => ({
+              key: `mpl:${p.id}`,
+              title: p.name,
+              sub: `Music playlist · ${p.track_count} ${p.track_count === 1 ? 'track' : 'tracks'}`,
+              art: libraryThumb(p.image_url) ?? remoteImage(p.cover_tiles?.[0] ?? null),
+              href: `/player/music/playlist/${p.id}`,
+              type: 'Music Playlist',
+            }),
+          )
+        : []),
+    ]
+      .sort((a, b) => b.score - a.score)
+      .slice(0, EXPANDED);
+    push('playlists', 'Playlists', playlistHits);
     if (cat) {
       if (sections.movies)
         push(
@@ -531,6 +655,12 @@ export function Search() {
     youtube.data,
     podcasts.data,
     books.data,
+    guideSaved.data,
+    studioCols.data,
+    liveTv.data,
+    musicPlaylists.data,
+    videoPlaylists.data,
+    navigate,
     genres,
   ]);
 
@@ -626,7 +756,8 @@ export function Search() {
     remember(raw);
     setOpen(false);
     input.current?.blur();
-    if (hit.playNow) playItems([hit.playNow]);
+    if (hit.onSelect) hit.onSelect();
+    else if (hit.playNow) playItems([hit.playNow]);
     else void navigate({ to: hit.href as '/player' });
   };
 
