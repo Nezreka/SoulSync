@@ -99,7 +99,8 @@ def test_atomic_copy_never_propagates_mode_000(tmp_path, monkeypatch):
         st_mode = 0o100000  # mode 000!
 
     monkeypatch.setattr(importer.os, "stat", lambda p, *a, **kw: _FakeStat())
-    monkeypatch.setattr(importer.os, "umask", lambda m: 0o002, raising=False)
+    # the umask comes from /proc/self/status on linux, so pin the reader itself
+    monkeypatch.setattr(importer, "_current_umask", lambda: 0o002)
     monkeypatch.setattr(importer.os, "chmod", lambda p, mode: chmod_calls.append(mode))
     importer.ensure_accessible_mode(str(dst))
     assert chmod_calls == [0o664]

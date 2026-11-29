@@ -800,6 +800,10 @@ def _fake_faster_whisper(monkeypatch, tmp_path, heard):
                                 )}
                             )
                         ))
+    # engine.run is faked, so ffmpeg is never run; ci has none installed
+    from core.player import transcode as T
+    monkeypatch.setattr(T, "ffmpeg_path", lambda: "/fake/ffmpeg")
+    monkeypatch.setattr(T, "ffprobe_for", lambda ffmpeg: "/fake/ffprobe")
     wm.set_models_dir_override(tmp_path)
     (tmp_path / "tiny").mkdir()
     (tmp_path / "tiny" / "model.bin").write_bytes(b"x")
