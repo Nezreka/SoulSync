@@ -3022,6 +3022,82 @@
       "asked": "2",
       "showsEndpoint": "/api/video/downloads/quality/profiles"
     },
+    "#vq-pack-pref": {
+      "sel": "#vq-pack-pref",
+      "kind": "radiogroup",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "prefer_packs",
+      "to": "prefer_episodes",
+      "saves": {
+        "requests": [
+          {
+            "method": "POST",
+            "url": "/api/video/downloads/quality",
+            "body": "{\"audio_language_mode\":\"prefer\",\"audio_languages\":[\"fr\"],\"cutoff_resolution\":\"1080p\",\"format_scores\":{\"7\":50},\"max_movie_gb\":40,\"min_format_score\":5,\"prefer_audio\":\"any\",\"prefer_codec\":\"hevc\",\"prefer_hdr\":\"off\",\"preferred_episode_gb\":2.5,\"rejects\":[\"cam\"],\"tiers\":[{\"enabled\":true,\"key\":\"bluray-1080p\"},{\"enabled\":true,\"key\":\"web-1080p\"},{\"enabled\":false,\"key\":\"hdtv-720p\"}],\"prefer_repack\":false,\"library\":\"main\",\"max_episode_gb\":0,\"preferred_movie_gb\":0,\"min_seeders\":1,\"season_pack_preference\":\"prefer_episodes\"}"
+          }
+        ]
+      },
+      "asked": "prefer_episodes",
+      "showsEndpoint": "/api/video/downloads/quality/profiles"
+    },
+    "#vq-pack-min-missing": {
+      "sel": "#vq-pack-min-missing",
+      "kind": "range",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "3",
+      "to": "4",
+      "saves": {
+        "requests": [
+          {
+            "method": "POST",
+            "url": "/api/video/downloads/quality",
+            "body": "{\"audio_language_mode\":\"prefer\",\"audio_languages\":[\"fr\"],\"cutoff_resolution\":\"1080p\",\"format_scores\":{\"7\":50},\"max_movie_gb\":40,\"min_format_score\":5,\"prefer_audio\":\"any\",\"prefer_codec\":\"hevc\",\"prefer_hdr\":\"off\",\"preferred_episode_gb\":2.5,\"rejects\":[\"cam\"],\"tiers\":[{\"enabled\":true,\"key\":\"bluray-1080p\"},{\"enabled\":true,\"key\":\"web-1080p\"},{\"enabled\":false,\"key\":\"hdtv-720p\"}],\"prefer_repack\":false,\"library\":\"main\",\"max_episode_gb\":0,\"preferred_movie_gb\":0,\"min_seeders\":1,\"season_pack_preference\":\"prefer_packs\",\"season_pack_min_missing\":4}"
+          }
+        ]
+      },
+      "asked": "4",
+      "showsEndpoint": "/api/video/downloads/quality/profiles"
+    },
+    "#vq-pack-max-size": {
+      "sel": "#vq-pack-max-size",
+      "kind": "range",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "0",
+      "to": "1",
+      "saves": {
+        "requests": [
+          {
+            "method": "POST",
+            "url": "/api/video/downloads/quality",
+            "body": "{\"audio_language_mode\":\"prefer\",\"audio_languages\":[\"fr\"],\"cutoff_resolution\":\"1080p\",\"format_scores\":{\"7\":50},\"max_movie_gb\":40,\"min_format_score\":5,\"prefer_audio\":\"any\",\"prefer_codec\":\"hevc\",\"prefer_hdr\":\"off\",\"preferred_episode_gb\":2.5,\"rejects\":[\"cam\"],\"tiers\":[{\"enabled\":true,\"key\":\"bluray-1080p\"},{\"enabled\":true,\"key\":\"web-1080p\"},{\"enabled\":false,\"key\":\"hdtv-720p\"}],\"prefer_repack\":false,\"library\":\"main\",\"max_episode_gb\":0,\"preferred_movie_gb\":0,\"min_seeders\":1,\"season_pack_preference\":\"prefer_packs\",\"season_pack_min_missing\":3,\"max_season_pack_gb\":1}"
+          }
+        ]
+      },
+      "asked": "1",
+      "showsEndpoint": "/api/video/downloads/quality/profiles"
+    },
+    "#vq-pack-ep-avg": {
+      "sel": "#vq-pack-ep-avg",
+      "kind": "range",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "0",
+      "to": "0.5",
+      "saves": {
+        "requests": [
+          {
+            "method": "POST",
+            "url": "/api/video/downloads/quality",
+            "body": "{\"audio_language_mode\":\"prefer\",\"audio_languages\":[\"fr\"],\"cutoff_resolution\":\"1080p\",\"format_scores\":{\"7\":50},\"max_movie_gb\":40,\"min_format_score\":5,\"prefer_audio\":\"any\",\"prefer_codec\":\"hevc\",\"prefer_hdr\":\"off\",\"preferred_episode_gb\":2.5,\"rejects\":[\"cam\"],\"tiers\":[{\"enabled\":true,\"key\":\"bluray-1080p\"},{\"enabled\":true,\"key\":\"web-1080p\"},{\"enabled\":false,\"key\":\"hdtv-720p\"}],\"prefer_repack\":false,\"library\":\"main\",\"max_episode_gb\":0,\"preferred_movie_gb\":0,\"min_seeders\":1,\"season_pack_preference\":\"prefer_packs\",\"season_pack_min_missing\":3,\"max_season_pack_gb\":0,\"max_season_pack_episode_gb\":0.5}"
+          }
+        ]
+      },
+      "asked": "0.5",
+      "showsEndpoint": "/api/video/downloads/quality/profiles"
+    },
     "#vq-min-format-score": {
       "sel": "#vq-min-format-score",
       "kind": "number",
@@ -3034,7 +3110,7 @@
           {
             "method": "POST",
             "url": "/api/video/downloads/quality",
-            "body": "{\"audio_language_mode\":\"prefer\",\"audio_languages\":[\"fr\"],\"cutoff_resolution\":\"1080p\",\"format_scores\":{\"7\":50},\"max_movie_gb\":40,\"min_format_score\":6,\"prefer_audio\":\"any\",\"prefer_codec\":\"hevc\",\"prefer_hdr\":\"off\",\"preferred_episode_gb\":2.5,\"rejects\":[\"cam\"],\"tiers\":[{\"enabled\":true,\"key\":\"bluray-1080p\"},{\"enabled\":true,\"key\":\"web-1080p\"},{\"enabled\":false,\"key\":\"hdtv-720p\"}],\"prefer_repack\":false,\"library\":\"main\",\"max_episode_gb\":0,\"preferred_movie_gb\":0,\"min_seeders\":1}"
+            "body": "{\"audio_language_mode\":\"prefer\",\"audio_languages\":[\"fr\"],\"cutoff_resolution\":\"1080p\",\"format_scores\":{\"7\":50},\"max_movie_gb\":40,\"min_format_score\":6,\"prefer_audio\":\"any\",\"prefer_codec\":\"hevc\",\"prefer_hdr\":\"off\",\"preferred_episode_gb\":2.5,\"rejects\":[\"cam\"],\"tiers\":[{\"enabled\":true,\"key\":\"bluray-1080p\"},{\"enabled\":true,\"key\":\"web-1080p\"},{\"enabled\":false,\"key\":\"hdtv-720p\"}],\"prefer_repack\":false,\"library\":\"main\",\"max_episode_gb\":0,\"preferred_movie_gb\":0,\"min_seeders\":1,\"season_pack_preference\":\"prefer_packs\",\"season_pack_min_missing\":3,\"max_season_pack_gb\":0,\"max_season_pack_episode_gb\":0}"
           }
         ]
       },
@@ -9979,6 +10055,24 @@
       },
       "asked": true
     },
+    "#music-app-otf-enabled": {
+      "sel": "#music-app-otf-enabled",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": false,
+      "saves": {
+        "requests": [
+          {
+            "method": "PUT",
+            "url": "/api/devices/music-apps/settings",
+            "body": "{\"on_the_fly_enabled\":true}"
+          }
+        ]
+      },
+      "asked": true
+    },
     "#devices-upnp-toggle": {
       "sel": "#devices-upnp-toggle",
       "kind": "checkbox",
@@ -13438,7 +13532,7 @@
     "#stg-view-quality-video \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-view-quality-video",
-      "count": 8,
+      "count": 9,
       "sides": ["music", "video"],
       "scenario": "music"
     },
@@ -13557,6 +13651,34 @@
     "#vq-library \"4K library\"": {
       "label": "4K library",
       "anchor": "vq-library",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#vq-pack-pref \"Prefer packs\"": {
+      "label": "Prefer packs",
+      "anchor": "vq-pack-pref",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#vq-pack-pref \"Prefer episodes\"": {
+      "label": "Prefer episodes",
+      "anchor": "vq-pack-pref",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#vq-pack-pref \"Packs only\"": {
+      "label": "Packs only",
+      "anchor": "vq-pack-pref",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#vq-pack-pref \"Episodes only\"": {
+      "label": "Episodes only",
+      "anchor": "vq-pack-pref",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
@@ -15191,7 +15313,7 @@
     "#stg-view-devices-all \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-view-devices-all",
-      "count": 3,
+      "count": 4,
       "sides": ["music", "video"],
       "scenario": "music"
     },
