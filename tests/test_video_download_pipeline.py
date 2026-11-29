@@ -396,3 +396,30 @@ def test_of_two_finished_copies_the_larger_file_wins(tmp_path):
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_bytes(b"\0" * n)
     assert find_completed_file(str(dl), "x.mkv", lambda r: [str(small), str(big)]) == str(big)
+
+
+def test_find_completed_file_takes_a_copy_slskd_renamed():
+    # slskd saves a second copy as <stem>_<ticks><ext>; it is still the download
+    files = ["/dl/Specials/ep_639314822525094690.mkv", "/dl/Other/nope.mkv"]
+    assert find_completed_file("/dl", r"Shared1\Specials\ep.mkv", lambda d: files) \
+        == "/dl/Specials/ep_639314822525094690.mkv"
+
+
+def test_find_completed_file_prefers_the_newest_copy():
+    files = ["/dl/Specials/ep.mkv", "/dl/Specials/ep_639314822525094690.mkv"]
+    times = {files[0]: 100.0, files[1]: 200.0}
+    assert find_completed_file("/dl", r"Shared1\Specials\ep.mkv", lambda d: files,
+                               mtime=times.get) == files[1]
+
+
+def test_find_completed_file_prefers_the_remote_folder_and_skips_quarantine():
+    files = ["/dl/Elsewhere/ep.mkv", "/dl/Specials/ep.mkv", "/dl/ss_quarantine/Specials/ep.mkv"]
+    times = {files[0]: 300.0, files[1]: 100.0, files[2]: 900.0}
+    assert find_completed_file("/dl", r"Shared1\Specials\ep.mkv", lambda d: files,
+                               mtime=times.get) == "/dl/Specials/ep.mkv"
+
+
+def test_find_completed_file_ignores_short_numeric_suffixes():
+    # "_2024" is part of a real name, not slskd's suffix
+    files = ["/dl/x/movie_2024.mkv"]
+    assert find_completed_file("/dl", "movie.mkv", lambda d: files) is None
