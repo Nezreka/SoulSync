@@ -13,6 +13,7 @@ imports only re/typing; the music side never imports it.
 
 from __future__ import annotations
 
+import os
 import re
 import unicodedata
 from typing import Any
@@ -508,6 +509,16 @@ def _extra_words_ok(rest: list, rel_year, want_year) -> bool:
                     for tok in words))
 
 
+# folder names libraries use inside a show or film folder, normalized
+_LIBRARY_FOLDER_NAMES = frozenset((
+    "extras", "specials", "special", "featurettes", "featurette", "bonus",
+    "bonus features", "behind the scenes", "deleted scenes", "interviews",
+    "trailers", "shorts", "other", "scenes", "samples", "sample",
+))
+# a file name that names its show: 'Attack on Titan - S00E15', not 'S01E01 - Pilot'
+_NAME_BEFORE_EPISODE = re.compile(r"^\s*(?!s\d{1,3}e\d)[^\W\d_].*?[\s._-]s\d{1,3}e\d{1,4}", re.I)
+
+
 def titles_match(release_name: Any, want_title: Any, want_year: Any = None) -> bool:
     """True when a release's parsed title matches ANY acceptable title (primary +
     aliases). Exact after normalization, tolerating only trailing edition words
@@ -535,12 +546,8 @@ def titles_match(release_name: Any, want_title: Any, want_year: Any = None) -> b
     segs = [s for s in re.split(r"[\\/]+", raw) if s.strip()]
     if len(segs) > 1:
         cands += segs
-    saw_any = False
-    for cand in cands:
-        got = normalize_title(extract_title(cand))
-        if not got:
-            continue
-        saw_any = True
+
+    def matches(cand, got):
         anime = _anime_title(cand)
         if anime and anime in wants:
             return True                                  # '[SubsPlease] One Piece - 1071'
@@ -564,6 +571,25 @@ def titles_match(release_name: Any, want_title: Any, want_year: Any = None) -> b
                                    _release_title_year(cand) if multi else None,
                                    want_year if multi else None):
                     return True
+        return False
+
+    # a library's bonus folder ('Attack on Titan/Extras/Attack on Titan - S00E15')
+    # is not a show called Extras. it may only stand in for the show's name when
+    # the file's own name doesn't name a different show
+    stem = os.path.splitext(segs[-1])[0] if len(segs) > 1 else ""
+    file_got = normalize_title(extract_title(stem)) if _NAME_BEFORE_EPISODE.match(stem) else ""
+    file_names_other = bool(file_got) and not matches(segs[-1], file_got)
+    saw_any = False
+    for i, cand in enumerate(cands):
+        got = normalize_title(extract_title(cand))
+        if not got:
+            continue
+        saw_any = True
+        is_parent_folder = 0 < i < len(cands) - 1
+        if is_parent_folder and file_names_other and got in _LIBRARY_FOLDER_NAMES:
+            continue
+        if matches(cand, got):
+            return True
     return not saw_any
 
 
