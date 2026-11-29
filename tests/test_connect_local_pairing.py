@@ -106,3 +106,11 @@ def test_wrong_selectors_are_throttled(client):
                         json={"selector": "%032x" % i, "reply_key": b64url_encode(app_pk)})
         codes.append(r.status_code)
     assert codes[0] == 404 and codes[-1] == 429
+
+
+def test_a_signed_out_app_reaches_the_local_routes_and_nothing_else_opens():
+    from core.security.session_profile import no_profile_request_is_blocked
+    assert not no_profile_request_is_blocked("/api/devices/local/hello", "GET")
+    assert not no_profile_request_is_blocked("/api/devices/local/lookup", "POST")
+    assert no_profile_request_is_blocked("/api/devices/local/lookup", "GET")
+    assert no_profile_request_is_blocked("/api/devices/list", "GET")
