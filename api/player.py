@@ -242,7 +242,9 @@ def _mark_if_allowed(item_type, item_id, *, watched_flag: bool = True):
                 return False
         except Exception:  # noqa: BLE001
             logger.debug("season show lookup failed for season %s", item_id, exc_info=True)
-    return watched.mark(item_type, item_id, watched=watched_flag)
+    if watched_flag:
+        return watched.mark(item_type, item_id)
+    return watched.mark(item_type, item_id, watched=False)
 
 
 @bp.route("/api/player/progress", methods=["DELETE"])
