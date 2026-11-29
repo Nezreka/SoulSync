@@ -481,6 +481,16 @@ def _for_you_shelf(db: Any, pid: int) -> List[Dict[str, Any]]:
     for (d, p, key), (at, card) in list(_for_you_seen.items()):
         if d == dbk and p == pid and time.monotonic() - at < _FOR_YOU_TTL:
             cards.setdefault(key, card)
+    # If the Manager Discover page hasn't warmed _DISCOVER_SHELF_CACHE yet,
+    # build On Repeat / Repeat Rewind on demand (cached in _for_you_seen).
+    for key in ("on-repeat", "repeat-rewind"):
+        if key not in cards:
+            try:
+                built = _for_you_open(db, pid, key)
+                if built:
+                    cards[key] = built
+            except Exception:  # noqa: BLE001 - optional mix
+                logger.debug("for-you shelf fallback %s failed", key, exc_info=True)
     order = {"on-repeat": 0, "repeat-rewind": 1}
     return sorted(cards.values(), key=lambda c: (order.get(c["key"], 2), c["key"]))
 
