@@ -140,6 +140,32 @@ class TestNextUp:
         show_id = db.upsert_show_tree("plex", _tree([eps[0], e2, eps[1]]))
         assert db.show_next_up(show_id)["episode_number"] == 3
 
+    def test_a_skipped_start_picks_up_after_the_last_watched(self, db):
+        # the floor: season 1 never watched, later ones were. next up is the
+        # one after the newest watch, not S1 E1
+        show_id = db.upsert_show_tree("plex", _tree([
+            _ep(1), _ep(2),
+            _ep(3, plays=1, viewed="2026-07-01 21:00:00"),
+            _ep(4, plays=1, viewed="2026-07-08 21:00:00"),
+            _ep(5), _ep(6)]))
+        nu = db.show_next_up(show_id)
+        assert (nu["episode_number"], nu["resume"]) == (5, False)
+        assert nu["episode_id"]
+
+    def test_the_newest_watch_wins_over_the_highest_number(self, db):
+        # rewatched E2 last: carry on from E3, even though E5 was seen long ago
+        show_id = db.upsert_show_tree("plex", _tree([
+            _ep(1, plays=1, viewed="2026-06-01 21:00:00"),
+            _ep(2, plays=1, viewed="2026-07-20 21:00:00"),
+            _ep(3), _ep(4),
+            _ep(5, plays=1, viewed="2026-06-02 21:00:00"), _ep(6)]))
+        assert db.show_next_up(show_id)["episode_number"] == 3
+
+    def test_nothing_unwatched_after_the_last_falls_back_to_the_first(self, db):
+        show_id = db.upsert_show_tree("plex", _tree([
+            _ep(1), _ep(2, plays=1, viewed="2026-07-20 21:00:00")]))
+        assert db.show_next_up(show_id)["episode_number"] == 1
+
     def test_everything_watched_means_none(self, db):
         show_id = db.upsert_show_tree("plex", _tree([_ep(1, plays=1), _ep(2, plays=2)]))
         assert db.show_next_up(show_id) is None

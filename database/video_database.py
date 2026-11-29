@@ -8546,7 +8546,9 @@ class VideoDatabase:
     def show_next_up(self, show_id: int, watcher=None) -> dict | None:
         """The episode to watch NEXT (the Netflix 'Next Up' slot): the most
         recently started-but-unfinished OWNED episode wins (resume), else the
-        first unwatched owned episode in airing order (specials sort last).
+        first unwatched owned episode AFTER the one watched most recently (how
+        plex's on deck reads: a skipped season 1 never drags you back to S1 E1),
+        else the first unwatched owned episode in airing order (specials sort last).
         Returns None when nothing is owned, nothing has been watched yet, or
         everything owned is already watched — the hero CTA then stays a plain
         'Play on <server>'. ``watcher``: whose watch state (see _watch_cols)."""
@@ -8554,7 +8556,7 @@ class VideoDatabase:
         conn = self._get_connection()
         try:
             rows = conn.execute(
-                "SELECT e.season_number, e.episode_number, e.title, e.server_id, "
+                "SELECT e.id, e.season_number, e.episode_number, e.title, e.server_id, "
                 f"{vo} AS view_offset_ms, e.runtime_minutes, {pc} AS play_count, "
                 f"{lv} AS last_viewed_at "
                 f"FROM episodes e{join} WHERE e.show_id=? AND e.has_file=1 "
@@ -8573,9 +8575,16 @@ class VideoDatabase:
             unwatched = [r for r in rows if not (r["play_count"] or 0)]
             if not unwatched:
                 return None    # all owned episodes watched
-            r = unwatched[0]
+            # pick up after the last one watched: by when (newest last_viewed_at),
+            # else by order when the server sent no dates
+            watched_idx = [i for i, x in enumerate(rows) if (x["play_count"] or 0)]
+            dated = [i for i in watched_idx if rows[i]["last_viewed_at"]]
+            last_i = max(dated, key=lambda i: (rows[i]["last_viewed_at"], i)) if dated else max(watched_idx)
+            after = [x for x in rows[last_i + 1:] if not (x["play_count"] or 0)]
+            r = after[0] if after else unwatched[0]
             resume = False
-        return {"season_number": r["season_number"], "episode_number": r["episode_number"],
+        return {"episode_id": r["id"],
+                "season_number": r["season_number"], "episode_number": r["episode_number"],
                 "title": r["title"], "server_id": r["server_id"],
                 "view_offset_ms": r["view_offset_ms"] or 0,
                 "runtime_minutes": r["runtime_minutes"], "resume": resume}

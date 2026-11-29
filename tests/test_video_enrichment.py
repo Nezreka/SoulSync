@@ -1550,3 +1550,27 @@ def test_rematch_rejects_unknown_service_or_item(db):
     mid = db.upsert_movie("plex", {"server_id": "m1", "title": "M"})
     assert db.rematch_item("movie", mid, "tvdb", 5) is False    # tvdb is shows-only
     assert db.rematch_item("movie", 99999, "tmdb", 5) is False  # no such row
+
+
+def test_collection_row_marks_the_films_you_have(db, monkeypatch):
+    # nov 29: an owned good mythical evening showed the request mark in its own
+    # collection row while the similar rails knew it was owned
+    mid = db.upsert_movie("plex", {"server_id": "m1", "title": "GME 2021", "tmdb_id": 1003735})
+    eng = VideoEnrichmentEngine(db, {})
+    extras = {"similar": [], "recommendations": [],
+              "collection": {"id": 7, "name": "Good Mythical Evening", "items": [
+                  {"kind": "movie", "tmdb_id": 1003735, "title": "GME 2021"},
+                  {"kind": "movie", "tmdb_id": 42, "title": "Not owned"}]}}
+    eng.workers = {"tmdb": types.SimpleNamespace(
+        enabled=True, client=types.SimpleNamespace(extras=lambda kind, tid, region=None: extras))}
+    monkeypatch.setattr(eng, "_region", lambda: "US")
+    monkeypatch.setattr(eng, "_server_watch_link", lambda *a, **k: None)
+    out = eng.item_extras("movie", mid)
+    got = {x["tmdb_id"]: x.get("library_id") for x in out["collection"]["items"]}
+    assert got[1003735] == mid and got[42] is None
+
+
+def test_stamp_collection_leaves_an_empty_or_missing_row_alone(db):
+    eng = VideoEnrichmentEngine(db, {})
+    assert eng._stamp_collection(None) is None
+    assert eng._stamp_collection({"id": 1, "items": []}) == {"id": 1, "items": []}
