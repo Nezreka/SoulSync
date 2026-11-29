@@ -263,6 +263,18 @@ def remove(db: Any, profile_id: int, item_type: Any, item_id: Any) -> bool:
         return bool(cur.rowcount)
 
 
+def finished_ids(db: Any, profile_id: int, item_type: Any) -> List[str]:
+    """Return all item_ids marked finished=1 for this profile and item_type."""
+    item_type = clean_item_type(item_type)
+    ensure_schema(db)
+    with db._get_connection() as conn:
+        rows = conn.execute(
+            f"SELECT item_id FROM {TABLE} WHERE profile_id = ? AND item_type = ? AND finished = 1",
+            (int(profile_id), item_type),
+        ).fetchall()
+    return [str(r[0]) for r in rows]
+
+
 def clamp_limit(value: Any) -> int:
     try:
         number = int(value)

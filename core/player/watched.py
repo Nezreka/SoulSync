@@ -27,16 +27,17 @@ PROGRESS_PUSH_INTERVAL_S = 30.0
 _progress_push_lock = threading.Lock()
 _progress_push_last: dict = {}
 
-KINDS = {"movie": "movie", "episode": "episode"}
+KINDS = {"movie": "movie", "episode": "episode", "season": "season", "show": "show"}
 
 
 def _spawn(fn: Callable[[], None]) -> None:
     threading.Thread(target=fn, daemon=True, name="player-watched").start()
 
 
-def mark(item_type: str, item_id, *, spawn: Optional[Callable] = None) -> bool:
-    """mark it watched for the requesting profile. False: not a video, or a
-    profile with no watch state of its own (it can't mark, #1941)"""
+def mark(item_type: str, item_id, *, watched: bool = True, spawn: Optional[Callable] = None) -> bool:
+    """mark a movie, episode, season, or show watched/unwatched for the
+    requesting profile. False: not a video, or a profile with no watch state
+    of its own (it can't mark, #1941)"""
     kind = KINDS.get(str(item_type or ""))
     if not kind:
         return False
@@ -50,16 +51,17 @@ def mark(item_type: str, item_id, *, spawn: Optional[Callable] = None) -> bool:
         return False
     from api.video import get_video_db
     db = get_video_db()
+    flag = bool(watched)
 
     def run():
         from core.video import metadata as med
         try:
-            res = med.set_watched(db, kind, vid, True, push=watcher.push,
+            res = med.set_watched(db, kind, vid, flag, push=watcher.push,
                                   watcher=watcher.rows, member_token=watcher.token)
             if not res.get("ok"):
-                logger.info("player: %s %s not marked watched (%s)", kind, vid, res.get("error"))
+                logger.info("player: %s %s not marked watched=%s (%s)", kind, vid, flag, res.get("error"))
         except Exception:  # noqa: BLE001 - a missed mark never breaks playback
-            logger.warning("player: marking %s %s watched failed", kind, vid, exc_info=True)
+            logger.warning("player: marking %s %s watched=%s failed", kind, vid, flag, exc_info=True)
 
     (spawn or _spawn)(run)
     return True

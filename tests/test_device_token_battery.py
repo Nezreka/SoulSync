@@ -48,6 +48,7 @@ OPTED_IN = {
     "player.put_progress": A.PLAYBACK,
     "player.lookup_progress": A.PLAYBACK,
     "player.finish_progress": A.PLAYBACK,
+    "player.get_watched_ids": A.PLAYBACK,
     "player.mark_watched": A.PLAYBACK,
     "player.delete_progress": A.PLAYBACK,
     "player.continue_rail": A.PLAYBACK,

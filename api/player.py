@@ -142,25 +142,107 @@ def finish_progress():
                     "watched": _mark_if_allowed(body.get("item_type"), body.get("item_id"))})
 
 
+@bp.route("/api/player/watched", methods=["GET"])
+@device_playback
+@self_only
+def get_watched_ids():
+    """Return finished item_ids for a given item_type (youtube, podcast_episode, audiobook, etc.)."""
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    item_type = request.args.get("item_type")
+    try:
+        ids = progress.finished_ids(player_db(), pid, item_type)
+    except progress.ProgressError as e:
+        return _bad(e)
+    return jsonify({"success": True, "item_type": str(item_type or "").strip().lower(), "ids": ids})
+
+
 @bp.route("/api/player/watched", methods=["POST"])
 @device_playback
 @self_only
 def mark_watched():
-    """the player is into the credits of a movie or episode: it counts as
-    watched (in soulsync and on the media server account)"""
+    """Mark/unmark any supported player item as watched/played:
+    - movie, episode, season, show: updates video_library.db + pushes to Plex/Jellyfin
+      and keeps watch_progress in sync.
+    - youtube, podcast, podcast_episode, audiobook, etc.: marks finished=1 (or removes
+      finished row when watched=false) in watch_progress. Supports single item_id or
+      batch item_ids."""
     pid = _profile()
     if pid is None:
         return _signed_out()
     body = request.get_json(silent=True) or {}
-    return jsonify({"success": True, "watched": _mark_if_allowed(body.get("item_type"), body.get("item_id"))})
+    item_type = str(body.get("item_type") or "").strip().lower()
+    is_watched = True if "watched" not in body else bool(body.get("watched"))
+    raw_ids = body.get("item_ids")
+    if isinstance(raw_ids, list) and raw_ids:
+        ids = [str(x).strip() for x in raw_ids if str(x or "").strip()]
+    else:
+        iid = str(body.get("item_id") or "").strip()
+        ids = [iid] if iid else []
+    if not item_type or not ids:
+        return jsonify({"success": False, "error": "item_type and item_id are required"}), 400
+
+    if item_type in ("movie", "episode", "season", "show"):
+        ok = False
+        for iid in ids:
+            marked = _mark_if_allowed(item_type, iid, watched_flag=is_watched)
+            ok = ok or marked
+            # Keep local watch_progress in sync so Continue Watching updates immediately
+            try:
+                if item_type in ("movie", "episode"):
+                    if is_watched:
+                        progress.finish(player_db(), pid, item_type, iid)
+                    else:
+                        progress.remove(player_db(), pid, item_type, iid)
+                elif item_type in ("show", "season"):
+                    from api.video import get_video_db
+                    vdb = get_video_db()
+                    with vdb._get_connection() as conn:
+                        if item_type == "show":
+                            ep_rows = conn.execute(
+                                "SELECT id FROM episodes WHERE show_id = ?", (int(iid),)
+                            ).fetchall()
+                        else:
+                            ep_rows = conn.execute(
+                                "SELECT id FROM episodes WHERE season_id = ?", (int(iid),)
+                            ).fetchall()
+                    for (eid,) in ep_rows:
+                        if is_watched:
+                            progress.finish(player_db(), pid, "episode", str(eid))
+                        else:
+                            progress.remove(player_db(), pid, "episode", str(eid))
+            except Exception:  # noqa: BLE001
+                logger.debug("watched progress sync skipped for %s %s", item_type, iid, exc_info=True)
+        return jsonify({"success": True, "watched": ok if is_watched else False, "state": is_watched})
+
+    # Non-video media (youtube, podcast, podcast_episode, audiobook, track, ...)
+    try:
+        for iid in ids:
+            if is_watched:
+                progress.finish(player_db(), pid, item_type, iid)
+            else:
+                progress.remove(player_db(), pid, item_type, iid)
+    except progress.ProgressError as e:
+        return _bad(e)
+    return jsonify({"success": True, "watched": is_watched, "state": is_watched, "count": len(ids)})
 
 
-def _mark_if_allowed(item_type, item_id):
+def _mark_if_allowed(item_type, item_id, *, watched_flag: bool = True):
     """watched goes to the media server account too: only for a title this
     profile may see (a kids profile marking any movie id watched pushed it)"""
-    if item_type in ("movie", "episode") and not _may_see_title(str(item_type), str(item_id or "")):
+    if item_type in ("movie", "episode", "show") and not _may_see_title(str(item_type), str(item_id or "")):
         return False
-    return watched.mark(item_type, item_id)
+    if item_type == "season":
+        try:
+            from api.video import get_video_db
+            with get_video_db()._get_connection() as conn:
+                r = conn.execute("SELECT show_id FROM seasons WHERE id = ?", (int(item_id),)).fetchone()
+            if r and not _may_see_title("show", str(r[0])):
+                return False
+        except Exception:  # noqa: BLE001
+            logger.debug("season show lookup failed for season %s", item_id, exc_info=True)
+    return watched.mark(item_type, item_id, watched=watched_flag)
 
 
 @bp.route("/api/player/progress", methods=["DELETE"])
