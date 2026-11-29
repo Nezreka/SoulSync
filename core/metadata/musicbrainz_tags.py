@@ -215,3 +215,14 @@ def read_tag(audio, tag, symbols):
     from core.metadata import tagfields
     values = tagfields.read_at(audio, symbols, tag_field(tag))
     return values[0] if values else None
+
+
+def remove_tag(audio, tag, symbols):
+    """Remove a tag written by write_tag (and any legacy Vorbis alias) (#2350)."""
+    from core.metadata import tagfields
+    field = tag_field(tag)
+    removed = tagfields.remove_at(audio, symbols, field)
+    if tagfields.container(audio, symbols) == "vorbis" and field.vorbis != tag and tag in audio:
+        del audio[tag]
+        removed = True
+    return removed

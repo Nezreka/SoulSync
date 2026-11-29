@@ -503,6 +503,13 @@ def pairing_status(get_database, config_manager) -> dict:
     if _runtime_thread is None and not has_cert:
         return {**base, "state": "off", "ready": False,
                 "words": "Pairing hasn't started on this server. Restart SoulSync."}
+    if _runtime_error and ("rateLimited" in _runtime_error or "429" in _runtime_error):
+        import re as _re
+        retry_m = _re.search(r"retry after ([0-9:\- ]+UTC)", _runtime_error)
+        retry_note = f" Next window: {retry_m.group(1)}." if retry_m else ""
+        return {**base, "state": "setting_up", "ready": False, "error": _runtime_error,
+                "words": "Let's Encrypt's shared certificate limit for ssync.net was temporarily "
+                         f"reached.{retry_note} SoulSync will keep retrying automatically."}
     return {**base, "state": "setting_up", "ready": False, "error": _runtime_error,
             "words": "Still setting up pairing: getting this server's certificate. This takes a "
                      "minute after the first start; it needs to reach connect.ssync.net."}

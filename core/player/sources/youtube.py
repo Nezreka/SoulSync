@@ -69,7 +69,7 @@ def locate(item_id: str) -> Source:
                     val = float(drow[0])
                     if val > 0:
                         duration = val
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001, S110
                 pass
     finally:
         conn.close()

@@ -268,6 +268,14 @@ class MusicMatchingEngine:
         for original, replacement in char_map.items():
             text = text.replace(original, replacement)
 
+        # #2352: NFKC-fold fullwidth / halfwidth forms (U+FF00–U+FFEF, e.g. fullwidth
+        # Latin 'ｎｕｎｕ' -> 'nunu', halfwidth katakana -> fullwidth katakana) and
+        # ideographic spaces (U+3000 -> ' ') before CJK detection so fullwidth Latin
+        # artist/title names match their ASCII equivalents.
+        if '\u3000' in text:
+            text = text.replace('\u3000', ' ')
+        text = re.sub(r'[\uff00-\uffef]+', lambda m: unicodedata.normalize('NFKC', m.group()), text)
+
         # Skip unidecode for CJK text — it converts Japanese kanji to Chinese pinyin,
         # producing gibberish like "tvanimedei" for "命の灯火". Preserve original characters
         # so Soulseek searches use the real title. Only apply unidecode to non-CJK text.
@@ -660,8 +668,8 @@ class MusicMatchingEngine:
                 return confidence, "core_title_match"
 
         # --- Priority 2: Fuzzy Title Match ---
-        source_title_cleaned = self.clean_title(source_title)
-        candidate_title_cleaned = self.clean_title(candidate_title)
+        source_title_cleaned = self.clean_title(_collapse_spaced_characters(source_title) or source_title)
+        candidate_title_cleaned = self.clean_title(_collapse_spaced_characters(candidate_title) or candidate_title)
 
         title_score = self.similarity_score(source_title_cleaned, candidate_title_cleaned)
         # #2254: a suffix BOTH titles carry ("- Piano Version", "(Remastered)")
@@ -1025,35 +1033,39 @@ class MusicMatchingEngine:
         # and unidecode mangles CJK text into wrong romanizations (Chinese pinyin for Japanese kanji).
         raw_artist = spotify_track.artists[0].strip()
         raw_title = spotify_track.name.strip()
-        if raw_artist and raw_title and not (raw_artist + raw_title).isascii():
-            raw_query = f"{raw_artist} {raw_title}".strip()
+        # #2248 / #2352: Stylized titles with spaces between single characters
+        # (e.g. "モ　ミ　ア　ゲ..."). When collapsed, drop the spaced query variant
+        # that slskd refuses and search with the collapsed title instead.
+        collapsed = _collapse_spaced_characters(raw_title)
+        effective_raw_title = collapsed or raw_title
+        if raw_artist and effective_raw_title and not (raw_artist + effective_raw_title).isascii():
+            raw_query = f"{raw_artist} {effective_raw_title}".strip()
             queries.append(raw_query)
             logger.debug(f"NON-ASCII: Raw original query: '{raw_query}'")
 
             # #2248: Shortened query in the original script (e.g. Cyrillic title before " - " / "(...)")
-            raw_short = _raw_short_title(raw_title)
-            if raw_short and raw_short != raw_title:
+            raw_short = _raw_short_title(effective_raw_title)
+            if raw_short and raw_short != effective_raw_title:
                 queries.append(f"{raw_artist} {raw_short}".strip())
                 if len(raw_short) >= 4:
                     queries.append(raw_short)
 
             # #2249: Traditional -> Simplified Chinese query variant
             simp_artist = _fold_traditional_chinese(raw_artist)
-            simp_title = _fold_traditional_chinese(raw_short or raw_title)
-            if simp_title != (raw_short or raw_title) or simp_artist != raw_artist:
+            simp_title = _fold_traditional_chinese(raw_short or effective_raw_title)
+            if simp_title != (raw_short or effective_raw_title) or simp_artist != raw_artist:
                 queries.append(f"{simp_artist} {simp_title}".strip())
                 if len(simp_title) >= 2:
                     queries.append(simp_title)
 
-        # #2248: Stylized titles with spaces between single characters (e.g. "モ　ミ　ア　ゲ...")
-        collapsed = _collapse_spaced_characters(raw_title)
         if collapsed:
-            if raw_artist:
+            if raw_artist and f"{raw_artist} {collapsed}".strip() not in queries:
                 queries.append(f"{raw_artist} {collapsed}".strip())
-            queries.append(collapsed)
+            if collapsed not in queries:
+                queries.append(collapsed)
 
         artist = self.clean_artist(spotify_track.artists[0])
-        original_title = spotify_track.name
+        original_title = collapsed or spotify_track.name
 
         # Get album name if available - try multiple attribute names
         album_name = None
@@ -1281,7 +1293,10 @@ class MusicMatchingEngine:
 
         # 1. Title Score: Use full-string similarity instead of substring matching
         # This prevents false positives like "Love" matching "Loveless"
-        spotify_cleaned_title = self.clean_title(spotify_track.name)
+        # #2352: Collapse stylized single-character-spaced titles on both sides
+        # (e.g. 'モ　ミ　ア　ゲ...' -> 'モミアゲ...') so they match unspaced filenames.
+        _collapsed_spotify = _collapse_spaced_characters(spotify_track.name or '')
+        spotify_cleaned_title = self.clean_title(_collapsed_spotify or spotify_track.name)
 
         # Calculate full-string similarity ratio (0.0 to 1.0) like Soularr does
         title_ratio = SequenceMatcher(None, spotify_cleaned_title, slskd_filename_norm).ratio()
@@ -1291,7 +1306,11 @@ class MusicMatchingEngine:
         # on a self-titled album every track got it: asked for "Paranoid",
         # ".../Paranoid/02 - Planet Caravan.flac" scored 0.67 and "Iron Man"
         # 0.69, both over the bar, and the wrong song was downloaded.
-        _song_norm = self.normalize_string(self._candidate_song_text(candidate_text))
+        _candidate_song_raw = self._candidate_song_text(candidate_text)
+        _collapsed_cand = _collapse_spaced_characters(_candidate_song_raw)
+        _song_norm = self.normalize_string(_collapsed_cand or _candidate_song_raw)
+        if _collapsed_cand:
+            title_ratio = max(title_ratio, SequenceMatcher(None, spotify_cleaned_title, _song_norm).ratio())
         # the file's name as the WHOLE path's normalising left it, too: a
         # path with CJK in it keeps other scripts as they are, where the file
         # name normalised on its own would transliterate them (#2246)
