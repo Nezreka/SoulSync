@@ -91,13 +91,8 @@ def watcher_for(profile_id, is_admin: bool) -> Watcher:
 
 def _profile_is_admin(profile_id) -> bool:
     """the profile's own admin flag; unreadable reads as not admin."""
-    try:
-        from database.music_database import get_database
-        row = get_database().get_profile(int(profile_id)) or {}
-        return bool(row.get("is_admin"))
-    except Exception:   # noqa: BLE001
-        logger.debug("reading profile %s's admin flag failed", profile_id, exc_info=True)
-        return False
+    from core.media_accounts import profile_is_admin
+    return profile_is_admin(profile_id)
 
 
 def current_watcher() -> Watcher:

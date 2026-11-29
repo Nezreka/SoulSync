@@ -23,6 +23,17 @@ def _db():
     return get_database()
 
 
+def profile_is_admin(profile_id) -> bool:
+    """the profile's own admin flag (a paired device runs with is_admin off,
+    but whose watch state it reads follows the profile). unreadable: False."""
+    try:
+        row = _db().get_profile(int(profile_id)) or {}
+        return bool(row.get("is_admin"))
+    except Exception:   # noqa: BLE001
+        logger.debug("reading profile %s's admin flag failed", profile_id, exc_info=True)
+        return False
+
+
 def plex_link(profile_id) -> Optional[dict]:
     """the profile's linked Plex account ({'id', 'title', 'token'}) or None.
     a link that can't be read counts as no link."""
