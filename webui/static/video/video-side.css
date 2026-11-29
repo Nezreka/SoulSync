@@ -121,8 +121,8 @@ html[data-sidebar="collapsed"] .side-toggle-btn .side-toggle-icon {
     display: flex;
     align-items: center;
     gap: 10px;
-    margin-top: 10px;
-    padding: 8px 10px 8px 8px;
+    margin: 2px 0;
+    padding: 7px 10px 7px 8px;
     border: 1px solid rgba(var(--accent-rgb), 0.32);
     border-radius: 12px;
     background: linear-gradient(135deg,
