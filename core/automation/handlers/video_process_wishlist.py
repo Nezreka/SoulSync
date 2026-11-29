@@ -1017,11 +1017,12 @@ def _search_one_source(source: str, item: Dict[str, Any], media_type: str):
     else:
         return None, "unsupported source %r" % source
     alt = ctx_alt(ctx)
+    pack_ep_cnt = len(item.get("_pack_members") or []) or None
     cands = _evaluate_hits(hits, profile, ctx["scope"], ctx.get("season"), ctx.get("episode"),
                            want_year=ctx.get("year"),
                            want_title=ctx.get("titles") or ctx.get("title"),
                            want_date=ctx.get("air_date"), want_absolute=ctx.get("absolute"),
-                           want_alt=alt)
+                           want_alt=alt, pack_episode_count=pack_ep_cnt)
     for c in cands:
         if source == "torrent" and str(c.get("indexer_id") or "").lower() == "extto":
             c["source"] = "extto"
@@ -1170,8 +1171,35 @@ def item_source_chain(item: Dict[str, Any], media_type: str, chain: List[str]) -
 
 
 def _pack_preference_for(item: Dict[str, Any]) -> str:
-    """This show's season-pack preference: auto | prefer | never."""
+    """This show's season-pack preference: auto | prefer | prefer_packs | prefer_episodes | packs_only | episodes_only | never."""
     return str(title_overrides_for_item(item, "episode").get("pack_preference") or "auto")
+
+
+def _effective_pack_mode(item: Dict[str, Any], config: Dict[str, Any], profile: Optional[Dict[str, Any]] = None) -> str:
+    """Resolve effective season pack mode (#2345):
+    prefer_packs | prefer_episodes | packs_only | episodes_only."""
+    aliases = {"prefer": "prefer_packs", "never": "episodes_only"}
+    show_pref = aliases.get(_pack_preference_for(item), _pack_preference_for(item))
+    if show_pref in ("prefer_packs", "prefer_episodes", "packs_only", "episodes_only"):
+        return show_pref
+    if isinstance(profile, dict):
+        prof_pref = aliases.get(str(profile.get("season_pack_preference") or ""),
+                                str(profile.get("season_pack_preference") or ""))
+        if prof_pref in ("prefer_packs", "prefer_episodes", "packs_only", "episodes_only"):
+            return prof_pref
+    return "prefer_packs" if config.get("season_pack_first", True) is not False else "episodes_only"
+
+
+def _effective_pack_min_missing(config: Dict[str, Any], profile: Optional[Dict[str, Any]] = None) -> int:
+    if isinstance(profile, dict) and profile.get("season_pack_min_missing"):
+        try:
+            return max(1, int(profile["season_pack_min_missing"]))
+        except (TypeError, ValueError):
+            pass
+    try:
+        return max(1, int(config.get("season_pack_min_missing", MIN_SEASON_PACK_EPISODES)))
+    except (TypeError, ValueError):
+        return MIN_SEASON_PACK_EPISODES
 
 
 def _default_enqueue(item: Dict[str, Any], best: Dict[str, Any], candidates: List[Dict[str, Any]],
@@ -1458,17 +1486,32 @@ def auto_video_process_wishlist(
         active = set(active_keys(media_type) or set())
         todo = [it for it in items if item_key(it, media_type) not in active]
         if media_type == "episode":
-            # Global setting, overridable per show: 'never' keeps that show on the
-            # per-episode path even when packs are on, 'prefer' reaches for a pack
-            # even when they are globally off.
-            pack_on = config.get("season_pack_first", True) is not False
-            packable = [it for it in todo
-                        if _pack_preference_for(it) == "prefer"
-                        or (pack_on and _pack_preference_for(it) != "never")]
+            # Resolve per-show override → quality profile preference → global config (#2345).
+            _profile_for_pack = None
+            try:
+                from api.video import get_video_db as _pack_db
+                from core.video.quality_profile import load_for_item as _pack_profile
+                _pdb = _pack_db()
+                _profile_for_pack = lambda row: _pack_profile(_pdb, row)  # noqa: E731
+            except Exception:  # noqa: BLE001
+                _profile_for_pack = lambda row: None  # noqa: E731
+            packable_by_min: Dict[tuple, List[Dict[str, Any]]] = {}
+            for it in todo:
+                prof = _profile_for_pack(it)
+                mode = _effective_pack_mode(it, config, prof)
+                if mode in ("prefer_packs", "packs_only"):
+                    min_m = _effective_pack_min_missing(config, prof)
+                    packable_by_min.setdefault((min_m, mode == "packs_only"), []).append(it)
+            packs = []
+            for (min_m, is_only), group in packable_by_min.items():
+                built = season_pack_requests(group, active, min_m)
+                if is_only:
+                    for p in built:
+                        p["_pack_only"] = True
+                packs.extend(built)
         else:
-            packable = []
-        if packable:
-            packs = season_pack_requests(packable, active, config.get("season_pack_min_missing", MIN_SEASON_PACK_EPISODES))
+            packs = []
+        if packs:
             covered = {("episode", str(p.get("show_tmdb_id")), int(s), int(e))
                        for p in packs for s, e in (p.get("_pack_members") or [])}
             todo = packs + [it for it in todo if item_key(it, media_type) not in covered]
@@ -1660,7 +1703,7 @@ def auto_video_process_wishlist(
             # this run. Before, the pack's "Not a full-season pack" verdict was
             # stamped on every member and they were never searched on their own,
             # so a season with plenty of single-episode releases sat untouched.
-            fall_back = (it.get("_pack_rows") and not ok and not didnt_run
+            fall_back = (it.get("_pack_rows") and not it.get("_pack_only") and not ok and not didnt_run
                          and not budget_deferred and not stop_requested(gen))
             if fall_back:
                 rows = list(it["_pack_rows"])

@@ -52,13 +52,23 @@ def is_home_address(host: str) -> bool:
     return any(ip in net for net in _HOME_NETS)
 
 
-def _docker_bridge(ip: str) -> bool:
-    """docker's default bridge (172.17.0.0/16): this container's own
-    address, which nothing outside the host can reach."""
+def _in_docker() -> bool:
+    return os.path.exists("/.dockerenv") or bool(os.environ.get("DOCKER_CONTAINER"))
+
+
+def _docker_bridge(ip: str, *, in_docker: Optional[bool] = None) -> bool:
+    """docker's bridge networks (172.17.0.0/16 always, plus 172.16.0.0/12
+    user-defined Compose bridges when running inside a container: #2348)."""
     try:
-        return ipaddress.ip_address(ip) in ipaddress.ip_network("172.17.0.0/16")
+        addr = ipaddress.ip_address(ip)
     except ValueError:
         return False
+    if addr in ipaddress.ip_network("172.17.0.0/16"):
+        return True
+    inside = _in_docker() if in_docker is None else in_docker
+    if inside and addr in ipaddress.ip_network("172.16.0.0/12"):
+        return True
+    return False
 
 
 def clean_url(raw: Any) -> Tuple[Optional[str], Optional[str]]:

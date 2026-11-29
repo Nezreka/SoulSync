@@ -962,8 +962,20 @@ def list_song_ids(conn, *, search: str = "", letter: str = "all", dupes: bool = 
                 title = f"{_fold_sql('t.title')} LIKE :like ESCAPE '\\'"
                 where.append(f"({title} OR {_fold_sql('t.track_artist')} LIKE :like ESCAPE '\\'"
                              f" OR {_fold_sql('ar.name')} LIKE :like ESCAPE '\\')")
-    base = f"{_SONG_FROM} WHERE {' AND '.join(where)}"
-    rows = conn.execute(f"SELECT t.id {base} ORDER BY t.id LIMIT :cap", {**params, "cap": cap + 1}).fetchall()
+    unfiltered = not q and (not letter or letter == "all") and not dupes and not quality
+    if unfiltered:
+        from .sql_util import _LIVE_FILE
+        rows = conn.execute(
+            f"SELECT DISTINCT owned_f.track_id FROM lib2_track_files owned_f"
+            f" JOIN lib2_tracks t ON t.id = owned_f.track_id"
+            f" JOIN lib2_albums al ON al.id = t.album_id"
+            f" WHERE {_LIVE_FILE.format(owner=owner_clause())}"
+            f" ORDER BY owned_f.track_id LIMIT :cap",
+            {"cap": cap + 1},
+        ).fetchall()
+    else:
+        base = f"{_SONG_FROM} WHERE {' AND '.join(where)}"
+        rows = conn.execute(f"SELECT t.id {base} ORDER BY t.id LIMIT :cap", {**params, "cap": cap + 1}).fetchall()
     capped = len(rows) > cap
     ids = [int(r[0]) for r in rows[:cap]]
     return {"ids": ids, "total": len(ids), "capped": capped}

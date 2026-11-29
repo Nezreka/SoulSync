@@ -108,6 +108,10 @@ export interface VideoProfile {
   library?: string;
   max_movie_gb?: number;
   max_episode_gb?: number;
+  season_pack_preference?: string;
+  season_pack_min_missing?: number;
+  max_season_pack_gb?: number;
+  max_season_pack_episode_gb?: number;
   preferred_movie_gb?: number;
   preferred_episode_gb?: number;
   min_seeders?: number | null;
@@ -863,6 +867,68 @@ export function VideoQualitySections() {
           key={`sd-${rows}`}
           value={p ? seedersOf(p) : 1}
           commit={(v) => change((cur) => ({ ...cur, min_seeders: v }))}
+        />
+      </Card>
+
+      <SectionLabel title="Season packs" hint="TV acquisition rules" />
+      <Card>
+        <Row
+          label="Season pack preference"
+          htmlFor="vq-pack-pref"
+          help="Choose whether TV searches try season packs first or individual episodes. Individual shows can override this in their Manage panel."
+        >
+          <Segmented
+            id="vq-pack-pref"
+            label="Season pack preference"
+            itemAttr="data-vq-pack-pref"
+            value={p?.season_pack_preference || 'prefer_packs'}
+            options={[
+              { value: 'prefer_packs', label: 'Prefer packs' },
+              { value: 'prefer_episodes', label: 'Prefer episodes' },
+              { value: 'packs_only', label: 'Packs only' },
+              { value: 'episodes_only', label: 'Episodes only' },
+            ]}
+            onChange={(v) => change((cur) => ({ ...cur, season_pack_preference: v }))}
+          />
+        </Row>
+        <Slider
+          key={`spmin-${rows}`}
+          id="vq-pack-min-missing"
+          labelId="vq-pack-min-label"
+          title="Min missing episodes"
+          min="1"
+          max="24"
+          step="1"
+          value={p?.season_pack_min_missing ?? 3}
+          label={(v) => `${v} eps`}
+          parse={(raw) => parseInt(raw, 10) || 3}
+          commit={(v) => change((cur) => ({ ...cur, season_pack_min_missing: v }))}
+        />
+        <Slider
+          key={`spmax-${rows}`}
+          id="vq-pack-max-size"
+          labelId="vq-pack-max-label"
+          title="Max total pack size"
+          min="0"
+          max="200"
+          step="1"
+          value={p?.max_season_pack_gb || 0}
+          label={sizeLabel}
+          parse={(raw) => parseInt(raw, 10) || 0}
+          commit={(v) => change((cur) => ({ ...cur, max_season_pack_gb: v }))}
+        />
+        <Slider
+          key={`spep-${rows}`}
+          id="vq-pack-ep-avg"
+          labelId="vq-pack-ep-avg-label"
+          title="Max avg episode in pack"
+          min="0"
+          max="20"
+          step="0.5"
+          value={p?.max_season_pack_episode_gb || 0}
+          label={(v) => (v > 0 ? `${v} GB/ep` : 'No limit')}
+          parse={(raw) => parseFloat(raw) || 0}
+          commit={(v) => change((cur) => ({ ...cur, max_season_pack_episode_gb: v }))}
         />
       </Card>
 

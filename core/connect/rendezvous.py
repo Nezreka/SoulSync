@@ -155,24 +155,36 @@ def _best_public_ip(observed: str | None = None) -> str | None:
     return None
 
 
-def _docker_bridge(ip_text: str) -> bool:
-    """docker's default bridge (172.17.0.0/16): the container's own
-    address, which nothing outside the host can reach."""
+def _in_docker() -> bool:
+    """True when running inside a Docker/OCI container."""
+    return os.path.exists("/.dockerenv") or bool(os.environ.get("DOCKER_CONTAINER"))
+
+
+def _docker_bridge(ip_text: str, *, in_docker: bool | None = None) -> bool:
+    """docker's bridge networks: 172.17.0.0/16 always, plus any container-only
+    172.16.0.0/12 bridge (Docker Compose allocates 172.18–172.31/16) when
+    running inside a container (#2328, #2348)."""
     try:
-        return ipaddress.ip_address(ip_text) in ipaddress.ip_network("172.17.0.0/16")
+        addr = ipaddress.ip_address(ip_text)
     except ValueError:
         return False
+    if addr in ipaddress.ip_network("172.17.0.0/16"):
+        return True
+    inside = _in_docker() if in_docker is None else in_docker
+    if inside and addr in ipaddress.ip_network("172.16.0.0/12"):
+        return True
+    return False
 
 
 def usable_lan_hint(host: str | None) -> str | None:
     """a browser's host when it is a home ip a phone could reach: private
-    or tailnet, not loopback, not docker's bridge. names are left out."""
+    or tailnet, not loopback, not docker's default bridge. names are left out."""
     text = (host or "").strip().strip("[]")
     try:
         addr = ipaddress.ip_address(text)
     except ValueError:
         return None
-    if addr.is_loopback or addr.is_link_local or addr.is_unspecified or _docker_bridge(text):
+    if addr.is_loopback or addr.is_link_local or addr.is_unspecified or _docker_bridge(text, in_docker=False):
         return None
     from .addresses import is_home_address
 
@@ -202,8 +214,9 @@ def _lan_ips_with_hint(config_manager=None) -> list[str]:
             hint = usable_lan_hint(config_manager.get(LAN_HINT_KEY, "") or "")
         except Exception:  # noqa: BLE001
             hint = None
-    if hint and hint not in ips:
-        ips.append(hint)
+    if hint:
+        # The address the admin's browser actually reached goes first (#2348)
+        ips = [hint] + [ip for ip in ips if ip != hint]
     return ips
 
 
