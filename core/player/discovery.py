@@ -454,10 +454,34 @@ def _for_you_card(key: str, name: str, blurb: str, tracks: List[Dict[str, Any]],
     return _card(key, name, blurb, "made", tracks, owned=True, updated_at=when)
 
 
+_FOR_YOU_WARMING: set[tuple[str, int]] = set()
+
+
+def _warm_for_you_bg(db: Any, pid: int) -> None:
+    """Build On Repeat / Repeat Rewind in a background thread so list_for stays instant."""
+    import threading
+    key = (_db_key(db), int(pid))
+    if key in _FOR_YOU_WARMING:
+        return
+    _FOR_YOU_WARMING.add(key)
+
+    def _run() -> None:
+        try:
+            for k in ("on-repeat", "repeat-rewind"):
+                try:
+                    _for_you_open(db, pid, k)
+                except Exception:  # noqa: BLE001 - optional mix
+                    logger.debug("for-you bg warm %s failed", k, exc_info=True)
+        finally:
+            _FOR_YOU_WARMING.discard(key)
+
+    threading.Thread(target=_run, daemon=True, name=f"for-you-warm-{pid}").start()
+
+
 def _for_you_shelf(db: Any, pid: int) -> List[Dict[str, Any]]:
     """on repeat, repeat rewind and blends, as the discover page last served
     them (its warmer keeps that answer per profile) or as last opened here.
-    neither: they stay off the shelf rather than being built for it"""
+    never blocks the shelf: warms in the background if cold."""
     import sys
     cards: Dict[str, Dict[str, Any]] = {}
     dr = sys.modules.get("api.discover_routes")
@@ -481,16 +505,8 @@ def _for_you_shelf(db: Any, pid: int) -> List[Dict[str, Any]]:
     for (d, p, key), (at, card) in list(_for_you_seen.items()):
         if d == dbk and p == pid and time.monotonic() - at < _FOR_YOU_TTL:
             cards.setdefault(key, card)
-    # If the Manager Discover page hasn't warmed _DISCOVER_SHELF_CACHE yet,
-    # build On Repeat / Repeat Rewind on demand (cached in _for_you_seen).
-    for key in ("on-repeat", "repeat-rewind"):
-        if key not in cards:
-            try:
-                built = _for_you_open(db, pid, key)
-                if built:
-                    cards[key] = built
-            except Exception:  # noqa: BLE001 - optional mix
-                logger.debug("for-you shelf fallback %s failed", key, exc_info=True)
+    if "on-repeat" not in cards or "repeat-rewind" not in cards:
+        _warm_for_you_bg(db, pid)
     order = {"on-repeat": 0, "repeat-rewind": 1}
     return sorted(cards.values(), key=lambda c: (order.get(c["key"], 2), c["key"]))
 
