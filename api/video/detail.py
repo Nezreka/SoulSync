@@ -17,6 +17,39 @@ from utils.logging_config import get_logger
 logger = get_logger("video_api.detail")
 
 
+def _mark_wanted_episodes(db, data) -> None:
+    """each missing episode already on its way says so: ``wanted`` is its
+    wishlist status (any profile's: it's being fetched for the house) or
+    "requested" for a request waiting on approval. the player's "get N
+    missing" counted them again after a page change, since nothing said
+    they'd been asked for"""
+    tmdb_id = data.get("tmdb_id")
+    if not tmdb_id:
+        return
+    wanted: dict = {}
+    conn = db._get_connection()
+    try:
+        for r in conn.execute(
+                "SELECT season_number, episode_number, status FROM video_requests "
+                "WHERE kind = 'episode' AND tmdb_id = ? AND status = 'pending'", (int(tmdb_id),)):
+            if r[0] is not None and r[1] is not None:
+                wanted[(int(r[0]), int(r[1]))] = "requested"
+        for r in conn.execute(
+                "SELECT season_number, episode_number, status FROM video_wishlist "
+                "WHERE kind = 'episode' AND tmdb_id = ?", (int(tmdb_id),)):
+            if r[0] is not None and r[1] is not None:
+                wanted[(int(r[0]), int(r[1]))] = r[2] or "wanted"
+    except Exception:   # noqa: BLE001 - the page loads without it
+        logger.debug("wanted episodes unreadable for %s", tmdb_id, exc_info=True)
+        return
+    finally:
+        conn.close()
+    for season in data.get("seasons") or []:
+        for ep in season.get("episodes") or []:
+            if not ep.get("owned"):
+                ep["wanted"] = wanted.get((season.get("season_number"), ep.get("episode_number")))
+
+
 def register_routes(bp):
     @bp.route("/detail/tmdb/show/<int:tmdb_id>/series-type", methods=["GET"])
     def video_tmdb_show_series_type(tmdb_id):
@@ -269,6 +302,7 @@ def register_routes(bp):
         if not data:
             return jsonify({"error": "not found"}), 404
         data["hands_off"] = get_video_db().is_hands_off("show", show_id)
+        _mark_wanted_episodes(get_video_db(), data)
         from .library import _display_titles
         _display_titles(get_video_db(), "show", [data])
         # a profile with no watch state of its own gets no watched toggle (#1941)
