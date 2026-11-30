@@ -192,6 +192,10 @@ def build_strategies(scope: str, title: Any, *, year: Any = None, season: Any = 
             extra.append(("imdbid", imdb))
         strat.append(("tvsearch", t, extra))
         strat.append(("search", build_query("season", t, season=season), []))
+        # the title alone, as the whole-show search sends it: a pack named the
+        # way its language names a season ("Saison 1", "Staffel 1") never
+        # matches "Title S01", and the evaluator keeps only this season (#2368)
+        strat.append(("search", t, []))
     else:   # series / whole show
         extra = []
         if tvdb:
@@ -211,6 +215,8 @@ def build_strategies(scope: str, title: Any, *, year: Any = None, season: Any = 
                             absolute=absolute, series_type=series_type)
         elif scope == "season":
             q = build_query("season", o, season=season)
+            strat.append(("search", q, []))
+            q = o   # and the name alone, as for the primary title
         elif scope == "movie":
             q = build_query("movie", o, year=year)
         else:

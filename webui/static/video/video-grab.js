@@ -15,7 +15,8 @@
  *       → Promise<{ ok:boolean, id?:string, error?:string }>
  *   VideoGrab.season({ title, source, season, episodes:[num...], mediaId, mediaSource, tmdbId, year, poster }, onEp)
  *       // onEp(episodeNumber, 'searching' | 'grabbing' | 'none') fired per episode
- *       → Promise<{ grabbed:number, total:number }>
+ *       → Promise<{ grabbed:number, total:number, missed:[num...], pack:boolean }>
+ *       // missed = the episodes no source had; the caller wishlists them (#2369)
  *   VideoGrab.wishlistEpisodes(show, episodes) → Promise<boolean>
  *   VideoGrab.pickSource() → Promise<string>
  */
@@ -110,28 +111,36 @@
         });
     }
 
-    function bestRow(rows) {
+    // packOnly: a season search lists the season's single episodes beside its
+    // packs; the pack fallback wants a pack
+    function bestRow(rows, packOnly) {
         for (var i = 0; i < rows.length; i++) {
-            if (rows[i] && rows[i].accepted && rows[i].username) return rows[i];
+            if (!rows[i] || !rows[i].accepted || !rows[i].username) continue;
+            if (packOnly && !rows[i].is_season_pack) continue;
+            return rows[i];
         }
         return null;
     }
 
     // Auto-grab one episode: search → pick the best accepted release → grab it.
-    function episode(opts) {
+    function episode(opts) { return grabBest(opts, 'episode'); }
+
+    // the same for a season pack (scope 'season')
+    function grabBest(opts, scope) {
         opts = opts || {};
         var src = opts.source || 'soulseek';
-        var params = Object.assign({ scope: 'episode', title: opts.title, season: opts.season,
-            episode: opts.episode, source: src }, identityParams(opts));
+        var isPack = scope === 'season';
+        var params = Object.assign({ scope: scope, title: opts.title, season: opts.season,
+            episode: isPack ? null : opts.episode, source: src }, identityParams(opts));
         return runSearch(params).then(function (rows) {
-            var best = bestRow(rows);
+            var best = bestRow(rows, isPack);
             if (!best) return { ok: false, error: rows.error || 'no release found', errored: !!rows.error };
             var payload = {
-                kind: 'show', title: opts.title, release_title: best.title,
+                kind: isPack ? 'season' : 'show', title: opts.title, release_title: best.title,
                 source: src, size_bytes: best.size_bytes, quality_label: best.quality_label,
                 media_id: opts.mediaId, media_source: opts.mediaSource, year: opts.year, poster_url: opts.poster,
-                search_ctx: { scope: 'episode', title: opts.title, year: opts.year,
-                    season: opts.season, episode: opts.episode,
+                search_ctx: { scope: scope, title: opts.title, year: opts.year,
+                    season: opts.season, episode: isPack ? null : opts.episode,
                     // the show's tmdb id: media_id is a library id here, and the
                     // downloads card needs the tmdb one for its detail (#2176)
                     tmdb_id: opts.tmdbId != null ? opts.tmdbId : null }
@@ -167,11 +176,28 @@
         opts = opts || {};
         var eps = (opts.episodes || []).slice().sort(function (a, b) { return a - b; });
         var total = eps.length;
-        if (!total) return Promise.resolve({ grabbed: 0, total: 0 });
+        if (!total) return Promise.resolve({ grabbed: 0, total: 0, missed: [], pack: false });
         return allSources().then(function (sources) {
             if (opts.source && sources.indexOf(opts.source) === -1) sources = [opts.source].concat(sources);
             if (onEp) eps.forEach(function (en) { onEp(en, 'searching'); });
-            return perEpisode(opts, eps, total, sources, onEp);
+            return perEpisode(opts, eps, total, sources, onEp).then(function (res) {
+                // nothing at all for a season that is wholly missing: the
+                // episodes may only exist as one pack, named the way its
+                // language names a season ("Saison 1"). one pack search before
+                // giving up (#2368). per episode stays first (SeadogsBooty)
+                if (res.grabbed || res.missed.length !== total || !opts.wholeSeason) return res;
+                var packSrc = sources.filter(function (s) { return s === 'usenet' || s === 'torrent'; })[0];
+                if (!packSrc) return res;
+                if (onEp) eps.forEach(function (en) { onEp(en, 'searching'); });
+                return grabBest(Object.assign({}, opts, { source: packSrc }), 'season').then(function (r) {
+                    if (!r.ok) {
+                        if (onEp) eps.forEach(function (en) { onEp(en, 'none'); });
+                        return res;
+                    }
+                    if (onEp) eps.forEach(function (en) { onEp(en, 'grabbing'); });
+                    return { grabbed: total, total: total, missed: [], pack: true };
+                });
+            });
         });
     }
 
@@ -180,7 +206,7 @@
     // at once backs Prowlarr up past its timeout on a slow indexer (SeadogsBooty)
     function perEpisode(opts, eps, total, sources, onEp) {
         var queue = eps.map(function (en) { return [en, 0]; });
-        var n = 0, active = 0, grabbed = 0, MAX = 3;
+        var n = 0, active = 0, grabbed = 0, MAX = 3, missed = [];
         return new Promise(function (resolve) {
             function launch(en, tries) {
                 active++;
@@ -194,8 +220,11 @@
                         active--;
                         if (r.ok) { grabbed++; if (onEp) onEp(en, 'grabbing'); }
                         else if (r.errored && tries === 0) { MAX = 1; queue.push([en, 1]); }
-                        else if (onEp) { onEp(en, 'none'); }
-                        if (!queue.length && active === 0) resolve({ grabbed: grabbed, total: total });
+                        else { missed.push(en); if (onEp) onEp(en, 'none'); }
+                        if (!queue.length && active === 0) {
+                            missed.sort(function (a, b) { return a - b; });
+                            resolve({ grabbed: grabbed, total: total, missed: missed, pack: false });
+                        }
                         else pump();
                     });
             }

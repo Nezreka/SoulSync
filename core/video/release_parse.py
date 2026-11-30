@@ -75,7 +75,10 @@ _SXXEXX = re.compile(r"\bS(\d{1,3})[\s.]?E(\d{1,3})\b", re.I)        # S02E03 / 
 _SXXEXX_SPAN = re.compile(
     r"\bS(\d{1,3})[\s.]?E(\d{1,3})((?:[-.\s]?E\d{1,3})+|-\d{1,3}(?![\dp]))\b", re.I)
 _SXX = re.compile(r"\bS(\d{1,3})\b", re.I)                          # S02 (pack)
-_SEASON_WORD = re.compile(r"\bseason[\s.]?(\d{1,2})\b", re.I)        # Season 2
+# Season 2, and the word in the languages packs are named in: french packs
+# are "Saison 1", german "Staffel 1" (#2368)
+_SEASON_WORD = re.compile(
+    r"\b(?:season|saison|staffel|temporada|stagione)[\s._-]?(\d{1,2})\b", re.I)
 _COMPLETE = re.compile(r"\b(complete|collection|all\s?seasons)\b", re.I)
 # A full disc image: the whole Blu-ray / DVD (an .iso, or a BDMV / VIDEO_TS
 # folder), not a playable file. Nothing in the importer can take one, so a grab
@@ -283,7 +286,7 @@ _META_BOUNDARY = re.compile(
     r"\b(?:2160p|1080[pi]|720[pi]|480[pi]|576[pi]|4k|uhd"
     r"|blu-?ray|bdrip|brrip|web-?dl|web-?rip|web|hdtv|dvdrip|dvd|remux|hdcam|cam|telesync|hdts"
     r"|x264|x265|h\.?264|h\.?265|hevc|avc|av1"
-    r"|s\d{1,3}(?:e\d{1,3})?|season"
+    r"|s\d{1,3}(?:e\d{1,3})?|season|(?:saison|staffel|temporada|stagione)[ ._-]?\d{1,2}"
     # a complete-series pack's own words end the title too: 'Show.Complete.Series'
     # and 'Show.The.Complete.Series' are Show (#2233). bare COMPLETE only right
     # before a quality or source token, so a title with the word in it stays whole
