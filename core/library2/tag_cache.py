@@ -185,6 +185,65 @@ def read_and_persist_tag_cache(conn, file_id: int, path: str) -> bool:
     return persist_tag_cache(conn, file_id, read_tag_snapshot(path))
 
 
+def fetch_tag_snapshot(conn, file_id: int, path: str) -> bool:
+    """the scoped fetch a healer asks for when a file was never read: its
+    library path resolved, read through the canonical engine, stored. does
+    not commit."""
+    from core.library2.paths import resolve_lib2_path
+    resolved = resolve_lib2_path(path) or path
+    return persist_tag_cache(conn, int(file_id), read_tag_snapshot(resolved))
+
+
+def album_artist_value(value: Any) -> str:
+    """the album artist a snapshot holds: a string, or a list's first entry
+    (``json_extract`` hands a list back as its json text)"""
+    if isinstance(value, str) and value.startswith("["):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            pass
+    if isinstance(value, list):
+        value = value[0] if value else ""
+    return str(value or "").strip()
+
+
+def stored_album_artist(conn, file_id: int) -> str:
+    """the album artist this file's stored snapshot names, '' for none"""
+    row = conn.execute(
+        "SELECT CASE WHEN json_valid(tags_json) THEN json_extract(tags_json, '$.albumartist') END"
+        " FROM lib2_track_files WHERE id=?", (int(file_id),)).fetchone()
+    return album_artist_value(row[0] if row else None)
+
+
+def never_read(path: Any, blank: Any, missing_tags_json: Any) -> bool:
+    """the tag reader never read this file: ``metadata_scan_status``'s own
+    rule (an empty snapshot that is not a failed read), from the columns
+    alone, so a caller need not select a snapshot that may hold lyrics"""
+    from core.library2.status import metadata_scan_status
+    return metadata_scan_status({"path": path, "tags_json": "{}" if blank else "read",
+                                 "missing_tags_json": missing_tags_json}) == "pending"
+
+
+def album_artist_of(conn, path: str, *, fetch: bool = True) -> str:
+    """the album artist the library's stored snapshot of this file names.
+    a file never read is read once first (``fetch_tag_snapshot``), so a
+    detection that needs a file's word reads it from the catalogue. '' when
+    nothing names one or the file is not the library's. does not commit."""
+    row = conn.execute(
+        "SELECT id, TRIM(COALESCE(tags_json, '')) IN ('', '{}'), missing_tags_json"
+        " FROM lib2_track_files WHERE path=? AND COALESCE(file_state, 'active')='active'"
+        " ORDER BY id LIMIT 1", (path,)).fetchone()
+    if row is None:
+        return ""
+    if fetch and never_read(path, row[1], row[2]):
+        try:
+            fetch_tag_snapshot(conn, int(row[0]), path)
+        except Exception as exc:  # noqa: BLE001 - an unreadable file names nobody
+            logger.debug("snapshot of %s not read: %s", path, exc)
+            return ""
+    return stored_album_artist(conn, int(row[0]))
+
+
 def observe_file_tags(database, file_id, path, config, source):
     """Tools share the reader and persist before notifying either view."""
     from contextlib import closing

@@ -84,7 +84,7 @@ def _album_of(conn, track_id):
 
 def _repair(conn):
     from core.library2.release_artist_repair import rehome_track_lead_releases
-    return rehome_track_lead_releases(conn, read_album_artist=lambda p: "")
+    return rehome_track_lead_releases(conn, fetch_snapshot=None)
 
 
 # --- #2239: 10cc's box sets -----------------------------------------------------

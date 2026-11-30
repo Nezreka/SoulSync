@@ -896,32 +896,30 @@ def _split_same_named_releases(database: Any, conn: Any) -> Dict[str, int]:
     return {key: value for key, value in stats.items() if value}
 
 
-def _rehome_track_lead_releases_once(database: Any, conn: Any) -> Dict[str, int]:
-    """#2142: releases a download filed under its track's lead artist go back
-    under the album artist their files name, once the import is done. once:
-    it reads every live file's tag snapshot. commits."""
+def _rehome_track_lead_releases(database: Any, conn: Any) -> Dict[str, int]:
+    """#2142 / #2240: releases filed under a track's lead artist or under
+    their whole credit line go back under the artist their files name. every
+    start, not once: the proof is the files' tag snapshots, which keep
+    arriving, and a library the old filing split after a pass is found on the
+    next one (the v2 / v3 markers this kept were spent each time). the moved
+    tracks go to Re-tag and Reorganize, which act by their own settings.
+    commits."""
     if get_state(database).get("status") != "done":
-        return {}
-    from core.library2.schema import _done_once, _mark_done
-    # v2 (#2239/#2240): runs again for a library v1 already passed, for a
-    # release filed under its whole credit line ("A, B & C") and the kind
-    # a moved single's folder took. the repair only moves what still fits.
-    # v3: wishlist adds before #2300 split compilations over their
-    # performers after v2 had run
-    name = "track_lead_releases_rehomed_v3"
-    if _done_once(conn.cursor(), name):
         return {}
     from core.library2.release_artist_repair import rehome_track_lead_releases
     stats = rehome_track_lead_releases(conn)
-    _mark_done(conn.cursor(), name)
     conn.commit()
-    if stats.get("albums_moved") or stats.get("albums_merged"):
+    track_ids = stats.pop("track_ids", [])
+    stats.pop("held", None)
+    if track_ids:
         logger.info("releases filed under a track's lead moved to their album artist: %s", stats)
         try:
             from core.library2.mirror_outbox import drain
             drain(database)
         except Exception as exc:  # noqa: BLE001
             logger.debug("post-rehome outbox drain failed: %s", exc)
+        from core.repair_worker import request_projection
+        request_projection(track_ids, reason="Releases back under their album artist")
     return {key: value for key, value in stats.items() if value}
 
 
@@ -970,7 +968,7 @@ def run_deferred_backfills(database: Any, *,
             except sqlite3.Error as exc:
                 logger.warning("same-named releases not split yet: %s", exc)
             try:
-                stats["track_lead_releases"] = _rehome_track_lead_releases_once(database, conn)
+                stats["track_lead_releases"] = _rehome_track_lead_releases(database, conn)
             except sqlite3.Error as exc:
                 logger.warning("releases filed under a track's lead not moved yet: %s", exc)
             # guests an older twin merge dropped from the kept album, once

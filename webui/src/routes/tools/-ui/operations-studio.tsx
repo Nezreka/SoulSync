@@ -109,6 +109,7 @@ export const STRATEGIC_PILLARS: readonly StrategicPillar[] = [
       'artist_merge_made',
       'artist_merge_doubt',
       'artist_merged_by_mistake',
+      'release_misfiled',
       'album_release_year_mismatch',
       'comma_artist_split',
       'genre_cleanup',

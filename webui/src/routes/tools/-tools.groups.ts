@@ -107,6 +107,7 @@ export const FINDING_TYPE_BLURBS: Record<string, string> = {
   artist_merge_made: 'Artist merges SoulSync made by itself. Approve to undo one.',
   artist_merge_doubt: 'Two artists sharing one catalogue id, left for you to decide.',
   artist_merged_by_mistake: 'One artist whose albums are filed under two names.',
+  release_misfiled: 'A locked release filed under one of its track artists.',
   compilation_track_origin: 'Greatest hits songs that can go back to their original albums.',
   incomplete_album: 'Albums missing tracks you do not own yet.',
   path_mismatch: 'Files stored outside your file-organization template.',
