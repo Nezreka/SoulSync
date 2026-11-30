@@ -17,7 +17,6 @@ jobs that still wrote tags or moved files themselves), and what is left.
 | ✅ | **done in #2153** | follows the rule since the artist-credit work |
 | 🔷 | **#2372** | moved onto the rule in the first follow-up |
 | 🟣 | **this PR** | moved onto the rule here: the jobs that still wrote tags or moved files |
-| 🚧 | **still to do** | still writes tags itself, see below |
 | ⚙️ | **unchanged owner** | already did its own job right and is not changed here: the others now ask it (Re-tag writes tags, Reorganize moves files, `project_metadata` is the value the user sees) |
 
 Every box names the PR that put it on the rule. A file changes by two roads
@@ -50,7 +49,6 @@ flowchart LR
         L1["✅ done · #2153"]:::done
         L2["🔷 #2372"]:::prev
         L3["🟣 this PR"]:::thispr
-        L4["🚧 still to do"]:::todo
         L5["⚙️ unchanged owner<br/>the others ask it"]:::owner
     end
 
@@ -61,6 +59,7 @@ flowchart LR
         MBR["🟣 MusicBrainz recording check<br/>mb_recordings"]:::thispr
         MBY["🟣 MusicBrainz release year<br/>a provider snapshot per album"]:::thispr
         TL["⚙️ Tracklist fetcher<br/>resolve_tracklist"]:::owner
+        MBC["🟣 MusicBrainz compilation plan<br/>a provider snapshot per album"]:::thispr
     end
 
     subgraph K["Kernels: one question, one function"]
@@ -71,6 +70,7 @@ flowchart LR
         JS["🟣 join_split_release<br/>one release held as several albums"]:::thispr
         PM["⚙️ project_metadata"]:::owner
         BP["⚙️ build_final_path_for_track"]:::owner
+        UFT["⚙️ tags_to_library.apply<br/>a track onto another album"]:::owner
     end
 
     subgraph H["2 · Healers: change the catalogue only"]
@@ -80,11 +80,9 @@ flowchart LR
         ARY["🟣 Album Release Year<br/>year, original release date"]:::thispr
         MBID["🟣 MBID Mismatch<br/>the library's MusicBrainz ids"]:::thispr
         ATC["🟣 Album Tag Consistency<br/>files vs library, split releases"]:::thispr
+        CO["🟣 Compilation Origins<br/>songs to their original albums"]:::thispr
     end
 
-    subgraph T["🚧 Still writes tags itself"]
-        CO["🚧 Compilation Origins<br/>tags first, the library follows"]:::todo
-    end
 
     subgraph P["3 · Projection writers: the only ones that touch files"]
         RT["⚙️ Library Re-tag<br/>write_approved (clear=) ·<br/>ORIGINALDATE · 🟣"]:::owner
@@ -105,7 +103,9 @@ flowchart LR
     RR -- "write_approved · queue" --> RT & RO
     TNR & ARY & ATC -- "follow_approved:<br/>tags + Reorganize queue" --> RT & RO
     MBID -- "write_approved" --> RT
-    CO -. "next" .-> RT
+    CO -- "move: Use File Tags' kernel,<br/>the reviewed values" --> UFT
+    CO --> MBC
+    CO -- "follow_approved" --> RT & RO
     RT --> PM
     RO --> BP
 ```
@@ -114,8 +114,7 @@ Every box carries its status twice, as a colour and as a symbol, so it reads
 the same in light and dark mode. Fetchers that run on their own (the
 enrichment workers, the library scan, the server sync) are left out: they
 store evidence and nothing in this map changes them. Nobody but Re-tag and
-Reorganize moves a library file now; Compilation Origins is the last job
-that still writes a tag itself.
+Reorganize writes a tag or moves a library file now.
 
 ## One heal, start to finish
 
@@ -237,7 +236,7 @@ release repair does.
 | Album Release Year | asked MusicBrainz about every album on every run, wrote ORIGINALDATE / DATE with its own codec, renamed the album folder itself | the answer is a stored provider snapshot; heals `original_release_date` (new, album and song #2053) and, with Update Date Tag, the album's year as a reasoned edit a provider refresh does not undo (a year set by hand is kept); Re-tag projects ORIGINALDATE / ORIGINALYEAR, Reorganize names the folder | 🟣 this PR |
 | MBID Mismatch | read every file's ids, asked MusicBrainz about every embedded id on every run, stripped / rewrote tags with its own codec | checks the library's recording id once (`mb_recordings`, stored); a wrong id is cleared in the library, Re-tag takes it out of the files (`write_approved(clear=...)`); an album's files with another release id get the library's | 🟣 this PR |
 | Album Tag Consistency | opened every file, took the majority as the truth and wrote it with its own codec; a split release got the same tags while the library stayed split | reads the stored snapshots; the library is the reference (`stored_differences`), applying hands those tags to Re-tag; a split release is joined in the library first (`join_split_release`), then Re-tag and Reorganize bring the files | 🟣 this PR |
-| Compilation Origins | writes the original album into the song's tags, then the library follows the file | to do: the move needs Use File Tags to file a track under its original album's artist | 🚧 to do |
+| Compilation Origins | asked MusicBrainz about every compilation every run; wrote the original album into the song's tags with its own call, then the library followed the file | the answer is a stored provider snapshot; the library moves first (Use File Tags' move, handed the reviewed values: the original album under the same artist), then Re-tag writes album, date, numbers and release id, Reorganize files it | 🟣 this PR |
 
 ## Why this is the better architecture
 
@@ -330,7 +329,6 @@ flowchart LR
         RO["Library Reorganize<br/>the file's name and folder"]:::owner
     end
 
-    TODO["🚧 Compilation Origins<br/>still writes album tags itself"]:::todo
 
     FILES[("Music files on disk<br/>(written)")]:::files
     UI["Library pages · player · stats<br/>(read through project_metadata)"]:::src
@@ -357,7 +355,6 @@ flowchart LR
     RT ==>|"tags"| FILES
     RO ==>|"moves"| FILES
 
-    TODO ==>|"own tag write"| FILES
     DB -.-> UI
 ```
 
@@ -367,23 +364,21 @@ MusicBrainz through stored answers too now (the recording check, the release
 year), so a second run asks nobody. The music files show
 twice, as a source the scan reads and as what the writers write. The import is the one
 writer of a file that isn't in the library yet. Inside the library only
-Re-tag and Reorganize touch a file, apart from Compilation Origins' tag write.
+Re-tag and Reorganize touch a file.
 Every arrow into the catalogue or onto a file passes the lock gates above.
 
 ## What this PR moved, and what is left
 
-The four jobs that still wrote tags or moved files detected from the files
-too, so each moved in three steps: detection to the catalogue (stored
+The five jobs that still wrote tags or moved files mostly detected from the
+files too, so each moved in three steps: detection to the catalogue (stored
 snapshots, stored answers), the heal into the catalogue, and the file change
 to the owners by the road the finding promises.
 
 ```mermaid
 flowchart LR
     classDef step fill:#7048e8,stroke:#4c2bb5,color:#ffffff
-    classDef todo fill:#e8590c,stroke:#a33a00,color:#ffffff,stroke-dasharray:6 4
     A["detects from the catalogue<br/>(stored snapshots, stored answers)"]:::step --> B["heals the catalogue, commits"]:::step
     B --> C["follow_approved:<br/>Re-tag's writer + Reorganize queue"]:::step
-    CO["🚧 Compilation Origins:<br/>tags first, the library follows"]:::todo
 ```
 
 What changes for users, job by job:
@@ -406,8 +401,11 @@ What changes for users, job by job:
   in the library on apply (a compilation under the album artist its files
   name, else Various Artists); a locked album is never joined.
 
-Left: **Compilation Origins** (#2077) writes the original album into a
-song's tags and then has the library follow the file. Its catalogue-first
-version needs Use File Tags to file the track under its original album's
-artist (it keeps the compilation's artist today, and reports the album
-artist without applying it). That is its own PR.
+- **Compilation Origins** (#2077) moves the songs in the library first, onto
+  their original albums under the same artist (it only handles an artist's
+  own compilation), with Use File Tags' move handed the reviewed values, and
+  the files follow through Re-tag and Reorganize. Its MusicBrainz answer is
+  stored, so a monthly run does not look every song up again.
+
+Left: nothing that writes a library file on its own. Untagged Downloads
+writes tags into files outside the library (staging), which is right.

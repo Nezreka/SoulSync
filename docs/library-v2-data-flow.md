@@ -286,21 +286,17 @@ Stone song).
 ## Existing migration boundary
 
 This document defines the required architecture, not a claim that all older
-jobs already comply. These still write tags themselves:
+jobs already comply. One job writes tags on its own, and rightly:
 
-- Compilation Origins (#2077): writes a compilation song's original album
-  into its tags and then has the library follow the file (Use File Tags).
-  The catalogue-first version needs Use File Tags' move to file a track
-  under its original album's artist, which it does not do yet
 - Untagged Downloads: right for files outside the library (staging); a
   library file belongs to Re-tag
 
 Path Mismatch is Reorganize's own finding and stays its writer. Track Number
-Repair, Album Release Year, MBID Mismatch and Album Tag Consistency heal the
-catalogue and hand the files to Re-tag and Reorganize since the follow-up to
-#2372; Fix Unknown Artists, the BPM apply, AcoustID mismatch "retag" and the
-release repair (#2142) since #2372. The map of who calls whom is in
-[library-v2-job-map.md](library-v2-job-map.md).
+Repair, Album Release Year, MBID Mismatch, Album Tag Consistency and
+Compilation Origins heal the catalogue and hand the files to Re-tag and
+Reorganize since the follow-up to #2372; Fix Unknown Artists, the BPM apply,
+AcoustID mismatch "retag" and the release repair (#2142) since #2372. The map
+of who calls whom is in [library-v2-job-map.md](library-v2-job-map.md).
 
 The credit question ("whose credit is this, who leads it") is not one kernel
 yet either. These answer it on their own, before or beside
