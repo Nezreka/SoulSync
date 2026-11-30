@@ -51,6 +51,15 @@ the combined run keeps that restriction. If a projection
 fails or waits, the corrected catalogue stays, and the next run of the job
 finds the same files again.
 
+**What the job promised the user picks the road.** A heal that says "the
+library changes, the files follow" (Split Artists, the release repair, their
+findings) asks, as above. A finding or a job setting that says "this goes
+into the file" (apply a BPM, Fix Unknown Artists' "fix file tags") hands the
+projection writer exactly that change, `retag.write_approved(db, tracks,
+fields)` or the Reorganize queue, so the file changes now and through the
+writer's own rules (hand-tagged files, locks, the library path resolver).
+Neither road has a tag codec or a file mover in the job.
+
 For a full orchestration, dependency order is fetch -> heal/commit -> optional
 Reorganize/Rename -> optional Retag. Independent jobs can run on their normal
 schedule because they all derive the same intended state from the catalogue.
@@ -73,6 +82,10 @@ Scoped operations already available:
   combined artist)
 - `native_enrich.enrich_native_entity_all_services(conn, type, id, services=...)`:
   ingest provider identities for one entity
+- `tag_cache.fetch_tag_snapshot(conn, file_id, path)`: read one file's tags
+  through the canonical engine and store the snapshot, for a healer whose
+  file was never read (`tag_cache.album_artist_of` reads a stored album
+  artist and fetches only when needed)
 - `native_enrich.heal_combined_artist(conn, artist_id, names, lead=...)`: the
   one catalogue split of a combined-credit artist (locks, hand-set names,
   watches, aliases); returns the track and album ids it changed. The caller
@@ -152,6 +165,10 @@ search for the kernel. The ones that exist:
 | is this artist string one act or several? | `core/matching/artist_credit.decide_credit` |
 | every name a credit could hold (for comparing) | `core/matching/artist_credit.split_names` |
 | what credits does the library hold for a track? | `core/matching/artist_credit.stored_track_credits` |
+| are these the same artist name? | `core/text/normalize.artist_name_key` (the stored `lib2_artists.name_key`) |
+| which library artists go by this name? | `core/library2/artist_lookup.artist_ids_named` |
+| the same credit, spelling aside (accents, a leading "The")? | `core/text/normalize.credit_name_key` |
+| is this a Various Artists credit? | `core/imports/compilation.is_various_artists_name` |
 | where does this file belong? | `core/imports/paths.build_final_path_for_track` |
 | what is the value the user sees? | `core/library2/metadata_overrides.project_metadata` |
 | which provider id does this entity have? | `core/library2/worker_support.stored_provider_id` |
@@ -209,12 +226,17 @@ to the catalogue as well as its fix, or it reports the same subject again:
   them
 - Track Number Repair: detects from file tags, fetches tracklists in the scan,
   writes the number tag and renames files itself
-- AcoustID mismatch "retag", MBID mismatch, Unknown Artist Recovery, Metadata
-  Gap: correct the catalogue and then write tags themselves
+- AcoustID mismatch "retag", MBID mismatch: correct the catalogue and then
+  write tags themselves
+- Album Tag Consistency: writes the value most of an album's files hold,
+  not the catalogue's
 - Untagged Downloads: right for files outside the library (staging); a
   library file belongs to Re-tag
 
-Path Mismatch is Reorganize's own finding and stays its writer.
+Path Mismatch is Reorganize's own finding and stays its writer. Fix Unknown
+Artists, the BPM apply and the release repair (#2142) follow the rule now. The map of who
+calls whom, and the plan for the rest, is in
+[library-v2-job-map.md](library-v2-job-map.md).
 
 ## What a writer stores
 
