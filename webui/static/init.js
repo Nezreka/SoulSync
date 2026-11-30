@@ -2169,7 +2169,7 @@ function profileAllowedSides() {
 // ?media=... is gated by that video page's permission (and the video side
 // being on), not the music page's. /wishlist?media=tv is the video wishlist.
 const SHARED_VIDEO_VIEWS = {
-    wishlist: { media: ['movies', 'tv', 'youtube'], videoPage: 'video-wishlist' },
+    wishlist: { media: ['movies', 'tv', 'anime', 'youtube'], videoPage: 'video-wishlist' },
     // /tools?media=video is the video tools page
     tools: { media: ['video'], videoPage: 'video-tools' },
     // /calendar?media=video is the video calendar (music has none)

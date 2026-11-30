@@ -33,7 +33,7 @@ import {
   videoZones,
   ytImg,
 } from '../-video.helpers';
-import { VIDEO_SORTS } from '../-video.types';
+import { MEDIA_KIND, VIDEO_SORTS, isShowMedia } from '../-video.types';
 import {
   type VideoWishlistActions,
   VIDEO_WISHLIST_CHANGED,
@@ -48,9 +48,11 @@ import { VideoDestinationsDialog } from './video-destinations';
 import { VideoMovieSheet, VideoShowSheet, openVideoDetail } from './video-sheets';
 import { WishlistExportDialog } from './wishlist-export';
 
+// Anime sits right after TV, and only while an anime library is usable
 const TABS: { media: VideoMedia; label: string }[] = [
   { media: 'movies', label: 'Movies' },
   { media: 'tv', label: 'TV' },
+  { media: 'anime', label: 'Anime' },
   { media: 'youtube', label: 'YouTube' },
 ];
 
@@ -68,9 +70,11 @@ interface Props {
 }
 
 /**
- * The video wishlist: movies, TV and YouTube, on the music wishlist's grammar.
- * Same hero, command bar, zones by what's wrong, and the same side panel.
- * Movies are posters (a film is a poster); shows and channels are orbs.
+ * The video wishlist: movies, TV, anime and YouTube, on the music wishlist's
+ * grammar. Same hero, command bar, zones by what's wrong, and the same side
+ * panel. Movies are posters (a film is a poster); shows and channels are orbs.
+ * Anime is a tab only while an anime library is usable: TV then leaves anime
+ * out, and its Clear all, Export and library filter act on its own shows.
  */
 export function VideoWishlist({
   profileId,
@@ -108,8 +112,12 @@ export function VideoWishlist({
   // kind has two
   const [libraryPick, setLibraryPick] = useState<{ media: VideoMedia; id: number } | null>(null);
   const libraryNames = useQuery(videoLibraryNamesQueryOptions());
+  // each tab's filter lists its own libraries: Anime the anime ones, TV the rest
   const tabLibraries = (libraryNames.data ?? []).filter(
-    (l) => media !== 'youtube' && l.kind === (media === 'movies' ? 'movie' : 'show'),
+    (l) =>
+      media !== 'youtube' &&
+      l.kind === (media === 'movies' ? 'movie' : 'show') &&
+      (media === 'movies' || Boolean(l.anime) === (media === 'anime')),
   );
   const library =
     libraryPick?.media === media && tabLibraries.some((l) => l.id === libraryPick.id)
@@ -171,6 +179,13 @@ export function VideoWishlist({
   useEffect(() => {
     if (canSwitch) setServerSaysEveryone(true);
   }, [canSwitch]);
+  // the counts carry `anime` only while an anime library is usable (mine or
+  // everyone's)
+  const animeOn = typeof counts.data?.anime === 'number';
+  // a remembered Anime tab with no anime library left falls back to TV
+  useEffect(() => {
+    if (media === 'anime' && counts.data?.success && !animeOn) onMedia('tv');
+  }, [media, counts.data, animeOn, onMedia]);
 
   // adds and removes elsewhere (the get modal, a detail page) refresh this page.
   useEffect(() => {
@@ -211,7 +226,7 @@ export function VideoWishlist({
 
   const failingCount = isMovies
     ? movies.filter((m) => isFailingItem(m)).length
-    : media === 'tv'
+    : isShowMedia(media)
       ? shows.reduce(
           (n, sh) => n + showEpisodes(sh).filter((e) => isFailingItem(e, sh.muted)).length,
           0,
@@ -246,8 +261,10 @@ export function VideoWishlist({
   const tabCount: Record<VideoMedia, number> = {
     movies: c?.movie ?? 0,
     tv: c?.show ?? 0,
+    anime: c?.anime ?? 0,
     youtube: c?.video ?? 0,
   };
+  const tabs = TABS.filter((t) => t.media !== 'anime' || animeOn);
   const pagination = list.data?.pagination;
   const total = pagination?.total_count ?? 0;
   const tabHasItems =
@@ -258,7 +275,7 @@ export function VideoWishlist({
       <header className="pgf-head wlp-hero">
         <div className="pgf-actions wlp-hero-side">
           <div className="wlp-media-tabs" role="tablist" aria-label="Video wishlist">
-            {TABS.map((t) => (
+            {tabs.map((t) => (
               <button
                 key={t.media}
                 type="button"
@@ -288,6 +305,18 @@ export function VideoWishlist({
                 <span className="wlp-stat-value">{c.episode ?? 0}</span>
                 <span className="wlp-stat-label">Episodes</span>
               </div>
+              {animeOn ? (
+                <>
+                  <div className="wlp-stat">
+                    <span className="wlp-stat-value">{c.anime ?? 0}</span>
+                    <span className="wlp-stat-label">Anime</span>
+                  </div>
+                  <div className="wlp-stat">
+                    <span className="wlp-stat-value">{c.anime_episode ?? 0}</span>
+                    <span className="wlp-stat-label">Anime episodes</span>
+                  </div>
+                </>
+              ) : null}
               <div className="wlp-stat">
                 <span className="wlp-stat-value">{c.video ?? 0}</span>
                 <span className="wlp-stat-label">YouTube videos</span>
@@ -569,14 +598,15 @@ export function VideoWishlist({
       )}
       {routing && media !== 'youtube' ? (
         <VideoDestinationsDialog
-          kind={media === 'movies' ? 'movie' : 'show'}
+          kind={media === 'movies' ? 'movie' : media === 'anime' ? 'anime' : 'show'}
           onClose={() => setRouting(false)}
         />
       ) : null}
       {exporting ? (
         <WishlistExportDialog
           side="video"
-          initialScope={media === 'movies' ? 'movie' : media === 'tv' ? 'show' : 'all'}
+          initialScope={media === 'youtube' ? 'all' : MEDIA_KIND[media]}
+          animeSide={animeOn}
           onClose={() => setExporting(false)}
         />
       ) : null}

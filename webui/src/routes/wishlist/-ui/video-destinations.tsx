@@ -12,6 +12,7 @@ import { DialogBody, DialogFooter, DialogFrame, DialogHeader } from '@/component
 
 import {
   VIDEO_WISHLIST_QUERY_KEY,
+  type VideoDestinationKind,
   type VideoDestinationLibrary,
   fetchVideoDestinations,
   reassignVideoDestinations,
@@ -37,7 +38,7 @@ export function VideoDestinationsDialog({
   kind,
   onClose,
 }: {
-  kind: 'movie' | 'show';
+  kind: VideoDestinationKind;
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -105,14 +106,20 @@ export function VideoDestinationsDialog({
     }
   };
 
-  const noun = kind === 'movie' ? 'movie' : 'show';
+  // anime is the same word for one and many
+  const [noun, nouns] =
+    kind === 'movie'
+      ? ['movie', 'movies']
+      : kind === 'anime'
+        ? ['anime', 'anime']
+        : ['show', 'shows'];
   return (
     <DialogFrame
       open
       onOpenChange={(open) => !open && onClose()}
       aria-label="Where wanted titles go"
     >
-      <DialogHeader title={`Where wanted ${noun}s go`} />
+      <DialogHeader title={`Where wanted ${nouns} go`} />
       <DialogBody>
         {data.isPending ? <p className={s.note}>Working out each library…</p> : null}
         {data.isError ? <p className={s.note}>Could not read the libraries.</p> : null}
@@ -179,7 +186,7 @@ export function VideoDestinationsDialog({
             )}
             <div className={s.bar} style={{ marginTop: 12 }}>
               <label className="wlp-sort">
-                Send {chosen.length ? plural(chosen.length, noun, `${noun}s`) : 'picked titles'} to
+                Send {chosen.length ? plural(chosen.length, noun, nouns) : 'picked titles'} to
                 <select
                   aria-label="Library to send them to"
                   value={target}
@@ -235,7 +242,7 @@ export function VideoDestinationsDialog({
           disabled={!chosen.length || target === '' || working}
           onClick={() => void apply()}
         >
-          {chosen.length ? `Apply to ${plural(chosen.length, noun, `${noun}s`)}` : 'Apply'}
+          {chosen.length ? `Apply to ${plural(chosen.length, noun, nouns)}` : 'Apply'}
         </button>
       </DialogFooter>
     </DialogFrame>

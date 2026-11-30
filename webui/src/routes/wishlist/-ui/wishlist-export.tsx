@@ -10,7 +10,8 @@ import { LibraryToolDialog } from '@/routes/library/-ui/tool-dialog';
 /**
  * Export the wishlist (c5pie): JSON or CSV, everything or one slice of it,
  * previewed before it is copied or downloaded. One dialog for both sides:
- * music slices by albums / singles, video by movies / TV shows.
+ * music slices by albums / singles, video by movies / TV shows (and anime,
+ * while an anime library is usable: TV then leaves it out).
  */
 export type WishlistExportSide = 'music' | 'video';
 type ExportFormat = 'json' | 'csv';
@@ -25,6 +26,7 @@ const SCOPES: Record<WishlistExportSide, [string, string][]> = {
     ['all', 'Everything'],
     ['movie', 'Movies'],
     ['show', 'TV shows'],
+    ['anime', 'Anime'],
   ],
 };
 
@@ -52,14 +54,18 @@ export function wishlistExportFileName(
 export function WishlistExportDialog({
   side,
   initialScope = 'all',
+  animeSide = false,
   onClose,
 }: {
   side: WishlistExportSide;
   initialScope?: string;
+  /** an anime library is usable: the video side offers Anime as a slice */
+  animeSide?: boolean;
   onClose: () => void;
 }) {
+  const scopes = SCOPES[side].filter(([key]) => key !== 'anime' || animeSide);
   const [scope, setScope] = useState(
-    SCOPES[side].some(([key]) => key === initialScope) ? initialScope : 'all',
+    scopes.some(([key]) => key === initialScope) ? initialScope : 'all',
   );
   const [format, setFormat] = useState<ExportFormat>('csv');
   const [state, setState] = useState<
@@ -118,7 +124,7 @@ export function WishlistExportDialog({
     >
       <div className={styles.previewToolbar}>
         <div className="arec-tabs" aria-label="What to export">
-          {SCOPES[side].map(([key, label]) => (
+          {scopes.map(([key, label]) => (
             <button
               className={`arec-tab${scope === key ? ' active' : ''}`}
               aria-pressed={scope === key}

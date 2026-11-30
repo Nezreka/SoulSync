@@ -503,7 +503,9 @@
     // tv, youtube): the same shared-page hand-off as Downloads. The shell stays
     // on the video side, data-video-page keys the reveal css, no side flip. It
     // reopens on the tab you last had (the page remembers it for the session).
-    var VIDEO_WISHLIST_TABS = { movies: 1, tv: 1, youtube: 1 };
+    // anime is a tab while an anime library is usable; with none the page
+    // itself falls back to TV
+    var VIDEO_WISHLIST_TABS = { movies: 1, tv: 1, anime: 1, youtube: 1 };
     // video pages that are really a React route on a video tab: navigate()
     // hands them off, so their /video-<page> url never stays in the bar.
     var HANDED_OFF = { 'video-wishlist': 1, 'video-downloads': 1, 'video-tools': 1, 'video-calendar': 1, 'video-dashboard': 1, 'video-automations': 1, 'video-settings': 1, 'video-chat': 1 };

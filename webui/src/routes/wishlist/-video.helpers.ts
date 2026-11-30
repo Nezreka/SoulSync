@@ -332,6 +332,7 @@ export interface VideoZone<T> {
 const NOUN: Record<VideoMedia, [string, string]> = {
   movies: ['movie', 'movies'],
   tv: ['show', 'shows'],
+  anime: ['anime show', 'anime shows'],
   youtube: ['channel', 'channels'],
 };
 
@@ -518,9 +519,12 @@ export function downloadAllToast(res: {
   return { message, type: res.queued ? 'success' : 'info' };
 }
 
-/** "Movies" / "TV episodes" / "YouTube videos" for the clear-all confirm. */
+/** "Movies" / "TV episodes" / "anime episodes" / "YouTube videos" for the clear-all confirm. */
 export function clearLabel(media: VideoMedia): string {
-  return media === 'movies' ? 'movies' : media === 'tv' ? 'TV episodes' : 'YouTube videos';
+  if (media === 'movies') return 'movies';
+  if (media === 'tv') return 'TV episodes';
+  if (media === 'anime') return 'anime episodes';
+  return 'YouTube videos';
 }
 
 /** the empty-state title per tab (the vanilla page's wording). */
@@ -528,6 +532,7 @@ export function emptyTitle(media: VideoMedia, searching: boolean): string {
   if (searching) return 'No matches';
   if (media === 'movies') return 'No movies on your wishlist yet';
   if (media === 'tv') return 'No TV episodes on your wishlist yet';
+  if (media === 'anime') return 'No anime episodes on your wishlist yet';
   return 'No channels followed yet — paste a channel link on the Search page';
 }
 

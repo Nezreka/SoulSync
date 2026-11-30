@@ -120,6 +120,18 @@ const SHOWS: VideoShowItem[] = [
   },
 ];
 
+const ANIME: VideoShowItem[] = [
+  {
+    kind: 'show',
+    tmdb_id: 209867,
+    title: 'Frieren',
+    poster_url: null,
+    wanted: 6,
+    done: 0,
+    seasons: [{ season_number: 2, episodes: [{ episode_number: 1, status: 'wanted' }] }],
+  },
+];
+
 const CHANNELS: VideoShowItem[] = [
   {
     kind: 'channel',
@@ -168,8 +180,10 @@ interface Call {
 
 let calls: Call[] = [];
 // #2029: the video libraries the library filter offers
-let libraryNames: { id: number; name: string; kind: string }[] = [];
-let lists: { movie: unknown; show: unknown; youtube: unknown };
+let libraryNames: { id: number; name: string; kind: string; anime?: boolean }[] = [];
+let lists: { movie: unknown; show: unknown; anime: unknown; youtube: unknown };
+// an anime library is usable: the counts carry anime and anime_episode
+let animeOn = false;
 let pagination: {
   page: number;
   total_pages: number;
@@ -203,12 +217,13 @@ function stubServer() {
           movie: 3,
           show: 2,
           episode: 4,
-          total: 9,
+          ...(animeOn ? { anime: 1, anime_episode: 6 } : {}),
+          total: animeOn ? 15 : 9,
           channel: 1,
           video: 2,
         });
       if (path === 'video/wishlist' && req.method === 'GET') {
-        const kind = url.searchParams.get('kind') as 'movie' | 'show';
+        const kind = url.searchParams.get('kind') as 'movie' | 'show' | 'anime';
         const items = lists[kind] as unknown[];
         return res({
           success: true,
@@ -230,6 +245,14 @@ function stubServer() {
           counts: { channel: 1, video: 2 },
           items: lists.youtube,
           pagination: { page: 1, total_pages: 1, total_count: 1, has_prev: false, has_next: false },
+        });
+      if (path === 'video/wishlist/destinations' && req.method === 'GET')
+        return res({
+          success: true,
+          titles: [],
+          libraries: libraryNames
+            .filter((l) => l.kind === 'show')
+            .map((l) => ({ id: l.id, name: l.name, folder: '/media/x', profile_id: 0 })),
         });
       if (path === 'video/wishlist/search') return res({ success: true, queued: 1, total: 1 });
       if (path === 'video/wishlist/retry') return res({ success: true, queued: 1, reset: 1 });
@@ -301,9 +324,10 @@ function renderRoute(entry: string) {
 }
 
 beforeEach(() => {
-  lists = { movie: MOVIES, show: SHOWS, youtube: CHANNELS };
+  lists = { movie: MOVIES, show: SHOWS, anime: ANIME, youtube: CHANNELS };
   pagination = null;
   libraryNames = [];
+  animeOn = false;
   window.SoulSyncWebShellBridge = createShellBridge();
   window.showToast = vi.fn();
   window.showConfirmDialog = vi.fn(async () => true);
@@ -807,5 +831,125 @@ describe('the page around the tabs', { timeout: 45_000 }, () => {
       document.dispatchEvent(new CustomEvent('soulsync:video-wishlist-changed'));
     });
     await waitFor(() => expect(gets('video/wishlist')).toHaveLength(2));
+  });
+});
+
+describe('anime', () => {
+  const tabNames = async () =>
+    within(await screen.findByRole('tablist', { name: 'Video wishlist' }))
+      .getAllByRole('tab')
+      .map((t) => t.textContent);
+
+  it('is a tab of its own right after TV, with its count, while anime is on', async () => {
+    animeOn = true;
+    renderRoute('/wishlist?media=tv');
+    // the counts load alongside everything else, so give them the time a busy runner needs
+    await waitFor(
+      async () => expect(await tabNames()).toEqual(['Movies3', 'TV2', 'Anime1', 'YouTube2']),
+      { timeout: 5000 },
+    );
+    // the hero counts anime apart, right after shows and episodes
+    const labels = [...document.querySelectorAll('.wlp-stat-label')].map((l) => l.textContent);
+    expect(labels.slice(0, 6)).toEqual([
+      'Movies',
+      'Shows',
+      'Episodes',
+      'Anime',
+      'Anime episodes',
+      'YouTube videos',
+    ]);
+  });
+
+  it('lists anime from kind=anime and remembers the tab', async () => {
+    animeOn = true;
+    renderRoute('/wishlist?media=anime');
+    await screen.findAllByText('Frieren');
+    expect(gets('video/wishlist').at(-1)?.params.kind).toBe('anime');
+    expect(window.sessionStorage.getItem('soulsync.videoWishlistTab')).toBe('anime');
+  });
+
+  it('clears only anime from the Anime tab', async () => {
+    animeOn = true;
+    renderRoute('/wishlist?media=anime');
+    await screen.findAllByText('Frieren');
+    fireEvent.click(screen.getByRole('button', { name: 'More wishlist actions' }));
+    fireEvent.click(await screen.findByText('Clear all'));
+    await waitFor(() => expect(posts('video/wishlist/clear')).toHaveLength(1));
+    expect(posts('video/wishlist/clear')[0].body).toEqual({ kind: 'anime' });
+    expect(window.showConfirmDialog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Remove ALL anime episodes from your wishlist? This can’t be undone.',
+      }),
+    );
+  });
+
+  it('exports the Anime tab as its own slice', async () => {
+    animeOn = true;
+    renderRoute('/wishlist?media=anime');
+    await screen.findAllByText('Frieren');
+    fireEvent.click(screen.getByRole('button', { name: 'More wishlist actions' }));
+    fireEvent.click(await screen.findByText('Export…'));
+    // the dialog fetches its own preview (a relative url, so read the mock)
+    await waitFor(() =>
+      expect(
+        vi
+          .mocked(fetch)
+          .mock.calls.map(([input]) => (typeof input === 'string' ? input : ''))
+          .some((u) => u.includes('/api/video/wishlist/export?format=csv&kind=anime')),
+      ).toBe(true),
+    );
+    expect(screen.getByRole('button', { name: 'Anime', pressed: true })).toBeInTheDocument();
+  });
+
+  it("opens where they go for the Anime tab's own shows (#2657)", async () => {
+    animeOn = true;
+    libraryNames = [
+      { id: 3, name: 'TV', kind: 'show' },
+      { id: 5, name: 'Anime', kind: 'show', anime: true },
+      { id: 6, name: 'Anime 4K', kind: 'show', anime: true },
+    ];
+    renderRoute('/wishlist?media=anime');
+    await screen.findAllByText('Frieren');
+    fireEvent.click(
+      await screen.findByTitle(
+        'See which library each wanted title goes to, and move many at once',
+      ),
+    );
+    await waitFor(() => expect(gets('video/wishlist/destinations')).toHaveLength(1));
+    expect(gets('video/wishlist/destinations')[0].params.kind).toBe('anime');
+    expect(await screen.findByText('Where wanted anime go')).toBeInTheDocument();
+  });
+
+  it('each tab filters by its own libraries', async () => {
+    animeOn = true;
+    libraryNames = [
+      { id: 3, name: 'TV', kind: 'show' },
+      { id: 4, name: 'TV 4K', kind: 'show' },
+      { id: 5, name: 'Anime', kind: 'show', anime: true },
+      { id: 6, name: 'Anime 4K', kind: 'show', anime: true },
+    ];
+    renderRoute('/wishlist?media=anime');
+    const sel = (await findEl('select[aria-label="Show one library"]')) as HTMLSelectElement;
+    expect([...sel.options].map((o) => o.textContent)).toEqual(['All', 'Anime', 'Anime 4K']);
+    const tabs = await screen.findByRole('tablist', { name: 'Video wishlist' });
+    fireEvent.click(within(tabs).getByRole('tab', { name: /TV/ }));
+    await waitFor(() =>
+      expect(
+        [
+          ...(document.querySelector('select[aria-label="Show one library"]') as HTMLSelectElement)
+            .options,
+        ].map((o) => o.textContent),
+      ).toEqual(['All', 'TV', 'TV 4K']),
+    );
+  });
+
+  it('has no Anime tab without an anime library, and a remembered one falls back to TV', async () => {
+    const { router } = renderRoute('/wishlist?media=anime');
+    await waitFor(() => expect(router.state.location.search).toMatchObject({ media: 'tv' }));
+    expect(await tabNames()).toEqual(['Movies3', 'TV2', 'YouTube2']);
+    await waitFor(() => expect(document.querySelectorAll('.wlp-stat-label')).not.toHaveLength(0));
+    expect(
+      [...document.querySelectorAll('.wlp-stat-label')].map((l) => l.textContent),
+    ).not.toContain('Anime');
   });
 });

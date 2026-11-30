@@ -379,3 +379,11 @@ def test_the_mcp_wishlist_tool_takes_anime():
     from core.mcp.tools import API_TOOLS, check_args
     tool = next(t for t in API_TOOLS if t.name == "video_wishlist")
     assert check_args(tool, {"kind": "anime"}) is None
+
+
+def test_the_library_names_mark_the_anime_libraries(env):
+    """the wishlist tabs filter by their own libraries: Anime by the anime
+    ones, TV by the rest"""
+    client, _db, _as_member = env
+    names = client.get("/api/video/library/video-libraries").get_json()["libraries"]
+    assert {(n["name"], n["anime"]) for n in names if n["kind"] == "show"} == {("TV", False), ("Anime", True)}
