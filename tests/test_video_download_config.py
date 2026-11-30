@@ -68,7 +68,9 @@ _SEED_DEFAULTS = {"seed_ratio_goal": 0.0, "seed_time_goal_hours": 0, "seed_remov
                   # a release the client failed is replaced by the next one: on
                   "redownload_failed": True,
                   # Specials are monitored unless someone turns this off
-                  "monitor_specials": True}
+                  "monitor_specials": True,
+                  # no country's title is searched until someone picks one (#2367)
+                  "alt_title_countries": []}
 
 
 def test_load_defaults():

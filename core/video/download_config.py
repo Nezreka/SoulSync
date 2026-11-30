@@ -66,6 +66,25 @@ def _norm_seed_mode(value: Any) -> str:
     return "client" if str(value or "").strip().lower() == "client" else "soulsync"
 
 
+MAX_ALT_TITLE_COUNTRIES = 3
+
+
+def normalize_countries(value: Any) -> list:
+    """ISO country codes ('FR', 'DE'), each once, at most three. a stored
+    JSON list or a comma string; anything else is none"""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except (TypeError, ValueError):
+            value = value.split(",")
+    out: list = []
+    for c in value if isinstance(value, (list, tuple)) else []:
+        code = str(c or "").strip().upper()
+        if len(code) == 2 and code.isalpha() and code not in out:
+            out.append(code)
+    return out[:MAX_ALT_TITLE_COUNTRIES]
+
+
 def load(db) -> dict:
     return {
         "download_mode": normalize_mode(db.get_setting("download_mode")),
@@ -93,6 +112,9 @@ def load(db) -> dict:
         # off: Specials (season 0) are not hunted, except a show that is all
         # specials. see VideoDatabase._apply_specials_policy
         "monitor_specials": (db.get_setting("monitor_specials") or "1") != "0",
+        # search a title under the name these countries know it by as well
+        # (TMDB's per-country titles, #2367). empty = off
+        "alt_title_countries": normalize_countries(db.get_setting("alt_title_countries")),
     }
 
 
@@ -118,6 +140,9 @@ def save(db, body: Any) -> dict:
                        remove_completed.normalize(body.get("usenet_remove_completed")))
     if "redownload_failed" in body:
         db.set_setting("redownload_failed", "1" if body.get("redownload_failed") else "0")
+    if "alt_title_countries" in body:
+        db.set_setting("alt_title_countries",
+                       json.dumps(normalize_countries(body.get("alt_title_countries"))))
     if "monitor_specials" in body:
         before = (db.get_setting("monitor_specials") or "1") != "0"
         after = bool(body.get("monitor_specials"))

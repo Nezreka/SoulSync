@@ -59,6 +59,32 @@ def tmdb_certification(kind, dr, region="US"):
     return None
 
 
+def _regional_titles(kind, d, alt_rows, tr):
+    """{"FR": ["Dragons"], ...}: each country's names for a title, its
+    translation first, the original and english names left out"""
+    skip = {str(d.get(k) or "").strip().lower()
+            for k in ("title", "original_title", "name", "original_name")}
+    out = {}
+
+    def add(country, title):
+        country = str(country or "").strip().upper()
+        t = str(title or "").strip()
+        if len(country) != 2 or not t or t.lower() in skip:
+            return
+        names = out.setdefault(country, [])
+        if t.lower() not in {n.lower() for n in names} and len(names) < 4:
+            names.append(t)
+
+    for row in ((tr or {}).get("translations") or []):
+        data = (row or {}).get("data") if isinstance(row, dict) else None
+        if isinstance(data, dict):
+            add(row.get("iso_3166_1"), data.get("title" if kind == "movie" else "name"))
+    for a in (alt_rows or []):
+        if isinstance(a, dict):
+            add(a.get("iso_3166_1"), a.get("title"))
+    return out
+
+
 def parse_title_identity(kind, d):
     """{name, original_name, year, aliases, translations} out of a tmdb
     movie/tv detail response fetched with alternative_titles and translations
@@ -102,6 +128,12 @@ def parse_title_identity(kind, d):
     # only when there are any, so a response without them reads as before
     if translations:
         out["translations"] = translations[:80]
+    # the title each country knows it by (#2367): How to Train Your Dragon is
+    # "Dragons" in france. the country's own translation first, then its
+    # alternative titles. searches can ask under the ones you pick
+    regional = _regional_titles(kind, d, rows, tr)
+    if regional:
+        out["regional"] = regional
     # genres and keywords, for the library rules (#2029): only when tmdb sent
     # them, so a response without them reads exactly as before
     genres = [str(g.get("name")).strip() for g in (d.get("genres") or [])

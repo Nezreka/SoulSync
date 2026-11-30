@@ -532,6 +532,20 @@ def tmdb_identity(kind: str, tmdb_id: Any) -> Dict[str, Any]:
 # TMDB's own (english) name and the original-language one. each extra name
 # is one more text query per search, so this stays small
 MAX_SEARCH_TITLES = 3
+# and at most this many more, the names the countries you picked know the
+# title by (#2367)
+MAX_REGIONAL_TITLES = 2
+
+
+def _alt_title_countries() -> List[str]:
+    """the countries whose titles a search asks under too (Downloads
+    settings, #2367). [] when unset or unreadable"""
+    try:
+        from api.video import get_video_db
+        from core.video.download_config import normalize_countries
+        return normalize_countries(get_video_db().get_setting("alt_title_countries"))
+    except Exception:   # noqa: BLE001 - an extra name is an assist, never a blocker
+        return []
 
 
 def search_titles(primary: Any, kind: str, tmdb_id: Any) -> List[str]:
@@ -553,7 +567,19 @@ def search_titles(primary: Any, kind: str, tmdb_id: Any) -> List[str]:
             out.append(t)
         if len(out) >= MAX_SEARCH_TITLES:
             break
-    return out
+    # the names the countries you picked know it by (#2367): private
+    # trackers index "Dragons", not "How to Train Your Dragon". asked
+    # right after the library's own name, so they're never the ones cut
+    regional = ident.get("regional") if isinstance(ident.get("regional"), dict) else {}
+    extra = []
+    for country in _alt_title_countries():
+        for t in regional.get(country) or []:
+            t = str(t or "").strip()
+            key = normalize_title(t) if t else ""
+            if t and key and key not in seen and len(extra) < MAX_REGIONAL_TITLES:
+                seen.add(key)
+                extra.append(t)
+    return out[:1] + extra + out[1:]
 
 
 _TITLE_YEAR = re.compile(r"\((\d{4})\)\s*$")

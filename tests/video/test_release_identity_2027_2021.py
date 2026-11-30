@@ -195,10 +195,14 @@ def test_strategies_add_one_text_query_per_other_name_and_stay_bounded():
     from core.video.prowlarr_search import build_strategies
     base = build_strategies("episode", "L'amour sous couverture", season=1, episode=6, tvdb_id=9)
     more = build_strategies("episode", "L'amour sous couverture", season=1, episode=6, tvdb_id=9,
-                            alt_titles=["Love in Disguise", "나의 유죄인간", "Amor disfrazado"])
+                            alt_titles=["Love in Disguise", "나의 유죄인간", "Amor disfrazado",
+                                        "Liebe in Verkleidung", "Amore travestito"])
     extra = more[len(base):]
+    # english, original and up to two regional names (#2367); the rest are cut
     assert extra == [("search", "Love in Disguise S01E06", []),
-                     ("search", "나의 유죄인간 S01E06", [])]
+                     ("search", "나의 유죄인간 S01E06", []),
+                     ("search", "Amor disfrazado S01E06", []),
+                     ("search", "Liebe in Verkleidung S01E06", [])]
     # a name that is the primary again adds nothing
     assert build_strategies("season", "Dexter", season=2, alt_titles=["dexter"]) == \
         build_strategies("season", "Dexter", season=2)
