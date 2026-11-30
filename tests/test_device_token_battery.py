@@ -100,6 +100,8 @@ OPTED_IN = {
     "stats.stats_recent": A.PLAYBACK,
     "stats.stats_resolve_track": A.PLAYBACK,
     "lib2_artist_your_plays": A.PLAYBACK,
+    # the player's search box: names you own, in one quick read
+    "lib2_quick_search": A.PLAYBACK,
     "player.maker_titles": A.PLAYBACK,
     "player.title_logos": A.PLAYBACK,
     "player.keyword_titles": A.PLAYBACK,
@@ -168,6 +170,10 @@ OPTED_IN = {
     "video_api.video_backdrop": A.PLAYBACK,
     "video_api.video_show_detail": A.PLAYBACK,
     "video_api.video_movie_detail": A.PLAYBACK,
+    # a title not in the library, opened from the apps: the page you request
+    # it from, like plex's
+    "video_api.video_tmdb_detail": A.PLAYBACK,
+    "video_api.video_tmdb_season": A.PLAYBACK,
     "video_api.video_person_detail": A.PLAYBACK,
     "video_api.video_detail_extras": A.PLAYBACK,
     "video_api.video_episode_extra": A.PLAYBACK,

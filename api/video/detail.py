@@ -424,6 +424,7 @@ def register_routes(bp):
         return jsonify(res)
 
     @bp.route("/tmdb/<kind>/<int:tmdb_id>", methods=["GET"])
+    @device_playback
     def video_tmdb_detail(kind, tmdb_id):
         """Full detail for a TMDB title not in the library (the search → detail
         view). May return {redirect:{source,kind,id}} if it's actually owned."""
@@ -446,6 +447,7 @@ def register_routes(bp):
         return jsonify(d)
 
     @bp.route("/tmdb/show/<int:tv_id>/season/<int:season_number>", methods=["GET"])
+    @device_playback
     def video_tmdb_season(tv_id, season_number):
         """Lazy per-season episodes for a TMDB (un-owned) show detail."""
         from . import get_video_db
