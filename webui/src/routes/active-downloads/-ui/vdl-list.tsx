@@ -248,8 +248,8 @@ function VdlCard({
 
   const onRowClick = (e: React.MouseEvent) => {
     const t = e.target as HTMLElement;
-      // clicks on controls, checkboxes or inside the open sheet don't toggle
-      if (t.closest('[data-vdl-drawer]') || t.closest('button, a, input, label')) return;
+    // clicks on controls, checkboxes or inside the open sheet don't toggle
+    if (t.closest('[data-vdl-drawer]') || t.closest('button, a, input, label')) return;
     actions.onToggle(d.id);
   };
 
@@ -278,7 +278,12 @@ function VdlCard({
             checked={Boolean(selected)}
             aria-label={`Select failed download ${title}`}
             onChange={() => actions.onSelectFailed?.(d.id)}
-            style={{ marginRight: 8, cursor: 'pointer', accentColor: 'var(--accent)', flexShrink: 0 }}
+            style={{
+              marginRight: 8,
+              cursor: 'pointer',
+              accentColor: 'var(--accent)',
+              flexShrink: 0,
+            }}
           />
         ) : null}
         <DlLead

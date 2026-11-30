@@ -404,7 +404,12 @@ function PlayerHome() {
       recentAlbumCards(albums.data?.albums ?? []),
       '/player/music',
     );
-    one('youtube', 'Recently added YouTube', cat ? recentYoutubeCards(cat.youtube) : [], '/player/youtube');
+    one(
+      'youtube',
+      'Recently added YouTube',
+      cat ? recentYoutubeCards(cat.youtube) : [],
+      '/player/youtube',
+    );
     const topGenre = movies ? genresOf(movies)[0] : undefined;
     one(
       'genre-picks',

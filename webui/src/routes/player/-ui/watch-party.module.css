@@ -292,7 +292,6 @@
 
 /* ── Shared Titles Grid ("Watching the Same Thing") ── */
 
-
 .sharedCard {
   display: flex;
   align-items: center;
@@ -1109,5 +1108,3 @@
   background: rgba(var(--pl-34d399-rgb), 0.16);
   color: var(--pl-6ee7b7);
 }
-
-

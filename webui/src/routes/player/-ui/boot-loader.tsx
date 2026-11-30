@@ -13,8 +13,10 @@ let bootedThisSession = false;
  * masked strictly to the infinity ribbon silhouette.
  */
 export function PlayerBootOverlay({ ready }: { ready: boolean }) {
-  const [fromHtmlBoot] = useState(() =>
-    typeof document !== 'undefined' && document.documentElement.classList.contains('ss-player-boot'),
+  const [fromHtmlBoot] = useState(
+    () =>
+      typeof document !== 'undefined' &&
+      document.documentElement.classList.contains('ss-player-boot'),
   );
   const [visible, setVisible] = useState(() => !bootedThisSession);
   const [minElapsed, setMinElapsed] = useState(() => bootedThisSession);

@@ -108,11 +108,7 @@ function VideoPlaylistsPage() {
           placeholder="Optional description"
           style={{ flex: '1 1 200px', height: 38, padding: '0 12px', borderRadius: 8 }}
         />
-        <button
-          type="submit"
-          className="dlc-btn"
-          disabled={!newName.trim() || createMut.isPending}
-        >
+        <button type="submit" className="dlc-btn" disabled={!newName.trim() || createMut.isPending}>
           {createMut.isPending ? 'Creating…' : 'Create playlist'}
         </button>
       </form>
@@ -246,7 +242,9 @@ function VideoPlaylistsPage() {
                 )}
               </div>
             ) : (
-              <p style={{ opacity: 0.65, fontSize: 14 }}>Select a video playlist to view or play it.</p>
+              <p style={{ opacity: 0.65, fontSize: 14 }}>
+                Select a video playlist to view or play it.
+              </p>
             )}
           </div>
         </div>

@@ -24,6 +24,7 @@ import {
   type InfoItemType,
   type SongRef,
 } from '../-player.api';
+import { openAddToVideoPlaylist } from './add-to-video-playlist';
 import m from './context-menu.module.css';
 import { DownloadSheet } from './download-sheet';
 import {
@@ -37,7 +38,6 @@ import {
   WatchlistIcon,
   XIcon,
 } from './icons';
-import { openAddToVideoPlaylist } from './add-to-video-playlist';
 import { openItemInfo } from './item-info';
 import { openAddToPlaylist } from './music/add-to-playlist';
 import { getEngine, playItems } from './playback/use-player';
