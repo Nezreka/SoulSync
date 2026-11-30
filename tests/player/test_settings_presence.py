@@ -58,6 +58,7 @@ def test_settings_default_then_save_per_profile(db):
         "show_movie_ratings": False,
         "show_tv_episode_count": True,
         "show_year_on_cards": True,
+        "show_episode_badges": False,
         "accent_color": "emerald",
         "commercials_enabled": False,
         "commercials_era": "auto",
