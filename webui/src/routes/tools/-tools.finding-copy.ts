@@ -527,14 +527,20 @@ const WRITERS: Record<string, Writer> = {
   }),
 
   track_number_mismatch: (finding, d, s, verb) => {
-    const has = d.current_track_num !== undefined && d.correct_track_num !== undefined;
+    const has = d.correct_track_num !== undefined && d.correct_track_num !== null;
+    const heal = Boolean(d.heal);
+    const file = d.file_track_num !== undefined && d.file_track_num !== null;
     return {
       title: first(d.file_title, d.matched_title) || s.track || withoutPrefix(finding.title),
       sub: joinSub(s.artist, s.album),
-      problem: has
-        ? `Tagged as track ${str(d.current_track_num)}. The release lists it as track ${str(d.correct_track_num)}.`
-        : 'The track number does not match the release.',
-      fix: `${verb} writes the release's track number into the file's tags and renames the file to match.`,
+      problem: !has
+        ? 'The track number does not match the release.'
+        : heal
+          ? `The library has it as track ${str(d.current_track_num)}. The release lists it as track ${str(d.correct_track_num)}.`
+          : `Tagged as track ${file ? str(d.file_track_num) : '?'}. The library and the release list it as track ${str(d.correct_track_num)}.`,
+      fix: heal
+        ? `${verb} corrects the library's number. Library Re-tag then writes it into the file's tags and Library Reorganize renames the file.`
+        : `${verb} has Library Re-tag write the library's number into the file's tags and Library Reorganize rename the file.`,
     };
   },
 

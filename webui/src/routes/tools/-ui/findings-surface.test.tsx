@@ -2819,9 +2819,18 @@ describe('the detail renderer', () => {
   it('track_number_mismatch keeps track 0 visible', async () => {
     const detail = await openDetail({
       finding_type: 'track_number_mismatch',
-      details: { current_track_num: 0, correct_track_num: 1, changes: ['track 0 → 1'] },
+      details: {
+        current_track_num: 0,
+        file_track_num: 0,
+        correct_track_num: 1,
+        heal: true,
+        changes: ['track 0 → 1'],
+      },
     });
-    expect(changeRows(detail)).toEqual([['Track number', '0', '1']]);
+    expect(changeRows(detail)).toEqual([
+      ['Library', '0', '1'],
+      ['File tag', '0', '1'],
+    ]);
     expect(detail.textContent).toContain('track 0 → 1');
   });
 

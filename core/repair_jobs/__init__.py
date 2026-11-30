@@ -215,7 +215,9 @@ JOB_LOCK_SCOPE: dict[str, str] = {
     'skip_audit_cleanup': 'none',
     'streamed_aac_repair': 'report',
     'suspect_album_tag_detector': 'match',
-    'track_number_repair': 'tags',
+    # renumbers the library's tracks; the files follow through Re-tag and
+    # Reorganize, which ask the lock for tags and files themselves
+    'track_number_repair': 'metadata',
     'unknown_artist_fixer': 'match',
     # an approved finding saves metadata the files name. a reviewed album keeps its own
     'use_file_tags': 'metadata',

@@ -190,72 +190,19 @@ REFILED_FIELDS = ('title', 'artist', 'album_artist', 'album', 'year', 'track_num
                   'disc_number')
 
 
-def _inside_own_folders(roots_context: Any, paths, config_manager: Any = None) -> bool:
-    """a file inside SoulSync's own folders (the transfer folder, an own
-    library). a media server's library file stays where the server keeps it"""
-    from core.library2.paths import resolve_lib2_path
-    from core.repair_jobs.base import all_library_roots
-
-    def _key(path):
-        return os.path.normcase(os.path.realpath(path))
-
-    roots = [_key(r) for r in all_library_roots(roots_context) if r]
-    for path in paths:
-        here = _key(resolve_lib2_path(path, config_manager=config_manager) or path)
-        if any(here == root or here.startswith(root.rstrip(os.sep) + os.sep) for root in roots):
-            return True
-    return False
-
-
 def follow_refiled_track(roots_context: Any, track_id: Any, settings: Dict[str, Any], *,
                          config_manager: Any = None) -> Dict[str, Any]:
-    """the files of a re-filed track follow the catalogue, by the owners of
-    tags and folders, never a codec or a mover of this job's. "Fix file tags"
-    (the user's say to write them) hands the identified artist, album and
-    title to Re-tag's own writer (``retag.write_approved``: hand-tagged files
-    and locks respected); "Reorganize files" queues the album with Library
-    Reorganize, for a file in SoulSync's own folders only (a media server's
-    file stays put). ``roots_context`` carries ``db`` and
-    ``transfer_folder`` (the worker or a job's context)."""
-    out: Dict[str, Any] = {}
+    """the files of a re-filed track follow the catalogue by the approved
+    road (``follow.follow_approved``): "Fix file tags" hands the identified
+    artist, album and title to Re-tag's writer, "Reorganize files" queues the
+    album with Library Reorganize, for a file in SoulSync's own folders only."""
     if not track_id:
-        return out
-    db = roots_context.db
-    with closing(db._get_connection()) as conn:
-        row = conn.execute("SELECT album_id FROM lib2_tracks WHERE id=?", (int(track_id),)).fetchone()
-        paths = [r[0] for r in conn.execute(
-            "SELECT path FROM lib2_track_files WHERE track_id=?"
-            " AND COALESCE(file_state,'active')='active'", (int(track_id),))]
-    if not row or not paths:
-        return out
-    if settings.get('fix_tags', True):
-        from core.library2.retag import write_approved
-        out['tags'] = write_approved(db, [int(track_id)], list(REFILED_FIELDS), cover=True)
-    if settings.get('reorganize_files', True):
-        if not _inside_own_folders(roots_context, paths, config_manager):
-            out['reorganize'] = 'kept_in_place'
-        else:
-            try:
-                from core.library2.reorganize_bridge import enqueue_album_reorganize
-                enqueue_album_reorganize(db, int(row[0]))
-                out['reorganize'] = 'queued'
-            except Exception as exc:  # noqa: BLE001 - the re-file stands; the move is a follow-up
-                logger.warning("Unknown Artist: reorganize for album %s not queued: %s", row[0], exc)
-                out['reorganize'] = 'not_queued'
-    return out
-
-
-def follow_note(followed: Dict[str, Any]) -> str:
-    """what following the catalogue did to the files, for the fix's message"""
-    note = ''
-    tags = followed.get('tags') or {}
-    if tags.get('failed'):
-        note += f"; tags not written to {tags['failed']} file(s)"
-    elif tags.get('hand_tagged'):
-        note += '; hand-tagged file left as it is'
-    if followed.get('reorganize') == 'queued':
-        note += '; moving it into its folder'
-    return note
+        return {}
+    from core.repair_jobs.follow import follow_approved
+    return follow_approved(
+        roots_context, [track_id], REFILED_FIELDS if settings.get('fix_tags', True) else (),
+        cover=bool(settings.get('fix_tags', True)),
+        reorganize=bool(settings.get('reorganize_files', True)), config_manager=config_manager)
 
 
 def apply_unknown_artist_fix(db: Any, track_id: int, details: Dict[str, Any]) -> Dict[str, Any]:

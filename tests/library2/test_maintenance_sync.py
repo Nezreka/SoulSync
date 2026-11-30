@@ -402,63 +402,9 @@ def test_redownload_forces_wanted_even_for_unmonitored_track(legacy_db):
         ).fetchone()[0] == 1
 
 
-def test_native_track_number_scan_uses_missing_tracks_in_canonical_album_list(
-    legacy_db, tmp_path, monkeypatch
-):
-    # this test is about what an inspected album does; the anomaly gate has its own tests
-    monkeypatch.setattr("core.repair_jobs.track_number_repair._album_has_number_anomaly", lambda *_a, **_k: True)
-    from core.repair_jobs.track_number_repair import TrackNumberRepairJob
-
-    _import(legacy_db)
-    audio = tmp_path / "01 - Owned.flac"
-    audio.write_bytes(b"not decoded because inspection is stubbed")
-    conn = legacy_db._get_connection()
-    existing = conn.execute(
-        """SELECT t.id AS track_id, t.album_id, f.id AS file_id
-             FROM lib2_tracks t JOIN lib2_track_files f ON f.track_id=t.id
-            WHERE t.legacy_track_id=100"""
-    ).fetchone()
-    conn.execute(
-        "UPDATE lib2_track_files SET path=? WHERE id=?",
-        (str(audio), existing["file_id"]),
-    )
-    missing = conn.execute(
-        "INSERT INTO lib2_tracks(album_id,title,track_number,disc_number) "
-        "VALUES(?,'Missing Canonical Track',3,1)",
-        (existing["album_id"],),
-    ).lastrowid
-    conn.execute('UPDATE lib2_albums SET expected_track_count=3 WHERE id=?', (existing['album_id'],))
-    conn.execute('UPDATE lib2_release_editions SET track_count=3 WHERE release_group_id=?', (existing['album_id'],))
-    from core.library2.editions import backfill_editions
-    backfill_editions(conn.cursor())
-    conn.commit()
-    conn.close()
-    captured = []
-    monkeypatch.setattr('core.library2.tag_cache.read_tag_snapshot', lambda _path: {'title': 'Owned', 'track_number': 1, 'error': None})
-    monkeypatch.setattr(
-        "core.library2.completeness.resolve_tracklist",
-        lambda *_args, **_kwargs: None,
-    )
-    monkeypatch.setattr(
-        "core.repair_jobs.track_number_repair._check_single_track",
-        lambda _path, _name, tracks, _similarity: captured.append(tracks) or None,
-    )
-    context = JobContext(
-        db=legacy_db, transfer_folder=str(tmp_path), config_manager=_Config(True),
-    )
-
-    TrackNumberRepairJob().scan(context)
-
-    assert captured
-    canonical_ids = {row["lib2_track_id"] for row in captured[0]}
-    assert existing["track_id"] in canonical_ids
-    assert missing in canonical_ids
-
-
-def test_native_track_number_fix_updates_the_catalogue(legacy_db, tmp_path):
-    """The legacy write-through went with the legacy readers (§50.4.4.29) —
-    what has to hold is that the number and the path move together on the
-    catalogue side, which is the only side left."""
+def test_native_track_number_fix_updates_the_catalogue(legacy_db, tmp_path, monkeypatch):
+    """The number moves in the catalogue; the file follows through Re-tag's
+    writer and the Reorganize queue, never a rename of the job's own."""
     from core.repair_worker import RepairWorker
 
     _import(legacy_db)
@@ -480,29 +426,23 @@ def test_native_track_number_fix_updates_the_catalogue(legacy_db, tmp_path):
                  (native['track_id'], native['track_id']))
     conn.commit()
     conn.close()
+    followed = []
+    monkeypatch.setattr('core.repair_jobs.follow.follow_approved',
+                        lambda _ctx, tracks, fields, **_kw: followed.append((list(tracks), tuple(fields)))
+                        or {'tags': {'written': 1}, 'reorganize': 'queued'})
     worker = RepairWorker(legacy_db, transfer_folder=str(tmp_path))
 
     result = worker._fix_track_number(
-        "track", f"lib2:{native['track_id']}", str(original), {
-            "correct_track_num": 2,
-            "tag_ok": True,
-            "new_filename": "02 - Song.flac",
-            "library_v2": {"file_id": native["file_id"]},
-        },
-    )
+        "track", f"lib2:{native['track_id']}", str(original), {"correct_track_num": 2})
 
-    assert result["success"] is True
-    renamed = tmp_path / "02 - Song.flac"
-    assert renamed.exists() and not original.exists()
+    assert result["success"] is True, result
+    assert original.exists()   # the job renames nothing; Reorganize moves it
+    assert followed and followed[0][0] == [native["track_id"]]
     with closing(legacy_db._get_connection()) as conn:
         v2 = conn.execute(
             "SELECT track_number FROM lib2_tracks WHERE id=?", (native["track_id"],)
         ).fetchone()[0]
-        v2_path = conn.execute(
-            "SELECT path FROM lib2_track_files WHERE id=?", (native["file_id"],)
-        ).fetchone()[0]
     assert v2 == 2
-    assert v2_path == str(renamed)
 
 
 def test_new_derivative_is_linked_to_same_v2_track(legacy_db, tmp_path):
@@ -1396,15 +1336,9 @@ def test_tag_consistency_scanner_covers_v2_only_album(legacy_db, tmp_path, monke
 
 
 def test_track_number_repair_reaches_v2_only_files(legacy_db, tmp_path, monkeypatch):
-    """A v2-only file must be inspected.
-
-    The check used to be "the scan walks the folder the file sits in", because the
-    scan enumerated directories. The native scan enumerates file subjects instead —
-    the folder is now incidental — so the guarantee is stated against the file, which
-    is what it was always about.
-    """
-    # this test is about what an inspected album does; the anomaly gate has its own tests
-    monkeypatch.setattr("core.repair_jobs.track_number_repair._album_has_number_anomaly", lambda *_a, **_k: True)
+    """A v2-only file must be inspected: the native scan enumerates file
+    subjects, the folder is incidental."""
+    from core.repair_jobs import track_number_repair
     from core.repair_jobs.track_number_repair import TrackNumberRepairJob
 
     _import(legacy_db)
@@ -1413,24 +1347,11 @@ def test_track_number_repair_reaches_v2_only_files(legacy_db, tmp_path, monkeypa
     audio = music / "01 - Song.flac"
     audio.write_bytes(b"audio")
     _add_v2_only_file(legacy_db, audio, title="Song")
-    from core.library2.editions import backfill_editions
-    with closing(legacy_db._get_connection()) as conn, conn:
-        conn.execute("UPDATE lib2_tracks SET track_number=3,disc_number=1 WHERE title='Song'")
-        backfill_editions(conn.cursor())
-        conn.execute('UPDATE lib2_release_editions SET track_count=3 WHERE release_group_id='
-                     '(SELECT album_id FROM lib2_tracks WHERE title=\'Song\')')
     transfer = tmp_path / "transfer"
     transfer.mkdir()
     inspected = []
-    monkeypatch.setattr('core.library2.tag_cache.read_tag_snapshot', lambda _path: {'title': 'Song', 'track_number': 1, 'error': None})
-    monkeypatch.setattr(
-        "core.library2.completeness.resolve_tracklist",
-        lambda *_args, **_kwargs: None,
-    )
-    monkeypatch.setattr(
-        "core.repair_jobs.track_number_repair._check_single_track",
-        lambda path, name, _tracks, _similarity: inspected.append((path, name)) or None,
-    )
+    monkeypatch.setattr(track_number_repair, 'album_plans',
+                        lambda _conn, _album, files, **_kw: inspected.extend(f['path'] for f in files) or [])
     context = JobContext(
         db=legacy_db,
         transfer_folder=str(transfer),
@@ -1439,7 +1360,7 @@ def test_track_number_repair_reaches_v2_only_files(legacy_db, tmp_path, monkeypa
 
     TrackNumberRepairJob().scan(context)
 
-    assert (str(audio), "01 - Song.flac") in inspected
+    assert str(audio) in inspected
 
 
 def test_every_registered_job_declares_v2_effects():
