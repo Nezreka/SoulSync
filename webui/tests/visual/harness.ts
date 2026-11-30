@@ -53,6 +53,8 @@ export function renderIndex() {
     'initial_max_performance | tojson': 'false',
     'profile_gate_rules | tojson': 'null',
     soulsync_base_version: '0.0.0',
+    // web_server.py's build id meta tag (a fixed value: screenshots must not change per build)
+    soulsync_build: 'visual-test',
   };
   const flags: Record<string, boolean> = {
     initial_reduce_effects: false,
