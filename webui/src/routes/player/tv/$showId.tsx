@@ -26,6 +26,7 @@ import { MoreButton, openContextMenu, type ContextMenuTarget } from '../-ui/cont
 import {
   DetailLayout,
   ExtrasVideos,
+  Reviews,
   Gallery,
   InfoPanel,
   Keywords,
@@ -776,6 +777,7 @@ function ShowPage() {
               </div>
             </Section>
             <ExtrasVideos videos={extras.data?.videos} />
+            <Reviews extras={extras.data} />
             <CastRow cast={show.cast} />
             <RelatedDiscoveryRails
               kind="show"

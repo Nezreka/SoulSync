@@ -404,3 +404,28 @@ export function ytChannelCard(c: YtChannel): RailCard {
     shape: 'square',
   };
 }
+
+/** "Self", "Himself - Guest", "Herself (archive footage)": a talk show or news spot, not a role
+ *  for a "More with" row (the app's DetailPresentation.isSelfCredit reads the same) */
+export function isSelfCredit(role?: string | null): boolean {
+  return /^(self|himself|herself|themselves|themself)\b/i.test((role ?? '').trim());
+}
+
+/** each title once by tmdb id (a 4K library's copy is the same film), and never the page's own */
+export function onceByTmdb<T extends { tmdb_id?: number | null }>(
+  items: T[],
+  selfTmdb?: number | null,
+): T[] {
+  const seen = new Set<number>();
+  const out: T[] = [];
+  for (const it of items) {
+    const t = it.tmdb_id ?? 0;
+    if (t > 0) {
+      if (selfTmdb && t === selfTmdb) continue;
+      if (seen.has(t)) continue;
+      seen.add(t);
+    }
+    out.push(it);
+  }
+  return out;
+}
