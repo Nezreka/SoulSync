@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
+from datetime import datetime, timezone
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -402,16 +403,36 @@ class ProwlarrClient:
         nothing" — a Prowlarr that cannot list its indexers can still search.
         """
         wanted = [int(i) for i in indexer_ids or []]
-        if wanted:
-            return wanted
-        protocol = canonical_protocol(protocol)
-        try:
-            known = await self.get_indexers()
-        except Exception as exc:                        # noqa: BLE001
-            logger.debug("Prowlarr indexer enumeration failed, using one request: %s", exc)
-            return []
-        return [i.id for i in known
-                if i.enable and (not protocol or canonical_protocol(i.protocol) == protocol)]
+        if not wanted:
+            protocol = canonical_protocol(protocol)
+            try:
+                known = await self.get_indexers()
+            except Exception as exc:                        # noqa: BLE001
+                logger.debug("Prowlarr indexer enumeration failed, using one request: %s", exc)
+                return []
+            wanted = [i.id for i in known
+                      if i.enable and (not protocol or canonical_protocol(i.protocol) == protocol)]
+        # Prowlarr backs off an indexer that keeps failing (up to a day) and
+        # answers a search sent to it alone with a 400. Leave those out of the
+        # fan-out; an empty list falls back to the single aggregated request.
+        backed_off = await run_blocking(self._backed_off_indexer_ids)
+        return [i for i in wanted if i not in backed_off]
+
+    def _backed_off_indexer_ids(self) -> set:
+        """Ids Prowlarr has disabled until a time still in the future. Best-effort."""
+        data = self._api_get('indexerstatus')
+        if not isinstance(data, list):
+            return set()
+        now = datetime.now(timezone.utc)
+        out = set()
+        for entry in data:
+            try:
+                until = datetime.fromisoformat(str(entry.get('disabledTill')).replace('Z', '+00:00'))
+                if until > now:
+                    out.add(int(entry.get('indexerId')))
+            except (TypeError, ValueError):
+                continue
+        return out
 
     async def search_each_indexer(
         self,
