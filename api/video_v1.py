@@ -246,7 +246,8 @@ def register_routes(bp):
     @bp.route("/video/wishlist", methods=["GET"])
     @require_api_key
     def video_wishlist_list():
-        """?kind=movie|show&search=&sort=&page=&limit= for a page of items; no kind for counts only."""
+        """?kind=movie|show|anime&search=&sort=&page=&limit= for a page of items; no kind for counts only.
+        While the anime folder is set, anime is the anime shows and show the rest."""
         return _relay("video_wishlist_list")
 
     @bp.route("/video/wishlist/counts", methods=["GET"])
@@ -258,13 +259,14 @@ def register_routes(bp):
     @require_api_key
     def video_wishlist_add():
         """Body: {"movie": {tmdb_id, title, year?, poster_url?}} or
-        {"show": {tmdb_id, title, poster_url?}, "episodes": [{season_number, episode_number, title?, air_date?}]}"""
+        {"show": {tmdb_id, title, poster_url?}, "episodes": [{season_number, episode_number, title?, air_date?}]}
+        ("anime" in place of "show" for a show on the anime side; refused when it isn't)"""
         return _relay("video_wishlist_add", error_code="WISHLIST_ERROR")
 
     @bp.route("/video/wishlist", methods=["DELETE"])
     @require_api_key
     def video_wishlist_remove():
-        """Body: {scope: movie|show|season|episode, tmdb_id, season_number?, episode_number?}"""
+        """Body: {scope: movie|show|anime|season|episode, tmdb_id, season_number?, episode_number?}"""
         return _relay("video_wishlist_remove", error_code="WISHLIST_ERROR")
 
     # ---- watchlist (followed shows / people / studios) ----

@@ -35,12 +35,23 @@ def _why(why: str) -> str:
     return WHY_WORDS.get(str(why or ""), str(why or ""))
 
 
+def _base(kind: str) -> str:
+    """the kind of title a tab lists: the Anime tab's are shows"""
+    return "movie" if kind == "movie" else "show"
+
+
 def _wanted(db, kind: str, profile_id: Optional[int]) -> List[Dict[str, Any]]:
     """each wanted title once: its own wish rows only (a copy for another
-    library is filed there by its card)"""
+    library is filed there by its card). while an anime library is usable
+    'anime' is the anime shows and 'show' the rest, as the wishlist's tabs"""
+    from database.video_database import anime_tmdb_sql
     wl_kind = "movie" if kind == "movie" else "episode"
     where = ["kind=?", "video_library_id IS NULL", "COALESCE(source, 'tmdb')='tmdb'"]
     args: list = [wl_kind]
+    if kind == "anime":
+        where.append(anime_tmdb_sql("video_wishlist.tmdb_id"))
+    elif kind == "show":
+        where.append("NOT " + anime_tmdb_sql("video_wishlist.tmdb_id"))
     if profile_id is not None:
         where.append("profile_id=?")
         args.append(int(profile_id))
@@ -59,10 +70,21 @@ def _wanted(db, kind: str, profile_id: Optional[int]) -> List[Dict[str, Any]]:
         conn.close()
 
 
+def _on_side(db, kind: str, lib: Dict[str, Any]) -> bool:
+    """while an anime library is usable the Anime tab offers Anime / Anime 4K
+    and the TV tab the other tv libraries; moving a show across sides is the
+    library manager's Move to library"""
+    from core.video.libraries import ANIME_BUILTINS
+    if kind == "movie" or not db.anime_side_on():
+        return True
+    return (lib.get("builtin") in ANIME_BUILTINS) == (kind == "anime")
+
+
 def _libraries(db, kind: str) -> List[Dict[str, Any]]:
-    """each usable library of the kind with what a grab filed there gets"""
+    """each usable library of the tab with what a grab filed there gets"""
     from core.video import quality_profile
     from core.video.libraries import client_routing, folder_for, list_libraries
+    tab, kind = kind, _base(kind)
     names = {}
     try:
         names = {int(p["id"]): p.get("name") for p in quality_profile.list_profiles(db) or []}
@@ -70,7 +92,7 @@ def _libraries(db, kind: str) -> List[Dict[str, Any]]:
         pass
     out = []
     for lib in list_libraries(db, kind):
-        if not lib.get("usable"):
+        if not lib.get("usable") or not _on_side(db, tab, lib):
             continue
         folder = folder_for(lib)
         cats = {}
@@ -95,11 +117,12 @@ def _decide(db, kind: str, tmdb_id: int, title: Any) -> Optional[Dict[str, Any]]
 
 
 def destinations(db, kind: str, *, profile_id: Optional[int] = None) -> Dict[str, Any]:
-    """{titles: [...], libraries: [...]} for the kind ('movie' or 'show')"""
+    """{titles: [...], libraries: [...]} for the tab ('movie', 'show' or
+    'anime')"""
     titles = []
     for row in _wanted(db, kind, profile_id):
         try:
-            dest = _decide(db, kind, row["tmdb_id"], row["title"])
+            dest = _decide(db, _base(kind), row["tmdb_id"], row["title"])
         except Exception:   # noqa: BLE001 - one title never ends the list
             logger.debug("destination for %s %s failed", kind, row["tmdb_id"], exc_info=True)
             dest = None
@@ -118,11 +141,12 @@ def reassign(db, kind: str, tmdb_ids: List[int], library_id: Optional[int], *,
     {changed, titles: [...], on_the_way, owned}: how many have a grab on its
     way or files already, which stay where they are."""
     from core.video.libraries import assign_title, get_library
+    tab, kind = kind, _base(kind)
     lib = get_library(db, library_id) if library_id else None
-    if library_id and (not lib or lib.get("kind") != kind):
-        raise LookupError("No such %s library" % ("movie" if kind == "movie" else "TV"))
+    if library_id and (not lib or lib.get("kind") != kind or not _on_side(db, tab, lib)):
+        raise LookupError("No such %s library" % {"movie": "movie", "anime": "anime"}.get(tab, "TV"))
     pid = int((lib.get("options") or {}).get("quality_profile_id") or 0) if lib else 0
-    wanted = {r["tmdb_id"]: r for r in _wanted(db, kind, None)}
+    wanted = {r["tmdb_id"]: r for r in _wanted(db, tab, None)}
     out, changed, on_the_way, owned = [], 0, 0, 0
     for tmdb in dict.fromkeys(int(t) for t in tmdb_ids):
         assign_title(db, kind, tmdb, library_id or None)

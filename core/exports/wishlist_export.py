@@ -22,7 +22,10 @@ VIDEO_FIELDS = ["type", "title", "year", "season", "episode", "episode_title", "
 
 # what each video wishlist kind is called in an export, and which filter takes it
 _VIDEO_TYPES = {"movie": "movie", "episode": "tv", "video": "youtube"}
-VIDEO_SCOPES = {"all": None, "movie": ("movie",), "show": ("episode",)}
+VIDEO_SCOPES = {"all": None, "movie": ("movie",), "show": ("episode",), "anime": ("episode",)}
+# which side of the shows a scope keeps while an anime library is usable: the
+# TV tab leaves anime out, the Anime tab keeps only anime (None = both)
+VIDEO_SCOPE_ANIME = {"show": False, "anime": True}
 
 
 def _obj(value: Any) -> Dict[str, Any]:

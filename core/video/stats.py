@@ -40,7 +40,7 @@ def video_stats(db, server_source=None, profile_id=1) -> dict:
     anime_episodes, anime_episodes_missing and wishlist.anime_episodes, with
     shows / episodes / episodes_missing leaving it out. with none, the shape
     is as it was."""
-    from database.video_database import ANIME_SIDE_ON_SQL, anime_side_sql, anime_tmdb_sql
+    from database.video_database import ANIME_SIDE_ON_SQL, anime_side_sql
 
     mw = " WHERE server_source=?" if server_source else ""
     sw = " AND s.server_source=?" if server_source else ""
@@ -83,14 +83,10 @@ def video_stats(db, server_source=None, profile_id=1) -> dict:
             "episodes_missing": episodes[1] or 0,
             "size_bytes": size_bytes,
         }
-        anime_wished = 0
         if anime_on:
             anime = by_side.get(1, (0, 0, 0))
             library.update(anime=anime[0] or 0, anime_episodes=anime[1] or 0,
                            anime_episodes_missing=anime[2] or 0)
-            anime_wished = scalar(
-                "SELECT COUNT(*) FROM video_wishlist w WHERE w.profile_id=? AND w.kind='episode' AND "
-                + anime_tmdb_sql("w.tmdb_id", gated=False), (int(profile_id),))
     finally:
         conn.close()
 
@@ -103,6 +99,7 @@ def video_stats(db, server_source=None, profile_id=1) -> dict:
     except Exception:
         last_scan = None
     history = db.download_history_counts()
+    # the wishlist counts its anime apart itself (episode leaves it out)
     wished = db.wishlist_counts(profile_id=profile_id)
     yt = db.youtube_wishlist_counts(profile_id=profile_id)
 
@@ -125,8 +122,8 @@ def video_stats(db, server_source=None, profile_id=1) -> dict:
         },
         "wishlist": {
             "movies": wished.get("movie", 0),
-            "episodes": wished.get("episode", 0) - anime_wished,
-            **({"anime_episodes": anime_wished} if anime_on else {}),
+            "episodes": wished.get("episode", 0),
+            **({"anime_episodes": wished.get("anime_episode", 0)} if "anime_episode" in wished else {}),
             "videos": yt.get("video", 0),
             "total": wished.get("total", 0) + yt.get("video", 0),
         },

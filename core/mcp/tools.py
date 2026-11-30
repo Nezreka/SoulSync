@@ -129,8 +129,10 @@ API_TOOLS: List[Tool] = [
          "anime out and anime lists it.",
          "GET", "/video/library", {"kind": {"type": "string", "enum": ["movies", "shows", "anime"]},
                                    "search": STR, "page": PAGE, "limit": LIMIT}),
-    _api("video_wishlist", "Video wishlist", "Movies and episodes waiting to be downloaded.",
-         "GET", "/video/wishlist", {"kind": {"type": "string", "enum": ["movie", "show"]},
+    _api("video_wishlist", "Video wishlist",
+         "Movies and episodes waiting to be downloaded. With an anime library set up, show leaves "
+         "anime out and anime lists it.",
+         "GET", "/video/wishlist", {"kind": {"type": "string", "enum": ["movie", "show", "anime"]},
                                     "search": STR, "page": PAGE, "limit": LIMIT}),
     _api("video_downloads", "Video downloads", "Active video downloads.",
          "GET", "/video/downloads", {"status": STR}),
