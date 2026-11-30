@@ -274,18 +274,21 @@ def register_routes(bp):
     @bp.route("/video/watchlist", methods=["GET"])
     @require_api_key
     def video_watchlist_list():
+        """?kind=show|anime|person|studio&search=&sort=&page=&limit= for a page; no kind for
+        every list. While the anime folder is set, anime is the anime shows and show the rest."""
         return _relay("video_watchlist_list")
 
     @bp.route("/video/watchlist", methods=["POST"])
     @require_api_key
     def video_watchlist_add():
-        """Body: {kind: show|person|studio, tmdb_id, title, poster_url?}"""
+        """Body: {kind: show|anime|person|studio, tmdb_id, title, poster_url?}
+        (anime: a show on the anime side, refused when it isn't; stored as a show)"""
         return _relay("video_watchlist_add", error_code="WATCHLIST_ERROR")
 
     @bp.route("/video/watchlist", methods=["DELETE"])
     @require_api_key
     def video_watchlist_remove():
-        """Body: {kind, tmdb_id}"""
+        """Body: {kind: show|anime|person|studio, tmdb_id}"""
         return _relay("video_watchlist_remove", error_code="WATCHLIST_ERROR")
 
     # ---- youtube channels (followed channels live on the video watchlist) ----

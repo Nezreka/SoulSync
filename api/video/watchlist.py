@@ -15,6 +15,31 @@ from utils.logging_config import get_logger
 logger = get_logger("video_api.watchlist")
 
 _KINDS = ("show", "person", "studio")
+# 'anime' is a show on the anime side while an anime library is usable: a tab
+# of the list (and 'show' the rest), and a way to name a show on the per-title
+# endpoints (anime_kind). it is always stored as a show
+_LIST_KINDS = _KINDS + ("anime",)
+
+
+def _as_show(db, body_kind, tmdb_ids, *, ask_tmdb=False):
+    """('show', None) for kind=anime naming anime shows, (None, the 400) when
+    they aren't; any other kind passes through as it is"""
+    if body_kind != "anime":
+        return body_kind, None
+    if not tmdb_ids:
+        return "show", None
+    from .anime_kind import refuse_unless_anime
+    refused = refuse_unless_anime(db, tmdb_ids, ask_tmdb=ask_tmdb)
+    return ("show", None) if refused is None else (None, refused)
+
+
+def _cap_shows(db, rows, cap, anime):
+    """the kids cap over show rows: anime is asked about by name (gated like
+    tv until it has access settings of its own); the rows stay shows"""
+    from .kids import filter_tmdb_items
+    kept = filter_tmdb_items(db, [dict(r, cap_kind="anime" if r.get("tmdb_id") in anime else "show")
+                                  for r in rows], cap, kind_key="cap_kind")
+    return [{k: v for k, v in r.items() if k != "cap_kind"} for r in kept]
 
 
 def _server():
@@ -42,14 +67,16 @@ def register_routes(bp):
         """All watchlist entries grouped by kind (for the tabbed page).
 
         Shows include actively-airing library shows by default, scoped to the
-        active video server so Plex/Jellyfin libraries don't commingle."""
+        active video server so Plex/Jellyfin libraries don't commingle. While
+        an anime library is usable kind=anime lists the anime shows and
+        kind=show the rest (grouped: ``anime`` beside ``shows``)."""
         from . import get_video_db
         try:
             db = get_video_db()
             server = _server()
             kind = request.args.get("kind")
             counts = db.watchlist_counts(server_source=server, profile_id=_profile())
-            if kind in _KINDS:
+            if kind in _LIST_KINDS:
                 # Paged + searchable, like the library page.
                 res = db.query_watchlist(
                     kind, search=request.args.get("search", ""),
@@ -57,23 +84,29 @@ def register_routes(bp):
                     page=request.args.get("page", 1), limit=request.args.get("limit", 60),
                     server_source=server, profile_id=_profile(),
                     show_filter=request.args.get("filter") or None)
-                from .kids import filter_tmdb_items, video_cap
+                from .kids import video_cap
                 cap = video_cap()
-                if cap is not None and kind == "show":
-                    res = {**res, "items": filter_tmdb_items(db, res.get("items") or [], cap)}
+                if cap is not None and kind in ("show", "anime"):
+                    items = res.get("items") or []
+                    anime = {r.get("tmdb_id") for r in items} if kind == "anime" else set()
+                    res = {**res, "items": _cap_shows(db, items, cap, anime)}
                 return jsonify({"success": True, "kind": kind, "counts": counts, **res})
             # No kind → grouped (counts + first-glance lists).
             rows = db.list_watchlist(server_source=server, profile_id=_profile())
-            from .kids import filter_tmdb_items, video_cap
+            all_shows = [r for r in rows if r.get("kind") == "show"]
+            anime = db.anime_watchlist_tmdb_ids(all_shows)
+            from .kids import video_cap
             cap = video_cap()
             if cap is not None:
-                rows = [r for r in rows if r.get("kind") != "show"] + \
-                    filter_tmdb_items(db, [r for r in rows if r.get("kind") == "show"], cap)
-            shows = [r for r in rows if r.get("kind") == "show"]
+                all_shows = _cap_shows(db, all_shows, cap, anime)
+            shows = [r for r in all_shows if r.get("tmdb_id") not in anime]
             people = [r for r in rows if r.get("kind") == "person"]
             studios = [r for r in rows if r.get("kind") == "studio"]
-            return jsonify({"success": True, "shows": shows, "people": people,
-                            "studios": studios, "counts": counts})
+            out = {"success": True, "shows": shows, "people": people,
+                   "studios": studios, "counts": counts}
+            if "anime" in counts:
+                out["anime"] = [r for r in all_shows if r.get("tmdb_id") in anime]
+            return jsonify(out)
         except Exception:
             logger.exception("Failed to list video watchlist")
             return jsonify({"success": False, "error": "Failed to load watchlist"}), 500
@@ -93,14 +126,19 @@ def register_routes(bp):
         """Add a show/person. Body: {kind, tmdb_id, title, poster_url?, library_id?,
         monitor?}. ``monitor`` (shows only; arr-parity P2) picks what to wish at
         follow time: future (default) | all | first_season | latest_season | pilot —
-        back-catalog expansion is best-effort, the follow itself always lands."""
+        back-catalog expansion is best-effort, the follow itself always lands.
+        kind 'anime' follows a show on the anime side (refused when it isn't),
+        stored as a show."""
         from . import get_video_db
         body = request.get_json(silent=True) or {}
         kind = body.get("kind")
         tmdb_id = body.get("tmdb_id")
         title = (body.get("title") or "").strip()
-        if kind not in _KINDS or not tmdb_id or not title:
+        if kind not in _LIST_KINDS or not tmdb_id or not title:
             return jsonify({"success": False, "error": "kind, tmdb_id and title are required"}), 400
+        kind, refused = _as_show(get_video_db(), kind, [tmdb_id], ask_tmdb=True)
+        if refused is not None:
+            return refused
         if kind == "show":
             # a kids profile follows only a show its rating cap allows
             from .kids import restricted_response, tmdb_title_allowed, video_cap
@@ -181,13 +219,17 @@ def register_routes(bp):
 
     @bp.route("/watchlist/remove", methods=["POST"])
     def video_watchlist_remove():
-        """Remove a show/person. Body: {kind, tmdb_id}."""
+        """Remove a show/person. Body: {kind, tmdb_id}. kind 'anime' names a
+        show on the anime side (refused when it isn't)."""
         from . import get_video_db
         body = request.get_json(silent=True) or {}
         kind = body.get("kind")
         tmdb_id = body.get("tmdb_id")
-        if kind not in _KINDS or not tmdb_id:
+        if kind not in _LIST_KINDS or not tmdb_id:
             return jsonify({"success": False, "error": "kind and tmdb_id are required"}), 400
+        kind, refused = _as_show(get_video_db(), kind, [tmdb_id])
+        if refused is not None:
+            return refused
         try:
             removed = get_video_db().remove_from_watchlist(kind, int(tmdb_id), profile_id=_profile())
             return jsonify({"success": True, "watched": False, "removed": removed})
@@ -242,13 +284,18 @@ def register_routes(bp):
     @bp.route("/watchlist/check", methods=["POST"])
     def video_watchlist_check():
         """Hydrate cards. Body: {kind, tmdb_ids: [...]} → {results: {id: true}}.
-        Only watched ids appear in results (absent = not watched)."""
+        Only watched ids appear in results (absent = not watched). kind 'anime'
+        asks about shows on the anime side (refused when one isn't); kind
+        'show' answers for any show, anime included."""
         from . import get_video_db
         body = request.get_json(silent=True) or {}
         kind = body.get("kind")
         ids = body.get("tmdb_ids") or []
-        if kind not in _KINDS:
+        if kind not in _LIST_KINDS:
             return jsonify({"success": False, "error": "kind is required"}), 400
+        kind, refused = _as_show(get_video_db(), kind, ids)
+        if refused is not None:
+            return refused
         try:
             state = get_video_db().watchlist_state(kind, ids, server_source=_server(), profile_id=_profile())
             # JSON object keys must be strings.

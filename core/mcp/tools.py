@@ -169,8 +169,9 @@ API_TOOLS: List[Tool] = [
          "episode_number}]}.",
          "POST", "/video/wishlist", {"movie": {"type": "object"}, "show": {"type": "object"},
                                      "episodes": {"type": "array", "items": {"type": "object"}}}),
-    _api("video_follow", "Follow a show, person or studio", "Add to the video watchlist.",
-         "POST", "/video/watchlist", {"kind": {"type": "string", "enum": ["show", "person", "studio"]},
+    _api("video_follow", "Follow a show, person or studio",
+         "Add to the video watchlist. kind anime follows a show on the anime side (refused when it isn't).",
+         "POST", "/video/watchlist", {"kind": {"type": "string", "enum": ["show", "anime", "person", "studio"]},
                                       "tmdb_id": {"type": "integer"}, "title": STR},
          ("kind", "tmdb_id", "title")),
 ]
