@@ -267,23 +267,33 @@ def test_an_imported_credit_is_cut_where_sure_and_split_artists_proposes_the_res
                               is_artist=lambda n: n.casefold() in known).names) == expected
 
 
-@pytest.mark.parametrize("credit,known,library,expected", [
-    ("Above & Beyond", (), ("Above", "Beyond", "Above & Beyond"), ""),   # #2131
-    ("Nova & Vale", (), ("Nova", "Vale", "Nova & Vale"), ""),
-    ("Creed, 3 Doors Down & Finger Eleven", ("3 Doors Down",), (), "Creed"),
-    ("Creed, 3 Doors Down & Finger Eleven", ("Finger Eleven",), (), "Creed"),
-    ("MAN WITH A MISSION", ("MAN WITH A MISSION",), (), ""),
-    ("Bear vs. Shark", ("Bear vs. Shark",), (), ""),
-    ("Tyler, The Creator feat. Kali Uchis", (), (), "Tyler, The Creator"),
-    ("Johannes Brahms; Joshua Bell", (), (), "Johannes Brahms"),
-    ("K/DA; League Of Legends", (), (), "K/DA"),
-    ("Simon & Garfunkel", ("Simon & Garfunkel",), (), ""),
-    ("grandson & K.Flay", ("grandson",), (), "grandson"),
+BUBZ = "12th Planet, BARELY ALIVE & PhaseOne"
+
+
+@pytest.mark.parametrize("credit,known,library,identified,expected", [
+    # #2131: the band is identified, its ghost parts are only rows
+    ("Above & Beyond", (), ("Above", "Beyond", "Above & Beyond"), ("Above & Beyond",), ""),
+    ("Nova & Vale", (), ("Nova", "Vale", "Nova & Vale"), ("Nova & Vale",), ""),
+    # #2240: a row named after the whole line is what 3.6.8 made of it
+    (BUBZ, (), ("12th Planet", "PhaseOne", BUBZ), (), "12th Planet"),
+    ("Earth, Wind & Fire", (), ("Earth, Wind & Fire",), (), ""),
+    ("Creed, 3 Doors Down & Finger Eleven", ("3 Doors Down",), (), (), "Creed"),
+    ("Creed, 3 Doors Down & Finger Eleven", ("Finger Eleven",), (), (), "Creed"),
+    ("MAN WITH A MISSION", ("MAN WITH A MISSION",), (), (), ""),
+    ("Bear vs. Shark", ("Bear vs. Shark",), (), (), ""),
+    ("Tyler, The Creator feat. Kali Uchis", (), (), (), "Tyler, The Creator"),
+    ("Johannes Brahms; Joshua Bell", (), (), (), "Johannes Brahms"),
+    ("K/DA; League Of Legends", (), (), (), "K/DA"),
+    ("Simon & Garfunkel", ("Simon & Garfunkel",), (), (), ""),
+    ("grandson & K.Flay", ("grandson",), (), (), "grandson"),
 ])
-def test_first_listed_reads_credits_through_the_kernel(credit, known, library, expected):
+def test_first_listed_reads_credits_through_the_kernel(credit, known, library, identified,
+                                                       expected):
     from core.imports.collab_artist import split_credit_primary
     keys = {n.casefold() for n in library}
-    assert split_credit_primary(credit, known, lambda n: n.casefold() in keys) == expected
+    acts = {n.casefold() for n in identified}
+    assert split_credit_primary(credit, known, lambda n: n.casefold() in keys,
+                                lambda n: n.casefold() in acts) == expected
 
 
 # ── the name a lookup searches by ───────────────────────────────────────────

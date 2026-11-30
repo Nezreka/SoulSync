@@ -69,7 +69,8 @@ def credit_segments(name: str) -> list:
     return out
 
 
-def split_credit_primary(album_artist: str, known_names=(), library_has=None) -> str:
+def split_credit_primary(album_artist: str, known_names=(), library_has=None,
+                         library_knows=None) -> str:
     """the first artist of a credit the source gave as one string, '' when
     it can't tell the string is a list.
 
@@ -79,10 +80,17 @@ def split_credit_primary(album_artist: str, known_names=(), library_has=None) ->
     (core/matching/artist_credit.decide_credit): a ";" or " / " proves a
     list; a name this download vouches for (the track's artist, the watched
     artist) standing in the credit splits it around that name, so
-    "Axwell & Sebastian Ingrosso, X" keeps the duo; an act the library
-    holds whole keeps its name ("Above & Beyond" next to ghost "Above" and
-    "Beyond" rows, #2131); two parts the library holds as artists make a
-    list. ``library_has(name)`` says whether the library knows that act.
+    "Axwell & Sebastian Ingrosso, X" keeps the duo; two parts the library
+    holds as artists make a list.
+
+    The kernel's two library questions stay apart: ``library_knows(name)``
+    is "is this whole name one act" (a provider identified it, or the user
+    keeps it whole), ``library_has(name)`` is "is this part an artist". A
+    row named after the whole credit answers the second, never the first:
+    3.6.8 made such rows out of credit lines (#2240), so "12th Planet,
+    BARELY ALIVE & PhaseOne" next to "12th Planet" and "PhaseOne" is a
+    list, while an identified "Above & Beyond" next to ghost "Above" and
+    "Beyond" rows stays whole (#2131).
     """
     from core.matching.artist_credit import decide_credit, name_key
 
@@ -94,17 +102,17 @@ def split_credit_primary(album_artist: str, known_names=(), library_has=None) ->
     # separator cuts without evidence ("MAN WITH A MISSION", "Bear vs. Shark")
     known = [n for n in (_name(e) for e in known_names or ()) if n and name_key(n) != whole]
 
-    def in_library(name):
-        if library_has is None:
-            return False
-        try:
-            return bool(library_has(name))
-        except Exception:  # noqa: BLE001 - naming never fails over a lookup
-            return False
+    def is_act(name):
+        return _safe_lookup(library_knows, name)
+
+    def is_artist(name):
+        # an identified artist is a library artist too
+        return ((library_has is not None and _safe_lookup(library_has, name))
+                or (library_knows is not None and _safe_lookup(library_knows, name)))
 
     decision = decide_credit(combined, known=known,
-                             is_act=in_library if library_has is not None else None,
-                             is_artist=in_library if library_has is not None else None,
+                             is_act=is_act if library_knows is not None else None,
+                             is_artist=is_artist if (library_has or library_knows) else None,
                              min_runs=2)
     return decision.primary if decision.split else ""
 
@@ -160,23 +168,11 @@ def credit_lead_artist(credit: str, known_names=(), library_has=None,
     provably a list (#2240). the library files a release under an artist,
     never under a whole credit: "12th Planet, BARELY ALIVE & PhaseOne" made
     an artist of its own. '' when it stays one name: a name the user keeps
-    whole (#2150), or nothing proves its parts are artists ("Earth, Wind &
-    Fire"). same proof as the folder's first-listed rule (split_credit_primary).
-    ``library_knows(name)``: a provider identified that whole name, so it
-    stays one artist (collab_primary asks the same)."""
-    credit = str(credit or "").strip()
-    if not credit or " ".join(credit.split()).casefold() in kept_whole_keys():
-        return ""
-    if library_knows is not None and _safe_lookup(library_knows, credit):
-        return ""
-    from core.matching.artist_credit import name_key
-
-    def has(name):
-        # a row named after the whole line is what 3.6.8 made of it, the
-        # very filing in question, never proof that it is one act
-        return name_key(name) != name_key(credit) and _safe_lookup(library_has, name)
-
-    return split_credit_primary(credit, known_names, has if library_has is not None else None)
+    whole (#2150), one a provider identified, or nothing proves its parts
+    are artists ("Earth, Wind & Fire"). the folder's first-listed rule
+    (collab_primary) for a credit that comes without artist lists."""
+    return collab_primary(str(credit or "").strip(), known_names=known_names,
+                          library_has=library_has, library_knows=library_knows)
 
 
 def library_has_identified_artist(name: str, conn=None) -> bool:
@@ -239,14 +235,7 @@ def collab_primary(album_artist: str, album_artists=None, track_artists=None,
         names = list(known_names or ())
         names.extend(album_artists or ())
         names.extend(track_artists or ())
-        has = library_has
-        if library_knows is not None:
-            # an identified artist is a library artist too, so a lead the
-            # library knows ("Above & Beyond; Mat Zo") keeps its whole name
-            def has(name):
-                return ((library_has is not None and _safe_lookup(library_has, name))
-                        or _safe_lookup(library_knows, name))
-        primary = split_credit_primary(album_artist, names, has)
+        primary = split_credit_primary(album_artist, names, library_has, library_knows)
     return primary
 
 
