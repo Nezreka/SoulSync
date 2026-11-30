@@ -41,6 +41,12 @@ const MINUTE = 60_000;
 
 // ── progress (the player's own store) ──────────────────────────────────
 
+/** the name Settings picks to show (#2367). the player only shows a title,
+ *  it never searches with one, so the detail's title is that name here */
+function shownTitle<T extends { title?: string | null; display_title?: string | null }>(d: T): T {
+  return d && d.display_title ? { ...d, title: d.display_title } : d;
+}
+
 export const continueQuery = (itemTypes: string[] = []) =>
   queryOptions({
     queryKey: ['player', 'continue', itemTypes.join(',')],
@@ -975,7 +981,7 @@ export const lyricsQuery = (trackId: string) =>
 export const movieDetailQuery = (id: number) =>
   queryOptions({
     queryKey: ['player', 'movie', id],
-    queryFn: () => apiClient.get(`video/detail/movie/${id}`).json<MovieDetail>(),
+    queryFn: () => apiClient.get(`video/detail/movie/${id}`).json<MovieDetail>().then(shownTitle),
     staleTime: 2 * MINUTE,
   });
 
@@ -989,7 +995,7 @@ export const movieFilesQuery = (id: number) =>
 export const showDetailQuery = (id: number) =>
   queryOptions({
     queryKey: ['player', 'show', id],
-    queryFn: () => apiClient.get(`video/detail/show/${id}`).json<ShowDetail>(),
+    queryFn: () => apiClient.get(`video/detail/show/${id}`).json<ShowDetail>().then(shownTitle),
     staleTime: 2 * MINUTE,
   });
 

@@ -31,6 +31,8 @@ export interface TitleRow extends FileFacts {
   id: number;
   kind: TitleKind;
   title: string;
+  /** the name Settings picks to show (#2367); title stays the server's */
+  display_title?: string | null;
   year: number | null;
   tmdb_id: number | null;
   matched: boolean;

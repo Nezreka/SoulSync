@@ -53,7 +53,7 @@ async function saveSpecials(on: boolean) {
 
 /** Appearance, video side: what the movie and show pages show */
 export function VideoPagesCard() {
-  const { autoplay, region } = useVideoPrefs();
+  const { autoplay, region, libraryTitle } = useVideoPrefs();
   return (
     <div data-ui="" data-video-only="" className={s.stack}>
       <Card title="Video pages" hint="What the movie and show pages show. Saves at once.">
@@ -81,6 +81,26 @@ export function VideoPagesCard() {
             value={region}
             onChange={(event) => void videoPrefs.change({ region: event.target.value })}
             options={REGIONS.map(([value, label]) => ({ value, label }))}
+          />
+        </Row>
+        <Row
+          field
+          label="Titles shown as"
+          htmlFor="video-library-title"
+          help="The name movies and shows go by in your library and the player."
+          more="How to Train Your Dragon is “Dragons” in France. The names come from TMDB and fill in over a few minutes; a title without one keeps your server's name. Searches always use your server's title, plus the countries picked under Downloads."
+        >
+          <Select
+            id="video-library-title"
+            data-video-pref="library_title"
+            value={libraryTitle ?? ''}
+            disabled={libraryTitle == null}
+            onChange={(event) => void videoPrefs.change({ libraryTitle: event.target.value })}
+            options={[
+              { value: '', label: 'Your server’s title' },
+              { value: 'original', label: 'Original title' },
+              ...REGIONS.map(([value, label]) => ({ value, label: `The title in ${label}` })),
+            ]}
           />
         </Row>
       </Card>

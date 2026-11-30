@@ -1352,6 +1352,18 @@ CREATE TABLE IF NOT EXISTS video_title_freshness (
     PRIMARY KEY (kind, item_id, source)
 );
 
+-- the names a title is known by, for the library's display title (#2367):
+-- the original-language one and each country's. filled from tmdb in the
+-- background; the server's own title stays in movies/shows.title
+CREATE TABLE IF NOT EXISTS video_title_names (
+    kind        TEXT NOT NULL,            -- movie | show
+    tmdb_id     INTEGER NOT NULL,
+    original    TEXT,
+    regional    TEXT,                     -- JSON {"FR": ["Dragons", ...]}
+    fetched_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (kind, tmdb_id)
+);
+
 -- ── Shelf Life ──
 -- the Shelf Life maintenance job's result per title: a 0-100 score (NULL when
 -- a gate protects the title), the gate, each signal's value and the reasons in

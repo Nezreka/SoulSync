@@ -366,7 +366,7 @@
         renderTabs();
         var epH = q('.vd-ep-heading');
         if (epH) epH.textContent = d.source === 'youtube' ? 'Videos' : 'Episodes';
-        setText('[data-vd-title]', d.title);
+        setText('[data-vd-title]', d.display_title || d.title);
         renderOverview(d.overview);
 
         // Clearlogo replaces the text title when available (Netflix/Plex feel).

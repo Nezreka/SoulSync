@@ -121,6 +121,8 @@ def register_routes(bp):
                                          watcher=watcher, shelf_life=shelf)
             if threshold is not None:
                 out["shelf_life_threshold"] = threshold
+            from .library import _display_titles
+            _display_titles(db, kind, out.get("items"))
             return jsonify({"success": True, **out})
         except Exception:
             logger.exception("library manager titles failed")
