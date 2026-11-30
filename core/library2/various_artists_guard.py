@@ -130,6 +130,7 @@ def heal_various_artists_ids(conn: Any) -> Dict[str, int]:
     if not holders:
         return stats
     from core.imports.compilation import is_various_artists_name
+    from core.library2 import locks
     bad = {artist_id for artist_id, _name in holders}
     relinked: List[int] = []
     for artist_id, name in holders:
@@ -149,6 +150,9 @@ def heal_various_artists_ids(conn: Any) -> Dict[str, int]:
         for track_id, credit in rows:
             credit = str(credit).strip()
             if _names_this_artist(credit, own):
+                continue
+            # a reviewed album keeps its credits (#2046)
+            if locks.blocks_track(track_id, "metadata", "Various Artists id repair", conn=conn):
                 continue
             target = _artist_for(conn, credit, bad)
             if conn.execute("SELECT 1 FROM lib2_track_artists WHERE track_id=? AND artist_id=?",
