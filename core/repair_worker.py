@@ -7416,55 +7416,24 @@ class RepairWorker:
         return {'success': True, 'action': 'used_file_tags', 'message': ', '.join(parts).capitalize()}
 
     def _fix_album_release_year_mismatch(self, entity_type, entity_id, file_path, details):
-        """Align album and track release years to canonical release dates and rename folder."""
-        from core.repair_jobs.album_release_year_repair import apply_album_year_fix
-
+        """The album's release year and original date healed in the catalogue
+        from the stored MusicBrainz answer, then the files follow: Re-tag's
+        writer for the date tags, the Reorganize queue for the folder."""
+        from core.repair_jobs.album_release_year_repair import apply_release_year_fix
         # The album is the finding's subject. An upstream finding names a
         # legacy album id, which would be some other row in lib2_albums.
         stale = _stale_legacy_subject(entity_id)
         if stale:
             return stale
         album_id = _lib2_id(entity_id)
-        canonical_year = details.get('canonical_year')
-        canonical_date = details.get('canonical_date')
-        tracks = details.get('tracks', [])
-        folder_path = details.get('folder_path')
-        new_folder_name = details.get('new_folder_name')
-
-        if not album_id or not canonical_year:
+        if not album_id or not details.get('canonical_year'):
             return {'success': False, 'error': 'Missing album_id or canonical_year in finding details'}
-
         # The job keeps its options in its settings dict, like every job.
         cfg = self._config_manager
         settings = (cfg.get('repair.jobs.album_release_year_repair.settings', {}) if cfg else {}) or {}
-        rename_folders = settings.get('rename_folders', True)
-        update_date_tag = settings.get('update_date_tag', True)
-
-        res = apply_album_year_fix(
-            db=self.db,
-            # the catalogue id from the finding's subject; a Navidrome TEXT
-            # album id (#1633) is a server mapping here, never this id
-            album_id=album_id,
-            canonical_year=str(canonical_year),
-            canonical_date=canonical_date,
-            tracks=tracks,
-            transfer_folder=self.transfer_folder,
-            config_manager=self._config_manager,
-            rename_folders=rename_folders,
-            update_date_tag=update_date_tag,
-            folder_path=folder_path,
-            new_folder_name=new_folder_name,
-        )
-
-        if res.get('success'):
-            return {
-                'success': True,
-                'action': 'aligned_release_year',
-                'fixed_files': res.get('fixed_files', 0),
-                'renamed_folder': res.get('renamed_folder'),
-                'message': '; '.join(res.get('changes', [])) or f'Aligned year to {canonical_year}',
-            }
-        return {'success': False, 'error': res.get('error') or 'Failed to align album release year'}
+        from core.repair_jobs.album_release_year_repair import AlbumReleaseYearRepairJob
+        return apply_release_year_fix(self, album_id, details,
+                                      {**AlbumReleaseYearRepairJob.default_settings, **settings})
 
     # --- Album Completeness Auto-Fill ---
 

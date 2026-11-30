@@ -39,6 +39,7 @@ def normalized_tag_snapshot(file_tags: Dict[str, Any]) -> Dict[str, Any]:
         # compares them with, so MBID Mismatch and Album Tag Consistency read
         # them from the catalogue's snapshot instead of opening the file
         "source_ids": dict(file_tags.get("source_ids") or {}),
+        "original_date": file_tags.get("original_date"),
     }
     for k in (
         "duration_ms",

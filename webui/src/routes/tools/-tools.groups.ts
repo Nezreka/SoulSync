@@ -100,8 +100,8 @@ export const FINDING_TYPE_BLURBS: Record<string, string> = {
   native_duplicate_releases: 'Choose the surviving release. Provider editions and files stay.',
   native_duplicate_tracks: 'Review copies. Keep Best preserves protected files.',
   single_album_redundant: 'Singles you also own inside the full album.',
-  mbid_mismatch: 'Track MusicBrainz IDs disagree with the tags on disk.',
-  album_mbid_mismatch: 'Album MusicBrainz IDs disagree with the tags on disk.',
+  mbid_mismatch: 'MusicBrainz recording IDs in the library that point to another song.',
+  album_mbid_mismatch: "Files carrying another MusicBrainz album ID than the library's.",
   album_tag_inconsistency: 'Tracks in one album carrying conflicting album tags.',
   file_tags_differ: 'Albums whose files say something the Library does not.',
   artist_merge_made: 'Artist merges SoulSync made by itself. Approve to undo one.',
@@ -128,7 +128,7 @@ export const FINDING_TYPE_BLURBS: Record<string, string> = {
   suspect_album_tag: 'Tracks probably filed under the wrong album due to bad tags.',
   fake_lossless: 'FLAC upscaled from a lossy source; applying re-downloads it.',
   album_needs_enrichment: 'Albums still waiting on a metadata enrichment pass.',
-  album_release_year_mismatch: 'Album and track release years disagree with the original release.',
+  album_release_year_mismatch: 'Album release years that disagree with the original release.',
 };
 
 export function findingTypeBlurb(findingType: string, info?: FindingTypeInfo): string {

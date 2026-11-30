@@ -101,6 +101,7 @@ CREATE TABLE IF NOT EXISTS lib2_albums (
     filed_release TEXT NOT NULL DEFAULT '{}',         -- how the last download filed it ($albumtype inputs); reorganize reuses it
     release_date TEXT,
     year INTEGER,
+    original_release_date TEXT,                       -- when the release first came out (#2053), the Album Release Year healer's
     spotify_id TEXT,
     musicbrainz_id TEXT,                              -- MB *release* id, same namespace as lib2_release_editions.musicbrainz_id
     musicbrainz_release_group_id TEXT,                -- MB *release group*: the level several pressings share (core/library2/mb_reconcile.py)
@@ -170,6 +171,7 @@ CREATE TABLE IF NOT EXISTS lib2_tracks (
     explicit INTEGER,
     genius_lyrics TEXT,
     copyright TEXT,
+    original_release_date TEXT,                       -- a song's own first release on a compilation (#2053)
     play_count INTEGER NOT NULL DEFAULT 0,
     last_played TIMESTAMP,
     stable_id TEXT,                                   -- provider-less identity (audit P1-12); minted once, survives reset+reimport
@@ -713,6 +715,13 @@ _ADDED_COLUMNS = (
     # trg_lib2_mirror_outbox_key; see _ensure_mirror_outbox_keys.
     ("lib2_mirror_outbox", "entity_key",
      "ALTER TABLE lib2_mirror_outbox ADD COLUMN entity_key TEXT"),
+    # #2053: when a release, and a song on a compilation, first came out.
+    # The Album Release Year healer stores it, Re-tag projects it into the
+    # ORIGINALDATE / ORIGINALYEAR tags. A provider refresh never writes it.
+    ("lib2_albums", "original_release_date",
+     "ALTER TABLE lib2_albums ADD COLUMN original_release_date TEXT"),
+    ("lib2_tracks", "original_release_date",
+     "ALTER TABLE lib2_tracks ADD COLUMN original_release_date TEXT"),
 )
 
 

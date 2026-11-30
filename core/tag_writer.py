@@ -143,6 +143,10 @@ def set_tag_fields(audio, fields: Dict[str, Any]) -> List[str]:
                 audio[vorbis] = out
         elif field == 'artists':
             tagfields.write(audio, get_mutagen_symbols(), field, value)
+        elif field == 'original_date':
+            # ORIGINALDATE and ORIGINALYEAR, the frames the import writes
+            write_tag(audio, 'ORIGINALDATE', str(value), get_mutagen_symbols())
+            write_tag(audio, 'ORIGINALYEAR', str(value)[:4], get_mutagen_symbols())
         else:
             if field == 'lyrics' and isinstance(audio.tags, ID3):
                 audio.tags.delall('USLT')
@@ -383,6 +387,9 @@ def read_file_tags(file_path: str) -> Dict[str, Any]:
         if symbols:
             for key, tag in [('style', 'STYLE'), ('mood', 'MOOD'), ('copyright', 'COPYRIGHT'), ('isrc', 'ISRC')]:
                 result[key] = read_tag(audio, tag, symbols)
+            # when the release (or the song, #2053) first came out
+            result['original_date'] = (read_tag(audio, 'ORIGINALDATE', symbols)
+                                       or read_tag(audio, 'ORIGINALYEAR', symbols))
             from core.metadata.source import SOURCE_TAG_CONFIG
             result['source_ids'] = {tag: value for tag in SOURCE_TAG_CONFIG if tag.endswith('ID')
                                     and (value := read_tag(audio, tag, symbols))}
@@ -723,7 +730,8 @@ def build_tag_diff(file_tags: Dict[str, Any], db_data: Dict[str, Any]) -> List[D
         ('disc_number', 'disc_number', 'Disc #'),
         ('bpm', 'bpm', 'BPM'),
         *[(key, key, label) for key, label in [('style', 'Style'), ('mood', 'Mood'),
-            ('copyright', 'Copyright'), ('isrc', 'ISRC'), ('lyrics', 'Lyrics')]
+            ('copyright', 'Copyright'), ('isrc', 'ISRC'), ('lyrics', 'Lyrics'),
+            ('original_date', 'Original Date')]
           if db_data.get(key) not in (None, '')],
     ]
 

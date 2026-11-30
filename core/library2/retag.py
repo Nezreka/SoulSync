@@ -78,6 +78,7 @@ _POLICY_DATA_KEYS = {
     'total_tracks': 'track_count', 'total_discs': 'total_discs',
     'bpm': 'bpm', 'style': 'style', 'mood': 'mood', 'copyright': 'copyright',
     'isrc': 'isrc', 'lyrics': 'lyrics', 'artists': 'artists_list',
+    'original_date': 'original_date',
 }
 
 
@@ -271,8 +272,9 @@ def _track_rows(conn, track_ids: List[int]) -> List[Any]:
     return conn.execute(
         f"""SELECT t.id, t.title, t.duration, t.track_number, t.disc_number,
                    t.spotify_id, t.musicbrainz_id, t.album_id, t.bpm, t.isrc, t.style, t.mood, t.copyright, t.genius_lyrics, t.external_ids,
-                   t.track_artist AS own_artist,
+                   t.track_artist AS own_artist, t.original_release_date AS track_original_date,
                    al.title AS album_title, al.album_type, al.year, al.release_date, al.genres,
+                   al.original_release_date AS album_original_date,
                    al.expected_track_count, al.track_count,
                    al.image_url AS album_image_url,
                    al.primary_artist_id AS album_artist_id,
@@ -496,6 +498,15 @@ def _db_data_for_row(conn, row: Any) -> Dict[str, Any]:
         "isrc": row["isrc"],
         "track_count": row["expected_track_count"] or row["track_count"],
     }
+    keys = row.keys()
+    original = ((row["track_original_date"] if "track_original_date" in keys else None)
+                or (row["album_original_date"] if "album_original_date" in keys else None))
+    if original:
+        # #2053: when the song (on a compilation) or the release first came
+        # out, the ORIGINALDATE tag, as the import writes it when enabled
+        from core.metadata.common import get_config_manager
+        if get_config_manager().get("musicbrainz.tags.original_date", True) is not False:
+            data["original_date"] = _date_only(original)
     from core.library2.validation import edition_reference
     edition_reference(conn, row['id'], data)
     # Explicit user overrides still win over the edition's catalogue values.

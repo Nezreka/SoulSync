@@ -153,9 +153,9 @@ JOB_LIBRARY_V2_EFFECTS: dict[str, frozenset[str]] = {
     # Writes a new artist.nfo sidecar next to the music; no audio file or
     # catalogue row changes.
     'artist_nfo_backfill': frozenset({'new_file'}),
-    # Writes the year tags, the album's catalogue year, and may rename the
-    # album folder (repointing its file rows).
-    'album_release_year_repair': frozenset({'observe', 'metadata', 'tags', 'path'}),
+    # Heals the album's year and original release date in the catalogue; the
+    # date tags follow through Re-tag, the folder through Reorganize.
+    'album_release_year_repair': frozenset({'observe', 'metadata', 'tags'}),
     # Re-files a track onto its artist/album rows and may correct its tags;
     # the file itself is moved by Library Reorganize.
     'unknown_artist_fixer': frozenset({'observe', 'metadata', 'tags', 'wanted'}),
@@ -178,7 +178,9 @@ JOB_LOCK_SCOPE: dict[str, str] = {
     # is there as it is, it does not stop the album being completed
     'album_completeness': 'none',
     'album_edition_review': 'match',
-    'album_release_year_repair': 'tags',
+    # the album's year and original date in the library; the files follow
+    # through Re-tag and Reorganize, which ask the lock themselves
+    'album_release_year_repair': 'metadata',
     'album_tag_consistency': 'tags',
     # whose albums are whose: a reviewed artist keeps what it holds
     'artist_merge_review': 'match',
