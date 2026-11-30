@@ -333,7 +333,11 @@ export function recentYoutubeCards(videos: readonly CatalogYoutube[], limit = 20
     // the year's season poster soulsync composed for the channel, like the tv
     // app; the still when the server is older and sends none
     art: v.season_poster ? appURL(v.season_poster) : youtubeThumb(v.thumbnail_url, 'card', v.id),
-    href: v.channel_id ? `/player/youtube/${encodeURIComponent(v.channel_id)}` : '/player/youtube',
+    // its channel, opened on this video: browse first, one more click plays
+    // it, the way an episode opens its season (the tv and phone do the same)
+    href: v.channel_id
+      ? `/player/youtube/${encodeURIComponent(v.channel_id)}?video=${encodeURIComponent(v.id)}`
+      : '/player/youtube',
     shape: (v.season_poster ? 'poster' : 'wide') as 'poster' | 'wide',
     badge: v.duration_seconds ? clockDurationShort(v.duration_seconds) : undefined,
   }));
