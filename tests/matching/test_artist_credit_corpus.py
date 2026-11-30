@@ -590,9 +590,13 @@ def test_split_confirmation_requires_a_single_provider_credit_list():
     assert credits_confirm(parts, [("spotify credits", ["Alpha", "Beta", "Guest"])])
 
 
-def test_first_listed_respects_an_identified_album_artist_listed_whole():
+def test_first_listed_keeps_a_band_its_own_lists_name_whole():
+    """Nezreka's review, 1: the provider lists the band whole and nothing
+    says it is a list. A track list naming the lead alone does say so:
+    "grandson & K.Flay" files under grandson (test_collab_first_listed)"""
     from core.imports.collab_artist import collab_primary
 
-    for band, fragment in [("MAN WITH A MISSION", "MAN"), ("Sleeping With Sirens", "Sleeping"),
-                           ("Bear vs. Shark", "Bear"), ("Boy Meets Girl", "Boy")]:
-        assert collab_primary(band, [{"id": "band", "name": band}], [{"name": fragment}]) == ""
+    for band in ("MAN WITH A MISSION", "Sleeping With Sirens", "Bear vs. Shark", "Boy Meets Girl"):
+        listed = [{"id": "band", "name": band}]
+        assert collab_primary(band, listed, listed) == ""
+        assert collab_primary(band, listed, []) == ""

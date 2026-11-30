@@ -216,13 +216,14 @@ def _credit_lead(conn: Any, credit: str, album_id: int, *others: str) -> str:
     """the first artist of ``credit`` when it is a whole credit line: the
     album's credited artists and the library's own prove it a list. ''
     when it is one artist's name (Earth, Wind & Fire)."""
-    from core.imports.collab_artist import credit_lead_artist
+    from core.imports.collab_artist import credit_lead_artist, library_has_identified_artist
     credited = [row[0] for row in conn.execute(
         "SELECT DISTINCT ar.name FROM lib2_tracks t"
         "  JOIN lib2_track_artists ta ON ta.track_id = t.id"
         "  JOIN lib2_artists ar ON ar.id = ta.artist_id WHERE t.album_id = ?",
         (int(album_id),)) if row[0]]
-    return credit_lead_artist(credit, [*credited, *others], _library_has(conn))
+    return credit_lead_artist(credit, [*credited, *others], _library_has(conn),
+                              lambda name: library_has_identified_artist(name, conn))
 
 
 def _rehome_whole_credit(conn: Any, album: Any, tagged: set, stats: Dict[str, int]) -> None:

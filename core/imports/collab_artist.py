@@ -118,10 +118,9 @@ def _safe_lookup(lookup, name) -> bool:
 
 
 def library_has_artist(name: str) -> bool:
-    """does the library know an act by this name: a canonical artist with a
-    provider id, or one that is an album's artist. A credit an old split
-    left behind ("Above" and "Beyond" out of "Above & Beyond") is neither,
-    so it never votes a real name apart (#2131). False on any doubt."""
+    """does the library hold an artist by this name. False on any doubt.
+    A name with a row of its own stays whole in the kernel before its parts
+    are asked ("Above & Beyond" next to "Above" and "Beyond", #2131)."""
     name = str(name or "").strip()
     if not name:
         return False
@@ -131,12 +130,7 @@ def library_has_artist(name: str) -> bool:
         conn = get_database()._get_connection()
         # LOWER(name) has its own index; the lowering goes on the value side
         row = conn.execute(
-            "SELECT 1 FROM lib2_artists a WHERE LOWER(a.name) = LOWER(?) "
-            "AND (a.canonical_artist_id IS NULL OR a.canonical_artist_id = a.id) "
-            "AND (COALESCE(a.spotify_id,'') <> '' OR COALESCE(a.musicbrainz_id,'') <> '' "
-            "     OR COALESCE(a.external_ids,'{}') NOT IN ('','{}') "
-            "     OR EXISTS (SELECT 1 FROM lib2_albums al WHERE al.primary_artist_id = a.id)) "
-            "LIMIT 1", (name,)).fetchone()
+            "SELECT 1 FROM lib2_artists WHERE LOWER(name) = LOWER(?) LIMIT 1", (name,)).fetchone()
         return row is not None
     except Exception:  # noqa: BLE001 - naming never fails over a lookup
         return False
@@ -160,17 +154,29 @@ from core.matching.artist_credit import (  # noqa: E402,F401
 )
 
 
-def credit_lead_artist(credit: str, known_names=(), library_has=None) -> str:
+def credit_lead_artist(credit: str, known_names=(), library_has=None,
+                       library_knows=None) -> str:
     """the first artist of a credit line given as one name, when it is
     provably a list (#2240). the library files a release under an artist,
     never under a whole credit: "12th Planet, BARELY ALIVE & PhaseOne" made
     an artist of its own. '' when it stays one name: a name the user keeps
     whole (#2150), or nothing proves its parts are artists ("Earth, Wind &
-    Fire"). same proof as the folder's first-listed rule (split_credit_primary)."""
+    Fire"). same proof as the folder's first-listed rule (split_credit_primary).
+    ``library_knows(name)``: a provider identified that whole name, so it
+    stays one artist (collab_primary asks the same)."""
     credit = str(credit or "").strip()
     if not credit or " ".join(credit.split()).casefold() in kept_whole_keys():
         return ""
-    return split_credit_primary(credit, known_names, library_has)
+    if library_knows is not None and _safe_lookup(library_knows, credit):
+        return ""
+    from core.matching.artist_credit import name_key
+
+    def has(name):
+        # a row named after the whole line is what 3.6.8 made of it, the
+        # very filing in question, never proof that it is one act
+        return name_key(name) != name_key(credit) and _safe_lookup(library_has, name)
+
+    return split_credit_primary(credit, known_names, has if library_has is not None else None)
 
 
 def library_has_identified_artist(name: str, conn=None) -> bool:
@@ -221,16 +227,6 @@ def collab_primary(album_artist: str, album_artists=None, track_artists=None,
     credited to "Above" (or a library holding "Above" and "Beyond") never
     turns "Above & Beyond" into a list (#2131). only a ";" or " / " still
     reads as one, those are never part of an act's name."""
-    from core.matching.artist_credit import credit_verdict
-
-    # A provider artist ID identifies the complete name. A display-only album
-    # list may simply repeat a combined credit (#2028).
-    if album_artists and len(album_artists) == 1:
-        entry = album_artists[0]
-        if isinstance(entry, dict) and entry.get("id"):
-            verdict = credit_verdict(album_artist, [("album credits", album_artists)])
-            if verdict and verdict[0] == "whole":
-                return ""
     primary = first_listed_artist(album_artist, album_artists)
     if primary:
         return primary
