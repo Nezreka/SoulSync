@@ -22,7 +22,7 @@ from __future__ import annotations
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 EPISODE_SAMPLE = 10
-RECENT_EPISODES = 40
+RECENT_EPISODES = 50
 YOUTUBE_MAX = 3000
 
 MOVIE_FIELDS = ("id", "title", "year", "runtime_seconds", "content_rating", "rating",
@@ -135,8 +135,11 @@ def recent_episodes(conn, limit: int = RECENT_EPISODES) -> List[Dict[str, Any]]:
     ids = list(seen)
     rows = {r[0]: r for r in conn.execute(
         """SELECT e.id, e.show_id, s.title, s.content_rating, e.season_number, e.episode_number,
-                  e.title, e.still_url IS NOT NULL, e.runtime_minutes
-           FROM episodes e JOIN shows s ON s.id = e.show_id
+                  e.title, e.still_url IS NOT NULL, e.runtime_minutes,
+                  se.id, se.poster_url IS NOT NULL, e.air_date, e.overview
+           FROM episodes e
+           JOIN shows s ON s.id = e.show_id
+           LEFT JOIN seasons se ON se.show_id = e.show_id AND se.season_number = e.season_number
            WHERE e.id IN (%s)""" % ",".join("?" for _ in ids), ids)}
     out = []
     for episode_id in ids:
@@ -147,8 +150,20 @@ def recent_episodes(conn, limit: int = RECENT_EPISODES) -> List[Dict[str, Any]]:
                     "season_number": r[4], "episode_number": r[5], "title": r[6],
                     "has_still": bool(r[7]), "added_at": seen[episode_id],
                     # the guide airs a new episode as a premiere: it needs its length
-                    "runtime_seconds": (r[8] * 60) if r[8] else None})
+                    "runtime_seconds": (r[8] * 60) if r[8] else None,
+                    "season_id": r[9],
+                    "has_season_poster": bool(r[10]),
+                    "air_date": r[11],
+                    "overview": r[12]})
     return out
+
+
+def _clean_yt_avatar(url: Optional[str]) -> Optional[str]:
+    if not url:
+        return None
+    if "yt3.googleusercontent.com/" in url and url.endswith("=s0"):
+        return url[:-3] + "=s512"
+    return url
 
 
 def downloaded_youtube(conn, limit: int = YOUTUBE_MAX) -> List[Dict[str, Any]]:
@@ -164,19 +179,27 @@ def downloaded_youtube(conn, limit: int = YOUTUBE_MAX) -> List[Dict[str, Any]]:
     for start in range(0, len(ids), 500):
         chunk = ids[start:start + 500]
         for r in conn.execute(
-                "SELECT youtube_id, duration, thumbnail_url FROM youtube_channel_videos "
+                "SELECT youtube_id, duration, thumbnail_url, view_count FROM youtube_channel_videos "
                 "WHERE youtube_id IN (%s)" % ",".join("?" for _ in chunk), chunk):
-            found[r[0]] = (r[1], r[2])
-    titles = {r[0]: r[1] for r in conn.execute("SELECT channel_id, title FROM youtube_channel_meta")}
+            found[r[0]] = (r[1], r[2], r[3])
+    chan_meta = {
+        r[0]: (r[1], _clean_yt_avatar(r[2]))
+        for r in conn.execute("SELECT channel_id, title, avatar_url FROM youtube_channel_meta")
+    }
     out = []
     for vid, entry in ledger:
-        duration, thumb = found.get(vid, (None, None))
+        duration, thumb, view_count = found.get(vid, (None, None, None))
+        ch_title, ch_avatar = chan_meta.get(entry.get("channel_id") or "", (None, None))
         out.append({"id": vid, "youtube_id": vid, "title": entry.get("title") or "",
                     "duration_seconds": youtube.parse_duration(duration),
                     "published_at": entry.get("published_at"),
                     "thumbnail_url": youtube.thumbnail(vid, thumb or entry.get("poster_url")),
                     "channel_id": entry.get("channel_id"),
-                    "channel_title": titles.get(entry.get("channel_id") or ""),
+                    "channel_title": ch_title,
+                    "channel_avatar": ch_avatar,
+                    "season_poster": f"/api/player/youtube-poster/{vid}",
+                    "view_count": view_count,
+                    "quality": entry.get("quality"),
                     "added_at": entry.get("completed_at")})
     return out
 

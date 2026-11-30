@@ -105,6 +105,65 @@ def _apply_tuning_pragmas(connection) -> None:
         connection.execute(f"PRAGMA mmap_size = {DB_MMAP_MB * 1024 * 1024}")
 
 
+# the python functions every connection gets. resolved once per process, not
+# per connection: three imports and four fresh lambdas ran on every open, and
+# the slow-connect log could not tell them apart from lock waits (#2253). the
+# imports stay lazy because core.library2 imports this module.
+_SQL_FUNCTIONS: Optional[tuple] = None
+_SQL_FUNCTIONS_LOCK = threading.Lock()
+
+
+def _sql_functions() -> tuple:
+    global _SQL_FUNCTIONS
+    if _SQL_FUNCTIONS is not None:
+        return _SQL_FUNCTIONS
+    with _SQL_FUNCTIONS_LOCK:
+        if _SQL_FUNCTIONS is None:
+            try:
+                from unidecode import unidecode as _ud
+
+                def unidecode_lower(x):
+                    return _ud(x).lower() if x else ""
+            except ImportError:
+                def unidecode_lower(x):
+                    return x.lower() if x else ""
+            # the catalogue's stored `name_key` fold, available to SQL. a join
+            # against a table that has no such column (watchlist, playlists)
+            # would otherwise have to use LOWER(), which folds A-Z only and so
+            # never matched a non-ASCII artist.
+            from core.library2.importer import normalize_name as _name_key
+            # norm_text is the exact function the *_norm columns hold, so a
+            # query can COALESCE a not-yet-backfilled row to the same value;
+            # norm_key drops punctuation too: 'ACDC' finds 'AC/DC'
+            from core.text.normalize import normalize_for_comparison as _nfc
+            from core.text.normalize import normalize_key as _nkey
+
+            def name_key(x):
+                return _name_key(x) if x else ""
+
+            def norm_text(x):
+                return _nfc(x) if x else ""
+
+            def norm_key(x):
+                return _nkey(x) if x else ""
+
+            _SQL_FUNCTIONS = (
+                ("unidecode_lower", unidecode_lower, False),
+                ("name_key", name_key, False),
+                ("norm_text", norm_text, True),
+                ("norm_key", norm_key, True),
+            )
+    return _SQL_FUNCTIONS
+
+
+def _register_sql_functions(connection) -> None:
+    for name, fn, deterministic in _sql_functions():
+        if deterministic:
+            connection.create_function(name, 1, fn, deterministic=True)
+        else:
+            connection.create_function(name, 1, fn)
+
+
 _CONNECTION_PLUMBING = frozenset({'_open_connection', '_get_connection', 'acquire'})
 
 
@@ -964,26 +1023,7 @@ class MusicDatabase:
                                              check_same_thread=check_same_thread)
                 _t_connected = time.perf_counter()
                 connection.row_factory = sqlite3.Row
-                # Register Unicode-normalizing function for diacritics-aware LIKE queries
-                try:
-                    from unidecode import unidecode as _ud
-                    connection.create_function("unidecode_lower", 1, lambda x: _ud(x).lower() if x else "")
-                except ImportError:
-                    connection.create_function("unidecode_lower", 1, lambda x: x.lower() if x else "")
-                # The catalogue's stored `name_key` fold, available to SQL. A
-                # join against a table that has no such column (watchlist,
-                # playlists) would otherwise have to use LOWER(), which folds
-                # A-Z only and so never matched a non-ASCII artist.
-                from core.library2.importer import normalize_name as _name_key
-                connection.create_function(
-                    "name_key", 1, lambda x: _name_key(x) if x else "")
-                # the exact function the *_norm columns hold, so a query can
-                # COALESCE a not-yet-backfilled row to the same value
-                from core.text.normalize import normalize_for_comparison as _nfc
-                connection.create_function("norm_text", 1, lambda x: _nfc(x) if x else "", deterministic=True)
-                # punctuation dropped too: 'ACDC' finds 'AC/DC' (track search)
-                from core.text.normalize import normalize_key as _nkey
-                connection.create_function("norm_key", 1, lambda x: _nkey(x) if x else "", deterministic=True)
+                _register_sql_functions(connection)
                 # Enable foreign key constraints and WAL mode for better concurrency.
                 # Docker Desktop bind mounts can briefly fail while SQLite opens the
                 # sidecar WAL/SHM files; retrying avoids surfacing transient 500s.
@@ -2310,6 +2350,26 @@ class MusicDatabase:
                 # driven from _autostart_library_v2_bootstrap_import.
                 ensure_library_v2_schema(conn, run_backfills=False)
                 self._record_migration(cursor, 'library_v2_schema')
+                # Hot-path covering & partial indexes for big libraries (50k-100k+ tracks)
+                for idx_sql in (
+                    "CREATE INDEX IF NOT EXISTS idx_lib2_track_files_active_track "
+                    "ON lib2_track_files(track_id) "
+                    "WHERE path IS NOT NULL AND path <> '' AND COALESCE(file_state, 'active') = 'active'",
+                    "CREATE INDEX IF NOT EXISTS idx_lib2_msm_source_type_id "
+                    "ON lib2_media_server_mappings(server_source, entity_type, id DESC)",
+                    "CREATE INDEX IF NOT EXISTS idx_lib2_artists_source_upd "
+                    "ON lib2_artists(server_source, updated_at)",
+                    "CREATE INDEX IF NOT EXISTS idx_lib2_albums_source_upd "
+                    "ON lib2_albums(server_source, updated_at)",
+                    "CREATE INDEX IF NOT EXISTS idx_lib2_tracks_source_upd "
+                    "ON lib2_tracks(server_source, updated_at)",
+                    "CREATE INDEX IF NOT EXISTS idx_mce_type_source_artist_lower "
+                    "ON metadata_cache_entities(entity_type, source, LOWER(artist_name))",
+                ):
+                    try:
+                        cursor.execute(idx_sql)
+                    except Exception as idx_err:
+                        logger.debug("Optional perf index skipped: %s", idx_err)
             except Exception as lib2_err:
                 logger.error(f"Library schema init failed: {lib2_err}")
                 raise
@@ -2322,6 +2382,14 @@ class MusicDatabase:
                 self._record_migration(cursor, 'acquisition_phase4_schema')
             except Exception as grabs_err:
                 logger.error(f"Acquisition schema init failed: {grabs_err}")
+            # #2335: what has been given back to acoustid and musicbrainz, so
+            # nothing is ever sent twice. additive, idempotent
+            try:
+                from core.giveback.store import ensure_schema as ensure_giveback_schema
+                ensure_giveback_schema(cursor)
+                self._record_migration(cursor, 'giveback_submissions')
+            except Exception as giveback_err:
+                logger.error(f"Give back schema init failed: {giveback_err}")
             # Hand-tagged files ("tag it yourself"): the remembered file is the
             # lock on this branch, lib2 rows carry no metadata_locked column.
             self._ensure_manual_metadata_schema(cursor)
@@ -2343,6 +2411,7 @@ class MusicDatabase:
             self._wishlist_lib2_album_dates(cursor)
             self._purge_beatport_positional_matches(cursor)
             self._purge_fake_provider_ids(cursor)
+            self._add_holiday_overrides_table(cursor)
             # _recheck_wishlist_release_groups runs from the deferred passes
             # (core/library2/bootstrap.py): a boot runs no match-status update
             # Unify scattered migration state into the ledger + stamp the schema
@@ -2462,6 +2531,7 @@ class MusicDatabase:
         'fake_provider_ids_purged': ('table', '_fake_provider_ids_purged'),
         'wishlist_release_groups_rechecked': ('table', '_wishlist_release_groups_rechecked'),
         'server_plays_v1':          ('table', 'server_plays'),
+        'holiday_overrides_v1':     ('table', 'holiday_overrides'),
     }
 
     def _record_migration(self, cursor, name):
@@ -3367,6 +3437,27 @@ class MusicDatabase:
             """)
         except Exception as e:
             logger.error(f"Error adding rotating column to mirrored_playlists: {e}")
+
+    def _add_holiday_overrides_table(self, cursor):
+        """#2332: holiday music on/off set by hand on an artist, album or
+        track. keyed by names, not row ids, so a rescan, a reimport or a
+        retag never undoes it (core/holiday_music.py)."""
+        try:
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS holiday_overrides (
+                    scope TEXT NOT NULL,
+                    match_key TEXT NOT NULL,
+                    holiday INTEGER NOT NULL,
+                    artist TEXT,
+                    album TEXT,
+                    title TEXT,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (scope, match_key)
+                )
+            """)
+            self._record_migration(cursor, 'holiday_overrides_v1')
+        except Exception as e:
+            logger.error(f"Error creating holiday_overrides table: {e}")
 
     def _add_mirrored_playlist_request_list_columns(self, cursor):
         """Add request list and upstream tracking columns to mirrored_playlists."""
@@ -8210,6 +8301,12 @@ class MusicDatabase:
     # owned-library genre shares, per database and scope (get_genre_own_vs_play)
     _owned_genres_cache: Dict[Any, Any] = {}
     _OWNED_GENRES_TTL = 600.0
+    # short TTL caches for heavy stats queries that scan full lib2_* tables
+    _stats_ttl_cache: Dict[Any, Any] = {}
+    _stats_ttl_lock = threading.Lock()
+    _NEGLECTED_ALBUMS_TTL = 120.0
+    _LIBRARY_HEALTH_TTL = 120.0
+    _GENRE_OWN_VS_PLAY_TTL = 60.0
 
     def get_genre_own_vs_play(self, time_range='all', limit=12, profile_id=None):
         """What share of the library each genre is, against what share of plays.
@@ -8224,6 +8321,12 @@ class MusicDatabase:
         conn = None
         try:
             owner = self._listening_owner(profile_id)
+            result_key = ('genre_own_vs_play', str(self.database_path), time_range, int(limit), owner)
+            now = time.monotonic()
+            with MusicDatabase._stats_ttl_lock:
+                cached = MusicDatabase._stats_ttl_cache.get(result_key)
+                if cached and now - cached[0] < self._GENRE_OWN_VS_PLAY_TTL:
+                    return [dict(r) for r in cached[1]]
             conn = self._get_connection()
             cursor = conn.cursor()
 
@@ -8277,7 +8380,10 @@ class MusicDatabase:
                 })
 
             rows.sort(key=lambda r: abs(r['gap']), reverse=True)
-            return rows[:limit]
+            result = rows[:limit]
+            with MusicDatabase._stats_ttl_lock:
+                MusicDatabase._stats_ttl_cache[result_key] = (time.monotonic(), [dict(r) for r in result])
+            return result
         except Exception as e:
             logger.error(f"Error building own-vs-play: {e}")
             return []
@@ -8290,6 +8396,12 @@ class MusicDatabase:
 
         ``unplayed_count`` was already on the page as a dead number. An album
         you can act on is worth more than a total you cannot."""
+        cache_key = ('neglected_albums', str(self.database_path), int(limit))
+        now = time.monotonic()
+        with MusicDatabase._stats_ttl_lock:
+            cached = MusicDatabase._stats_ttl_cache.get(cache_key)
+            if cached and now - cached[0] < self._NEGLECTED_ALBUMS_TTL:
+                return [dict(r) for r in cached[1]]
         conn = None
         try:
             conn = self._get_connection()
@@ -8306,10 +8418,13 @@ class MusicDatabase:
                 ORDER BY tracks DESC
                 LIMIT ?
             """, (limit,))
-            return [
+            result = [
                 {'id': row[0], 'name': row[1], 'artist': row[2], 'tracks': row[3]}
                 for row in cursor.fetchall()
             ]
+            with MusicDatabase._stats_ttl_lock:
+                MusicDatabase._stats_ttl_cache[cache_key] = (time.monotonic(), [dict(r) for r in result])
+            return result
         except Exception as e:
             logger.error(f"Error finding neglected albums: {e}")
             return []
@@ -8659,6 +8774,16 @@ class MusicDatabase:
         would report a library nobody has. Formats and bytes come from the file
         rows (ADR-03) and skip files that only exist as history.
         """
+        cache_key = ('library_health', str(self.database_path))
+        now = time.monotonic()
+        with MusicDatabase._stats_ttl_lock:
+            cached = MusicDatabase._stats_ttl_cache.get(cache_key)
+            if cached and now - cached[0] < self._LIBRARY_HEALTH_TTL:
+                return {
+                    **cached[1],
+                    'format_breakdown': dict(cached[1]['format_breakdown']),
+                    'enrichment_coverage': dict(cached[1]['enrichment_coverage']),
+                }
         conn = None
         try:
             conn = self._get_connection()
@@ -8732,7 +8857,7 @@ class MusicDatabase:
                 enrichment[service] = (round(matched / total_artists * 100, 1)
                                        if total_artists else 0)
 
-            return {
+            result = {
                 'total_tracks': total_tracks,
                 'unplayed_count': unplayed,
                 'unplayed_percentage': round(unplayed / total_tracks * 100, 1) if total_tracks else 0,
@@ -8740,6 +8865,16 @@ class MusicDatabase:
                 'total_duration_ms': total_duration_ms,
                 'enrichment_coverage': enrichment,
             }
+            with MusicDatabase._stats_ttl_lock:
+                MusicDatabase._stats_ttl_cache[cache_key] = (
+                    time.monotonic(),
+                    {
+                        **result,
+                        'format_breakdown': dict(format_breakdown),
+                        'enrichment_coverage': dict(enrichment),
+                    },
+                )
+            return result
         except Exception as e:
             logger.error(f"Error getting library health: {e}")
             return {}
@@ -13640,6 +13775,10 @@ class MusicDatabase:
                               across every album of a series, and without a preference the
                               first row won, which sent a caller that compares albums
                               (watchlist, allow-duplicates) to a copy on the wrong album.
+                              A copy on that album also wins over one scoring at most
+                              _PREFER_ALBUM_MARGIN higher (#2331: a classical piece on many
+                              compilations, its title spelled a little differently on each),
+                              as long as it clears the threshold itself.
 
         Returns (track, confidence) tuple where confidence is 0.0-1.0
         """
@@ -13649,10 +13788,22 @@ class MusicDatabase:
             _want_album = self._normalize_for_comparison(prefer_album) if prefer_album else ''
 
             def _better(conf, trk):
-                if conf > best_confidence:
-                    return True
-                return bool(_want_album) and conf == best_confidence and best_match is not None \
-                    and self._on_album(trk, _want_album) and not self._on_album(best_match, _want_album)
+                if not _want_album or best_match is None:
+                    return conf > best_confidence
+                new_on = self._on_album(trk, _want_album)
+                cur_on = self._on_album(best_match, _want_album)
+                if new_on == cur_on:
+                    return conf > best_confidence
+                margin = self._PREFER_ALBUM_MARGIN
+                if new_on:
+                    # the asked-for album's copy, near enough to the best
+                    return conf > best_confidence or (
+                        conf >= confidence_threshold and conf >= best_confidence - margin)
+                # the best is on the album: only a clearly better copy, or
+                # any better one while the album copy misses the threshold
+                if best_confidence < confidence_threshold:
+                    return conf > best_confidence
+                return conf > best_confidence + margin
 
             if candidate_tracks:
                 # BATCHED PATH — score every pre-fetched track in-memory.
@@ -13946,6 +14097,10 @@ class MusicDatabase:
         except Exception as e:
             logger.error(f"Error checking track existence for '{title}' by '{artist}': {e}")
             return None, 0.0
+
+    # how far below the best score a copy on the asked-for album may sit and
+    # still win (check_track_exists' prefer_album)
+    _PREFER_ALBUM_MARGIN = 0.05
 
     def _on_album(self, track, wanted_key: str) -> bool:
         """Whether ``track`` sits on the album whose normalized name is ``wanted_key``."""
@@ -15951,6 +16106,7 @@ class MusicDatabase:
             "rank_candidates_by_quality": bool(row["rank_candidates_by_quality"]),
             "ranked_targets": ranked_targets,
             "release_import_mode": normalize_release_import_mode(_row_value(row, "release_import_mode")),
+            "upgrade_whole_albums": bool(_row_value(row, "upgrade_whole_albums")),
             "acoustid_required": bool(row["acoustid_required"]),
             "downsample_enabled": bool(row["downsample_enabled"]),
             "deep_audio_verify": bool(row["deep_audio_verify"]),
@@ -15994,6 +16150,9 @@ class MusicDatabase:
             "lossy_copy_bitrate": str(profile.get("lossy_copy_bitrate") or "320"),
             "lossy_copy_delete_original": 1 if profile.get("lossy_copy_delete_original") else 0,
             "release_import_mode": normalize_release_import_mode(profile.get("release_import_mode")),
+            # None when the caller never named it: an update keeps what the row has
+            "upgrade_whole_albums": ((1 if profile.get("upgrade_whole_albums") else 0)
+                                     if "upgrade_whole_albums" in profile else None),
         }
 
     # SQLite has no native boolean type — these columns are stored as 0/1.
@@ -16007,6 +16166,7 @@ class MusicDatabase:
         "is_default", "fallback_enabled", "rank_candidates_by_quality",
         "acoustid_required", "downsample_enabled", "deep_audio_verify",
         "replace_lower_quality", "lossy_copy_enabled", "lossy_copy_delete_original",
+        "upgrade_whole_albums",
     )
 
     def list_quality_profiles(self) -> list:
@@ -16046,12 +16206,14 @@ class MusicDatabase:
                         search_mode, rank_candidates_by_quality, upgrade_policy,
                         upgrade_cutoff_index, acoustid_required, downsample_enabled, deep_audio_verify,
                         replace_lower_quality, lossy_copy_enabled, lossy_copy_codec,
-                        lossy_copy_bitrate, lossy_copy_delete_original, release_import_mode, is_default)
+                        lossy_copy_bitrate, lossy_copy_delete_original, release_import_mode,
+                        upgrade_whole_albums, is_default)
                    VALUES (:name, :description, :ranked_targets, :fallback_enabled,
                            :search_mode, :rank_candidates_by_quality, :upgrade_policy,
                            :upgrade_cutoff_index, :acoustid_required, :downsample_enabled, :deep_audio_verify,
                            :replace_lower_quality, :lossy_copy_enabled, :lossy_copy_codec,
-                           :lossy_copy_bitrate, :lossy_copy_delete_original, :release_import_mode, 0)""",
+                           :lossy_copy_bitrate, :lossy_copy_delete_original, :release_import_mode,
+                           COALESCE(:upgrade_whole_albums, 0), 0)""",
                 {"name": name, "description": "Custom profile", **params},
             )
             conn.commit()
@@ -16080,6 +16242,7 @@ class MusicDatabase:
                           lossy_copy_codec=:lossy_copy_codec, lossy_copy_bitrate=:lossy_copy_bitrate,
                           lossy_copy_delete_original=:lossy_copy_delete_original,
                           release_import_mode=:release_import_mode,
+                          upgrade_whole_albums=COALESCE(:upgrade_whole_albums, upgrade_whole_albums),
                           updated_at=CURRENT_TIMESTAMP
                     WHERE id=:profile_id""",
                 {"profile_id": profile_id, **params},
@@ -16565,6 +16728,7 @@ class MusicDatabase:
         "acoustid_required", "downsample_enabled", "deep_audio_verify",
         "replace_lower_quality", "lossy_copy_enabled", "lossy_copy_codec",
         "lossy_copy_bitrate", "lossy_copy_delete_original", "release_import_mode",
+        "upgrade_whole_albums",
     )
 
     def _write_default_quality_profile_row(self, profile: dict) -> None:
@@ -29022,6 +29186,8 @@ class MusicDatabase:
                 # Resolve the seed track and its album / artist
                 cursor.execute("""
                     SELECT t.id, al.primary_artist_id AS artist_id, t.album_id,
+                           t.title    AS title,
+                           al.title   AS album_title,
                            al.genres  AS album_genres,
                            al.mood    AS album_mood,
                            al.style   AS album_style,
@@ -29058,7 +29224,15 @@ class MusicDatabase:
                 exclude_seed = [str(track_id)]
                 if exclude_ids:
                     exclude_seed.extend(str(eid) for eid in exclude_ids)
-                collector = RadioCollector(limit, exclude_ids=exclude_seed)
+                # #2332: holiday songs only in season, unless the seed is one
+                # (radio off a christmas song you picked plays christmas)
+                from core.holiday_music import policy as _holiday_policy
+                _holiday = _holiday_policy(self)
+                if _holiday.is_holiday({'title': seed.get('title'), 'album': seed.get('album_title'),
+                                        'artist': artist_name,
+                                        'genres': [seed.get('album_genres'), seed.get('artist_genres')]}):
+                    _holiday = None
+                collector = RadioCollector(limit, exclude_ids=exclude_seed, holiday=_holiday)
 
                 # Phase 2 smart radio: each tier pulls a generous RANDOM pool,
                 # then core.radio.selection ranks it (play_count + lastfm
@@ -29083,6 +29257,7 @@ class MusicDatabase:
                            json_extract(t.enrichment, '$.lastfm.playcount')
                                AS lastfm_playcount,
                            al.title   AS album,
+                           al.genres  AS album_genres,
                            COALESCE(al.image_url, ar.image_url) AS image_url,
                            ar.name    AS artist
                     FROM lib2_tracks t
@@ -29241,7 +29416,9 @@ class MusicDatabase:
 
                 from core.radio.selection import RadioCollector
 
-                collector = RadioCollector(limit, exclude_ids=exclude_ids)
+                from core.holiday_music import policy as _holiday_policy
+                collector = RadioCollector(limit, exclude_ids=exclude_ids,
+                                           holiday=_holiday_policy(self))
 
                 # No seed track means the exclude set can be EMPTY — and
                 # "NOT IN ()" is a syntax error — so the clause is conditional.
@@ -29257,6 +29434,7 @@ class MusicDatabase:
                            json_extract(t.enrichment, '$.lastfm.playcount')
                                AS lastfm_playcount,
                            al.title   AS album,
+                           al.genres  AS album_genres,
                            COALESCE(al.image_url, ar.image_url) AS image_url,
                            ar.name    AS artist
                     FROM lib2_tracks t

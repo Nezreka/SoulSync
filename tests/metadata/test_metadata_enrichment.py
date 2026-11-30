@@ -56,6 +56,12 @@ class _FakeID3Tags:
     def getall(self, _key):
         return []
 
+    def delall(self, key):
+        self.added = [frame for frame in self.added if frame.kind != key]
+
+    def __contains__(self, key):
+        return key in self.keys()
+
     def keys(self):
         return [frame.kind for frame in self.added]
 

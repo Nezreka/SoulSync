@@ -1611,6 +1611,27 @@
   bottom: calc(var(--u) * 1.1);
 }
 
+/* another copy is 4K: a small tag on the art's top corner */
+.cardChip {
+  position: absolute;
+  z-index: 1;
+  top: calc(var(--u) * 0.45);
+  left: calc(var(--u) * 0.45);
+  display: inline-flex;
+  align-items: center;
+  height: calc(var(--u) * 1.3);
+  padding: 0 calc(var(--u) * 0.4);
+  border-radius: var(--radius-xs);
+  background: var(--black-a75);
+  box-shadow: inset 0 0 0 1px var(--white-a25);
+  color: var(--pl-text);
+  font-size: calc(var(--u) * 0.62);
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  line-height: 1;
+  backdrop-filter: blur(calc(var(--u) * 0.4));
+}
+
 .preview {
   position: absolute;
   z-index: 8;
@@ -3507,6 +3528,13 @@
   gap: calc(var(--u) * 0.8);
 }
 
+.seasonHeadActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--u) * 0.5);
+}
+
 /* ── Android-parity Cinema Season Poster Strip & Episode Cards ───────── */
 
 .seasonStrip {
@@ -3715,6 +3743,10 @@
   opacity: 0.48;
 }
 
+.episodeCard[data-upcoming='true'] .episodeStill img {
+  opacity: 0.3;
+}
+
 .episodeStill:hover img {
   transform: scale(1.04);
 }
@@ -3801,6 +3833,16 @@
   font-size: calc(var(--u) * 0.68);
   font-weight: 800;
   letter-spacing: 0.08em;
+}
+
+.episodeMissingPill[data-state='missing'] {
+  color: var(--warning);
+  border-color: var(--warning);
+}
+
+.episodeMissingPill[data-state='upcoming'] {
+  color: var(--info);
+  border-color: var(--info);
 }
 
 .episodeRuntimeBadge {

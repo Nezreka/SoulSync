@@ -3,7 +3,7 @@
  * V3b; on the settings parts in settings-bic phase 3, the same card pattern
  * as the music side's): Plex or Jellyfin as a pick-one row with its state in
  * words, Test and View configuration in the card's head, and which Movies, TV
- * and other TV libraries the scan reads as rows under it. View configuration
+ * and other movie and TV libraries the scan reads as rows under it. View configuration
  * opens the server's fields (URL, token or key, the Jellyfin user) in the
  * side sheet (VideoServerFields). The state is video-server.ts. A field saves
  * when it is left, a pick or a switch at once.
@@ -25,8 +25,11 @@ import { useCommit } from './commit';
 import {
   type ConnField,
   type Server,
+  libWords,
   linksWords,
+  otherMovies,
   otherTv,
+  scanKey,
   useVideoServer,
   videoServer,
 } from './video-server';
@@ -121,6 +124,62 @@ function LibraryRow({ kind }: { kind: 'movies' | 'tv' }) {
   );
 }
 
+/** a library's size, or how its read is going (Reading 4K Movies… 312 found) */
+function LibState({ kind, title }: { kind: 'movie' | 'show'; title: string }) {
+  const { libs, scans } = useVideoServer();
+  const list = kind === 'movie' ? libs?.movies : libs?.tv;
+  const lib = list?.find((l) => l.title === title) ?? { title };
+  const scan = scans[scanKey(kind, title)];
+  const words = libWords(kind, lib, scan);
+  if (!words) return null;
+  return (
+    <span data-video-lib-state={scanKey(kind, title)} data-state={scan?.state ?? ''}>
+      {words}.{' '}
+    </span>
+  );
+}
+
+/** the other movie libraries, each with a Scan switch */
+function OtherMovies() {
+  const { libs } = useVideoServer();
+  const others = libs ? otherMovies(libs) : [];
+  const tick = (title: string, on: boolean) => {
+    if (!libs) return;
+    const rest = libs.moviesMore.filter((t) => t !== title);
+    void videoServer.setLibs({ moviesMore: on ? [...rest, title] : rest });
+  };
+  return (
+    <div data-video-lib-movies-more-row="" hidden={!others.length}>
+      <div data-video-lib-movies-more="">
+        {others.map((l) => (
+          <Row
+            key={l.title}
+            sub
+            field
+            label={l.title}
+            help={
+              <>
+                <LibState kind="movie" title={l.title} />
+                Another movie library on this server. Switched on, it is read at once.
+              </>
+            }
+          >
+            <label className={s.inlineSwitch}>
+              Scan
+              <Switch
+                data-video-lib-movies-scan={l.title}
+                aria-label={`Scan ${l.title}`}
+                checked={libs!.moviesMore.includes(l.title)}
+                onChange={(event) => tick(l.title, event.target.checked)}
+              />
+            </label>
+          </Row>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /** the other TV libraries, each with a Scan and an Anime switch */
 function OtherTv() {
   const { libs } = useVideoServer();
@@ -141,7 +200,19 @@ function OtherTv() {
     <div data-video-lib-tv-more-row="" hidden={!others.length}>
       <div data-video-lib-tv-more="">
         {others.map((l) => (
-          <Row key={l.title} sub field label={l.title} help="Another TV library on this server.">
+          <Row
+            key={l.title}
+            sub
+            field
+            label={l.title}
+            help={
+              <>
+                <LibState kind="show" title={l.title} />
+                Another TV library on this server. Scan reads it, at once. Anime is for a library of
+                anime, numbered the way anime is; leave it off for anything else, like YouTube.
+              </>
+            }
+          >
             <label className={s.inlineSwitch}>
               Scan
               <Switch
@@ -163,6 +234,42 @@ function OtherTv() {
           </Row>
         ))}
       </div>
+    </div>
+  );
+}
+
+/** the home video libraries, each with a Scan switch: read into the player's
+ *  home videos, never matched or renamed (core/video/home_videos.py) */
+function HomeLibraries() {
+  const { libs } = useVideoServer();
+  const home = libs?.home ?? [];
+  const tick = (title: string, on: boolean) => {
+    if (!libs) return;
+    const rest = (libs.homeMore ?? []).filter((t) => t !== title);
+    void videoServer.setLibs({ homeMore: on ? [...rest, title] : rest });
+  };
+  if (!home.length) return null;
+  return (
+    <div data-video-lib-home-row="">
+      {home.map((l) => (
+        <Row
+          key={l.title}
+          sub
+          field
+          label={l.title}
+          help={`Home videos${l.count != null ? ` (${l.count.toLocaleString()})` : ''}. Scan reads them into the player's Home videos, never looked up or renamed.`}
+        >
+          <label className={s.inlineSwitch}>
+            Scan
+            <Switch
+              data-video-lib-home-scan={l.title}
+              aria-label={`Scan ${l.title} as home videos`}
+              checked={(libs!.homeMore ?? []).includes(l.title)}
+              onChange={(event) => tick(l.title, event.target.checked)}
+            />
+          </label>
+        </Row>
+      ))}
     </div>
   );
 }
@@ -266,8 +373,10 @@ export function VideoServerConnection({ onView }: { onView?: () => void }) {
         <>
           <div className={s.cardRows}>
             <LibraryRow kind="movies" />
+            <OtherMovies />
             <LibraryRow kind="tv" />
             <OtherTv />
+            <HomeLibraries />
             <LinkServers />
           </div>
           <p className={s.cardFoot}>

@@ -36,8 +36,12 @@ def parse_duration(text: Any) -> Optional[int]:
 
 
 def thumbnail(youtube_id: str, url: Any = None) -> str:
-    """the cached thumbnail, else youtube's own 16:9 still for the id."""
+    """the cached thumbnail, else youtube's own 16:9 still for the id.
+    Signed A/B test URLs (hq720_custom_*?sqp=...) expire with 404, so
+    replace those with the permanent hqdefault.jpg for the video id."""
     if isinstance(url, str) and url.startswith("https://"):
+        if "i.ytimg.com/vi/" in url and ("_custom_" in url or "?sqp=" in url):
+            return f"https://i.ytimg.com/vi/{youtube_id}/hqdefault.jpg"
         return url
     return f"https://i.ytimg.com/vi/{youtube_id}/mqdefault.jpg"
 

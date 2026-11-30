@@ -1195,6 +1195,14 @@ class YouTubeClient(DownloadSourcePlugin):
             r'^(.+?)\s+by\s+(.+)$',     # Title by Artist (reversed)
         ]
 
+        # a full (not flat) extract of a music upload names the song and
+        # artist itself, which beats guessing from the title
+        meta_track = str(entry.get('track') or '').strip()
+        meta_artist = str(entry.get('artist') or entry.get('creator') or '').strip()
+        if meta_track and meta_artist:
+            artist, track_title = meta_artist, meta_track
+            patterns = []
+
         for pattern in patterns:
             match = re.match(pattern, title, re.IGNORECASE)
             if match:
@@ -1243,6 +1251,15 @@ class YouTubeClient(DownloadSourcePlugin):
             track_number=None
         )
         track_result.set_quality(claimed)
+        # the channel as youtube names it, and its @handle: a channel named
+        # exactly like the artist lends its romanized handle to the artist's
+        # romanized topic channel (#2353, core/downloads/validation.py)
+        _handle = str(entry.get('uploader_id') or entry.get('channel_handle') or '')
+        track_result._source_metadata = {
+            **(track_result._source_metadata or {}),
+            'channel': str(entry.get('channel') or entry.get('uploader') or ''),
+            'channel_handle': _handle if _handle.startswith('@') else '',
+        }
 
         # Add thumbnail for frontend (surgical addition)
         # In fast mode (extract_flat), 'thumbnail' might be missing, but 'thumbnails' list exists

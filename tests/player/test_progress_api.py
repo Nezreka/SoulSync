@@ -24,6 +24,8 @@ def db(tmp_path):
 @pytest.fixture
 def client(db, monkeypatch):
     monkeypatch.setattr(player_api, "player_db", lambda: db)
+    # home's library rows read the video side: none here (test_home_libraries.py has them)
+    monkeypatch.setattr(player_api, "_home_libraries", lambda: [])
     app = Flask(__name__)
     app.secret_key = "test"
     app.register_blueprint(player_api.create_blueprint())
@@ -189,9 +191,19 @@ def test_continue_filters_by_comma_separated_types(client):
     _as(client, 3)
     for item_type, item_id in (("movie", "a"), ("episode", "b"), ("track", "c")):
         client.put("/api/player/progress", json={
-            "item_type": item_type, "item_id": item_id, "position_seconds": 5, "duration_seconds": 1000})
+            "item_type": item_type, "item_id": item_id, "position_seconds": 60, "duration_seconds": 1000})
     rail = client.get("/api/player/continue?item_type=movie,episode").get_json()["items"]
     assert sorted(r["item_id"] for r in rail) == ["a", "b"]
+
+
+def test_continue_ignores_accidental_brief_taps(client):
+    _as(client, 3)
+    client.put("/api/player/progress", json={
+        "item_type": "movie", "item_id": "brief", "position_seconds": 5, "duration_seconds": 1000})
+    client.put("/api/player/progress", json={
+        "item_type": "movie", "item_id": "real", "position_seconds": 60, "duration_seconds": 1000})
+    rail = client.get("/api/player/continue").get_json()["items"]
+    assert [r["item_id"] for r in rail] == ["real"]
 
 
 def test_bad_input_is_a_400_with_a_message(client):
@@ -271,12 +283,12 @@ def test_every_player_route_declares_its_access():
            or "/note" in r.rule or "/guide/channels" in r.rule or "/guide/lineup" in r.rule
            or "/guide/reminders" in r.rule or "/parties" in r.rule
            or "/downloads" in r.rule or "/admin/users" in r.rule or r.rule.endswith("/player/setup")
-           or "/commercials" in r.rule or "/issues" in r.rule]
+           or "/commercials" in r.rule or "/issues" in r.rule or "/notifications" in r.rule]
     music = [r for r in rules if r.rule.endswith("/music-channels") or r.rule.endswith("/music/listening")]
     discover = [r for r in rules if "/discover-playlists" in r.rule]
     playlists = [r for r in rules if r not in discover and ("/playlists" in r.rule or r.rule.endswith("/top") or r.rule.endswith("/request-track"))]
     library = [r for r in rules if r not in own and r not in music and r not in playlists and r not in discover]
-    assert len(own) == 63 and len(library) == 13 and len(music) == 2 and len(playlists) == 4
+    assert len(own) == 70 and len(library) == 14 and len(music) == 2 and len(playlists) == 4
     # soulsync's discovery playlists: the manager's discover gate, the same as its discover page
     assert len(discover) == 3
     for rule in discover:
@@ -439,3 +451,25 @@ def test_watchlist_over_http_is_per_profile(client):
     assert client.delete("/api/player/watchlist?item_type=show&item_id=9").get_json()["removed"] is False
     _as(client, 3)
     assert client.delete("/api/player/watchlist?item_type=show&item_id=9").get_json()["removed"] is True
+
+
+def test_watched_toggle_for_youtube_podcast_audiobook(client):
+    _as(client, 3)
+    # Mark single youtube, audiobook, and batch podcast episodes watched
+    res_yt = client.post("/api/player/watched", json={"item_type": "youtube", "item_id": "abc123", "watched": True})
+    assert res_yt.status_code == 200 and res_yt.get_json()["state"] is True
+    res_ab = client.post("/api/player/watched", json={"item_type": "audiobook", "item_id": "book-7", "watched": True})
+    assert res_ab.status_code == 200 and res_ab.get_json()["state"] is True
+    res_pod = client.post("/api/player/watched", json={
+        "item_type": "podcast_episode", "item_ids": ["ep-1", "ep-2"], "watched": True})
+    assert res_pod.status_code == 200 and res_pod.get_json()["count"] == 2
+
+    assert client.get("/api/player/watched?item_type=youtube").get_json()["ids"] == ["abc123"]
+    assert client.get("/api/player/watched?item_type=audiobook").get_json()["ids"] == ["book-7"]
+    assert sorted(client.get("/api/player/watched?item_type=podcast_episode").get_json()["ids"]) == ["ep-1", "ep-2"]
+
+    # Unmark one podcast episode and youtube video
+    client.post("/api/player/watched", json={"item_type": "podcast_episode", "item_id": "ep-1", "watched": False})
+    client.post("/api/player/watched", json={"item_type": "youtube", "item_id": "abc123", "watched": False})
+    assert client.get("/api/player/watched?item_type=podcast_episode").get_json()["ids"] == ["ep-2"]
+    assert client.get("/api/player/watched?item_type=youtube").get_json()["ids"] == []

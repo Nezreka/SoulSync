@@ -85,6 +85,10 @@ def is_open_profile_path(path: str, method: str) -> bool:
     # admin minted it; api/devices.py redeem_code)
     if path == '/api/devices/redeem' and method == 'POST':
         return True
+    # pairing on the home network: finding the server and its sealed answer
+    # (the routes refuse anything outside the home; api/devices.py local_*)
+    if (path, method) in (('/api/devices/local/hello', 'GET'), ('/api/devices/local/lookup', 'POST')):
+        return True
     # the reachability check's one-time URL (the nonce only lives in this
     # process and the answer is the nonce itself; api/devices.py)
     if method == 'GET' and path.startswith('/api/devices/reachability/'):

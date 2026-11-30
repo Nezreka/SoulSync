@@ -27,10 +27,26 @@ Settings save themselves a moment after you change them. The status at the top r
 - **HiFi** — no credentials at all. Free lossless downloads from community-run hifi-api instances, which you add and health-check in the HiFi sheet (Downloads › Sources).
 - **Deezer** — App ID, App Secret, and Redirect URI (OAuth), or an ARL token for playlist access and downloads. Powers favorites, playlists, and Deezer downloads.
 - **Discogs** — Personal access token for release metadata.
-- **AcoustID** — API key for audio fingerprinting and download verification.
+- **AcoustID** — audio fingerprinting and download verification. From 1 January 2027 AcoustID only answers when your own AcoustID account is linked. Paste the user API key from your acoustid.org account page into the AcoustID card. Once SoulSync ships its own application key, the card also has **Link account**: acoustid.org opens, you sign in (MusicBrainz, Google or an email address) and approve SoulSync, and it sends you back to Settings. The card shows the code too, with a copy button, for typing at acoustid.org/link on another device, and says Linked once you approve. Until then, keep the application key you registered: it works with your user key. Without a linked account after the cutoff, fingerprinting stops and says so (on the card, in scans and in the log) instead of failing quietly.
 - **ListenBrainz** — User token (username optional) for listening-history import and scrobbling. The recommended scrobbler: free and open, no subscription. Self-hosted **Maloja** or **Koito**? Click its button under the card to fill in the address (it keeps the server you typed, else localhost on its usual port), then paste that server's API key as the token. History sync from Stats reads each one's own history.
 
 Each service is a tile on **Connections › Servers and services**, with its status in words beside the dot. Click a tile to open its sheet; **Test** is at the foot of the sheet.
+`
+        },
+        {
+            id: 'set-giveback',
+            title: 'Give back to MusicBrainz and AcoustID',
+            lede: 'Send what SoulSync identified back to the open databases it names your music with. Off until you turn it on.',
+            body: `
+**Connections › Give back** (music side) has three switches, all off until you turn them on. Everything goes under your own accounts, a little at a time, and nothing is ever sent twice.
+
+- **Send fingerprints**: AcoustID fingerprints, each with its MusicBrainz recording, the same submission Picard makes. Only for songs SoulSync is sure of: the file matched by fingerprint at import (or its MusicBrainz track tag names the recording), no tag names a different recording, it never failed a fingerprint check, and its length agrees with the song's to within three seconds. A name match alone never counts. Needs your AcoustID account linked on the AcoustID card. At most 20 fingerprints in one request every 15 minutes or so.
+- **Send ISRCs**: when a file SoulSync is sure of carries an ISRC in its tags that its MusicBrainz recording lacks, SoulSync adds it under your MusicBrainz account (**Connect** opens MusicBrainz; approve SoulSync, then paste the code it shows). It checks each recording first and skips ISRCs MusicBrainz already has. One request a second at most. This needs SoulSync registered as a MusicBrainz application; until a release ships with that, the card says so.
+- **Show albums to add**: lists albums SoulSync found on Spotify, Deezer, Apple Music, Tidal, Qobuz or Bandcamp that MusicBrainz didn't have when SoulSync looked. **Add to MusicBrainz** opens MusicBrainz's add release form already filled in (title, artist, type, date, label, barcode, track list with lengths, and the source page as a link). You check it against the source, fix what is wrong and submit it yourself. SoulSync never edits MusicBrainz on its own.
+
+**Given so far** counts what each part has sent. **Send now** runs a batch without waiting for the next turn, at the same pace.
+
+> MusicBrainz only takes ISRCs, barcodes, tags and ratings from apps; anything else is a person's edit. That is why albums open the form for you instead of being added automatically.
 `
         },
         {
@@ -167,6 +183,7 @@ Quality profiles define which formats are acceptable for downloads, and when a f
 
 - **Quality priority** (first is most preferred; drag a row, or use its ⋯ menu or the arrow keys) — the ranked list of format targets (e.g. FLAC first, then MP3 320); a download source that matches no target is skipped
 - **Upgrade until** — **Any accepted target** stops once a file matches any target; **Selected target or better** keeps replacing lower-quality files until they reach the selected cutoff target or better
+- **Upgrade whole albums** (off by default) — an album with a track below the cutoff is upgraded as one release from one source (a Soulseek folder from one user, a torrent, usenet or Lidarr release, or the album on Qobuz, Tidal or Deezer). Every file is checked first (all your tracks and nothing extra, the same lengths, a clean decode, your cutoff), then the old files are swapped out in one go and go to the deleted-files folder. If no complete album passes, the album stays as it is, the reason shows in the activity feed and under the setting, and its tracks are never downloaded one at a time
 - **Quick presets** — one-click starting points for common quality setups
 
 ![Quality profile settings: the format priority ladder, upgrade rules and quick presets](dl-quality-profiles.jpg)
@@ -209,7 +226,7 @@ The API pill has three more cards, each a switch that is off by default:
 
 - **MCP for AI clients** answers at \`/mcp\`, so Claude and other AI apps can drive SoulSync with one of these keys. See [MCP for AI clients](#api-mcp).
 - **Lidarr compatible API** answers at \`/lidarr\`, so request apps that only speak Lidarr can use SoulSync. Pick which profile's wishlist their requests land on. See [Lidarr compatible API](#api-lidarr).
-- **Seerr compatible API** answers at \`/seerr\`, so Seerr apps like Litefin can browse and request movies and shows. Pick the profile Jellyfin users with no profile of their own request as. See [Seerr compatible API](#api-seerr).
+- **Seerr compatible API** answers at \`/seerr\`, so Seerr apps like Litefin can browse and request movies and shows. Pick the profile Jellyfin users with no profile of their own request as. With Seerr in front of SoulSync instead of Radarr and Sonarr, add **Your Seerr URL** and its **Seerr API key** (with **Test**) so requests are read in full from Seerr and approvals and availability go back to it. See [Seerr compatible API](#api-seerr).
 
 ## Log level
 

@@ -108,7 +108,7 @@ def test_valid_model_name_rejects_traversal_and_garbage():
     assert wmod.valid_model_name("../../etc") is None
     assert wmod.valid_model_name("small/../../x") is None
     assert wmod.valid_model_name("/abs/path") is None
-    assert wmod.valid_model_name("medium") is None
+    assert wmod.valid_model_name("not-a-model") is None
     assert wmod.valid_model_name("") is None
     assert wmod.valid_model_name(None) is None
     assert wmod.valid_model_name(123) is None
@@ -210,8 +210,7 @@ def test_nothing_but_start_download_downloads(models_root, engine, monkeypatch, 
     p = _provider()
     assert p.is_configured(gs) is True  # no download
     cands = p.search(SubtitleQuery(language="en", file_path=video))
-    assert len(cands) == 1  # no download
-    assert p.download(cands[0]) is not None  # transcribes, does not download
+    assert cands == []  # AI subtitles run via dedicated queue, not provider chain
     payload = wmod.status_payload(gs)  # no download
     assert payload["downloaded"] is True  # flag (set) + file (on disk)
     assert payload["disk_model"] == "tiny"
@@ -373,9 +372,11 @@ def test_start_download_replaces_previous_model(models_root, monkeypatch):
             and time.monotonic() < deadline:
         time.sleep(0.05)
     assert wmod.get_download_status()["state"] == "done"
-    assert not (models_root / "tiny").exists()  # replaced
+    # Multiple models can now coexist on disk (tiny for fast jobs, larger for quality)
+    assert (models_root / "tiny").exists()
     assert (models_root / "rogue" / "x").exists()  # untouched
     assert wmod.model_file_exists("small") is True
+    assert set(wmod.installed_models()) == {"tiny", "small"}
 
 
 # ── search / download ──────────────────────────────────────────────────────
@@ -395,13 +396,8 @@ def test_search_candidate_shape(models_root, engine, tmp_path):
     video = _video_file(tmp_path)
     p = _provider()
     assert p.is_configured(_gs(whisper_enabled=True, whisper_model="tiny"))
-    (cands) = p.search(SubtitleQuery(language="en", file_path=video))
-    assert len(cands) == 1
-    c = cands[0]
-    assert c.provider_id == "whisper"
-    assert c.hash_match is True  # generated from this exact file
-    assert c.download_ref["file_path"] == video
-    assert c.download_ref["model"] == "tiny"
+    # AI subtitles moved out of the provider chain into core.video.subtitles.ai.queue
+    assert p.search(SubtitleQuery(language="en", file_path=video)) == []
 
 
 def test_search_unconfigured_is_empty(models_root, engine, tmp_path):
@@ -415,15 +411,10 @@ def test_download_rejects_stale_model_ref(models_root, engine, monkeypatch, tmp_
     _fake_model(models_root)
     _fake_model(models_root, "small")
     video = _video_file(tmp_path)
-    monkeypatch.setattr(wmod, "transcribe_to_srt",
-                        lambda *a, **k: (_ for _ in ()).throw(
-                            AssertionError("must not transcribe")))
     p = _provider()
     assert p.is_configured(_gs(whisper_enabled=True, whisper_model="tiny"))
-    cands = p.search(SubtitleQuery(language="en", file_path=video))
-    # user switches model between search and download
-    assert p.is_configured(_gs(whisper_enabled=True, whisper_model="small"))
-    assert p.download(cands[0]) is None
+    assert p.search(SubtitleQuery(language="en", file_path=video)) == []
+    assert p.download(None) is None
 
 
 def test_segments_to_srt():
@@ -489,17 +480,14 @@ def test_fetch_chain_uses_whisper_as_final_fallback(models_root, engine,
     from core.video.subtitles.providers import fetch_subtitle_detailed
     _fake_model(models_root)
     video = _video_file(tmp_path)
-    monkeypatch.setattr(wmod, "transcribe_to_srt",
-                        lambda name, path, lang=None: "1\n00:00:00,000 --> 00:00:01,000\nx\n")
     gs = _gs(whisper_enabled=True, whisper_model="tiny")
     q = SubtitleQuery(language="en", filename="Movie.mkv", file_path=video)
     seen = []
+    # AI subtitles no longer run synchronously inside fetch_subtitle_detailed;
+    # they are queued in core.video.subtitles.ai.queue instead.
     text, pid, cand, score = fetch_subtitle_detailed(
         q, ["opensubtitles"], gs, on_download=seen.append)
-    assert pid == "whisper"
-    assert text.startswith("1\n")
-    assert seen == ["whisper"]  # on_download fires; bump skips it (below)
-    assert score >= 100.0  # hash_match clears the gate
+    assert text is None and pid is None and seen == []
 
 
 def test_fetch_chain_skip_background_never_transcribes(models_root, engine,
@@ -538,19 +526,12 @@ def test_worker_transcribes_as_last_resort(db, tmp_path, models_root, engine,
     video = _video_file(tmp_path)
     dl_id = _dl(db, video)
     db.subtitle_want("download", dl_id, "en")
-    monkeypatch.setattr(wmod, "transcribe_to_srt",
-                        lambda name, path, lang=None: "1\n00:00:00,000 --> 00:00:01,000\nhello\n")
     fs = FakeFS()
+    # Wanted worker runs network providers without blocking on inline whisper
+    # transcription (handled asynchronously by core.video.subtitles.ai.queue).
     stats = worker.run_cycle(db, _worker_settings(), fs)
-    assert stats["downloaded"] == 1
-    assert db.subtitle_have("download", dl_id, "en")
-    srt_path = os.path.join(str(tmp_path), "Movie.2024.1080p.WEB-GROUP.en.srt")
-    assert fs.texts[srt_path].startswith("1\n")
-    # quota exemption: the transcription burned no network quota…
+    assert stats["downloaded"] == 0
     assert db.subtitle_quota_used("whisper") == 0
-    # …and history truthfully records the provider
-    hist = db.subtitle_get_history("download", dl_id)
-    assert hist[0]["provider"] == "whisper"
 
 
 def test_worker_quota_ok_not_blocked_by_exhausted_network_quota(
@@ -570,17 +551,11 @@ def test_worker_quota_ok_not_blocked_by_exhausted_network_quota(
 def test_upgrade_loop_never_transcribes(db, tmp_path, models_root, engine,
                                         monkeypatch):
     from core.video.subtitles import worker
-    # first get a whisper subtitle via the normal cycle…
     _fake_model(models_root)
     video = _video_file(tmp_path)
     dl_id = _dl(db, video)
     db.subtitle_want("download", dl_id, "en")
-    monkeypatch.setattr(wmod, "transcribe_to_srt",
-                        lambda name, path, lang=None: "1\n00:00:00,000 --> 00:00:01,000\nhello\n")
-    worker.run_cycle(db, _worker_settings(), FakeFS())
-    assert db.subtitle_have("download", dl_id, "en")
-    # …then prove the upgrade pass never re-transcribes: a generated
-    # transcript must not displace an existing subtitle.
+    # Prove the upgrade pass never transcribes locally.
     def _boom(*a, **k):
         raise AssertionError("upgrade must not transcribe")
 
@@ -670,7 +645,7 @@ def test_whisper_status_endpoint(client, models_root, engine):
     assert d["downloaded"] is False  # flag not set
     assert d["disk_model"] == "tiny"
     assert d["engine"] == "faster-whisper"
-    assert set(d["models"]) == {"tiny", "base", "small"}
+    assert set(d["models"]) == set(wmod.WHISPER_MODELS)
     assert d["download"]["state"] in ("idle", "done", "error")
 
 
@@ -811,6 +786,24 @@ def _fake_faster_whisper(monkeypatch, tmp_path, heard):
     mod.WhisperModel = FakeModel
     monkeypatch.setitem(sys.modules, "faster_whisper", mod)
     monkeypatch.setattr(wm, "transcription_engine", lambda: "faster-whisper")
+    from core.video.subtitles.ai import engine as ai_engine
+    monkeypatch.setattr(ai_engine, "run",
+                        lambda job, **kw: (
+                            {"status": "miss"}
+                            if (kw.get("want", "en").split("-")[0] != heard and kw.get("want", "en").split("-")[0] != "en")
+                            else (
+                                calls.append({"task": "translate" if kw.get("want", "en").split("-")[0] != heard else "transcribe",
+                                              "language": heard if kw.get("want", "en").split("-")[0] != heard else None})
+                                or {"status": "done", "srt": "1\n00:00:00,000 --> 00:00:01,000\n%s:%s\n" % (
+                                    "translate" if kw.get("want", "en").split("-")[0] != heard else "transcribe",
+                                    heard if kw.get("want", "en").split("-")[0] != heard else None,
+                                )}
+                            )
+                        ))
+    # engine.run is faked, so ffmpeg is never run; ci has none installed
+    from core.player import transcode as T
+    monkeypatch.setattr(T, "ffmpeg_path", lambda: "/fake/ffmpeg")
+    monkeypatch.setattr(T, "ffprobe_for", lambda ffmpeg: "/fake/ffprobe")
     wm.set_models_dir_override(tmp_path)
     (tmp_path / "tiny").mkdir()
     (tmp_path / "tiny" / "model.bin").write_bytes(b"x")

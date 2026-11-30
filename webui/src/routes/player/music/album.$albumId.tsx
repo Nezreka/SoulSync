@@ -11,6 +11,7 @@ import { fileQuality, ownedReleases } from '../-lib/music';
 import { albumItems, isLibTrackOwned } from '../-lib/play-items';
 import { albumQuery, artistQuery, requestMusicTrack } from '../-player.api';
 import { Comments } from '../-ui/comments';
+import { DownloadButton } from '../-ui/download-button';
 import { DownloadIcon, PlusIcon } from '../-ui/icons';
 import { CardRail, Hero, PlayButton, PlayerLink, styles as s } from '../-ui/kit';
 import { LabelLink, MusicGenreLinks } from '../-ui/links';
@@ -214,6 +215,9 @@ function AlbumPage() {
               why="None of this album's tracks are on disk."
             />
             {queue.length ? (
+              <DownloadButton type="album" id={String(a.id)} title={a.title} />
+            ) : null}
+            {queue.length ? (
               <button
                 type="button"
                 className={s.btn}
@@ -274,7 +278,8 @@ function AlbumPage() {
             const trackQ = playable ? fileQuality(track.file) : null;
             return {
               key: rowKey,
-              title: track.title,
+              // a song the tracklist hasn't named yet reads as its place
+              title: track.title?.trim() || `Track ${track.track_number ?? index + 1}`,
               trackId: playable ? Number(track.id) : null,
               number:
                 discs > 1
@@ -286,8 +291,16 @@ function AlbumPage() {
               playable,
               why: playable ? undefined : 'not in your library',
               end: playable ? trackQ : undefined,
-              onMissingAction: playable ? undefined : () => void requestOne(rowKey, track, index),
-              missingActionLabel: playable ? undefined : missingLabel,
+              // a song without its name yet can't be asked for by name
+              onMissingAction:
+                playable || !track.title?.trim()
+                  ? undefined
+                  : () => void requestOne(rowKey, track, index),
+              missingActionLabel: playable
+                ? undefined
+                : track.title?.trim()
+                  ? missingLabel
+                  : 'Finding its name…',
               missingActionDone: st === 'wishlist' || st === 'requested' || st === 'owned',
               missingActionBusy: st === 'sending',
               song: playable

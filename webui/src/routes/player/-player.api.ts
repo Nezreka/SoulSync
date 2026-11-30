@@ -1,7 +1,9 @@
 import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 
-import { apiClient, readJson } from '@/app/api-client';
+import { apiClient, readJson, refusalText } from '@/app/api-client';
+import { appURL } from '@/platform/url-base';
 
+import type { Chapter } from './-engine/types';
 import type { HomeLayout, LayoutCatalog } from './-lib/home-layout';
 import type { ServerPremiere } from './-lib/premieres';
 import type { ServerResume } from './-lib/rails';
@@ -204,10 +206,15 @@ export const artistQuery = (id: number) =>
 export const albumQuery = (id: number) =>
   queryOptions({
     queryKey: ['player', 'music', 'album', id],
+    // resolve=1: the server fetches the release's real tracklist in the
+    // background (the manager's album page does the same), so missing songs
+    // get their names; the page asks again until it lands
     queryFn: async () =>
-      (await apiClient.get(`library/v2/albums/${id}`).json<{ album?: LibAlbumDetail }>()).album ??
-      null,
+      (await apiClient.get(`library/v2/albums/${id}?resolve=1`).json<{ album?: LibAlbumDetail }>())
+        .album ?? null,
     staleTime: 2 * MINUTE,
+    refetchInterval: (query) =>
+      query.state.data?.tracklist_sync?.status === 'pending' ? 2000 : false,
   });
 
 // ── playlists (music): yours and mirrored ─────────────────────────────
@@ -412,10 +419,18 @@ export type PlayerAccentColor = 'emerald' | 'violet' | 'ocean' | 'amber' | 'rose
 export type CommercialEra = 'auto' | '70s' | '80s' | '90s' | '2000s' | 'kids' | 'mix';
 export type CommercialMode = 'short' | 'cable';
 
+/** what happens at an intro, credits or a recap: a button, skipped on its own, or nothing */
+export type SkipMode = 'ask' | 'auto' | 'never';
+
 export interface PlayerSettings {
   share_activity: boolean;
   autoplay_next: boolean;
   still_watching_after: number;
+  skip_intro?: SkipMode;
+  skip_credits?: SkipMode;
+  skip_recap?: SkipMode;
+  /** the next episode counts down from where the credits start */
+  next_at_credits?: boolean;
   show_movie_ratings: boolean;
   show_tv_episode_count: boolean;
   show_year_on_cards: boolean;
@@ -427,6 +442,16 @@ export interface PlayerSettings {
   sidebar_order?: string[];
   /** places left out of the sidebar */
   sidebar_hidden?: string[];
+  /** volume levelling for music (smart: album gain while an album plays in order) */
+  loudness_mode?: 'off' | 'track' | 'album' | 'smart';
+  /** the loudness levelled music plays at, LUFS */
+  loudness_target?: number;
+  /** dB on top of levelling */
+  loudness_preamp?: number;
+  /** never turn a song up past where its peak distorts */
+  loudness_prevent_clipping?: boolean;
+  /** level very quiet or very loud videos */
+  video_loudness?: boolean;
 }
 
 export interface CommercialClip {
@@ -1709,12 +1734,33 @@ export const playableQuery = (itemType: string, itemId: string) =>
     retry: false,
   });
 
+/**
+ * a movie's or an episode's chapters with their pictures, for its detail
+ * page. the server answers from what it already knows (never reads the file),
+ * so it's instant; none until the file's been played or its pictures made.
+ */
+export const chaptersQuery = (itemType: string, itemId: string, part?: number | string | null) =>
+  queryOptions({
+    queryKey: ['player', 'chapters', itemType, itemId, part ?? null],
+    queryFn: async () => {
+      const body = await apiClient
+        .get(`player/chapters/${itemType}/${encodeURIComponent(itemId)}`, {
+          searchParams: part ? { part: String(part) } : {},
+        })
+        .json<{ chapters?: Chapter[] }>();
+      return (body.chapters ?? []).map((c) => ({ ...c, thumb: c.thumb ? appURL(c.thumb) : null }));
+    },
+    staleTime: 10 * MINUTE,
+    retry: false,
+  });
+
 // ── player media issue reports (all media types) ───────────────────────
 
 export type PlayerIssueItemType =
   | 'movie'
   | 'episode'
   | 'youtube'
+  | 'home'
   | 'track'
   | 'podcast'
   | 'podcast_episode'
@@ -1783,3 +1829,155 @@ export async function updatePlayerIssue(
 ): Promise<{ success: boolean; issue: PlayerIssue }> {
   return apiClient.put(`player/issues/${issueId}`, { json: changes }).json();
 }
+
+// ── notifications (core/player/notifications.py) ────────────────────────
+
+export type NotificationKind =
+  | 'new_episode'
+  | 'featured_movie'
+  | 'watchlist_available'
+  | 'request_done'
+  | 'season_premiere'
+  | 'leaving_soon'
+  | 'download_ready'
+  | 'party_invite'
+  | 'admin_message'
+  | 'new_music'
+  | 'home_memories'
+  | 'digest'
+  | 'test';
+
+export interface PlayerNotification {
+  id: number;
+  kind: NotificationKind;
+  title: string;
+  body: string;
+  image: string | null;
+  /** a /player path */
+  link: string | null;
+  created_at: number;
+  read: boolean;
+  group_key?: string | null;
+}
+
+export interface NotificationList {
+  notifications: PlayerNotification[];
+  unread: number;
+  latest_id: number;
+}
+
+export interface NotificationPrefs {
+  kinds: Record<string, boolean>;
+  featured_not_in_library: boolean;
+  memories_time: string;
+  quiet_hours: boolean;
+  quiet_start: string;
+  quiet_end: string;
+  digest: boolean;
+  digest_time: string;
+  timezone: string;
+}
+
+export interface NotificationKindInfo {
+  id: string;
+  label: string;
+  help: string;
+  default: boolean;
+  locked?: boolean;
+  device?: string;
+}
+
+export const notificationsQuery = () =>
+  queryOptions({
+    queryKey: ['player', 'notifications'],
+    queryFn: async () =>
+      apiClient
+        .get('player/notifications', { searchParams: { limit: 50 } })
+        .json<NotificationList>(),
+    staleTime: 30_000,
+  });
+
+export const notificationPrefsQuery = () =>
+  queryOptions({
+    queryKey: ['player', 'notification-prefs'],
+    queryFn: async () =>
+      apiClient
+        .get('player/notifications/prefs')
+        .json<{ prefs: NotificationPrefs; kinds: NotificationKindInfo[] }>(),
+    staleTime: 5 * MINUTE,
+  });
+
+export async function markNotificationsRead(ids: number[] | 'all'): Promise<void> {
+  await apiClient.post('player/notifications/read', {
+    json: ids === 'all' ? { all: true } : { ids },
+  });
+}
+
+export async function deleteNotification(id: number): Promise<void> {
+  await apiClient.delete(`player/notifications/${id}`);
+}
+
+export type NotificationPrefsChange = Partial<Omit<NotificationPrefs, 'kinds'>> & {
+  kinds?: Record<string, boolean>;
+};
+
+export async function saveNotificationPrefs(changes: NotificationPrefsChange) {
+  return apiClient
+    .put('player/notifications/prefs', { json: changes })
+    .json<{ prefs: NotificationPrefs; kinds: NotificationKindInfo[] }>();
+}
+
+export async function sendTestNotification(): Promise<NotificationList> {
+  return apiClient.post('player/notifications/test').json<NotificationList>();
+}
+
+// ── item info (scrap/ITEM_INFO_CONTRACT.md) ────────────────────────────
+
+export type InfoItemType =
+  | 'movie'
+  | 'episode'
+  | 'track'
+  | 'audiobook'
+  | 'podcast_episode'
+  | 'home'
+  | 'youtube';
+
+export interface InfoRow {
+  label: string;
+  value: string;
+  mono?: boolean;
+  copy?: boolean;
+}
+
+export interface InfoSection {
+  id: string;
+  title: string;
+  group?: string;
+  rows: InfoRow[];
+}
+
+export interface ItemInfo {
+  item_type: InfoItemType;
+  item_id: string;
+  title: string;
+  subtitle: string;
+  artwork: string | null;
+  sections: InfoSection[];
+}
+
+/** what an item is and what file it is: the server words every value */
+export const itemInfoQuery = (type: InfoItemType, id: string) =>
+  queryOptions({
+    queryKey: ['player', 'info', type, id],
+    queryFn: async () => {
+      try {
+        return await apiClient
+          .get(`player/info/${type}/${encodeURIComponent(id)}`)
+          .json<ItemInfo & { success: boolean }>();
+      } catch (e) {
+        throw new Error(await refusalText(e, "Couldn't load this item's info."));
+      }
+    },
+    staleTime: MINUTE,
+    retry: false,
+  });

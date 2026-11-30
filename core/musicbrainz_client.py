@@ -881,6 +881,30 @@ class MusicBrainzClient:
             logger.error(f"Error searching recordings for artist {artist_mbid}: {e}")
             return []
 
+    _UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+    @classmethod
+    def _sanitize_mbid(cls, mbid: Any) -> Optional[str]:
+        """Extract the first valid MusicBrainz UUID from a raw or multi-MBID string.
+
+        Tags from multi-artist/split releases sometimes store comma-, semicolon-,
+        or slash-separated UUIDs in one MBID field, which MusicBrainz rejects
+        with 400 Bad Request. When a UUID is present we extract the first one;
+        if no UUID is present we reject obviously multi-valued/whitespace strings
+        while still passing simple single-token IDs through (e.g. unit test stubs).
+        """
+        if not mbid or not isinstance(mbid, str):
+            return None
+        raw = mbid.strip()
+        if not raw:
+            return None
+        match = cls._UUID_RE.search(raw)
+        if match:
+            return match.group(0).lower()
+        if any(sep in raw for sep in (",", ";", "/", "\\", " ", "\t", "\n")):
+            return None
+        return raw
+
     def get_artist(self, mbid: str, includes: Optional[List[str]] = None,
                    raise_on_error: bool = False) -> Optional[Dict[str, Any]]:
         """
@@ -897,18 +921,22 @@ class MusicBrainzClient:
         Returns:
             Artist data or None if not found
         """
+        clean_mbid = self._sanitize_mbid(mbid)
+        if not clean_mbid:
+            logger.debug("Skipping invalid MusicBrainz artist ID: %r", mbid)
+            return None
         try:
             params = {'fmt': 'json'}
             if includes:
                 params['inc'] = '+'.join(includes)
             
-            response = self._get(f"/artist/{mbid}", params=params)
+            response = self._get(f"/artist/{clean_mbid}", params=params)
             response.raise_for_status()
             
             return response.json()
             
         except Exception as e:
-            logger.error(f"Error fetching artist {mbid}: {e}")
+            logger.error(f"Error fetching artist {clean_mbid}: {e}")
             if raise_on_error:
                 raise
             return None
@@ -924,12 +952,16 @@ class MusicBrainzClient:
         Returns:
             Release data or None if not found
         """
+        clean_mbid = self._sanitize_mbid(mbid)
+        if not clean_mbid:
+            logger.debug("Skipping invalid MusicBrainz release ID: %r", mbid)
+            return None
         try:
             params = {'fmt': 'json'}
             if includes:
                 params['inc'] = '+'.join(includes)
             
-            response = self._get(f"/release/{mbid}", params=params)
+            response = self._get(f"/release/{clean_mbid}", params=params)
             response.raise_for_status()
             
             return response.json()
@@ -954,20 +986,24 @@ class MusicBrainzClient:
         Returns:
             Release-group data or None if not found.
         """
+        clean_mbid = self._sanitize_mbid(mbid)
+        if not clean_mbid:
+            logger.debug("Skipping invalid MusicBrainz release-group ID: %r", mbid)
+            return None
         try:
             params = {'fmt': 'json'}
             if includes:
                 params['inc'] = '+'.join(includes)
-            response = self._get(f"/release-group/{mbid}", params=params)
+            response = self._get(f"/release-group/{clean_mbid}", params=params)
             response.raise_for_status()
             return response.json()
         except Exception as e:
             # a 404 is how get_album finds out an id is a release, not a
             # group, which it asks about all the time: not an error
             if http_error_status(e) == 404:
-                logger.debug(f"release-group {mbid} not found")
+                logger.debug(f"release-group {clean_mbid} not found")
             else:
-                logger.error(f"Error fetching release-group {mbid}: {e}")
+                logger.error(f"Error fetching release-group {clean_mbid}: {e}")
             return None
 
     def get_recording(self, mbid: str, includes: Optional[List[str]] = None,
@@ -984,12 +1020,16 @@ class MusicBrainzClient:
         Returns:
             Recording data or None if not found
         """
+        clean_mbid = self._sanitize_mbid(mbid)
+        if not clean_mbid:
+            logger.debug("Skipping invalid MusicBrainz recording ID: %r", mbid)
+            return None
         try:
             params = {'fmt': 'json'}
             if includes:
                 params['inc'] = '+'.join(includes)
             
-            response = self._get(f"/recording/{mbid}", params=params)
+            response = self._get(f"/recording/{clean_mbid}", params=params)
             response.raise_for_status()
             
             return response.json()
@@ -999,7 +1039,7 @@ class MusicBrainzClient:
                 return None
             if raise_on_error:
                 raise
-            logger.error(f"Error fetching recording {mbid}: {e}")
+            logger.error(f"Error fetching recording {clean_mbid}: {e}")
             return None
 
     def track_artist_credits(self, recording_id: str) -> Optional[List[Dict[str, str]]]:

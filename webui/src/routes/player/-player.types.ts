@@ -75,6 +75,9 @@ export interface CatalogRecentEpisode {
   added_at: string | null;
   /** its length, for the guide's premiere slot */
   runtime_seconds?: number | null;
+  /** the season's own poster, when it has one: home rows show it like plex */
+  season_id?: number | null;
+  has_season_poster?: boolean;
 }
 
 export interface CatalogYoutube {
@@ -88,6 +91,8 @@ export interface CatalogYoutube {
   channel_id: string | null;
   channel_title: string | null;
   added_at: string | null;
+  /** the year's season poster soulsync wrote next to the download (api/player.py) */
+  season_poster?: string | null;
 }
 
 /**
@@ -97,15 +102,32 @@ export interface CatalogYoutube {
  */
 export interface PlayerLibrary {
   id: number;
-  kind: 'movie' | 'show';
+  /** home: clips from a camera or a phone (core/video/home_videos.py) */
+  kind: 'movie' | 'show' | 'home';
   name: string;
   own_page: boolean;
   main: boolean;
+  /** whether the guide schedules its titles (home libraries start off) */
+  in_guide?: boolean;
+  /** a 4K library: its name or a folder says so (home marks a 4K copy) */
+  uhd?: boolean;
+}
+
+/** a home video the guide may schedule (only home libraries switched into the guide) */
+export interface CatalogHome {
+  id: number;
+  title: string;
+  duration_s: number | null;
+  thumb_url: string | null;
+  album: string;
+  filmed_at: string | null;
 }
 
 export interface VideoCatalog {
   /** the libraries this profile can see (none sent by an older server) */
   libraries?: PlayerLibrary[];
+  /** home videos in the guide's pool (guide=1 only) */
+  home?: CatalogHome[];
   movies: CatalogMovie[];
   shows: CatalogShow[];
   recent_episodes: CatalogRecentEpisode[];
@@ -207,6 +229,8 @@ export interface LibTrack {
 
 export interface LibAlbumDetail {
   id: number;
+  /** the release's tracklist being fetched in the background (resolve=1) */
+  tracklist_sync?: { status?: string | null } | null;
   title: string;
   album_type?: string | null;
   year?: number | null;

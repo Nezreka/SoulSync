@@ -413,6 +413,8 @@ class VideoEnrichmentEngine:
                 for rail in ("similar", "recommendations"):
                     if out.get(rail):
                         out[rail] = self._stamp_owned(list(out[rail]))
+                if out.get("collection"):
+                    out["collection"] = self._stamp_collection(out["collection"])
         srv = self._server_watch_link(kind, item_id)
         if srv:
             if kind == "show":
@@ -549,6 +551,19 @@ class VideoEnrichmentEngine:
         return self._stamp_owned(cached)
 
     # ── discover (browse TMDB lists; owned titles annotated) ──────────────────
+    def _stamp_collection(self, coll):
+        """the franchise row's films, owned-stamped like the similar rails. it was
+        never stamped, so a film you have showed the request mark in its own
+        collection row (Good Mythical Evening, Nov 29)."""
+        if not isinstance(coll, dict) or not coll.get("items"):
+            return coll
+        coll = dict(coll)
+        items = [dict(x) for x in coll["items"] if isinstance(x, dict)]
+        for x in items:
+            x.setdefault("kind", "movie")
+        coll["items"] = self._stamp_owned(items)
+        return coll
+
     def _stamp_owned(self, items):
         """Annotate each movie/show with its library_id for the active server —
         stamped fresh (not cached with ownership) so 'In Library' tracks scans.
@@ -914,6 +929,8 @@ class VideoEnrichmentEngine:
             for rail in ("similar", "recommendations"):
                 if d.get(rail):
                     d[rail] = self._stamp_owned(list(d[rail]))
+            if d.get("collection"):
+                d["collection"] = self._stamp_collection(d["collection"])
             return d
         try:
             d = w.client.full_detail(kind, tmdb_id, region=region)
@@ -952,6 +969,8 @@ class VideoEnrichmentEngine:
         for rail in ("similar", "recommendations"):
             if d.get(rail):
                 d[rail] = self._stamp_owned(list(d[rail]))
+        if d.get("collection"):
+            d["collection"] = self._stamp_collection(d["collection"])
         return d
 
     def poster_options(self, kind, tmdb_id) -> list:

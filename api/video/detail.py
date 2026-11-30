@@ -95,9 +95,10 @@ def register_routes(bp):
                     return jsonify({"success": False, "error": "%s must be a list" % key}), 400
                 fields[key] = body[key]
         if kind == "show" and "pack_preference" in body:
-            if str(body["pack_preference"]) not in ("auto", "prefer", "never"):
+            valid_prefs = ("auto", "prefer", "prefer_packs", "prefer_episodes", "packs_only", "episodes_only", "never")
+            if str(body["pack_preference"]) not in valid_prefs:
                 return jsonify({"success": False,
-                                "error": "pack_preference must be auto|prefer|never"}), 400
+                                "error": "pack_preference must be auto|prefer_packs|prefer_episodes|packs_only|episodes_only"}), 400
             fields["pack_preference"] = body["pack_preference"]
         if not fields:
             return jsonify({"success": False, "error": "nothing to set"}), 400

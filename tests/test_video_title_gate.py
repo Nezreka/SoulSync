@@ -157,3 +157,22 @@ def test_evaluate_release_without_want_title_keeps_old_behavior():
     parsed = parse_release("The.Cloverfield.Paradox.2018.1080p.WEBRip.x265-PS")
     v = evaluate_release(parsed, _PROFILE, scope="movie", want_year=2017)
     assert v["accepted"] is True     # only the year gate ran (2018 within 2017..2018)
+
+
+# ── a library's bonus folder is not the show's name ─────────────────────────
+
+def test_a_bonus_folder_does_not_make_a_file_an_episode_of_that_show():
+    # a search for the show "Extras" (2005) took this Attack on Titan special
+    path = (r"@@kbadi\Television\2009-2024 Attack on Titan\Extras"
+            r"/Attack on Titan - S00E15 - No Regrets (Part 1) [Bluray-1080p].mp4")
+    assert not titles_match(path, "Extras", 2005)
+
+
+def test_the_show_extras_still_matches_its_own_files():
+    assert titles_match(r"TV\Extras (2005)\Season 2/Extras - S02E05 - Sir Ian McKellen.mkv", "Extras", 2005)
+    assert titles_match("Extras.S02E06.1080p.HMAX.WEB-DL.DD2.0.H.264-PeDRO", "Extras", 2005)
+
+
+def test_a_bonus_folder_still_names_the_show_when_the_file_does_not():
+    # nothing else names a show here, so the folder may
+    assert titles_match(r"TV\Extras\Season 1/S01E01.mkv", "Extras", 2005)

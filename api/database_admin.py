@@ -276,6 +276,14 @@ def _db_update_finished_callback(total_artists, total_albums, total_tracks, succ
         summary += f" | {removed_artists} artists, {removed_albums} albums removed"
     add_activity_item("", "Database Update Complete", summary, "Now")
 
+    # #2332: a secondary library folder whose music the server stopped
+    # returning (its account lost access) gets a warning, once
+    try:
+        from core.library_rules import after_scan as _secondary_after_scan
+        _secondary_after_scan(get_database())
+    except Exception as e:
+        logger.debug("secondary library check after scan failed: %s", e)
+
     # the dashboard's library counts are cached; a scan just changed them
     try:
         from database.music_database import MusicDatabase
@@ -377,8 +385,13 @@ def _background_workers():
         'deezer': _deezer_worker(), 'audiodb': _audiodb_worker(), 'discogs': _discogs_worker(), 'lastfm': _lastfm_worker(),
         'genius': _genius_worker(), 'tidal': _tidal_enrichment_worker(), 'qobuz': _qobuz_enrichment_worker(),
         'amazon': _amazon_worker(), 'repair': _repair_worker(), 'soulid': _soulid_worker(), 'jiosaavn': _jiosaavn_worker(),
-        'bandcamp': _bandcamp_worker(),
+        'bandcamp': _bandcamp_worker(), 'loudness': _loudness_worker(),
     }
+
+
+def _loudness_worker():
+    from core.library2.loudness_worker import get_worker
+    return get_worker()
 
 
 # a playlist sync takes the same hold (core/discovery/sync.py), so the two
@@ -500,12 +513,32 @@ def _other_folders_words(other) -> str:
     return words
 
 
+def _readable_audio(file_path) -> bool:
+    """the file opens as audio and has a length. a file that doesn't (zeroed
+    by a copy that never finished, cut short, not audio at all) has no tags
+    to read, and indexing it anyway filed it as a one-song album under
+    "Unknown Artist" that nothing could play"""
+    try:
+        import mutagen
+        audio = mutagen.File(file_path)
+    except Exception:  # noqa: BLE001 - unreadable is the answer
+        return False
+    info = getattr(audio, "info", None) if audio is not None else None
+    return bool(info is not None and (getattr(info, "length", 0) or 0) > 0)
+
+
 def _index_untracked_in_place(db, paths, label):
     """index files the library doesn't know, where they sit, through the
-    native import writer. returns (new file ids, failed)."""
+    native import writer. a file that isn't readable audio is left out and
+    named in the log. returns (new file ids, failed)."""
     from core.library2.autolink import link_download_into_library_v2
     new_ids, failed = [], 0
+    damaged = []
     for index, file_path in enumerate(paths, 1):
+        if not _readable_audio(file_path):
+            damaged.append(file_path)
+            failed += 1
+            continue
         try:
             file_id = link_download_into_library_v2(
                 {'_final_processed_path': file_path, '_download_username': 'standalone_refresh',
@@ -519,6 +552,13 @@ def _index_untracked_in_place(db, paths, label):
             logger.error("[%s] Could not import %s: %s", label, file_path, exc)
         if index % 50 == 0:
             _db_update_phase_callback(f'Indexing new files... {index}/{len(paths)}')
+    if damaged:
+        shown = "; ".join(damaged[:10]) + (f" and {len(damaged) - 10} more" if len(damaged) > 10 else "")
+        logger.warning("[%s] %d files aren't readable audio and were left out (damaged or not audio): %s",
+                       label, len(damaged), shown)
+        add_activity_item("", f"{label}: damaged files left out",
+                          f"{len(damaged)} files in your music folder aren't readable audio, so they "
+                          f"weren't added: {shown}", "Now")
     return new_ids, failed
 
 
@@ -553,9 +593,11 @@ def _run_soulsync_full_refresh(incremental=False):
         db = get_database()
 
         _db_update_phase_callback('Scanning music library folder...')
+        from core.repair_jobs.base import walk_library
+
         audio_exts = {'.mp3', '.flac', '.ogg', '.opus', '.m4a', '.aac', '.wav', '.wma', '.aiff', '.aif', '.ape'}
         audio_files = []
-        for root, _dirs, files in os.walk(transfer_path):
+        for root, _dirs, files in walk_library(transfer_path):
             _skip_hidden_dirs(_dirs)
             for fname in files:
                 if os.path.splitext(fname)[1].lower() in audio_exts:
@@ -718,9 +760,11 @@ def _run_soulsync_deep_scan():
         _db_update_phase_callback('scanning')
 
         # Phase 1: Collect all audio files in Transfer
+        from core.repair_jobs.base import is_internal_transfer_dir, walk_library
+
         audio_extensions = {'.mp3', '.flac', '.ogg', '.opus', '.m4a', '.aac', '.wav', '.wma', '.aiff', '.aif', '.ape'}
         transfer_files = set()
-        for root, _dirs, files in os.walk(transfer_path):
+        for root, _dirs, files in walk_library(transfer_path):
             _skip_hidden_dirs(_dirs)
             for filename in files:
                 if os.path.splitext(filename)[1].lower() in audio_extensions:
@@ -834,6 +878,8 @@ def _run_soulsync_deep_scan():
             for root, dirs, _files in os.walk(transfer_path, topdown=False):
                 for d in dirs:
                     dir_path = os.path.join(root, d)
+                    if is_internal_transfer_dir(dir_path, transfer_path):
+                        continue
                     try:
                         if not os.listdir(dir_path):
                             os.rmdir(dir_path)
@@ -1595,6 +1641,103 @@ def restore_backup_endpoint(filename):
         return jsonify(result)
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
+
+# ── a damaged database: its health, and the repair ─────────────────────────
+
+_health_running = threading.Lock()
+
+
+def _db_path():
+    return os.environ.get('DATABASE_PATH', 'database/music_library.db')
+
+
+def _check_health_in_background():
+    """a full check of a large file takes a while: it runs off the request"""
+    from core import db_repair
+    if not _health_running.acquire(blocking=False):
+        return
+
+    def run():
+        try:
+            db_repair.check(_db_path())
+        except Exception:  # noqa: BLE001
+            logger.exception("database health check failed to run")
+        finally:
+            _health_running.release()
+    threading.Thread(target=run, name="db-health-check", daemon=True).start()
+
+
+@bp.route('/api/database/health', methods=['GET'])
+@admin_only
+def database_health():
+    """{healthy: true|false|null, detail, checked_at, checking}. the answer the
+    last backup or check gave; ?check=1 (or none known yet, or one over six
+    hours old) starts a fresh one in the background"""
+    from core import db_repair
+    health = db_repair.last_health()
+    stale = health["checked_at"] is None or time.time() - health["checked_at"] > 6 * 3600
+    if request.args.get('check') == '1' or stale:
+        _check_health_in_background()
+    return jsonify({"success": True, **health, "checking": _health_running.locked(),
+                    "repair_tool": bool(db_repair.sqlite_cli())})
+
+
+@bp.route('/api/database/repair', methods=['POST'])
+@admin_only
+def repair_database():
+    """repair a damaged database: the damaged files are kept first (raw, in
+    their own folder), a repaired copy is made and checked, and only then
+    swapped in, the way a restore is. when it can't be repaired the answer
+    names the newest healthy backup to restore instead."""
+    from core import db_integrity as dbi
+    from core import db_repair
+    db_path = _db_path()
+    db_dir = os.path.dirname(db_path)
+    health = db_repair.check(db_path)
+    if health["healthy"]:
+        return jsonify({"success": True, "healthy": True,
+                        "message": "Your database passed its check. There is nothing to repair."})
+    if not dbi.backup_lock.acquire(blocking=False):
+        return jsonify({"success": False, "busy": True,
+                        "error": "A backup or restore is running. Try again when it finishes."}), 409
+    try:
+        try:
+            kept = db_repair.keep_damaged(db_path)
+        except OSError as e:
+            return jsonify({"success": False,
+                            "error": f"Couldn't keep a copy of the damaged files first, so nothing was "
+                                     f"changed. {e}"}), 507
+        stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+        repaired = os.path.join(db_dir, f"music_library.db.repaired_{stamp}")
+        result = db_repair.rebuild(db_path, repaired)
+        if not result["ok"]:
+            backup = db_repair.newest_healthy_backup(db_path)
+            logger.warning("database repair failed: %s", result["detail"])
+            return jsonify({"success": False, "repaired": False, "kept": os.path.basename(kept),
+                            "error": result["detail"], "missing_tables": result["missing_tables"],
+                            "backup": backup}), 422
+        # swapped in the way a restore is: every connection closed, the file
+        # replaced, the old -wal and -shm (part of the damage) gone, the
+        # migrations and settings read again
+        from database.music_database import close_database, get_database
+        close_database()
+        os.replace(repaired, db_path)
+        for side in ('-wal', '-shm'):
+            try:
+                os.remove(db_path + side)
+            except OSError:
+                pass
+        _forget_database_initialized(db_path)
+    finally:
+        dbi.backup_lock.release()
+    _reload_config_after_restore()
+    get_database()
+    after = db_repair.check(db_path)
+    logger.info("database repaired (%s); damaged files kept in %s", result["method"], kept)
+    return jsonify({"success": True, "repaired": True, "method": result["method"],
+                    "message": result["detail"], "kept": os.path.basename(kept),
+                    "healthy": after["healthy"]})
+
 
 @bp.route('/api/database/companions', methods=['GET'])
 @admin_only

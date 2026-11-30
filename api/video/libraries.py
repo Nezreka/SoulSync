@@ -2,9 +2,10 @@
 
 GET  /api/video/libraries -> discover the active server's Movies/TV libraries
                              + the user's current selection.
-POST /api/video/libraries -> save {movies, tv, tv_more?, anime?} (library titles)
-                             for the active server. The scanner then reads only
-                             those: the main TV pick plus ``tv_more``. ``anime``
+POST /api/video/libraries -> save {movies, movies_more?, tv, tv_more?, anime?, home_more?}
+                             (library titles) for the active server. The scanner
+                             then reads only those: each main pick plus its
+                             ``*_more`` list. ``anime``
                              marks TV libraries whose shows are anime.
 """
 
@@ -15,9 +16,58 @@ from flask import jsonify, request
 from utils.logging_config import get_logger
 
 logger = get_logger("video_api.libraries")
+_unread_checked = False
+_asked: set = set()   # libraries queued this run, so a save never re-queues one
+
+
+def _start_library_scans(db, server, before) -> list:
+    """read each newly switched on movie / tv library in the background
+    (core/video/library_scan.py). the names of those started."""
+    from core.video import library_scan
+    from core.video.sources import video_jellyfin_config, video_plex_config
+    if server not in ("plex", "jellyfin"):
+        return []
+    after = db.get_library_selection(server)
+    new = library_scan.added(before, after)
+    # one switched on before it was read on switch-on: read it once this run
+    new += [p for p in library_scan.unread_extras(db, after)
+            if p not in new and p not in _asked]
+    cfg = video_plex_config(db) if server == "plex" else video_jellyfin_config(db)
+    if not cfg.get("base_url"):
+        if new:
+            logger.info("video libraries switched on but no %s address is set, so not read yet: %s",
+                        server, ", ".join(t for _k, t in new))
+        return []
+    # never on the request: the scan runs on its own thread
+    _asked.update(new)
+    library_scan.start(db, new, keep=library_scan.picks(after))
+    if new:
+        logger.info("video libraries switched on, reading now: %s", ", ".join(t for _k, t in new))
+    return [t for _k, t in new]
 
 
 def register_routes(bp):
+    # one library being read after it was switched on (core/video/library_scan)
+    @bp.route("/libraries/scan", methods=["GET"])
+    def video_library_scans():
+        from core.video import library_scan
+        global _unread_checked
+        # once per run: an extra library switched on before it was read when
+        # switched on is read now, so nobody has to switch it off and on
+        if not _unread_checked:
+            _unread_checked = True
+            try:
+                from core.video.sources import resolve_video_server
+
+                from . import get_video_db
+                db = get_video_db()
+                server = resolve_video_server()
+                if server:
+                    _start_library_scans(db, server, db.get_library_selection(server))
+            except Exception:  # noqa: BLE001 - the status still answers
+                logger.debug("unread library check failed", exc_info=True)
+        return jsonify({"scans": library_scan.status()})
+
     # your library's folders (core/video/drive_map): every folder the server's
     # libraries read and where soulsync reaches it. under /libraries so the
     # admin-only guard covers it.
@@ -135,6 +185,8 @@ def register_routes(bp):
                                     libs.get("server"), libs, get_video_db().get_library_selection(server),
                                     db=get_video_db())
                                 if server else {"movies": None, "tv": None})
+            from core.video import library_scan
+            libs["scans"] = library_scan.status()
             return jsonify(libs)
         except Exception:
             logger.exception("Failed to list video libraries")
@@ -296,14 +348,22 @@ def register_routes(bp):
                 v = v or ""
                 return ("•" * 12) if v else ""
 
-            pu, pt, p_inh = view("video_plex_url", "video_plex_token", video_plex_config(db))
-            ju, jk, j_inh = view("video_jellyfin_url", "video_jellyfin_key",
-                                 video_jellyfin_config(db))
+            p_eff, j_eff = video_plex_config(db), video_jellyfin_config(db)
+            pu, pt, p_inh = view("video_plex_url", "video_plex_token", p_eff)
+            ju, jk, j_inh = view("video_jellyfin_url", "video_jellyfin_key", j_eff)
+
+            def in_use(eff):
+                """the connection video really uses is whole (its own when both
+                halves are saved, else music's). a half-filled own one is
+                ignored by the connection, so the form can show a half while
+                video still works through music's"""
+                return {"ready": bool(eff.get("base_url") and (eff.get("token") or eff.get("api_key"))),
+                        "source": eff.get("source") or "music"}
             return jsonify({
                 "plex": {"base_url": pu, "token": mask(pt),
-                         "has_token": bool(pt), "inherited": p_inh},
+                         "has_token": bool(pt), "inherited": p_inh, "in_use": in_use(p_eff)},
                 "jellyfin": {"base_url": ju, "api_key": mask(jk),
-                             "has_key": bool(jk), "inherited": j_inh},
+                             "has_key": bool(jk), "inherited": j_inh, "in_use": in_use(j_eff)},
             })
         except Exception:
             logger.exception("video server-config get failed")
@@ -408,13 +468,28 @@ def register_routes(bp):
             server = resolve_video_server()
             if not server:
                 return jsonify({"error": "no video server"}), 400
-            # tv_more / anime are optional: an older client that sends only
-            # movies + tv leaves them as they are
+            # movies_more / tv_more / anime are optional: an older client that
+            # sends only movies + tv leaves them as they are
+            def listed(key):
+                return body.get(key) if isinstance(body.get(key), list) else None
+            before = get_video_db().get_library_selection(server)
             get_video_db().set_library_selection(
                 server, body.get("movies"), body.get("tv"),
-                tv_more=body.get("tv_more") if isinstance(body.get("tv_more"), list) else None,
-                anime=body.get("anime") if isinstance(body.get("anime"), list) else None)
-            return jsonify({"status": "saved", "server": server})
+                tv_more=listed("tv_more"), anime=listed("anime"),
+                movies_more=listed("movies_more"), home_more=listed("home_more"))
+            if listed("home_more") is not None:
+                # a home video library switched on is read now, not at the next scan
+                from core.video import home_videos
+                home_videos.scan_async(get_video_db())
+            # a movie or tv library switched on is read now, just that one,
+            # not at the next scan. one switched off: nothing is deleted
+            from core.video import library_scan
+            started = _start_library_scans(get_video_db(), server, before)
+            # the folders list follows the picks at once, not in 10 minutes
+            from core.video import drive_map
+            drive_map.forget_server_folders()
+            return jsonify({"status": "saved", "server": server, "started": started,
+                            "scans": library_scan.status()})
         except Exception:
             logger.exception("Failed to save video library selection")
             return jsonify({"error": "Failed to save selection"}), 500

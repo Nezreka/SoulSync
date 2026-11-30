@@ -1,19 +1,17 @@
-**SoulSync 3.6.9 is out** :musical_note:
+**SoulSync 3.7.1 is out** :musical_note:
 
-**Heads up.** The auth proxy header is now ignored until you add your proxy's address under Settings > System > Security > Trusted proxy addresses. Until then people get the PIN screen.
+**Live TV & DVR.** Connect HDHomeRun tuners, M3U/IPTV playlists and XMLTV guides with a shared HLS relay, timeshift pause/rewind buffer, and DVR recording rules that land straight in your library.
 
-**The player.** Open the player from the sidebar and everything you own plays in one full-screen app: music, movies, TV, YouTube, audiobooks and podcasts. A home each profile arranges, a TV guide of channels made from your library, SoulSync's own playlists with Get what you don't have, transcoding for files a browser can't play, synced lyrics, watching now and a watchlist.
+**Hardware transcoding, HLS VOD & Trickplay.** Real GPU probing (NVENC, VAAPI, QSV, VideoToolbox) with CPU fallback, segmented HLS VOD quality switching (Original down to 360p), automatic HDR tonemapping, chapter thumbnails, skip intro/recap/credits/commercials, and `.trickplay` seek previews.
 
-**Settings, rebuilt.** Nine tabs with pills, side sheets for every source and service, one search over every label, and a save status that says what's holding a save.
+**AI Subtitles & Music Analysis.** Dedicated Whisper subtitle queue, ffsubsync auto-sync and translation. Music gets waveforms, BPM/key, Sweet Fades, Sonic Radio and ReplayGain volume levelling everywhere.
 
-**Music apps.** Any Subsonic or OpenSubsonic app can play from SoulSync as one profile, with conversion for mobile data. Pair it from the new Settings > Devices.
+**Player & Big-Library Speed.** Auto-play next episode/collection movie, Video Playlists, in-app trailers, two-way Plex/Jellyfin Continue Watching & watched sync, Live Channels & Playlists in search, Holiday Music in-season routing (#2332), and big SQLite index + cache speedups (~120-250ms Discover playlists).
 
-**Folder watching.** Off by default. Turn it on in Settings > Library > Folders: local disks are watched live, network shares on a timer.
+**SoulSync Player App 0.5.5.** Brings the HLS VOD quality picker, Trickplay scrub previews, real Live TV in the Guide, in-app trailers, Video Playlists, AI subtitles, watched offline auto-delete (#2340), Music Playlists hub overhaul, and TV D-pad Back-focus restoration to Android & Shield TV.
+Release 0.5.5: <https://github.com/Nezreka/soulsync-mobile-app/releases/tag/v0.5.5>
+Latest APK: <https://github.com/Nezreka/soulsync-mobile-app/releases/latest>
 
-**Library and listening.** A coverage check for your media server's folders, Spotify history import, your own plays on every artist page, a full Discover for new profiles, Your Year extras, blends that need consent and filled tags.
-
-**Downloads.** Downloads wait out a lost Soulseek login, near-misses clear themselves, and Lidarr gets album requests as one album (thanks savemosca, #2219, #2225, #2226).
-
-**Fixes.** Releases stay whole under their first artist (thanks Ericsson, #2239, #2240), manual search for TV shows (thanks Thibs, #2233), the move a track dialog (thanks Vidariondr, #2241), dead files and playlist readback (thanks carlosjfcasero), the download chain and streaming imports (thanks PfannkuchenWolf), Greek and Cyrillic names (thanks selimovd), big wishlists (thanks xcrittpm), and more. First loads are about 3 MB instead of 16.
+**Downloads & Library.** Multiple download client instances with per-library routing (#2336), whole-album quality upgrades, Subsonic on-the-fly streaming (#2341), opt-in MusicBrainz/AcoustID give-back (#2335), native rating badges (#2327), and fixes across #2328 to #2344.
 
 Full notes on GitHub.

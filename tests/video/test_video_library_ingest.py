@@ -369,7 +369,7 @@ def test_nothing_is_pushed_to_a_server_that_doesnt_have_the_title_yet(env):
 
     from core.video import metadata as med
     assert med.set_watched(db, "movie", mid, True, source=_Plex()) == \
-        {"ok": True, "watched": True, "pushed": False}
+        {"ok": True, "watched": True, "pushed": False, "on_server": False}
     assert med.edit_item(db, "movie", mid, {"tagline": "Free your mind"}, source=_Plex())["pushed"] is False
     # once plex has it, pushes go to plex's id
     db.upsert_movie("plex", _plex_movie())

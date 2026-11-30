@@ -22,6 +22,7 @@ import json
 import os
 import re
 import shutil
+import threading
 import uuid
 from typing import Any, Callable
 
@@ -146,6 +147,7 @@ def _ctx(dl: dict) -> dict:
         "video_title": sc.get("video_title"),
         "published_at": sc.get("published_at"),
         "youtube_id": sc.get("youtube_id"),
+        "picked_by_user": bool(sc.get("picked_by_user")),
         # the scene (TVDB) numbering, when it differs (core/video/numbering.py)
         "alt_season": sc.get("alt_season"),
         "alt_episode": sc.get("alt_episode"),
@@ -245,6 +247,33 @@ def _reject(reason: str, bad_release: bool = False) -> dict:
     return {"action": "reject", "reason": reason, "manual": True, "bad_release": bad_release}
 
 
+def _names_other_title(dl: dict, name: str, probe: dict | None, want_titles: Any) -> str | None:
+    """the title a download names when it is not the one wanted, or None.
+
+    the search gate checks the release name, but a grab can get past it (a
+    hand pick, an alias that once folded wrong) and then The.100.S01E01 was
+    filed as 100 Days of Deception. so the import checks again: the release
+    name, the file's own name and the title tag inside the file. a file name
+    or tag only counts when it carries SxxExx or a year beside the title, so
+    'ep01.mkv' or a tag of 'Pilot' never refuse a good file."""
+    titles = want_titles
+    if not titles:
+        titles = _search_ctx(dl).get("titles")
+    if not titles:
+        return None
+    from core.video.release_parse import extract_title, title_region_year, titles_match
+    year = _ctx(dl).get("year")
+    names = [dl.get("release_title")]
+    for extra in (name, (probe or {}).get("container_title")):
+        p = parse_release(extra) if extra else {}
+        if p.get("season") is not None or title_region_year(extra):
+            names.append(extra)
+    for n in names:
+        if n and not titles_match(n, titles, year):
+            return extract_title(n) or str(n)
+    return None
+
+
 def _existing_match(scope: str, dest_dir: str, ctx: dict, list_dir: Callable) -> str | None:
     """The basename of a file ALREADY in the destination folder that represents this
     same item (any video for a movie; a matching SxxExx for an episode), or None.
@@ -281,6 +310,17 @@ def _fallback_ids(dl: dict, override: dict, force: bool) -> dict:
     return {"tmdb_id": mid} if (mid and src == "tmdb") else {}
 
 
+def _absolute(absolute_of, scope, season, episode):
+    """an episode's absolute number for $absolute, or None. never raises: a
+    number is a naming nicety, never a reason to fail an import."""
+    if scope != "episode" or absolute_of is None or season is None or episode is None:
+        return None
+    try:
+        return absolute_of(season, episode)
+    except Exception:   # noqa: BLE001 - see above
+        return None
+
+
 def _naming_year(ctx_year, ids):
     """The year the template names a title by: the grab's own, else the one
     resolved for the title (``ids['year']``). Empty values count as missing."""
@@ -294,7 +334,10 @@ def plan_import(dl: dict, src_path: str, *, list_dir: Callable, probe: dict | No
                 override: dict | None = None, library_dir: str | None = None,
                 expected_duration_sec: float | None = None,
                 ids: dict | None = None, series_name: str | None = None,
-                locked: bool = False) -> dict:
+                locked: bool = False,
+                absolute_of: Callable[[Any, Any], Any] | None = None,
+                series_type: str | None = None,
+                want_titles: Any = None) -> dict:
     """Decide what to do with a finished download. Returns one of:
 
       {"action": "import",  "dest": {...}, "quality_label": str}
@@ -312,7 +355,13 @@ def plan_import(dl: dict, src_path: str, *, list_dir: Callable, probe: dict | No
     tokens (an episode's are its show's); None = only a TMDB id we're sure of.
     ``series_name`` is what $series renders as for a show the library does not
     own yet, when its plain title's folder is already another show's
-    (core.video.show_folder, #2052); None = the title.
+    (core.video.show_folder, #2052); None = the title. ``absolute_of(season,
+    episode)`` gives an episode's absolute number for $absolute (None when
+    it isn't known); None = $absolute renders empty. ``series_type`` is the
+    show's routing type: 'anime' names the episode by the anime episode
+    template when one is set. ``want_titles`` are every name the title goes
+    by (its own, TMDB's aliases, yours); None = the search context's list.
+    a release or file that names a different show is refused.
 
     MANUAL placement: ``force=True`` with an ``override`` ({scope, title, year, season,
     episode, episode_title, target_dir, media_id}) trusts the user's chosen identity —
@@ -320,7 +369,7 @@ def plan_import(dl: dict, src_path: str, *, list_dir: Callable, probe: dict | No
     files the file exactly where they said, replacing any worse copy. ffprobe is still
     used for the true resolution, but never to reject."""
     dl = dl or {}
-    settings = organization.normalize(settings)
+    settings = organization.for_series_type(organization.normalize(settings), series_type)
     override = override or {}
     scope = str(override.get("scope") or _scope_of(dl)).lower() if force else _scope_of(dl)
     name = basename_of(src_path)
@@ -342,6 +391,11 @@ def plan_import(dl: dict, src_path: str, *, list_dir: Callable, probe: dict | No
             return _reject("Looks like a sample, not the feature", bad_release=True)
         if scope not in ("movie", "episode", "youtube"):
             return _reject("Season/complete packs need manual import")
+        if scope in ("movie", "episode") and not ctx.get("picked_by_user"):
+            other = _names_other_title(dl, name, probe, want_titles)
+            if other:
+                return _reject("This is %s, not %s" % (other, ctx.get("title") or "this title"),
+                               bad_release=True)
         if scope == "episode":
             if ctx.get("season") is None or ctx.get("episode") is None:
                 return _reject("Missing season/episode info")
@@ -466,6 +520,8 @@ def plan_import(dl: dict, src_path: str, *, list_dir: Callable, probe: dict | No
             "season": ctx.get("season"),
             "episode": ep, "episode_end": ep_end, "episode_title": ctx.get("episode_title"),
             "air_date": ctx.get("air_date"),
+            "absolute": _absolute(absolute_of, scope, ctx.get("season"), ep),
+            "absolute_end": _absolute(absolute_of, scope, ctx.get("season"), ep_end),
             "quality": quality, "resolution": parsed.get("resolution"),
             "source": parsed.get("source"), "codec": parsed.get("codec"),
             "audio_languages": (probe or {}).get("audio_languages"),
@@ -571,7 +627,9 @@ def run_import(dl: dict, src_path: str, *, fs: Any, prober: Callable | None = No
                recycle: Callable | None = None,
                expected_duration_sec: float | None = None,
                plan: dict | None = None, ids: dict | None = None,
-               series_name: str | None = None, locked: bool = False) -> dict:
+               series_name: str | None = None, locked: bool = False,
+               absolute_of: Callable[[Any, Any], Any] | None = None,
+               series_type: str | None = None) -> dict:
     """Execute the import and return a DB patch dict for the download row.
 
     ``fs`` is an injected facade with: ``list_dir(dir)->iterable[name]``,
@@ -605,7 +663,8 @@ def run_import(dl: dict, src_path: str, *, fs: Any, prober: Callable | None = No
         plan = plan_import(dl, src_path, list_dir=fs.list_dir, probe=probe_info,
                            settings=settings, force=force, override=override,
                            library_dir=library_dir, expected_duration_sec=expected_duration_sec,
-                           ids=ids, series_name=series_name, locked=locked)
+                           ids=ids, series_name=series_name, locked=locked,
+                           absolute_of=absolute_of, series_type=series_type)
     if plan["action"] == "reject":
         # Leave the file where it is; remember WHERE so manual import can find it.
         # _bad_release is transient (stripped by update_video_download): it tells
@@ -672,6 +731,53 @@ def run_import(dl: dict, src_path: str, *, fs: Any, prober: Callable | None = No
     return patch
 
 
+_UMASK_LOCK = threading.Lock()
+
+
+def _current_umask() -> int:
+    """Read the process umask without racing other threads on Linux."""
+    try:
+        with open("/proc/self/status", encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("Umask:"):
+                    return int(line.split(":", 1)[1].strip(), 8)
+    except OSError:
+        pass
+    with _UMASK_LOCK:
+        umask = os.umask(0o022)
+        os.umask(umask)
+        return umask
+
+
+def ensure_accessible_mode(path: str) -> None:
+    """Repair broken file permissions (such as mode 000 from a torrent client or
+    archive extractor) using the process's active UMASK so SoulSync and media
+    servers can always read imported files. Best-effort on SMB/NFS shares."""
+    if os.name == "nt":
+        return
+    try:
+        st = os.stat(path)
+        if (st.st_mode & 0o600) == 0o600:
+            return
+        umask = _current_umask()
+        want = 0o666 & ~umask
+        if (want & 0o600) != 0o600:
+            want |= 0o644
+        os.chmod(path, want)
+    except OSError as e:
+        logger.debug("video import: could not adjust permissions on %s (%s)", os.path.basename(str(path)), e)
+
+
+def _copy_timestamps_only(src: str, dst: str) -> None:
+    """Copy atime/mtime without copying broken source permission bits like 000."""
+    try:
+        st = os.stat(src)
+        os.utime(dst, (st.st_atime, st.st_mtime))
+    except OSError as e:
+        logger.info("video import: kept the copy of %s without its timestamps (%s)",
+                    os.path.basename(str(dst)), e)
+
+
 def atomic_verified_copy(src: str, dst: str) -> None:
     """Copy ``src`` to ``dst`` without ever exposing a partial file at the
     final name, and refuse to accept a short copy.
@@ -694,16 +800,11 @@ def atomic_verified_copy(src: str, dst: str) -> None:
     tmp = os.path.join(os.path.dirname(d) or ".",
                        os.path.basename(d) + ".tmp." + uuid.uuid4().hex[:8])
     try:
-        # the data first, then the metadata as a courtesy. copy2 did both, and
-        # on shares that refuse chmod/utime/xattrs (unraid shfs, nfs with squash,
-        # smb) the metadata step raised "[Errno 13] Permission denied" AFTER the
-        # data was safely copied, failing an import that had worked (a user's report, sept 25 2026)
+        # copy bytes first, then timestamps only (never copystat mode bits: a
+        # torrent download with mode 000 would stamp 000 onto the library copy).
         shutil.copyfile(src, tmp)
-        try:
-            shutil.copystat(src, tmp)
-        except OSError as e:
-            logger.info("video import: kept the copy of %s without its timestamps/permissions (%s)",
-                        os.path.basename(d), e)
+        _copy_timestamps_only(src, tmp)
+        ensure_accessible_mode(tmp)
         src_size = os.path.getsize(src)
         tmp_size = os.path.getsize(tmp)
         if src_size != tmp_size:
@@ -729,6 +830,7 @@ def atomic_verified_move(src: str, dst: str) -> None:
     os.makedirs(os.path.dirname(str(dst)) or ".", exist_ok=True)
     try:
         os.replace(str(src), str(dst))
+        ensure_accessible_mode(str(dst))
         return
     except OSError as e:
         if getattr(e, "errno", None) != errno.EXDEV:

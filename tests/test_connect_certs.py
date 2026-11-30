@@ -209,3 +209,30 @@ def test_ct_watch_flags_only_unknown_serials():
     flagged = ctwatch.check_ct_log("abc", {"beef"}, StubGet())
     assert len(flagged) == 1
     assert ctwatch.check_ct_log("abc", {"beef", "0bad"}, StubGet()) == []
+
+
+def test_a_renewal_keeps_the_key_the_apps_learned(tmp_path):
+    # paired apps pin the certificate, and accept a renewal only when it carries
+    # the key they learned from it (soulsync-mobile-app KeyPinStore). a renewal
+    # under a new key would lock every paired device out, so the key must stay.
+    from cryptography.hazmat.primitives import serialization
+
+    def key_der(store):
+        return store.leaf().public_key().public_bytes(
+            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+
+    identity = ServerIdentity(key=bytes([9] * 32).hex())
+    account_key = ec.generate_private_key(ec.SECP256R1())
+    store = CertificateStore(tmp_path)
+    broker, _ = make_broker(identity)
+    assert ensure_certificate(store, dns_id_value="abc123", broker=broker,
+                              directory_url="https://ca.test/directory", http=FakeCA(cert_days=10),
+                              account_key=account_key) is True
+    first_cert, first_key = store.fingerprint(), key_der(store)
+
+    broker2, _ = make_broker(identity)
+    assert ensure_certificate(store, dns_id_value="abc123", broker=broker2,
+                              directory_url="https://ca.test/directory", http=FakeCA(cert_days=90),
+                              account_key=account_key) is True   # 10 days left: renewed
+    assert store.fingerprint() != first_cert
+    assert key_der(store) == first_key

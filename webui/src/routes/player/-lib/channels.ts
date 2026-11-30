@@ -10,7 +10,13 @@
 
 import { appURL } from '@/platform/url-base';
 
-import type { CatalogMovie, CatalogShow, CatalogYoutube, VideoCatalog } from '../-player.types';
+import type {
+  CatalogHome,
+  CatalogMovie,
+  CatalogShow,
+  CatalogYoutube,
+  VideoCatalog,
+} from '../-player.types';
 import type { GuideItem, ScheduleOptions } from './schedule';
 
 import { youtubeThumb } from './images';
@@ -28,6 +34,7 @@ export type ChannelKind =
   | 'playlist'
   | 'rule'
   | 'server'
+  | 'live'
   | 'music'
   | 'vibe';
 
@@ -41,6 +48,8 @@ export interface Channel {
   ordered?: boolean;
   /** songs: the grid shows blocks, not three-minute slivers */
   music?: boolean;
+  /** live TV channel id from /api/live/channels (tuned via /api/live/tune) */
+  liveChannelId?: string;
   /** the classic guide channel number, given once the list is sorted */
   number?: number;
   /** how it's programmed for this profile (what it has seen, day parts): the guide and the tuner alike */
@@ -105,6 +114,19 @@ export function episodeItems(show: CatalogShow): GuideItem[] {
   }));
   episodeCache.set(show, items);
   return items;
+}
+
+/** a home video as a guide item */
+export function homeGuideItem(video: CatalogHome): GuideItem {
+  return {
+    key: `home:${video.id}`,
+    title: video.title,
+    subtitle: video.album || undefined,
+    seconds: video.duration_s ?? 0,
+    art: video.thumb_url ? appURL(video.thumb_url) : null,
+    kind: 'home',
+    href: '/player/home-videos',
+  };
 }
 
 export function youtubeItem(video: CatalogYoutube): GuideItem {
@@ -218,6 +240,14 @@ export function autoChannels(
     kind: 'type',
     blurb: 'your downloaded videos',
     pool: youtube.map(youtubeItem),
+  });
+  // home libraries an admin switched into the guide (off by default)
+  add(out, {
+    id: 'type-home',
+    name: 'Home videos',
+    kind: 'type',
+    blurb: 'your own clips',
+    pool: (catalog.home ?? []).map(homeGuideItem),
   });
   const music = musicTypeChannel(tracks);
   if (music) out.push(music);

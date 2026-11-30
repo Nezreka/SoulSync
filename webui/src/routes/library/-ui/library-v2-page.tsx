@@ -255,6 +255,7 @@ import {
   historyTree,
   summarizeRecentHistory,
 } from './history-groups';
+import { HolidayFlag } from './holiday-flag';
 import { InteractiveSearchModal } from './interactive-search';
 import { ArtistBulkBar, SelectBox, useArtistSelection, type ArtistSelection } from './library-bulk';
 import bulkStyles from './library-bulk.module.css';
@@ -2620,6 +2621,11 @@ export function ArtistSettingsModal({
               onPreviewRetag={onPreviewRetag}
             />
             <ArtistSettingsIdentity artist={artist} watchlist={watchlist} />
+            {canWrite ? (
+              <div className={styles.metadataEditGrid}>
+                <HolidayFlag entity="artist" id={artist.id} />
+              </div>
+            ) : null}
             <AudiobookRouteSetting name={artist.name} />
           </aside>
         </div>
@@ -2944,6 +2950,13 @@ type AlbumDetailTab = 'quality' | 'metadata';
 
 function AlbumDetailModal({ album, onClose }: { album: AlbumDetailTarget; onClose: () => void }) {
   const [tab, setTab] = useState<AlbumDetailTab>('quality');
+  // #2316: a profile change keeps the window open (to go on to the metadata),
+  // so the profile shown is the album's own, read fresh after each save
+  const fresh = useQuery(libraryV2AlbumQueryOptions(album.id, { resolve: true })).data;
+  const profileId = fresh?.quality_profile?.id ?? album.quality_profile_id;
+  const profileSource = fresh?.quality_profile_source ?? album.quality_profile_source;
+  const profileExplicit = fresh?.quality_profile_explicit ?? album.quality_profile_explicit;
+  const [savedNote, setSavedNote] = useState(false);
   // #2210: a member reads the album's details; changing them is the admin's
   const canWrite = useLibraryV2CanWrite();
   return (
@@ -2969,15 +2982,22 @@ function AlbumDetailModal({ album, onClose }: { album: AlbumDetailTarget; onClos
       </div>
       <div className={styles.tabBody}>
         {tab === 'quality' ? (
-          <QualityProfilePicker
-            entity="albums"
-            id={album.id}
-            currentProfileId={album.quality_profile_id}
-            currentProfileSource={album.quality_profile_source}
-            currentProfileExplicit={album.quality_profile_explicit}
-            onSaved={onClose}
-            readOnly={!canWrite}
-          />
+          <>
+            <QualityProfilePicker
+              entity="albums"
+              id={album.id}
+              currentProfileId={profileId}
+              currentProfileSource={profileSource}
+              currentProfileExplicit={profileExplicit}
+              onSaved={() => setSavedNote(true)}
+              readOnly={!canWrite}
+            />
+            {savedNote ? (
+              <p className={styles.muted} role="status">
+                Saved. The window stays open so you can check the metadata too.
+              </p>
+            ) : null}
+          </>
         ) : null}
         {tab === 'metadata' ? (
           canWrite ? (
@@ -3266,6 +3286,7 @@ function AlbumMetadataForm({
           {busy ? 'Saving…' : 'Save'}
         </button>
       </div>
+      <HolidayFlag entity="album" id={album.id} disabled={busy} />
     </div>
   );
 }
@@ -5537,6 +5558,7 @@ function AlbumIndexView() {
       letter: search.letter,
       source: search.source,
       review: search.review,
+      holiday: search.holiday,
     }),
   );
   const albums = albumsQuery.data?.albums ?? [];
@@ -5546,7 +5568,8 @@ function AlbumIndexView() {
     search.monitored !== 'all' ||
     search.letter !== 'all' ||
     Boolean(search.source) ||
-    Boolean(search.review);
+    Boolean(search.review) ||
+    Boolean(search.holiday);
 
   return (
     <div className={styles.page}>
@@ -5978,6 +6001,8 @@ function SongIndexView() {
           query={q}
           context={q ? `Songs matching "${q}"` : 'Your songs'}
           stale={songsQuery.isPlaceholderData}
+          search={search}
+          totalCount={pagination?.total_count ?? songs.length}
           onChanged={() => void songsQuery.refetch()}
         />
       )}
@@ -14295,6 +14320,7 @@ function TrackMetadataForm({ track, onSaved }: { track: LibraryV2Track; onSaved:
           {busy ? 'Saving…' : 'Save'}
         </button>
       </div>
+      {track.id != null ? <HolidayFlag entity="track" id={track.id} disabled={busy} /> : null}
     </div>
   );
 }

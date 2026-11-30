@@ -387,22 +387,6 @@
                         <span>Video</span>
                     </button>
                 </div>
-                <!-- the player: watch and listen, a separate app (it has "Back to SoulSync") -->
-                <a class="open-player" href="{{ request.script_root }}/player" title="Open the player" data-tour="shell.open-player">
-                    <span class="open-player-key" aria-hidden="true">
-                        <svg class="open-player-icon" viewBox="0 0 24 24" fill="currentColor">
-                            <path d="M8 5.14v13.72a1 1 0 0 0 1.5.86l11.1-6.86a1 1 0 0 0 0-1.72L9.5 4.28A1 1 0 0 0 8 5.14z" />
-                        </svg>
-                    </span>
-                    <span class="open-player-text">
-                        <span class="open-player-label">Open the player</span>
-                        <span class="open-player-sub">Watch and listen</span>
-                    </span>
-                    <svg class="open-player-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                        stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <polyline points="9 6 15 12 9 18" />
-                    </svg>
-                </a>
                 <div id="profile-indicator" class="profile-indicator" data-tour="shell.profile" style="display: none;">
                     <!-- opens the quick switch menu (init.js toggleProfileQuickSwitch) -->
                     <button type="button" id="profile-indicator-button" class="profile-indicator-main"
@@ -449,6 +433,13 @@
                                 <rect x="14" y="11" width="7" height="7" rx="1" />
                             </svg></span>
                         <span class="nav-text">Dashboard</span>
+                    </a>
+                    <a class="nav-button" href="{{ request.script_root }}/player" title="Open Player" data-tour="shell.open-player">
+                        <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <polygon points="6 4 20 12 6 20 6 4" />
+                            </svg></span>
+                        <span class="nav-text">Open Player</span>
                     </a>
                     <button type="button" class="nav-section-label" data-section="find"
                         onclick="toggleNavSection(this)">
@@ -698,6 +689,13 @@
                                 <rect x="14" y="11" width="7" height="7" rx="1" />
                             </svg></span>
                         <span class="nav-text">Dashboard</span>
+                    </a>
+                    <a class="nav-button" href="{{ request.script_root }}/player" title="Open Player">
+                        <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <polygon points="6 4 20 12 6 20 6 4" />
+                            </svg></span>
+                        <span class="nav-text">Open Player</span>
                     </a>
                     <button type="button" class="nav-section-label" data-section="video-find"
                         onclick="toggleNavSection(this)">
@@ -3784,6 +3782,18 @@
             </div>
             <div class="support-projects">
                 <div class="support-projects-label">My other projects</div>
+                <a href="https://github.com/Nezreka/soulsync-mobile-app" target="_blank" rel="noopener" class="support-project">
+                    <span class="support-project-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="6.5" y="2.5" width="11" height="19" rx="2.2"/><path d="M10.5 18.5h3"/><path d="M10.6 8.4v5.2l4.2-2.6z"/>
+                        </svg>
+                    </span>
+                    <span class="support-project-text">
+                        <span class="support-project-name">SoulSync Player app</span>
+                        <span class="support-project-desc">Your server's movies, TV, music and more on Android phones, tablets and TV.</span>
+                    </span>
+                    <span class="support-project-go" aria-hidden="true">&#8599;</span>
+                </a>
                 <a href="https://github.com/Nezreka/MetaSync" target="_blank" rel="noopener" class="support-project">
                     <span class="support-project-icon" aria-hidden="true">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">

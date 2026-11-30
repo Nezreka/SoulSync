@@ -44,6 +44,8 @@ _EXPECTED_TABLES = {
     # the recording-identity pass's marks and re-pointed release tracks
     # (review 5 W2-WE-2: it reads only what changed since its last pass)
     "lib2_recording_identity_state", "lib2_recording_identity_dirty",
+    # music analysis (waveform, BPM, key, transitions, sonic similarity)
+    "lib2_track_analysis",
 }
 
 

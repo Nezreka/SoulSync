@@ -22,6 +22,7 @@ import {
   type RequestResult,
 } from '../-player.api';
 import { Comments } from '../-ui/comments';
+import { MoreButton, openContextMenu, type ContextMenuTarget } from '../-ui/context-menu';
 import {
   DetailLayout,
   ExtrasVideos,
@@ -33,12 +34,11 @@ import {
   RelatedDiscoveryRails,
   Section,
 } from '../-ui/detail';
-import { DownloadMediaButton } from '../-ui/download-button';
+import { DownloadButton } from '../-ui/download-button';
 import { Art, Badge, Hero, HScroll, PlayButton, VerdictBadge, styles as s } from '../-ui/kit';
 import { CrewList, mergeCrew, NetworkLink, VideoGenreLinks } from '../-ui/links';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
 import { playItems } from '../-ui/playback/use-player';
-import { ReportIssueButton } from '../-ui/report-issue';
 import { useSections } from '../-ui/sections';
 import { BackgroundTrailer, TrailerButton } from '../-ui/trailer';
 import {
@@ -131,6 +131,8 @@ function EpisodeRow({
   const epCrew = epExtra.data?.crew ?? [];
   const epCode = `S${String(seasonNumber).padStart(2, '0')}E${String(episode.episode_number).padStart(2, '0')}`;
   const epIssueTitle = `${showTitle} · ${epCode}${episode.title ? ` — ${episode.title}` : ''}`;
+  // not owned and not aired yet: a date after today, or no date at all
+  const upcoming = !owned && (!episode.air_date || episode.air_date.slice(0, 10) > todayIso());
   const canRequestEpisode = !owned && !!showTmdbId && showTmdbId > 0 && requestMode !== 'none';
   const handleRequestEpisode = async () => {
     if (!canRequestEpisode || !showTmdbId || reqBusy) return;
@@ -170,6 +172,19 @@ function EpisodeRow({
     reqResult?.state === 'asked' ||
     reqResult?.state === 'on-the-way' ||
     reqResult?.state === 'owned';
+  /** the row's More menu: the same one right-click and the ⋯ open */
+  const menuTarget = (): Omit<ContextMenuTarget, 'x' | 'y'> => ({
+    kind: 'episode',
+    id: String(episode.id),
+    title: epIssueTitle,
+    subtitle: showTitle,
+    artwork: episode.has_still ? stillSet(episode.id).src : null,
+    onPlay: owned && onPlay ? () => onPlay() : undefined,
+    downloadType: owned ? 'episode' : null,
+    downloadId: owned ? String(episode.id) : null,
+    info: owned ? { type: 'episode', id: String(episode.id) } : null,
+    report: { entityType: 'episode', entityId: episode.id, title: epIssueTitle },
+  });
   return (
     <div
       ref={rowRef}
@@ -185,6 +200,7 @@ function EpisodeRow({
       data-expanded={expanded ? 'true' : undefined}
       data-watched={episode.watched ? 'true' : undefined}
       data-missing={owned ? undefined : 'true'}
+      data-upcoming={upcoming ? 'true' : undefined}
     >
       <div
         className={s.episodeHeader}
@@ -193,6 +209,10 @@ function EpisodeRow({
         aria-expanded={expanded}
         aria-label={`Episode ${episode.episode_number}: ${episode.title || `Episode ${episode.episode_number}`}`}
         onClick={() => setExpanded((v) => !v)}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          openContextMenu({ ...menuTarget(), x: e.clientX, y: e.clientY });
+        }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
@@ -231,7 +251,14 @@ function EpisodeRow({
               ▶
             </span>
           ) : (
-            <span className={s.episodeMissingPill}>MISSING</span>
+            // not aired yet reads differently from aired-but-missing
+            <span className={s.episodeMissingPill} data-state={upcoming ? 'upcoming' : 'missing'}>
+              {upcoming
+                ? episode.air_date
+                  ? `AIRS ${shortDate(episode.air_date).toUpperCase()}`
+                  : 'NOT AIRED YET'
+                : 'MISSING'}
+            </span>
           )}
           {seconds ? (
             <span className={s.episodeRuntimeBadge}>{Math.max(1, Math.round(seconds / 60))}m</span>
@@ -246,10 +273,12 @@ function EpisodeRow({
           <span className={s.rowTitle}>{episode.title || `Episode ${episode.episode_number}`}</span>
           <span className={s.rowSub}>
             {[
-              shortDate(episode.air_date),
+              upcoming && episode.air_date
+                ? `Airs ${shortDate(episode.air_date)}`
+                : shortDate(episode.air_date),
               episode.rating ? `★ ${episode.rating.toFixed(1)}` : '',
               best?.resolution ? resolutionLabel(best.resolution) : '',
-              owned ? '' : 'Not in library',
+              owned || upcoming ? '' : 'Not in library',
             ]
               .filter(Boolean)
               .join(' · ')}
@@ -298,6 +327,7 @@ function EpisodeRow({
           {best?.playable ? (
             <VerdictBadge verdict={best.playable.verdict} reasons={best.playable.reasons} />
           ) : null}
+          <MoreButton label={epIssueTitle} target={menuTarget} />
         </div>
       </div>
       {expanded ? (
@@ -368,21 +398,6 @@ function EpisodeRow({
                 {reqLabel}
               </button>
             ) : null}
-            {owned ? (
-              <DownloadMediaButton
-                itemType="episode"
-                itemId={String(episode.id)}
-                title={epIssueTitle}
-                subtitle={showTitle}
-                artwork={`/api/video/poster/episode/${episode.id}`}
-              />
-            ) : null}
-            <ReportIssueButton
-              entityType="episode"
-              entityId={episode.id}
-              title={epIssueTitle}
-              compact
-            />
             {reqResult?.state === 'error' ? (
               <span style={{ fontSize: '0.82rem', color: '#ff7b7b' }}>{reqResult.message}</span>
             ) : null}
@@ -599,28 +614,47 @@ function ShowPage() {
               }
               why="There are no episodes on disk yet."
             />
-            {upNextId || firstOwnedEpisode ? (
-              <Link
-                to="/player/watching"
-                search={{
-                  start: `episode:${upNextId ?? firstOwnedEpisode}`,
-                  title: next
-                    ? `${show.title} · S${next.season_number} E${next.episode_number}`
-                    : show.title,
-                  artwork: show.has_poster !== false ? `/api/video/poster/show/${id}` : undefined,
-                  backdrop:
-                    show.has_backdrop !== false ? `/api/video/backdrop/show/${id}` : undefined,
-                }}
-                className={s.btn}
-                title="Start a Watch Party for this show"
-                data-nav
-              >
-                🍿 Watch Party
-              </Link>
-            ) : null}
             <WatchlistButton kind="show" id={id} />
             <TrailerButton kind="show" id={id} />
-            <ReportIssueButton entityType="show" entityId={id} title={show.title} />
+            <MoreButton
+              label={show.title}
+              heroClassName={s.btn}
+              target={() => ({
+                kind: 'show',
+                page: true,
+                id: String(id),
+                title: show.title,
+                artwork: show.has_poster !== false ? `/api/video/poster/show/${id}` : null,
+                download: firstOwnedEpisode ? { type: 'show', id: String(id) } : null,
+                report: { entityType: 'show', entityId: id, title: show.title },
+                extraActions:
+                  upNextId || firstOwnedEpisode
+                    ? [
+                        {
+                          label: 'Start a Watch Party',
+                          onSelect: () =>
+                            void navigate({
+                              to: '/player/watching',
+                              search: {
+                                start: `episode:${upNextId ?? firstOwnedEpisode}`,
+                                title: next
+                                  ? `${show.title} · S${next.season_number} E${next.episode_number}`
+                                  : show.title,
+                                artwork:
+                                  show.has_poster !== false
+                                    ? `/api/video/poster/show/${id}`
+                                    : undefined,
+                                backdrop:
+                                  show.has_backdrop !== false
+                                    ? `/api/video/backdrop/show/${id}`
+                                    : undefined,
+                              },
+                            }),
+                        },
+                      ]
+                    : undefined,
+              })}
+            />
             {next?.title ? <span className={s.notYet}>Up next: {next.title}</span> : null}
           </>
         }
@@ -682,18 +716,29 @@ function ShowPage() {
                     {current.episode_owned ?? 0} of{' '}
                     {current.episode_total ?? current.episodes.length} episodes in your library
                   </span>
-                  {(current.episode_owned ?? 0) <
-                  (current.episode_total ?? current.episodes.length) ? (
-                    <button
-                      type="button"
-                      className={s.filterPill}
-                      aria-pressed={onlyMine}
-                      onClick={() => setOnlyMine((v) => !v)}
-                      data-nav
-                    >
-                      {onlyMine ? '✓ In library only' : 'In library only'}
-                    </button>
-                  ) : null}
+                  <span className={s.seasonHeadActions}>
+                    {(current.episode_owned ?? 0) > 0 ? (
+                      <DownloadButton
+                        type="season"
+                        id={`${id}:${current.season_number}`}
+                        title={`${show.title} · ${current.season_number === 0 ? 'Specials' : `Season ${current.season_number}`}`}
+                        label="Download season"
+                        small
+                      />
+                    ) : null}
+                    {(current.episode_owned ?? 0) <
+                    (current.episode_total ?? current.episodes.length) ? (
+                      <button
+                        type="button"
+                        className={s.filterPill}
+                        aria-pressed={onlyMine}
+                        onClick={() => setOnlyMine((v) => !v)}
+                        data-nav
+                      >
+                        {onlyMine ? '✓ In library only' : 'In library only'}
+                      </button>
+                    ) : null}
+                  </span>
                 </div>
               ) : null}
 
@@ -801,4 +846,10 @@ function ShowPage() {
       />
     </>
   );
+}
+
+/** today as yyyy-mm-dd in local time, to compare with an episode's air date */
+function todayIso(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
