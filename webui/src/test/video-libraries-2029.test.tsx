@@ -404,16 +404,18 @@ describe('settings: a library picks its indexers (#2029 step 4)', () => {
       return new Response(JSON.stringify({ success: true }));
     });
     await waitFor(() => expect(doc.querySelectorAll('.video-library-row').length).toBe(3));
-    const row = doc.querySelectorAll('.video-library-row')[2] as HTMLElement;
-    const box = row.querySelector('.video-library-indexers') as HTMLDetailsElement;
+    // looked up fresh each time: when the settings finish loading the list is
+    // drawn again, and a card held from before that is a detached copy
+    const row = () => doc.querySelectorAll('.video-library-row')[2] as HTMLElement;
+    const box = row().querySelector('.video-library-indexers') as HTMLDetailsElement;
     expect(box.querySelector('summary')!.textContent).toBe('Indexers: every one');
     box.open = true;
     act(() => {
       box.dispatchEvent(new Event('toggle'));
     });
-    await waitFor(() => expect(row.querySelectorAll('.video-library-idx').length).toBe(2));
-    (row.querySelector('.video-library-idx[value="7"]') as HTMLInputElement).checked = true;
-    click(row.querySelector('[data-library-action="save"]'));
+    await waitFor(() => expect(row().querySelectorAll('.video-library-idx').length).toBe(2));
+    (row().querySelector('.video-library-idx[value="7"]') as HTMLInputElement).checked = true;
+    click(row().querySelector('[data-library-action="save"]'));
     const put = calls(fetcher).find((c) => c[1]?.method === 'PUT');
     expect(JSON.parse(put![1]!.body as string).indexer_ids).toEqual([7]);
   });
