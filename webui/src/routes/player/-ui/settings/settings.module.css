@@ -506,7 +506,7 @@
   bottom: -30%;
   left: -10%;
   height: 60%;
-  border-radius: 50% 50% 0 0;
+  border-radius: var(--radius-circle) var(--radius-circle) 0 0;
   background: linear-gradient(180deg, var(--black-a60), var(--black-a90));
 }
 
