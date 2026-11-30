@@ -405,13 +405,12 @@ def test_mbid_mismatch_detector_uses_client_pacing(tmp_path, monkeypatch, url, i
     from tests.lib2_seed import track
     database = MusicDatabase(str(tmp_path / "music.db"))
     with database._get_connection() as conn:
-        track(conn, "Artist", "Album", "Example", path="/music/example.flac")
+        track(conn, "Artist", "Album", "Example", path="/music/example.flac", musicbrainz_id='a' * 36)
         conn.commit()
     context = JobContext(db=database, transfer_folder='/music', config_manager=None,
                          mb_client=client)
     context.sleep_or_stop = Mock(side_effect=AssertionError('unexpected fixed delay'))
-    monkeypatch.setattr(detector, '_read_file_tags', lambda path: ('a' * 36, 'Example', 'flac'))
-    monkeypatch.setattr(detector.MbidMismatchDetectorJob, '_scan_album_mbid_consistency',
+    monkeypatch.setattr(detector.MbidMismatchDetectorJob, '_scan_album_releases',
                         lambda *args: None)
 
     result = detector.MbidMismatchDetectorJob().scan(context)
@@ -443,15 +442,14 @@ def test_mbid_scan_stops_retryably_without_false_missing_finding(tmp_path, monke
     from tests.lib2_seed import track
     database = MusicDatabase(str(tmp_path / "music.db"))
     with database._get_connection() as conn:
-        track(conn, "Artist", "Album", "Example", path="/music/example.flac")
+        track(conn, "Artist", "Album", "Example", path="/music/example.flac", musicbrainz_id='a' * 36)
         conn.commit()
     context = JobContext(db=database, transfer_folder='/music', config_manager=None,
                          mb_client=SimpleNamespace(get_recording=lookup))
     context.report_progress = Mock()
-    monkeypatch.setattr(detector, '_read_file_tags', lambda path: ('a' * 36, 'Example', 'flac'))
-    monkeypatch.setattr(detector.MbidMismatchDetectorJob, '_create_mismatch_finding',
+    monkeypatch.setattr(detector.MbidMismatchDetectorJob, '_recording_finding',
                         Mock(side_effect=AssertionError('false missing finding')))
-    monkeypatch.setattr(detector.MbidMismatchDetectorJob, '_scan_album_mbid_consistency',
+    monkeypatch.setattr(detector.MbidMismatchDetectorJob, '_scan_album_releases',
                         lambda *args: None)
     result = detector.MbidMismatchDetectorJob().scan(context)
 

@@ -205,11 +205,13 @@ def write_tag_fields(file_path: str, fields: Dict[str, Any], *, cover_data=None,
 
 
 def _clearable_release_tags() -> frozenset:
-    """the release tags ``_clear_tag_field`` may remove: the MusicBrainz
-    release tags and each source's album id"""
+    """the identity tags ``_clear_tag_field`` may remove: the MusicBrainz
+    release tags, each source's album id, and the recording id (a wrong one
+    the MBID check took out of the library)"""
     from core.metadata.musicbrainz_tags import RELEASE_TAGS
     from core.metadata.source import SOURCE_TAG_CONFIG
-    return frozenset(RELEASE_TAGS) | frozenset(t for t in SOURCE_TAG_CONFIG if t.endswith('_ALBUM_ID'))
+    return (frozenset(RELEASE_TAGS) | {'MUSICBRAINZ_RECORDING_ID'}
+            | frozenset(t for t in SOURCE_TAG_CONFIG if t.endswith('_ALBUM_ID')))
 
 
 def _clear_tag_field(audio, field: str) -> bool:

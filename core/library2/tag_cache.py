@@ -35,6 +35,10 @@ def normalized_tag_snapshot(file_tags: Dict[str, Any]) -> Dict[str, Any]:
         "total_tracks": file_tags.get("total_tracks"),
         "total_discs": file_tags.get("total_discs"),
         "cover_sidecar": file_tags.get("cover_sidecar"),
+        # the provider ids the file carries ({} when it has none): what Re-tag
+        # compares them with, so MBID Mismatch and Album Tag Consistency read
+        # them from the catalogue's snapshot instead of opening the file
+        "source_ids": dict(file_tags.get("source_ids") or {}),
     }
     for k in (
         "duration_ms",

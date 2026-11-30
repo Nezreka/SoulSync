@@ -59,6 +59,10 @@ def retag_options(options=None) -> Dict[str, Any]:
         if not isinstance(raw['fields'], (list, tuple, set)):
             raise ValueError('Retag fields must be a list')
         result['fields'] = list(raw['fields'])
+    if raw.get('clear'):
+        # identity tags the catalogue holds no value for any more: an approved
+        # finding takes them out of the file (MBID Mismatch)
+        result['clear'] = [str(tag) for tag in raw['clear']]
     return result
 
 
@@ -1058,11 +1062,13 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                             value = value or data.get('artist_name')
                         if value is not None:
                             fields[key] = value
-                    if not fields and not cover:
+                    clear = [tag for tag in policy.get('clear') or ()
+                             if tag not in sources and (tags.get('source_ids') or {}).get(tag)]
+                    if not fields and not cover and not clear:
                         _persist_file_tags(database, file['id'], tags)
                         stats['written' if rg_written else 'skipped'] += 1
                         continue
-                    result = write_tag_fields(path, fields, cover_data=cover)
+                    result = write_tag_fields(path, fields, cover_data=cover, clear=clear)
                     if not result.get('success'):
                         stats['failed'] += 1
                         stats['errors'].append({'track_id': row['id'], 'file_id': file['id'], 'error': result.get('error')})
@@ -1122,22 +1128,45 @@ def write_tags(database, track_ids: List[int], *, embed_cover: bool = True,
 
 
 def write_approved(database, track_ids: List[int], fields: List[str], *,
-                   file_ids=None, cover: bool = False) -> Dict[str, Any]:
+                   file_ids=None, cover: bool = False, clear=()) -> Dict[str, Any]:
     """the file write a finding the user approved asks for: exactly
     ``fields``, the catalogue's effective values (overrides win), through
     this writer's own rules (hand-tagged files, album locks, the library path
     resolver). a healer calls this instead of a tag codec of its own when the
     user said the file changes now; a heal nobody asked about goes through
     ``RepairWorker.request_projection`` and this job's own settings.
-    ``cover`` embeds the album's cover where the file has none."""
+    ``cover`` embeds the album's cover where the file has none. ``clear``
+    names identity tags (``MUSICBRAINZ_RECORDING_ID``) to take out of the
+    file where the catalogue no longer holds a value for them: the approved
+    half of a heal that rejected an id."""
     fields = list(fields) + (['cover_art'] if cover else [])
     return write_tags(database, list(track_ids), embed_cover=cover, file_ids=file_ids,
                       protect_hand_tagged=True,
                       options={'fields': fields, 'cover_art': 'fill_missing' if cover else 'skip',
-                               'lyrics': 'skip'})
+                               'lyrics': 'skip', 'clear': list(clear)})
+
+
+def stored_differences(conn, track_id: int, snapshot: Dict[str, Any],
+                       fields: List[str]) -> Dict[str, Tuple[str, str]]:
+    """``{field: (file value, catalogue value)}`` for the ``fields`` in which a
+    file's STORED tag snapshot differs from the catalogue's effective values:
+    Re-tag's own comparison (``build_tag_diff``, overrides and the edition
+    reference included), without opening the file. A job that checks a few
+    fields of many files asks this instead of comparing the files with each
+    other. A field the catalogue holds no value for is no difference."""
+    from core.library2.validation import _cached_reader_tags
+    rows = _track_rows(conn, [int(track_id)])
+    if not rows or not snapshot:
+        return {}
+    data = _db_data_for_row(conn, rows[0])
+    diff = _policy_diff(_cached_reader_tags(snapshot), data,
+                        retag_options({'fields': list(fields), 'cover_art': 'skip', 'lyrics': 'skip'}))
+    return {item['file_key']: (item.get('file_value') or '', item.get('db_value') or '')
+            for item in diff if item.get('changed') and item.get('db_value')}
 
 
 __all__ = [
+    "stored_differences",
     "write_approved",
     "tag_preview",
     "track_contexts",

@@ -92,9 +92,10 @@ JOB_LIBRARY_V2_EFFECTS: dict[str, frozenset[str]] = {
     'acoustid_scanner': frozenset({'observe', 'tags', 'metadata'}),
     'missing_cover_art': frozenset({'observe', 'metadata', 'tags', 'artwork'}),
     'missing_lyrics': frozenset({'observe', 'tags'}),
-    # Reads embedded MusicBrainz ids and, on fix, strips or rewrites the
-    # tag. Never moves, deletes or re-indexes a file.
-    'mbid_mismatch_detector': frozenset({'observe', 'tags'}),
+    # Checks the catalogue's MusicBrainz ids; a fix clears a wrong recording
+    # id in the catalogue and has Re-tag take it out of (or put the library's
+    # release id into) the files. Never moves, deletes or re-indexes a file.
+    'mbid_mismatch_detector': frozenset({'observe', 'metadata', 'tags'}),
     # Writes provider ids, artwork and descriptive columns onto lib2
     # rows. Touches no file and changes nothing about what is wanted.
     'native_enrichment_sweep': frozenset({'metadata', 'artwork'}),
@@ -196,7 +197,8 @@ JOB_LOCK_SCOPE: dict[str, str] = {
     'library_retag': 'tags',
     'live_commentary_cleaner': 'files',
     'lossy_converter': 'files',
-    'mbid_mismatch_detector': 'tags',
+    # clears a wrong id in the library; the files follow through Re-tag
+    'mbid_mismatch_detector': 'metadata',
     'metadata_gap_filler': 'metadata',
     'missing_cover_art': 'artwork',
     'missing_lyrics': 'tags',

@@ -610,8 +610,8 @@ def test_mbid_gate_finds_the_detectors_own_finding_by_track_id(tmp_path, monkeyp
     import core.exports.export_sources as es
     from core.repair_jobs.mbid_mismatch_detector import MbidMismatchDetectorJob
 
-    entity_id, file_path, *_ = MbidMismatchDetectorJob._finding_identity(
-        {"track_id": 5, "path": "/m/a.mp3"}, None)
+    identity = MbidMismatchDetectorJob._identity({"track_id": 5, "path": "/m/a.mp3"})
+    entity_id, file_path = identity["track_id"], identity["file_path"]
     dbfile = tmp_path / "lib.db"
     con = sqlite3.connect(str(dbfile))
     con.execute("CREATE TABLE repair_findings (finding_type TEXT, status TEXT, "

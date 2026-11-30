@@ -6417,74 +6417,44 @@ class RepairWorker:
             logger.debug("Failed to refresh lib2 tag cache for file %s: %s", file_id, e)
 
     def _fix_mbid_mismatch(self, entity_type, entity_id, file_path, details):
-        """Strip the wrong MusicBrainz recording id from the audio file.
-
-        iss32-S01: restored with the job. Path resolution goes through
-        ``_resolve_finding_path`` so a ``lib2:<track_id>`` entity resolves the
-        native way, like every other migrated file tool.
+        """A wrong recording id: cleared in the catalogue (while it still holds
+        the id the finding names), then Re-tag's writer takes it out of the
+        track's files, so a media server falls back to their title and artist.
         """
-        raw_path = details.get('file_path') or file_path
-        if not raw_path:
-            return {'success': False, 'error': 'No file path associated with this finding'}
-        resolved, native_track_id = self._resolve_finding_path(entity_id, raw_path)
-        if not resolved or not os.path.isfile(resolved):
-            return {'success': False, 'error': f'File not found: {os.path.basename(str(raw_path))}'}
-        try:
-            from core.repair_jobs.mbid_mismatch_detector import _remove_mbid_from_file
-            if not _remove_mbid_from_file(resolved):
-                return {'success': False,
-                        'error': 'MBID tag not found in file (may have been removed already)'}
-        except Exception as e:
-            return {'success': False, 'error': f'Failed to remove MBID: {e}'}
-        mbid = str(details.get('mbid') or 'unknown')
-        # The same bad id was copied onto the catalogue row at import, and the
-        # export waterfall's DB rung reads it from there -- stripping only the
-        # tag would keep exports resolving the wrong recording. Cleared only
-        # while it still holds THIS value, case-insensitively (the import
-        # lowercases, the tag need not have been).
-        if native_track_id is not None and mbid != 'unknown':
-            try:
-                self.db.clear_track_recording_mbid_if_matches(native_track_id, mbid)
-            except Exception as e:  # noqa: BLE001 - the file fix already landed
-                logger.debug("Could not clear lib2 recording MBID for track %s: %s",
-                             native_track_id, e)
-        return {
-            'success': True,
-            'action': 'removed_mbid',
-            'message': (f'Removed wrong MBID ({mbid[:8]}…) from '
-                        f'"{details.get("title", "unknown")}" — was pointing to '
-                        f'"{details.get("mb_title", "unknown")}"'),
-        }
+        from core.repair_jobs.mbid_mismatch_detector import RECORDING_TAG, apply_recording_fix
+        track_id = _lib2_id(entity_id)
+        result = apply_recording_fix(self.db, track_id, details or {})
+        if not result.get('success'):
+            return result
+        return self._follow_tags(result, track_id, [RECORDING_TAG], clear=[RECORDING_TAG])
 
     def _fix_album_mbid_mismatch(self, entity_type, entity_id, file_path, details):
-        """Rewrite a dissenting track's album MBID to the album's consensus.
+        """A file of an album carrying another release id than the library
+        holds: Re-tag's writer puts the library's into that file. Only the
+        file the finding names; the album's others already agree."""
+        from core.repair_jobs.mbid_mismatch_detector import RELEASE_TAG
+        track_id = _lib2_id(entity_id)
+        if track_id is None:
+            return {'success': False, 'error': 'The finding names no library track'}
+        return self._follow_tags(
+            {'success': True, 'action': 'rewrote_album_mbid',
+             'message': (f'Album MBID on "{details.get("title", "track")}" set to the library\'s '
+                         f'({str(details.get("library_mbid") or "")[:8]}…)')},
+            track_id, [RELEASE_TAG])
 
-        Only the dissenter is touched — the other tracks already agree, and
-        rewriting them would turn a one-file repair into an album-wide one.
-        """
-        consensus_mbid = details.get('consensus_mbid')
-        if not consensus_mbid:
-            return {'success': False, 'error': 'No consensus MBID in finding details'}
-        raw_path = details.get('file_path') or file_path
-        if not raw_path:
-            return {'success': False, 'error': 'No file path associated with this finding'}
-        resolved, _native_track_id = self._resolve_finding_path(entity_id, raw_path)
-        if not resolved or not os.path.isfile(resolved):
-            return {'success': False, 'error': f'File not found: {os.path.basename(str(raw_path))}'}
-        try:
-            from core.repair_jobs.mbid_mismatch_detector import _write_album_mbid_to_file
-            if not _write_album_mbid_to_file(resolved, consensus_mbid):
-                return {'success': False,
-                        'error': 'Could not write album MBID — unsupported format or write failed'}
-        except Exception as e:
-            return {'success': False, 'error': f'Failed to write album MBID: {e}'}
-        return {
-            'success': True,
-            'action': 'rewrote_album_mbid',
-            'message': (f'Updated album MBID on "{details.get("title", "track")}" '
-                        f'({str(details.get("wrong_mbid") or "")[:8]}… → '
-                        f'{str(consensus_mbid)[:8]}…)'),
-        }
+    def _follow_tags(self, result, track_id, fields, *, clear=()):
+        """the approved road for a tag-only fix: Re-tag's writer for exactly
+        ``fields`` of the track's files. A write that failed is the fix's
+        failure; the catalogue half stands and the fix can be retried."""
+        from core.library2.retag import write_approved
+        from core.repair_jobs.follow import follow_note
+        stats = write_approved(self.db, [int(track_id)], list(fields), clear=clear)
+        if stats.get('failed'):
+            return {'success': False, 'retryable': True,
+                    'error': '; '.join(str(e.get('error')) for e in stats.get('errors') or [])[:300]
+                             or 'Tag write failed'}
+        result['message'] = f"{result.get('message')}{follow_note({'tags': stats})}"
+        return result
 
     def _fix_missing_lyrics(self, entity_type, entity_id, file_path, details):
         """Apply a missing-lyrics finding: fetch + write the .lrc sidecar and
