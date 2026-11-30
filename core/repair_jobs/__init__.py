@@ -111,7 +111,8 @@ JOB_LIBRARY_V2_EFFECTS: dict[str, frozenset[str]] = {
     'album_tag_consistency': frozenset({'observe', 'metadata', 'tags'}),
     # reads tags, and an approved finding saves them as manual edits. no file is written
     'use_file_tags': frozenset({'observe', 'metadata'}),
-    # an approved finding retags the files and moves the tracks in the library
+    # an approved finding moves the tracks in the library; the files follow
+    # through Re-tag and Reorganize
     'compilation_origins': frozenset({'observe', 'metadata', 'tags'}),
     # reads folders and tags; an approved finding moves albums between artist rows
     'artist_merge_review': frozenset({'observe', 'metadata'}),
@@ -189,8 +190,9 @@ JOB_LOCK_SCOPE: dict[str, str] = {
     'bpm_backfill': 'tags',
     'cache_evictor': 'none',
     'comma_artist_splitter': 'tags',
-    # it rewrites album tags, which a reviewed album keeps
-    'compilation_origins': 'tags',
+    # it moves a reviewed album's songs onto other albums: which release a
+    # song is on is what the match scope keeps
+    'compilation_origins': 'match',
     'dead_file_cleaner': 'report',
     'empty_folder_cleaner': 'none',
     'expired_download_cleaner': 'none',

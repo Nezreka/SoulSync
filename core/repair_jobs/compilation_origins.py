@@ -7,9 +7,12 @@ each song's own year in its original-date tags, which that filter never reads.
 
 This job finds, for each song an artist's own compilation holds, the release it
 first belonged to, and files one finding per compilation listing where every
-song would go. Approving it retags those files (album, album artist, date,
-track and disc number, MusicBrainz ids) and moves the tracks in the Library.
-The compilation keeps whatever was not placed, or goes when nothing is left.
+song would go (the MusicBrainz answer is stored and reused). Approving it
+moves the tracks in the Library first, onto their original albums under the
+same artist (Use File Tags' move, handed the reviewed values), and then the
+files follow: Re-tag writes the album, date, numbers and release id, the
+Reorganize queue files them. The compilation keeps whatever was not placed,
+or goes when nothing is left.
 
 Where a song goes: the studio album when the SAME recording is on one,
 otherwise the single or EP it came out on. The same recording, not the same
@@ -26,6 +29,7 @@ Kept narrow on purpose:
 - nothing is done without an approved finding. Off by default.
 """
 
+from contextlib import closing
 from typing import Any, Dict, List, Optional
 
 from core.repair_jobs import register_job
@@ -263,6 +267,42 @@ def plan_compilation(mb_client: Any, release_id: str, tracks: List[Dict[str, Any
             'album_artist': _credit(release), 'compilation_year': extract_year(str(release.get('date') or '')[:4])}
 
 
+#: the stored answer: a provider snapshot of the album, asked again after
+#: this long or when its songs changed
+PLAN_SCOPE, PLAN_PARSER, PLAN_DAYS = 'compilation_origins', 'compilation-origins/1', 180
+
+
+def stored_plan(conn, album_id: int, release_id: str, tracks: List[Dict[str, Any]], mb_client: Any,
+                memo: Dict[Any, Any]) -> Dict[str, Any]:
+    """``plan_compilation``'s answer, stored as a provider snapshot of the
+    album so a run asks MusicBrainz about a compilation once, not every
+    month. Asked again after ``PLAN_DAYS``, or when the album's songs or
+    files changed. A failed lookup is not stored. Does not commit."""
+    from datetime import datetime, timedelta, timezone
+    from core.library2.provider_snapshots import get_provider_snapshot, record_provider_snapshot
+    signature = sorted([str(t.get('track_id')), int(t.get('file_id') or 0), str(t.get('title') or '')]
+                       for t in tracks)
+    snapshot = get_provider_snapshot(conn, provider='musicbrainz', entity_type='album',
+                                     entity_id=int(album_id), scope=PLAN_SCOPE)
+    if snapshot is not None and snapshot.parser_version == PLAN_PARSER and isinstance(snapshot.payload, dict):
+        payload = snapshot.payload
+        try:
+            when = datetime.fromisoformat(str(snapshot.fetched_at).replace('Z', '+00:00'))
+            when = when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+            fresh = datetime.now(timezone.utc) - when < timedelta(days=PLAN_DAYS)
+        except (TypeError, ValueError):
+            fresh = False
+        if fresh and payload.get('release_id') == release_id and payload.get('signature') == signature:
+            return payload.get('plan') or {}
+    plan = plan_compilation(mb_client, release_id, tracks, memo)
+    if plan.get('reason') != 'lookup_failed':
+        record_provider_snapshot(conn, provider='musicbrainz', entity_type='album', entity_id=int(album_id),
+                                 scope=PLAN_SCOPE, parser_version=PLAN_PARSER, is_complete=True,
+                                 provider_entity_id=release_id,
+                                 payload={'release_id': release_id, 'signature': signature, 'plan': plan})
+    return plan
+
+
 def describe_moves(moves: List[Dict[str, Any]], shown: int = 4) -> str:
     lines = [f'"{m["title"]}" to {m["to"]["album_title"]} ({m["to"]["year"]})' for m in moves[:shown]]
     more = len(moves) - shown
@@ -282,8 +322,8 @@ class CompilationOriginsJob(RepairJob):
         'For each of an artist\'s own compilations, this looks up where every song first '
         'came out: the studio album when the same recording is on one, otherwise the single '
         'or EP. Each compilation becomes one finding listing where its songs would go. '
-        'Approving it retags those files (album, album artist, date, track and disc number) '
-        'and moves the tracks in the Library; run Reorganize afterwards to move the files. '
+        'Approving it moves the tracks in the Library, then Library Re-tag writes the album, '
+        'date and track numbers into the files and Library Reorganize files them. '
         'The compilation keeps the songs that could not be placed.\n\n'
         'It breaks compilations up, so it is off by default and changes nothing until you '
         'approve a finding. It only handles compilations the Library has a MusicBrainz '
@@ -341,7 +381,9 @@ class CompilationOriginsJob(RepairJob):
             tracks = [{'track_id': f"lib2:{s['track_id']}", 'file_id': s['file_id'],
                        'title': s.get('title'), 'file_path': s.get('path')} for s in subjects]
             try:
-                plan = plan_compilation(mb_client, str(release_id), tracks, memo)
+                with closing(context.db._get_connection()) as conn:
+                    plan = stored_plan(conn, album_id, str(release_id), tracks, mb_client, memo)
+                    conn.commit()
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Compilation origins failed on album %s: %s", album_id, exc, exc_info=True)
                 result.errors += 1

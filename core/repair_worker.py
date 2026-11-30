@@ -7237,18 +7237,28 @@ class RepairWorker:
         return self._artist_merge_change(change)
 
     def _fix_compilation_track_origin(self, entity_type, entity_id, file_path, details):
-        """Retag a compilation's songs as their original albums' and move them
-        there in the Library (#2077). Each song is checked again first: still
-        on the reviewed album, its file still where it was, not hand-tagged."""
+        """File a compilation's songs under their original albums (#2077):
+        the library first, then the files follow. Each song is checked again
+        first: still on the reviewed album, its file still where it was, not
+        hand-tagged, no title typed in by hand in the way.
+
+        The move is Use File Tags' (``tags_to_library.apply``), handed the
+        reviewed values instead of the file's: the song is filed on its
+        original album under the same artist (an artist's own compilation is
+        all the job handles), created when the library has none. Then Re-tag's
+        writer puts the album, date and numbers into the files, and the
+        Reorganize queue files them."""
         album_id = _lib2_id(entity_id)
         moves = (details or {}).get('moves') or []
         if album_id is None or not moves:
             return {'success': False, 'error': 'No songs to move in finding'}
         from core.library2 import tags_to_library
+        from core.library2.paths import resolve_lib2_path
         from core.library2.retag import repair_field_protection
-        from core.tag_writer import write_tag_fields
+        from core.repair_jobs.follow import follow_approved, follow_note
+        from core.tag_writer import read_file_tags
 
-        moved_ids, skipped, errors = [], 0, 0
+        moved_ids, skipped, targets = [], 0, {}
         for move in moves:
             to = move.get('to') or {}
             track_id = _lib2_id(move.get('track_id'))
@@ -7265,90 +7275,93 @@ class RepairWorker:
                 skipped += 1   # moved or removed since the scan
                 continue
             fields = {
-                'album': to['album_title'], 'album_artist': to.get('album_artist') or None,
-                'year': to.get('date') or to.get('year'),
+                'album': to['album_title'], 'year': to.get('date') or to.get('year'),
                 'track_number': to.get('track_number'), 'disc_number': to.get('disc_number'),
-                'total_tracks': to.get('total_tracks'), 'total_discs': to.get('total_discs'),
-                'musicbrainz_albumid': to.get('release_id'),
-                'musicbrainz_releasegroupid': to.get('release_group_id'),
             }
             fields = {k: v for k, v in fields.items() if v not in (None, '')}
-            # the Library takes the file's tags again below, so a value it took
-            # from a file tag earlier (Use File Tags) is not in the way (#2084)
+            # a value the Library took from a file tag earlier (Use File
+            # Tags) is not in the way: the move below takes these the same
+            # way (#2084). An edit typed in by hand still is
             allowed = repair_field_protection(self.db, track_file, fields,
                                               track_id=track_id, file_id=move.get('file_id'),
                                               follows_file_tags=True)
-            # the album tag is the move: without it nothing else is written either
+            # the album is the move: without it nothing else changes either
             if 'album' not in allowed:
                 skipped += 1
                 continue
-            download_folder = self._config_manager.get('soulseek.download_path', '') if self._config_manager else None
-            resolved = _resolve_file_path(track_file, self.transfer_folder, download_folder,
-                                          config_manager=self._config_manager)
-            if not resolved:
-                from core.library2.paths import resolve_lib2_path
-                resolved = resolve_lib2_path(track_file, config_manager=self._config_manager)
-            if not resolved and os.path.isfile(track_file):
-                resolved = track_file
+            resolved = resolve_lib2_path(track_file, config_manager=self._config_manager) or track_file
             if not resolved or not os.path.exists(resolved):
                 skipped += 1
                 continue
-            try:
-                saved = write_tag_fields(resolved, allowed)
-                if not saved.get('success'):
-                    raise ValueError(saved.get('error') or 'Tag save failed')
-                moved_ids.append(track_id)
-            except Exception as exc:  # noqa: BLE001
-                logger.error("Error moving %s to its original album: %s", resolved, exc)
-                errors += 1
+            targets[os.path.normcase(os.path.realpath(resolved))] = allowed
+            moved_ids.append(track_id)
 
-        done = {}
-        if moved_ids:
-            self._undo_compilation_rename(album_id, moves)
-            # the Library follows the tags just written: the same move Use file
-            # tags makes. never a rename: with one song of the compilation in
-            # the library, "every file names another album" renamed the whole
-            # compilation and filed nothing (#2084)
-            done = tags_to_library.apply(
-                self.db, moved_ids, profile_id=int((details or {}).get('library_owner_id') or 1),
-                allow_rename=False)
-            # an album made by that move was typed after the one the track
-            # left, a compilation. it is what MusicBrainz says it is, and it
-            # takes the release id the files now carry
-            conn = self.db._get_connection()
-            try:
-                for moved in moves:
-                    to = moved.get('to') or {}
-                    if (_lib2_id(moved.get('track_id')) not in moved_ids
-                            or to.get('kind') not in ('album', 'ep', 'single')):
-                        continue
-                    # where the file is now: the move may have re-homed it onto another track row
-                    row = conn.execute(
-                        'SELECT t.album_id FROM lib2_track_files f JOIN lib2_tracks t ON t.id = f.track_id '
-                        'WHERE f.id=?', (moved.get('file_id') or 0,)).fetchone()
-                    if row is None or row[0] == album_id:
-                        continue
-                    conn.execute(
-                        "UPDATE lib2_albums SET album_type=?, updated_at=CURRENT_TIMESTAMP "
-                        "WHERE id=? AND album_type='compilation'", (to['kind'], row[0]))
-                    if to.get('release_id'):
-                        conn.execute(
-                            "UPDATE lib2_albums SET musicbrainz_id=? "
-                            "WHERE id=? AND COALESCE(musicbrainz_id,'')=''", (to['release_id'], row[0]))
-                conn.commit()
-            finally:
-                conn.close()
-        failed = len(done.get('failed') or []) + errors
-        if failed:
-            return {'success': False, 'retryable': True,
-                    'error': f'{failed} song(s) could not be moved; {int(done.get("moved") or 0)} moved'}
         if not moved_ids:
             return {'success': True, 'action': 'nothing_to_change',
                     'message': 'None of the songs could be moved: they changed since the scan, or are hand-tagged'}
+
+        def reviewed_tags(path):
+            """the file's own tags, with the reviewed album, date and numbers
+            in place of the compilation's: what the move files the song by"""
+            tags = read_file_tags(path)
+            wanted = targets.get(os.path.normcase(os.path.realpath(path)))
+            if wanted and not tags.get('error'):
+                tags = {**tags, **wanted}
+            return tags
+
+        self._undo_compilation_rename(album_id, moves)
+        # never a rename: with one song of the compilation in the library,
+        # "every song names another album" renamed the whole compilation and
+        # filed nothing (#2084)
+        done = tags_to_library.apply(
+            self.db, moved_ids, profile_id=int((details or {}).get('library_owner_id') or 1),
+            read_tags=reviewed_tags, allow_rename=False)
+        # an album made by that move was typed after the one the track left,
+        # a compilation. it is what MusicBrainz says it is, and takes its ids
+        now_ids = []
+        conn = self.db._get_connection()
+        try:
+            for moved in moves:
+                to = moved.get('to') or {}
+                if _lib2_id(moved.get('track_id')) not in moved_ids:
+                    continue
+                # where the file is now: the move may have re-homed it onto another track row
+                row = conn.execute(
+                    'SELECT t.id, t.album_id FROM lib2_track_files f JOIN lib2_tracks t ON t.id = f.track_id '
+                    'WHERE f.id=?', (moved.get('file_id') or 0,)).fetchone()
+                if row is None or row[1] == album_id:
+                    continue
+                now_ids.append(int(row[0]))
+                if to.get('kind') in ('album', 'ep', 'single'):
+                    conn.execute(
+                        "UPDATE lib2_albums SET album_type=?, updated_at=CURRENT_TIMESTAMP "
+                        "WHERE id=? AND album_type='compilation'", (to['kind'], row[1]))
+                if to.get('release_id'):
+                    conn.execute(
+                        "UPDATE lib2_albums SET musicbrainz_id=? "
+                        "WHERE id=? AND COALESCE(musicbrainz_id,'')=''", (to['release_id'], row[1]))
+                if to.get('release_group_id'):
+                    conn.execute(
+                        "UPDATE lib2_albums SET musicbrainz_release_group_id=? "
+                        "WHERE id=? AND COALESCE(musicbrainz_release_group_id,'')=''",
+                        (to['release_group_id'], row[1]))
+            conn.commit()
+        finally:
+            conn.close()
+        # the library is right now: the files follow it
+        followed = follow_approved(
+            self, now_ids, ['album', 'album_artist', 'year', 'track_number', 'disc_number',
+                            'total_tracks', 'total_discs', 'MUSICBRAINZ_RELEASE_ID'],
+            config_manager=self._config_manager) if now_ids else {}
+        tags = followed.get('tags') or {}
+        failed = len(done.get('failed') or []) + int(tags.get('failed') or 0)
+        if failed:
+            return {'success': False, 'retryable': True,
+                    'error': f'{failed} song(s) could not be moved or written; {int(done.get("moved") or 0)} moved'}
         message = f"{int(done.get('moved') or 0)} song(s) filed under their original albums"
         if skipped:
             message += f', {skipped} left where they were'
-        return {'success': True, 'action': 'moved_to_original_albums', 'message': message}
+        return {'success': True, 'action': 'moved_to_original_albums', 'message': message + follow_note(followed)}
 
     def _undo_compilation_rename(self, album_id, moves):
         """A compilation that an earlier run renamed to one of its songs'

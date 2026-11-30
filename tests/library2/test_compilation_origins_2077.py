@@ -396,3 +396,41 @@ def test_a_compilation_the_old_fix_renamed_is_put_right_on_the_next_run(
         "SELECT a.id, a.title FROM lib2_tracks t JOIN lib2_albums a ON a.id = t.album_id "
         "JOIN lib2_track_files f ON f.track_id = t.id WHERE t.title=?", (JCGE,)).fetchone()
     assert moved_to[1] == 'Speak & Spell' and moved_to[0] != lib['album']
+
+
+# --- the library first, the files follow ------------------------------------
+
+def test_a_second_scan_reads_the_stored_answer(imported_conn, legacy_db, tmp_path, monkeypatch):
+    lib = _library(imported_conn, legacy_db, tmp_path)
+    mb = FakeMB()
+    _scan(lib, monkeypatch, mb)
+    asked = len(mb.browsed)
+    _, findings = _scan(lib, monkeypatch, mb)
+    assert len(mb.browsed) == asked and len(findings) == 1
+
+
+def test_the_library_moves_first_and_stays_when_a_tag_write_fails(
+        imported_conn, legacy_db, tmp_path, monkeypatch):
+    lib = _library(imported_conn, legacy_db, tmp_path, only={JCGE})
+    _, findings = _scan(lib, monkeypatch)
+    monkeypatch.setattr('core.metadata.common.save_audio_file', lambda *_a: False)
+
+    out = _worker(lib, tmp_path)._fix_compilation_track_origin(
+        'album', findings[0]['entity_id'], None, findings[0]['details'])
+
+    assert out['success'] is False and out['retryable']
+    assert _album_of(lib['conn'], JCGE) == 'Speak & Spell'   # the library is right
+    assert FLAC(lib['paths'][JCGE])['album'] == ['The Best Of']   # Re-tag's next run catches up
+
+
+def test_a_hand_tagged_song_stays_where_it_is(imported_conn, legacy_db, tmp_path, monkeypatch):
+    lib = _library(imported_conn, legacy_db, tmp_path, only={JCGE})
+    _, findings = _scan(lib, monkeypatch)
+    monkeypatch.setattr('core.repair_jobs.base.hand_tagged_path_keys', lambda _db: {'x'})
+    monkeypatch.setattr('core.repair_jobs.base.is_hand_tagged_path', lambda _p, _k: True)
+
+    out = _worker(lib, tmp_path)._fix_compilation_track_origin(
+        'album', findings[0]['entity_id'], None, findings[0]['details'])
+
+    assert out['action'] == 'nothing_to_change'
+    assert _album_of(lib['conn'], JCGE) == 'The Best Of'
