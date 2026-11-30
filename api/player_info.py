@@ -59,3 +59,37 @@ def episode_context(episode_id):
     except Refused as e:
         return jsonify({"success": False, "error": e.code, "message": e.message}), e.status
     return jsonify({"success": True, **out})
+
+
+@bp.route("/api/player/versions/<kind>/<int:item_id>", methods=["GET"])
+@requires_any("movies.access", "tv.access")
+@device_playback
+def title_versions(kind, item_id):
+    """every copy of a movie or episode this profile may play, best first:
+    the "Play version" list (core/player/versions.py)"""
+    from core.player.playable import Refused, resolve
+    if kind not in ("movie", "episode"):
+        return jsonify({"success": False, "error": "bad_kind", "message": "Movies and episodes only."}), 400
+    try:
+        resolve(kind, str(item_id))   # the profile may play it at all (rating, sections)
+    except Refused as e:
+        return jsonify({"success": False, "error": e.code, "message": e.message}), e.status
+    from api.player import _library_of, player_db
+    from api.video.kids import hidden_libraries, video_cap
+    from core.player import item_info as I
+    from core.player import libraries as L
+    from core.player import versions as V
+    from core.profile_context import get_current_profile_id
+    vdb = I._video_db()
+    try:
+        names = {lib["id"]: lib["name"] for lib in L.libraries(player_db())}
+        hidden = set(hidden_libraries(video_cap()) or ()) | set(L.hidden_for(player_db(), get_current_profile_id()))
+    except Exception:  # noqa: BLE001 - the list still comes back, without library names
+        logger.debug("versions: libraries unreadable", exc_info=True)
+        names, hidden = {}, set()
+    conn = vdb._get_connection()
+    try:
+        out = V.versions(conn, kind, item_id, library_of=_library_of(vdb), library_names=names, hidden=hidden)
+    finally:
+        conn.close()
+    return jsonify({"success": True, "versions": out})

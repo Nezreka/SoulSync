@@ -239,6 +239,16 @@ def test_an_episode_says_where_it_sits_for_the_panel_under_the_picture(ctx, vdb)
     assert ctx["client"].get("/api/player/episode/200/context").status_code == 403
 
 
+def test_play_version_lists_the_copies_through_the_route(ctx, vdb, monkeypatch):
+    from core.player import playable
+    monkeypatch.setattr(playable, "resolve", lambda kind, item_id, part=None: None)
+    res = ctx["client"].get("/api/player/versions/movie/1")
+    assert res.status_code == 200
+    vs = res.get_json()["versions"]
+    assert vs and all(v["item_id"] == 1 for v in vs)
+    assert ctx["client"].get("/api/player/versions/track/1").status_code == 400
+
+
 def test_a_paired_music_app_only_asks_about_tracks(ctx, vdb):
     ctx["device"] = {"id": 1, "kind": "music", "profile_id": 3}
     status, body = get(ctx, "movie/1")

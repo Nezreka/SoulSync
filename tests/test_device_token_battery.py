@@ -45,6 +45,8 @@ OPTED_IN = {
     "player_info.item_info": A.PLAYBACK,
     # the panel under the picture: where an episode sits
     "player_info.episode_context": A.PLAYBACK,
+    # "Play version": every copy of a title
+    "player_info.title_versions": A.PLAYBACK,
     # full /player app routes (caller profile playback/browse state only)
     "player.get_progress": A.PLAYBACK,
     "player.put_progress": A.PLAYBACK,
