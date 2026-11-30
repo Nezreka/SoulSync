@@ -76,20 +76,10 @@ def _native_subjects(context: JobContext):
 def _snapshot_with_ids(conn, subject: Dict[str, Any], reads: List[int]) -> Dict[str, Any]:
     """the file's stored tag snapshot, read again once (while the run's
     budget lasts) when it was stored before snapshots kept the ids"""
-    from core.library2.status import _coerce_tags
-    from core.library2.tag_cache import fetch_tag_snapshot
-    snapshot = _coerce_tags(subject.get('tags_json'))
-    if 'source_ids' in snapshot or reads[0] <= 0 or not subject.get('path'):
-        return snapshot
-    reads[0] -= 1
-    try:
-        fetch_tag_snapshot(conn, int(subject['file_id']), str(subject['path']))
-        row = conn.execute('SELECT tags_json FROM lib2_track_files WHERE id=?',
-                           (int(subject['file_id']),)).fetchone()
-        return _coerce_tags(row[0] if row else None)
-    except Exception as exc:  # noqa: BLE001 - an unreadable file carries no id
-        logger.debug("snapshot of %s not read: %s", subject.get('path'), exc)
-        return {}
+    from core.library2.tag_cache import stored_snapshot
+    return stored_snapshot(conn, subject['file_id'], subject.get('path'), subject.get('tags_json'),
+                           missing_tags_json=subject.get('missing_tags_json'),
+                           need='source_ids', budget=reads)
 
 
 @register_job

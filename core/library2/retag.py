@@ -59,6 +59,11 @@ def retag_options(options=None) -> Dict[str, Any]:
         if not isinstance(raw['fields'], (list, tuple, set)):
             raise ValueError('Retag fields must be a list')
         result['fields'] = list(raw['fields'])
+    if raw.get('approved') is True:
+        # a finding the user approved, its fields listed: the #800 guard
+        # (never a placeholder over a real file value) protects writes nobody
+        # reviewed. the user saw "album artist -> Various Artists" and said yes
+        result['approved'] = True
     if raw.get('clear'):
         # identity tags the catalogue holds no value for any more: an approved
         # finding takes them out of the file (MBID Mismatch)
@@ -148,6 +153,9 @@ def _policy_diff(file_tags, db_data, options):
         chosen = 'artist' if key == 'artists' else key
         if selected is not None and chosen not in selected and _POLICY_DATA_KEYS.get(chosen) not in selected:
             item['changed'] = False
+        elif (options.get('approved') and selected is not None and item.get('protected')
+              and item.get('db_value') and item.get('file_value') != item.get('db_value')):
+            item['changed'] = True
         elif key == 'cover_art':
             item['changed'] = (options['cover_art'] != 'skip' and bool(db_data.get('thumb_url'))
                                and (options['cover_art'] == 'replace' or not file_tags.get('has_cover_art')))
@@ -1143,7 +1151,7 @@ def write_approved(database, track_ids: List[int], fields: List[str], *,
     return write_tags(database, list(track_ids), embed_cover=cover, file_ids=file_ids,
                       protect_hand_tagged=True,
                       options={'fields': fields, 'cover_art': 'fill_missing' if cover else 'skip',
-                               'lyrics': 'skip', 'clear': list(clear)})
+                               'lyrics': 'skip', 'clear': list(clear), 'approved': True})
 
 
 def stored_differences(conn, track_id: int, snapshot: Dict[str, Any],

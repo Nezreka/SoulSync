@@ -236,21 +236,9 @@ def _has_anomaly(slots: List[Slot], threshold: int) -> bool:
 def _stored_slot(conn, subject: Dict[str, Any], reads: List[int]) -> Optional[Slot]:
     """(track, disc) as the file's stored tag snapshot says. A file never read
     is read once through the snapshot fetcher, while the run's budget lasts."""
-    from core.library2.status import _coerce_tags
-    from core.library2.tag_cache import fetch_tag_snapshot, never_read
-    raw = subject.get('tags_json')
-    tags = _coerce_tags(raw)
-    if not tags and reads[0] > 0 and never_read(
-            subject.get('path'), True, subject.get('missing_tags_json')):
-        reads[0] -= 1
-        try:
-            fetch_tag_snapshot(conn, int(subject['file_id']), str(subject.get('path') or ''))
-            row = conn.execute('SELECT tags_json FROM lib2_track_files WHERE id=?',
-                               (int(subject['file_id']),)).fetchone()
-            tags = _coerce_tags(row[0] if row else None)
-        except Exception as exc:  # noqa: BLE001 - an unreadable file carries no number
-            logger.debug("snapshot of %s not read: %s", subject.get('path'), exc)
-            return None
+    from core.library2.tag_cache import stored_snapshot
+    tags = stored_snapshot(conn, subject['file_id'], subject.get('path'), subject.get('tags_json'),
+                           missing_tags_json=subject.get('missing_tags_json'), budget=reads)
     track = _leading_int(tags.get('track_number'))
     if track is None:
         return None

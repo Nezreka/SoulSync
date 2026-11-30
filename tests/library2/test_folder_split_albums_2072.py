@@ -71,9 +71,14 @@ def test_a_compilation_split_by_track_artist_is_reported_and_unified(env):
     assert out['success'], out
     assert all(FLAC(p)['albumartist'] == ['Various Artists'] for p in paths)
     assert FLAC(paths[0])['artist'] == ['Aphex Twin']
-    # tags only: the catalogue rows are left for the next scan to bring together
-    assert env.conn.execute('SELECT COUNT(*) FROM lib2_albums WHERE title=?',
-                            ('Wipeout Pulse',)).fetchone()[0] == 4
+    # the library first: one album under Various Artists, the performers keep
+    # their tracks; the files followed it
+    rows = env.conn.execute(
+        'SELECT al.id, ar.name FROM lib2_albums al JOIN lib2_artists ar ON ar.id=al.primary_artist_id'
+        ' WHERE al.title=?', ('Wipeout Pulse',)).fetchall()
+    assert [r[1] for r in rows] == ['Various Artists']
+    assert env.conn.execute('SELECT COUNT(*) FROM lib2_tracks WHERE album_id=?',
+                            (rows[0][0],)).fetchone()[0] == 4
 
 
 def test_the_album_artist_most_files_already_name_wins():

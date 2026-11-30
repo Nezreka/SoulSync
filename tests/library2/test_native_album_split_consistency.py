@@ -1,4 +1,5 @@
-"""Split server rows remain reviewable without merging native catalogue rows."""
+"""Split server rows are reviewed, and an approved review joins them in the library
+before Re-tag brings the files along."""
 from types import SimpleNamespace
 
 import pytest
@@ -42,7 +43,7 @@ def _apply(s, finding):
     return worker._fix_album_tag_inconsistency('album', finding['entity_id'], None, finding['details'])
 
 
-def test_two_single_track_native_rows_create_one_review_and_only_retag_listed_files(split, tmp_path):
+def test_two_single_track_native_rows_are_joined_and_the_files_follow(split, tmp_path):
     s = split
     result, findings = _scan(s)
     assert result.findings_created == 1
@@ -54,11 +55,14 @@ def test_two_single_track_native_rows_create_one_review_and_only_retag_listed_fi
     _make_flac(third, {'album': 'Later file', 'title': 'Untouched'})
     s.conn.execute('INSERT INTO lib2_track_files(track_id,path) VALUES(?,?)', (s.tracks[1], str(third)))
     s.conn.commit()
-    assert _apply(s, finding)['success']
+    out = _apply(s, finding)
+    assert out['success'] and out['action'] == 'joined_release', out
+    # one album in the library, and every file of it says so: the album tag
+    # is the library's, the rest of each file is its own
+    assert s.conn.execute('SELECT COUNT(*) FROM lib2_albums WHERE id IN (?,?)', s.albums).fetchone()[0] == 1
     assert FLAC(s.paths[1])['album'] == ['Release']
     assert FLAC(s.paths[1])['title'] == ['Keep 1']
-    assert FLAC(third)['album'] == ['Later file']
-    assert s.conn.execute('SELECT COUNT(*) FROM lib2_albums WHERE id IN (?,?)', s.albums).fetchone()[0] == 2
+    assert FLAC(third)['album'] == ['Release'] and FLAC(third)['title'] == ['Untouched']
 
 
 @pytest.mark.parametrize('conflict', ['embedded_rg', 'embedded_year', 'catalogue_year', 'edition', 'pin', 'owner'])
@@ -106,8 +110,14 @@ def test_split_apply_revalidates_new_protection(split, changed):
         set_field_override(s.conn, entity_type='release_group', entity_id=s.albums[1], field_name='title', value='Manual title')
     s.conn.commit()
     out = _apply(s, findings[0])
+    if changed == 'file_rehomed':
+        # the file moved onto the other piece of the same release: the join
+        # stands, and the file says what the library says
+        assert out['success'] is True
+        assert FLAC(s.paths[1])['album'] == ['Release']
+        return
     assert s.paths[1].read_bytes() == before
-    if changed in ('file_rehomed', 'pin'):
+    if changed in ('pin', 'manual'):
         assert out['success'] is False
 
 
@@ -143,9 +153,11 @@ def test_artist_scope_keeps_guest_led_outliers_and_owners_share_one_finding(reco
         album_findings = [f for f in findings if not f['details'].get('server_split')]
         # One finding per release id: per-library findings would overwrite each other.
         assert len(album_findings) == 1
+        # the files that differ from the library: the guest-led outlier
         tracks = album_findings[0]['details']['tracks']
-        assert len(tracks) == 4 and {t['owner_profile_id'] for t in tracks} == {None, 2}
+        assert [t['title'] for t in tracks] == ['Song 0']
         assert album_findings[0]['details']['inconsistencies'][0]['outlier_count'] == 1
+        assert album_findings[0]['details']['inconsistencies'][0]['canonical'] == 'Record'
 
 
 def test_subjects_keep_the_release_artist_identity_for_a_guest_led_track(record):

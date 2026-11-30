@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import closing
 
+import json
 import pytest
 
 from core.repair_jobs.base import JobContext, JobResult
@@ -1310,14 +1311,11 @@ def test_tag_consistency_scanner_covers_v2_only_album(legacy_db, tmp_path, monke
     conn.commit()
     conn.close()
 
-    monkeypatch.setattr(mod, "MutagenFile", lambda path, easy=False: path)
-
-    def fake_read(audio, tag_name):
-        if tag_name == "album":
-            return "Version A" if str(audio).endswith("01.flac") else "Version B"
-        return None
-
-    monkeypatch.setattr(mod, "_read_tag", fake_read)
+    # the files' stored snapshots: the job reads these, it opens no file
+    with closing(legacy_db._get_connection()) as conn, conn:
+        for path, album in ((audio_a, "Version A"), (audio_b, "Version B")):
+            conn.execute("UPDATE lib2_track_files SET tags_json=? WHERE path=?",
+                         (json.dumps({"album": album, "source_ids": {}}), str(path)))
     findings = []
     context = JobContext(
         db=legacy_db,

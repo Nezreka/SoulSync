@@ -235,7 +235,9 @@ def test_job_settings_show_effective_retag_policy(settings, expected):
     assert 'dry_run' not in shown
 
 
-def test_consistency_apply_preserves_new_manual_album_override(native_audio):
+def test_consistency_apply_writes_the_hand_set_album_not_the_majority(native_audio):
+    """the library's value is the one a file takes, and a value set by hand is
+    the library's: the user's album title goes on disk, the majority's never"""
     from core.library2.metadata_overrides import set_field_override
     n = native_audio
     set_field_override(n.conn, entity_type='release_group', entity_id=n.album, field_name='title', value='Manual album', profile_id=1)
@@ -246,7 +248,7 @@ def test_consistency_apply_preserves_new_manual_album_override(native_audio):
         'library_v2_native': True, 'inconsistencies': [{'field': 'album', 'canonical': 'Majority'}],
         'tracks': [{'track_id': f'lib2:{n.track}', 'file_path': n.path}]})
     assert result['success'] is True
-    assert File(n.path)['album'] == ['Original']
+    assert File(n.path)['album'] == ['Manual album']
 
 
 def test_job_does_not_include_unscoped_sibling_file(native_audio, tmp_path):
