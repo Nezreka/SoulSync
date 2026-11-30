@@ -137,6 +137,135 @@ def _filename_artist_title_guesses(stem: str) -> list[tuple[str, str]]:
     return guesses
 
 
+
+_YEAR = re.compile(r'^(?:19|20)\d{2}$')
+_ROMAN = re.compile(r'^(?=[ivxl]{2,}$)l?x{0,3}(?:ix|iv|v?i{0,3})$')
+_HAS_DIGIT = re.compile(r'\d')
+
+
+_NUMBERING_WORDS = frozenset({
+    'part', 'pt', 'vol', 'volume', 'chapter', 'chap', 'movement', 'mvt',
+    'act', 'book', 'no', 'episode', 'ep', 'teil', 'partie', 'tome',
+})
+
+
+def _title_numbers(words: list[str], other: list[str] = ()) -> set[str]:
+    """The words of a title that number it: "billy 4", "part iii",
+    "comptine n03", "quelque part v live". Years are not ("2019 remaster" is
+    a remaster, not track 2019). A one-letter numeral (i, v, x) counts only
+    where a numeral belongs -- last word, after "part"/"vol"/..., or where the
+    other title has a roman numeral -- so "what i got" keeps its pronoun."""
+    numbers = {w for w in words if _HAS_DIGIT.search(w) and not _YEAR.match(w)}
+    numbers |= {w for w in words if _ROMAN.match(w)}
+    for i, w in enumerate(words):
+        if w not in ('i', 'v', 'x'):
+            continue
+        if (i == len(words) - 1
+                or (i and words[i - 1] in _NUMBERING_WORDS)
+                or (i < len(other) and (_ROMAN.match(other[i]) or other[i] in ('i', 'v', 'x'))
+                    and other[i] != w)):
+            numbers.add(w)
+    # "n01" and "1" are the same number
+    return {re.sub(r'^\D*0*(?=\d)', '', w) if _HAS_DIGIT.search(w) else w for w in numbers}
+
+
+def _title_similarity(expected: str, candidate: str) -> float:
+    """SequenceMatcher on two normalized titles, without what they share.
+
+    Two different songs from one remastered album end in the same qualifier,
+    and a ratio over the whole string reports that qualifier: "wilderness 2019
+    digital master" against "interzone 2019 digital master" is 0.85, above
+    the 0.80 bar, and Interzone was claimed for Wilderness. So trailing words
+    both titles share are left out before comparing, as long as something is
+    left on each side.
+
+    And the number of a title is part of its name: "billy 1" / "billy 4",
+    "part ii" / "part iii", "comptine n01" / "comptine n03" are 0.86 to 0.97
+    apart and different tracks. Only when both titles carry a number: an
+    audiobook asks for "Der Fall" and its parts are staged as "Der Fall (Teil
+    05)", which the track number then tells apart.
+    """
+    from difflib import SequenceMatcher
+
+    if expected == candidate:
+        return 1.0
+    a, b = expected.split(), candidate.split()
+    numbers_a, numbers_b = _title_numbers(a, b), _title_numbers(b, a)
+    if numbers_a and numbers_b and numbers_a != numbers_b:
+        return 0.0
+    while len(a) > 1 and len(b) > 1 and a[-1] == b[-1]:
+        a, b = a[:-1], b[:-1]
+    return SequenceMatcher(None, ' '.join(a), ' '.join(b)).ratio()
+
+# A bracket segment that only says which pressing this is: "(2019 Digital
+# Master)", "(Remastered 1998)", "(40th Anniversary Edition)". The title the
+# metadata source gives and the one in the file disagree on these all the time
+# ("Bad Girl (Remastered 2008)" against "Bad Girl"), and they never name a
+# different recording. Only whole segments go: "(Dub / Bonus Track)" keeps
+# "Dub", "(Single Version; 2003 Remaster)" keeps "Single Version".
+_EDITION_SEGMENT = re.compile(
+    r'^(?:\d{4}\s+)?(?:digital(?:ly)?\s+|stereo\s+|mono\s+)?'
+    r'(?:re-?\s?master(?:ed)?|remasteris[ée]e?(?:\s+en)?|remasterizad[oa]|rimasterizzat[oa]|digital\s+master|deluxe(?:\s+edition)?|expanded(?:\s+edition)?|'
+    r'\d+(?:st|nd|rd|th)\s+anniversary(?:\s+edition)?|anniversary\s+edition|bonus\s+track)'
+    r'(?:\s+(?:version|edition))?(?:\s+\d{4})?$'
+    r'|^\d{4}$',
+    re.IGNORECASE,
+)
+_BRACKETED = re.compile(r'\s*([\(\[])([^()\[\]]*)([\)\]])')
+
+
+def _strip_edition_annotations(title: str) -> str:
+    """The title without what only names its edition; "(Live at <venue>,
+    <date>)" becomes "(Live)" -- the venue is the edition, live is not."""
+    def keep(match):
+        parts = [p.strip() for p in re.split(r'\s*[;/,]\s*|\s+-\s+', match.group(2))]
+        kept = [p for p in parts if p and not _EDITION_SEGMENT.match(p)]
+        if not kept:
+            return ' '
+        if re.match(r'live\b', kept[0], re.IGNORECASE):
+            kept = ['Live']
+        return f' {match.group(1)}{"; ".join(kept)}{match.group(3)}'
+
+    title = _BRACKETED.sub(keep, str(title or ''))
+    title = re.sub(r'\s+-\s+(?:\d{4}\s+)?(?:digital\s+)?re-?master(?:ed)?(?:\s+\d{4})?(?:\s+version)?\s*$',
+                   '', title, flags=re.IGNORECASE)
+    title = re.sub(r'\s+-\s+live\b.*$', ' (Live)', title, flags=re.IGNORECASE)
+    return ' '.join(title.split())
+
+
+# An exact title outranks one that only matches once its edition is set
+# aside: an album holding both "Too Much Too Young" and "Too Much Too Young
+# (2002 Remaster)" must give each task its own file. 0.97 of 1.0 still clears
+# the 0.80 bar.
+_EDITION_MATCH_WEIGHT = 0.97
+
+
+def _edition_variants(variants: list[str], title: Any, normalize: Callable[[str], str]) -> list[str]:
+    """`_staging_title_variants` of the title with its edition set aside, minus
+    the ones already in `variants`."""
+    stripped = _staging_title_variants(_strip_edition_annotations(str(title or '')), normalize)
+    tail = _extract_release_filename_title(str(title or ''))
+    stripped += [v for v in _staging_title_variants(_strip_edition_annotations(tail), normalize)
+                 if v not in stripped]
+    return [v for v in stripped if v not in variants]
+
+
+def _best_title_similarity(wanted: list[str], wanted_edition: list[str],
+                           staged: list[str], staged_edition: list[str]) -> float:
+    exact = max((_title_similarity(a, b) for a in wanted for b in staged), default=0.0)
+    if exact >= 1.0:
+        return exact
+    if wanted_edition and staged_edition:
+        # both carry an edition note, and it says nothing about which song:
+        # "La lettre (Remasterisé en 2002)" against "Plus d'été (Remasterisé
+        # en 2004)" is 0.83 as written, 0.56 without the notes
+        return _EDITION_MATCH_WEIGHT * max(
+            _title_similarity(a, b) for a in wanted_edition for b in staged_edition)
+    edition = max((_title_similarity(a, b)
+                   for a in wanted + wanted_edition for b in staged + staged_edition), default=0.0)
+    return max(exact, edition * _EDITION_MATCH_WEIGHT)
+
+
 def _staging_title_variants(title: Any, normalize: Callable[[str], str]) -> list[str]:
     """Return conservative title variants for release-file matching.
 
@@ -277,6 +406,9 @@ def try_staging_match(task_id, batch_id, track, deps: StagingDeps):
             re.sub(r'\bversion\b', ' ', value).strip()
             for value in title_variants
         ]
+    score_title_edition = _edition_variants(title_variants, track_title, normalize)
+    if same_named_version:
+        score_title_edition = [re.sub(r'\bversion\b', ' ', v).strip() for v in score_title_edition]
 
     # files this task already claimed and the import turned down. offering
     # one again just repeats the refusal, and the real search never runs
@@ -329,11 +461,11 @@ def try_staging_match(task_id, batch_id, track, deps: StagingDeps):
                 for value in sf_title_variants
             ]
 
-        title_sim = max(
-            SequenceMatcher(None, expected, candidate).ratio()
-            for expected in score_title_variants
-            for candidate in score_candidate_variants
-        )
+        candidate_edition = _edition_variants(sf_title_variants, sf['title'], normalize)
+        if same_named_version:
+            candidate_edition = [re.sub(r'\bversion\b', ' ', v).strip() for v in candidate_edition]
+        title_sim = _best_title_similarity(score_title_variants, score_title_edition,
+                                           score_candidate_variants, candidate_edition)
 
         # an untagged file: try reading the artist and title out of the
         # filename. only kept when the guessed artist matches, so this can
@@ -351,11 +483,11 @@ def try_staging_match(task_id, batch_id, track, deps: StagingDeps):
                     g_variants = [re.sub(r'\bversion\b', ' ', v).strip() for v in g_variants]
                 if not g_variants:
                     continue
-                g_title_sim = max(
-                    SequenceMatcher(None, expected, candidate).ratio()
-                    for expected in score_title_variants
-                    for candidate in g_variants
-                )
+                g_edition = _edition_variants(g_variants, g_title, normalize)
+                if same_named_version:
+                    g_edition = [re.sub(r'\bversion\b', ' ', v).strip() for v in g_edition]
+                g_title_sim = _best_title_similarity(score_title_variants, score_title_edition,
+                                                     g_variants, g_edition)
                 if g_title_sim < 0.80:
                     continue
                 g_combined = (g_title_sim * 0.55) + (g_artist_sim * 0.45)
