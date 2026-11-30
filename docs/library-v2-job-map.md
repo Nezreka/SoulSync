@@ -15,7 +15,7 @@ to come.
 | | Status | Meaning |
 |---|---|---|
 | ✅ | **done in #2153** | follows the rule since the artist-credit work |
-| 🔷 | **this PR (#NEW)** | moved onto the rule here |
+| 🔷 | **this PR (#2372)** | moved onto the rule here |
 | 🚧 | **still to do** | still writes or moves files itself, next steps below |
 | ⚙️ | **unchanged owner** | already did its own job right and is not changed here: the others now ask it (Re-tag writes tags, Reorganize moves files, `project_metadata` is the value the user sees) |
 
@@ -44,20 +44,20 @@ flowchart LR
     subgraph LEGEND["Legend"]
         direction TB
         L1["✅ done · #2153"]:::done
-        L2["🔷 this PR · #NEW"]:::thispr
+        L2["🔷 this PR · #2372"]:::thispr
         L3["🚧 still to do"]:::todo
         L4["⚙️ unchanged owner<br/>the others ask it"]:::owner
     end
 
     subgraph F["1 · Fetchers a healer asks"]
         CF["✅ Credit fetcher · #2153<br/>one track's artist list from the providers,<br/>stored (ensure_track_credits)"]:::done
-        TS["🔷 Tag snapshot fetcher · #NEW<br/>reads a never-read file once,<br/>stored (fetch_tag_snapshot)"]:::thispr
+        TS["🔷 Tag snapshot fetcher · #2372<br/>reads a never-read file once,<br/>stored (fetch_tag_snapshot)"]:::thispr
     end
 
     subgraph K["Kernels: one question, one function"]
         DC["✅ decide_credit · #2153<br/>one act or several?"]:::done
-        NK["🔷 artist_name_key · artist_ids_named · #NEW<br/>same artist name? who goes by it?"]:::thispr
-        VA["🔷 is_various_artists_name · #NEW<br/>a compilation credit?"]:::thispr
+        NK["🔷 artist_name_key · artist_ids_named · #2372<br/>same artist name? who goes by it?"]:::thispr
+        VA["🔷 is_various_artists_name · #2372<br/>a compilation credit?"]:::thispr
         PM["⚙️ project_metadata<br/>the value the user sees"]:::owner
         BP["⚙️ build_final_path_for_track<br/>where a file belongs"]:::owner
     end
@@ -65,11 +65,11 @@ flowchart LR
     subgraph H["2 · Healers: change the catalogue only"]
         SA["✅ Split Artists · #2153<br/>the one job that splits"]:::done
         RC["✅ They send request_split · #2153<br/>new album artist after an import ·<br/>artist reconcile · local credit pass ·<br/>collab ghost clean-up"]:::done
-        RR["🔷 Release repair · #NEW<br/>(#2142 / #2240) every start, not once"]:::thispr
-        AMR["🔷 Artist Merge Review · #NEW<br/>reads stored snapshots"]:::thispr
-        UAR["🔷 Fix Unknown Artists · #NEW"]:::thispr
-        BPM["🔷 BPM apply · #NEW<br/>(Metadata Gap)"]:::thispr
-        ACR["🔷 AcoustID 'retag' · #NEW"]:::thispr
+        RR["🔷 Release repair · #2372<br/>(#2142 / #2240) every start, not once"]:::thispr
+        AMR["🔷 Artist Merge Review · #2372<br/>reads stored snapshots"]:::thispr
+        UAR["🔷 Fix Unknown Artists · #2372"]:::thispr
+        BPM["🔷 BPM apply · #2372<br/>(Metadata Gap)"]:::thispr
+        ACR["🔷 AcoustID 'retag' · #2372"]:::thispr
     end
 
     subgraph T["🚧 Still write or move files themselves"]
@@ -80,7 +80,7 @@ flowchart LR
     end
 
     subgraph P["3 · Projection writers: the only ones that touch files"]
-        RT["⚙️ Library Re-tag<br/>write_approved · #NEW"]:::owner
+        RT["⚙️ Library Re-tag<br/>write_approved · #2372"]:::owner
         RO["⚙️ Library Reorganize"]:::owner
     end
 
@@ -180,10 +180,10 @@ flowchart LR
 
     subgraph G3["Gate 3 · catalogue heals outside a job"]
         DR["⚙️ duplicate repair · release split ·<br/>enrichment · provider writes"]:::owner
-        RR["🔷 release repair · #NEW<br/>own SQL → the kernel"]:::thispr
-        CC["🔷 compilation credit · #NEW<br/>did not ask before"]:::thispr
-        VG["🔷 Various Artists id heal · #NEW<br/>did not ask before"]:::thispr
-        RK["🔷 release kind · #NEW<br/>own SQL → lock_map"]:::thispr
+        RR["🔷 release repair · #2372<br/>own SQL → the kernel"]:::thispr
+        CC["🔷 compilation credit · #2372<br/>did not ask before"]:::thispr
+        VG["🔷 Various Artists id heal · #2372<br/>did not ask before"]:::thispr
+        RK["🔷 release kind · #2372<br/>own SQL → lock_map"]:::thispr
     end
 
     G1 --> LK
@@ -207,16 +207,16 @@ asks.
 | Split Artists | split names itself, wrote tags | heals the catalogue (`heal_combined_artist`), asks Re-tag / Reorganize | ✅ #2153 |
 | Reconcile, local credit pass, collab ghosts, after a download | each split on its own rule | hand list-like names to Split Artists (`request_split`) | ✅ #2153 |
 | Credit fetcher | provider lookups inside each job | one scoped fetcher, answers stored (`lib2_credit_checks`) | ✅ #2153 |
-| Release repair (#2142 / #2240) | once per marker (`_v2`, `_v3`, a new marker per case), read files itself, its own SQL for locks | every start from stored snapshots, never-read files through the snapshot fetcher, VA spellings one artist, the moved files queued for a findings-only Re-tag / Reorganize run, locks through the lock kernel (the album page shows what was kept) | 🔷 this PR (#NEW) |
-| Re-tag and the tag check | own exception for compilations (`keeps_various_artists`) | project the catalogue, no case of their own | 🔷 this PR (#NEW) |
-| Artist Merge Review | read every file's tags for "merged by mistake" | reads stored snapshots (fetcher for never-read files) | 🔷 this PR (#NEW) |
-| Compilation credit (A05), Various Artists id heal (#2229), release kind | changed a locked album's credits without asking; release kind read the lock table with its own SQL | ask the lock kernel (`locks.blocks`, `lock_map`) | 🔷 this PR (#NEW) |
-| Fix Unknown Artists | fixed the catalogue, then wrote the tags with its own field set | fixes the catalogue; "fix file tags" goes through `retag.write_approved`, "reorganize files" through the Reorganize queue, as before | 🔷 this PR (#NEW) |
-| "Same artist name?" (importer, credit kernel, scanner, merges, VA guard, import naming, 9 lookups) | seven keys: `LOWER(name)`, `COLLATE NOCASE`, copies without the #2321 fold, a dash-only fold | one key (`artist_name_key`, the catalogue's `name_key`) and one lookup (`artist_ids_named`) | 🔷 this PR (#NEW) |
-| "Same credit, spelling aside?" (Re-tag, Artist Merge Review) | two functions, one transliterated (王菲 equalled 王非) | one (`credit_name_key`), built on the name key | 🔷 this PR (#NEW) |
-| "A Various Artists credit?" (path planner, VA guard, repair worker) | hand-written lists | `is_various_artists_name` | 🔷 this PR (#NEW) |
-| BPM apply (Metadata Gap) | wrote the bpm with the repair worker's own codec | catalogue first, then `retag.write_approved(['bpm'])`: the file still changes on approve | 🔷 this PR (#NEW) |
-| AcoustID mismatch "retag" | re-homed the file in the catalogue, then wrote title and artist with its own field set | the same re-home, then `retag.write_approved(['title', 'artist', 'artists'])`: never album artist (#1289) | 🔷 this PR (#NEW) |
+| Release repair (#2142 / #2240) | once per marker (`_v2`, `_v3`, a new marker per case), read files itself, its own SQL for locks | every start from stored snapshots, never-read files through the snapshot fetcher, VA spellings one artist, the moved files queued for a findings-only Re-tag / Reorganize run, locks through the lock kernel (the album page shows what was kept) | 🔷 this PR (#2372) |
+| Re-tag and the tag check | own exception for compilations (`keeps_various_artists`) | project the catalogue, no case of their own | 🔷 this PR (#2372) |
+| Artist Merge Review | read every file's tags for "merged by mistake" | reads stored snapshots (fetcher for never-read files) | 🔷 this PR (#2372) |
+| Compilation credit (A05), Various Artists id heal (#2229), release kind | changed a locked album's credits without asking; release kind read the lock table with its own SQL | ask the lock kernel (`locks.blocks`, `lock_map`) | 🔷 this PR (#2372) |
+| Fix Unknown Artists | fixed the catalogue, then wrote the tags with its own field set | fixes the catalogue; "fix file tags" goes through `retag.write_approved`, "reorganize files" through the Reorganize queue, as before | 🔷 this PR (#2372) |
+| "Same artist name?" (importer, credit kernel, scanner, merges, VA guard, import naming, 9 lookups) | seven keys: `LOWER(name)`, `COLLATE NOCASE`, copies without the #2321 fold, a dash-only fold | one key (`artist_name_key`, the catalogue's `name_key`) and one lookup (`artist_ids_named`) | 🔷 this PR (#2372) |
+| "Same credit, spelling aside?" (Re-tag, Artist Merge Review) | two functions, one transliterated (王菲 equalled 王非) | one (`credit_name_key`), built on the name key | 🔷 this PR (#2372) |
+| "A Various Artists credit?" (path planner, VA guard, repair worker) | hand-written lists | `is_various_artists_name` | 🔷 this PR (#2372) |
+| BPM apply (Metadata Gap) | wrote the bpm with the repair worker's own codec | catalogue first, then `retag.write_approved(['bpm'])`: the file still changes on approve | 🔷 this PR (#2372) |
+| AcoustID mismatch "retag" | re-homed the file in the catalogue, then wrote title and artist with its own field set | the same re-home, then `retag.write_approved(['title', 'artist', 'artists'])`: never album artist (#1289) | 🔷 this PR (#2372) |
 | Track Number Repair, Album Release Year, MBID Mismatch, Album Tag Consistency | detect from the files, approve writes / renames with the job's own codec | detection from the catalogue, then the projection writers, by the road the finding promises | 🚧 to do |
 
 ## Why this is the better architecture
