@@ -40,7 +40,7 @@ import {
 import { hashSeed, programsInWindow, seededShuffle } from './-lib/schedule';
 import { genresOf } from './-lib/video';
 import {
-  albumsQuery,
+  recentAlbumsQuery,
   booksQuery,
   guideCatalogQuery,
   guidePremieresQuery,
@@ -173,7 +173,7 @@ function PlayerHome() {
     retry: false,
   });
   const albums = useQuery({
-    ...albumsQuery({ sort: 'added', limit: 50 }),
+    ...recentAlbumsQuery(50),
     enabled: sections.music && secondaryReady,
   });
   const books = useQuery({ ...booksQuery(), enabled: sections.audiobooks && secondaryReady });

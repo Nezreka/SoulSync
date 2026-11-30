@@ -178,6 +178,18 @@ export const albumsQuery = (opts: {
     staleTime: 2 * MINUTE,
   });
 
+/** home's Recently Added Music: the newest albums you own off the added
+ *  index (the album list sorted by added took 17s cold on a big library) */
+export const recentAlbumsQuery = (limit = 50) =>
+  queryOptions({
+    queryKey: ['player', 'music', 'recent-albums', limit],
+    queryFn: () =>
+      apiClient
+        .get('library/v2/recent-albums', { searchParams: { limit } })
+        .json<{ albums?: LibAlbum[] }>(),
+    staleTime: 2 * MINUTE,
+  });
+
 export const songsQuery = (opts: {
   page?: number;
   limit?: number;
