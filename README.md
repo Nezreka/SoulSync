@@ -631,7 +631,7 @@ A personal front page shaped by your library, your listening and your watchlist.
 - **Wishlist**: everything wanted, retried automatically with progressive backoff.
   - Browse it as a **Nebula** (an orb per artist, grouped by what's stuck: no match found, or downloaded then rejected) or a dense list.
   - Open an artist to see why each track failed in plain words, retry it, or pick a source by hand.
-  - Export it as CSV or JSON (the video wishlist too: everything, movies or TV shows).
+  - Export it as CSV or JSON (the video wishlist too: everything, movies, TV shows or anime).
 - **Requests**: Overseerr-style, for music too. Profiles without download rights add to their wishlist like anyone else, and the scheduled run only downloads what an admin or a moderator approved. Per kind (music, movies, TV, audiobooks), approved requests can wait for you to pick the exact release instead of grabbing the best match. The songs a playlist sync asks for arrive as one request under the playlist's name, approved whole or song by song. Asks waiting on you turn the Requests badge amber and put a "needs your attention" row with a Review button on the dashboard.
 
 ## Import
@@ -812,7 +812,7 @@ Plus a background YouTube upload-date enricher.
 
 ## Library manager
 
-The Library page is your movies and shows three ways: posters, a sortable table of titles with the columns you pick, and a table of the files themselves. With an anime folder set, anime gets a tab of its own beside Shows, and the dashboard, the stats API and the automation results count it apart.
+The Library page is your movies and shows three ways: posters, a sortable table of titles with the columns you pick, and a table of the files themselves. With an anime folder set, anime gets a tab of its own beside Shows (on the video Watchlist and Wishlist too, each with its own count), and the dashboard, the stats API and the automation results count it apart.
 
 - **Filters that manage**: missing, below your quality target, extra copies, unmatched, no subtitles, unmonitored, unwatched, locked, and by resolution, codec, HDR, audio and subtitle language, drive, library, quality profile, genre and year. Save any set as a named **view**.
 - **Bulk operations** on a selection or on everything a filter matches, each with a preview where it changes files.

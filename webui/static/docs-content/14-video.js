@@ -228,7 +228,7 @@ A new title files into, first match wins:
 
 **Searching and upgrading per library.** **Search automatically** off: the wishlist drain and RSS sync leave that library's titles alone, and they're only searched when you click Search now (or Search all missing). **Upgrade what you have** off: titles you already have in that library stop being upgraded toward their profile's cutoff; missing ones are still hunted.
 
-**Where wanted titles go.** On the wishlist, **Libraries…** (once a kind has two libraries) lists every wanted movie or show with the library it files into and why: picked for the title, a library's rule, the 4K profile, or the default. Filter it by library, tick titles and send them to another library, or back to **Automatic** (the rules and the default). It shows the folder, the client categories and the quality profile the next grab gets, and can give the titles that library's profile. A grab already on its way lands where it was headed, and files already in the library stay put (move those from the title's page).
+**Where wanted titles go.** On the wishlist, **Libraries…** (once a kind has two libraries) lists every wanted movie or show with the library it files into and why: picked for the title, a library's rule, the 4K profile, or the default. Filter it by library, tick titles and send them to another library, or back to **Automatic** (the rules and the default). It shows the folder, the client categories and the quality profile the next grab gets, and can give the titles that library's profile. A grab already on its way lands where it was headed, and files already in the library stay put (move those from the title's page). With the anime folder set, the TV and Anime tabs each list their own shows and offer their own libraries (Anime and Anime 4K on the Anime tab); move a show to the other side from the library manager.
 
 **One library at a time.** Once a kind has two libraries, the library manager has a pill for each beside **All movies** (or **All shows**), with its count. Each library is its own view: its filters, sort and layout are kept, so switching to Stand-Up Comedy and back to Movies finds Movies as you left it. The line beside the pills says how many titles and how much space the library holds, and the selection bar says which library the picked titles are in.
 
@@ -822,6 +822,8 @@ Follow from anywhere a follow button appears: [detail pages](#vdet-people), [stu
 
 Four tabs: **Shows**, **People**, **Studios** and **Channels** (YouTube channels and playlists), each with its count. The line under the title says what the tab holds; on Shows it says how many aired episodes are missing across how many shows.
 
+With the anime folder set there is an **Anime** tab right after Shows, and Shows leaves anime out. A show you follow is on Anime when it is anime by the library's rule (its files sit in the Anime or Anime 4K library, or, with no files yet, it is anime by type); an airing show you own is judged by its own library row. Anime has the same chips, sort and line under the title as Shows. The **Watchlist** button in the sidebar gets a second, outlined badge for anime beside the usual one, and the two add up to the whole list.
+
 **Shows** holds every show you follow plus every airing show you own. The chips narrow it:
 
 - **Missing episodes**: shows in your library where an episode has aired, is monitored, and has no file.
@@ -884,6 +886,8 @@ It's the video equivalent of a Sonarr/Radarr "Wanted" queue: the single list the
 
 The page has three tabs — **Movies**, **TV** and **YouTube** — and looks and works like the music wishlist. Movies show as posters; shows and channels show as orbs.
 
+With the anime folder set there is an **Anime** tab right after TV, and TV leaves anime out: a show is on Anime when it is anime by the library's rule (its files sit in the Anime or Anime 4K library, or, with no files yet, it is anime by type). Each tab's **Clear all**, **Export** and **Library** filter act on that tab alone; **Search all missing** still searches everything. The **Wishlist** button in the sidebar gets a second, outlined badge for anime episodes beside the usual one, and the two add up to the whole list.
+
 ## Grouped by what's wrong
 
 Everything is grouped by what's holding it up, worst first:
@@ -901,7 +905,7 @@ Click a poster or orb and a panel opens beside it (a drawer on a tablet, a botto
 
 ## Export
 
-**⋯ → Export…** saves the wishlist as **CSV** or **JSON**: everything, **Movies** only or **TV shows** only, previewed before you copy or download it. One row per wanted movie, episode or YouTube video, with its type, title, year, season and episode, air date, TMDB id, status and when it was added.
+**⋯ → Export…** saves the wishlist as **CSV** or **JSON**: everything, **Movies** only, **TV shows** only or (with the anime folder set) **Anime** only, previewed before you copy or download it. One row per wanted movie, episode or YouTube video, with its type, title, year, season and episode, air date, TMDB id, status and when it was added.
 `
         },
         {

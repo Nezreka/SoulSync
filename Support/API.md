@@ -3736,7 +3736,7 @@ TMDB multi-search over movies, shows and people.
 
 #### `GET /api/v1/video/wishlist`
 
-`kind=movie|show` for a page of items (`search`, `sort`, `page`, `limit`); no `kind` returns counts only.
+`kind=movie|show|anime` for a page of items (`search`, `sort`, `page`, `limit`); no `kind` returns counts only. While the anime folder is set `anime` is the anime shows and `show` the rest, and the counts carry `anime` and `anime_episode` (`show` and `episode` leave anime out, `total` is every row).
 
 `everyone=1` (admins, moderators and profiles with `requests.see_all`; anyone else gets their own) lists every profile's wishlist, each title once (a movie per library copy), with `wanted_by` (profile ids) and `wanted_by_names`; the answer says `everyone: true`. Every card, in either view, carries `requests`: the approved requests for it that haven't arrived yet (`id`, `requester`, `source` such as `seerr`, `held` when it waits for a release pick; a profile that can't see every request gets its own only). The list also says `can_see_everyone`, and movies and episodes carry `awaiting_selection`. `GET /api/v1/video/wishlist/counts?everyone=1` counts the same view.
 
@@ -3755,17 +3755,19 @@ Add a movie, or a set of a show's episodes:
  "episodes": [{"season_number": 1, "episode_number": 1}, {"season_number": 1, "episode_number": 2}]}
 ```
 
+`"anime"` in place of `"show"` asks for a show on the anime side; a show that isn't anime is refused (`400`). It is stored as a show.
+
 #### `DELETE /api/v1/video/wishlist`
 
-Body: `{"scope": "movie|show|season|episode", "tmdb_id": 603, "season_number"?: 1, "episode_number"?: 1}`.
+Body: `{"scope": "movie|show|anime|season|episode", "tmdb_id": 603, "season_number"?: 1, "episode_number"?: 1}`. `anime` is a whole show on the anime side (`400` when it isn't).
 
 #### `GET /api/v1/video/watchlist`
 
-Followed shows, people and studios.
+Followed shows, people and studios. `kind=show|anime|person|studio` for a page; while the anime folder is set `anime` is the anime shows and `show` the rest.
 
 #### `POST /api/v1/video/watchlist`
 
-Body: `{"kind": "show|person|studio", "tmdb_id": 1396, "title": "Breaking Bad"}`.
+Body: `{"kind": "show|anime|person|studio", "tmdb_id": 1396, "title": "Breaking Bad"}`. `anime` follows a show on the anime side (`400` when it isn't); it is stored as a show.
 
 #### `DELETE /api/v1/video/watchlist`
 
@@ -3873,7 +3875,7 @@ Which library a new title files into: a library picked for the grab (`video_libr
 - `POST /api/video/downloads/quality/copies` (admin): want a second copy of a movie in another library. Body: `{media_id, media_source, tmdb_id, library_id, title, year?, poster_url?, quality_profile_id?}`. Adds its own wishlist row there, judged by that library's default profile. `400` for the library the title already files into. `DELETE` with `{media_id, media_source, tmdb_id, library_id}` stops wanting it (`404` when there's no such copy). `GET /downloads/quality/for` lists a movie's `copies` as `[{library_id, name, wished, owned}]`.
 - Wishlist movie rows (`GET /api/video/wishlist?kind=movie`) carry `video_library_id` (null = the title's own row) and `video_library_name`. `POST /api/video/wishlist/remove`, `/wishlist/search` and `/wishlist/retry` take an optional `video_library_id` for a movie (`0` = the title's own row only); removing a copy's row stops wanting that copy. Left out, they act on every row as before.
 - A library's `auto_search` (default `true`; `false` = the drain and RSS sync skip its titles) and `upgrades` (default `true`; `false` = owned titles there aren't upgraded).
-- `GET /api/video/library/video-libraries`: `{libraries: [{id, name, kind}]}`, the usable ones, readable by any profile with video access (for the filters). `GET /api/video/library?kind=movies|shows&video_library=<id>` lists only titles whose files sit in that library. `GET /api/video/wishlist?kind=movie|show&video_library=<id>` lists only wishes that file there (a copy's library, else the title's pick, else where its last search filed it). `GET /api/video/downloads/active` rows carry `video_library_id` / `video_library_name` (by target folder).
+- `GET /api/video/library/video-libraries`: `{libraries: [{id, name, kind, anime}]}` (`anime`: the Anime or Anime 4K library), the usable ones, readable by any profile with video access (for the filters). `GET /api/video/library?kind=movies|shows&video_library=<id>` lists only titles whose files sit in that library. `GET /api/video/wishlist?kind=movie|show&video_library=<id>` lists only wishes that file there (a copy's library, else the title's pick, else where its last search filed it). `GET /api/video/downloads/active` rows carry `video_library_id` / `video_library_name` (by target folder).
 - `POST /api/video/downloads/quality/library` (admin): pick a title's library. Body: `{kind, media_id, media_source, tmdb_id, library_id}`, `library_id: 0` clears the pick. Answers with the same three fields.
 
 **Shelf Life** (admin only, every route under `/api/video/repair` is):
