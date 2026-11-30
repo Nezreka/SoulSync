@@ -17,7 +17,7 @@ to come.
 | ✅ | **done in #2153** | follows the rule since the artist-credit work |
 | 🔷 | **this PR (#NEW)** | moved onto the rule here |
 | 🚧 | **still to do** | still writes or moves files itself, next steps below |
-| ⚙️ | **owner** | was always the owner: a kernel or a projection writer |
+| ⚙️ | **unchanged owner** | already did its own job right and is not changed here: the others now ask it (Re-tag writes tags, Reorganize moves files, `project_metadata` is the value the user sees) |
 
 Every box names the PR that put it on the rule. A file changes by two roads
 only, both owned by the projection writers, and what the job promised the
@@ -46,14 +46,12 @@ flowchart LR
         L1["✅ done · #2153"]:::done
         L2["🔷 this PR · #NEW"]:::thispr
         L3["🚧 still to do"]:::todo
-        L4["⚙️ owner, always was"]:::owner
+        L4["⚙️ unchanged owner<br/>the others ask it"]:::owner
     end
 
-    subgraph F["1 · Fetchers: evidence in, stored"]
-        KM["✅ Enrichment workers · #2153<br/>Tidal · MusicBrainz · JioSaavn store the<br/>artist list of every track they match<br/>(keep_match_credits, nobody calls them)"]:::done
-        CF["✅ Credit fetcher · #2153<br/>asks for what is still missing<br/>(ensure_track_credits)"]:::done
-        TS["🔷 Tag snapshot fetcher · #NEW<br/>reads a never-read file once<br/>(fetch_tag_snapshot)"]:::thispr
-        OF["⚙️ The other fetchers<br/>library scan · media server sync ·<br/>enrichment sweep · lyrics · covers · BPM"]:::owner
+    subgraph F["1 · Fetchers a healer asks"]
+        CF["✅ Credit fetcher · #2153<br/>one track's artist list from the providers,<br/>stored (ensure_track_credits)"]:::done
+        TS["🔷 Tag snapshot fetcher · #NEW<br/>reads a never-read file once,<br/>stored (fetch_tag_snapshot)"]:::thispr
     end
 
     subgraph K["Kernels: one question, one function"]
@@ -66,7 +64,7 @@ flowchart LR
 
     subgraph H["2 · Healers: change the catalogue only"]
         SA["✅ Split Artists · #2153<br/>the one job that splits"]:::done
-        RC["✅ Reconcile · credit pass · ghosts ·<br/>after a download · #2153"]:::done
+        RC["✅ They send request_split · #2153<br/>new album artist after an import ·<br/>artist reconcile · local credit pass ·<br/>collab ghost clean-up"]:::done
         RR["🔷 Release repair · #NEW<br/>(#2142 / #2240) every start, not once"]:::thispr
         AMR["🔷 Artist Merge Review · #NEW<br/>reads stored snapshots"]:::thispr
         UAR["🔷 Fix Unknown Artists · #NEW"]:::thispr
@@ -93,7 +91,6 @@ flowchart LR
     AMR -- "never-read file" --> TS
     RR --> VA
     RR --> NK
-    KM -. "stored lists" .-> CF
     SA -- "request_projection" --> RT & RO
     RR -- "at start: follow-up queue" --> RT & RO
     UAR -- "Fix file tags: write_approved" --> RT
@@ -105,7 +102,9 @@ flowchart LR
 ```
 
 Every box carries its status twice, as a colour and as a symbol, so it reads
-the same in light and dark mode. Once the 🚧 box is empty, nobody but Re-tag
+the same in light and dark mode. Fetchers that run on their own (the
+enrichment workers, the library scan, the server sync) are left out: they
+store evidence and nothing in this map changes them. Once the 🚧 box is empty, nobody but Re-tag
 and Reorganize writes a tag or moves a library file.
 
 ## One heal, start to finish
@@ -242,6 +241,112 @@ asks.
   the catalogue (stored snapshots), the subject is gone once the heal commits.
 - **Each job is small and testable.** A healer is tested on catalogue rows; the
   tag codec and the file mover are tested once, in their owners.
+
+## Why the questions moved into kernels
+
+A kernel is the one function that answers one question ("are these the same
+artist name?", "is this album locked?", "is this a Various Artists
+credit?"). Every caller asks it and passes in what it knows, nobody copies
+the rule. This branch moved four questions into one function each, and each
+copy that went had already drifted:
+
+| Question | Before | What the copies got wrong |
+|---|---|---|
+| same artist name? | 7 copies: the catalogue key, the credit kernel's key, the scanner's dash fold, the import naming, the VA guard, 9 `LOWER(name)` lookups | #2321 fixed alt‐J / alt-J in the catalogue only. The credit kernel, the scanner and every lookup still saw two artists, and `_identified_name_keys` put both kinds of key in one set, so an identified artist could go unrecognised |
+| same credit, spelling aside? | 2 copies: Re-tag's and Artist Merge Review's | one transliterated with unidecode (王菲 and 王非 became one credit), the other did not |
+| a Various Artists credit? | hand lists in the path planner, the VA guard, the repair worker | each list knew other spellings: the repair worker's had no "VA" or "V.A.", the path planner's no "Various Artist" or "Diverse Interpreten" |
+| is this album locked? | own SQL in the release repair and release kind, no question at all in two heals | a locked album got new credits behind the user's back |
+
+What one kernel buys:
+
+- **A fix reaches every caller.** The next spelling #2321 missed goes into
+  `fold_marks` once, and the catalogue, the credit decisions, the scanner and
+  every lookup know it. Stored keys are re-keyed once, by version.
+- **One test corpus.** A reported name is a row in one test file, not a test
+  per caller that each tests its own copy.
+- **Callers stay small.** A job asks and acts. It doesn't carry its own
+  version of a rule that a reviewer has to compare with the others.
+
+## The whole system, as it works today
+
+Everything that reads or writes the library, after this branch. Solid arrows
+write the catalogue, thick arrows write or move a **file**, dotted arrows
+only read.
+
+```mermaid
+flowchart LR
+    classDef src fill:#ffffff,stroke:#868e96,stroke-width:2px,color:#212529
+    classDef fetch fill:#0b7285,stroke:#08525e,stroke-width:2px,color:#ffffff
+    classDef db fill:#862e9c,stroke:#5f1f70,stroke-width:3px,color:#ffffff
+    classDef heal fill:#1d5fd1,stroke:#0b3a8f,stroke-width:2px,color:#ffffff
+    classDef owner fill:#495057,stroke:#212529,stroke-width:2px,color:#ffffff
+    classDef todo fill:#e8590c,stroke:#a33a00,stroke-width:2px,color:#ffffff,stroke-dasharray:6 4
+    classDef files fill:#2b8a3e,stroke:#1b5e27,stroke-width:3px,color:#ffffff
+
+    subgraph S["Outside sources"]
+        PROV["Providers<br/>Spotify · Deezer · MusicBrainz ·<br/>Tidal · Discogs · iTunes · …"]:::src
+        DL["Downloads<br/>Soulseek · torrents · usenet · …"]:::src
+        SRV["Media servers<br/>Plex · Jellyfin · Navidrome"]:::src
+        DISKIN[("Music files on disk<br/>(read)")]:::files
+    end
+
+    subgraph IN["1 · Fetchers: evidence into the catalogue"]
+        ENR["Enrichment workers<br/>ids · images · genres ·<br/>artist lists of matched tracks"]:::fetch
+        CF["Credit fetcher<br/>one track's artist list,<br/>when a healer asks"]:::fetch
+        IMP["Import pipeline<br/>tags and places a NEW file,<br/>links it into the catalogue"]:::fetch
+        SCAN["Library scan · folder watch"]:::fetch
+        MSS["Media server sync"]:::fetch
+        TS["Tag snapshot fetcher<br/>what a file's tags say"]:::fetch
+    end
+
+    DB[("Catalogue · lib2_*<br/>the truth: artists, releases,<br/>tracks, files, ids, credits,<br/>the user's own values, locks")]:::db
+
+    subgraph HL["2 · Healers: catalogue only"]
+        HE["Split Artists · release repair ·<br/>duplicate repair · Artist Merge Review ·<br/>Fix Unknown Artists · BPM apply ·<br/>AcoustID retag · …"]:::heal
+    end
+
+    subgraph OUT["3 · Projection writers"]
+        RT["Library Re-tag<br/>the file's tags"]:::owner
+        RO["Library Reorganize<br/>the file's name and folder"]:::owner
+    end
+
+    TODO["🚧 Track Number · Release Year ·<br/>Album MBID · Tag Consistency<br/>still write files themselves"]:::todo
+
+    FILES[("Music files on disk<br/>(written)")]:::files
+    UI["Library pages · player · stats<br/>(read through project_metadata)"]:::src
+
+    PROV -.-> ENR
+    PROV -.-> CF
+    DL ==>|"new file"| IMP
+    SRV -.-> MSS
+    DISKIN -.-> SCAN
+    DISKIN -.-> TS
+
+    ENR --> DB
+    CF --> DB
+    IMP --> DB
+    SCAN --> DB
+    MSS --> DB
+    TS --> DB
+    IMP ==>|"tags, places"| FILES
+
+    DB -.-> HE
+    HE --> DB
+    HE -->|"request_projection ·<br/>write_approved"| OUT
+    DB -.-> OUT
+    RT ==>|"tags"| FILES
+    RO ==>|"moves"| FILES
+
+    TODO ==>|"own codec"| FILES
+    DB -.-> UI
+```
+
+Read it from left to right: evidence comes in (1), the catalogue is
+corrected (2), the files follow the catalogue (3). The music files show
+twice, as a source the scan reads and as what the writers write. The import is the one
+writer of a file that isn't in the library yet. Inside the library only
+Re-tag and Reorganize touch a file, apart from the 🚧 jobs on the way there.
+Every arrow into the catalogue or onto a file passes the lock gates above.
 
 ## 🚧 Still to do
 
