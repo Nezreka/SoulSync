@@ -2702,6 +2702,16 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             try:
                 database = get_database()
                 worker_conn = database._get_connection()
+                # flagged first, so a crash mid-resolve leaves it set: safe,
+                # the in-flight guard is per-process and the next open
+                # reschedules it
+                try:
+                    worker_conn.execute(
+                        "UPDATE lib2_albums SET tracklist_status='pending' WHERE id=?",
+                        (album_id,))
+                    worker_conn.commit()
+                except Exception as e:  # noqa: BLE001 - the resolve still runs
+                    logger.debug("tracklist pending flag failed (%s): %s", album_id, e)
                 from core.library2.completeness import load_album_catalogue
                 from core.library2.mirror_outbox import drain_since, queue_mark
                 # the landed tracks queue a member's wish for their wishlist
@@ -2792,16 +2802,12 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                     # every other request with "database is locked". The client
                     # gets what exists now plus `tracklist_sync.status`, and
                     # refetches when the build lands.
-                    # Flag it before answering so this very response already
-                    # says "pending" and the client starts polling instead of
-                    # rendering a partial list as if it were final. A crash
-                    # mid-resolve leaves the flag set, which is safe: the
-                    # in-flight guard is per-process, so the next open
-                    # reschedules it.
-                    conn.execute(
-                        "UPDATE lib2_albums SET tracklist_status='pending' WHERE id=?",
-                        (album_id,))
-                    conn.commit()
+                    # This response says "pending" (the in-flight check below)
+                    # so the client polls instead of taking a partial list as
+                    # final. The stored flag is written by the resolve itself:
+                    # written here, a read waited on SQLite's write lock behind
+                    # whatever else was writing, and an album took 22-36s to
+                    # open from the TV's Recently Added Music row.
                     _schedule_tracklist_resolve(album_id)
             data = Q.get_album(conn, album_id)
         if data is None:
