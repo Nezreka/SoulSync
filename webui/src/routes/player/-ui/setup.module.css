@@ -234,7 +234,7 @@
   width: calc(var(--u) * 1.35);
   height: calc(var(--u) * 1.35);
   border: 1.5px solid var(--white-a15);
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   font-size: calc(var(--u) * 0.68);
   font-weight: 700;
 }
@@ -493,7 +493,7 @@
   flex: none;
   width: calc(var(--u) * 0.7);
   height: calc(var(--u) * 0.7);
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
 }
 
 .libTitle,
@@ -535,7 +535,7 @@
   width: calc(var(--u) * 1.4);
   height: calc(var(--u) * 1.4);
   border: 0;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: var(--black-a60);
   color: var(--pl-text);
   font: inherit;
@@ -647,7 +647,7 @@
   top: calc(var(--u) * 0.35);
   bottom: calc(var(--u) * 0.35);
   width: 3px;
-  border-radius: 0 3px 3px 0;
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
 }
 
 .fan {
@@ -710,7 +710,7 @@
   left: calc(var(--u) * 0.6);
   width: calc(var(--u) * 0.6);
   height: calc(var(--u) * 0.6);
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   pointer-events: none;
 }
 
@@ -779,7 +779,7 @@
   place-items: center;
   width: calc(var(--u) * 2.4);
   height: calc(var(--u) * 2.4);
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: rgba(var(--accent-rgb), 0.18);
   color: var(--accent-light);
   font-weight: 800;
@@ -835,7 +835,7 @@
   left: calc(var(--u) * 0.12);
   width: calc(var(--u) * 0.85);
   height: calc(var(--u) * 0.85);
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: var(--pl-text-3);
   transition:
     transform var(--dur-fast) ease,
@@ -906,7 +906,7 @@
   width: calc(var(--u) * 1.5);
   height: calc(var(--u) * 1.5);
   border: 1px solid var(--pl-line);
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: none;
   color: var(--pl-text-2);
   font: inherit;

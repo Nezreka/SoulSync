@@ -523,16 +523,31 @@ class TMDBClient:
         if not out["cast_full"]:
             out.pop("cast_full")
 
-        # A featured review (the first/top TMDB review).
-        revs = (d.get("reviews") or {}).get("results") or []
-        for rv in revs:
-            if rv.get("content"):
-                ad = rv.get("author_details") or {}
-                out["review"] = {"author": rv.get("author") or ad.get("username") or "Anonymous",
-                                 "content": rv["content"], "rating": ad.get("rating"),
-                                 "created": (rv.get("created_at") or "")[:10] or None}
-                break
+        # reviews: the detail page's Ratings & Reviews row, newest first.
+        # "review" (the first one) stays for older clients.
+        reviews = []
+        for rv in (d.get("reviews") or {}).get("results") or []:
+            if not rv.get("content"):
+                continue
+            ad = rv.get("author_details") or {}
+            reviews.append({"author": rv.get("author") or ad.get("username") or "Anonymous",
+                            "content": rv["content"], "rating": ad.get("rating"),
+                            "created": (rv.get("created_at") or "")[:10] or None,
+                            "avatar": self._review_avatar(ad.get("avatar_path"))})
+        if reviews:
+            out["review"] = reviews[0]
+            out["reviews"] = sorted(reviews, key=lambda r: r["created"] or "", reverse=True)[:8]
         return out
+
+    def _review_avatar(self, path):
+        """tmdb's avatar_path: an image path, or (old accounts) '/https://...'
+        pointing at gravatar. anything else is no avatar."""
+        if not path or not isinstance(path, str):
+            return None
+        if path.startswith("/http"):
+            url = path[1:]
+            return url if url.startswith("https://") else None
+        return self.PROFILE + path
 
     _VIDEO_ORDER = {"Trailer": 0, "Teaser": 1, "Clip": 2, "Featurette": 3, "Behind the Scenes": 4}
 

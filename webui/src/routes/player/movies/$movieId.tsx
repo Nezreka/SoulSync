@@ -21,6 +21,7 @@ import {
   CollectionRail,
   DetailLayout,
   ExtrasVideos,
+  Reviews,
   Gallery,
   InfoPanel,
   Keywords,
@@ -196,6 +197,7 @@ function MoviePage() {
               />
             ) : null}
             <ExtrasVideos videos={extras.data?.videos} />
+            <Reviews extras={extras.data} />
             <CastRow cast={m.cast} />
             <CollectionRail collection={extras.data?.collection} owned={owned} selfTmdb={tmdbId} />
             <RelatedDiscoveryRails

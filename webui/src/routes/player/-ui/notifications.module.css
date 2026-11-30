@@ -149,7 +149,7 @@
   width: calc(var(--u) * 2.8);
   height: calc(var(--u) * 4.2);
   overflow: hidden;
-  border-radius: calc(var(--u) * 0.35);
+  border-radius: var(--radius-sm);
   background: var(--white-a05);
   color: var(--pl-text-3);
 }
@@ -204,7 +204,7 @@
   width: calc(var(--u) * 0.55);
   height: calc(var(--u) * 0.55);
   margin-top: calc(var(--u) * 0.4);
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: var(--accent);
 }
 
