@@ -393,7 +393,10 @@ def shape_video_catalog(raw, sees_movies, sees_shows, sees_youtube, cap):
     }
 
 
-_CACHE_STALE_SECONDS = 600
+# a stale catalog is served (and refreshed behind it) for this long. it was
+# 10 minutes: after that idle, the next page open (search, home) paid a cold
+# 3-7s read. the 30s fresh window still bounds how old a busy server's is
+_CACHE_STALE_SECONDS = 6 * 3600
 _cache_refreshing: set = set()
 _cache_key_locks: dict = {}
 
@@ -665,6 +668,43 @@ def collection_poster(collection_id: int):
 
 
 _collections_cache: dict = {}
+_collections_refreshing = threading.Event()
+
+
+def _refresh_collections_bg() -> None:
+    """resolve every collection with no time budget, behind the requests"""
+    from core.player import collections as coll
+    try:
+        data = coll.read(get_video_db(), budget_s=float("inf"))
+        _collections_cache["all"] = (time.monotonic(), data)
+    except Exception:  # noqa: BLE001 - the last answer stays
+        logger.debug("collections refresh failed", exc_info=True)
+    finally:
+        _collections_refreshing.clear()
+
+
+def _collections_data():
+    """the resolved collections, never waiting on a full resolve.
+
+    389 collections (list ones fetch a remote list) never fit the 12s
+    budget, so every answer was partial, partial answers weren't cached,
+    and every call to /collections spent the full 12s again (search and
+    home both ask). now the last answer is served at once, partial or not,
+    and a complete resolve runs behind it, one at a time."""
+    from core.player import collections as coll
+    now = time.monotonic()
+    hit = _collections_cache.get("all")
+    fresh = hit is not None and now - hit[0] < 1800 and not hit[1].get("partial")
+    if not fresh and not _collections_refreshing.is_set():
+        _collections_refreshing.set()
+        threading.Thread(target=_refresh_collections_bg, daemon=True,
+                         name="player-collections").start()
+    if hit is not None:
+        return hit[1]
+    # nothing yet (a cold start): a quick partial answer while the full one runs
+    data = coll.read(get_video_db(), budget_s=3.0)
+    _collections_cache.setdefault("all", (now, data))
+    return data
 
 
 @bp.route("/api/player/collections", methods=["GET"])
@@ -678,14 +718,7 @@ def collections():
     from core.player import collections as coll
     try:
         sees_movies, sees_shows, sees_youtube, cap = _video_view()
-        now = time.monotonic()
-        hit = _collections_cache.get("all")
-        if hit and now - hit[0] < 1800:
-            data = hit[1]
-        else:
-            data = coll.read(get_video_db())
-            if not data.get("partial"):
-                _collections_cache["all"] = (now, data)
+        data = _collections_data()
         shaped = shape_video_catalog(_read_catalog(sees_movies, sees_shows, sees_youtube),
                                      sees_movies, sees_shows, sees_youtube, cap)
         visible = {"movie": {r[0] for r in shaped.get("movies") or []},
