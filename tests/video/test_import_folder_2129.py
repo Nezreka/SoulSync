@@ -362,3 +362,15 @@ def test_the_settings_round_trip_and_a_bad_key_is_refused(env, client):
     assert s["auto"] is True and s["path"] == str(env["inbox"])
     assert client.get("/api/video/import/folder/settings").get_json()["auto"] is True
     assert client.post("/api/video/import/folder/import", json={"key": "../etc"}).status_code == 404
+
+
+def test_a_title_you_pick_wins_over_a_file_name_that_reads_as_another(env):
+    """'S01E07 - Prison Without Walls.mkv' reads as a show of that name. When the
+    user picks the show, the name check must not refuse their choice."""
+    _put(env["inbox"] / "S01E07 - Prison Without Walls.mkv", old=env["old"])
+    e = _entry_for(env, "S01E07 - Prison Without Walls.mkv")
+    r = imp.run_one(env["db"], e, {"tmdb_id": 95396, "kind": "show", "title": "Severance",
+                                   "year": 2022, "season": 1, "episode": 7},
+                    search=env["search"], **env["seams"])
+    assert r["status"] == "completed", r
+    assert not (env["inbox"] / "S01E07 - Prison Without Walls.mkv").exists()
