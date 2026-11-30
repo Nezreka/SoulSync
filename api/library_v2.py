@@ -1793,6 +1793,35 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         _song_payload(result["songs"])
         return jsonify({"success": True, **result})
 
+    @_route("/api/library/v2/quick-search")
+    @device_playback
+    def lib2_quick_search():
+        """The search box's music answer in one quick read: the top artists,
+        albums and songs for ``q``, in the shapes the artist, album and song
+        lists return. the player asked those three page readers instead,
+        11s, 5s and 2s on the live library for a dozen names
+        (core/library2/quick_search.py)."""
+        from core.library2.quick_search import quick_search
+
+        def _n(key: str, default: int) -> int:
+            try:
+                return max(0, min(50, int(request.args.get(key, default))))
+            except (TypeError, ValueError):
+                return default
+
+        q = (request.args.get("q") or "").strip()[:200]
+        with closing(_conn()) as conn:
+            result = quick_search(conn, q, artists=_n("artists", 12), albums=_n("albums", 12),
+                                  songs=_n("songs", 20))
+        for a in result["artists"]:
+            _apply_artwork_urls(a, "artist")
+        for a in result["albums"]:
+            _apply_artwork_urls(a, "album")
+        _song_payload(result["songs"])
+        from core.library2.song_search import refresh_in_background
+        refresh_in_background(get_database())
+        return jsonify({"success": True, "query": q, **result})
+
     @_route("/api/library/v2/songs/ids")
     @device_playback
     def lib2_list_song_ids():
