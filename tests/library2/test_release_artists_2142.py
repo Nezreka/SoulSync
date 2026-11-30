@@ -331,6 +331,10 @@ def test_the_repair_fetches_a_missing_snapshot_when_the_folder_disagrees(importe
 
     assert reads == ["/music/12th Planet/Taco Bout It/01.flac"]
     assert stats["albums_moved"] == 1 and stats["track_ids"] == [track]
+    # every start runs the repair, but a file is read once: the next pass
+    # reads the stored snapshot (it used to be a once-marker for this)
+    again = rehome_track_lead_releases(imported_conn, fetch_snapshot=fetch)
+    assert reads == ["/music/12th Planet/Taco Bout It/01.flac"] and again["file_reads"] == 0
     assert imported_conn.execute("SELECT primary_artist_id FROM lib2_albums WHERE id=?",
                                  (single,)).fetchone()[0] == planet
     assert "PhaseOne" not in _listed(imported_conn)
@@ -353,7 +357,7 @@ def test_the_repair_leaves_a_locked_album_and_disagreeing_files(imported_conn):
     stats = rehome_track_lead_releases(imported_conn, fetch_snapshot=None)
 
     assert stats["albums_moved"] == stats["albums_merged"] == 0
-    # the locked one is held for Artist Merge Review, the disagreeing one is no proposal
+    # the locked one stays (its lock remembers it), the disagreeing one is no proposal
     assert stats["held"] == [hand_set] and stats["track_ids"] == []
 
 
@@ -376,13 +380,12 @@ def test_the_repair_leaves_an_album_whose_artist_is_no_performer_there(imported_
 def test_the_start_runs_the_repair_every_time_after_the_import(legacy_db, imported_conn,
                                                                monkeypatch):
     """a healer, not a once-marker: a release the old filing split after the
-    last pass is found on the next start, and the moved tracks go to the
-    projection jobs"""
+    last pass is found on the next start, and the moved files wait in the
+    follow-up queue for a findings-only Re-tag and Reorganize run (the start
+    runs before the repair worker)"""
     from core.library2 import bootstrap
     from core.library2.bootstrap import _rehome_track_lead_releases
-    asked = []
-    monkeypatch.setattr("core.repair_worker.request_projection",
-                        lambda ids, **kw: asked.append(sorted(ids)) or {})
+    from core.library2.various_artists_guard import take_findings_followups
     host = _artist(imported_conn, "16BL")
     rampa = _artist(imported_conn, "Rampa")
     split = _album(imported_conn, rampa, "Anjunadeep Open Air Prague")
@@ -397,13 +400,40 @@ def test_the_start_runs_the_repair_every_time_after_the_import(legacy_db, import
     assert _rehome_track_lead_releases(legacy_db, imported_conn)["albums_moved"] == 1
     assert imported_conn.execute("SELECT primary_artist_id FROM lib2_albums WHERE id=?",
                                  (split,)).fetchone()[0] == host
-    assert asked == [[first]]
-    # a settled library: nothing moves, nothing is asked
+    first_path = imported_conn.execute("SELECT path FROM lib2_track_files WHERE track_id=?",
+                                       (first,)).fetchone()[0]
+    assert take_findings_followups(imported_conn) == {
+        "library_retag": [first_path], "library_reorganize": [first_path]}
+    # a settled library: nothing moves, nothing is queued
     assert _rehome_track_lead_releases(legacy_db, imported_conn) == {}
-    assert asked == [[first]]
+    assert take_findings_followups(imported_conn) == {}
     # filed wrong after that pass: the next start finds it
     later = _album(imported_conn, rampa, "Another Mix")
     cut = _track(imported_conn, later, "Cut", [(rampa, "primary")], album_artist_tag="16BL")
     imported_conn.commit()
     assert _rehome_track_lead_releases(legacy_db, imported_conn)["albums_moved"] == 1
-    assert asked[-1] == [cut]
+    cut_path = imported_conn.execute("SELECT path FROM lib2_track_files WHERE track_id=?",
+                                     (cut,)).fetchone()[0]
+    assert take_findings_followups(imported_conn)["library_retag"] == [cut_path]
+
+
+def test_an_unreadable_file_is_not_read_again_every_start(imported_conn):
+    """a failed read stores its own sentinel (missing_tags_json 'null'):
+    the start's repair doesn't go back to the file each time"""
+    from core.library2.release_artist_repair import rehome_track_lead_releases
+    phase = _artist(imported_conn, "PhaseOne")
+    single = _album(imported_conn, phase, "Broken File", album_type="single")
+    track = _track(imported_conn, single, "Broken File", [(phase, "primary")], owned=False)
+    imported_conn.execute("INSERT INTO lib2_track_files(track_id, path, is_primary)"
+                          " VALUES(?, '/music/12th Planet/Broken File/01.flac', 1)", (track,))
+    imported_conn.commit()
+    reads = []
+
+    def fetch(conn, file_id, path):
+        reads.append(path)
+        conn.execute("UPDATE lib2_track_files SET tags_json='{}', missing_tags_json='null'"
+                     " WHERE id=?", (file_id,))
+
+    rehome_track_lead_releases(imported_conn, fetch_snapshot=fetch)
+    rehome_track_lead_releases(imported_conn, fetch_snapshot=fetch)
+    assert len(reads) == 1

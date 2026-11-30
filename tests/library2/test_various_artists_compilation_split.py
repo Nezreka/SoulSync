@@ -8,9 +8,9 @@ then offered "Album artist: Various Artists -> Mark Whites" for the file.
 The catalogue was wrong, not the file, so the catalogue is what gets
 corrected: the start's release repair (release_artist_repair, #2142) puts the
 compilation back under Various Artists and hands its files to Re-tag and
-Reorganize. A locked album is held as an Artist Merge Review finding. Re-tag
-and the tag check have no compilation rule of their own: they project what
-the catalogue says.
+Reorganize. An album the user locked stays where it is, the lock remembers
+it. Re-tag and the tag check have no compilation rule of their own: they
+project what the catalogue says.
 """
 
 from __future__ import annotations
@@ -136,18 +136,18 @@ def test_the_repair_puts_a_split_compilation_back_together(imported_conn, per_pe
 def test_the_start_puts_a_split_library_back_together_every_time(
         legacy_db, imported_conn, monkeypatch):
     """the start's healer, not a once-marker: a library the old filing split
-    after any earlier pass is put back, and its files go to the projections"""
+    after any earlier pass is put back, and its files wait in the follow-up
+    queue for a findings-only Re-tag and Reorganize run"""
     from core.library2 import bootstrap
     from core.library2.bootstrap import _rehome_track_lead_releases
-    asked = []
-    monkeypatch.setattr("core.repair_worker.request_projection",
-                        lambda ids, **kw: asked.append(sorted(ids)) or {})
+    from core.library2.various_artists_guard import take_findings_followups
     monkeypatch.setattr(bootstrap, "get_state", lambda db: {"status": "done"})
     _split_library(imported_conn, per_performer=True)
     stats = _rehome_track_lead_releases(legacy_db, imported_conn)
     assert stats.get("albums_moved") == 1 and stats.get("albums_merged") == 19
     assert _albums(imported_conn) == [(TITLE, "Various Artists")]
-    assert len(asked) == 1 and len(asked[0]) == 20
+    queued = take_findings_followups(imported_conn)
+    assert len(queued["library_retag"]) == len(queued["library_reorganize"]) == 20
     assert _rehome_track_lead_releases(legacy_db, imported_conn) == {}
 
 
@@ -163,75 +163,53 @@ def test_every_spelling_of_various_artists_is_one_album_artist(imported_conn):
     assert len(_albums(imported_conn)) == 1
 
 
-# --- a locked album: held, a finding, moved on approval -----------------------
+# --- a locked album: the lock keeps it ------------------------------------
 
-def _lock_mark_whites(conn):
-    from core.library2.locks import LIB2_ENTITY_LOCKS_DDL
+def _lock_mark_whites(conn, scopes="match"):
+    from core.library2.locks import LIB2_ENTITY_LOCKS_DDL, invalidate
     album_id = conn.execute(
         "SELECT al.id FROM lib2_albums al JOIN lib2_artists ar ON ar.id = al.primary_artist_id"
         " WHERE ar.name = 'Mark Whites'").fetchone()[0]
     conn.execute(LIB2_ENTITY_LOCKS_DDL)
     conn.execute("INSERT INTO lib2_entity_locks(entity_type, entity_id, scopes)"
-                 " VALUES('album', ?, 'tags')", (album_id,))
+                 " VALUES('album', ?, ?)", (album_id, scopes))
     conn.commit()
+    invalidate()
     return album_id
 
 
-def test_a_locked_album_is_held_not_moved(imported_conn):
-    from core.library2.release_artist_repair import plan_rehomes, rehome_track_lead_releases
+def test_a_locked_album_stays_and_the_lock_remembers_it(imported_conn, monkeypatch):
+    """a lock is "i reviewed this, hands off" (#2046): the repair leaves the
+    album where the user locked it and tells the lock, which shows the album
+    page what it kept away. no finding: the lock gate would drop it anyway"""
+    from core.library2 import locks
+    from core.library2.release_artist_repair import rehome_track_lead_releases
+    kept = []
+    monkeypatch.setattr(locks, "_remember_skip",
+                        lambda entity, entity_id, scope, what: kept.append((entity, entity_id, scope)))
     _split_library(imported_conn, per_performer=True)
     locked = _lock_mark_whites(imported_conn)
     stats = rehome_track_lead_releases(imported_conn, fetch_snapshot=None)
     imported_conn.commit()
     assert stats["held"] == [locked]
     assert sorted(_albums(imported_conn)) == [(TITLE, "Mark Whites"), (TITLE, "Various Artists")]
-    held = [p for p in plan_rehomes(imported_conn) if p["locked"]]
-    assert [(p["album_id"], p["target"]) for p in held] == [(locked, "Various Artists")]
+    assert kept == [("album", locked, "match")]
 
 
-def test_approving_the_held_finding_moves_it(imported_conn):
-    from core.library2.release_artist_repair import rehome_release
+def test_any_lock_keeps_the_album_where_it_is_filed(imported_conn, monkeypatch):
+    """a lock on the tags alone keeps it too: the repair always left a locked
+    album alone, whatever was locked (test_release_artists_2142)"""
+    from core.library2 import locks
+    from core.library2.release_artist_repair import rehome_track_lead_releases
+    kept = []
+    monkeypatch.setattr(locks, "_remember_skip",
+                        lambda entity, entity_id, scope, what: kept.append(scope))
     _split_library(imported_conn, per_performer=True)
-    locked = _lock_mark_whites(imported_conn)
-    done = rehome_release(imported_conn, locked)
+    locked = _lock_mark_whites(imported_conn, scopes="tags")
+    stats = rehome_track_lead_releases(imported_conn, fetch_snapshot=None)
     imported_conn.commit()
-    assert done["target"] == "Various Artists" and len(done["track_ids"]) == 1
-    row = imported_conn.execute(
-        "SELECT ar.name FROM lib2_tracks t JOIN lib2_albums al ON al.id = t.album_id"
-        " JOIN lib2_artists ar ON ar.id = al.primary_artist_id WHERE t.title = 'Song 11'").fetchone()
-    assert row[0] == "Various Artists"
-    # planned again: nothing left to move
-    assert rehome_release(imported_conn, locked) is None
-
-
-def test_artist_merge_review_files_the_held_album_and_approving_moves_it(
-        legacy_db, imported_conn, monkeypatch):
-    """the finding for a locked album: filed by the review job from the
-    catalogue, approved through the repair worker, files handed on"""
-    from core.repair_jobs.artist_merge_review import ArtistMergeReviewJob
-    from core.repair_jobs.base import JobContext
-    from core.repair_worker import RepairWorker
-    _split_library(imported_conn, per_performer=True)
-    locked = _lock_mark_whites(imported_conn)
-    monkeypatch.setattr("core.library2.paths.resolve_lib2_path", lambda p, **_k: p)
-    monkeypatch.setattr("core.tag_writer.read_file_tags", lambda path: {})
-    findings = []
-    ArtistMergeReviewJob().scan(JobContext(
-        db=legacy_db, config_manager=None, transfer_folder="/music",
-        create_finding=lambda **kw: findings.append(kw) or True))
-    held = [f for f in findings if f["finding_type"] == "release_misfiled"]
-    assert [(f["entity_id"], f["details"]["target"]) for f in held] == [
-        (f"lib2:{locked}", "Various Artists")]
-
-    worker = object.__new__(RepairWorker)
-    worker.db, worker._config_manager, worker.transfer_folder = legacy_db, None, "/music"
-    asked = []
-    monkeypatch.setattr(RepairWorker, "request_projection",
-                        lambda self, ids, **kw: asked.append(sorted(ids)) or {"files": 0})
-    out = worker._fix_release_misfiled("album", held[0]["entity_id"], None, held[0]["details"])
-    assert out["success"] and len(asked) == 1 and len(asked[0]) == 1
-    imported_conn.rollback()
-    assert (TITLE, "Mark Whites") not in _albums(imported_conn)
+    assert stats["held"] == [locked] and kept == ["tags"]
+    assert (TITLE, "Mark Whites") in _albums(imported_conn)
 
 
 # --- the re-tag scan ----------------------------------------------------------

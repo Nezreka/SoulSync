@@ -18,12 +18,14 @@ Only when everything agrees: every file of the album that names an album
 artist names the same one (every spelling of Various Artists is one), it is
 not the filed artist under another spelling or with company ("A & B" stays
 A's), and the filed artist is a lead credit on the album's tracks (the shape
-the old filing left). An album the user locked is not moved: it is held, and
-Artist Merge Review files it as a finding to approve.
+the old filing left). An album the user locked (#2046, any scope: a lock
+is "i reviewed this") is left alone, and the lock remembers the attempt, so
+the album's page shows what it kept away.
 
 A healer: it reads the catalogue (the album, its credits, its files' stored
-tag snapshots), changes only the catalogue, and the start hands the moved
-tracks to Re-tag and Reorganize, which act by their own settings. It runs on
+tag snapshots), changes only the catalogue, and the start queues the moved
+files for a findings-only Re-tag and Reorganize run (the follow-up queue the
+repair worker takes when it is idle). It runs on
 every start, not once: the snapshots it reads keep arriving, and a release
 the old filing split after the last pass is found the next time. Re-tag and
 the tag check never keep a file's value over the catalogue's for it.
@@ -46,13 +48,15 @@ logger = get_logger("library2.release_artist_repair")
 MAX_FILE_READS = 5000
 
 
-def _locked(conn: Any, album_id: int) -> bool:
-    try:
-        return conn.execute("SELECT 1 FROM lib2_entity_locks WHERE entity_type='album'"
-                            " AND entity_id=? LIMIT 1", (album_id,)).fetchone() is not None
-    except Exception:  # noqa: BLE001 - no locks table, nothing is locked
-        return False
+#: the lock scope a kept release is remembered under: whose album it is
+LOCK_SCOPE = "match"
 
+
+def _locked(conn: Any, album_id: int) -> bool:
+    """the user locked the album (#2046), read by the lock kernel. any scope
+    keeps it where it is filed, as the repair always did"""
+    from core.library2 import locks
+    return bool(locks.scopes_for("album", album_id, conn=conn))
 
 def _leads_a_track(conn: Any, album_id: int, group: List[int]) -> bool:
     marks = ",".join("?" for _ in group)
@@ -156,8 +160,8 @@ def plan_rehomes(
 
     each proposal: album (the row), album_id, title, artist_id, artist_name,
     target (the name its files give), reason ('track_lead' or
-    'whole_credit') and locked (the user locked the album: a finding, never
-    a move on its own)."""
+    'whole_credit') and locked (the user locked whose album it is: never
+    moved by the repair)."""
     from core.imports.collab_artist import listed_primary_of
     from core.library2.artist_aliases import resolve_alias_group
     from core.library2.artist_merges import _alias_names, _artist_folder, _name_key, _same_act
@@ -321,10 +325,10 @@ def rehome_track_lead_releases(
     max_file_reads: int = MAX_FILE_READS,
 ) -> Dict[str, Any]:
     """put releases filed under a track's lead (or their whole credit line)
-    back under the artist their files name. a locked album stays and is
-    counted as held: Artist Merge Review files it as a finding. answers the
+    back under the artist their files name. a locked album stays, and the
+    lock remembers the attempt for the album's page (``locks.blocks``). answers the
     counts, the moved tracks (``track_ids``, for the projection jobs) and the
-    held albums (``held``). does not commit."""
+    albums a lock kept (``held``). does not commit."""
     stats: Dict[str, Any] = {"albums_checked": 0, "albums_moved": 0, "albums_merged": 0,
                              "albums_held": 0, "file_reads": 0}
     proposals = plan_rehomes(conn, fetch_snapshot=fetch_snapshot,
@@ -334,6 +338,11 @@ def rehome_track_lead_releases(
     for proposal in proposals:
         stats["albums_checked"] += 1
         if proposal["locked"]:
+            from core.library2 import locks
+            held_scopes = locks.scopes_for("album", proposal["album_id"], conn=conn)
+            locks.blocks("album", proposal["album_id"],
+                         LOCK_SCOPE if LOCK_SCOPE in held_scopes else sorted(held_scopes)[0],
+                         "Release back under its album artist", conn=conn)
             held.append(proposal["album_id"])
             continue
         done = _apply(conn, proposal)
@@ -345,18 +354,6 @@ def rehome_track_lead_releases(
     stats["track_ids"] = sorted(set(moved))
     stats["held"] = held
     return stats
-
-
-def rehome_release(conn: Any, album_id: int) -> Optional[Dict[str, Any]]:
-    """the move a finding about this album proposed, approved: planned again
-    from the catalogue (the album may have moved meanwhile), lock or not,
-    since approving it is the user's own say. None when nothing proposes a
-    move any more. does not commit."""
-    for proposal in plan_rehomes(conn, album_ids=[int(album_id)]):
-        done = _apply(conn, proposal)
-        if done is not None:
-            return {**done, "target": proposal["target"], "title": proposal["title"]}
-    return None
 
 
 def _library_has(conn: Any) -> Callable[[str], bool]:
@@ -380,4 +377,4 @@ def _credit_lead(conn: Any, credit: str, album_id: int, *others: str) -> str:
                               lambda name: library_has_identified_artist(name, conn))
 
 
-__all__ = ["plan_rehomes", "rehome_release", "rehome_track_lead_releases"]
+__all__ = ["plan_rehomes", "rehome_track_lead_releases"]

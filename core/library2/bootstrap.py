@@ -901,16 +901,21 @@ def _rehome_track_lead_releases(database: Any, conn: Any) -> Dict[str, int]:
     their whole credit line go back under the artist their files name. every
     start, not once: the proof is the files' tag snapshots, which keep
     arriving, and a library the old filing split after a pass is found on the
-    next one (the v2 / v3 markers this kept were spent each time). the moved
-    tracks go to Re-tag and Reorganize, which act by their own settings.
-    commits."""
+    next one (the v2 / v3 markers this kept were spent each time). the start
+    runs before the repair worker, so the moved files wait in the follow-up
+    queue (#2229's): the worker hands them to Re-tag and Reorganize as a
+    findings-only run when it is idle. commits."""
     if get_state(database).get("status") != "done":
         return {}
     from core.library2.release_artist_repair import rehome_track_lead_releases
+    from core.library2.various_artists_guard import queue_findings_followup
     stats = rehome_track_lead_releases(conn)
-    conn.commit()
     track_ids = stats.pop("track_ids", [])
     stats.pop("held", None)
+    if track_ids:
+        stats["files_followed_up"] = queue_findings_followup(
+            conn, track_ids, reason="release_back_under_album_artist")
+    conn.commit()
     if track_ids:
         logger.info("releases filed under a track's lead moved to their album artist: %s", stats)
         try:
@@ -918,8 +923,6 @@ def _rehome_track_lead_releases(database: Any, conn: Any) -> Dict[str, int]:
             drain(database)
         except Exception as exc:  # noqa: BLE001
             logger.debug("post-rehome outbox drain failed: %s", exc)
-        from core.repair_worker import request_projection
-        request_projection(track_ids, reason="Releases back under their album artist")
     return {key: value for key, value in stats.items() if value}
 
 

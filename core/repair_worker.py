@@ -184,8 +184,6 @@ FINDING_TYPE_META = {
                                  'confirm': 'The two become one artist. The merge is recorded and can be undone from Artist Merge Review.'},
     'artist_merged_by_mistake': {'label': 'Merged by Mistake', 'verb': 'Split Artists',
                                  'confirm': 'The listed albums move to an artist of the other name. Nothing on disk is touched.'},
-    'release_misfiled':         {'label': 'Filed Under Wrong Artist', 'verb': 'Move Release',
-                                 'confirm': 'The release moves to the artist its files name. Re-tag and Reorganize are asked about its files and act by their own settings.'},
     'compilation_track_origin': {'label': 'Compilation Songs', 'verb': 'Move to Original Albums',
                                  'confirm': 'The listed songs are retagged and filed under their original albums. The compilation keeps the rest, or goes if nothing is left.'},
     'file_tags_differ':         {'label': 'File Tags Differ', 'verb': 'Use File Tags',
@@ -848,18 +846,6 @@ def request_artist_split(artist_ids, *, reason: str = "") -> bool:
     is not a repair job (enrichment, the import). False without a worker."""
     worker = active_repair_worker()
     return worker.request_split(artist_ids, reason=reason) if worker is not None else False
-
-
-def request_projection(track_ids, *, retag: bool = True, reorganize: bool = True,
-                       reason: str = "") -> Dict[str, Any]:
-    """:meth:`RepairWorker.request_projection` on the app's worker, for a
-    healer that is not a repair job (a start pass). Nothing queued without a
-    worker: the jobs' own runs find the files later."""
-    worker = active_repair_worker()
-    if worker is None:
-        return {"files": 0, "queued": [], "off": []}
-    return worker.request_projection(track_ids, retag=retag, reorganize=reorganize,
-                                     reason=reason)
 
 
 _PROJECTION_NAMES = {"retag": "Re-tag", "reorganize": "Reorganize"}
@@ -4127,7 +4113,6 @@ class RepairWorker:
             'artist_merge_made': self._fix_artist_merge_made,
             'artist_merge_doubt': self._fix_artist_merge_doubt,
             'artist_merged_by_mistake': self._fix_artist_merged_by_mistake,
-            'release_misfiled': self._fix_release_misfiled,
             'path_mismatch': self._fix_path_mismatch,
             'missing_lossy_copy': self._fix_missing_lossy_copy,
             'unwanted_content': self._fix_unwanted_content,
@@ -7457,29 +7442,6 @@ class RepairWorker:
             return {'success': True, 'action': 'artists_split',
                     'message': f"{done['albums']} album(s) moved to {done['name']}"}
         return self._artist_merge_change(change)
-
-    def _fix_release_misfiled(self, entity_type, entity_id, file_path, details):
-        """Move a release the start's repair held because it was locked
-        (#2142): planned again from the catalogue, the catalogue changed,
-        then its files handed to Re-tag and Reorganize."""
-        album_id = _lib2_id(entity_id) or (details or {}).get('album_id')
-        if not album_id:
-            return {'success': False, 'error': 'No album in finding'}
-
-        def change(conn):
-            from core.library2.release_artist_repair import rehome_release
-            done = rehome_release(conn, int(album_id))
-            if done is None:
-                return {'success': False, 'error': 'Nothing says this release belongs elsewhere any more'}
-            return {'success': True, 'action': 'release_moved', 'track_ids': done['track_ids'],
-                    'message': f"{done['title']} moved to {done['target']}"}
-        out = self._artist_merge_change(change)
-        track_ids = out.pop('track_ids', None) if isinstance(out, dict) else None
-        if track_ids:
-            note = _projection_note(self.request_projection(
-                track_ids, reason='Release moved to its album artist'))
-            out['message'] = f"{out['message']}{note}"
-        return out
 
     def _fix_compilation_track_origin(self, entity_type, entity_id, file_path, details):
         """Retag a compilation's songs as their original albums' and move them
