@@ -1124,6 +1124,19 @@ def _acoustid_keys_hermetic(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _fresh_usenet_shared_jobs():
+    """the usenet plugin remembers which NZBs are in the client so a second
+    track of the same release follows the first one's job (#2371). that lives
+    per process: each test starts with none, or a reused url makes a test
+    wait on an earlier test's job"""
+    mod = sys.modules.get("core.download_plugins.usenet")
+    jobs = getattr(mod, "_shared_jobs", None)
+    if jobs is not None:
+        jobs.clear()
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _quality_profile_refresh_inline(monkeypatch):
     """the Quality page's wishlist refresh runs on a thread in the app; in
     tests it runs inline, so nothing touches a test's db after it ends."""

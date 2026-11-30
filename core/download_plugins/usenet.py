@@ -144,6 +144,76 @@ def remove_imported_album_job(job_id: str, label: str = '') -> bool:
     return _remove_job(job_id, mode, label=label)
 
 
+# ── one release, one client job (#2371) ────────────────────────────────────
+# several tracks of one album that fall back to usenet per track pick the same
+# NZB. each submitted it again, and SABnzbd downloaded the album once per
+# track (<job>, <job>.1, <job>.2 ...). the first submits; the rest follow its
+# job, and post-processing takes each requested track out of the one folder.
+# keyed by the NZB url; an entry lives while its job is in the client.
+_SHARED_JOB_TTL_SECONDS = 6 * 3600
+_shared_jobs: Dict[str, Dict[str, Any]] = {}
+_shared_jobs_lock = threading.Lock()
+
+
+def _claim_shared_job(nzb_url: str, download_id: str) -> Tuple[bool, Dict[str, Any]]:
+    """``(leader, entry)``: leader submits the NZB and fills ``entry``; a
+    follower waits on ``entry['ready']`` for the leader's job id."""
+    now = time.monotonic()
+    with _shared_jobs_lock:
+        for key in [k for k, e in _shared_jobs.items()
+                    if now - e['at'] > _SHARED_JOB_TTL_SECONDS]:
+            _shared_jobs.pop(key, None)
+        entry = _shared_jobs.get(nzb_url)
+        if entry is not None:
+            entry['members'].add(download_id)
+            return False, entry
+        entry = {'at': now, 'job_id': None, 'error': None,
+                 'ready': threading.Event(), 'members': {download_id}}
+        _shared_jobs[nzb_url] = entry
+        return True, entry
+
+
+def _settle_shared_job(nzb_url: str, entry: Dict[str, Any],
+                       job_id: Optional[str], error: Optional[str]) -> None:
+    """the leader's submit is in: hand the job (or the failure) to every
+    follower. a failed submit leaves nothing to share."""
+    with _shared_jobs_lock:
+        entry['job_id'], entry['error'] = job_id, error
+        if not job_id and _shared_jobs.get(nzb_url) is entry:
+            _shared_jobs.pop(nzb_url, None)
+    entry['ready'].set()
+
+
+def _forget_shared_job(job_id: Optional[str]) -> None:
+    """the client job is gone (removed, failed): a later request submits anew."""
+    if not job_id:
+        return
+    with _shared_jobs_lock:
+        for key in [k for k, e in _shared_jobs.items() if e.get('job_id') == str(job_id)]:
+            _shared_jobs.pop(key, None)
+
+
+def _job_still_needed(conn, job_id: str, download_id: str) -> int:
+    """how many OTHER track grabs on this client job still need its files:
+    not cancelled or failed, and not yet imported (``removal_ready``)."""
+    import json as _json
+    rows = conn.execute(
+        """SELECT context_json, status FROM acquisition_grabs
+            WHERE source='usenet' AND external_job_id=? AND download_id<>?""",
+        (str(job_id), str(download_id))).fetchall()
+    needed = 0
+    for context_json, status in rows:
+        if status in ('cancelled', 'cancel_pending', 'failed'):
+            continue
+        try:
+            ctx = _json.loads(context_json or '{}')
+        except (TypeError, ValueError):
+            ctx = {}
+        if not (isinstance(ctx, dict) and ctx.get('removal_ready')):
+            needed += 1
+    return needed
+
+
 def remove_imported_usenet_job(download_id: str) -> bool:
     """Remove Completed for a single-track grab: once post-processing has
     imported the requested track (and any other album tracks the profile
@@ -168,8 +238,32 @@ def remove_imported_usenet_job(download_id: str) -> bool:
         conn.close()
     if not grab or str(grab.get('source') or '') != 'usenet':
         return False
-    return _remove_job(grab.get('external_job_id'), mode,
-                       label=str(grab.get('title') or ''))
+    job_id = grab.get('external_job_id')
+    if not job_id:
+        return False
+    # other tracks may share this job (#2371): it goes only when the last of
+    # them has imported. the flag is persisted, so a restart keeps count
+    conn = _grabs_conn()
+    if conn is None:
+        return False
+    try:
+        from core.acquisition.grabs import patch_grab_context
+        patch_grab_context(conn, str(download_id), {'removal_ready': True})
+        conn.commit()
+        waiting = _job_still_needed(conn, job_id, download_id)
+    except Exception as e:  # noqa: BLE001
+        logger.debug("remove completed: sharer check failed for %s: %s", download_id, e)
+        return False
+    finally:
+        conn.close()
+    if waiting:
+        logger.info("Remove Completed: keeping usenet job %s, %d other track(s) "
+                    "from the same release still to import", job_id, waiting)
+        return False
+    removed = _remove_job(job_id, mode, label=str(grab.get('title') or ''))
+    if removed:
+        _forget_shared_job(job_id)
+    return removed
 
 
 def _grabs_conn():
@@ -689,6 +783,10 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
                 # Nothing reached the client, so the cancel is complete.
                 self._confirm_cancelled(download_id)
                 return
+        leader, shared = _claim_shared_job(nzb_url, download_id)
+        if not leader:
+            self._follow_shared_job(download_id, shared, adapter)
+            return
         try:
             job_id = run_async(adapter.add_nzb(nzb_url))
         except NzbFetchError as e:
@@ -698,6 +796,8 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
             job_id, error = None, f"add_nzb failed: {e}"
         else:
             error = "Usenet client refused the NZB"
+        _settle_shared_job(nzb_url, shared, str(job_id) if job_id else None,
+                           None if job_id else error)
         if not job_id:
             with self._lock:
                 cancelled = _cancel_requested(self.active_downloads.get(download_id))
@@ -723,6 +823,15 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
             # failed remove stays cancel_pending for the restart adoption.
             self._update_grab(download_id, external_job_id=job_id,
                               client=adapter.__class__.__name__)
+            with self._lock:
+                followed = any(
+                    not _cancel_requested(self.active_downloads.get(m))
+                    for m in shared['members'] if m != download_id)
+            if followed:
+                # other tracks of the release follow this job (#2371): it
+                # stays for them, only this request lets go
+                self._confirm_cancelled(download_id)
+                return
             try:
                 removed = run_async(adapter.remove(job_id, delete_files=delete_files))
             except Exception as exc:
@@ -734,6 +843,33 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
         from core.acquisition.grabs import STATUS_QUEUED
         self._update_grab(download_id, status=STATUS_QUEUED,
                           external_job_id=job_id,
+                          client=adapter.__class__.__name__)
+        self._poll_job(download_id, job_id)
+
+    def _follow_shared_job(self, download_id: str, shared: Dict[str, Any],
+                           adapter) -> None:
+        """another track already sent this NZB: follow its client job instead
+        of downloading the release again (#2371). post-processing takes this
+        track out of the shared folder like any release file."""
+        if not shared['ready'].wait(timeout=600):
+            self._mark_error(download_id, "Usenet: the shared release never reached the client")
+            return
+        job_id = shared.get('job_id')
+        if not job_id:
+            self._mark_error(download_id, shared.get('error') or "Usenet client refused the NZB")
+            return
+        with self._lock:
+            row = self.active_downloads.get(download_id)
+            if _cancel_requested(row):
+                # nothing of ours reached the client: the shared job stays
+                self._confirm_cancelled(download_id)
+                return
+            row['job_id'] = job_id
+            row['state'] = 'InProgress, Downloading'
+        logger.info("Usenet %s: same release as a track already in the client, "
+                    "following job %s", download_id[:8], job_id)
+        from core.acquisition.grabs import STATUS_QUEUED
+        self._update_grab(download_id, status=STATUS_QUEUED, external_job_id=job_id,
                           client=adapter.__class__.__name__)
         self._poll_job(download_id, job_id)
 
@@ -903,6 +1039,7 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
                 time.sleep(_POLL_INTERVAL_SECONDS)
                 continue
             if status.state == 'failed':
+                _forget_shared_job(job_id)
                 self._mark_error(
                     download_id,
                     status.error or "Usenet client reported failure",
@@ -1059,7 +1196,13 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
                 elif row is not None and row.get('state') != 'Cancelled':
                     row['state'] = 'Cancelling'
             return True
-        if adapter and job_id:
+        if job_id and self._shared_with_others(job_id, download_id):
+            # other tracks of the same release follow this job (#2371): this
+            # one lets go of it, the download carries on for them
+            logger.info("Usenet cancel for %s: job %s is shared with other tracks, "
+                        "detaching instead of removing it", download_id[:8], job_id)
+            cancel_confirmed = True
+        elif adapter and job_id:
             try:
                 cancel_confirmed = bool(
                     await adapter.remove(job_id, delete_files=remove)
@@ -1089,6 +1232,22 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
                 if row is not None:
                     row['state'] = 'Cancelled' if cancel_confirmed else 'Cancelling'
         return cancel_confirmed
+
+    def _shared_with_others(self, job_id: str, download_id: str) -> bool:
+        """whether another live track grab follows this client job"""
+        conn = _grabs_conn()
+        if conn is None:
+            with self._lock:
+                return any(r.get('job_id') == job_id and rid != download_id
+                           and not _cancel_requested(r)
+                           for rid, r in self.active_downloads.items())
+        try:
+            return _job_still_needed(conn, job_id, download_id) > 0
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("sharer lookup for %s failed: %s", download_id[:8], exc)
+            return False
+        finally:
+            conn.close()
 
     def _persisted_cancel(self, download_id: str) -> bool:
         """Whether the persisted grab says the user cancelled this download."""
