@@ -119,6 +119,24 @@ def owned_shows(conn, sample: int = EPISODE_SAMPLE, library_of: LibraryOf = None
     return out
 
 
+def _overlaid(conn, show_ids, season_ids) -> set:
+    """{(kind, id)} of these shows and seasons with an overlay studio poster on
+    them. empty when the overlay tables aren't there"""
+    out = set()
+    for kind, ids in (("show", show_ids), ("season", season_ids)):
+        ids = [int(i) for i in ids if i is not None]
+        if not ids:
+            continue
+        try:
+            for (item_id,) in conn.execute(
+                    "SELECT item_id FROM overlay_apply WHERE kind=? AND item_id IN (%s)"
+                    % ",".join("?" for _ in ids), (kind, *ids)):
+                out.add((kind, int(item_id)))
+        except Exception:   # noqa: BLE001 - no overlay tables: plain posters
+            return out
+    return out
+
+
 def recent_episodes(conn, limit: int = RECENT_EPISODES) -> List[Dict[str, Any]]:
     """the newest episode files, newest first, one row per episode. a top-n
     sort over media_files, then a lookup for just those episodes."""
@@ -141,6 +159,7 @@ def recent_episodes(conn, limit: int = RECENT_EPISODES) -> List[Dict[str, Any]]:
            JOIN shows s ON s.id = e.show_id
            LEFT JOIN seasons se ON se.show_id = e.show_id AND se.season_number = e.season_number
            WHERE e.id IN (%s)""" % ",".join("?" for _ in ids), ids)}
+    overlaid = _overlaid(conn, {r[1] for r in rows.values()}, {r[9] for r in rows.values() if r[9]})
     out = []
     for episode_id in ids:
         r = rows.get(episode_id)
@@ -152,7 +171,13 @@ def recent_episodes(conn, limit: int = RECENT_EPISODES) -> List[Dict[str, Any]]:
                     # the guide airs a new episode as a premiere: it needs its length
                     "runtime_seconds": (r[8] * 60) if r[8] else None,
                     "season_id": r[9],
-                    "has_season_poster": bool(r[10]),
+                    # whether the card shows the season's poster. a show with
+                    # an overlay studio poster shows that one instead, unless
+                    # its season has its own: the badges you made on every
+                    # surface, as plex shows them. every client already falls
+                    # back to the show's poster on false
+                    "has_season_poster": bool(r[10]) and (
+                        ("season", r[9]) in overlaid or ("show", r[1]) not in overlaid),
                     "air_date": r[11],
                     "overview": r[12]})
     return out

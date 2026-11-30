@@ -107,6 +107,33 @@ def test_recent_episodes_newest_first(conn):
     assert [e["id"] for e in catalog.recent_episodes(conn)] == [1001, 1000]
 
 
+def _season_poster(conn):
+    conn.execute("UPDATE seasons SET poster_url='/s.jpg' WHERE id=100")
+    conn.execute("CREATE TABLE IF NOT EXISTS overlay_apply (kind TEXT, item_id INTEGER, "
+                 "template_id INTEGER, base_sha TEXT, values_sig TEXT, applied_at TEXT, "
+                 "plex_poster_key TEXT)")
+
+
+def test_a_recent_episode_shows_its_season_poster(conn):
+    _season_poster(conn)
+    assert {e["has_season_poster"] for e in catalog.recent_episodes(conn)} == {True}
+
+
+def test_a_show_with_an_overlay_poster_shows_that_instead_of_a_plain_season(conn):
+    # the badges made in overlay studio are on the show's poster; the season's
+    # is plain, so the card takes the show's, as plex shows it
+    _season_poster(conn)
+    conn.execute("INSERT INTO overlay_apply (kind, item_id, template_id) VALUES ('show', 10, 1)")
+    assert {e["has_season_poster"] for e in catalog.recent_episodes(conn)} == {False}
+
+
+def test_a_season_with_its_own_overlay_keeps_its_poster(conn):
+    _season_poster(conn)
+    conn.execute("INSERT INTO overlay_apply (kind, item_id, template_id) "
+                 "VALUES ('show', 10, 1), ('season', 100, 1)")
+    assert {e["has_season_poster"] for e in catalog.recent_episodes(conn)} == {True}
+
+
 def test_downloaded_youtube_only(conn):
     vids = catalog.downloaded_youtube(conn)
     # pruned and failed downloads aren't on disk
