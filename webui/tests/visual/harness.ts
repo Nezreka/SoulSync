@@ -52,6 +52,8 @@ export function renderIndex() {
     'initial_reduce_effects | tojson': 'false',
     'initial_max_performance | tojson': 'false',
     'profile_gate_rules | tojson': 'null',
+    // the signed-in profile the shell boots with: none in the screenshots
+    'boot_profile | tojson': 'null',
     soulsync_base_version: '0.0.0',
     // web_server.py's build id meta tag (a fixed value: screenshots must not change per build)
     soulsync_build: 'visual-test',

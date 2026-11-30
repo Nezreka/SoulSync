@@ -518,8 +518,21 @@ export interface ExtraTitle {
   library_id?: number | null;
 }
 
+/** one tmdb review (core/video/enrichment/clients.py _parse_extras) */
+export interface TitleReview {
+  author: string;
+  content: string;
+  /** out of 10 */
+  rating?: number | null;
+  created?: string | null;
+  avatar?: string | null;
+}
+
 export interface Extras {
   trailer?: { key: string; name?: string | null } | null;
+  /** every review, newest first; `review` is the older single field */
+  reviews?: TitleReview[];
+  review?: TitleReview | null;
   videos?: { key: string; name?: string | null; type?: string | null }[];
   gallery?: {
     backdrops?: { thumb: string; full: string }[];
