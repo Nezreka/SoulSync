@@ -116,6 +116,21 @@ Scoped operations already available:
   queue the projection jobs scoped to those tracks' files
 - `run_job_now(job_id, scope={'file_paths': [...]})`: a scoped run of any
   job that declares `supports_file_scope`
+- `follow.follow_approved(context, track_ids, fields, reorganize=...)`: the
+  approved road in one call: `retag.write_approved` for exactly `fields`,
+  and the albums to the Reorganize queue for files in SoulSync's own folders
+- `retag.write_approved(..., clear=[...])`: take an identity tag the
+  catalogue no longer holds (a rejected MusicBrainz id) out of the files
+- `tag_cache.stored_snapshot(conn, file_id, path, tags_json, need=..., budget=...)`:
+  a file's stored tag snapshot, read once through the snapshot fetcher when
+  it was never read or predates a key the caller needs (`source_ids`)
+- `retag.stored_differences(conn, track_id, snapshot, fields)`: Re-tag's own
+  comparison of a stored snapshot with the catalogue, for a job that checks a
+  few fields of many files without opening them
+- `mb_recordings.recording_answer(conn, track_id, mbid, client)`: what
+  MusicBrainz says a recording id is, stored and reused
+- `release_artist_repair.join_split_release(conn, album_ids, album_artist)`:
+  one release the catalogue holds as several albums, joined
 
 Split Artists is the reference: it scans library artists, decides with the
 credit kernel (stored credits, the credit fetcher on request, album anchors,
@@ -196,6 +211,9 @@ search for the kernel. The ones that exist:
 | which provider id does this entity have? | `core/library2/worker_support.stored_provider_id` |
 | are these the same recording? | `core/library2/importer.dedup_title_key` |
 | what tags does this file get? | `core/tag_writer` (via `core/library2/retag.py`) |
+| does this file's stored snapshot differ from the catalogue? | `core/library2/retag.stored_differences` |
+| what do a file's tags say, without opening it? | `core/library2/tag_cache.stored_snapshot` |
+| where does the release place this track? | `core/repair_jobs/track_number_repair.release_numbering` |
 
 A kernel takes what the caller knows as arguments (evidence, names the context
 vouches for, lookups) and returns a decision with the step that made it. Each
@@ -268,27 +286,20 @@ Stone song).
 ## Existing migration boundary
 
 This document defines the required architecture, not a claim that all older
-jobs already comply. These still detect from files, call providers from the
-scan, or write tags / move files themselves; each needs its detection moved
-to the catalogue as well as its fix, or it reports the same subject again:
+jobs already comply. These still write tags themselves:
 
-- Album Release Year: detects from folder names and date tags, writes date
-  tags with its own codec, renames the album folder itself. The original-date
-  tags it writes (#2053) have no catalogue field yet, so Re-tag cannot project
-  them
-- Track Number Repair: detects from file tags, fetches tracklists in the scan,
-  writes the number tag and renames files itself
-- MBID mismatch: detects from the files (an album's other files, not the
-  catalogue) and writes the album id itself
-- Album Tag Consistency: writes the value most of an album's files hold,
-  not the catalogue's
+- Compilation Origins (#2077): writes a compilation song's original album
+  into its tags and then has the library follow the file (Use File Tags).
+  The catalogue-first version needs Use File Tags' move to file a track
+  under its original album's artist, which it does not do yet
 - Untagged Downloads: right for files outside the library (staging); a
   library file belongs to Re-tag
 
-Path Mismatch is Reorganize's own finding and stays its writer. Fix Unknown
-Artists, the BPM apply, AcoustID mismatch "retag" and the release repair
-(#2142) follow the rule now. The map of who
-calls whom, and the plan for the rest, is in
+Path Mismatch is Reorganize's own finding and stays its writer. Track Number
+Repair, Album Release Year, MBID Mismatch and Album Tag Consistency heal the
+catalogue and hand the files to Re-tag and Reorganize since the follow-up to
+#2372; Fix Unknown Artists, the BPM apply, AcoustID mismatch "retag" and the
+release repair (#2142) since #2372. The map of who calls whom is in
 [library-v2-job-map.md](library-v2-job-map.md).
 
 The credit question ("whose credit is this, who leads it") is not one kernel

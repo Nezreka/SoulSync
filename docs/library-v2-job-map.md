@@ -7,16 +7,17 @@ Reorganize) make the files match it. Each job does its own thing and asks the
 owner of everything else.
 
 It also shows where the code base stands: what follows the rule since the
-artist-credit work (#2153), what this change moves over, and what is still
-to come.
+artist-credit work (#2153) and #2372, what this change moves over (the four
+jobs that still wrote tags or moved files themselves), and what is left.
 
 ## The map
 
 | | Status | Meaning |
 |---|---|---|
 | ✅ | **done in #2153** | follows the rule since the artist-credit work |
-| 🔷 | **this PR (#2372)** | moved onto the rule here |
-| 🚧 | **still to do** | still writes or moves files itself, next steps below |
+| 🔷 | **#2372** | moved onto the rule in the first follow-up |
+| 🟣 | **this PR** | moved onto the rule here: the jobs that still wrote tags or moved files |
+| 🚧 | **still to do** | still writes tags itself, see below |
 | ⚙️ | **unchanged owner** | already did its own job right and is not changed here: the others now ask it (Re-tag writes tags, Reorganize moves files, `project_metadata` is the value the user sees) |
 
 Every box names the PR that put it on the rule. A file changes by two roads
@@ -29,74 +30,82 @@ user picks the road:
   worker runs, puts the files in the follow-up queue instead, which the
   worker hands over as a findings-only run
 - a finding or a job setting that says "this goes into the file" (apply a
-  BPM, Fix Unknown Artists' "fix file tags" / "reorganize files") **hands
-  them exactly that change**: `retag.write_approved`, the Reorganize queue.
-  The file changes now, through their rules (hand-tagged files, locks, the
-  library path resolver), never a codec of the job's own
+  BPM, Fix Unknown Artists' "fix file tags" / "reorganize files", a track
+  number, a release year, a wrong MusicBrainz id, an album's tags) **hands
+  them exactly that change**: `follow.follow_approved`, which is
+  `retag.write_approved` plus the Reorganize queue. The file changes now,
+  through their rules (hand-tagged files, locks, the library path resolver),
+  never a codec of the job's own
 
 ```mermaid
 flowchart LR
     classDef done fill:#1b7a3a,stroke:#0d4d22,stroke-width:2px,color:#ffffff
-    classDef thispr fill:#1d5fd1,stroke:#0b3a8f,stroke-width:3px,color:#ffffff
+    classDef prev fill:#1d5fd1,stroke:#0b3a8f,stroke-width:2px,color:#ffffff
+    classDef thispr fill:#7048e8,stroke:#4c2bb5,stroke-width:3px,color:#ffffff
     classDef todo fill:#e8590c,stroke:#a33a00,stroke-width:2px,color:#ffffff,stroke-dasharray:6 4
     classDef owner fill:#495057,stroke:#212529,stroke-width:2px,color:#ffffff
 
     subgraph LEGEND["Legend"]
         direction TB
         L1["✅ done · #2153"]:::done
-        L2["🔷 this PR · #2372"]:::thispr
-        L3["🚧 still to do"]:::todo
-        L4["⚙️ unchanged owner<br/>the others ask it"]:::owner
+        L2["🔷 #2372"]:::prev
+        L3["🟣 this PR"]:::thispr
+        L4["🚧 still to do"]:::todo
+        L5["⚙️ unchanged owner<br/>the others ask it"]:::owner
     end
 
-    subgraph F["1 · Fetchers a healer asks"]
-        CF["✅ Credit fetcher · #2153<br/>one track's artist list from the providers,<br/>stored (ensure_track_credits)"]:::done
-        TS["🔷 Tag snapshot fetcher · #2372<br/>reads a never-read file once,<br/>stored (fetch_tag_snapshot)"]:::thispr
+    subgraph F["1 · Fetchers a healer asks (answers stored)"]
+        CF["✅ Credit fetcher · #2153<br/>ensure_track_credits"]:::done
+        TS["🔷 Tag snapshot fetcher · #2372<br/>fetch_tag_snapshot"]:::prev
+        SS["🟣 stored_snapshot<br/>read once when never read<br/>or before it kept the ids"]:::thispr
+        MBR["🟣 MusicBrainz recording check<br/>mb_recordings"]:::thispr
+        MBY["🟣 MusicBrainz release year<br/>a provider snapshot per album"]:::thispr
+        TL["⚙️ Tracklist fetcher<br/>resolve_tracklist"]:::owner
     end
 
     subgraph K["Kernels: one question, one function"]
-        DC["✅ decide_credit · #2153<br/>one act or several?"]:::done
-        NK["🔷 artist_name_key · artist_ids_named · #2372<br/>same artist name? who goes by it?"]:::thispr
-        VA["🔷 is_various_artists_name · #2372<br/>a compilation credit?"]:::thispr
-        PM["⚙️ project_metadata<br/>the value the user sees"]:::owner
-        BP["⚙️ build_final_path_for_track<br/>where a file belongs"]:::owner
+        DC["✅ decide_credit · #2153"]:::done
+        NK["🔷 artist_name_key · #2372"]:::prev
+        SD["🟣 retag.stored_differences<br/>does a file differ from the library?"]:::thispr
+        RN["🟣 release_numbering<br/>where does the release place a track?"]:::thispr
+        JS["🟣 join_split_release<br/>one release held as several albums"]:::thispr
+        PM["⚙️ project_metadata"]:::owner
+        BP["⚙️ build_final_path_for_track"]:::owner
     end
 
     subgraph H["2 · Healers: change the catalogue only"]
-        SA["✅ Split Artists · #2153<br/>the one job that splits"]:::done
-        RC["✅ They send request_split · #2153<br/>new album artist after an import ·<br/>artist reconcile · local credit pass ·<br/>collab ghost clean-up"]:::done
-        RR["🔷 Release repair · #2372<br/>(#2142 / #2240) once per version,<br/>then the albums whose files changed"]:::thispr
-        AMR["🔷 Artist Merge Review · #2372<br/>reads stored snapshots"]:::thispr
-        UAR["🔷 Fix Unknown Artists · #2372"]:::thispr
-        BPM["🔷 BPM apply · #2372<br/>(Metadata Gap)"]:::thispr
-        ACR["🔷 AcoustID 'retag' · #2372"]:::thispr
+        SA["✅ Split Artists · #2153"]:::done
+        RR["🔷 Release repair · Fix Unknown Artists ·<br/>BPM apply · AcoustID retag · #2372"]:::prev
+        TNR["🟣 Track Number Repair<br/>the library's numbering"]:::thispr
+        ARY["🟣 Album Release Year<br/>year, original release date"]:::thispr
+        MBID["🟣 MBID Mismatch<br/>the library's MusicBrainz ids"]:::thispr
+        ATC["🟣 Album Tag Consistency<br/>files vs library, split releases"]:::thispr
     end
 
-    subgraph T["🚧 Still write or move files themselves"]
-        MBID["🚧 Album MBID mismatch"]:::todo
-        ATC["🚧 Album Tag Consistency"]:::todo
-        TNR["🚧 Track Number Repair"]:::todo
-        ARY["🚧 Album Release Year"]:::todo
+    subgraph T["🚧 Still writes tags itself"]
+        CO["🚧 Compilation Origins<br/>tags first, the library follows"]:::todo
     end
 
     subgraph P["3 · Projection writers: the only ones that touch files"]
-        RT["⚙️ Library Re-tag<br/>write_approved · #2372"]:::owner
+        RT["⚙️ Library Re-tag<br/>write_approved (clear=) ·<br/>ORIGINALDATE · 🟣"]:::owner
         RO["⚙️ Library Reorganize"]:::owner
     end
 
-    RC -- "request_split" --> SA
-    SA -- "asks, scoped" --> CF
-    SA --> DC
-    RR -- "never-read file" --> TS
-    AMR -- "never-read file" --> TS
-    RR --> VA
-    RR --> NK
+    SA --> CF & DC
+    RR --> TS & NK
+    TNR --> RN
+    RN --> TL
+    TNR & ARY & ATC --> SS
+    MBID --> MBR
+    MBID & ATC --> SD
+    ARY --> MBY
+    ARY --> SD
+    ATC --> JS
     SA -- "request_projection" --> RT & RO
-    RR -- "at start: follow-up queue" --> RT & RO
-    UAR -- "Fix file tags: write_approved" --> RT
-    UAR -- "Reorganize files: queue" --> RO
-    BPM & ACR -- "approved: write_approved" --> RT
-    T -. "next" .-> RT & RO
+    RR -- "write_approved · queue" --> RT & RO
+    TNR & ARY & ATC -- "follow_approved:<br/>tags + Reorganize queue" --> RT & RO
+    MBID -- "write_approved" --> RT
+    CO -. "next" .-> RT
     RT --> PM
     RO --> BP
 ```
@@ -104,8 +113,9 @@ flowchart LR
 Every box carries its status twice, as a colour and as a symbol, so it reads
 the same in light and dark mode. Fetchers that run on their own (the
 enrichment workers, the library scan, the server sync) are left out: they
-store evidence and nothing in this map changes them. Once the 🚧 box is empty, nobody but Re-tag
-and Reorganize writes a tag or moves a library file.
+store evidence and nothing in this map changes them. Nobody but Re-tag and
+Reorganize moves a library file now; Compilation Origins is the last job
+that still writes a tag itself.
 
 ## One heal, start to finish
 
@@ -195,10 +205,16 @@ flowchart LR
 Gates 1 and 2 catch most of it: a job can't be added without saying what a
 lock means to it, and every file write goes through Re-tag or Reorganize. A
 heal that runs outside a job (at start, inside a fetcher) has to ask itself:
-that is where this PR found the three that didn't, or did with their own
+that is where #2372 found the three that didn't, or did with their own
 SQL. A fetcher storing evidence (a tag snapshot, a credit list) changes
 nothing a person reviewed, so it records and the heal that would use it
 asks.
+
+🟣 This PR: Track Number Repair, MBID Mismatch and Album Release Year change
+the library now, so their lock scope (`JOB_LOCK_SCOPE`) is `metadata`, and
+their file writes pass Gate 2 like every other. Album Tag Consistency's join
+of a split release refuses any locked piece (`join_split_release`), as the
+release repair does.
 
 ## Job by job
 
@@ -207,17 +223,21 @@ asks.
 | Split Artists | split names itself, wrote tags | heals the catalogue (`heal_combined_artist`), asks Re-tag / Reorganize | ✅ #2153 |
 | Reconcile, local credit pass, collab ghosts, after a download | each split on its own rule | hand list-like names to Split Artists (`request_split`) | ✅ #2153 |
 | Credit fetcher | provider lookups inside each job | one scoped fetcher, answers stored (`lib2_credit_checks`) | ✅ #2153 |
-| Release repair (#2142 / #2240) | once per marker (`_v2`, `_v3`, a new marker per case), read files itself, its own SQL for locks | one full pass per version, then on each start only the albums whose files changed since the last pass, from stored snapshots; a credit line nothing proves a list gets no artist of its own; never-read files through the snapshot fetcher, VA spellings one artist, the moved files queued for a findings-only Re-tag / Reorganize run, locks through the lock kernel (the album page shows what was kept) | 🔷 this PR (#2372) |
-| Re-tag and the tag check | own exception for compilations (`keeps_various_artists`) | project the catalogue, no case of their own | 🔷 this PR (#2372) |
-| Artist Merge Review | read every file's tags for "merged by mistake" | reads stored snapshots (fetcher for never-read files) | 🔷 this PR (#2372) |
-| Compilation credit (A05), Various Artists id heal (#2229), release kind | changed a locked album's credits without asking; release kind read the lock table with its own SQL | ask the lock kernel (`locks.blocks`, `lock_map`) | 🔷 this PR (#2372) |
-| Fix Unknown Artists | fixed the catalogue, then wrote the tags with its own field set | fixes the catalogue; "fix file tags" goes through `retag.write_approved`, "reorganize files" through the Reorganize queue, as before | 🔷 this PR (#2372) |
-| "Same artist name?" (importer, credit kernel, scanner, merges, VA guard, import naming, 9 lookups) | seven keys: `LOWER(name)`, `COLLATE NOCASE`, copies without the #2321 fold, a dash-only fold | one key (`artist_name_key`, the catalogue's `name_key`) and one lookup (`artist_ids_named`) | 🔷 this PR (#2372) |
-| "Same credit, spelling aside?" (Re-tag, Artist Merge Review) | two functions, one transliterated (王菲 equalled 王非) | one (`credit_name_key`), built on the name key | 🔷 this PR (#2372) |
-| "A Various Artists credit?" (path planner, VA guard, repair worker) | hand-written lists | `is_various_artists_name` | 🔷 this PR (#2372) |
-| BPM apply (Metadata Gap) | wrote the bpm with the repair worker's own codec | catalogue first, then `retag.write_approved(['bpm'])`: the file still changes on approve | 🔷 this PR (#2372) |
-| AcoustID mismatch "retag" | re-homed the file in the catalogue, then wrote title and artist with its own field set | the same re-home, then `retag.write_approved(['title', 'artist', 'artists'])`: never album artist (#1289) | 🔷 this PR (#2372) |
-| Track Number Repair, Album Release Year, MBID Mismatch, Album Tag Consistency | detect from the files, approve writes / renames with the job's own codec | detection from the catalogue, then the projection writers, by the road the finding promises | 🚧 to do |
+| Release repair (#2142 / #2240) | once per marker (`_v2`, `_v3`, a new marker per case), read files itself, its own SQL for locks | one full pass per version, then on each start only the albums whose files changed since the last pass, from stored snapshots; a credit line nothing proves a list gets no artist of its own; never-read files through the snapshot fetcher, VA spellings one artist, the moved files queued for a findings-only Re-tag / Reorganize run, locks through the lock kernel (the album page shows what was kept) | 🔷 #2372 |
+| Re-tag and the tag check | own exception for compilations (`keeps_various_artists`) | project the catalogue, no case of their own | 🔷 #2372 |
+| Artist Merge Review | read every file's tags for "merged by mistake" | reads stored snapshots (fetcher for never-read files) | 🔷 #2372 |
+| Compilation credit (A05), Various Artists id heal (#2229), release kind | changed a locked album's credits without asking; release kind read the lock table with its own SQL | ask the lock kernel (`locks.blocks`, `lock_map`) | 🔷 #2372 |
+| Fix Unknown Artists | fixed the catalogue, then wrote the tags with its own field set | fixes the catalogue; "fix file tags" goes through `retag.write_approved`, "reorganize files" through the Reorganize queue, as before | 🔷 #2372 |
+| "Same artist name?" (importer, credit kernel, scanner, merges, VA guard, import naming, 9 lookups) | seven keys: `LOWER(name)`, `COLLATE NOCASE`, copies without the #2321 fold, a dash-only fold | one key (`artist_name_key`, the catalogue's `name_key`) and one lookup (`artist_ids_named`) | 🔷 #2372 |
+| "Same credit, spelling aside?" (Re-tag, Artist Merge Review) | two functions, one transliterated (王菲 equalled 王非) | one (`credit_name_key`), built on the name key | 🔷 #2372 |
+| "A Various Artists credit?" (path planner, VA guard, repair worker) | hand-written lists | `is_various_artists_name` | 🔷 #2372 |
+| BPM apply (Metadata Gap) | wrote the bpm with the repair worker's own codec | catalogue first, then `retag.write_approved(['bpm'])`: the file still changes on approve | 🔷 #2372 |
+| AcoustID mismatch "retag" | re-homed the file in the catalogue, then wrote title and artist with its own field set | the same re-home, then `retag.write_approved(['title', 'artist', 'artists'])`: never album artist (#1289) | 🔷 #2372 |
+| Track Number Repair | read every file's number, wrote the number tags with its own codec and renamed the file; after a download it walked the album folders with its own provider cascade | heals the library's numbering from the owning edition or a stored complete tracklist (a hand-set number wins); the files follow through `follow_approved` (number tags, Reorganize names the file); a download batch asks for a scoped run | 🟣 this PR |
+| Album Release Year | asked MusicBrainz about every album on every run, wrote ORIGINALDATE / DATE with its own codec, renamed the album folder itself | the answer is a stored provider snapshot; heals `original_release_date` (new, album and song #2053) and, with Update Date Tag, the album's year as a reasoned edit a provider refresh does not undo (a year set by hand is kept); Re-tag projects ORIGINALDATE / ORIGINALYEAR, Reorganize names the folder | 🟣 this PR |
+| MBID Mismatch | read every file's ids, asked MusicBrainz about every embedded id on every run, stripped / rewrote tags with its own codec | checks the library's recording id once (`mb_recordings`, stored); a wrong id is cleared in the library, Re-tag takes it out of the files (`write_approved(clear=...)`); an album's files with another release id get the library's | 🟣 this PR |
+| Album Tag Consistency | opened every file, took the majority as the truth and wrote it with its own codec; a split release got the same tags while the library stayed split | reads the stored snapshots; the library is the reference (`stored_differences`), applying hands those tags to Re-tag; a split release is joined in the library first (`join_split_release`), then Re-tag and Reorganize bring the files | 🟣 this PR |
+| Compilation Origins | writes the original album into the song's tags, then the library follows the file | to do: the move needs Use File Tags to file a track under its original album's artist | 🚧 to do |
 
 ## Why this is the better architecture
 
@@ -247,7 +267,7 @@ asks.
 A kernel is the one function that answers one question ("are these the same
 artist name?", "is this album locked?", "is this a Various Artists
 credit?"). Every caller asks it and passes in what it knows, nobody copies
-the rule. This branch moved four questions into one function each, and each
+the rule. #2372 moved four questions into one function each, and each
 copy that went had already drifted:
 
 | Question | Before | What the copies got wrong |
@@ -302,7 +322,7 @@ flowchart LR
     DB[("Catalogue · lib2_*<br/>the truth: artists, releases,<br/>tracks, files, ids, credits,<br/>the user's own values, locks")]:::db
 
     subgraph HL["2 · Healers: catalogue only"]
-        HE["Split Artists · release repair ·<br/>duplicate repair · Artist Merge Review ·<br/>Fix Unknown Artists · BPM apply ·<br/>AcoustID retag · …"]:::heal
+        HE["Split Artists · release repair ·<br/>duplicate repair · Artist Merge Review ·<br/>Fix Unknown Artists · BPM apply ·<br/>AcoustID retag · Track Number ·<br/>Release Year · MBID · Tag Consistency · …"]:::heal
     end
 
     subgraph OUT["3 · Projection writers"]
@@ -310,7 +330,7 @@ flowchart LR
         RO["Library Reorganize<br/>the file's name and folder"]:::owner
     end
 
-    TODO["🚧 Track Number · Release Year ·<br/>Album MBID · Tag Consistency<br/>still write files themselves"]:::todo
+    TODO["🚧 Compilation Origins<br/>still writes album tags itself"]:::todo
 
     FILES[("Music files on disk<br/>(written)")]:::files
     UI["Library pages · player · stats<br/>(read through project_metadata)"]:::src
@@ -337,42 +357,57 @@ flowchart LR
     RT ==>|"tags"| FILES
     RO ==>|"moves"| FILES
 
-    TODO ==>|"own codec"| FILES
+    TODO ==>|"own tag write"| FILES
     DB -.-> UI
 ```
 
 Read it from left to right: evidence comes in (1), the catalogue is
-corrected (2), the files follow the catalogue (3). The music files show
+corrected (2), the files follow the catalogue (3). The healers ask
+MusicBrainz through stored answers too now (the recording check, the release
+year), so a second run asks nobody. The music files show
 twice, as a source the scan reads and as what the writers write. The import is the one
 writer of a file that isn't in the library yet. Inside the library only
-Re-tag and Reorganize touch a file, apart from the 🚧 jobs on the way there.
+Re-tag and Reorganize touch a file, apart from Compilation Origins' tag write.
 Every arrow into the catalogue or onto a file passes the lock gates above.
 
-## 🚧 Still to do
+## What this PR moved, and what is left
 
-The road is built now (`retag.write_approved` next to `request_projection`),
-and BPM apply, Fix Unknown Artists and AcoustID "retag" are on it. What is left in the orange
-box needs more than swapping its write, because those jobs also **detect
-from the files**, not the catalogue:
+The four jobs that still wrote tags or moved files detected from the files
+too, so each moved in three steps: detection to the catalogue (stored
+snapshots, stored answers), the heal into the catalogue, and the file change
+to the owners by the road the finding promises.
 
 ```mermaid
 flowchart LR
-    classDef step fill:#1d5fd1,stroke:#0b3a8f,color:#ffffff
+    classDef step fill:#7048e8,stroke:#4c2bb5,color:#ffffff
     classDef todo fill:#e8590c,stroke:#a33a00,color:#ffffff,stroke-dasharray:6 4
-    A["🚧 detects from file tags"]:::todo --> B["detect from the catalogue<br/>(stored snapshots, stored evidence)"]:::step
-    B --> C["heal the catalogue, commit"]:::step
-    C --> D["the road the finding promises:<br/>write_approved or request_projection"]:::step
+    A["detects from the catalogue<br/>(stored snapshots, stored answers)"]:::step --> B["heals the catalogue, commits"]:::step
+    B --> C["follow_approved:<br/>Re-tag's writer + Reorganize queue"]:::step
+    CO["🚧 Compilation Origins:<br/>tags first, the library follows"]:::todo
 ```
 
-1. **Album MBID mismatch, Album Tag Consistency:** they compare a file with
-   the other files of its album (the majority of the files is not the
-   truth). For album and album artist that is the question Re-tag's tag check
-   already asks against the catalogue, so Album Tag Consistency would fold
-   into it, a job users see goes away: decided apart. The album MBID needs
-   the catalogue's release id as the truth and Re-tag projecting it.
-2. **Track Number Repair, Album Release Year:** they detect from file tags
-   and fetch tracklists in the scan, so their detection moves to the
-   catalogue first, and the original-date tags (#2053) need a catalogue
-   field before Re-tag can project them. Big, each its own PR.
+What changes for users, job by job:
 
-Each step deletes a tag codec or a mover from a job and adds no new rule.
+- **Track Number Repair** fixes the library's numbers, and the file's tag
+  and name follow (the file name after your folder template now, through
+  Reorganize; its Reorganize files setting turns that off). A file whose
+  number is behind a library that is already right is the same finding.
+- **Album Release Year** keeps what MusicBrainz said and asks again after
+  180 days (14 when it found nothing). The album's year it sets shows on the
+  album page as an edit with the job's name; a year you set by hand is kept.
+  The folder is renamed by Reorganize after your template, not by replacing
+  a year in the folder's name.
+- **MBID Mismatch** asks MusicBrainz once per track and id. Its fix also
+  clears the id in the library, and the album pass writes the library's
+  release id, not the majority's (an album the library has no MusicBrainz
+  release for is left alone).
+- **Album Tag Consistency** writes the library's album, album artist and
+  release id, not the majority's. A split release is joined into one album
+  in the library on apply (a compilation under the album artist its files
+  name, else Various Artists); a locked album is never joined.
+
+Left: **Compilation Origins** (#2077) writes the original album into a
+song's tags and then has the library follow the file. Its catalogue-first
+version needs Use File Tags to file the track under its original album's
+artist (it keeps the compilation's artist today, and reports the album
+artist without applying it). That is its own PR.
