@@ -133,6 +133,8 @@ export interface VideoCatalog {
   recent_episodes: CatalogRecentEpisode[];
   youtube: CatalogYoutube[];
   kinds: { movies: boolean; shows: boolean; youtube: boolean };
+  /** this profile's watched ids (core/player/watched_overlay.py); none from an older server */
+  watched?: { movie: string[]; episode: string[]; youtube: string[] };
 }
 
 // ── music (library v2) ─────────────────────────────────────────────────

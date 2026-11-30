@@ -32,6 +32,7 @@ import {
   recentAlbumCards,
   recentBookCards,
   recentEpisodeCards,
+  withWatched,
   recentMovieCards,
   recentYoutubeCards,
   showCard,
@@ -372,7 +373,7 @@ function PlayerHome() {
     one(
       'new-episodes',
       'Recently added episodes',
-      cat && shows ? recentEpisodeCards(cat.recent_episodes) : [],
+      cat && shows ? withWatched(recentEpisodeCards(cat.recent_episodes), cat.watched) : [],
       '/player/tv',
     );
     one('collections', 'Collections', collectionCards, '/player/movies?tab=collections');
@@ -381,7 +382,7 @@ function PlayerHome() {
     one(
       'recent-movies',
       'Recently added movies',
-      movies ? once(recentMovieCards(movies, 60)) : [],
+      movies ? withWatched(once(recentMovieCards(movies, 60)), cat?.watched) : [],
       '/player/movies?tab=library',
     );
     out.because = because;
@@ -407,7 +408,7 @@ function PlayerHome() {
     one(
       'youtube',
       'Recently added YouTube',
-      cat ? recentYoutubeCards(cat.youtube) : [],
+      cat ? withWatched(recentYoutubeCards(cat.youtube), cat.watched) : [],
       '/player/youtube',
     );
     const topGenre = movies ? genresOf(movies)[0] : undefined;

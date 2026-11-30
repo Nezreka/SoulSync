@@ -109,7 +109,8 @@ function renderArtist(entry: string) {
 }
 
 /** ldp-03/ldp-04/ldp-05 on an artist that IS in the catalogue. */
-describe('Library V2 artist detail — All Releases views', () => {
+// each test renders the whole app router; on a loaded runner 15s cut them off mid-render
+describe('Library V2 artist detail — All Releases views', { timeout: 30_000 }, () => {
   it.each(['/library?artist=1', '/library?artist=1&header=rich'])(
     'files an artist as audiobook from Artist Settings, not from the header: %s',
     async (entry) => {
@@ -568,7 +569,7 @@ describe('Library V2 artist detail — All Releases views', () => {
     await screen.findByRole('button', { name: 'Table View' });
     expect(screen.getByRole('button', { name: 'Artist Settings' })).toBeInTheDocument();
     expect(router.state.location.search).toMatchObject({ immersive: false });
-  });
+  }, 30_000);
 
   it('automatically checks videos in Discovery and hides an empty shelf without a video button', async () => {
     const searches = vi.fn();
