@@ -361,7 +361,8 @@ export function useVideoDownloads(): VdlDownloadsController {
       if (okOf(res)) {
         const n = Number(res?.removed) || 0;
         const extra: string[] = [];
-        if (res?.files_deleted) extra.push(`${res.files_deleted} file${res.files_deleted === 1 ? '' : 's'} deleted`);
+        if (res?.files_deleted)
+          extra.push(`${res.files_deleted} file${res.files_deleted === 1 ? '' : 's'} deleted`);
         if (res?.blocked) extra.push(`${res.blocked} blocked`);
         toast(
           `Removed ${n} failed download${n === 1 ? '' : 's'}${extra.length ? ` (${extra.join(', ')})` : ''}`,
@@ -445,7 +446,8 @@ export function useVideoDownloads(): VdlDownloadsController {
       const n = Number(res?.cleared) || 0;
       if (res) {
         const extra: string[] = [];
-        if (res.files_deleted) extra.push(`${res.files_deleted} file${res.files_deleted === 1 ? '' : 's'} deleted`);
+        if (res.files_deleted)
+          extra.push(`${res.files_deleted} file${res.files_deleted === 1 ? '' : 's'} deleted`);
         if (res.blocked) extra.push(`${res.blocked} blocked`);
         toast(
           `Cleared ${n} failed download${n === 1 ? '' : 's'}${extra.length ? ` (${extra.join(', ')})` : ''}`,

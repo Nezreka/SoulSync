@@ -22,8 +22,8 @@ import {
   type SectionInfo,
 } from './-ui/settings/catalog';
 import { ConvertingSection } from './-ui/settings/converting';
-import { LiveTvSection } from './-ui/settings/live-tv';
 import { SavedContext } from './-ui/settings/kit';
+import { LiveTvSection } from './-ui/settings/live-tv';
 import { NotificationsSection } from './-ui/settings/notifications';
 import {
   DownloadsSection,

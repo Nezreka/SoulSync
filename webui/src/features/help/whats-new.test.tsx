@@ -125,9 +125,13 @@ describe('Show me', () => {
   it('is not offered for a page this profile can’t open, or an item with nowhere to go', () => {
     window.SoulSyncWebShellBridge = { isPageAllowed: (id: string) => id !== 'settings' } as never;
     render(<WhatsNewView {...PROPS} />);
-    const settings = screen.getByRole('heading', { name: 'SoulSync Player App 0.5.5' }).closest('li')!;
+    const settings = screen
+      .getByRole('heading', { name: 'SoulSync Player App 0.5.5' })
+      .closest('li')!;
     expect(within(settings).queryByRole('button', { name: /Show me/ })).toBeNull();
-    const year = screen.getByRole('heading', { name: 'GPU transcoding and HLS quality picker' }).closest('li')!;
+    const year = screen
+      .getByRole('heading', { name: 'GPU transcoding and HLS quality picker' })
+      .closest('li')!;
     expect(within(year).queryByRole('button', { name: /Show me/ })).toBeNull();
   });
 

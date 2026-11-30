@@ -5,10 +5,14 @@
  * the page moves on; a second mount on the same element re-renders in place.
  */
 
+import type { ReactNode } from 'react';
+
+import { type QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createRoot, type Root } from 'react-dom/client';
 
 import type { EpisodeListProps, TitleKind } from './types';
 
+import { createAppQueryClient } from '../../app/query-client';
 import { ChannelLibrary } from './channel-library';
 import { EpisodeList } from './episode-list';
 import { type PageCommand, sendCommand } from './library-store';
@@ -41,6 +45,15 @@ declare global {
 
 const roots = new WeakMap<HTMLElement, Root>();
 
+// these islands mount outside the app's router, so they don't get its query
+// client: a hook that reads one (the AI subtitles dialog) threw and React
+// unmounted the file cards (#2363). one client shared by every island here
+let islandQueryClient: QueryClient | null = null;
+function withQueries(node: ReactNode) {
+  islandQueryClient ??= createAppQueryClient();
+  return <QueryClientProvider client={islandQueryClient}>{node}</QueryClientProvider>;
+}
+
 export const videoLibraryTab: VideoLibraryTabApi = {
   mountEpisodes(el, props) {
     if (!el || !props?.season || !Number.isFinite(Number(props.show?.id))) return;
@@ -51,7 +64,7 @@ export const videoLibraryTab: VideoLibraryTabApi = {
     }
     // no key: the same root follows the page from season to season, and an
     // opened episode stays open through a re-render
-    root.render(<EpisodeList {...props} />);
+    root.render(withQueries(<EpisodeList {...props} />));
   },
   open(what) {
     sendCommand(what);
@@ -66,12 +79,14 @@ export const videoLibraryTab: VideoLibraryTabApi = {
         roots.set(el, root);
       }
       root.render(
-        <ChannelLibrary
-          key={`channel:${id}`}
-          channelId={String(id)}
-          title={title ?? ''}
-          slots={slots ?? null}
-        />,
+        withQueries(
+          <ChannelLibrary
+            key={`channel:${id}`}
+            channelId={String(id)}
+            title={title ?? ''}
+            slots={slots ?? null}
+          />,
+        ),
       );
       return;
     }
@@ -82,13 +97,15 @@ export const videoLibraryTab: VideoLibraryTabApi = {
       roots.set(el, root);
     }
     root.render(
-      <LibraryTab
-        key={`${kind}:${id}`}
-        kind={kind}
-        id={Number(id)}
-        heroSlot={heroSlot ?? null}
-        slots={slots ?? null}
-      />,
+      withQueries(
+        <LibraryTab
+          key={`${kind}:${id}`}
+          kind={kind}
+          id={Number(id)}
+          heroSlot={heroSlot ?? null}
+          slots={slots ?? null}
+        />,
+      ),
     );
   },
   unmount(el) {

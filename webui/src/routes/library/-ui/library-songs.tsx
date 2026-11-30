@@ -367,7 +367,11 @@ export function LibrarySongList({
   const [knownById, setKnownById] = useState<ReadonlyMap<string, LibrarySong>>(() => new Map());
   const [anchor, setAnchor] = useState<number | null>(null);
   const [likes, setLikes] = useState<ReadonlyMap<string, boolean>>(() => new Map());
-  const [deleting, setDeleting] = useState<{ ids: string[]; label?: string; single?: LibrarySong } | null>(null);
+  const [deleting, setDeleting] = useState<{
+    ids: string[];
+    label?: string;
+    single?: LibrarySong;
+  } | null>(null);
   const [comparing, setComparing] = useState<LibrarySong | null>(null);
   const [selectingAll, setSelectingAll] = useState(false);
 
@@ -449,7 +453,10 @@ export function LibrarySongList({
       const res = await fetchMatchingSongIds(search);
       setSelected(new Set(res.ids.map(String)));
       if (res.capped) {
-        window.showToast?.(`Selected first ${res.ids.length.toLocaleString()} matching songs`, 'info');
+        window.showToast?.(
+          `Selected first ${res.ids.length.toLocaleString()} matching songs`,
+          'info',
+        );
       }
     } catch (error) {
       window.showToast?.(
@@ -507,17 +514,17 @@ export function LibrarySongList({
     if (target.single) {
       await deleteSongs([target.single], choice);
     } else {
-      const ids = target.ids
-        .map((s) => Number.parseInt(s, 10))
-        .filter((n) => Number.isFinite(n));
+      const ids = target.ids.map((s) => Number.parseInt(s, 10)).filter((n) => Number.isFinite(n));
       const deleteFiles = choice === 'delete' || choice === 'delete-block';
       const blacklist = choice === 'delete-block';
       try {
         const res = await bulkDeleteSongsRequest(ids, { deleteFiles, blacklist });
         const n = res.deleted_count ?? ids.length;
         const extras: string[] = [];
-        if (res.albums_removed) extras.push(`${res.albums_removed} empty album${res.albums_removed === 1 ? '' : 's'}`);
-        if (res.artists_removed) extras.push(`${res.artists_removed} artist${res.artists_removed === 1 ? '' : 's'}`);
+        if (res.albums_removed)
+          extras.push(`${res.albums_removed} empty album${res.albums_removed === 1 ? '' : 's'}`);
+        if (res.artists_removed)
+          extras.push(`${res.artists_removed} artist${res.artists_removed === 1 ? '' : 's'}`);
         const suffix = extras.length ? ` (cleaned up ${extras.join(', ')})` : '';
         window.showToast?.(
           `Deleted ${n} song${n === 1 ? '' : 's'}${deleteFiles ? ', files too' : ''}${suffix}`,

@@ -163,18 +163,14 @@
   0%,
   100% {
     transform: scale(1) translateY(0) rotate(-0.45deg);
-    filter:
-      brightness(1)
-      saturate(1)
+    filter: brightness(1) saturate(1)
       drop-shadow(0 0 14px color-mix(in srgb, hotpink 18%, transparent))
       drop-shadow(0 0 24px color-mix(in srgb, deepskyblue 16%, transparent));
   }
 
   50% {
     transform: scale(1.035) translateY(-5px) rotate(0.45deg);
-    filter:
-      brightness(1.08)
-      saturate(1.14)
+    filter: brightness(1.08) saturate(1.14)
       drop-shadow(0 0 24px color-mix(in srgb, orange 28%, transparent))
       drop-shadow(0 0 38px color-mix(in srgb, deepskyblue 28%, transparent));
   }

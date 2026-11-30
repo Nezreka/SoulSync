@@ -30,11 +30,11 @@ import {
 } from '../-lib/channels';
 import { albumArtwork, libraryThumb, remoteImage, youtubeThumb } from '../-lib/images';
 import { fetchLiveChannels } from '../-lib/live';
-import { fetchVideoPlaylists } from '../-lib/video-playlists';
 import { youtubeItems } from '../-lib/play-items';
 import { bookCover, posterUrl } from '../-lib/rails';
 import { parseQuery, rank, scoreHit, type Query } from '../-lib/search';
 import { genresOf } from '../-lib/video';
+import { fetchVideoPlaylists } from '../-lib/video-playlists';
 import {
   albumsQuery,
   artistsQuery,
@@ -236,7 +236,10 @@ export function Search() {
       ...ranked(
         liveTv.data ?? [],
         q,
-        (ch) => [ch.display_name || ch.name, [ch.guide_number ? `Ch ${ch.guide_number}` : null, ch.group_title]],
+        (ch) => [
+          ch.display_name || ch.name,
+          [ch.guide_number ? `Ch ${ch.guide_number}` : null, ch.group_title],
+        ],
         (ch) => ({
           key: `ltv:${ch.id}`,
           title: ch.display_name || ch.name,

@@ -149,7 +149,9 @@ export function LivePlayerModal({
         padding: 20,
       }}
     >
-      <div style={{ width: '100%', maxWidth: 1080, display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div
+        style={{ width: '100%', maxWidth: 1080, display: 'flex', flexDirection: 'column', gap: 12 }}
+      >
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <span
             style={{
@@ -168,7 +170,9 @@ export function LivePlayerModal({
             {channel.guide_number ? `${channel.guide_number} · ` : ''}
             {channel.display_name}
           </strong>
-          {programTitle ? <span style={{ opacity: 0.78, fontSize: 14 }}>{programTitle}</span> : null}
+          {programTitle ? (
+            <span style={{ opacity: 0.78, fontSize: 14 }}>{programTitle}</span>
+          ) : null}
           <span style={{ marginLeft: 'auto', fontSize: 12, opacity: 0.7 }}>
             {viewers} {viewers === 1 ? 'viewer' : 'viewers'}
             {bufferS >= 60 ? ` · ${Math.floor(bufferS / 60)}m buffer` : ''}
