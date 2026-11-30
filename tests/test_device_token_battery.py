@@ -43,6 +43,8 @@ OPTED_IN = {
     "player_tracks.loudness": A.PLAYBACK,
     # the info sheet (api/player_info.py): what the app shows under "Info"
     "player_info.item_info": A.PLAYBACK,
+    # the panel under the picture: where an episode sits
+    "player_info.episode_context": A.PLAYBACK,
     # full /player app routes (caller profile playback/browse state only)
     "player.get_progress": A.PLAYBACK,
     "player.put_progress": A.PLAYBACK,

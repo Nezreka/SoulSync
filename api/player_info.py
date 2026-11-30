@@ -43,3 +43,19 @@ def item_info(item_type, item_id):
         logger.exception("info for %s %s failed", item_type, item_id)
         return jsonify({"success": False, "error": "failed", "message": "Couldn't read this item's info."}), 500
     return jsonify({"success": True, **out})
+
+
+@bp.route("/api/player/episode/<int:episode_id>/context", methods=["GET"])
+@requires_any("tv.access")
+@device_playback
+def episode_context(episode_id):
+    """where an episode sits: its show, season and number. the player's panel
+    under the picture shows the rest of the season; not every way into an
+    episode knew its show"""
+    from core.player import item_info as I
+    from core.player.playable import Refused
+    try:
+        out = I.episode_context(episode_id)
+    except Refused as e:
+        return jsonify({"success": False, "error": e.code, "message": e.message}), e.status
+    return jsonify({"success": True, **out})

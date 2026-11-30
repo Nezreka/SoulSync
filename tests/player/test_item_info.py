@@ -229,6 +229,16 @@ def test_an_episode_names_its_show_and_follows_the_show(ctx, vdb):
     assert get(ctx, "episode/200")[0] == 403
 
 
+def test_an_episode_says_where_it_sits_for_the_panel_under_the_picture(ctx, vdb):
+    res = ctx["client"].get("/api/player/episode/200/context")
+    assert res.status_code == 200
+    assert res.get_json() == {"success": True, "show_id": 2, "season_number": 1, "episode_number": 3}
+    assert ctx["client"].get("/api/player/episode/999/context").status_code == 404
+    from api.video.kids import VideoCap
+    ctx["cap"] = VideoCap(show=7)
+    assert ctx["client"].get("/api/player/episode/200/context").status_code == 403
+
+
 def test_a_paired_music_app_only_asks_about_tracks(ctx, vdb):
     ctx["device"] = {"id": 1, "kind": "music", "profile_id": 3}
     status, body = get(ctx, "movie/1")
