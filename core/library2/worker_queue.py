@@ -503,7 +503,7 @@ def _attempt_rows(conn, entity_type: str, windows: tuple, source: str, where: st
 
 
 def _compute_progress_fast(conn) -> Dict[str, Dict[str, Any]]:
-    from core.library2.artist_credit_gate import unresolved_credit_sql
+    from core.library2.artist_credit_gate import held_from_workers_sql
 
     windows = tuple(sorted(_snapshot_windows))
     out: Dict[str, Dict[str, Any]] = {}
@@ -513,7 +513,7 @@ def _compute_progress_fast(conn) -> Dict[str, Dict[str, Any]]:
             conn.execute(f"DROP TABLE IF EXISTS temp.{name}")
             conn.execute(f"CREATE TEMP TABLE {name}(id INTEGER PRIMARY KEY)")
         conn.execute("INSERT INTO temp.lib2_q_unresolved "
-                     f"SELECT a.id FROM lib2_artists a WHERE {unresolved_credit_sql('a')}")
+                     f"SELECT a.id FROM lib2_artists a WHERE {held_from_workers_sql('a')}")
         for entity_type in ENTITY_ORDER:
             table = _TABLES[entity_type]
             ids = f"temp.lib2_q_{entity_type}"

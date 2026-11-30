@@ -429,3 +429,26 @@ export function onceByTmdb<T extends { tmdb_id?: number | null }>(
   }
   return out;
 }
+
+/**
+ * the home rows' check means "watched", Plex's way: on a row of things you
+ * own, "in your library" was on every card and said nothing. cards whose key
+ * is movie:/episode:/youtube: get the check when the profile watched them.
+ */
+export function withWatched(
+  cards: RailCard[],
+  watched?: { movie: string[]; episode: string[]; youtube: string[] },
+): RailCard[] {
+  if (!watched) return cards;
+  const sets: Record<string, Set<string>> = {
+    movie: new Set(watched.movie),
+    episode: new Set(watched.episode),
+    youtube: new Set(watched.youtube),
+  };
+  return cards.map((c) => {
+    const [kind, id] = c.key.split(':');
+    const set = kind ? sets[kind] : undefined;
+    if (!set || id === undefined) return c;
+    return { ...c, have: set.has(id) ? 'Watched' : undefined };
+  });
+}

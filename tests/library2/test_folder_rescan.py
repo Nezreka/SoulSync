@@ -62,6 +62,10 @@ def lib(tmp_path, monkeypatch):
                         lambda *a, **k: None)
     tags = {}
     monkeypatch.setattr(folder_rescan, "_found_tags", lambda path: tags.get(path, {}))
+    # the files written here are stand-ins for real audio: the scan's own read of
+    # them (adopt_scanned_file) gets the tags this test set, as from a playable file
+    monkeypatch.setattr("core.library2.tag_cache.read_tag_snapshot",
+                        lambda path: {"error": None, "duration_ms": 180000, **tags.get(path, {})})
     yield {"root": root, "db": db, "linked": linked, "tags": tags, "config": config}
     own_writes.reset_for_tests()
 

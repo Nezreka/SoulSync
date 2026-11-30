@@ -561,6 +561,7 @@ export function LookSection() {
   const ratings = mine?.show_movie_ratings ?? false;
   const episodes = mine?.show_tv_episode_count ?? true;
   const year = mine?.show_year_on_cards ?? true;
+  const epBadges = mine?.show_episode_badges ?? false;
   return (
     <>
       <Card label="Accent color">
@@ -613,6 +614,17 @@ export function LookSection() {
             on={year}
             busy={busy}
             onChange={(v) => save.mutate({ show_year_on_cards: v })}
+          />
+        </Row>
+        <Row
+          label="Show badges on episode cards"
+          help="Resolution, runtime and rating on episode cards. Off, a card shows only its number."
+        >
+          <Switch
+            label="Show badges on episode cards"
+            on={epBadges}
+            busy={busy}
+            onChange={(v) => save.mutate({ show_episode_badges: v })}
           />
         </Row>
         <SaveError show={save.isError} />

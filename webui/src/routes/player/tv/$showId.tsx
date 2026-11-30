@@ -12,6 +12,7 @@ import { rankVersions, resolutionLabel } from '../-lib/video';
 import {
   episodeExtraQuery,
   extrasQuery,
+  playerSettingsQuery,
   progressLookupQuery,
   requestOptionsQuery,
   requestTitle,
@@ -109,6 +110,8 @@ function EpisodeRow({
   }, [autoExpand]);
   const [reqBusy, setReqBusy] = useState(false);
   const [reqResult, setReqResult] = useState<RequestResult | null>(null);
+  // runtime on the picture only with the episode badges setting (the row below says it anyway)
+  const badges = useQuery(playerSettingsQuery()).data?.settings?.show_episode_badges ?? false;
   const epExtra = useQuery({
     ...episodeExtraQuery(showTmdbId ?? 0, seasonNumber, episode.episode_number),
     enabled: expanded && !!showTmdbId && showTmdbId > 0,
@@ -261,7 +264,7 @@ function EpisodeRow({
                 : 'MISSING'}
             </span>
           )}
-          {seconds ? (
+          {badges && seconds ? (
             <span className={s.episodeRuntimeBadge}>{Math.max(1, Math.round(seconds / 60))}m</span>
           ) : null}
           {done !== undefined ? (

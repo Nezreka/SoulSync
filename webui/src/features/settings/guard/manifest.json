@@ -7680,16 +7680,13 @@
       "to": "0.65",
       "saves": {
         "settings": {
-          "library": {
-            "music_paths": ["guard-probe"]
-          },
           "discover": {
             "adventurousness": 0.65
           }
         }
       },
       "asked": "0.65",
-      "shows": ["discover.adventurousness", "library.music_paths"]
+      "shows": ["discover.adventurousness"]
     },
     "#listening-stats-enabled": {
       "sel": "#listening-stats-enabled",

@@ -355,6 +355,13 @@ _cache: dict = {}
 _cache_lock = threading.Lock()
 
 
+def _youtube_id(row):
+    """a catalog youtube entry's video id: a dict row or a field list (catalog.py)"""
+    if isinstance(row, dict):
+        return row.get("id") or row.get("video_id")
+    return row[0] if row else None
+
+
 def shape_video_catalog(raw, sees_movies, sees_shows, sees_youtube, cap):
     """drop the kinds and ratings this profile can't have. pure, so the
     filtering is tested apart from the db."""
@@ -588,7 +595,20 @@ def video_catalog():
             # and the clock the day is counted on, so every device seeds the
             # same schedule whatever timezone it is in
             return jsonify({"success": True, **day, "frozen": True, "clock": guide_day.clock()})
-        return jsonify({"success": True, **shaped()})
+        out = shaped()
+        # this profile's watched titles, a small layer over the shared catalog:
+        # the home rows' cards show a check (core/player/watched_overlay.py)
+        try:
+            from core.player.watched_overlay import watched_overlay
+            from core.video.watch_scope import current_watcher
+            out["watched"] = watched_overlay(
+                get_video_db(), player_db(), current_watcher().rows, _profile(),
+                episode_ids=[e.get("id") for e in out.get("recent_episodes", [])],
+                youtube_ids=[_youtube_id(y) for y in out.get("youtube", [])],
+            )
+        except Exception:  # noqa: BLE001 - cards without checks, never a broken catalog
+            logger.debug("watched overlay unreadable", exc_info=True)
+        return jsonify({"success": True, **out})
     except Exception:  # noqa: BLE001
         logger.exception("player video catalog failed")
         return jsonify({"success": False, "error": "Could not read the video library"}), 500

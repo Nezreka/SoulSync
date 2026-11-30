@@ -146,6 +146,8 @@ SETTINGS: Dict[str, Tuple[Any, Callable[[Any], Any], str]] = {
                               "show the episode count badge on TV show poster cards"),
     "show_year_on_cards": (True, _bool,
                            "show the release year beneath movie and TV poster cards"),
+    "show_episode_badges": (False, _bool,
+                            "show resolution, runtime and rating badges on episode cards"),
     "accent_color": ("emerald", _accent,
                      "profile accent color for the player across all devices"),
     "commercials_enabled": (False, _bool,
