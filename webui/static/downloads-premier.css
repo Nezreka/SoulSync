@@ -252,6 +252,11 @@
     transition: background var(--dur-fast) ease;
 }
 
+/* a failed row with a tick box for the bulk actions: the box gets its own column */
+.dlc-row.dlc-row-pick {
+    grid-template-columns: 18px 40px minmax(0, 1fr) auto minmax(64px, auto);
+}
+
 .dlc-row:hover {
     background: rgba(255, 255, 255, 0.025);
 }
@@ -1339,6 +1344,15 @@
         grid-template-columns: 40px minmax(0, 1fr) auto;
         gap: 4px 12px;
         padding: 10px 12px;
+    }
+
+    .dlc-row.dlc-row-pick {
+        grid-template-columns: 18px 40px minmax(0, 1fr) auto;
+    }
+
+    .dlc-row.dlc-row-pick .dlc-meta {
+        grid-column: 3 / 5;
+        grid-row: 2;
     }
 
     .dlc-row .dlc-meta {

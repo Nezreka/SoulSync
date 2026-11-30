@@ -60,6 +60,16 @@ export function useVdlCanImport(): boolean {
   return !profile || profile.isAdmin || profile.profileId === 1;
 }
 
+// yt-dlp colours its errors; rows saved before the server cleaned them showed
+// "[0;31mERROR:[0m" on the page
+const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
+function plainError(error: string | null | undefined): string {
+  return (error ?? '')
+    .replace(ANSI, '')
+    .replace(/^ERROR:\s*/i, '')
+    .trim();
+}
+
 function vdlGotoVideoImport(): void {
   if (document.body.getAttribute('data-side') !== 'video') window._switchAppSide?.('video');
   document.dispatchEvent(new CustomEvent('soulsync:video-navigate', { detail: 'video-import' }));
@@ -128,7 +138,8 @@ function rowSub(
 ): { text: string; tone?: 'bad' | 'live' } {
   const ctx = vdlParseCtx(d);
   const status = d.status;
-  if (vdlIsFail(status)) return { text: d.error || vdlStatusOf(status).label, tone: 'bad' };
+  if (vdlIsFail(status))
+    return { text: plainError(d.error) || vdlStatusOf(status).label, tone: 'bad' };
   if (status === 'searching') return { text: 'Trying another release', tone: 'live' };
   if (status === 'queued') return { text: 'Waiting for a free slot', tone: 'live' };
   if (status === 'importing') {
@@ -246,6 +257,11 @@ function VdlCard({
       : []),
   ];
 
+  // a failed row you can pick for bulk actions has its tick box as a column of
+  // its own: as a fifth child of the four-column row it pushed every other
+  // part one column over (title off to the right, Retry wrapped and cut off)
+  const pickable = Boolean(failed && canImport && actions.onSelectFailed);
+
   const onRowClick = (e: React.MouseEvent) => {
     const t = e.target as HTMLElement;
     // clicks on controls, checkboxes or inside the open sheet don't toggle
@@ -256,7 +272,7 @@ function VdlCard({
   return (
     <>
       <div
-        className={`dlc-row dlc-row-${cls}${downloading ? ' dlc-row-live' : ''}${inGroup ? ' dlc-row-compact' : ''}${open ? ' dlc-row-open' : ''}`}
+        className={`dlc-row dlc-row-${cls}${downloading ? ' dlc-row-live' : ''}${inGroup ? ' dlc-row-compact' : ''}${open ? ' dlc-row-open' : ''}${pickable ? ' dlc-row-pick' : ''}`}
         data-dl-id={d.id}
         data-vtype={vt}
         role="button"
@@ -271,19 +287,14 @@ function VdlCard({
           }
         }}
       >
-        {failed && canImport && actions.onSelectFailed ? (
+        {pickable ? (
           <input
             type="checkbox"
             className="dlc-row-check"
             checked={Boolean(selected)}
             aria-label={`Select failed download ${title}`}
             onChange={() => actions.onSelectFailed?.(d.id)}
-            style={{
-              marginRight: 8,
-              cursor: 'pointer',
-              accentColor: 'var(--accent)',
-              flexShrink: 0,
-            }}
+            style={{ cursor: 'pointer', accentColor: 'var(--accent)' }}
           />
         ) : null}
         <DlLead
