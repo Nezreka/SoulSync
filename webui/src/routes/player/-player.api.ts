@@ -1004,6 +1004,34 @@ export const movieFilesQuery = (id: number) =>
     staleTime: 2 * MINUTE,
   });
 
+/** one copy of a title, in any library (core/player/versions.py) */
+export interface TitleVersion {
+  item_id: number;
+  file_id: number;
+  height: number | null;
+  resolution: string | null;
+  video_codec: string | null;
+  audio_codec: string | null;
+  dynamic_range: string | null;
+  audio_channels: number | null;
+  atmos: boolean;
+  edition: string | null;
+  size_bytes: number | null;
+  library: string | null;
+  file_name: string | null;
+}
+
+/** every copy of a movie or episode, the 4K library's too, best first */
+export const versionsQuery = (kind: 'movie' | 'episode', id: number) =>
+  queryOptions({
+    queryKey: ['player', 'versions', kind, id],
+    queryFn: async () =>
+      (await apiClient.get(`player/versions/${kind}/${id}`).json<{ versions?: TitleVersion[] }>())
+        .versions ?? [],
+    staleTime: 2 * MINUTE,
+    retry: false,
+  });
+
 export const showDetailQuery = (id: number) =>
   queryOptions({
     queryKey: ['player', 'show', id],
