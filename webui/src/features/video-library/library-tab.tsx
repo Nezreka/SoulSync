@@ -54,6 +54,7 @@ import {
   dateLabel,
   driveLabel,
   formatBytes,
+  languageName,
   rangeLabel,
   resolutionTone,
   runtimeLabel,
@@ -247,6 +248,13 @@ export function Attention({ issues }: { issues: Issue[] }) {
       </ul>
     </section>
   );
+}
+
+/** "French or German": the languages a profile asks for, in words */
+function listLanguages(codes: string[]): string {
+  const names = codes.map(languageName);
+  if (names.length <= 2) return names.join(' or ');
+  return `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`;
 }
 
 /* ── one file ─────────────────────────────────────────────────────────────── */
@@ -470,6 +478,18 @@ function FileCard({
           <div className={s.status} data-tone="warn">
             <span className={s.statusDot} aria-hidden="true" />
             Below your quality target
+          </div>
+        ) : null}
+        {f.language_miss?.length ? (
+          // the file has none of the languages your profile asks for (#2366)
+          <div className={s.status} data-tone="warn" data-language-miss="">
+            <span className={s.statusDot} aria-hidden="true" />
+            <span>Not in {listLanguages(f.language_miss)}</span>
+            {actions.onUpgrade ? (
+              <button type="button" className={s.linkBtn} onClick={() => actions.onUpgrade?.(f)}>
+                Find one in {languageName(f.language_miss[0] ?? '')}
+              </button>
+            ) : null}
           </div>
         ) : null}
         {f.naming ? (

@@ -332,6 +332,24 @@ describe('movie tab', () => {
     expect(screen.getByText('English, Spanish (in file)')).toBeTruthy();
   });
 
+  it('says when a file is in none of your languages, and offers to find one that is (#2366)', async () => {
+    const manualSearch = vi.fn();
+    window.SoulSyncVideoDetail = { manualSearch };
+    routes['/library'] = () =>
+      movie({
+        files: [
+          file({ audio_languages: ['en'], language_miss: ['fr', 'de'] }),
+          file({ id: 2, filename: 'heat.vf.mkv', audio_languages: ['fr'], best: false }),
+        ],
+      });
+    render(<LibraryTab kind="movie" id={7} />);
+    expect(await screen.findByText('Not in French or German')).toBeTruthy();
+    // only the english copy says so
+    expect(document.querySelectorAll('[data-language-miss]')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Find one in French' }));
+    expect(manualSearch).toHaveBeenCalledWith('movie');
+  });
+
   it('never claims there are no subtitles before the folder was looked at', async () => {
     routes['/library'] = () =>
       movie({ files: [file({ subtitles: null, subtitle_languages: [], audio_languages: [] })] });
