@@ -7207,15 +7207,19 @@ class RepairWorker:
                 actual_title,
                 track_number=details.get('track_number') or 1,
             )
-            file_ids = (details.get('library_v2') or {}).get('file_ids') or []
+            file_ids = [int(value) for value in
+                        (details.get('library_v2') or {}).get('file_ids') or []]
             if file_ids:
                 marks = ','.join('?' for _ in file_ids)
                 conn.execute(
                     f"UPDATE lib2_track_files SET track_id=?, updated_at=CURRENT_TIMESTAMP "
                     f"WHERE id IN ({marks})",
-                    (actual_track_id, *[int(value) for value in file_ids]),
+                    (actual_track_id, *file_ids),
                 )
             else:
+                file_ids = [int(r[0]) for r in conn.execute(
+                    "SELECT id FROM lib2_track_files WHERE track_id=? AND path=?",
+                    (native_track_id, file_path))]
                 conn.execute(
                     "UPDATE lib2_track_files SET track_id=?, updated_at=CURRENT_TIMESTAMP "
                     "WHERE track_id=? AND path=?",
@@ -7235,26 +7239,20 @@ class RepairWorker:
         # missing: the album read as complete while one of its tracks had
         # no file. Say so in the result so the sync bridge reprojects.
         emptied_track = native_track_id
-        if file_path:
-            from core.library2.paths import resolve_lib2_path
-            resolved = resolve_lib2_path(file_path, config_manager=self._config_manager)
-            if resolved and os.path.isfile(resolved):
-                try:
-                    from core.tag_writer import write_tags_to_file
-                    # track_artist, not artist_name: the writer puts
-                    # artist_name into album artist, and the file stays in its
-                    # album folder, so a compilation track would split off its
-                    # album on the next server scan (#1289)
-                    write_tags_to_file(
-                        resolved,
-                        {
-                            'title': actual_title,
-                            'track_artist': actual_artist,
-                            'artists_list': _split_acoustid_credit(actual_artist),
-                        },
-                    )
-                except Exception as exc:
-                    logger.warning('Native AcoustID retag write failed: %s', exc)
+        if file_ids:
+            # the user accepted the recording for this file: its title and
+            # artist go into the file through Re-tag's writer. the artist
+            # field only, never album artist: the file stays in its album
+            # folder, and a compilation track would split off its album on
+            # the next server scan (#1289)
+            try:
+                from core.library2.retag import write_approved
+                written = write_approved(self.db, [int(actual_track_id)],
+                                         ['title', 'artist', 'artists'], file_ids=file_ids)
+                if written.get('failed'):
+                    logger.warning('Native AcoustID retag write failed: %s', written.get('errors'))
+            except Exception as exc:  # noqa: BLE001 - the catalogue re-home stands
+                logger.warning('Native AcoustID retag write failed: %s', exc)
         return {
             'success': True,
             'action': 'retagged',

@@ -68,11 +68,11 @@ flowchart LR
         AMR["🔷 Artist Merge Review · #NEW<br/>files what a healer holds back"]:::thispr
         UAR["🔷 Fix Unknown Artists · #NEW"]:::thispr
         BPM["🔷 BPM apply · #NEW<br/>(Metadata Gap)"]:::thispr
+        ACR["🔷 AcoustID 'retag' · #NEW"]:::thispr
     end
 
     subgraph T["🚧 Still write or move files themselves"]
         MBID["🚧 Album MBID mismatch"]:::todo
-        ACR["🚧 AcoustID 'retag'"]:::todo
         ATC["🚧 Album Tag Consistency"]:::todo
         TNR["🚧 Track Number Repair"]:::todo
         ARY["🚧 Album Release Year"]:::todo
@@ -95,7 +95,7 @@ flowchart LR
     AMR -- "approved: request_projection" --> RT & RO
     UAR -- "Fix file tags: write_approved" --> RT
     UAR -- "Reorganize files: queue" --> RO
-    BPM -- "approved: write_approved" --> RT
+    BPM & ACR -- "approved: write_approved" --> RT
     T -. "next" .-> RT & RO
     RT --> PM
     RO --> BP
@@ -160,7 +160,8 @@ once and every reader, Re-tag included, agrees with it.
 | "Same credit, spelling aside?" (Re-tag, Artist Merge Review) | two functions, one transliterated (王菲 equalled 王非) | one (`credit_name_key`), built on the name key | 🔷 this PR (#NEW) |
 | "A Various Artists credit?" (path planner, VA guard, repair worker) | hand-written lists | `is_various_artists_name` | 🔷 this PR (#NEW) |
 | BPM apply (Metadata Gap) | wrote the bpm with the repair worker's own codec | catalogue first, then `retag.write_approved(['bpm'])`: the file still changes on approve | 🔷 this PR (#NEW) |
-| Track Number Repair, Album Release Year, MBID Mismatch, AcoustID "retag", Album Tag Consistency | approve writes / renames with the job's own codec | catalogue first, then the projection writers, by the road the finding promises | 🚧 to do |
+| AcoustID mismatch "retag" | re-homed the file in the catalogue, then wrote title and artist with its own field set | the same re-home, then `retag.write_approved(['title', 'artist', 'artists'])`: never album artist (#1289) | 🔷 this PR (#NEW) |
+| Track Number Repair, Album Release Year, MBID Mismatch, Album Tag Consistency | detect from the files, approve writes / renames with the job's own codec | detection from the catalogue, then the projection writers, by the road the finding promises | 🚧 to do |
 
 ## Why this is the better architecture
 
@@ -188,7 +189,7 @@ once and every reader, Re-tag included, agrees with it.
 ## 🚧 Still to do
 
 The road is built now (`retag.write_approved` next to `request_projection`),
-and BPM apply and Fix Unknown Artists are on it. What is left in the orange
+and BPM apply, Fix Unknown Artists and AcoustID "retag" are on it. What is left in the orange
 box needs more than swapping its write, because those jobs also **detect
 from the files**, not the catalogue:
 
@@ -201,12 +202,13 @@ flowchart LR
     C --> D["the road the finding promises:<br/>write_approved or request_projection"]:::step
 ```
 
-1. **Album MBID mismatch, Album Tag Consistency:** compare a file with the
-   catalogue's album value instead of with the other files (the majority of
-   the files is not the truth), then `write_approved` the field. Small, next.
-2. **AcoustID "retag":** the catalogue change exists already, the tag write
-   after it becomes `write_approved`. Small, next.
-3. **Track Number Repair, Album Release Year:** they detect from file tags
+1. **Album MBID mismatch, Album Tag Consistency:** they compare a file with
+   the other files of its album (the majority of the files is not the
+   truth). For album and album artist that is the question Re-tag's tag check
+   already asks against the catalogue, so Album Tag Consistency would fold
+   into it, a job users see goes away: decided apart. The album MBID needs
+   the catalogue's release id as the truth and Re-tag projecting it.
+2. **Track Number Repair, Album Release Year:** they detect from file tags
    and fetch tracklists in the scan, so their detection moves to the
    catalogue first, and the original-date tags (#2053) need a catalogue
    field before Re-tag can project them. Big, each its own PR.

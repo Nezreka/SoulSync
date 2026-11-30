@@ -226,15 +226,16 @@ to the catalogue as well as its fix, or it reports the same subject again:
   them
 - Track Number Repair: detects from file tags, fetches tracklists in the scan,
   writes the number tag and renames files itself
-- AcoustID mismatch "retag", MBID mismatch: correct the catalogue and then
-  write tags themselves
+- MBID mismatch: detects from the files (an album's other files, not the
+  catalogue) and writes the album id itself
 - Album Tag Consistency: writes the value most of an album's files hold,
   not the catalogue's
 - Untagged Downloads: right for files outside the library (staging); a
   library file belongs to Re-tag
 
 Path Mismatch is Reorganize's own finding and stays its writer. Fix Unknown
-Artists, the BPM apply and the release repair (#2142) follow the rule now. The map of who
+Artists, the BPM apply, AcoustID mismatch "retag" and the release repair
+(#2142) follow the rule now. The map of who
 calls whom, and the plan for the rest, is in
 [library-v2-job-map.md](library-v2-job-map.md).
 
