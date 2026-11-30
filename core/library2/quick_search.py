@@ -123,3 +123,33 @@ def quick_search(conn, query: str, *, artists: int = 12, albums: int = 12,
                  LIMIT :n""", {**sp, "n": int(songs)})]
         out["songs"] = song_rows(conn, ids)
     return out
+
+
+def recent_albums(conn, limit: int = 50) -> List[Dict[str, Any]]:
+    """the newest albums you own, newest first, in the album list's shape.
+
+    the player's Recently Added Music row asked the album list for this
+    (sort=added), which counts and filters the whole catalogue first: 17s
+    cold on a 72k-album library, so the row came late or not at all. this
+    walks the added_at index and stops at ``limit``."""
+    n = max(1, min(200, int(limit)))
+    rows = conn.execute(
+        f"""SELECT al.id, al.title, al.album_type, al.year, al.image_url,
+                   al.primary_artist_id, ar.name, al.track_count
+              FROM lib2_albums al
+              LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id
+             WHERE EXISTS (SELECT 1 FROM lib2_tracks t WHERE t.album_id = al.id AND {_owned('t')})
+             ORDER BY al.added_at DESC, al.id
+             LIMIT ?""", (n,)).fetchall()
+    ids = [int(r[0]) for r in rows]
+    present: Dict[int, int] = {}
+    if ids:
+        present = {int(r[0]): int(r[1]) for r in conn.execute(
+            f"""SELECT t.album_id, COUNT(*) FROM lib2_tracks t
+                 WHERE t.album_id IN (SELECT value FROM json_each(:ids)) AND {_owned('t')}
+                 GROUP BY t.album_id""", {"ids": json.dumps(ids)})}
+    return [{
+        "id": int(r[0]), "title": r[1] or "", "album_type": r[2], "year": r[3],
+        "image_url": r[4], "artist_id": r[5], "artist_name": r[6],
+        "track_count": int(r[7] or 0), "tracks_present": present.get(int(r[0]), 0),
+    } for r in rows]

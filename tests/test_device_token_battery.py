@@ -102,6 +102,8 @@ OPTED_IN = {
     "lib2_artist_your_plays": A.PLAYBACK,
     # the player's search box: names you own, in one quick read
     "lib2_quick_search": A.PLAYBACK,
+    # home's Recently Added Music
+    "lib2_recent_albums": A.PLAYBACK,
     "player.maker_titles": A.PLAYBACK,
     "player.title_logos": A.PLAYBACK,
     "player.keyword_titles": A.PLAYBACK,

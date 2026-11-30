@@ -7,7 +7,7 @@ answers the same question (what you own that matches) from the names alone.
 
 import pytest
 
-from core.library2.quick_search import quick_search
+from core.library2.quick_search import quick_search, recent_albums
 from core.library2.schema import ensure_library_v2_schema
 from tests import lib2_seed
 
@@ -61,3 +61,15 @@ def test_accents_fold_both_ways(conn):
 
 def test_an_empty_query_reads_nothing(conn):
     assert quick_search(conn, "   ") == {"artists": [], "albums": [], "songs": []}
+
+
+def test_recent_albums_are_owned_ones_newest_first(conn):
+    conn.execute("UPDATE lib2_albums SET added_at = '2026-01-01'")
+    conn.execute("UPDATE lib2_albums SET added_at = '2026-11-30' WHERE title = 'Kid A'")
+    conn.execute("UPDATE lib2_albums SET added_at = '2026-12-01' WHERE title = 'Wishlist Only'")
+    titles = [a["title"] for a in recent_albums(conn, 10)]
+    assert titles[0] == "Kid A"
+    assert "Wishlist Only" not in titles
+    assert len(recent_albums(conn, 2)) == 2
+    kid_a = recent_albums(conn, 1)[0]
+    assert kid_a["artist_name"] == "Radiohead" and kid_a["tracks_present"] == 1

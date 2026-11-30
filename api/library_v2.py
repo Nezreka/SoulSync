@@ -1793,6 +1793,23 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         _song_payload(result["songs"])
         return jsonify({"success": True, **result})
 
+    @_route("/api/library/v2/recent-albums")
+    @device_playback
+    def lib2_recent_albums():
+        """the newest albums you own, for home's Recently Added Music: the album
+        list (sort=added) took 17s cold on a big library, this walks the added
+        index and stops (core/library2/quick_search.py recent_albums)"""
+        from core.library2.quick_search import recent_albums
+        try:
+            limit = max(1, min(200, int(request.args.get("limit", 50))))
+        except (TypeError, ValueError):
+            limit = 50
+        with closing(_conn()) as conn:
+            albums = recent_albums(conn, limit)
+        for a in albums:
+            _apply_artwork_urls(a, "album")
+        return jsonify({"success": True, "albums": albums})
+
     @_route("/api/library/v2/quick-search")
     @device_playback
     def lib2_quick_search():
