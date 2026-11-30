@@ -82,6 +82,9 @@ Scoped operations already available:
   combined artist)
 - `native_enrich.enrich_native_entity_all_services(conn, type, id, services=...)`:
   ingest provider identities for one entity
+- `various_artists_guard.queue_findings_followup(conn, track_ids, reason=...)`:
+  for a heal at start, before the repair worker runs: the files wait and the
+  worker hands them to Re-tag and Reorganize as a findings-only run
 - `tag_cache.fetch_tag_snapshot(conn, file_id, path)`: read one file's tags
   through the canonical engine and store the snapshot, for a healer whose
   file was never read (`tag_cache.album_artist_of` reads a stored album
