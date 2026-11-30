@@ -80,6 +80,9 @@ def env(monkeypatch):
     slsk = _Slsk()
     monkeypatch.setattr(validation, 'matching_engine', MusicMatchingEngine())
     monkeypatch.setattr(validation, 'download_orchestrator', _Orch(slsk))
+    # the alias rescue asks musicbrainz for an artist's other names; offline
+    # here, or one slow lookup holds a test past its 180s timeout on ci
+    monkeypatch.setattr(validation, '_artist_aliases', lambda _name: [])
     state = {'targets': [], 'fallback': True, 'max_q': 0, 'cap': 0}
     monkeypatch.setattr('core.quality.selection.load_profile_targets',
                         lambda: (state['targets'], state['fallback']))
