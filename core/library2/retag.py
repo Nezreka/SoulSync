@@ -982,6 +982,8 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                         keys = hand_tagged_path_keys(database)
                         if is_hand_tagged_path(file['path'], keys) or is_hand_tagged_path(path, keys):
                             stats['skipped'] += 1
+                            # counted apart, like a lock: a caller can say why
+                            stats['hand_tagged'] = stats.get('hand_tagged', 0) + 1
                             continue
                     tags = read_tag_snapshot(path)
                     if tags.get('error') and not legacy:
@@ -1102,7 +1104,24 @@ def write_tags(database, track_ids: List[int], *, embed_cover: bool = True,
                               record_changes=record_changes)
 
 
+def write_approved(database, track_ids: List[int], fields: List[str], *,
+                   file_ids=None, cover: bool = False) -> Dict[str, Any]:
+    """the file write a finding the user approved asks for: exactly
+    ``fields``, the catalogue's effective values (overrides win), through
+    this writer's own rules (hand-tagged files, album locks, the library path
+    resolver). a healer calls this instead of a tag codec of its own when the
+    user said the file changes now; a heal nobody asked about goes through
+    ``RepairWorker.request_projection`` and this job's own settings.
+    ``cover`` embeds the album's cover where the file has none."""
+    fields = list(fields) + (['cover_art'] if cover else [])
+    return write_tags(database, list(track_ids), embed_cover=cover, file_ids=file_ids,
+                      protect_hand_tagged=True,
+                      options={'fields': fields, 'cover_art': 'fill_missing' if cover else 'skip',
+                               'lyrics': 'skip'})
+
+
 __all__ = [
+    "write_approved",
     "tag_preview",
     "track_contexts",
     "write_tags",

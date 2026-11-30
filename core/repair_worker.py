@@ -6876,46 +6876,37 @@ class RepairWorker:
         return {'success': True, 'action': 'removed_empty_folder',
                 'message': f'Removed empty folder: {_name}'}
 
-    def _write_bpm_tag(self, file_path, bpm, bpm_source=None):
-        """put an applied bpm into the file too. it only ever reached the
-        database, so players and media servers never saw it. returns a note
-        for the message.
+    def _write_approved_bpm(self, track_id, file_id, bpm_source=None):
+        """put an applied bpm into the file too (it only ever reached the
+        database, so players and media servers never saw it), through
+        Re-tag's own writer: the effective value, only the bpm field, hand-
+        tagged files and locks as Re-tag treats them. returns a note for the
+        message.
 
-        the deezer.tags.bpm setting gates deezer-sourced bpm writes only.
-        locally-analyzed bpm always writes — the backfill is an explicit
+        the deezer.tags.bpm / beatport.tags.bpm settings gate provider bpm
+        only. locally analysed bpm always writes: the backfill is an explicit
         user action to fix bpm.
         """
-        # Deezer-sourced BPM respects the deezer.tags.bpm setting.
-        # Locally-analyzed BPM always writes (explicit user action).
         if bpm_source in ('deezer', 'beatport'):
             if self._config_manager and self._config_manager.get(f'{bpm_source}.tags.bpm', True) is False:
                 return ' (BPM tags are off in settings, file not changed)'
-        try:
-            bpm = float(bpm)
-        except (TypeError, ValueError):
+        if not file_id:
             return ''
-        import math
-        if not math.isfinite(bpm) or bpm <= 0 or not file_path:
-            return ''
-        download_folder = self._config_manager.get('soulseek.download_path', '') if self._config_manager else ''
-        resolved = _resolve_file_path(file_path, self.transfer_folder, download_folder,
-                                      config_manager=self._config_manager)
-        if not resolved or not os.path.exists(resolved):
-            return ' (file not reachable, saved in SoulSync only)'
-        from core.repair_jobs.base import hand_tagged_path_keys, is_hand_tagged_path
-        keys = hand_tagged_path_keys(self.db)
-        if is_hand_tagged_path(file_path, keys) or is_hand_tagged_path(resolved, keys):
+        from core.library2.retag import write_approved
+        stats = write_approved(self.db, [int(track_id)], ['bpm'], file_ids=[int(file_id)])
+        if stats.get('written'):
+            return ', written to the file'
+        if stats.get('hand_tagged'):
             return ' (hand-tagged file preserved, saved in SoulSync only)'
-        try:
-            from core.tag_writer import write_tag_fields
-            result = write_tag_fields(resolved, {'bpm': int(round(bpm))})
-        except Exception as e:  # noqa: BLE001 - the db value already landed
-            logger.warning("Could not write BPM to %s: %s", resolved, e)
-            raise ValueError(f'BPM tag could not be written: {e}') from e
-        if not result.get('success') or 'bpm' not in (result.get('written_fields') or []):
-            logger.warning("BPM tag not written to %s: %s", resolved, result.get('error'))
-            raise ValueError(result.get('error') or 'BPM tag could not be written')
-        return ', written to the file'
+        errors = [str(e.get('error') or '') for e in stats.get('errors') or []]
+        if any(e.startswith('File not found on disk') for e in errors):
+            return ' (file not reachable, saved in SoulSync only)'
+        if stats.get('failed'):
+            logger.warning("BPM tag not written for track %s: %s", track_id, errors)
+            raise ValueError(next((e for e in errors if e), 'BPM tag could not be written'))
+        if stats.get('locked'):
+            return ' (album locked, saved in SoulSync only)'
+        return ''
 
     def _fix_metadata_gap(self, entity_type, entity_id, file_path, details):
         """Apply found metadata fields to the track."""
@@ -6944,34 +6935,29 @@ class RepairWorker:
                 native_updates[column] = value
         if not native_updates:
             return {'success': False, 'error': 'No applicable metadata fields to update'}
-        effective_bpm = native_updates.get('bpm')
+        reviewed_file_id = None
         conn = None
         try:
             conn = self.db._get_connection()
-            if 'bpm' in native_updates:
-                from core.library2.metadata_overrides import get_field_overrides
-                override = get_field_overrides(conn, entity_type='track', entity_id=native_track_id).get('bpm')
-                if override is not None:
-                    effective_bpm = override.value
-                if file_path:
-                    from core.library2.sql_util import owner_clause
-                    paths = [r[0] for r in conn.execute(
-                        "SELECT f.path FROM lib2_track_files f WHERE f.track_id=? "
-                        "AND COALESCE(f.file_state,'active')='active' "
-                        f"{owner_clause(column='f.owner_profile_id')}", (native_track_id,))]
-                    # The reviewed file must still belong to this track/library.
-                    # The shared resolver allows the same container/host mapping
-                    # used by playback; an unrelated finding path is refused.
-                    path_key = os.path.normcase(os.path.abspath(file_path))
-                    matches = any(os.path.normcase(os.path.abspath(p)) == path_key for p in paths if p)
-                    if not matches:
-                        download_folder = self._config_manager.get('soulseek.download_path', '') if self._config_manager else ''
-                        resolved = _resolve_file_path(file_path, self.transfer_folder, download_folder, config_manager=self._config_manager)
-                        matches = bool(resolved) and any(
-                            _resolve_file_path(p, self.transfer_folder, download_folder, config_manager=self._config_manager) == resolved
-                            for p in paths if p)
-                    if not matches:
-                        return {'success': False, 'error': 'The reviewed file no longer belongs to this track/library; rerun the job'}
+            if 'bpm' in native_updates and file_path:
+                from core.library2.sql_util import owner_clause
+                files = [(int(r[0]), r[1]) for r in conn.execute(
+                    "SELECT f.id, f.path FROM lib2_track_files f WHERE f.track_id=? "
+                    "AND COALESCE(f.file_state,'active')='active' "
+                    f"{owner_clause(column='f.owner_profile_id')}", (native_track_id,))]
+                # The reviewed file must still belong to this track/library.
+                # The shared resolver allows the same container/host mapping
+                # used by playback; an unrelated finding path is refused.
+                path_key = os.path.normcase(os.path.abspath(file_path))
+                reviewed_file_id = next((fid for fid, p in files if p and
+                                         os.path.normcase(os.path.abspath(p)) == path_key), None)
+                if reviewed_file_id is None:
+                    download_folder = self._config_manager.get('soulseek.download_path', '') if self._config_manager else ''
+                    resolved = _resolve_file_path(file_path, self.transfer_folder, download_folder, config_manager=self._config_manager)
+                    reviewed_file_id = next((fid for fid, p in files if p and resolved and _resolve_file_path(
+                        p, self.transfer_folder, download_folder, config_manager=self._config_manager) == resolved), None)
+                if reviewed_file_id is None:
+                    return {'success': False, 'error': 'The reviewed file no longer belongs to this track/library; rerun the job'}
             set_parts = [f"{column} = ?" for column in native_updates]
             updated = conn.execute(
                 f"UPDATE lib2_tracks SET {', '.join(set_parts)}, "
@@ -6987,7 +6973,8 @@ class RepairWorker:
         message = f'Applied metadata: {", ".join(native_updates)}'
         if 'bpm' in native_updates:
             try:
-                message += self._write_bpm_tag(file_path, effective_bpm, details.get('bpm_source'))
+                message += self._write_approved_bpm(native_track_id, reviewed_file_id,
+                                                    details.get('bpm_source'))
             except ValueError as exc:
                 return {'success': False, 'error': str(exc), 'retryable': True}
         return {'success': True, 'action': 'applied_metadata', 'message': message}
@@ -7388,25 +7375,20 @@ class RepairWorker:
         track_id = _lib2_id(entity_id)
         if track_id is None:
             return {'success': False, 'error': 'No track in finding'}
-        from core.repair_jobs.unknown_artist_recovery import apply_unknown_artist_fix
+        from core.repair_jobs.unknown_artist_recovery import (
+            apply_unknown_artist_fix, follow_note, follow_refiled_track)
         settings = (self._config_manager.get('repair.jobs.unknown_artist_fixer.settings', {})
                     if self._config_manager else {}) or {}
-        fix_tags = bool(settings.get('fix_tags', True))
-        result = apply_unknown_artist_fix(
-            self.db, track_id, details or {},
-            fix_tags=fix_tags, config_manager=self._config_manager)
-        if result.get('success') and settings.get('reorganize_files', True):
-            moved = self._move_refiled_track(result.get('library_v2_rehomed_track_id'))
-            result['reorganize'] = moved
-            if moved == 'queued':
-                result['message'] = f"{result.get('message')}; moving it into its folder"
+        result = apply_unknown_artist_fix(self.db, track_id, details or {})
+        if result.get('success'):
+            # the catalogue is fixed; the files follow by their owners
+            followed = follow_refiled_track(
+                self, result.get('library_v2_rehomed_track_id'), settings,
+                config_manager=self._config_manager)
+            if 'reorganize' in followed:
+                result['reorganize'] = followed['reorganize']
+            result['message'] = f"{result.get('message')}{follow_note(followed)}"
         return result
-
-    def _move_refiled_track(self, track_id) -> str:
-        """The approve path's "reorganize files" (upstream
-        test_repair_worker_unknown_artist_path); the scheduled auto-fix shares it."""
-        from core.repair_jobs.unknown_artist_recovery import move_refiled_track
-        return move_refiled_track(self, track_id, config_manager=self._config_manager)
 
     def _artist_merge_change(self, change):
         """Run one change to who is who on a single connection, committed whole."""
