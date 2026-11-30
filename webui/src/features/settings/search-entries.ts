@@ -872,7 +872,8 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     anchor: id('secondary-enabled'),
     file: 'library-secondary.tsx',
     hint: 'holiday music in a folder of its own',
-    keywords: 'secondary library holiday christmas xmas kids folder route rules second library navidrome',
+    keywords:
+      'secondary library holiday christmas xmas kids folder route rules second library navidrome',
   },
   {
     label: 'Import folder',

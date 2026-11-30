@@ -55,13 +55,7 @@ export function AddToVideoPlaylistHost() {
   );
 }
 
-function AddToVideoPlaylist({
-  item,
-  onClose,
-}: {
-  item: VideoPlaylistEntry;
-  onClose: () => void;
-}) {
+function AddToVideoPlaylist({ item, onClose }: { item: VideoPlaylistEntry; onClose: () => void }) {
   const queryClient = useQueryClient();
   const lists = useQuery({
     queryKey: ['player', 'video-playlists'],

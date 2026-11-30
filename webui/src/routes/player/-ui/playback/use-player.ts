@@ -66,7 +66,11 @@ export function playItems(items: PlayItem[], start = 0, options?: PlayOptions) {
   const first = items[Math.min(start, items.length - 1)];
   setVideoOpen(MEDIA_KIND[first.type] === 'video');
 
-  if (!options?.live && items.length === 1 && (first.type === 'episode' || first.type === 'movie')) {
+  if (
+    !options?.live &&
+    items.length === 1 &&
+    (first.type === 'episode' || first.type === 'movie')
+  ) {
     const startedType = first.type;
     const startedId = String(first.id);
     void fetchUpNext(startedType, startedId)

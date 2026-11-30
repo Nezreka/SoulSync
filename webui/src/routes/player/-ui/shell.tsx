@@ -32,11 +32,11 @@ export const ACCENT_PALETTE: Record<PlayerAccentColor, { rgb: string; lightRgb: 
   rose: { rgb: '244, 63, 94', lightRgb: '251, 113, 133' },
   crimson: { rgb: '239, 68, 68', lightRgb: '248, 113, 113' },
 };
+import { AddToVideoPlaylistHost } from './add-to-video-playlist';
 import { PlayerBootOverlay } from './boot-loader';
 import { ContextMenuHost } from './context-menu';
 import { BackIcon, CamcorderIcon, ChevronIcon, ExitIcon, GearIcon, MoreIcon } from './icons';
 import { ItemInfoHost } from './item-info';
-import { AddToVideoPlaylistHost } from './add-to-video-playlist';
 import { AddToPlaylistHost } from './music/add-to-playlist';
 import { NoticeHost } from './notice';
 import { NotificationBell } from './notifications';

@@ -34,6 +34,7 @@ import {
 } from './-lib/guide';
 import { guideScheduleOptions, sharedCommercials } from './-lib/guide-schedule';
 import { albumArtwork } from './-lib/images';
+import { fetchLiveChannels, fetchLivePrograms, type LiveChannel } from './-lib/live';
 import { premieresFor } from './-lib/premieres';
 import {
   hashSeed,
@@ -62,11 +63,10 @@ import {
 import { ChannelForm } from './-ui/guide-form';
 import { GuideDetail, GuideGrid, OnNow, type Picked } from './-ui/guide-grid';
 import { GuidePop, GuideStrip } from './-ui/guide-pop';
-import { LivePlayerModal } from './-ui/live-player';
-import { fetchLiveChannels, fetchLivePrograms, type LiveChannel } from './-lib/live';
 import { SearchIcon } from './-ui/icons';
 import { Empty, PageTitle, Tabs, styles as s } from './-ui/kit';
 import { LineupEditor } from './-ui/lineup-editor';
+import { LivePlayerModal } from './-ui/live-player';
 import { notifyError } from './-ui/notice';
 import { setLineup } from './-ui/playback/tuner';
 import { useSections } from './-ui/sections';
@@ -757,8 +757,7 @@ function GuidePage() {
               {liveChannelsQuery.data.map((ch) => {
                 const progs = liveProgramsQuery.data?.[ch.effective_epg_id] ?? [];
                 const nowS = now / 1000;
-                const airing =
-                  progs.find((p) => p.start_ts <= nowS && p.end_ts > nowS) ?? progs[0];
+                const airing = progs.find((p) => p.start_ts <= nowS && p.end_ts > nowS) ?? progs[0];
                 return (
                   <button
                     key={ch.id}
@@ -790,7 +789,13 @@ function GuidePage() {
                           {ch.guide_number}
                         </span>
                       ) : null}
-                      <strong style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <strong
+                        style={{
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
                         {ch.display_name}
                       </strong>
                     </div>

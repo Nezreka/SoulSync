@@ -100,9 +100,13 @@ export async function deleteLiveSource(id: string): Promise<{ success: boolean }
   return readJson(apiClient.delete(`live/sources/${encodeURIComponent(id)}`));
 }
 
-export async function refreshLiveSource(
-  id: string,
-): Promise<{ success: boolean; added?: number; updated?: number; programs?: number; error?: string }> {
+export async function refreshLiveSource(id: string): Promise<{
+  success: boolean;
+  added?: number;
+  updated?: number;
+  programs?: number;
+  error?: string;
+}> {
   return readJson(apiClient.post(`live/sources/${encodeURIComponent(id)}/refresh`, { json: {} }));
 }
 
@@ -147,9 +151,7 @@ export async function leaveLiveChannel(id: string): Promise<void> {
   await apiClient.post(`live/leave/${encodeURIComponent(id)}`, { json: {} }).catch(() => {});
 }
 
-export async function heartbeatLiveChannel(
-  channelId: string,
-): Promise<{
+export async function heartbeatLiveChannel(channelId: string): Promise<{
   success: boolean;
   session?: { timeshift_seconds?: number; timeshift_max_seconds?: number; viewers?: number };
 }> {

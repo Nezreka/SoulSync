@@ -93,7 +93,9 @@ describe('the version modal’s sections', () => {
   it('lead with the release in the modal’s style, then one Earlier in section', () => {
     const sections = modalSections('3.7.1');
     expect(sections).toHaveLength(2);
-    expect(sections[0].title).toBe('3.7.1: live TV, hardware transcoding, AI subtitles and Player App 0.5.5');
+    expect(sections[0].title).toBe(
+      '3.7.1: live TV, hardware transcoding, AI subtitles and Player App 0.5.5',
+    );
     expect(sections[0].description).toBe(release.summary);
     expect(sections[0].features).toEqual(release.features);
     expect(sections[1]).toEqual({

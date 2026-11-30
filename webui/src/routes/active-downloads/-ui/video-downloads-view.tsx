@@ -70,7 +70,15 @@ function DismissFailedDialog({
           download history stay untouched.
         </p>
         {hasFiles ? (
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
+          <label
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              fontSize: 13,
+              cursor: 'pointer',
+            }}
+          >
             <input
               type="checkbox"
               checked={deleteFiles}
@@ -80,13 +88,24 @@ function DismissFailedDialog({
           </label>
         ) : null}
         {hasBlockable ? (
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
+          <label
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              fontSize: 13,
+              cursor: 'pointer',
+            }}
+          >
             <input
               type="checkbox"
               checked={blockRelease}
               onChange={(e) => setBlockRelease(e.target.checked)}
             />
-            <span>Block {rows.length === 1 ? 'this release' : 'these releases'} so they aren&apos;t grabbed again</span>
+            <span>
+              Block {rows.length === 1 ? 'this release' : 'these releases'} so they aren&apos;t
+              grabbed again
+            </span>
           </label>
         ) : null}
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
@@ -287,7 +306,9 @@ export function VideoDownloadsView() {
                   </select>
                 </label>
               ) : null}
-              {isAdmin && failedRows.length > 0 && (dl.filter === 'failed' || activeSelectedIds.size > 0) ? (
+              {isAdmin &&
+              failedRows.length > 0 &&
+              (dl.filter === 'failed' || activeSelectedIds.size > 0) ? (
                 <div
                   className="vdl-failed-bar"
                   data-vdl-failed-bar
@@ -320,7 +341,9 @@ export function VideoDownloadsView() {
                       )
                     }
                   >
-                    {activeSelectedIds.size === failedRows.length ? 'Clear selection' : 'Select all failed'}
+                    {activeSelectedIds.size === failedRows.length
+                      ? 'Clear selection'
+                      : 'Select all failed'}
                   </button>
                   {activeSelectedIds.size > 0 ? (
                     <button

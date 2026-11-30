@@ -130,6 +130,32 @@ describe('AdlClientsTab', () => {
     expect(pill(container, 'usenet').querySelector('b')).toBeNull();
   });
 
+  it('the speed total counts only transfers moving now (#2364)', async () => {
+    // slskd keeps a finished transfer's average speed; summed, it read 485 MB/s
+    mockAll({
+      slskd: {
+        ...SLSKD_OK,
+        items: [
+          ...SLSKD_OK.items,
+          {
+            id: 'd10',
+            filename: 'Music\\Artist\\done.flac',
+            username: 'peer2',
+            state: 'Completed, Succeeded',
+            progress: 100,
+            size: 100,
+            transferred: 100,
+            speed: 485_000_000,
+          },
+        ],
+      },
+    });
+    const { container } = render(<AdlClientsTab />);
+    await waitFor(() => expect(container.textContent).toContain('done.flac'));
+    expect(container.textContent).toContain('↓ 5 B/s');
+    expect(container.textContent).not.toMatch(/↓ [\d.]+ MB\/s/);
+  });
+
   it('switching pills swaps the list', async () => {
     mockAll();
     const { container } = render(<AdlClientsTab />);

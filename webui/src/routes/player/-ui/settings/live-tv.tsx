@@ -228,7 +228,11 @@ export function LiveTvSection() {
 
         <form
           onSubmit={(e) => void onAddManual(e)}
-          style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+            gap: 8,
+          }}
         >
           <select
             aria-label="Live source type"
@@ -352,7 +356,15 @@ export function LiveTvSection() {
               style={{ height: 32, padding: '0 10px', borderRadius: 'var(--radius-sm)' }}
             />
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 360, overflowY: 'auto' }}>
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 6,
+              maxHeight: 360,
+              overflowY: 'auto',
+            }}
+          >
             {shownChannels.map((ch) => (
               <div
                 key={ch.id}
@@ -385,7 +397,13 @@ export function LiveTvSection() {
                     const next = e.target.value.trim();
                     if (next !== (ch.epg_id || '')) void onMapEpg(ch, next);
                   }}
-                  style={{ width: 140, height: 28, padding: '0 8px', fontSize: 12, borderRadius: 'var(--radius-sm)' }}
+                  style={{
+                    width: 140,
+                    height: 28,
+                    padding: '0 8px',
+                    fontSize: 12,
+                    borderRadius: 'var(--radius-sm)',
+                  }}
                 />
               </div>
             ))}

@@ -193,7 +193,11 @@ def _drop_refused_soulseek_copy(db, dl: dict, upd: dict) -> bool:
             or not str(upd.get("error") or "").startswith("Not an upgrade"):
         return False
     from core.settings import config_manager
-    root = os.path.realpath(str(config_manager.get("soulseek.download_path", "") or ""))
+    raw_root = str(config_manager.get("soulseek.download_path", "") or "").strip()
+    if not raw_root:
+        # realpath("") is the working directory: no setting means no folder to clean
+        return False
+    root = os.path.realpath(raw_root)
     path = str(upd.get("dest_path") or "")
     if not path or root in ("", "/") or not os.path.realpath(path).startswith(root + os.sep):
         return False

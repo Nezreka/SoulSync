@@ -69,12 +69,14 @@ def test_hello_says_what_it_is(server):
 
 
 @pytest.fixture
-def client(server):
+def client(server, monkeypatch):
     import api.devices as devices
 
     app = Flask(__name__)
     app.register_blueprint(devices.bp)
-    devices.get_database = lambda: None
+    # monkeypatch, so the module global is put back (a bare assignment leaked a
+    # None database into every later devices test in the run)
+    monkeypatch.setattr(devices, "get_database", lambda: None)
     return app.test_client()
 
 
