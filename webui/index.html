@@ -857,7 +857,13 @@
                                 <circle cx="12" cy="12" r="3" />
                             </svg></span>
                         <span class="nav-text">{{ t('nav.video.watchlist.title') }}</span>
-                        <span class="dl-nav-badge hidden" data-video-watchlist-badge>0</span>
+                        <!-- anime has a badge of its own beside the main one, only while an
+                             anime library is usable; the two add up to the whole list -->
+                        <span class="dl-nav-badges">
+                            <span class="dl-nav-badge hidden" data-video-watchlist-badge>0</span>
+                            <span class="dl-nav-badge dl-nav-badge--anime hidden" data-video-watchlist-anime-badge
+                                title="Anime">0</span>
+                        </span>
                     </a>
                     <a class="nav-button" data-video-page="video-wishlist" href="/video-wishlist">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
@@ -866,7 +872,11 @@
                                     points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
                             </svg></span>
                         <span class="nav-text">{{ t('nav.video.wishlist.title') }}</span>
-                        <span class="dl-nav-badge hidden" data-video-wishlist-badge>0</span>
+                        <span class="dl-nav-badges">
+                            <span class="dl-nav-badge hidden" data-video-wishlist-badge>0</span>
+                            <span class="dl-nav-badge dl-nav-badge--anime hidden" data-video-wishlist-anime-badge
+                                title="Anime episodes">0</span>
+                        </span>
                     </a>
                     <a class="nav-button nav-idle" data-video-page="video-requests" href="/video-requests">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"

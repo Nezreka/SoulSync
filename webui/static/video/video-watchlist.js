@@ -224,11 +224,19 @@
             esc(it.title) + '</span>' + meta + '</div></a>';
     }
 
+    // The main badge is everything but anime; while an anime library is usable
+    // anime has a badge of its own beside it. The two add up to the whole list.
     function updateNavBadge(counts) {
         var b = $('[data-video-watchlist-badge]'); if (!b) return;
         var n = counts ? ((counts.show || 0) + (counts.person || 0) + (counts.studio || 0)) : 0;
         b.textContent = n;
         b.classList.toggle('hidden', !n);
+        var ab = $('[data-video-watchlist-anime-badge]');
+        if (ab) {
+            var a = (counts && counts.anime) || 0;
+            ab.textContent = a;
+            ab.classList.toggle('hidden', !a);
+        }
     }
     function refreshBadge() {
         fetch('/api/video/watchlist/counts', { headers: { Accept: 'application/json' } })

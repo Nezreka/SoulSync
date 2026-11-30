@@ -13,18 +13,24 @@
     // The nav badge is the WHOLE wishlist (movies + episodes + YouTube videos).
     // /wishlist/counts is the single source of truth for that total: computing it
     // from partial per-tab counts is how it once 'switched' to the TV-only number.
-    function updateBadges(total) {
-        var n = total || 0;
+    // While an anime library is usable anime episodes get a badge of their own
+    // beside it, and the main one is the rest: the two add up to the total.
+    function updateBadges(total, animeEpisodes) {
+        var anime = animeEpisodes || 0;
+        var n = Math.max(0, (total || 0) - anime);
         ['[data-video-wishlist-badge]', '[data-video-badge="wishlist"]'].forEach(function (sel) {
             document.querySelectorAll(sel).forEach(function (b) {
                 b.textContent = n; b.classList.toggle('hidden', !n);
             });
         });
+        document.querySelectorAll('[data-video-wishlist-anime-badge]').forEach(function (b) {
+            b.textContent = anime; b.classList.toggle('hidden', !anime);
+        });
     }
     function refreshBadge() {
         fetch('/api/video/wishlist/counts', { headers: { Accept: 'application/json' } })
             .then(function (r) { return r.ok ? r.json() : null; })
-            .then(function (d) { if (d && d.success) updateBadges(d.total); })
+            .then(function (d) { if (d && d.success) updateBadges(d.total, d.anime_episode); })
             .catch(function () { /* ignore */ });
     }
 

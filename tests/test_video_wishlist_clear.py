@@ -144,7 +144,7 @@ def test_nav_badge_uses_the_endpoint_total_not_a_partial_sum():
     # compute the nav badge from a partial state (it 'switched' to the TV-only number).
     # The badge reads the authoritative /wishlist/counts total and nothing else.
     assert "/api/video/wishlist/counts" in _JS
-    assert "updateBadges(d.total)" in _JS
+    assert "updateBadges(d.total, d.anime_episode)" in _JS
     assert "state.counts" not in _JS                       # no partial-total state at all
     # and every change anywhere refreshes it
     assert "addEventListener('soulsync:video-wishlist-changed', refreshBadge)" in _JS

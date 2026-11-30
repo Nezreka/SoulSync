@@ -168,6 +168,58 @@ describe('the sidebar', () => {
   });
 });
 
+describe('a page that counts anime apart', () => {
+  const wanted = () => hub('wanted', '.video-nav').querySelector<HTMLElement>('[data-hub-badge]');
+  const set = (which: string, text: string, urgent = false) => {
+    const el = document.querySelector<HTMLElement>(`.video-nav [data-video-${which}-badge]`)!;
+    el.textContent = text;
+    el.classList.toggle('hidden', !text);
+    el.classList.toggle('dl-nav-badge--attention', urgent);
+  };
+  const counts = () =>
+    tabs().map((a) => [...a.querySelectorAll('span')].map((el) => el.textContent));
+  beforeEach(async () => {
+    document.body.dataset.side = 'video';
+    document
+      .querySelector('.video-nav [data-video-page="video-wishlist"]')!
+      .classList.add('active');
+    boot();
+    await settle();
+  });
+
+  it('shows both on its tab, and the two as one on the hub', async () => {
+    set('wishlist', '13');
+    set('wishlist-anime', '5');
+    set('watchlist', '46');
+    set('watchlist-anime', '5');
+    await settle();
+    expect(counts()).toEqual([['13', '5'], ['46', '5'], []]);
+    expect(tabs()[0].querySelectorAll('.nav-hub-count--anime')).toHaveLength(1);
+    expect(wanted()!.textContent).toBe('18');
+    expect(wanted()!.title).toBe('18, 5 of them anime');
+  });
+
+  it('shows anime when there is nothing else, and keeps it last', async () => {
+    set('wishlist-anime', '5');
+    await settle();
+    expect(counts()[0]).toEqual(['5']);
+    expect(wanted()!.textContent).toBe('5');
+    set('wishlist', '13');
+    await settle();
+    expect(counts()[0]).toEqual(['13', '5']);
+  });
+
+  it('adds up counts the sidebar has shortened or grouped', async () => {
+    set('wishlist', '120k');
+    document.querySelector<HTMLElement>('.video-nav [data-video-wishlist-badge]')!.title =
+      '120,400';
+    set('wishlist-anime', '1,700');
+    await settle();
+    expect(wanted()!.textContent).toBe('122k');
+    expect(wanted()!.title).toBe('122,100, 1,700 of them anime');
+  });
+});
+
 describe("the page's tabs", () => {
   it('are only there on a page of a hub', async () => {
     boot();
