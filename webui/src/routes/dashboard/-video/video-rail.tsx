@@ -283,6 +283,14 @@ export function CountTiles({
     </button>
   );
   const wishShows = wish.show ?? 0;
+  const wishAnime = wish.anime ?? 0;
+  // which shows the wishlist's episodes are of: shows, and anime apart
+  const across = [
+    wishShows ? `${wishShows.toLocaleString()} ${wishShows === 1 ? 'show' : 'shows'}` : '',
+    wishAnime ? `${wishAnime.toLocaleString()} anime` : '',
+  ]
+    .filter(Boolean)
+    .join(' and ');
   return (
     <div className={`header-quick-nav dash-tiles ${styles.tiles}`} data-rail="tiles">
       {tile(
@@ -293,6 +301,7 @@ export function CountTiles({
         facts?.watchlist.posters,
         split([
           [watch.show, 'show', 'shows'],
+          [watch.anime, 'anime', 'anime'],
           [watch.person, 'person', 'people'],
           [watch.studio, 'studio', 'studios'],
         ]),
@@ -307,10 +316,9 @@ export function CountTiles({
           [
             [wish.movie, 'movie', 'movies'],
             [wish.episode, 'episode', 'episodes'],
+            [wish.anime_episode, 'anime episode', 'anime episodes'],
           ],
-          wish.episode && wishShows
-            ? `across ${wishShows.toLocaleString()} ${wishShows === 1 ? 'show' : 'shows'}`
-            : undefined,
+          (wish.episode || wish.anime_episode) && across ? `across ${across}` : undefined,
         ),
       )}
       {issues > 0 || findings > 0 ? (

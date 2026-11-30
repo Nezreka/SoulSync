@@ -66,14 +66,17 @@ function tilePoster(url: string): string {
 /** What a count is made of: its posters and its parts. */
 export interface TileFacts {
   posters: string[];
-  /** watchlist: show / person / studio. wishlist: movie / episode / show */
+  /** watchlist: show / person / studio. wishlist: movie / episode / show.
+   *  + anime (and the wishlist's anime_episode) while an anime library is
+   *  usable, which show / episode then leave out */
   counts: Record<string, number>;
 }
 
-/** What the two count tiles are made of: the newest shows on the watchlist
- * and the newest movies on the wishlist as posters, and how each total splits
- * (both lists answer their counts with any page). Extra, so a failed read is
- * an empty answer and the tiles show their numbers alone. */
+/** What the two count tiles are made of: the newest shows (and anime, while
+ * an anime library is usable) on the watchlist and the newest movies on the
+ * wishlist as posters, and how each total splits (both lists answer their
+ * counts with any page). Extra, so a failed read is an empty answer and the
+ * tiles show their numbers alone. */
 export function tilePostersQuery() {
   const posters = async (path: string): Promise<TileFacts> => {
     try {
@@ -96,11 +99,19 @@ export function tilePostersQuery() {
   return queryOptions({
     queryKey: [...VDASH_KEY, 'tile-posters'] as const,
     queryFn: async () => {
-      const [watchlist, wishlist] = await Promise.all([
+      const [shows, wishlist] = await Promise.all([
         posters('video/watchlist?kind=show'),
         posters('video/wishlist?kind=movie'),
       ]);
-      return { watchlist, wishlist };
+      // the counts say whether there is an anime side; only then ask for it
+      if (typeof shows.counts.anime !== 'number') return { watchlist: shows, wishlist };
+      const anime = await posters('video/watchlist?kind=anime');
+      const mixed: string[] = [];
+      for (let n = 0; n < Math.max(shows.posters.length, anime.posters.length); n += 1) {
+        if (shows.posters[n]) mixed.push(shows.posters[n]);
+        if (anime.posters[n]) mixed.push(anime.posters[n]);
+      }
+      return { watchlist: { ...shows, posters: mixed.slice(0, 5) }, wishlist };
     },
     staleTime: 60_000,
   });
