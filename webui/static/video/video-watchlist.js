@@ -2,6 +2,10 @@
  * SoulSync — Video Watchlist page (isolated).
  *
  * The shows + people you follow, split by a Shows / People tab switcher.
+ * While an anime library is usable Anime is a tab of its own beside Shows
+ * (the counts carry `anime`): Shows leaves anime out, and the show chips,
+ * the Most missing sort and the sub-line work on either. An anime row is
+ * still a show (its card, its eye button, its detail page).
  * Server-paged + searchable like the library (only a page of cards/posters
  * renders at once). Reads /api/video/watchlist?kind=&search=&page=&limit=.
  * Cards reuse the shared VideoWatchlist eye-button (reads as "watched" here;
@@ -15,8 +19,13 @@
     var state = { loaded: false, tab: 'show', search: '', sort: 'default', page: 1,
                   // shows only: all | missing | complete | unowned (the chips)
                   filter: 'all', facets: null,
-                  counts: { show: 0, person: 0, studio: 0 }, channelCount: 0 };
+                  counts: { show: 0, person: 0, studio: 0 }, channelCount: 0,
+                  // an anime library is usable: the counts carry `anime`
+                  animeOn: false };
     var searchTimer = null;
+
+    // the tabs that list shows: Shows, and Anime while there is an anime side
+    function isShows(tab) { return tab === 'show' || tab === 'anime'; }
 
     // A followed YouTube channel card. Clicking it opens the in-app channel page
     // (like any show/movie); the ✕ unfollows.
@@ -138,9 +147,14 @@
     function updateSub() {
         var el = $('[data-vwlp-sub]'); if (!el) return;
         var f = state.facets;
-        if (state.tab === 'show') {
-            if (!f || !f.all) { el.textContent = 'Shows you follow, and every airing show you own'; return; }
-            var head = num(f.all) + ' show' + (f.all === 1 ? '' : 's');
+        if (isShows(state.tab)) {
+            var anime = state.tab === 'anime';
+            if (!f || !f.all) {
+                el.textContent = anime ? 'Anime you follow, and every airing anime you own'
+                    : 'Shows you follow, and every airing show you own';
+                return;
+            }
+            var head = num(f.all) + (anime ? ' anime show' : ' show') + (f.all === 1 ? '' : 's');
             el.textContent = f.missing
                 ? head + ' \u00b7 ' + num(f.missing_episodes) + ' aired episode' + (f.missing_episodes === 1 ? '' : 's') +
                   ' missing across ' + num(f.missing) + ' of them'
@@ -225,7 +239,12 @@
 
     function setCounts(counts) {
         state.counts = { show: (counts && counts.show) || 0, person: (counts && counts.person) || 0,
-                         studio: (counts && counts.studio) || 0 };
+                         studio: (counts && counts.studio) || 0, anime: (counts && counts.anime) || 0 };
+        state.animeOn = !!counts && typeof counts.anime === 'number';
+        var at = $('[data-vwlp-tab="anime"]'); if (at) at.hidden = !state.animeOn;
+        var ca = $('[data-vwlp-count-anime]'); if (ca) ca.textContent = state.counts.anime;
+        // the anime library went away while its tab was open: back to Shows
+        if (state.tab === 'anime' && !state.animeOn) { setTab('show'); return; }
         var cs = $('[data-vwlp-count-show]'); if (cs) cs.textContent = state.counts.show;
         var cp = $('[data-vwlp-count-person]'); if (cp) cp.textContent = state.counts.person;
         var cst = $('[data-vwlp-count-studio]'); if (cst) cst.textContent = state.counts.studio;
@@ -249,10 +268,11 @@
         var et = $('[data-vwlp-empty-title]');
         if (et && total === 0) {
             et.textContent = state.search ? 'No matches'
-                : (state.tab === 'show' && state.filter === 'missing') ? 'Nothing aired is missing'
-                : (state.tab === 'show' && state.filter === 'complete') ? 'No show is fully up to date yet'
-                : (state.tab === 'show' && state.filter === 'unowned') ? 'Every show you follow is in your library'
+                : (isShows(state.tab) && state.filter === 'missing') ? 'Nothing aired is missing'
+                : (isShows(state.tab) && state.filter === 'complete') ? 'No show is fully up to date yet'
+                : (isShows(state.tab) && state.filter === 'unowned') ? 'Every show you follow is in your library'
                 : state.tab === 'show' ? 'No shows on your watchlist yet'
+                : state.tab === 'anime' ? 'No anime on your watchlist yet'
                 : state.tab === 'person' ? 'No people on your watchlist yet'
                 : state.tab === 'studio' ? 'No studios followed yet — follow one from its studio page'
                 : 'No channels followed yet — paste a channel link on the Search page';
@@ -269,12 +289,14 @@
         grid.classList.remove('vyt-wgrid');
         // Everything on this page is watched — seed the shared cache so the eyes
         // paint "watched" with no flash.
+        // an anime row is a show: its eye and its card are a show's
+        var kind = state.tab === 'anime' ? 'show' : state.tab;
         if (window.VideoWatchlist) {
-            items.forEach(function (it) { VideoWatchlist._watched[state.tab][it.tmdb_id] = true; });
+            items.forEach(function (it) { VideoWatchlist._watched[kind][it.tmdb_id] = true; });
         }
         if (grid) {
             var renderer = state.tab === 'studio'
-                ? studioCard : function (it) { return cardHTML(it, state.tab); };
+                ? studioCard : function (it) { return cardHTML(it, kind); };
             grid.innerHTML = items.map(renderer).join('');
             if (window.VideoWatchlist) VideoWatchlist.hydrate(grid);
         }
@@ -308,14 +330,14 @@
         var ld = $('[data-vwlp-loading]'); if (ld) ld.classList.remove('hidden');
         var params = new URLSearchParams({
             kind: state.tab, search: state.search, sort: state.sort, page: state.page, limit: LIMIT });
-        if (state.tab === 'show' && state.filter !== 'all') params.set('filter', state.filter);
+        if (isShows(state.tab) && state.filter !== 'all') params.set('filter', state.filter);
         fetch('/api/video/watchlist?' + params.toString(), { headers: { Accept: 'application/json' } })
             .then(function (r) { return r.ok ? r.json() : null; })
             .then(function (d) {
                 if (ld) ld.classList.add('hidden');
                 if (!d || !d.success) { render([]); updatePagination(null); updateEmpty(0); return; }
                 setCounts(d.counts);
-                if (state.tab === 'show') setFacets(d.facets);
+                if (isShows(state.tab)) setFacets(d.facets);
                 var p = d.pagination || { page: 1, total_pages: 1, total_count: (d.items || []).length };
                 state.page = p.page;
                 render(d.items || []);
@@ -326,7 +348,8 @@
     }
 
     function setTab(tab) {
-        if (tab !== 'show' && tab !== 'person' && tab !== 'channel' && tab !== 'studio') return;
+        if (tab !== 'show' && tab !== 'anime' && tab !== 'person' && tab !== 'channel' && tab !== 'studio') return;
+        if (tab === 'anime' && !state.animeOn) tab = 'show';
         state.tab = tab; state.page = 1;
         var tabs = document.querySelectorAll('[data-vwlp-tab]');
         for (var i = 0; i < tabs.length; i++)
@@ -339,11 +362,11 @@
         if (fam) fam.hidden = tab !== 'studio';
         // the chips and the Most missing sort are about episodes: shows only
         var chips = document.querySelector('[data-vwlp-chips]');
-        if (chips) chips.hidden = tab !== 'show';
+        if (chips) chips.hidden = !isShows(tab);
         var sortSel = document.querySelector('[data-vwlp-sort]');
         var missOpt = document.querySelector('[data-vwlp-sort-shows]');
-        if (missOpt) missOpt.hidden = missOpt.disabled = tab !== 'show';
-        if (sortSel && tab !== 'show' && state.sort === 'missing') { state.sort = 'default'; sortSel.value = 'default'; }
+        if (missOpt) missOpt.hidden = missOpt.disabled = !isShows(tab);
+        if (sortSel && !isShows(tab) && state.sort === 'missing') { state.sort = 'default'; sortSel.value = 'default'; }
         // channels are one unsorted, unpaged list: the sort does nothing there
         if (sortSel) sortSel.hidden = tab === 'channel';
         updateSub();
