@@ -438,8 +438,8 @@ def _album_fill_target_artist_allows_track(album_artist: str, track_artists: Lis
     if not album_artist:
         return False
 
-    normalized_album_artist = album_artist.lower().strip()
-    if normalized_album_artist in {'various artists', 'various', 'soundtrack'}:
+    from core.imports.compilation import is_various_artists_name
+    if is_various_artists_name(album_artist) or album_artist.casefold() == 'soundtrack':
         return True
 
     source_artists = [str(a).strip() for a in (track_artists or []) if str(a or '').strip()]

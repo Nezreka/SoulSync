@@ -610,3 +610,51 @@ def test_first_listed_keeps_a_band_its_own_lists_name_whole():
         listed = [{"id": "band", "name": band}]
         assert collab_primary(band, listed, listed) == ""
         assert collab_primary(band, listed, []) == ""
+
+
+# ── one name, however it was typed (#1797, #2321) ───────────────────────────
+# the kernel and the catalogue key a name with one function: musicbrainz's
+# U+2010 hyphen, the ordinal sign for a degree sign and curly quotes are the
+# same name as the ascii spelling a tag or another provider writes
+
+HYPHEN, ORDINAL, DEGREE, RSQUO, LDQUO, RDQUO = (
+    chr(0x2010), chr(0x00ba), chr(0x00b0), chr(0x2019), chr(0x201c), chr(0x201d))
+TYPED_TWICE = [
+    ("alt" + HYPHEN + "J", "alt-J"),
+    ("98" + ORDINAL, "98" + DEGREE),
+    ("Guns N" + RSQUO + " Roses", "Guns N' Roses"),
+    (LDQUO + "Weird Al" + RDQUO + " Yankovic", '"Weird Al" Yankovic'),
+]
+
+
+@pytest.mark.parametrize("typed,plain", TYPED_TWICE)
+def test_the_kernel_and_the_catalogue_key_a_name_alike(typed, plain):
+    from core.library2.importer import normalize_name
+    from core.matching.artist_credit import name_key
+
+    assert name_key(typed) == name_key(plain) == normalize_name(typed) == normalize_name(plain)
+
+
+@pytest.mark.parametrize("typed,plain", TYPED_TWICE)
+def test_a_provider_list_in_the_other_spelling_is_evidence(typed, plain):
+    from core.matching.artist_credit import name_key
+
+    decision = decide_credit(f"{typed} & Conan Gray",
+                             evidence=[("spotify credits", [plain, "Conan Gray"])])
+    # the provider's list decides, in the provider's spelling
+    assert decision.via == "spotify credits"
+    assert [name_key(n) for n in decision.names] == [name_key(typed), "conan gray"]
+    decision = decide_credit(f"{typed} & Conan Gray", evidence=[("deezer credits", [plain + " & Conan Gray"])])
+    assert decision.names == (f"{typed} & Conan Gray",)
+
+
+@pytest.mark.parametrize("typed,plain", TYPED_TWICE)
+def test_the_context_in_the_other_spelling_anchors_the_credit(typed, plain):
+    assert decide_credit(f"{typed}, Conan Gray", known=[plain]).names == (typed, "Conan Gray")
+
+
+@pytest.mark.parametrize("typed,plain", TYPED_TWICE)
+def test_a_confirmation_in_the_other_spelling_confirms(typed, plain):
+    from core.matching.artist_credit import credits_confirm
+
+    assert credits_confirm((typed, "Conan Gray"), [("spotify credits", [plain, "Conan Gray"])])

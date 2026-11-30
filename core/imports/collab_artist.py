@@ -135,11 +135,9 @@ def library_has_artist(name: str) -> bool:
     conn = None
     try:
         from database.music_database import get_database
+        from core.library2.artist_lookup import artist_ids_named
         conn = get_database()._get_connection()
-        # LOWER(name) has its own index; the lowering goes on the value side
-        row = conn.execute(
-            "SELECT 1 FROM lib2_artists WHERE LOWER(name) = LOWER(?) LIMIT 1", (name,)).fetchone()
-        return row is not None
+        return bool(artist_ids_named(conn, name))
     except Exception:  # noqa: BLE001 - naming never fails over a lookup
         return False
     finally:
@@ -189,11 +187,10 @@ def library_has_identified_artist(name: str, conn=None) -> bool:
         if own:
             from database.music_database import get_database
             conn = get_database()._get_connection()
-        row = conn.execute(
-            "SELECT 1 FROM lib2_artists WHERE LOWER(name) = LOWER(?) "
-            "AND (COALESCE(spotify_id,'') <> '' OR COALESCE(musicbrainz_id,'') <> '' "
-            "OR COALESCE(external_ids,'{}') NOT IN ('','{}')) LIMIT 1", (name,)).fetchone()
-        return row is not None
+        from core.library2.artist_lookup import artist_ids_named
+        return bool(artist_ids_named(
+            conn, name, where="COALESCE(spotify_id,'') <> '' OR COALESCE(musicbrainz_id,'') <> '' "
+                              "OR COALESCE(external_ids,'{}') NOT IN ('','{}')"))
     except Exception:  # noqa: BLE001 - naming never fails over a lookup
         return False
     finally:

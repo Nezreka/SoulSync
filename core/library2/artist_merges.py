@@ -350,10 +350,10 @@ def _exact_key(text: Any) -> str:
 def _spelling_key(text: Any) -> str:
     """a name with the differences that are only spelling taken out: accents
     and a leading "The". Jason Derülo is Jason Derulo and Jackson 5 is The
-    Jackson 5. Punctuation stays: that is what tells two bands apart."""
-    plain = "".join(ch for ch in _unicodedata.normalize("NFKD", _exact_key(text))
-                    if not _unicodedata.combining(ch))
-    return plain[4:] if plain.startswith("the ") else plain
+    Jackson 5. Punctuation stays: that is what tells two bands apart. the
+    same question re-tag asks of a tag (``credit_name_key``, #2217)"""
+    from core.text.normalize import credit_name_key
+    return credit_name_key(str(text or ""))
 
 
 _QUOTES = dict.fromkeys(map(ord, "\u2018\u2019\u201a\u201b\u2032\u00b4`\"\u201c\u201d\u201e\u2033\u00ab\u00bb"), "'")

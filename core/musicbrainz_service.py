@@ -2094,12 +2094,10 @@ class MusicBrainzService:
             # Reads lib2, because that is where update_artist_aliases writes now
             # (docs §32.3.1 stage 2). A reader left on legacy would not see the
             # aliases the worker just stored.
-            cursor.execute(
-                "SELECT aliases FROM lib2_artists WHERE name = ? COLLATE NOCASE "
-                "LIMIT 1",
-                (artist_name,),
-            )
-            row = cursor.fetchone()
+            from core.library2.artist_lookup import artist_ids_named
+            ids = artist_ids_named(conn, artist_name)
+            row = cursor.execute("SELECT aliases FROM lib2_artists WHERE id=?",
+                                 (ids[0],)).fetchone() if ids else None
             if not row or not row[0]:
                 return []
             try:

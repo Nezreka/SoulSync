@@ -1085,14 +1085,10 @@ def _get_or_create_component_artist(
     # Asher & Beyonce" splits to "Beyonce"; the library's "Beyoncé" holds the
     # spotify id). a NOCASE name match missed the accent and minted a second
     # row carrying the same id
-    existing = conn.execute(
-        f"SELECT {columns} FROM lib2_artists WHERE name_key=? ORDER BY id LIMIT 1",
-        (normalize_name(name),),
-    ).fetchone() or conn.execute(
-        # a row written without a name_key
-        f"SELECT {columns} FROM lib2_artists WHERE name=? COLLATE NOCASE ORDER BY id LIMIT 1",
-        (name,),
-    ).fetchone()
+    from core.library2.artist_lookup import artist_ids_named
+    named = artist_ids_named(conn, name)
+    existing = conn.execute(f"SELECT {columns} FROM lib2_artists WHERE id=?",
+                            (named[0],)).fetchone() if named else None
     if existing is None and source and provider_id:
         from core.library2.match_status import provider_id_owner
         try:

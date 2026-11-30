@@ -68,6 +68,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, List, Optional, Sequence, Tuple
 
+from core.text.normalize import artist_name_key
 from utils.logging_config import get_logger
 
 logger = get_logger("matching.artist_credit")
@@ -105,9 +106,10 @@ def clean_credit(text: Any) -> str:
 
 
 def name_key(name: Any) -> str:
-    """casefold + whitespace collapse, comma spacing canonical. Not for display."""
-    text = re.sub(r"\s*,\s*", ", ", clean_credit(name))
-    return " ".join(text.casefold().split())
+    """the catalogue's artist name key (``lib2_artists.name_key``,
+    ``core.text.normalize.artist_name_key``) of a credit as it came in: a
+    name the kernel matches is the name the catalogue stores. Not for display."""
+    return artist_name_key(clean_credit(name))
 
 
 def tokens(text: Any) -> Tuple[List[str], List[Tuple[str, str]]]:

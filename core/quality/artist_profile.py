@@ -179,10 +179,12 @@ class ArtistQualityProfile:
             # a bare name only when it names one artist, and that artist holds
             # no different id in a namespace the watchlist row knows
             from core.library2.monitor_sync import _artist_identity_matches
+            from core.library2.artist_lookup import artist_ids_named
 
+            ids = artist_ids_named(conn, self._name)
             rows = conn.execute(
                 "SELECT id, name, spotify_id, musicbrainz_id, external_ids FROM lib2_artists "
-                "WHERE LOWER(name) = LOWER(?)", (self._name,)).fetchall()
+                f"WHERE id IN ({','.join('?' * len(ids))})", ids).fetchall() if ids else []
             if len(rows) == 1 and _artist_identity_matches(
                     rows[0]["name"], source_ids_from_values(
                         spotify_id=rows[0]["spotify_id"],

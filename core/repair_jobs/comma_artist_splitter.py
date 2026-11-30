@@ -732,10 +732,9 @@ class CommaArtistSplitterJob(RepairJob):
         return stored
 
     def _library_artist_id(self, conn, name: str):
-        row = conn.execute(
-            "SELECT id FROM lib2_artists WHERE canonical_artist_id IS NULL "
-            "AND LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1", (name,)).fetchone()
-        return int(row[0]) if row else None
+        from core.library2.artist_lookup import artist_ids_named
+        ids = artist_ids_named(conn, name, where="canonical_artist_id IS NULL")
+        return ids[0] if ids else None
 
     def _identified_holders(self, conn, name_keys) -> dict:
         """normalized name -> ids of the identified artists holding it (an

@@ -11303,17 +11303,16 @@ class MusicDatabase:
         try:
             with self._get_connection() as conn:
                 cursor = conn.cursor()
-                # Duplicates share the folded name key. #1797: names compare with
-                # dashes folded too, so alt-J spelled with a U+2010 hyphen groups
-                # with the ascii one. Grouped in python, sqlite can't fold them.
-                from core.text.normalize import fold_dashes
+                # Duplicates share the name key, which folds a unicode hyphen
+                # too (#1797, #2321): alt-J spelled with a U+2010 hyphen groups
+                # with the ascii one.
                 groups = {}
                 for r in cursor.execute("""
                     SELECT id, name_key, server_source FROM lib2_artists
                     WHERE canonical_artist_id IS NULL AND name_key IS NOT NULL
                       AND name_key <> ''
                 """).fetchall():
-                    groups.setdefault((fold_dashes(r['name_key']), r['server_source']),
+                    groups.setdefault((r['name_key'], r['server_source']),
                                       []).append(int(r['id']))
                 duplicate_groups = [ids for ids in groups.values() if len(ids) > 1]
                 if not duplicate_groups:

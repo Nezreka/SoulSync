@@ -14,7 +14,7 @@ import time
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Set
 
-from core.text.normalize import fold_dashes
+from core.text.normalize import artist_name_key
 from utils.logging_config import get_logger
 
 logger = get_logger("soulsync_client")
@@ -424,8 +424,8 @@ class SoulSyncClient(MediaServerBase):
                     album_name = tags['title'] or 'Unknown Album'
 
             # #1797: alt-J with a U+2010 hyphen and with ascii is one artist; the first
-            # spelling seen stays the display name
-            a_key = fold_dashes(artist_name).lower().strip()
+            # spelling seen stays the display name. the catalogue's own key
+            a_key = artist_name_key(artist_name)
             al_key = album_name.lower().strip()
 
             if a_key not in artist_map:
