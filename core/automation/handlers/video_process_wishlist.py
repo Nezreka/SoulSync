@@ -325,6 +325,31 @@ def apply_group_overrides(candidates: List[Dict[str, Any]],
     return candidates or []
 
 
+def apply_refused_releases(candidates: List[Dict[str, Any]], refused: set) -> List[Dict[str, Any]]:
+    """Mark releases this title already downloaded and refused at import as
+    rejected. ``refused`` = {(username, filename)} from the download history."""
+    if not refused:
+        return candidates or []
+    for c in candidates or []:
+        if c.get("accepted") and (c.get("username"), c.get("filename")) in refused:
+            c["accepted"] = False
+            c["rejected"] = "already downloaded for this title and refused at import"
+    return candidates or []
+
+
+def _refused_for_item(item: Dict[str, Any], media_type: str) -> set:
+    """The refused pairs for this wished item. Best-effort: a read failure is no filter."""
+    try:
+        from api.video import get_video_db
+        if media_type == "movie":
+            return get_video_db().refused_release_pairs(item.get("tmdb_id"))
+        return get_video_db().refused_release_pairs(
+            item.get("show_tmdb_id"), item.get("season_number"), item.get("episode_number"))
+    except Exception:   # noqa: BLE001 - an assist, never blocks a search
+        logger.debug("refused-release lookup failed", exc_info=True)
+        return set()
+
+
 def item_key(item: Dict[str, Any], media_type: str) -> tuple:
     """Stable identity for de-duping a wished item against active downloads."""
     if media_type == "movie":
@@ -1118,9 +1143,11 @@ def _default_search(item: Dict[str, Any], media_type: str):
     snapshot: Dict[str, Any] = {"chain": list(chain), "sources": {}}
     item["_source_snapshot"] = snapshot
     overrides = title_overrides_for_item(item, media_type)
+    refused = _refused_for_item(item, media_type)
     for src in chain:
         cands, err = _search_one_source(src, item, media_type)
         cands = apply_group_overrides(cands, overrides) if cands is not None else None
+        cands = apply_refused_releases(cands, refused) if cands is not None else None
         snapshot["sources"][src] = source_outcome(cands, err)
         if cands is None:
             skips.append("%s skipped — %s" % (src, err or "search didn't run"))
