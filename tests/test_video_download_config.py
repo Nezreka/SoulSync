@@ -263,7 +263,8 @@ def test_the_downloads_tab_holds_only_download_settings():
     # drawn by components of their own (WishlistRules, YoutubeFollowCount)
     assert titles == ["Download order", "Audiobook download options", "Indexers",
                       "Download behaviour", "Retry logic", "Album publishing",
-                      "When a download fails", "Monitoring", "Explicit content",
+                      # #2367: the countries whose titles are searched too
+                      "When a download fails", "Searching", "Monitoring", "Explicit content",
                       "Size and version"], titles
     assert "<WishlistRules store={store} />" in behaviour
     assert "<YoutubeFollowCount />" in behaviour
