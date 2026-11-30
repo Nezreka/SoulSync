@@ -61,3 +61,17 @@ def test_other_soulseek_refusals_keep_the_file_for_manual_import(tmp_path, monke
         _Db(), {"id": 7, "source": "soulseek"},
         {"status": "import_failed", "dest_path": str(f), "error": "Release is from 2023, not Extras (2005)"})
     assert dropped is False and f.exists()
+
+
+def test_no_soulseek_download_path_deletes_nothing(tmp_path, monkeypatch):
+    # realpath("") is the working directory: an unset path must not stand for it
+    f = tmp_path / "Movie" / "m.mkv"
+    f.parent.mkdir(parents=True)
+    f.write_bytes(b"x")
+    monkeypatch.chdir(tmp_path)
+    _use_download_dir(monkeypatch, "")
+    dropped = download_monitor._drop_refused_soulseek_copy(
+        _Db(), {"id": 7, "source": "soulseek"},
+        {"status": "import_failed", "dest_path": str(f),
+         "error": "Not an upgrade over the copy already in the library (m.mkv)"})
+    assert dropped is False and f.exists()
