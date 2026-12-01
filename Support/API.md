@@ -658,6 +658,15 @@ The reactions are a fixed set of 18 animated emoji (Noto Animated Emoji by Googl
 - `POST /api/player/social/share/<id>/reply` with `{emoji}`: answer what was sent with a reaction (the same one again takes it back); the sender hears it (`share_reply`). `DELETE /api/player/social/share/<id>` takes it off your list.
 - Playing something that was sent to you opens it; playing it through finishes it (an episode opens a show that was sent), and the sender hears it unless you turned `tell_sender` off.
 
+#### Play on: a phone drives a TV
+
+A paired screen that can be driven (the TV app) waits on its inbox while it's open; that wait is also how it reads as online. Commands not picked up within a minute are dropped.
+
+- `GET /api/player/remote/targets`: the screens this profile may drive (its own; an admin, every one), online ones only, each `{device_id, name, platform, now}`. `now` is what it plays, from its presence beats: `{item_type, item_id, parent_id, title, subtitle, artwork, position, duration, playing}`, or null.
+- `GET /api/player/remote/inbox?wait=25`: the screen's long poll (a paired device's own token): the commands waiting, or the ones that arrive within `wait` seconds (25 at most). Only so many screens wait at once; the rest are answered at once and ask again.
+- `POST /api/player/remote/<device_id>/command` with `{action, args}`: `play_item` (`{item_type, item_id, title?, subtitle?, artwork?, parent_id?, part?, position_ms?}`), `play`, `pause`, `toggle`, `seek` (`{ms}`), `seek_by` (`{ms}`), `next`, `prev`, `stop`. A screen this profile may not drive, or one that isn't online, is a 404.
+- The phone app's "Watch on this phone" reads `now` and plays the same title from that position, then sends `stop`.
+
 #### Guide channels and your lineup
 
 - `GET /api/player/guide/channels`: the channels people made: `{server: [...], mine: [...], can_edit_server}`. A server channel is an admin's, for everyone; a profile's own only it sees. Each is `{id, scope, spec}`.

@@ -85,6 +85,23 @@ def test_the_phone_sees_what_the_tv_plays(screens):
         presence.stop(1, beat["session"])
 
 
+def test_an_episode_on_the_tv_says_its_show(screens):
+    """bring it back to the phone needs the show, for next episode and progress"""
+    c = web_server.app.test_client()
+    tv_token, _ = screens["tv"]
+    phone_token, _ = screens["phone"]
+    c.get("/api/player/remote/inbox?wait=0", headers=_h(tv_token))
+    beat = {"session": "tv-" + uuid4().hex[:6], "item_type": "episode", "item_id": "401",
+            "position": 30, "duration": 3000, "playing": False,
+            "meta": {"title": "Good News About Hell", "parent_id": "40"}}
+    assert c.post("/api/player/presence", headers=_h(tv_token), json=beat).status_code == 200
+    try:
+        now = c.get("/api/player/remote/targets", headers=_h(phone_token)).get_json()["targets"][0]["now"]
+        assert now["parent_id"] == "40" and now["item_type"] == "episode"
+    finally:
+        presence.stop(1, beat["session"])
+
+
 def test_another_profile_cant_see_or_drive_it(screens):
     c = web_server.app.test_client()
     tv_token, tv_id = screens["tv"]

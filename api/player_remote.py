@@ -68,7 +68,7 @@ def _now_playing(device_id: str, now: float):
     return {
         "item_type": best.item_type, "item_id": str(best.item_id),
         "title": meta.get("title") or "", "subtitle": meta.get("subtitle"),
-        "artwork": meta.get("artwork"),
+        "artwork": meta.get("artwork"), "parent_id": meta.get("parent_id"),
         "position": position, "duration": best.duration, "playing": bool(best.playing),
     }
 
