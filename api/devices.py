@@ -180,6 +180,8 @@ def device_me():
                     "name": prof.get("name") or "",
                     "avatar_color": prof.get("avatar_color"),
                     "avatar_url": prof.get("avatar_url"),
+                    # the Guest (core/guest.py): the app hides what it can't do
+                    "guest": bool(prof.get("is_guest")),
                 }
         except Exception:  # noqa: BLE001
             profile_info = None
@@ -300,6 +302,7 @@ def device_switch_profile():
             "name": profile.get("name"),
             "avatar_color": profile.get("avatar_color"),
             "avatar_url": profile.get("avatar_url"),
+            "guest": bool(profile.get("is_guest")),
         },
     })
 

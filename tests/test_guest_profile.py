@@ -176,3 +176,13 @@ def test_sign_in_as_guest_only_when_on(db, guest):
     c2 = web_server.app.test_client()
     assert c2.get("/api/auth/guest/available").get_json()["enabled"] is False
     assert c2.post("/api/auth/guest").status_code == 403
+
+
+def test_a_device_knows_it_is_the_guest(db, guest):
+    token, _ = T.create(db, name="Living room")
+    c = web_server.app.test_client()
+    h = {"X-Device-Token": token}
+    assert c.post("/api/devices/me/profile", headers=h, json={"profile_id": guest}).status_code == 200
+    assert c.get("/api/devices/me", headers=h).get_json()["profile"]["guest"] is True
+    r = c.post("/api/devices/me/switch-profile", headers=h, json={"profile_id": guest})
+    assert r.get_json()["profile"]["guest"] is True
