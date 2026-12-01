@@ -2242,6 +2242,14 @@ class RepairWorker:
                     ``findings_created`` on True, so the badge and scan log
                     report REAL new findings.
         """
+        # a file in a read-only library folder: a fix that changes it can never
+        # be applied (core/library/read_only.py), so it isn't raised
+        try:
+            from core.library.read_only import skips_finding
+            if skips_finding(finding_type, file_path):
+                return False
+        except Exception as e:  # noqa: BLE001 - the guard still refuses the write
+            logger.debug("read-only finding check failed: %s", e)
         conn = None
         try:
             conn = self.db._get_connection()

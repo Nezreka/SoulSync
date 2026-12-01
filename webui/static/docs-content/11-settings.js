@@ -243,6 +243,16 @@ On **Library › Folders**. Your **Music library folder** is already covered —
 > [!TIP]
 > Docker users: mount the extra folder(s) into the container with read-write access, then add the container-side path here (e.g. \`/music2\`).
 
+## Read-only folders
+
+Each extra folder has a **Read-only** switch, for music that isn't SoulSync's to change: a shared NAS folder, another app's library (Lidarr's, say), a collection you keep by hand. SoulSync still reads, plays, matches and catalogues it, and shows it in your library like any other folder. It never changes a file in it:
+
+- no tags, ReplayGain values, embedded covers, lyrics (.lrc), cover.jpg, artist.jpg or .nfo files are written there
+- nothing in it is renamed, moved, upgraded to a better copy or deleted, by any tool, job or cleaner
+- the Tools page doesn't report fixes that would have to change those files (a missing track still shows: it downloads into your music library folder)
+
+The guard covers everything SoulSync runs, not a list of places that remember to check: any attempt to write into the folder is refused the way a read-only drive refuses it. A folder that holds your music library folder, the download folder or the staging folder can't be read-only (every import would fail): it's left writable and the log says why. A read-only Docker mount (\`:ro\`) works too, and doesn't need the switch.
+
 ## Other toggles
 
 - **Replace lower quality files on import** (Quality tab) — when importing a file SoulSync already has, keep the better copy automatically

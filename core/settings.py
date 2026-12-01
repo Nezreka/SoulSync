@@ -1479,6 +1479,13 @@ class ConfigManager:
             self._batch_dirty = True
             return
 
+        # the read-only library folders take effect the moment they're saved
+        try:
+            from core.library.read_only import reload_if_installed
+            reload_if_installed(self)
+        except Exception as e:  # noqa: BLE001 - the last folders stay guarded
+            logger.debug("read-only folders not reloaded: %s", e)
+
         # A session that could not READ the stored row must never WRITE
         # over it — the row probably still holds the user's real config.
         # Edits made while degraded persist to config.json only.

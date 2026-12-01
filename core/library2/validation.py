@@ -505,6 +505,9 @@ def persist_validation(conn, file_id, validation):
         if finding_verified(conn, finding, [file]):
             conn.execute("UPDATE repair_findings SET status='resolved', user_action='validated', "
                          "resolved_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP WHERE id=?", (finding['id'],))
+    from core.library.read_only import skips_finding
+    if issues and skips_finding('library_retag', file['path']):
+        issues = {}   # a read-only folder: a re-tag can never be applied there
     if issues and not current and not any(f['finding_type'] == 'library_retag' for f in findings) and conn.execute("SELECT 1 FROM sqlite_master WHERE name='repair_findings'").fetchone():
         dismissed = conn.execute("SELECT 1 FROM repair_findings WHERE finding_type='library_retag' AND file_path=? AND status='dismissed'", (file['path'],)).fetchone()
         if not dismissed:

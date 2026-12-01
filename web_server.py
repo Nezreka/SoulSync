@@ -26680,6 +26680,14 @@ def start_runtime_services():
         else:
             logger.warning("[Startup] No SOULSYNC_* environment variables detected")
 
+        # read-only library folders: nothing in this process may change them
+        # (core/library/read_only.py), on before any worker starts
+        try:
+            from core.library.read_only import install as _install_read_only_guard
+            _install_read_only_guard(config_manager)
+        except Exception as e:  # noqa: BLE001
+            logger.error("read-only folder guard failed to start: %s", e)
+
         # Start OAuth callback servers
         logger.info("Starting OAuth callback servers...")
         start_oauth_callback_servers()
