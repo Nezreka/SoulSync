@@ -111,6 +111,37 @@ def _ledger_video(vid: str, entry: Dict[str, Any], channel_title: Optional[str])
     }
 
 
+def wanted_ids(conn, video_ids) -> Dict[str, str]:
+    """youtube id -> how a missing video is on its way, like a show's missing
+    episode: "downloading" while it fetches, its wishlist status once wished
+    (any profile's: it's fetched for the house), "requested" while a request
+    waits on approval. nothing for a video nobody asked for."""
+    ids = [v for v in dict.fromkeys(video_ids) if v]
+    if not ids:
+        return {}
+    out: Dict[str, str] = {}
+    try:
+        for start in range(0, len(ids), 500):
+            chunk = ids[start:start + 500]
+            marks = ",".join("?" for _ in chunk)
+            for r in conn.execute(
+                    "SELECT youtube_id FROM video_requests WHERE kind = 'youtube' "
+                    "AND status = 'pending' AND youtube_id IN (%s)" % marks, chunk):
+                out[r[0]] = "requested"
+            for r in conn.execute(
+                    "SELECT source_id, status FROM video_wishlist WHERE kind = 'video' "
+                    "AND source = 'youtube' AND source_id IN (%s)" % marks, chunk):
+                out[r[0]] = r[1] or "wanted"
+            for r in conn.execute(
+                    "SELECT media_id FROM video_downloads WHERE source = 'youtube' "
+                    "AND status IN ('queued', 'downloading', 'importing', 'searching') "
+                    "AND media_id IN (%s)" % marks, chunk):
+                out[r[0]] = "downloading"
+    except Exception:  # noqa: BLE001 - the page reads without it
+        return out
+    return out
+
+
 def home(conn, profile_id: int) -> Dict[str, Any]:
     """the youtube page: followed channels (and any channel you have
     downloads from), the newest uploads across followed channels, and the
@@ -199,6 +230,12 @@ def channel(conn, channel_id: str, profile_id: int) -> Optional[Dict[str, Any]]:
     seen = {v["id"] for v in videos}
     # downloads the catalog cache doesn't list (older uploads) still belong here
     videos += [_ledger_video(vid, e, title) for vid, e in on_disk.items() if vid not in seen]
+    # a video not on disk is missing, the way a show's episode is: say when
+    # it's already on its way so the app shows that instead of a request
+    wanted = wanted_ids(conn, [v["id"] for v in videos if not v["downloaded"]])
+    for v in videos:
+        if not v["downloaded"]:
+            v["wanted"] = wanted.get(v["id"])
     return {
         "channel": {
             "id": channel_id,
