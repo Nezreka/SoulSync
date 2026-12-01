@@ -2081,6 +2081,23 @@ class MusicMatchingEngine:
             best = max(best, SequenceMatcher(None, form, cand_base).ratio())
         if best >= floor:
             return True, wanted_base, cand_base, best
+        # a file name with more than one " - " part keeps the song title in the
+        # last one: "07 Artist feat. Guest - tv off", "Artist - Release - 05 -
+        # Drift". the whole name drags the ratio under the floor (the feat
+        # credit stops the artist prefix coming off, the release sits in the
+        # middle), so the right file was vetoed. the last part is compared
+        # too; a different song still disagrees there, so the veto stands
+        # for it (#1626's "damnation flame" vs "crystalline").
+        if from_filename:
+            stem = re.split(r'[\\/]', str(candidate_text or ''))[-1]
+            stem = re.sub(r'\.[A-Za-z0-9]{2,5}$', '', stem)
+            if ' - ' in stem:
+                tail = self.base_title_of(stem.rsplit(' - ', 1)[1], artist, from_filename=True)
+                if tail:
+                    for form in wanted_forms:
+                        sim = SequenceMatcher(None, form, tail).ratio()
+                        if sim >= floor:
+                            return True, wanted_base, tail, sim
         # the main non-latin run, spaces ignored, inside the candidate
         squashed = cand_base.replace(' ', '')
         for form in wanted_forms:
