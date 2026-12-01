@@ -35,6 +35,15 @@ class ProviderArtistCredit:
 
 
 def _optional_text(value: Any) -> Optional[str]:
+    # a provider can send a named object where text belongs: qobuz's label is
+    # {"name": ..., "id": ..., "albums_count": ...}. str() of it was stored as
+    # the label, so an album's page read "{'name': 'The Lunar Group', ..."
+    if isinstance(value, dict):
+        value = value.get("name") or value.get("text") or value.get("title")
+    elif isinstance(value, (list, tuple)):
+        value = next((_optional_text(v) for v in value if _optional_text(v)), None)
+    if isinstance(value, (dict, list, tuple)):
+        return None
     text = str(value or "").strip()
     return text or None
 
