@@ -658,6 +658,14 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
         if endpoint_id and endpoint_id in attempted_endpoints:
             _note_start_failure(task_id, 'already tried')
             continue
+        # its indexer turned down a download with a 429 and is resting: the
+        # same release from another indexer comes next in this walk
+        _indexer = (getattr(candidate, '_source_metadata', None) or {}).get('indexer_id')
+        if _indexer is not None:
+            from core.prowlarr_throttle import is_indexer_resting
+            if is_indexer_resting(_indexer):
+                _note_start_failure(task_id, 'its indexer is resting after too many downloads')
+                continue
 
         # Create source key to avoid duplicate attempts (like GUI)
         source_key = f"{candidate.username}_{candidate.filename}"

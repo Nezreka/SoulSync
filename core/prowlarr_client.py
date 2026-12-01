@@ -101,6 +101,24 @@ def canonical_protocol(raw: Any) -> str:
     return str(raw or '').strip().lower()
 
 
+def _single_indexer(params) -> Optional[int]:
+    """The indexer id when a request's params name exactly one, else None."""
+    ids = []
+    pairs = params.items() if isinstance(params, dict) else (params or [])
+    for pair in pairs:
+        try:
+            key, value = pair
+        except (TypeError, ValueError):
+            continue
+        if str(key).lower() == 'indexerids':
+            for v in (value if isinstance(value, (list, tuple)) else [value]):
+                try:
+                    ids.append(int(v))
+                except (TypeError, ValueError):
+                    pass
+    return ids[0] if len(set(ids)) == 1 else None
+
+
 def _coerce_priority(raw: Any) -> int:
     """Prowlarr's 1-50 priority, or the neutral default for anything else."""
     try:
@@ -419,12 +437,15 @@ class ProwlarrClient:
         return [i for i in wanted if i not in backed_off]
 
     def _backed_off_indexer_ids(self) -> set:
-        """Ids Prowlarr has disabled until a time still in the future. Best-effort."""
+        """Ids Prowlarr has disabled until a time still in the future, and the
+        ones resting after turning down a grab with a 429 (core.prowlarr_throttle).
+        Best-effort."""
+        from core.prowlarr_throttle import resting_indexers
+        out = set(resting_indexers())
         data = self._api_get('indexerstatus')
         if not isinstance(data, list):
-            return set()
+            return out
         now = datetime.now(timezone.utc)
-        out = set()
         for entry in data:
             try:
                 until = datetime.fromisoformat(str(entry.get('disabledTill')).replace('Z', '+00:00'))
@@ -693,8 +714,12 @@ class ProwlarrClient:
                 # shared budget so BOTH sides back off, instead of the other half
                 # of the app walking into the same wall a second later.
                 try:
-                    from core.prowlarr_throttle import note_rate_limited
+                    from core.prowlarr_throttle import note_indexer_rate_limited, note_rate_limited
                     note_rate_limited(resp.headers.get('Retry-After'))
+                    # a search sent to one indexer: that one rests too
+                    only = _single_indexer(params)
+                    if only is not None:
+                        note_indexer_rate_limited(only, resp.headers.get('Retry-After'))
                 except Exception:  # noqa: BLE001 - never let bookkeeping sink a request
                     logger.debug("Prowlarr 429 cooldown could not be recorded", exc_info=True)
             if not resp.ok:

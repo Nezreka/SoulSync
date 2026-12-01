@@ -5072,6 +5072,9 @@ def prowlarr_indexers_endpoint():
         if not client.is_configured():
             return jsonify({"success": False, "error": "Prowlarr not configured", "indexers": []}), 200
         indexers = run_async(client.get_indexers())
+        # resting: it turned down a grab with a 429 (core.prowlarr_throttle)
+        from core.prowlarr_throttle import resting_indexers
+        resting = resting_indexers()
         items = [
             {
                 'id': idx.id,
@@ -5079,6 +5082,7 @@ def prowlarr_indexers_endpoint():
                 'protocol': idx.protocol,
                 'enable': idx.enable,
                 'privacy': idx.privacy,
+                'resting_until': int(resting[idx.id]) if idx.id in resting else None,
             }
             for idx in indexers
         ]

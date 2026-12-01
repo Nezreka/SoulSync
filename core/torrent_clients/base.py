@@ -249,6 +249,10 @@ def fetch_torrent_payload(url: str, timeout: int = 30):
                 continue
             if resp.ok and resp.content[:1] == b'd':   # bencoded dict = .torrent
                 return resp.content, None
+            if resp.status_code == 429:
+                # the indexer's download cap: it rests, the others are asked
+                from core.prowlarr_throttle import indexer_id_from_url, note_indexer_rate_limited
+                note_indexer_rate_limited(indexer_id_from_url(url), resp.headers.get('Retry-After'))
             return None, None
         return None, None
     except Exception:
@@ -422,6 +426,13 @@ async def add_torrent_smart(
             return adopted
         return await adapter.add_torrent(fallback_magnet, category=category, save_path=save_path)
 
+    from core.prowlarr_throttle import indexer_id_from_url, is_indexer_resting
+    if is_indexer_resting(indexer_id_from_url(url_or_magnet)):
+        # it just turned down the download (429): the client would be turned
+        # down the same way, silently. not added; the next indexer is asked
+        logger.warning("Not handing %s to the torrent client: its indexer is resting "
+                       "after turning the download down (HTTP 429)", _strip_query(url_or_magnet))
+        return None
     logger.warning(
         "Could not fetch the .torrent server-side from %s — handing the URL to the "
         "torrent client instead (the client must be able to reach that host itself)",
