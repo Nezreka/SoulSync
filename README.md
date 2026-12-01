@@ -264,6 +264,13 @@ Every page is there: **Home, Movies, TV, Music, YouTube, Audiobooks, Podcasts, H
 - **Watching now** shows everyone sharing what they watch on this server, and "watching the same thing" starts a party in one click.
 - **Watch parties**: a waiting room with seats, ready checks and lobby music from your library, a synced countdown, live chat and reactions on screen, a break button, scheduled premieres, and everyone steers.
 
+## Reactions & send to
+
+- **React while you watch**: 18 animated reactions (Noto Animated Emoji). Yours bursts up the screen; other people's float up the edge at the moment they made them, and the busy moments are a ridge over the seek bar you can jump to. Everyone's, only yours, or off, per profile.
+- **Send to**: send anyone on the server a film, an episode, a song or an album, or one moment in it ("the bank scene, 1:02:05"), with a note and a reaction. It lands in their notifications and on their Home under **Sent to you**, opens straight at the moment, and they can answer with a reaction. You hear when they've watched it, unless they turn that off.
+- **Comments** take reactions and replies. A kid's profile sends no free text and never gets something it can't watch; the guest takes no part.
+- **Skip intro, recap and credits** in the app and the web player, from the server's markers: a button, skipped on its own with a way back, or never.
+
 ## Downloads & offline
 
 - **A Download button on everything**: movie, episode, season, show, album, playlist, audiobook and podcast, saying where it already is (**Waiting**, **60%**, **On Pixel 8**, **Downloaded**).
@@ -276,7 +283,7 @@ Every page is there: **Home, Movies, TV, Music, YouTube, Audiobooks, Podcasts, H
 ## Notifications
 
 - A bell in the player, browser notifications if you allow them, and system notifications in the app, fetched from your own server (nothing goes through Google).
-- New episodes of shows you watch (one a day per show), well-reviewed films (never more than 3 a week), watchlist titles that arrived, finished requests, season premieres, watch party invites and admin messages, plus new albums and home video memories if you like.
+- New episodes of shows you watch (one a day per show), well-reviewed films (never more than 3 a week), watchlist titles that arrived, finished requests, season premieres, watch party invites, things people sent you and replies to what you said or sent, and admin messages, plus new albums and home video memories if you like.
 - Every kind is a switch per profile, with quiet hours and a daily digest. Hidden libraries and rating limits apply.
 
 ## Home videos

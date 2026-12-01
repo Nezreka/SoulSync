@@ -380,6 +380,54 @@ Open **Player → Settings → Live TV** to add a tuner or playlist:
 });
 
 registerDocsSection({
+    id: 'player-social',
+    needs: 'everyone',
+    title: 'Reactions and Send To',
+    icon: '\u{1F525}',
+    pages: [
+        {
+            id: 'psocial-react',
+            title: 'Reacting While You Watch',
+            lede: 'Tap a reaction at the moment it happens. Everyone else on the server sees it float up when they reach that moment.',
+            body: `
+Press **React** under the picture (or **R** in the web player) and pick one of 18 animated reactions: the quick six, and the rest behind **+**. Yours bursts up the screen and is kept at that moment. A burst of the same reaction is counted once.
+
+- **Other people's reactions** float up the right edge, small, with their name, as playback passes the moment they reacted. Never more than three at once, and never on a jump.
+- **The heat on the seek bar** is a ridge where people reacted. The busiest moments show their reaction above it: click or tap one to go there.
+- **Whose reactions you see**: Settings \u2192 Reactions and sharing: **Everyone's**, **Only mine** or **Off**.
+
+Reactions aren't shown during a watch party (it has its own live ones), on the guide or in trailers. The guest profile takes no part.
+
+Animated emoji: Noto Animated Emoji by Google, CC BY 4.0.
+`
+        },
+        {
+            id: 'psocial-send',
+            title: 'Send To',
+            lede: 'Send someone on this server a title, or one moment in it, with a note.',
+            body: `
+**Send** under the picture sends the moment you're at. **Send to\u2026** in any card's menu sends the whole title (films, shows, episodes, songs, albums, audiobooks, YouTube videos and podcast episodes).
+
+- Pick people, keep **From 1:02:05** or send it **From the start**, add a note (up to 280 characters) and a reaction.
+- It arrives as a notification and on their Home under **Sent to you**. Opening it shows a card with your note and **Play from 1:02:05**. They can send a reaction back.
+- When they play it through you hear about it, unless they turned **Let people know when I've watched what they sent** off.
+- Someone who can't watch it (a rating limit, a hidden library) is left out, and the sheet says so. A kid's profile sends no free text, only the title, the moment and a reaction, and up to 8 sends a day (40 for everyone else). The guest can't send or receive.
+`
+        },
+        {
+            id: 'psocial-comments',
+            title: 'Comments, Replies and Reactions',
+            lede: 'Every title page has a conversation.',
+            body: `
+Comments sit on a title's page, newest first. Each takes reactions (yours is lit; tap one to add or take it back) and replies, one level deep. The author hears about a reply or a reaction. You can delete your own; an admin can take down anyone's. The moments you kept for yourself show under the comments as time chips.
+
+The line above the comments says how many people reacted while watching, with what they reacted most.
+`
+        },
+    ]
+});
+
+registerDocsSection({
     id: 'player-notifications',
     needs: 'everyone',
     title: 'Player Notifications',
