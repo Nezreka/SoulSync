@@ -11,7 +11,7 @@ import re
 import threading
 import time
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, g, jsonify, request
 
 from core.connect.device_access import device_playback
 from core.permissions import requires, requires_any, self_only
@@ -1718,7 +1718,9 @@ def presence_beat():
     body = request.get_json(silent=True)
     shared = _shares(pid)
     try:
-        presence.beat(pid, body, shared=shared, ip=request.remote_addr, client=_beat_client())
+        dev = getattr(g, "device", None) or {}
+        presence.beat(pid, body, shared=shared, ip=request.remote_addr, client=_beat_client(),
+                      device_id=dev.get("id"))
     except presence.PresenceError as e:
         return _bad(e)
     return jsonify({"success": True, "shared": shared,

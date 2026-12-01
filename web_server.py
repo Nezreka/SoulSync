@@ -25171,6 +25171,9 @@ app.register_blueprint(_bp_player_home())
 # ...and its info sheet: what an item is and what file it is
 from api.player_info import create_blueprint as _bp_player_info
 app.register_blueprint(_bp_player_info())
+# ...and play on: a phone drives another screen through the server
+from api.player_remote import create_blueprint as _bp_player_remote
+app.register_blueprint(_bp_player_remote())
 # ...and its downloads: devices, what's on them, copies made for them
 from api.player_offline import create_blueprint as _bp_player_offline
 app.register_blueprint(_bp_player_offline())
