@@ -19,7 +19,7 @@ import uuid
 from collections import deque
 from typing import Any, Deque, Dict, List, Optional
 
-ACTIONS = frozenset({"play_item", "play", "pause", "toggle", "seek", "seek_by", "next", "prev", "stop"})
+ACTIONS = frozenset({"play_item", "enqueue", "play", "pause", "toggle", "seek", "seek_by", "next", "prev", "stop"})
 ONLINE_SECONDS = 60.0        # a screen that waited this recently is there
 COMMAND_TTL = 60.0           # a command not taken by then is dropped
 MAX_QUEUE = 20               # per screen
@@ -28,6 +28,8 @@ MAX_WAIT = 25.0
 
 _ARG_KEYS = {
     "play_item": ("item_type", "item_id", "title", "subtitle", "artwork", "parent_id", "part", "position_ms"),
+    # up next on the screen, after what it plays now
+    "enqueue": ("item_type", "item_id", "title", "subtitle", "artwork", "parent_id", "part"),
     "seek": ("ms",),
     "seek_by": ("ms",),
 }
@@ -63,8 +65,8 @@ def _clean_args(action: str, args: Any) -> Dict[str, Any]:
         else:
             v = str(v)[:300]
         out[key] = v
-    if action == "play_item" and not (out.get("item_type") and out.get("item_id")):
-        raise RemoteError("play_item needs an item_type and an item_id")
+    if action in ("play_item", "enqueue") and not (out.get("item_type") and out.get("item_id")):
+        raise RemoteError(f"{action} needs an item_type and an item_id")
     if action in ("seek", "seek_by") and "ms" not in out:
         raise RemoteError(f"{action} needs ms")
     return out

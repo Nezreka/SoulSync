@@ -73,3 +73,11 @@ def test_too_many_waits_are_answered_at_once(monkeypatch):
     started = time.time()
     assert remote.wait("4", 5) == []
     assert time.time() - started < 1
+
+
+def test_enqueue_takes_an_item_and_no_position():
+    cmd = remote.send("tv", "enqueue", {"item_type": "episode", "item_id": "402", "parent_id": "40",
+                                        "position_ms": 5000, "title": "Half Loop"})
+    assert cmd["args"] == {"item_type": "episode", "item_id": "402", "parent_id": "40", "title": "Half Loop"}
+    with pytest.raises(remote.RemoteError):
+        remote.send("tv", "enqueue", {"title": "nothing to play"})
