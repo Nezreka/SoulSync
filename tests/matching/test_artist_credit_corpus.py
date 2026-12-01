@@ -135,6 +135,25 @@ CORPUS = [
     ("Sleeping With Sirens", {}, ["Sleeping With Sirens"], "Nezreka's review, 1"),
     ("Bear vs. Shark", {}, ["Bear vs. Shark"], "Nezreka's review, 1"),
     ("Boy Meets Girl", {}, ["Boy Meets Girl"], "Nezreka's review, 1"),
+    # a spelled-out "and" or a joining word: every piece needs evidence, a
+    # solo artist named like the first piece proves no list
+    ("Penny and Sparrow", {"library": _lib("Penny")}, ["Penny and Sparrow"],
+     "Nezreka's 2nd review of #2153, 1"),
+    ("Penny and Sparrow", {"known": ["Penny"]}, ["Penny and Sparrow"],
+     "Nezreka's 2nd review of #2153, 1"),
+    ("Joey Valence and Brae", {"library": _lib("Joey Valence"), "min_runs": 2},
+     ["Joey Valence and Brae"], "Nezreka's 2nd review of #2153, 1"),
+    ("Belle and Sebastian & Lisa Helps The Blind",
+     {"library": _lib("Belle", "Sebastian"), "min_runs": 2},
+     ["Belle and Sebastian & Lisa Helps The Blind"], "Nezreka's 2nd review of #2153, 1"),
+    ("Bear vs. Shark", {"known": ["Bear"]}, ["Bear vs. Shark"],
+     "Nezreka's 2nd review of #2153, 1"),
+    ("Kenny Rogers and Dolly Parton", {"library": _lib("Kenny Rogers", "Dolly Parton")},
+     ["Kenny Rogers", "Dolly Parton"], "every piece known: a list"),
+    # an unspaced pipe is part of the name, like the unspaced x
+    ("M|O|O|N", {}, ["M|O|O|N"], "Nezreka's 2nd review of #2153, 2"),
+    ("FUJI||||||||||TA", {}, ["FUJI||||||||||TA"], "Nezreka's 2nd review of #2153, 2"),
+    ("Mimosa | Moize", {}, ["Mimosa", "Moize"], "Nezreka's 2nd review of #2153, 2"),
     ("Tyler, The Creator feat. Kali Uchis", {}, ["Tyler, The Creator", "Kali Uchis"],
      "Nezreka's review, 2"),
     ("Earth, Wind & Fire feat. The Emotions", {}, ["Earth, Wind & Fire", "The Emotions"],
@@ -546,6 +565,46 @@ def test_every_name_the_old_list_held_stays_whole_on_the_data(band):
     # a provider list crediting the band never confirms cutting it
     proposed = decide_credit(band, is_artist=every_word_an_artist).names
     assert not credits_confirm(proposed, whole)
+
+
+# ── a hostile library: every piece of the band's name has a row of its own ──
+# Nezreka's 2nd review of #2153 ran the decision over a 33k-name library. A
+# solo artist named like the first piece (identified), ghost rows for the
+# other pieces, and the band's track credited to the solo artist by an old
+# link: across an "and", a joining word or an unspaced pipe nothing of that
+# proves a list.
+
+WORD_JOINED_BANDS = (
+    'Penny and Sparrow', 'Joey Valence and Brae', 'Belle and Sebastian',
+    'Belle and Sebastian & Lisa Helps The Blind', 'Simon and Garfunkel', 'Hall and Oates',
+    'Brooks and Dunn', 'Sam and Dave', 'Matt and Kim', 'Of Monsters and Men',
+    'Mumford and Sons', 'Iron and Wine', 'Angus and Julia Stone', 'Tegan and Sara',
+    'She and Him', 'Captain and Tennille', 'Jan and Dean', 'Seals and Crofts',
+    'Loggins and Messina', 'Peaches and Herb', 'Florence and the Machine',
+    'Huey Lewis and the News', 'Kool and the Gang', 'Chase and Status',
+    'Bear vs. Shark', 'Sleeping With Sirens', 'MAN WITH A MISSION', 'Boy Meets Girl',
+    'Dance With the Dead', 'Prince with The New Power Generation',
+    'M|O|O|N', 'FUJI||||||||||TA',
+)
+
+
+@pytest.mark.parametrize("band", WORD_JOINED_BANDS)
+def test_a_hostile_library_cuts_no_word_joined_band(band):
+    from core.imports.collab_artist import split_credit_primary
+    names = tokens(band)[0]
+    first = names[0]
+    rows = {n.casefold() for n in names} | {band.casefold()}
+
+    def has(name):
+        return name.casefold() in rows
+
+    def knows(name):
+        return name.casefold() == first.casefold()
+    assert decide_credit(band, known=[first], is_act=knows, is_artist=has,
+                         min_runs=2).names == (band,)
+    assert decide_credit(band, known=[first], is_artist=has).names == (band,)
+    # the release repair's and the folder's first-listed rule
+    assert split_credit_primary(band, [first], has, knows) == ""
 
 
 

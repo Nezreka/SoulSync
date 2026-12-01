@@ -255,6 +255,25 @@ def test_a_band_named_like_a_list_stays_whole(imported_conn):
     assert _album_of(imported_conn, track)["artist"] == "Earth, Wind & Fire"
 
 
+@pytest.mark.parametrize("band,solo,ghost", [("Penny and Sparrow", "Penny", "Sparrow"),
+                                             ("Joey Valence and Brae", "Joey Valence", "Brae"),
+                                             ("Belle and Sebastian & Lisa Helps The Blind",
+                                              "Belle", "Sebastian"),
+                                             ("M|O|O|N", "M", "N"),
+                                             ("FUJI||||||||||TA", "FUJI", "TA")])
+def test_a_solo_artist_named_like_the_first_piece_moves_nothing(imported_conn, band, solo, ghost):
+    """Nezreka's 2nd review of #2153: the band's track credits the solo
+    artist named like its first piece (an old link by name), a ghost row
+    holds another piece. Neither proves a list across an "and", and an
+    unspaced pipe is part of the name"""
+    _album(imported_conn, _artist(imported_conn, solo), "Solo Record")
+    _artist(imported_conn, ghost)
+    album = _album(imported_conn, _artist(imported_conn, band), "Band Record", album_type="album")
+    track = _track(imported_conn, album, "Song", [solo], album_artist_tag=band)
+    _repair(imported_conn)
+    assert _album_of(imported_conn, track)["artist"] == band
+
+
 def test_a_locked_combined_credit_album_stays(imported_conn):
     _artist(imported_conn, "12th Planet")
     _artist(imported_conn, "PhaseOne")
