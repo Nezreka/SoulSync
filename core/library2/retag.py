@@ -961,6 +961,7 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
     """Policy adapter around effective metadata, diff and the partial writer."""
     from core.library2.paths import resolve_lib2_path
     from core.library2.tag_cache import read_tag_snapshot
+    from core.metadata.common import get_file_lock
     from core.tag_writer import write_tag_fields, write_tags_to_file, build_tag_diff, _multi_artist_write_enabled
     from core.repair_jobs.base import hand_tagged_path_keys, is_hand_tagged_path
     stats = {'written': 0, 'skipped': 0, 'failed': 0, 'errors': []}
@@ -1018,85 +1019,90 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                             # counted apart, like a lock: a caller can say why
                             stats['hand_tagged'] = stats.get('hand_tagged', 0) + 1
                             continue
-                    rg_written = False
-                    if fill_replaygain:
-                        if rg_keys is None:
-                            rg_keys = hand_tagged_path_keys(database)
-                        rg_written = loud.write_stored(database, file['id'], row['id'], file['path'],
-                                                       local=path, keys=rg_keys)
-                        stats['replaygain'] = stats.get('replaygain', 0) + int(rg_written)
-                    tags = read_tag_snapshot(path)
-                    if tags.get('error') and not legacy:
-                        raise ValueError(tags['error'])
-                    legacy_diff = build_tag_diff(tags, data) if legacy else []
-                    legacy_changed = bool(tags.get('error')) or any(item.get('changed') for item in legacy_diff)
-                    cover = None
-                    # #2046: tags open, artwork locked: the tags are written,
-                    # the cover in the file stays the one that was reviewed
-                    art_open = not (held and locks.blocks(
-                        'album', row['album_id'], 'artwork', 'Cover embed', known=held))
-                    if (art_open and policy['cover_art'] != 'skip' and
-                            ('fields' not in policy or 'cover_art' in policy['fields']) and
-                            (policy['cover_art'] == 'replace' or not tags.get('has_cover_art')
-                             or (legacy and (legacy_changed or index > 0)))):
-                        if row['album_id'] not in covers:
-                            # replace asks the user's cover sources first (3.6.1)
-                            covers[row['album_id']] = (
-                                (policy['cover_art'] == 'replace' and not legacy
-                                 and _preferred_cover_data(database, row['album_id'], data))
-                                or _album_cover_data(database, row['album_id']))
-                        cover = covers[row['album_id']]
-                    diff_data = {**data, 'thumb_url': 'resolved' if cover else None}
-                    if legacy:
-                        if not legacy_changed and not cover and index == 0:
+                    # Reorganize's mover holds the same lock: a move of this
+                    # file finishes first, or waits until the write is done
+                    with get_file_lock(path):
+                        if not os.path.exists(path):
+                            raise ValueError(f"File moved while it was being tagged: {file['path']}")
+                        rg_written = False
+                        if fill_replaygain:
+                            if rg_keys is None:
+                                rg_keys = hand_tagged_path_keys(database)
+                            rg_written = loud.write_stored(database, file['id'], row['id'], file['path'],
+                                                           local=path, keys=rg_keys)
+                            stats['replaygain'] = stats.get('replaygain', 0) + int(rg_written)
+                        tags = read_tag_snapshot(path)
+                        if tags.get('error') and not legacy:
+                            raise ValueError(tags['error'])
+                        legacy_diff = build_tag_diff(tags, data) if legacy else []
+                        legacy_changed = bool(tags.get('error')) or any(item.get('changed') for item in legacy_diff)
+                        cover = None
+                        # #2046: tags open, artwork locked: the tags are written,
+                        # the cover in the file stays the one that was reviewed
+                        art_open = not (held and locks.blocks(
+                            'album', row['album_id'], 'artwork', 'Cover embed', known=held))
+                        if (art_open and policy['cover_art'] != 'skip' and
+                                ('fields' not in policy or 'cover_art' in policy['fields']) and
+                                (policy['cover_art'] == 'replace' or not tags.get('has_cover_art')
+                                 or (legacy and (legacy_changed or index > 0)))):
+                            if row['album_id'] not in covers:
+                                # replace asks the user's cover sources first (3.6.1)
+                                covers[row['album_id']] = (
+                                    (policy['cover_art'] == 'replace' and not legacy
+                                     and _preferred_cover_data(database, row['album_id'], data))
+                                    or _album_cover_data(database, row['album_id']))
+                            cover = covers[row['album_id']]
+                        diff_data = {**data, 'thumb_url': 'resolved' if cover else None}
+                        if legacy:
+                            if not legacy_changed and not cover and index == 0:
+                                _persist_file_tags(database, file['id'], tags)
+                                stats['written' if rg_written else 'skipped'] += 1
+                                continue
+                            result = write_tags_to_file(path, data, embed_cover=bool(cover), cover_data=cover)
+                            if result.get('success'):
+                                stats['written'] += 1
+                                after = read_tag_snapshot(path)
+                                if changes is not None:
+                                    changes.append(_change_record(
+                                        file, legacy_diff,
+                                        {i['file_key']: i.get('db_value') for i in legacy_diff if i.get('changed')},
+                                        tags, after, cover))
+                                _persist_file_tags(database, file['id'], after)
+                            else:
+                                stats['failed'] += 1
+                                stats['errors'].append({'track_id': row['id'], 'file_id': file['id'], 'error': result.get('error') or 'Tag write failed'})
+                            continue
+                        diff = _policy_diff(tags, diff_data, policy)
+                        from core.metadata.source import known_source_id_tags
+                        sources = known_source_id_tags(data) if data.get('known_source_ids') else {}
+                        fields = {}
+                        for item in diff:
+                            key = item['file_key']
+                            if not item.get('changed') or key == 'cover_art':
+                                continue
+                            value = sources.get(key) if key in sources else data.get(_POLICY_DATA_KEYS.get(key, key))
+                            if key == 'year':
+                                value = data.get('release_date') or value
+                            if key == 'artist':
+                                value = value or data.get('artist_name')
+                            if value is not None:
+                                fields[key] = value
+                        clear = [tag for tag in policy.get('clear') or ()
+                                 if tag not in sources and (tags.get('source_ids') or {}).get(tag)]
+                        if not fields and not cover and not clear:
                             _persist_file_tags(database, file['id'], tags)
                             stats['written' if rg_written else 'skipped'] += 1
                             continue
-                        result = write_tags_to_file(path, data, embed_cover=bool(cover), cover_data=cover)
-                        if result.get('success'):
-                            stats['written'] += 1
-                            after = read_tag_snapshot(path)
-                            if changes is not None:
-                                changes.append(_change_record(
-                                    file, legacy_diff,
-                                    {i['file_key']: i.get('db_value') for i in legacy_diff if i.get('changed')},
-                                    tags, after, cover))
-                            _persist_file_tags(database, file['id'], after)
-                        else:
+                        result = write_tag_fields(path, fields, cover_data=cover, clear=clear)
+                        if not result.get('success'):
                             stats['failed'] += 1
-                            stats['errors'].append({'track_id': row['id'], 'file_id': file['id'], 'error': result.get('error') or 'Tag write failed'})
-                        continue
-                    diff = _policy_diff(tags, diff_data, policy)
-                    from core.metadata.source import known_source_id_tags
-                    sources = known_source_id_tags(data) if data.get('known_source_ids') else {}
-                    fields = {}
-                    for item in diff:
-                        key = item['file_key']
-                        if not item.get('changed') or key == 'cover_art':
+                            stats['errors'].append({'track_id': row['id'], 'file_id': file['id'], 'error': result.get('error')})
                             continue
-                        value = sources.get(key) if key in sources else data.get(_POLICY_DATA_KEYS.get(key, key))
-                        if key == 'year':
-                            value = data.get('release_date') or value
-                        if key == 'artist':
-                            value = value or data.get('artist_name')
-                        if value is not None:
-                            fields[key] = value
-                    clear = [tag for tag in policy.get('clear') or ()
-                             if tag not in sources and (tags.get('source_ids') or {}).get(tag)]
-                    if not fields and not cover and not clear:
-                        _persist_file_tags(database, file['id'], tags)
-                        stats['written' if rg_written else 'skipped'] += 1
-                        continue
-                    result = write_tag_fields(path, fields, cover_data=cover, clear=clear)
-                    if not result.get('success'):
-                        stats['failed'] += 1
-                        stats['errors'].append({'track_id': row['id'], 'file_id': file['id'], 'error': result.get('error')})
-                        continue
-                    stats['written'] += 1
-                    after = read_tag_snapshot(path)
-                    if changes is not None:
-                        changes.append(_change_record(file, diff, fields, tags, after, cover))
-                    _persist_file_tags(database, file['id'], after)
+                        stats['written'] += 1
+                        after = read_tag_snapshot(path)
+                        if changes is not None:
+                            changes.append(_change_record(file, diff, fields, tags, after, cover))
+                        _persist_file_tags(database, file['id'], after)
                 except Exception as exc:
                     stats['failed'] += 1
                     stats['errors'].append({'track_id': row['id'], 'file_id': file['id'], 'error': str(exc)})

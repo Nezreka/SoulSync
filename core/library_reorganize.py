@@ -857,6 +857,22 @@ def _rename_track_in_place(
     current_abs: str, new_abs: str, *, sibling_paths=(), moved_paths=None,
     created_dirs: Optional[List[str]] = None,
 ) -> Tuple[bool, Optional[str]]:
+    """``_move_one_track_file`` under the file's lock (``get_file_lock``): a
+    tag write Re-tag or Fill empty tags runs on the same file finishes
+    first, or starts after the move and finds the file gone."""
+    if not current_abs:
+        return _move_one_track_file(current_abs, new_abs, sibling_paths=sibling_paths,
+                                    moved_paths=moved_paths, created_dirs=created_dirs)
+    from core.metadata.common import get_file_lock
+    with get_file_lock(current_abs):
+        return _move_one_track_file(current_abs, new_abs, sibling_paths=sibling_paths,
+                                    moved_paths=moved_paths, created_dirs=created_dirs)
+
+
+def _move_one_track_file(
+    current_abs: str, new_abs: str, *, sibling_paths=(), moved_paths=None,
+    created_dirs: Optional[List[str]] = None,
+) -> Tuple[bool, Optional[str]]:
     """Move ONE file from ``current_abs`` to ``new_abs`` in place — no copy, no re-tag,
     no post-processing. Creates the destination folder, carries explicitly supplied
     sibling-format files along with the renamed stem, and
