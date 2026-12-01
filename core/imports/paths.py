@@ -1140,6 +1140,18 @@ def auto_disc_folder(template: str, total_discs: int, disc_number: int, disc_lab
     return f"{disc_label} {disc_number}"
 
 
+def template_keeps_discs_in_one_folder(template: str) -> bool:
+    """Do all discs of an album share one folder under ``template``?
+
+    True when the disc is placed in the file name and in no folder segment, so
+    neither a "$disc" folder nor the auto "Disc N" folder splits the album.
+    Asked of the RAW template, like ``template_uses_disc_variable``.
+    """
+    parts = (template or "").replace("\\", "/").split("/")
+    return (template_uses_disc_variable(parts[-1])
+            and not any(template_uses_disc_variable(p) for p in parts[:-1]))
+
+
 _ALBUM_QUALITY_PINS: dict = {}
 _ALBUM_QUALITY_PINS_MAX = 2000
 _album_quality_lock = threading.Lock()
@@ -2011,6 +2023,12 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
         # that one folder is whichever disc landed first, so every later track
         # of a box set would be funneled into it — collapsing all discs into a
         # single disc folder and colliding same-numbered filenames.
+        # That does not hold when the template puts the disc in the FILE NAME
+        # and in no folder ("$album/$cdnum-$track - $title"): every disc then
+        # shares one folder by design, the resolver's one folder is the right
+        # one, and the disc number in the name keeps filenames apart. Skipping
+        # reuse there split the album instead — a missing track whose release
+        # carried another $year (a remaster) got a second album folder.
         # Reorganize disables reuse outright (`_no_album_folder_reuse`): its whole
         # job is to move albums OUT of the folder they currently sit in, and the
         # resolver would answer with exactly that folder — making every reorganize
@@ -2018,7 +2036,11 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
         # complaint from TheHomeGuy).
         reuse_folder = None
         _multi_disc_album = total_discs > 1 or disc_number > 1
-        if (filename_base and not _multi_disc_album
+        # only when the disc really renders: $cdnum/$disc are empty for an
+        # album that resolved to one disc, so a stray disc 2 keeps the skip.
+        _discs_share_one_folder = (
+            total_discs > 1 and template_keeps_discs_in_one_folder(album_template))
+        if (filename_base and (not _multi_disc_album or _discs_share_one_folder)
                 and raw_album_type not in ("compilation", "compile", "compilations")
                 and not context.get("_no_album_folder_reuse")):
             try:
