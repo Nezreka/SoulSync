@@ -236,7 +236,9 @@ function MoviePage() {
                   versions={copies.data}
                   currentId={id}
                   onPlay={(v) =>
-                    playItems([movieItem({ id: v.item_id, title: m.title, year: m.year }, v.file_id)])
+                    playItems([
+                      movieItem({ id: v.item_id, title: m.title, year: m.year }, v.file_id),
+                    ])
                   }
                 />
               </InfoPanel>
