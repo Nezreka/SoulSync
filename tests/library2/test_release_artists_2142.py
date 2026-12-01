@@ -513,6 +513,33 @@ def test_the_start_reads_only_the_albums_whose_files_changed(legacy_db, imported
     assert seen[-1] is None
 
 
+def test_an_album_unlocked_after_the_pass_moves_on_the_next_start(legacy_db, imported_conn,
+                                                                   monkeypatch):
+    """the start reads only changed albums, and an unlock changes no file:
+    the albums a lock held are read again on every start"""
+    from core.library2 import bootstrap, locks
+    monkeypatch.setattr(bootstrap, "get_state", lambda db: {"status": "done"})
+    host = _artist(imported_conn, "16BL")
+    rampa = _artist(imported_conn, "Rampa")
+    split = _album(imported_conn, rampa, "Anjunadeep Open Air Prague")
+    _track(imported_conn, split, "Tell Me Are We", [(rampa, "primary")], album_artist_tag="16BL")
+    imported_conn.execute(locks.LIB2_ENTITY_LOCKS_DDL)
+    locks.set_lock(imported_conn, "album", split, ["match"])
+    imported_conn.commit()
+
+    bootstrap._rehome_track_lead_releases(legacy_db, imported_conn)
+    bootstrap._rehome_track_lead_releases(legacy_db, imported_conn)
+    assert imported_conn.execute("SELECT primary_artist_id FROM lib2_albums WHERE id=?",
+                                 (split,)).fetchone()[0] == rampa
+    locks.clear_lock(imported_conn, "album", split)
+    imported_conn.execute("UPDATE lib2_track_files SET updated_at='2000-01-01 00:00:00'")
+    imported_conn.commit()
+
+    assert bootstrap._rehome_track_lead_releases(legacy_db, imported_conn)["albums_moved"] == 1
+    assert imported_conn.execute("SELECT primary_artist_id FROM lib2_albums WHERE id=?",
+                                 (split,)).fetchone()[0] == host
+
+
 def test_an_unreadable_file_is_not_read_again_every_start(imported_conn):
     """a failed read stores its own sentinel (missing_tags_json 'null'):
     the start's repair doesn't go back to the file each time"""

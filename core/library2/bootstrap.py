@@ -50,7 +50,7 @@ import uuid
 import json
 from contextlib import closing
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Iterable, Optional
 
 from core.library2 import ADMIN_PROFILE_ID
 from core.library2.importer import ResumePoint
@@ -923,6 +923,11 @@ def _rehome_track_lead_releases(database: Any, conn: Any) -> Dict[str, int]:
             album_ids = [row[0] for row in conn.execute(
                 "SELECT DISTINCT album_id FROM lib2_tracks WHERE id IN"
                 " (SELECT track_id FROM lib2_track_files WHERE updated_at >= ?)", (since[0],))]
+            # and the albums a lock held last time: an unlock changes no file
+            conn.execute(f"CREATE TABLE IF NOT EXISTS {_REHOME_HELD} "
+                         "(album_id INTEGER PRIMARY KEY)")
+            album_ids = sorted(set(album_ids) | {row[0] for row in conn.execute(
+                f"SELECT album_id FROM {_REHOME_HELD}")})
             if len(album_ids) > _REHOME_SCOPE_MAX:
                 album_ids = None   # most of the library changed: one full pass
     if album_ids == []:
@@ -931,7 +936,7 @@ def _rehome_track_lead_releases(database: Any, conn: Any) -> Dict[str, int]:
         return {}
     stats = rehome_track_lead_releases(conn, album_ids=album_ids)
     track_ids = stats.pop("track_ids", [])
-    stats.pop("held", None)
+    _remember_rehome_held(conn, album_ids, stats.pop("held", None) or [])
     if track_ids:
         stats["files_followed_up"] = queue_findings_followup(
             conn, track_ids, reason="release_back_under_album_artist")
@@ -953,6 +958,23 @@ def _rehome_track_lead_releases(database: Any, conn: Any) -> Dict[str, int]:
 _REHOME_SEEN = "track_lead_releases_seen"
 #: more changed albums than this and the start runs one full pass instead
 _REHOME_SCOPE_MAX = 10000
+
+
+#: the albums a lock kept from the release repair: read again on every start
+_REHOME_HELD = "lib2_release_rehome_held"
+
+
+def _remember_rehome_held(conn: Any, scope: Any, held: Iterable[int]) -> None:
+    """the albums of this pass's scope (None: all) a lock kept, in place of
+    the ones the scope read"""
+    conn.execute(f"CREATE TABLE IF NOT EXISTS {_REHOME_HELD} (album_id INTEGER PRIMARY KEY)")
+    if scope is None:
+        conn.execute(f"DELETE FROM {_REHOME_HELD}")
+    else:
+        conn.executemany(f"DELETE FROM {_REHOME_HELD} WHERE album_id=?",
+                         [(int(a),) for a in scope])
+    conn.executemany(f"INSERT OR IGNORE INTO {_REHOME_HELD}(album_id) VALUES(?)",
+                     [(int(a),) for a in held])
 
 
 def _remember_rehome_mark(conn: Any, mark: Any) -> None:
