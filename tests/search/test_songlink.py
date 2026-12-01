@@ -1,8 +1,11 @@
-"""song.link / album.link: one lookup names the release on the services
-SoulSync reads, then the normal link handling takes over. No network here:
-song.link's answer is injected."""
+"""song.link / album.link: the release on the services SoulSync reads, then
+the normal link handling takes over. A short link is read off the link; any
+other share page is opened once and read from its own page data (the shape is
+song.link's real one, Dec 2026). No network here."""
 
 from __future__ import annotations
+
+import json
 
 import pytest
 
@@ -22,6 +25,10 @@ ANSWER = {
         "tidal": {"url": "https://listen.tidal.com/track/134858527"},
     },
 }
+
+
+# the real page fetch, kept for the one test that drives it through requests
+odesli.__dict__.setdefault("_fetch_real", odesli._fetch)
 
 
 @pytest.fixture(autouse=True)
@@ -59,6 +66,104 @@ def test_links_come_back_in_the_order_soulsync_tries_them():
     assert odesli.links_from_answer({}) == [] and odesli.links_from_answer(None) == []
 
 
+SLUG = "https://song.link/the-weeknd/blinding-lights"
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("https://song.link/s/" + SPOTIFY_TRACK, "https://open.spotify.com/track/" + SPOTIFY_TRACK),
+    ("https://album.link/s/4yP0hdKOZPNshxUOjY0cZj", "https://open.spotify.com/album/4yP0hdKOZPNshxUOjY0cZj"),
+    ("https://artist.link/s/1Xyo4u8uXC1ZmMpatF05PJ", "https://open.spotify.com/artist/1Xyo4u8uXC1ZmMpatF05PJ"),
+    ("https://song.link/i/1499378615", "https://music.apple.com/us/song/1499378615"),
+    ("song.link/us/i/1499378615", "https://music.apple.com/us/song/1499378615"),
+    ("https://album.link/i/1499378108", "https://music.apple.com/us/album/1499378108"),
+    ("https://song.link/s/tooshort", None),
+    ("https://song.link/i/notdigits", None),
+    ("https://song.link/d/908604612", None),        # not a code we can read off
+    (SLUG, None),
+    ("https://odesli.co/abc123", None),
+])
+def test_short_links_are_read_off_the_link(text, expected):
+    assert odesli.short_link(text) == expected
+
+
+def test_a_short_links_own_service_comes_first_then_the_pages():
+    link = "https://song.link/s/" + SPOTIFY_TRACK
+    assert odesli.expand(link, fetch=lambda u: ANSWER) == [
+        "https://open.spotify.com/track/" + SPOTIFY_TRACK,     # once, not twice
+        "https://geo.music.apple.com/us/album/_/1499378108?i=1499378615&mt=1&app=music",
+        "https://www.deezer.com/track/908604612",
+        "https://listen.tidal.com/track/134858527",
+    ]
+
+
+def test_a_short_link_still_works_when_the_page_cant_be_read():
+    assert odesli.expand("https://song.link/s/" + SPOTIFY_TRACK, fetch=lambda u: None) == [
+        "https://open.spotify.com/track/" + SPOTIFY_TRACK]
+
+
+def test_a_short_link_without_spotify_set_up_uses_deezer(monkeypatch):
+    monkeypatch.setattr(odesli, "_fetch", lambda url: ANSWER)
+    deezer = _FakeClient(track={"id": "908604612", "name": "Blinding Lights", "artists": ["The Weeknd"]})
+    res = by_id.resolve_identifier("https://song.link/s/" + SPOTIFY_TRACK, deps=None,
+                                   client_resolver=_resolver_from({"deezer": deezer}))
+    assert res["available"] is True and res["source"] == "deezer"
+
+
+def _page(links):
+    data = {"props": {"pageProps": {"pageData": {"sections": [
+        {"title": "Blinding Lights", "artistName": "The Weeknd"},
+        {"displayName": "Listen", "sectionId": "section|auto|links|listen", "show": True,
+         "links": links},
+        {"displayName": "Buy", "sectionId": "section|auto|links|buy", "show": True,
+         "links": [{"platform": "amazonStore", "url": "https://amazon.com/dp/B084WKYYC3"}]},
+    ]}}}}
+    return ('<html><body><script id="__NEXT_DATA__" type="application/json">'
+            + json.dumps(data) + "</script></body></html>")
+
+
+REAL_LINKS = [   # as song.link's page lists them: unavailable services carry no url
+    {"displayName": "Spotify", "platform": "spotify", "show": True,
+     "url": "https://open.spotify.com/track/" + SPOTIFY_TRACK},
+    {"displayName": "Apple Music", "platform": "appleMusic", "show": True},
+    {"displayName": "YouTube", "platform": "youtube", "show": True},
+    {"displayName": "Deezer", "platform": "deezer", "show": True,
+     "url": "https://www.deezer.com/track/908604612"},
+    {"displayName": "Amazon Music", "platform": "amazonMusic", "show": True,
+     "url": "https://music.amazon.com/albums/B084WLWSLG?trackAsin=B084WKYYC3"},
+    {"displayName": "TIDAL", "platform": "tidal", "show": True,
+     "url": "https://listen.tidal.com/track/155056940"},
+]
+
+
+def test_a_share_page_is_read_from_its_own_data():
+    answer = odesli.answer_from_page(_page(REAL_LINKS))
+    assert odesli.links_from_answer(answer) == [
+        "https://open.spotify.com/track/" + SPOTIFY_TRACK,
+        "https://www.deezer.com/track/908604612",
+        "https://listen.tidal.com/track/155056940",
+        "https://music.amazon.com/albums/B084WLWSLG?trackAsin=B084WKYYC3",
+    ]
+    assert odesli.answer_from_page("<html>nothing here</html>") is None
+    assert odesli.answer_from_page('<script id="__NEXT_DATA__">{"props": 1}</script>') is None
+
+
+def test_the_page_is_fetched_once_with_a_browser_like_agent(monkeypatch):
+    import requests
+    seen = []
+
+    class _R:
+        ok, status_code, text = True, 200, _page(REAL_LINKS)
+
+    def get(url, **kw):
+        seen.append((url, kw.get("headers", {}).get("Accept")))
+        return _R()
+    monkeypatch.setattr(odesli, "_fetch", odesli.__dict__["_fetch_real"])
+    monkeypatch.setattr(requests, "get", get)
+    links = odesli.expand(SLUG)
+    assert links[0] == "https://open.spotify.com/track/" + SPOTIFY_TRACK
+    assert seen == [(SLUG, "text/html")]
+
+
 def test_an_answer_is_kept_and_a_failed_lookup_is_not():
     asked = []
 
@@ -66,7 +171,7 @@ def test_an_answer_is_kept_and_a_failed_lookup_is_not():
         asked.append(url)
         return ANSWER if len(asked) > 1 else None   # the first lookup fails
 
-    link = "https://song.link/s/" + SPOTIFY_TRACK
+    link = SLUG
     assert odesli.expand(link, fetch=fetch) == []      # failed: not kept
     assert odesli.expand(link, fetch=fetch)[0].startswith("https://open.spotify.com")
     assert odesli.expand(link, fetch=fetch)            # kept: not asked a third time
@@ -76,7 +181,7 @@ def test_an_answer_is_kept_and_a_failed_lookup_is_not():
 def test_a_lookup_that_raises_is_a_miss():
     def boom(url):
         raise TimeoutError("slow")
-    assert odesli.expand("https://song.link/s/x", fetch=boom) == []
+    assert odesli.expand(SLUG, fetch=boom) == []
 
 
 def test_ordinary_text_is_never_sent():
@@ -100,7 +205,7 @@ def test_search_by_link_falls_to_the_next_service(monkeypatch):
     # spotify isn't set up here: apple music answers
     monkeypatch.setattr(odesli, "_fetch", lambda url: ANSWER)
     apple = _FakeClient(track={"id": "1499378615", "name": "Blinding Lights", "artists": ["The Weeknd"]})
-    res = by_id.resolve_identifier("https://song.link/s/" + SPOTIFY_TRACK, deps=None,
+    res = by_id.resolve_identifier(SLUG, deps=None,
                                    client_resolver=_resolver_from({"itunes": apple}))
     assert res["available"] is True and res["source"] == "itunes"
     assert apple.track_calls == ["1499378615"]
@@ -108,7 +213,7 @@ def test_search_by_link_falls_to_the_next_service(monkeypatch):
 
 def test_search_by_link_says_so_when_song_link_has_nothing(monkeypatch):
     monkeypatch.setattr(odesli, "_fetch", lambda url: {"linksByPlatform": {}})
-    res = by_id.resolve_identifier("https://song.link/s/x", deps=None,
+    res = by_id.resolve_identifier(SLUG, deps=None,
                                    client_resolver=_resolver_from({}))
     assert res["available"] is False and "song.link" in res["message"]
 

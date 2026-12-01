@@ -17,7 +17,7 @@ With nothing typed, the page offers browse tiles (Top trending, New releases and
 
 ## Paste a link
 
-Paste a Spotify, Apple Music, Deezer or MusicBrainz link (or a MusicBrainz id) into the search box and SoulSync opens that exact song, album or artist on its own service. A **song.link** or **album.link** page works too: SoulSync asks song.link once which song it is, then opens it on Spotify, Apple Music or Deezer, whichever you have set up. Only the pasted link is sent to song.link, and its answer is kept for an hour.
+Paste a Spotify, Apple Music, Deezer or MusicBrainz link (or a MusicBrainz id) into the search box and SoulSync opens that exact song, album or artist on its own service. A **song.link** or **album.link** link works too: SoulSync opens that page once, reads which song or album it is, and opens it on Spotify, Apple Music or Deezer, whichever you have set up. Only the pasted link is opened, and what it says is kept for an hour.
 
 ## Result categories
 
