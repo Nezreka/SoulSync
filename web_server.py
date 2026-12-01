@@ -18617,14 +18617,10 @@ def server_playlist_align(playlist_id):
             return jsonify({"success": False,
                             "error": "Align isn't supported on this server yet"}), 400
 
-        # Current playlist track ids (in current server order) — per server.
-        if active_server == 'navidrome':
-            current_tracks = client.get_playlist_tracks(playlist_id) or []
-            current_ids = [str(t.ratingKey) for t in current_tracks if getattr(t, 'ratingKey', None)]
-        elif active_server == 'plex':
-            current_ids = client.get_playlist_track_ids(playlist_id, playlist_name)
-        else:  # jellyfin
-            current_ids = client.get_playlist_track_ids(playlist_id)
+        # current track ids in server order, and the rewrite: the same reads
+        # and writes the sync of your own playlists uses (#2374)
+        from core.sync.playlist_order import server_playlist_ids, write_server_order
+        current_ids = server_playlist_ids(active_server, client, playlist_id, playlist_name)
 
         from core.sync.playlist_edit import plan_align_rewrite
         ordered = plan_align_rewrite(current_ids, matched_ids, keep_extras=keep_extras)
@@ -18632,10 +18628,7 @@ def server_playlist_align(playlist_id):
             return jsonify({"success": False,
                             "error": "Playlist changed on the server — reload and try again"}), 409
 
-        if active_server == 'navidrome':
-            ok = client.rewrite_playlist_order(playlist_id, playlist_name, ordered)
-        else:  # plex / jellyfin — in-place reorder
-            ok = client.reorder_playlist(playlist_id, playlist_name, ordered)
+        ok = write_server_order(active_server, client, playlist_id, playlist_name, ordered)
         if not ok:
             return jsonify({"success": False, "error": "Failed to reorder playlist"}), 500
         return jsonify({"success": True, "track_count": len(ordered),
