@@ -1,0 +1,78 @@
+"""the remote access port (core/connect/rendezvous.py) is open to the
+internet. a browser that comes in with no paired device must not get the
+profile picker or open a profile there, unless signing in is required. paired
+apps, pairing itself and the home address are unchanged."""
+
+from __future__ import annotations
+
+import pytest
+
+web_server = pytest.importorskip("web_server")
+
+from core.connect import device_tokens as T  # noqa: E402
+from core.connect.rendezvous import CONNECT_ENVIRON_KEY, mark_connect  # noqa: E402
+
+REMOTE = {CONNECT_ENVIRON_KEY: True}
+
+
+@pytest.fixture(autouse=True)
+def _login_off(monkeypatch):
+    monkeypatch.setattr(web_server, "_require_login_enabled", lambda: False)
+    T._reset_for_tests()
+
+
+def _anon():
+    c = web_server.app.test_client()
+    with c.session_transaction() as s:
+        s.clear()
+    return c
+
+
+def test_a_browser_gets_no_picker_and_opens_no_profile():
+    c = _anon()
+    r = c.get("/", environ_overrides=REMOTE, headers={"Accept": "text/html", "Sec-Fetch-Mode": "navigate"})
+    assert r.status_code == 403 and b"Require login" in r.data
+    r = c.get("/api/profiles", environ_overrides=REMOTE)
+    assert r.status_code == 403 and r.get_json()["error"] == "remote_browser_needs_login"
+    r = c.post("/api/profiles/select", json={"profile_id": 1}, environ_overrides=REMOTE)
+    assert r.status_code == 403
+    with c.session_transaction() as s:
+        assert "profile_id" not in s
+
+
+def test_a_signed_in_cookie_doesnt_get_round_it():
+    c = _anon()
+    with c.session_transaction() as s:
+        s["profile_id"] = 1
+    assert c.get("/api/profiles", environ_overrides=REMOTE).status_code == 403
+
+
+def test_home_is_unchanged():
+    assert _anon().get("/api/profiles").status_code != 403
+
+
+def test_paired_apps_and_pairing_still_work():
+    db = web_server.get_database()
+    token, _ = T.create(db, name="Phone")
+    c = _anon()
+    r = c.get("/api/devices/me", headers={"X-Device-Token": token}, environ_overrides=REMOTE)
+    assert r.status_code == 200
+    # pairing asks without a token
+    r = c.post("/api/devices/redeem", json={}, environ_overrides=REMOTE)
+    assert r.get_json().get("error") != "remote_browser_needs_login"
+
+
+def test_with_sign_in_required_a_browser_gets_the_sign_in_flow(monkeypatch):
+    monkeypatch.setattr(web_server, "_require_login_enabled", lambda: True)
+    r = _anon().get("/api/profiles", environ_overrides=REMOTE)
+    assert (r.get_json() or {}).get("error") != "remote_browser_needs_login"
+
+
+def test_the_listener_marks_its_requests():
+    seen = {}
+
+    def app(environ, start_response):
+        seen.update(environ)
+        return []
+    mark_connect(app)({}, lambda *a: None)
+    assert seen[CONNECT_ENVIRON_KEY] is True

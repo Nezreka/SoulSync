@@ -383,6 +383,20 @@ def start(get_database, config_manager, *, port: int | None = None) -> PresenceC
     return _client
 
 
+CONNECT_ENVIRON_KEY = "soulsync.via_connect"
+
+
+def mark_connect(app):
+    """the listener's requests, marked so the web app can tell them from a
+    home visit (web_server._connect_port_gate): this port is open to the
+    internet, so a browser with no paired device must not get the profile
+    picker here"""
+    def wrapped(environ, start_response):
+        environ[CONNECT_ENVIRON_KEY] = True
+        return app(environ, start_response)
+    return wrapped
+
+
 def _start_https_listener(app, store: CertificateStore, host: str, port: int) -> None:
     """Start (or restart on cert renewal) the dedicated Connect HTTPS listener."""
     global _https_server, _listener_error
@@ -398,7 +412,7 @@ def _start_https_listener(app, store: CertificateStore, host: str, port: int) ->
     from werkzeug.serving import make_server
 
     try:
-        srv = make_server(host, port, app, threaded=True, ssl_context=ctx)
+        srv = make_server(host, port, mark_connect(app), threaded=True, ssl_context=ctx)
     except OSError as exc:
         _listener_error = f"port {port} could not be opened: {exc}"[:200]
         raise
