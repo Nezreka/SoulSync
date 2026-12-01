@@ -22024,8 +22024,15 @@ def mirror_playlist_endpoint():
         if not all([source, source_playlist_id, name]):
             return jsonify({"error": "source, source_playlist_id, and name are required"}), 400
 
+        # #2379: an admin session or admin key may make the mirror for
+        # someone else (profile_id in the body, or X-Profile-Id). a member
+        # always gets their own, whatever they send.
+        from api.helpers import target_profile_or_error
+        profile_id, profile_err = target_profile_or_error(request, data.get('profile_id'))
+        if profile_err:
+            return profile_err
+
         database = get_database()
-        profile_id = get_current_profile_id()
 
         # #1656: refuse to REPLACE a non-empty mirror with an empty track
         # list. An empty payload is what a failed client-side fetch looks

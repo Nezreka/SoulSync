@@ -4382,6 +4382,7 @@ async function _openAutomationBuilder(editId) {
                 _autoBuilder.then = [{ type: a.notify_type, config: a.notify_config || {} }];
             }
             _autoBuilder.isSystem = !!a.is_system;
+            _autoBuilder.ownerId = a.is_system ? 1 : (a.profile_id || 1);
         } catch (err) { showToast('Failed to load automation', 'error'); return; }
     } else {
         _bEl('name').value = '';
@@ -4811,7 +4812,7 @@ function _renderBlockConfigFields(slotKey, blockType, config) {
         </div>
         <div class="config-row">
             <label><input type="checkbox" id="cfg-${slotKey}-all"${allChecked} onchange="_autoTogglePlaylistSelect('${slotKey}')"> Refresh all mirrored playlists</label>
-        </div>`;
+        </div>${_autoAllProfilesRowHtml(slotKey, config)}`;
     }
     if (blockType === 'sync_playlist') {
         const allChecked = config.all ? ' checked' : '';
@@ -4848,7 +4849,7 @@ function _renderBlockConfigFields(slotKey, blockType, config) {
         </div>
         <div class="config-row">
             <label><input type="checkbox" id="cfg-${slotKey}-all"${allChecked} onchange="_autoTogglePlaylistSelect('${slotKey}')"> Process all mirrored playlists</label>
-        </div>
+        </div>${_autoAllProfilesRowHtml(slotKey, config)}
         <div class="config-row">
             <label><input type="checkbox" id="cfg-${slotKey}-skip_wishlist"${skipWishlistChecked}> Skip wishlist processing</label>
         </div>
@@ -5226,6 +5227,39 @@ function _autoTogglePlaylistSelect(slotKey) {
     const allCb = document.getElementById('cfg-' + slotKey + '-all');
     const sel = document.getElementById('cfg-' + slotKey + '-playlist_id');
     if (sel) sel.disabled = allCb && allCb.checked;
+    // "for every profile" only means something on top of "all" (#2378)
+    const everyCb = document.getElementById('cfg-' + slotKey + '-all_profiles');
+    if (everyCb) everyCb.disabled = !(allCb && allCb.checked);
+}
+
+// #2378: an admin's "all" run can cover every profile's mirrored playlists.
+// shown to admins on their own (or a new) automation only: the server
+// ignores it on an automation a member owns, so it never shows there.
+function _autoCanRunEveryProfile() {
+    if (typeof currentProfile === 'undefined' || !currentProfile) return false;
+    if (!(currentProfile.is_admin || currentProfile.id === 1)) return false;
+    const owner = _autoBuilder.editId ? _autoBuilder.ownerId : currentProfile.id;
+    return owner === undefined || owner === null || Number(owner) === Number(currentProfile.id);
+}
+
+function _autoAllProfilesRowHtml(slotKey, config) {
+    if (!_autoCanRunEveryProfile()) return '';
+    const checked = config.all_profiles ? ' checked' : '';
+    const disabled = config.all ? '' : ' disabled';
+    return `
+        <div class="config-row">
+            <label><input type="checkbox" id="cfg-${slotKey}-all_profiles"${checked}${disabled}> For every profile</label>
+        </div>
+        <div class="config-row" style="color:rgba(255,255,255,0.35);font-size:11px;">Also runs every other profile's mirrored playlists, each synced as its owner. Left alone: disabled and guest profiles, a profile with its own all-playlists automation, and any playlist with its own schedule or with auto sync paused.</div>`;
+}
+
+// what the all_profiles box saves: its state when shown, else what the
+// automation already had (an edit that can't see the box doesn't clear it)
+function _autoReadAllProfiles(slotKey, slot) {
+    const cb = document.getElementById('cfg-' + slotKey + '-all_profiles');
+    if (cb) return cb.checked;
+    const prev = slot && slot.config;
+    return !!(prev && prev.all_profiles);
 }
 
 // --- Personalized Playlist Picker (multi-select kind+variant) ---
@@ -5402,6 +5436,7 @@ function _readPlacedConfig(slotKey) {
         return {
             playlist_id: document.getElementById('cfg-' + slotKey + '-playlist_id')?.value || '',
             all: allCb ? allCb.checked : false,
+            all_profiles: _autoReadAllProfiles(slotKey, data),
         };
     }
     if (type === 'sync_playlist') {
@@ -5424,6 +5459,7 @@ function _readPlacedConfig(slotKey) {
         return {
             playlist_id: document.getElementById('cfg-' + slotKey + '-playlist_id')?.value || '',
             all: allCb ? allCb.checked : false,
+            all_profiles: _autoReadAllProfiles(slotKey, data),
             skip_wishlist: skipWl ? skipWl.checked : false,
             sync_mode: document.getElementById('cfg-' + slotKey + '-sync_mode')?.value || '',
         };
