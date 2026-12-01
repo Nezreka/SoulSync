@@ -146,6 +146,15 @@ In the music library, `POST /api/library/v2/<entity>/<id>/search` (Automatic Sea
 
 Under a quality profile with `upgrade_whole_albums` on, Automatic Search and Enhance Quality never fetch one track of an album you own: the album is upgraded as one release in the background (the job result's `album_upgrades` counts them), or left as it is. `GET /api/quality-profile/album-upgrades?limit=` lists what those upgrades did, newest first: `{album_id, album_title, artist_name, outcome: upgraded|no_complete_release|skipped|failed, source, release, reason, tried, created_at}`.
 
+### Mirrored playlists for another profile (web UI routes, #2379)
+
+An admin session or an admin-scope API key can make and read mirrored playlists for any profile. A member always gets their own, whatever they send.
+
+- `POST /api/mirror-playlist` takes `{source, source_playlist_id, name, tracks, description?, owner?, image_url?, quality_profile_id?, profile_id?}`. `profile_id` (or the `X-Profile-Id` header) says whose mirror it is; left out, it is the caller's (profile 1 for a key). The mirror then syncs with that profile's media-server login.
+- `GET /api/mirrored-playlists` and `GET /api/mirrored-playlists/list` take `?profile_id=` or `X-Profile-Id` the same way.
+
+A `profile_id` that isn't a whole number, the guest, or a turned-off profile answers `400`; a profile that doesn't exist answers `404`. A read key can't call these routes. An admin key counts as an admin even with Require login on.
+
 ### Approved requests that wait for a release pick (web UI routes)
 
 Each kind (music, movies, TV, audiobooks) can be set to have an admin pick the release instead of grabbing the best match. Everything starts on automatic. Music videos, YouTube videos and podcast episodes always download right away.
