@@ -1177,22 +1177,23 @@ def _backfill_artist_name_keys(cursor: Any) -> int:
     ``name_key IS NULL``, which the index answers as a seek, so it costs
     nothing once the library is keyed.
     """
-    from core.library2.importer import NAME_FOLD_CHARS, NAME_FOLD_VERSION, normalize_name
+    from core.text.normalize import NAME_FOLD_VERSION
+    from core.text.normalize import artist_name_key as normalize_name
 
     rows = cursor.execute(
         "SELECT id, name FROM lib2_artists WHERE name_key IS NULL"
     ).fetchall()
     updates = [(normalize_name(row[1]), row[0]) for row in rows if row[1]]
-    # #2321: keys made before the fold still hold the hyphen or ordinal sign
-    # as typed. re-keyed once per fold version, so the scan is not every start
+    # keys made by an older version of the key (#2321: the fold; v2: comma
+    # spacing) are re-keyed once per version. every keyed row is read, so
+    # whatever the key's last change was, no stored key is left behind
     cursor.execute("CREATE TABLE IF NOT EXISTS _lib2_name_key_fold "
                    "(version INTEGER PRIMARY KEY, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
     if cursor.execute("SELECT 1 FROM _lib2_name_key_fold WHERE version=?",
                       (NAME_FOLD_VERSION,)).fetchone() is None:
-        glob = "*[" + NAME_FOLD_CHARS + "]*"
         for row in cursor.execute(
                 "SELECT id, name, name_key FROM lib2_artists "
-                "WHERE name_key IS NOT NULL AND name GLOB ?", (glob,)).fetchall():
+                "WHERE name_key IS NOT NULL AND name IS NOT NULL").fetchall():
             key = normalize_name(row[1])
             if key != row[2]:
                 updates.append((key, row[0]))

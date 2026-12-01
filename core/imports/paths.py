@@ -1877,9 +1877,9 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
             _album_artist_name = _artist_name
 
         # Check if the release or album artist indicates a compilation
+        from core.imports.compilation import is_various_artists_name
         if (not raw_album_type or raw_album_type == "album") and (
-            str(_album_artist_name or "").strip().lower() in ("various artists", "various", "va", "v.a.")
-            or str(artist_name or "").strip().lower() in ("various artists", "various", "va", "v.a.")
+            is_various_artists_name(_album_artist_name) or is_various_artists_name(artist_name)
         ):
             raw_album_type = "compilation"
             album_type_display = "Compilation"

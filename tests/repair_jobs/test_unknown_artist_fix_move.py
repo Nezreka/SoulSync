@@ -76,3 +76,23 @@ def test_the_setting_off_never_moves(setup):
 
     assert result["success"] is True and "reorganize" not in result
     assert setup.queued == []
+
+
+def test_fix_file_tags_writes_through_retags_own_writer(setup, monkeypatch):
+    """the identified artist, album and title reach the file through Library
+    Re-tag's writer (hand-tagged files and locks are its business), never a
+    tag codec of this job's"""
+    written = []
+    monkeypatch.setattr("core.library2.retag.write_approved",
+                        lambda db, tracks, fields, **kw: written.append((tracks, fields, kw))
+                        or {"written": 1, "skipped": 0, "failed": 0, "errors": []})
+    monkeypatch.setattr("core.tag_writer.write_tags_to_file",
+                        lambda *a, **k: pytest.fail("no tag codec of the job's own"))
+    setup.settings["fix_tags"] = True
+    track = _placeholder(setup, setup.transfer / "Unknown" / "song.flac")
+
+    result = setup.worker._fix_unknown_artist("track", f"lib2:{track}", None, DETAILS)
+
+    assert result["success"] is True and result["reorganize"] == "queued"
+    (tracks, fields, kw), = written
+    assert set(fields) >= {"title", "artist", "album"} and kw == {"cover": True}

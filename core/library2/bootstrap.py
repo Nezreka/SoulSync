@@ -837,10 +837,10 @@ def _fold_artist_twins_once(database: Any, conn: Any, *,
     state = get_state(database)
     if state.get("status") != "done":
         return {}
-    # "|2321": the name key now folds a unicode hyphen or ordinal sign and
-    # an alias-named row links to its artist, so a library merged before
-    # that runs it once more
-    key = f"{state.get('finished_at') or ''}|artist-twins|2321"
+    # once per version of the name key (#2321 and after): rows the start
+    # re-keyed may now share a key, so a library merged before runs it again
+    from core.text.normalize import NAME_FOLD_VERSION
+    key = f"{state.get('finished_at') or ''}|artist-twins|key-v{NAME_FOLD_VERSION}"
     conn.execute(f"CREATE TABLE IF NOT EXISTS {_SHARED_FILES_MARKER} "
                  "(import_finished_at TEXT PRIMARY KEY, "
                  "applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, folded INTEGER)")
@@ -896,26 +896,27 @@ def _split_same_named_releases(database: Any, conn: Any) -> Dict[str, int]:
     return {key: value for key, value in stats.items() if value}
 
 
-def _rehome_track_lead_releases_once(database: Any, conn: Any) -> Dict[str, int]:
-    """#2142: releases a download filed under its track's lead artist go back
-    under the album artist their files name, once the import is done. once:
-    it reads every live file's tag snapshot. commits."""
+def _rehome_track_lead_releases(database: Any, conn: Any) -> Dict[str, int]:
+    """#2142 / #2240: releases filed under a track's lead artist or under
+    their whole credit line go back under the artist their files name. every
+    start, not once: the proof is the files' tag snapshots, which keep
+    arriving, and a library the old filing split after a pass is found on the
+    next one (the v2 / v3 markers this kept were spent each time). the start
+    runs before the repair worker, so the moved files wait in the follow-up
+    queue (#2229's): the worker hands them to Re-tag and Reorganize as a
+    findings-only run when it is idle. commits."""
     if get_state(database).get("status") != "done":
         return {}
-    from core.library2.schema import _done_once, _mark_done
-    # v2 (#2239/#2240): runs again for a library v1 already passed, for a
-    # release filed under its whole credit line ("A, B & C") and the kind
-    # a moved single's folder took. the repair only moves what still fits.
-    # v3: wishlist adds before #2300 split compilations over their
-    # performers after v2 had run
-    name = "track_lead_releases_rehomed_v3"
-    if _done_once(conn.cursor(), name):
-        return {}
     from core.library2.release_artist_repair import rehome_track_lead_releases
+    from core.library2.various_artists_guard import queue_findings_followup
     stats = rehome_track_lead_releases(conn)
-    _mark_done(conn.cursor(), name)
+    track_ids = stats.pop("track_ids", [])
+    stats.pop("held", None)
+    if track_ids:
+        stats["files_followed_up"] = queue_findings_followup(
+            conn, track_ids, reason="release_back_under_album_artist")
     conn.commit()
-    if stats.get("albums_moved") or stats.get("albums_merged"):
+    if track_ids:
         logger.info("releases filed under a track's lead moved to their album artist: %s", stats)
         try:
             from core.library2.mirror_outbox import drain
@@ -970,7 +971,7 @@ def run_deferred_backfills(database: Any, *,
             except sqlite3.Error as exc:
                 logger.warning("same-named releases not split yet: %s", exc)
             try:
-                stats["track_lead_releases"] = _rehome_track_lead_releases_once(database, conn)
+                stats["track_lead_releases"] = _rehome_track_lead_releases(database, conn)
             except sqlite3.Error as exc:
                 logger.warning("releases filed under a track's lead not moved yet: %s", exc)
             # guests an older twin merge dropped from the kept album, once

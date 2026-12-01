@@ -262,9 +262,10 @@ def _library_album(database: Any, artist: str, album: str) -> Dict[str, Any]:
         return out
     try:
         with database._get_connection() as conn:
-            row = conn.execute(
-                "SELECT genres FROM lib2_artists WHERE LOWER(name) = LOWER(?) LIMIT 1",
-                (artist,)).fetchone()
+            from core.library2.artist_lookup import artist_ids_named
+            ids = artist_ids_named(conn, artist)
+            row = conn.execute("SELECT genres FROM lib2_artists WHERE id=?",
+                               (ids[0],)).fetchone() if ids else None
             if row and row[0]:
                 out["artist_genres"] = _json_list(row[0])
             if not album:
