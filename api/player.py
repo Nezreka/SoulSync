@@ -102,7 +102,16 @@ def put_progress():
             watched.mark(itype, iid)
         else:
             watched.sync_progress(itype, iid, row.get("position_seconds") or 0, row.get("duration_seconds"))
+    _social_progress(pid, row, body)
     return jsonify({"success": True, "progress": row})
+
+
+def _social_progress(pid, row, body):
+    """what someone sent this profile for the title is opened, or watched"""
+    from api.player_social import after_progress
+    meta = body.get("meta") if isinstance(body.get("meta"), dict) else {}
+    parent = meta.get("parent_id") or ((row.get("meta") or {}).get("parent_id") if isinstance(row, dict) else None)
+    after_progress(pid, body.get("item_type"), body.get("item_id"), bool(row.get("finished")), parent)
 
 
 @bp.route("/api/player/progress/lookup", methods=["POST"])
@@ -138,6 +147,7 @@ def finish_progress():
         return _bad(e)
     except Exception:  # noqa: BLE001
         return _failed("finish")
+    _social_progress(pid, dict(row or {}, finished=True), body)
     return jsonify({"success": True, "progress": row,
                     "watched": _mark_if_allowed(body.get("item_type"), body.get("item_id"))})
 
@@ -1876,7 +1886,9 @@ def list_notes(item_type, item_id):
     if not _may_see_title(item_type, item_id):
         return jsonify({"success": False, "error": "not_found", "message": "Nothing here."}), 404
     try:
-        return jsonify({"success": True, "notes": _with_people(notes.list_for(player_db(), pid, item_type, item_id))})
+        from core.player import social
+        got = notes.list_for(player_db(), pid, item_type, item_id)
+        return jsonify({"success": True, "notes": _with_people(social.with_reactions(player_db(), pid, got))})
     except notes.NoteError as e:
         return _bad(e)
     except Exception:  # noqa: BLE001
@@ -1897,11 +1909,21 @@ def add_note(item_type, item_id):
     body = request.get_json(silent=True) or {}
     try:
         note = notes.add(player_db(), pid, item_type, item_id, body.get("body"), body.get("at"),
-                         body.get("shared"))
+                         body.get("shared"), parent_id=body.get("parent_id"))
     except notes.NoteError as e:
         return _bad(e)
     except Exception:  # noqa: BLE001
         return _failed("note save", "Couldn't save that.")
+    if note.get("parent_id") is not None:
+        try:
+            from api.player_social import notify_reply
+            with player_db()._get_connection() as conn:
+                parent = notes._get(conn, note["parent_id"])
+            if parent:
+                notify_reply(parent, note, pid)
+        except Exception:  # noqa: BLE001 - the reply stands without its notification
+            logger.exception("notes: couldn't tell the comment's author about a reply")
+    note.update({"reactions": {}, "my_reactions": []})
     return jsonify({"success": True, "note": _with_people([note])[0]})
 
 

@@ -639,7 +639,24 @@ What's new for this profile (new episodes of shows it watches, well-rated films,
 
 - `GET /api/player/notes/<item_type>/<item_id>`: a title's notes: comments (no time; newest first) then marks (a moment in seconds; in time order). Yours, and what others shared. `item_type` is movie, show, episode, track, album, audiobook, youtube or podcast_episode. A title this profile may not see (its media access, its rating cap) is a 404.
 - `POST /api/player/notes/<item_type>/<item_id>` with `{body}` posts a comment (always shared, can't be empty), or with `{at, body?, shared?}` keeps a mark (a note is optional; yours alone unless `shared`). Up to 1000 characters.
+- `POST /api/player/notes/<item_type>/<item_id>` with `{body, parent_id}` replies to a comment on the same title (one level: not to a reply, not to a mark). The comment's author hears it (`comment_reply`). Deleting a comment deletes its replies.
 - `PATCH /api/player/note/<id>` with `{body?, shared?}`: your own note. `DELETE /api/player/note/<id>`: your own note, or for an admin anyone's shared one.
+- `POST /api/player/note/<id>/react` with `{emoji}`: add or take back a reaction on a comment or a reply. Comments and replies in the list carry `reactions` (`{emoji id: count}`) and `my_reactions`.
+
+#### Reactions, moments and send to
+
+The reactions are a fixed set of 18 animated emoji (Noto Animated Emoji by Google, CC BY 4.0), by id: joy, heart, fire, scream, sob, mindblown (the quick six), clap, hearteyes, skull, wow, hundred, popcorn, thinking, starstruck, party, yawn, heartbreak, sparkles. Anywhere an `emoji` is taken, the id or the emoji itself works. The guest takes no part.
+
+- `GET /api/player/social`: the reactions (`{id, codepoint, emoji, label}`), the `quick` six, the `attribution`, this profile's `prefs` (`see`: everyone, mine or off; `tell_sender`), `enabled` (false for the guest), `capped` (a profile with a rating cap sends no free text) and `unseen` (sent to you, not opened yet).
+- `PUT /api/player/social/prefs` with `{see?, tell_sender?}`. `see` is whose reactions show while you watch; `tell_sender` is whether someone who sent you something hears that you watched it.
+- `POST /api/player/social/react/<item_type>/<item_id>` with `{at, emoji}`: a reaction at a moment (seconds). The same reaction within 2 seconds of one you already made is that one (`merged`). Take one back with `DELETE /api/player/note/<id>`.
+- `GET /api/player/social/moments/<item_type>/<item_id>?duration=&buckets=`: the reactions you see (by `see`), each `{id, at, emoji, profile_id, name, mine}`; with a `duration`, `heat` (`buckets` slices, 20 to 400, 0 to 1) for the seek bar and `peaks` (up to 3 `{at, count, emoji}`: the moments people reacted to most). `activity` counts the people and reactions, `line` says it ("3 people reacted").
+- `GET /api/player/social/people`: who you can send to (everyone else, not the guest), the people you sent to most recently first.
+- `POST /api/player/social/send` with `{to: [profile ids], item: {item_type, item_id, title, subtitle?, artwork?, parent_id?}, at?, message?, emoji?}`: send a title, or a moment in it (`at`), with a note (up to 280 characters) and a reaction. Each person gets a `share` notification linking to `/player/shares/<id>`. Someone who can't see the title (a rating cap) is left out and named in `skipped`. 40 sends a day (8 for a capped profile). Sending the same title to the same person again replaces the one they haven't opened. `artwork` is a path on this server or an https picture.
+- `GET /api/player/social/inbox` (`?all=1` with watched ones): what was sent to you and you haven't played through, newest first, each with `from`, `seen`, `opened`, `finished`, `reply_emoji`. `GET /api/player/social/sent`: what you sent.
+- `GET /api/player/social/share/<id>`: one share, yours to or from (opening it marks it seen). `POST /api/player/social/seen` with `{ids?}` marks them seen.
+- `POST /api/player/social/share/<id>/reply` with `{emoji}`: answer what was sent with a reaction (the same one again takes it back); the sender hears it (`share_reply`). `DELETE /api/player/social/share/<id>` takes it off your list.
+- Playing something that was sent to you opens it; playing it through finishes it (an episode opens a show that was sent), and the sender hears it unless you turned `tell_sender` off.
 
 #### Guide channels and your lineup
 

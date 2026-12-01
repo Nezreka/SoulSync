@@ -5,6 +5,8 @@
   * a mark: a moment in a video or a song, with a note if you like (a
     bookmark: "the scene", "this solo"). yours alone unless you share it.
     marks show on the seek bar; a hover reads them, a click goes there
+  * a reaction: a mark with an emoji (core/player/social.py), shared
+  * a reply: a comment on a comment, one level deep (``parent_id``)
 
 one table, one shape: a mark is a note with a time. whether a viewer may
 see the title at all is the caller's call (the same rules as watching now).
@@ -44,8 +46,14 @@ def ensure_schema(db: Any) -> None:
                 created_at REAL NOT NULL,
                 edited_at REAL
             )""")
+        cols = {r[1] for r in conn.execute(f"PRAGMA table_info({TABLE})").fetchall()}
+        if "emoji" not in cols:
+            conn.execute(f"ALTER TABLE {TABLE} ADD COLUMN emoji TEXT")
+        if "parent_id" not in cols:
+            conn.execute(f"ALTER TABLE {TABLE} ADD COLUMN parent_id INTEGER")
         conn.execute(f"CREATE INDEX IF NOT EXISTS {TABLE}_item ON {TABLE} (item_type, item_id, created_at)")
         conn.execute(f"CREATE INDEX IF NOT EXISTS {TABLE}_profile ON {TABLE} (profile_id)")
+        conn.execute(f"CREATE INDEX IF NOT EXISTS {TABLE}_parent ON {TABLE} (parent_id)")
         conn.commit()
     _ready.add(key)
 
@@ -78,46 +86,68 @@ def _at(v: Any) -> Optional[float]:
 def _row(r, viewer_id: int) -> Dict[str, Any]:
     return {"id": r[0], "profile_id": r[1], "item_type": r[2], "item_id": r[3], "at": r[4],
             "body": r[5], "shared": bool(r[6]), "created_at": r[7], "edited_at": r[8],
-            "mine": int(r[1]) == int(viewer_id)}
+            "mine": int(r[1]) == int(viewer_id), "emoji": r[9], "parent_id": r[10]}
 
 
-COLS = "id, profile_id, item_type, item_id, at_seconds, body, shared, created_at, edited_at"
+COLS = "id, profile_id, item_type, item_id, at_seconds, body, shared, created_at, edited_at, emoji, parent_id"
 
 
 def list_for(db: Any, viewer_id: int, item_type: Any, item_id: Any) -> List[Dict[str, Any]]:
     """a title's notes the viewer may read: its own, and others' shared
-    ones. comments newest first, then marks in time order"""
+    ones. comments newest first, their replies oldest first, then marks in
+    time order. reactions (marks with an emoji) come from
+    core/player/social.py moments(), not here: a busy film has thousands"""
     kind, ident = _kind(item_type, item_id)
     ensure_schema(db)
     with db._get_connection() as conn:
         rows = conn.execute(
-            f"SELECT {COLS} FROM {TABLE} WHERE item_type = ? AND item_id = ? "
+            f"SELECT {COLS} FROM {TABLE} WHERE item_type = ? AND item_id = ? AND emoji IS NULL "
             "AND (profile_id = ? OR shared = 1) ORDER BY created_at DESC LIMIT ?",
             (kind, ident, int(viewer_id), MAX_PER_TITLE)).fetchall()
     notes = [_row(r, viewer_id) for r in rows]
-    comments = [n for n in notes if n["at"] is None]
+    comments = [n for n in notes if n["at"] is None and n["parent_id"] is None]
+    replies = sorted((n for n in notes if n["parent_id"] is not None), key=lambda n: n["created_at"])
     marks = sorted((n for n in notes if n["at"] is not None), key=lambda n: n["at"])
-    return comments + marks
+    return comments + replies + marks
 
 
 def add(db: Any, profile_id: int, item_type: Any, item_id: Any, body: Any = None,
-        at: Any = None, shared: Any = None, *, now: Optional[float] = None) -> Dict[str, Any]:
-    """a comment (no time: shared, and it has to say something) or a mark
-    (a time: a note is optional, yours alone unless shared)"""
+        at: Any = None, shared: Any = None, *, emoji: Optional[str] = None,
+        parent_id: Any = None, now: Optional[float] = None) -> Dict[str, Any]:
+    """a comment (no time: shared, and it has to say something), a mark (a
+    time: a note is optional, yours alone unless shared), a reaction (a mark
+    with an emoji, checked by the caller) or a reply (a comment on a comment
+    of the same title, one level)"""
     kind, ident = _kind(item_type, item_id)
     when = _at(at)
     text = _body(body, need=when is None)
     share = True if when is None else bool(shared)
+    if emoji is not None and when is None:
+        raise NoteError("a reaction needs a moment")
+    parent = None
+    if parent_id not in (None, ""):
+        if when is not None:
+            raise NoteError("a reply has no moment")
+        try:
+            parent = int(parent_id)
+        except (TypeError, ValueError):
+            raise NoteError("reply to what?") from None
     ensure_schema(db)
     t = time.time() if now is None else now
     with db._get_connection() as conn:
+        if parent is not None:
+            p = _get(conn, parent)
+            # only a comment (no moment, not itself a reply) on this title
+            if not p or p[2] != kind or p[3] != ident or p[4] is not None or p[10] is not None:
+                raise NoteError("that comment isn't there any more")
         count = conn.execute(f"SELECT COUNT(*) FROM {TABLE} WHERE profile_id = ? AND item_type = ? "
                              "AND item_id = ?", (int(profile_id), kind, ident)).fetchone()[0]
         if count >= MAX_PER_TITLE:
             raise NoteError("that's a lot of notes on one title: take some out first")
         cur = conn.execute(
-            f"INSERT INTO {TABLE} (profile_id, item_type, item_id, at_seconds, body, shared, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)", (int(profile_id), kind, ident, when, text, int(share), t))
+            f"INSERT INTO {TABLE} (profile_id, item_type, item_id, at_seconds, body, shared, created_at, "
+            "emoji, parent_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (int(profile_id), kind, ident, when, text, int(share), t, emoji, parent))
         conn.commit()
         row = conn.execute(f"SELECT {COLS} FROM {TABLE} WHERE id = ?", (cur.lastrowid,)).fetchone()
     return _row(row, profile_id)
@@ -157,6 +187,14 @@ def remove(db: Any, profile_id: int, note_id: Any, *, moderator: bool = False) -
             return False
         if int(r[1]) != int(profile_id) and not (moderator and r[6]):
             return False
-        conn.execute(f"DELETE FROM {TABLE} WHERE id = ?", (r[0],))
+        # a comment takes its replies along
+        gone = [r[0]] + [x[0] for x in conn.execute(f"SELECT id FROM {TABLE} WHERE parent_id = ?", (r[0],))]
+        conn.execute(f"DELETE FROM {TABLE} WHERE id IN (%s)" % ",".join("?" for _ in gone), gone)
         conn.commit()
-        return True
+    try:
+        from core.player import social
+        social.forget_note(db, gone)
+    except Exception:  # noqa: BLE001 - a stale reaction count is harmless
+        import logging
+        logging.getLogger("player.notes").debug("reactions on %s not cleared", gone, exc_info=True)
+    return True
