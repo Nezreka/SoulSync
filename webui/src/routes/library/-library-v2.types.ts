@@ -908,8 +908,10 @@ export interface LibraryV2UiPreferences {
   artist_page?: {
     header?: LibraryV2ArtistPageHeader;
     header_elsewhere?: LibraryV2ArtistPageHeader;
-    /** What the My Library view shows below the releases (all by default). */
+    /** What the My Library view shows around the releases (all by default). */
     library_sections?: Partial<Record<LibraryViewSection, boolean>>;
+    /** The same for the Discovery view. */
+    discovery_sections?: Partial<Record<LibraryViewSection, boolean>>;
     /** Add to playlist in the track table's Actions column. */
     add_to_playlist?: boolean;
   };
@@ -917,7 +919,10 @@ export interface LibraryV2UiPreferences {
 
 export type LibraryV2ArtistPageHeader = 'rich' | 'compact';
 
+/** The artist page's sections, in page order; each view picks its own. */
 export const LIBRARY_VIEW_SECTIONS = {
+  your_plays: 'You and the artist',
+  most_played: 'You play most',
   similar_artists: 'Similar Artists',
   concerts: 'Concerts',
 } as const;
@@ -930,5 +935,7 @@ export const ARTIST_TOOLBAR_BUTTONS = {
   refresh_scan: 'Refresh & Scan',
   history: 'History',
   artist_settings: 'Artist Settings',
+  review_lock: 'Lock',
+  rename_hint: 'To rename',
 } as const;
 export type ArtistToolbarButton = keyof typeof ARTIST_TOOLBAR_BUTTONS;

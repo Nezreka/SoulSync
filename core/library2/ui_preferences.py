@@ -144,15 +144,20 @@ DEFAULT_PREFERENCES: Dict[str, Any] = {
         "refresh_scan": True,
         "history": True,
         "artist_settings": True,
+        "review_lock": True,
+        "rename_hint": True,
     },
     # Which header an artist opens with ("rich" / "compact"): coming from the
     # library, and coming from anywhere else (search, discover, the dashboard).
-    # Then what the artist's My Library view shows below its releases, and
-    # whether the track table's Actions column offers Add to playlist.
+    # Then which sections the artist's My Library and Discovery views show,
+    # and whether the track table's Actions column offers Add to playlist.
     "artist_page": {
         "header": "rich",
         "header_elsewhere": "rich",
-        "library_sections": {"similar_artists": True, "concerts": True},
+        "library_sections": {"your_plays": True, "most_played": True,
+                             "similar_artists": True, "concerts": True},
+        "discovery_sections": {"your_plays": True, "most_played": True,
+                               "similar_artists": True, "concerts": True},
         "add_to_playlist": True,
     },
 }
