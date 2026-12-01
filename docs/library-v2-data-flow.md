@@ -129,8 +129,7 @@ Scoped operations already available:
   few fields of many files without opening them
 - `mb_recordings.recording_answer(conn, track_id, mbid, client)`: what
   MusicBrainz says a recording id is, stored and reused
-- `release_artist_repair.join_split_release(conn, album_ids, album_artist)`:
-  one release the catalogue holds as several albums, joined
+
 
 Split Artists is the reference: it scans library artists, decides with the
 credit kernel (stored credits, the credit fetcher on request, album anchors,
@@ -286,14 +285,19 @@ Stone song).
 ## Existing migration boundary
 
 This document defines the required architecture, not a claim that all older
-jobs already comply. One job writes tags on its own, and rightly:
+jobs already comply. These still write tags on their own:
 
+- Album Tag Consistency's split findings (#2072): one release the library
+  holds as several albums gets the same album tags in all its files (the
+  majority's), so a media server shows one album, while the library keeps
+  several. Re-tag has nothing to write there; settling which release they
+  are in the library is its own change
 - Untagged Downloads: right for files outside the library (staging); a
   library file belongs to Re-tag
 
 Path Mismatch is Reorganize's own finding and stays its writer. Track Number
-Repair, Album Release Year, MBID Mismatch, Album Tag Consistency and
-Compilation Origins heal the catalogue and hand the files to Re-tag and
+Repair, Album Release Year, MBID Mismatch, Album Tag Consistency (one album)
+and Compilation Origins heal the catalogue and hand the files to Re-tag and
 Reorganize since the follow-up to #2372; Fix Unknown Artists, the BPM apply,
 AcoustID mismatch "retag" and the release repair (#2142) since #2372. The map
 of who calls whom is in [library-v2-job-map.md](library-v2-job-map.md).

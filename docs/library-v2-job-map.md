@@ -67,7 +67,6 @@ flowchart LR
         NK["🔷 artist_name_key · #2372"]:::prev
         SD["🟣 retag.stored_differences<br/>does a file differ from the library?"]:::thispr
         RN["🟣 release_numbering<br/>where does the release place a track?"]:::thispr
-        JS["🟣 join_split_release<br/>one release held as several albums"]:::thispr
         PM["⚙️ project_metadata"]:::owner
         BP["⚙️ build_final_path_for_track"]:::owner
         UFT["⚙️ tags_to_library.apply<br/>a track onto another album"]:::owner
@@ -79,7 +78,7 @@ flowchart LR
         TNR["🟣 Track Number Repair<br/>the library's numbering"]:::thispr
         ARY["🟣 Album Release Year<br/>year, original release date"]:::thispr
         MBID["🟣 MBID Mismatch<br/>the library's MusicBrainz ids"]:::thispr
-        ATC["🟣 Album Tag Consistency<br/>files vs library, split releases"]:::thispr
+        ATC["🟣 Album Tag Consistency<br/>files vs library (one album)"]:::thispr
         CO["🟣 Compilation Origins<br/>songs to their original albums"]:::thispr
     end
 
@@ -98,7 +97,6 @@ flowchart LR
     MBID & ATC --> SD
     ARY --> MBY
     ARY --> SD
-    ATC --> JS
     SA -- "request_projection" --> RT & RO
     RR -- "write_approved · queue" --> RT & RO
     TNR & ARY & ATC -- "follow_approved:<br/>tags + Reorganize queue" --> RT & RO
@@ -114,7 +112,8 @@ Every box carries its status twice, as a colour and as a symbol, so it reads
 the same in light and dark mode. Fetchers that run on their own (the
 enrichment workers, the library scan, the server sync) are left out: they
 store evidence and nothing in this map changes them. Nobody but Re-tag and
-Reorganize writes a tag or moves a library file now.
+Reorganize moves a library file now, and only Album Tag Consistency's split
+findings (#2072) still write tags themselves.
 
 ## One heal, start to finish
 
@@ -210,10 +209,9 @@ nothing a person reviewed, so it records and the heal that would use it
 asks.
 
 🟣 This PR: Track Number Repair, MBID Mismatch and Album Release Year change
-the library now, so their lock scope (`JOB_LOCK_SCOPE`) is `metadata`, and
-their file writes pass Gate 2 like every other. Album Tag Consistency's join
-of a split release refuses any locked piece (`join_split_release`), as the
-release repair does.
+the library now, so their lock scope (`JOB_LOCK_SCOPE`) is `metadata`;
+Compilation Origins moves songs between albums, so its scope is `match`.
+Their file writes pass Gate 2 like every other.
 
 ## Job by job
 
@@ -235,7 +233,8 @@ release repair does.
 | Track Number Repair | read every file's number, wrote the number tags with its own codec and renamed the file; after a download it walked the album folders with its own provider cascade | heals the library's numbering from the owning edition or a stored complete tracklist (a hand-set number wins); the files follow through `follow_approved` (number tags, Reorganize names the file); a download batch asks for a scoped run | 🟣 this PR |
 | Album Release Year | asked MusicBrainz about every album on every run, wrote ORIGINALDATE / DATE with its own codec, renamed the album folder itself | the answer is a stored provider snapshot; heals `original_release_date` (new, album and song #2053) and, with Update Date Tag, the album's year as a reasoned edit a provider refresh does not undo (a year set by hand is kept); Re-tag projects ORIGINALDATE / ORIGINALYEAR, Reorganize names the folder | 🟣 this PR |
 | MBID Mismatch | read every file's ids, asked MusicBrainz about every embedded id on every run, stripped / rewrote tags with its own codec | checks the library's recording id once (`mb_recordings`, stored); a wrong id is cleared in the library, Re-tag takes it out of the files (`write_approved(clear=...)`); an album's files with another release id get the library's | 🟣 this PR |
-| Album Tag Consistency | opened every file, took the majority as the truth and wrote it with its own codec; a split release got the same tags while the library stayed split | reads the stored snapshots; the library is the reference (`stored_differences`), applying hands those tags to Re-tag; a split release is joined in the library first (`join_split_release`), then Re-tag and Reorganize bring the files | 🟣 this PR |
+| Album Tag Consistency (one album) | opened every file, took the majority as the truth and wrote it with its own codec | reads the stored snapshots; the library is the reference (`stored_differences`), applying hands those tags to Re-tag | 🟣 this PR |
+| Album Tag Consistency (a release split over several albums, #2072) | writes the majority's album tags into all their files so a media server shows one album; the library keeps several | unchanged: Re-tag has nothing to write while the library holds several albums. Settling which release they are in the library is its own change | 🚧 to do |
 | Compilation Origins | asked MusicBrainz about every compilation every run; wrote the original album into the song's tags with its own call, then the library followed the file | the answer is a stored provider snapshot; the library moves first (Use File Tags' move, handed the reviewed values: the original album under the same artist), then Re-tag writes album, date, numbers and release id, Reorganize files it | 🟣 this PR |
 
 ## Why this is the better architecture
@@ -364,7 +363,7 @@ MusicBrainz through stored answers too now (the recording check, the release
 year), so a second run asks nobody. The music files show
 twice, as a source the scan reads and as what the writers write. The import is the one
 writer of a file that isn't in the library yet. Inside the library only
-Re-tag and Reorganize touch a file.
+Re-tag and Reorganize touch a file, apart from the #2072 split findings' tag write.
 Every arrow into the catalogue or onto a file passes the lock gates above.
 
 ## What this PR moved, and what is left
@@ -397,9 +396,8 @@ What changes for users, job by job:
   release id, not the majority's (an album the library has no MusicBrainz
   release for is left alone).
 - **Album Tag Consistency** writes the library's album, album artist and
-  release id, not the majority's. A split release is joined into one album
-  in the library on apply (a compilation under the album artist its files
-  name, else Various Artists); a locked album is never joined.
+  release id into one album's files, not the majority's. Its split findings
+  (#2072, one release held as several albums) work as before.
 
 - **Compilation Origins** (#2077) moves the songs in the library first, onto
   their original albums under the same artist (it only handles an artist's
@@ -407,5 +405,11 @@ What changes for users, job by job:
   the files follow through Re-tag and Reorganize. Its MusicBrainz answer is
   stored, so a monthly run does not look every song up again.
 
-Left: nothing that writes a library file on its own. Untagged Downloads
+Left: Album Tag Consistency's split findings (#2072) still write the
+majority's album tags into the files of a release the library holds as
+several albums, so a media server shows one album. Re-tag cannot do that
+while the library says several albums; the change is to settle which
+release they are in the library (merging is not it: the two Major Lazer
+"Extended" albums on the dev data are two editions with different
+tracklists, and a merge made one album of 24 tracks). Untagged Downloads
 writes tags into files outside the library (staging), which is right.

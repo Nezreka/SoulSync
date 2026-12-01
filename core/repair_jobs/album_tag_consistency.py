@@ -12,11 +12,13 @@ The library is the truth, not the majority of the files:
   ``retag.stored_differences``); applying hands exactly those tags to Re-tag's
   writer.
 * one release the library holds as several albums (same title and artist,
-  or #2072's compilation filed under each performer): applying joins them
-  into one album in the library (``release_artist_repair.join_split_release``),
-  then Re-tag writes the album tags and Reorganize files them.
+  or #2072's compilation filed under each performer): applying gives their
+  files the same album tags (the majority's), so a media server shows one
+  album, as #2072 did. That is the one write left outside Re-tag: the
+  library still holds several albums, so Re-tag has nothing to write there.
+  Settling which release they are in the library is its own change.
 
-The job has no tag codec and no file mover of its own.
+For one album the job has no tag codec of its own.
 """
 
 import json
@@ -89,7 +91,7 @@ def split_group_key(artist_name, album_title):
 
 
 def split_catalogue_state(conn, album_ids):
-    """Snapshot the native release identities (and hand-set values) a reviewed split was based on."""
+    """Snapshot the native release identities a reviewed split was based on."""
     state = []
     for album_id in sorted(set(album_ids)):
         row = conn.execute('SELECT id,primary_artist_id,title,year,release_date,canonical_locked,canonical_source,canonical_album_id '
@@ -98,12 +100,7 @@ def split_catalogue_state(conn, album_ids):
             raise ValueError('Reviewed album no longer exists')
         editions = conn.execute('SELECT id,title,spotify_id,musicbrainz_id,external_ids,is_default '
                                 'FROM lib2_release_editions WHERE release_group_id=? ORDER BY id', (int(album_id),)).fetchall()
-        # a value set by hand since the review is a change too: the join
-        # would carry it onto the kept album
-        from core.library2.metadata_overrides import get_field_overrides
-        edits = {k: str(getattr(v, 'value', v)) for k, v in get_field_overrides(
-            conn, entity_type='release_group', entity_id=int(album_id)).items()}
-        state.append({**dict(row), 'editions': [dict(e) for e in editions], 'edits': edits})
+        state.append({**dict(row), 'editions': [dict(e) for e in editions]})
     return state
 
 
@@ -366,10 +363,9 @@ class AlbumTagConsistencyJob(RepairJob):
         'whose track numbers fit together as one record.\n\n'
         'Also reviews album rows with the same artist and title that may have split on your '
         'server. Conflicting years, release identities, editions and library owners are kept '
-        'separate. Applying one of these joins the albums into one in the library (a compilation '
-        'goes under the album artist its files name, else Various Artists, and the performers '
-        'keep their track credits); Library Re-tag and Library Reorganize then bring the files '
-        'along. A locked album is never joined, hand-tagged files keep their tags.\n\n'
+        'separate. Unify Tags gives their files the same album tags (the most common ones), '
+        'so the server shows one album; the albums stay apart in the library. Manual fields, '
+        'hand tags and pins are protected.\n\n'
         'Settings:\n'
         '- Check album name: Detect inconsistent album title tags\n'
         '- Check album artist: Detect inconsistent album artist tags\n'
@@ -461,9 +457,7 @@ class AlbumTagConsistencyJob(RepairJob):
                 inserted = context.create_finding(job_id=self.job_id, finding_type='album_tag_inconsistency',
                     severity='warning', entity_type='album', entity_id=f'lib2:{album_ids[0]}', file_path=None,
                     title=f'Split on your server: {album_title} by {artist_name}',
-                    description=(f'{len(album_ids)} albums with matching artist and title have inconsistent '
-                                 'file tags. Apply joins them into one album in the library; Library '
-                                 'Re-tag then writes the album tags into the files.'),
+                    description=f'{len(album_ids)} catalogue rows with matching artist/title have inconsistent file tags. Review the listed files.',
                     details={'album_id': f'lib2:{album_ids[0]}', 'album_ids': album_ids, 'server_split': True,
                         'split_catalogue_state': state, 'library_v2_native': True,
                         'library_owner_id': subjects[0].get('owner_profile_id') or 1,
@@ -658,12 +652,10 @@ class AlbumTagConsistencyJob(RepairJob):
                     title=f'Split by artist on your server: {album_title}',
                     description=(
                         f'{len(album_ids)} albums named "{album_title}" {where} under '
-                        f'{len(artists)} different album artists. Apply joins them into one album '
-                        f'under "{album_artist}" in the library; Library Re-tag then writes the album '
-                        'artist into every file, so the server shows one album.'),
+                        f'{len(artists)} different album artists. Unify Tags sets the album '
+                        f'artist to "{album_artist}" on every file so the server shows one album.'),
                     details={'album_id': f'lib2:{album_ids[0]}', 'album_ids': album_ids,
                         'server_split': True, 'folder_split': True, 'split_evidence': kind,
-                        'join_artist': album_artist,
                         'shared_release_id': ({'source': shared_id[0], 'id': shared_id[1]}
                                               if kind == 'catalogue' and shared_id else None),
                         'split_catalogue_state': state, 'library_v2_native': True,

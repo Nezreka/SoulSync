@@ -470,10 +470,8 @@ def finding_details(plan: Dict[str, Any], *, reorganize: bool = True) -> Dict[st
         changes.append(f"Library: track {show(library)} -> {show(target)} (the release's tracklist)")
     if file_slot and file_slot != target:
         changes.append(f"File: track {show(file_slot)} -> {show(target)}")
-    changes.append('The number tags are written by Library Re-tag')
-    changes.append('The file is renamed by Library Reorganize after your folder template: a file '
-                   'filed somewhere else moves into the template\'s folder' if reorganize else
-                   'The file keeps its name and folder (Reorganize files is off)')
+    if reorganize:
+        changes.append('File name: follows your folder template (Library Reorganize)')
     details = {
         'current_track_num': library[0],
         'file_track_num': file_slot[0] if file_slot else None,

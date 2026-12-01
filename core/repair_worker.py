@@ -178,7 +178,7 @@ FINDING_TYPE_META = {
     'single_album_redundant':   {'label': 'Redundant Singles', 'verb': 'Remove Single'},
     'mbid_mismatch':            {'label': 'MBID Mismatch', 'verb': 'Apply Tags'},
     'album_mbid_mismatch':      {'label': 'Album MBID Mismatch', 'verb': 'Apply Tags'},
-    'album_tag_inconsistency':  {'label': 'Album Tag Drift', 'verb': 'Apply'},
+    'album_tag_inconsistency':  {'label': 'Album Tag Drift', 'verb': 'Unify Tags'},
     'artist_merge_made':        {'label': 'Merged Automatically', 'verb': 'Undo Merge',
                                  'confirm': 'The merged artist comes back with its albums, credits and ids, and the two are never merged again.'},
     'artist_merge_doubt':       {'label': 'Same Artist?', 'verb': 'Merge Artists',
@@ -7093,9 +7093,9 @@ class RepairWorker:
     def _fix_album_tag_inconsistency(self, entity_type, entity_id, file_path, details):
         """Files of an album that differ from the library: Re-tag's writer
         puts the library's album tags into them. A release the library holds
-        as several albums is joined in the library first
-        (``join_split_release``), then the files follow (Re-tag, Reorganize).
-        """
+        as several albums keeps #2072's fix (``_fix_server_split_tags``)."""
+        if details.get('server_split'):
+            return self._fix_server_split_tags(entity_type, entity_id, file_path, details)
         from core.repair_jobs.album_tag_consistency import RETAG_FIELDS
         from core.repair_jobs.follow import follow_approved, follow_note
         inconsistencies = details.get('inconsistencies', [])
@@ -7107,40 +7107,124 @@ class RepairWorker:
                             if t is not None})
         if not track_ids:
             return {'success': False, 'error': 'Native track identity missing; rerun the consistency scan'}
-        joined = None
-        if details.get('server_split'):
-            from core.library2.release_artist_repair import join_split_release
-            from core.repair_jobs.album_tag_consistency import split_catalogue_state
-            conn = self.db._get_connection()
-            try:
-                if split_catalogue_state(conn, details.get('album_ids') or []) != details.get('split_catalogue_state'):
-                    return {'success': False, 'retryable': True,
-                            'error': 'Reviewed releases changed; rerun Album Tag Consistency'}
-                joined = join_split_release(conn, details.get('album_ids') or [],
-                                            album_artist=details.get('join_artist'))
-                conn.commit()
-            except (LookupError, PermissionError, ValueError) as exc:
-                return {'success': False, 'error': str(exc)}
-            finally:
-                conn.close()
-            track_ids = joined['track_ids']
-            fields = sorted(set(fields) | {'album', 'album_artist'})
-        followed = follow_approved(self, track_ids, fields, reorganize=joined is not None,
+        followed = follow_approved(self, track_ids, fields, reorganize=False,
                                    config_manager=self._config_manager)
         stats = followed.get('tags') or {}
         if stats.get('failed'):
             return {'success': False, 'retryable': True,
                     'error': f"{stats['failed']} file(s) not written: "
                              + '; '.join(str(e.get('error')) for e in stats.get('errors') or [])[:300]}
-        if joined is not None:
-            message = f"Joined {len(details.get('album_ids') or [])} albums into one in the library"
-        elif stats.get('written'):
-            message = f"Wrote the library's {', '.join(fields)} into {stats['written']} file(s)"
-        else:
+        if not stats.get('written'):
             return {'success': True, 'action': 'already_consistent',
                     'message': 'The files already carry the library\'s album tags'}
-        return {'success': True, 'action': 'joined_release' if joined else 'normalized_tags',
-                'message': message + follow_note(followed)}
+        return {'success': True, 'action': 'normalized_tags',
+                'message': f"Wrote the library's {', '.join(fields)} into {stats['written']} file(s)"
+                           + follow_note(followed)}
+
+    def _fix_server_split_tags(self, entity_type, entity_id, file_path, details):
+        """A release the library holds as several albums (#2072): the files of
+        all of them get the same album tags (the majority's), so a media
+        server shows one album. Unchanged from #2072 and the one tag write
+        left outside Re-tag: the library still holds several albums, so
+        Re-tag has nothing to write here. Settling it in the library (which
+        release they are) is its own change."""
+        inconsistencies = details.get('inconsistencies', [])
+        tracks = details.get('tracks', [])
+        if not inconsistencies or not tracks:
+            return {'success': False, 'error': 'No inconsistency data in finding'}
+
+        from mutagen import File as MutagenFile
+        from core.tag_writer import read_tag_field, write_tag_fields
+        from core.library2.retag import repair_field_protection
+
+        # Build field → canonical value map
+        canonical_map = {inc['field']: inc['canonical'] for inc in inconsistencies}
+
+        if details.get('server_split'):
+            from core.repair_jobs.album_tag_consistency import split_catalogue_state
+            conn = self.db._get_connection()
+            try:
+                if split_catalogue_state(conn, details.get('album_ids') or []) != details.get('split_catalogue_state'):
+                    return {'success': False, 'retryable': True, 'error': 'Reviewed releases changed; rerun Album Tag Consistency'}
+            finally:
+                conn.close()
+
+        fixed_files = 0
+        errors = 0
+        changes = []
+
+        for track_info in tracks:
+            track_file = track_info.get('file_path', '')
+            if not track_file:
+                continue
+
+            download_folder = None
+            if self._config_manager:
+                download_folder = self._config_manager.get('soulseek.download_path', '')
+            resolved = _resolve_file_path(track_file, self.transfer_folder, download_folder, config_manager=self._config_manager)
+            if not resolved and details.get('library_v2_native'):
+                from core.library2.paths import resolve_lib2_path
+                resolved = resolve_lib2_path(track_file, config_manager=self._config_manager)
+            if not resolved and os.path.isfile(track_file):
+                resolved = track_file
+            if not resolved or not os.path.exists(resolved):
+                # Deleted or moved since the scan: the rest of the album still
+                # gets unified, as on dev; a rescan reports the file anew.
+                continue
+
+            try:
+                audio = MutagenFile(resolved, easy=False)
+                if audio is None:
+                    continue
+                track_id = _lib2_id(track_info.get('track_id') or track_info.get('id'))
+                if details.get('library_v2_native') and track_id is None:
+                    raise ValueError('Native track identity missing; rerun the consistency scan')
+                allowed = repair_field_protection(self.db, track_file, canonical_map,
+                    track_id=track_id, file_id=track_info.get('file_id'))
+                if track_id is not None and _lib2_id(entity_id) is not None:
+                    conn = self.db._get_connection()
+                    try:
+                        member = conn.execute('SELECT album_id FROM lib2_tracks WHERE id=?', (track_id,)).fetchone()
+                        expected_album = track_info.get('album_id') if details.get('server_split') else _lib2_id(entity_id)
+                        if member is None or member[0] != expected_album:
+                            raise ValueError('Track no longer belongs to the reviewed album')
+                        if 'owner_profile_id' in track_info and track_info.get('file_id'):
+                            owner = conn.execute('SELECT owner_profile_id FROM lib2_track_files WHERE id=?', (track_info['file_id'],)).fetchone()
+                            if owner is None or owner[0] != track_info['owner_profile_id']:
+                                raise ValueError('Reviewed file library owner changed')
+                    finally:
+                        conn.close()
+                selected = {}
+                file_changes = []
+                for field, canonical in allowed.items():
+                    current = read_tag_field(audio, field)
+                    # an empty tag is a mismatch too: navidrome keys on the
+                    # release id, so a file without one splits off exactly
+                    # like a file with the wrong one
+                    if (current or '') != canonical:
+                        selected[field] = canonical
+                        file_changes.append(f'{field}: "{current or "(missing)"}" → "{canonical}" in {os.path.basename(resolved)}')
+                if selected:
+                    saved = write_tag_fields(resolved, selected)
+                    if not saved.get('success'):
+                        raise ValueError(saved.get('error') or 'Tag save failed')
+                    fixed_files += 1
+                    changes.extend(file_changes)
+            except Exception as e:
+                logger.error(f"Error fixing tag consistency for {resolved}: {e}")
+                errors += 1
+
+        if errors:
+            return {'success': False, 'error': f'Failed to fix {errors} file(s); {fixed_files} written',
+                    'written': fixed_files, 'retryable': True}
+        if fixed_files > 0:
+            return {
+                'success': True,
+                'action': 'normalized_tags',
+                'message': f'Fixed {fixed_files} file(s): {"; ".join(changes[:3])}{"..." if len(changes) > 3 else ""}',
+            }
+        else:
+            return {'success': True, 'action': 'already_consistent', 'message': 'All tags already consistent'}
 
     def _fix_unknown_artist(self, entity_type, entity_id, file_path, details):
         """File a placeholder track under the artist the finding identified (A03)."""

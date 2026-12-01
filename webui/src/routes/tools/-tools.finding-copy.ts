@@ -540,11 +540,9 @@ const WRITERS: Record<string, Writer> = {
           : `Tagged as track ${file ? str(d.file_track_num) : '?'}. The library and the release list it as track ${str(d.correct_track_num)}.`,
       fix:
         (heal
-          ? `${verb} corrects the library's number, then Library Re-tag writes it into the file's tags.`
-          : `${verb} has Library Re-tag write the library's number into the file's tags.`) +
-        (d.reorganize_files === false
-          ? ' The file keeps its name and folder.'
-          : ' Library Reorganize renames the file after your folder template, so a file filed somewhere else moves into the template’s folder.'),
+          ? `${verb} corrects the library's number and writes it into the file's tags.`
+          : `${verb} writes the library's number into the file's tags.`) +
+        (d.reorganize_files === false ? '' : ' The file name follows your folder template.'),
     };
   },
 
