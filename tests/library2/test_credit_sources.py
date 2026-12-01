@@ -169,6 +169,10 @@ def online(monkeypatch):
         fetched.append((service, provider_id))
         return online.answers.get((service, provider_id))
     monkeypatch.setattr(pc, "_fetch_credits", fetch)
+    # a track without an id is matched first: that search stays offline too
+    import core.library2.native_enrich as ne
+    monkeypatch.setattr(ne, "enrich_native_entity_for_service",
+                        lambda *a, **kw: {"success": False})
     online.answers, online.fetched = {}, fetched
     return online
 
