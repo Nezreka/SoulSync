@@ -897,6 +897,11 @@ def save_play_queue(ctx):
 # ── playlists ────────────────────────────────────────────────────────────
 
 def _mixes(ctx) -> List[Dict[str, Any]]:
+    # #2376: the daily mixes show as playlists in music apps unless the admin
+    # turned that off. they're on no playlists page, so they read as coming
+    # from nowhere, and a synced copy on the server showed them twice
+    if not _cfg("music_apps.show_daily_mixes", True):
+        return []
     try:
         from core.personalized.daily_mixes import CURATED_KEY
         stored = ctx.db.get_curated_playlist(CURATED_KEY, ctx.profile_id)
@@ -982,8 +987,12 @@ def get_playlists(ctx):
     out = []
     for p in _visible_playlists(ctx):
         out.append(_playlist_entry(ctx, p, _playlist_songs(ctx, p)))
+    # a mix the profile already keeps as a playlist of its own name shows once
+    names = {str(p.get("name") or "").strip().casefold() for p in out}
     for n, mix in enumerate(_mixes(ctx), start=1):
-        out.append(_mix_entry(ctx, n, mix, ctx.lib.songs(_mix_ids(ctx, mix))))
+        entry = _mix_entry(ctx, n, mix, ctx.lib.songs(_mix_ids(ctx, mix)))
+        if entry["name"].strip().casefold() not in names:
+            out.append(entry)
     return {"playlists": {"playlist": out}}
 
 
