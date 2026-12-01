@@ -644,6 +644,22 @@ def _tag_now_matches(tags, key, wanted) -> bool:
         return False
 
 
+def _no_cover_to_give(conn, file) -> bool:
+    """the file's album has no stored picture and no cover picked by hand,
+    so a re-tag has no cover to embed or write next to it"""
+    if conn is None or not file.get('track_id'):
+        return False
+    try:
+        row = conn.execute("SELECT al.id, al.image_url FROM lib2_tracks t JOIN lib2_albums al ON al.id = t.album_id "
+                           "WHERE t.id=?", (int(file['track_id']),)).fetchone()
+        if not row or str(row[1] or '').strip():
+            return False
+        from core.library2.artwork import manual_art_override_url
+        return not manual_art_override_url(conn, 'album', int(row[0]))
+    except Exception:  # noqa: BLE001 - not sure: the finding stays open
+        return False
+
+
 def finding_verified(conn, finding, files):
     """Only close a supported issue on positive evidence, never on a skipped read."""
     kind = finding['finding_type']
@@ -675,6 +691,11 @@ def finding_verified(conn, finding, files):
                     # way, by what is in the file now.
                     if not _tag_now_matches(tags, k, _diff_rows(details)[k].get('db_value')):
                         return False
+                    continue
+                if state == 'missing' and k in ('cover', 'artwork_sidecar') and _no_cover_to_give(conn, file):
+                    # #2383: the album has no picture anywhere (its link was
+                    # dead and nothing replaced it): nothing to write, so the
+                    # row can't hold the finding open
                     continue
                 if state not in ('correct', 'not_required', 'differs'):
                     return False
