@@ -67,6 +67,7 @@ import { notifyError } from './-ui/notice';
 import { StyledRow } from './-ui/page-rows';
 import { playItems } from './-ui/playback/use-player';
 import { useSections } from './-ui/sections';
+import { SentToYouRow } from './-ui/social/sent-row';
 
 export const Route = createFileRoute('/player/')({
   validateSearch: (search: Record<string, unknown>): { customize?: boolean } =>
@@ -635,6 +636,7 @@ function PlayerHome() {
       {billboard ? <Billboard slides={slides} /> : <h1 className={s.pageTitle}>Home</h1>}
 
       <div className={billboard ? s.homeRows : undefined}>
+        <SentToYouRow />
         {drawn}
         {loading ? <SkeletonRail /> : null}
 
