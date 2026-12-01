@@ -145,8 +145,17 @@ def online(monkeypatch):
         fetched.append((service, provider_id))
         return online.answers.get((service, provider_id))
     monkeypatch.setattr(pc, "_fetch_credits", fetch)
+    # a track without an id is matched first: that search stays offline too
+    import core.library2.native_enrich as ne
+    matched = []
+
+    def no_match(conn, entity_type, entity_id, service, **kw):
+        matched.append(service)
+        return {"success": False}
+    monkeypatch.setattr(ne, "enrich_native_entity_for_service", no_match)
     online.answers = {}
     online.fetched = fetched
+    online.matched = matched
     return online
 
 
@@ -210,7 +219,8 @@ def test_a_service_left_out_is_not_asked(tmp_path, online):
         track = _track(conn, spotify_id="sp1")
         conn.commit()
     pc.ensure_track_credits(db, track, {"deezer"})
-    assert online.fetched == []
+    # deezer may look for the track, spotify is neither searched nor fetched
+    assert online.fetched == [] and "spotify" not in online.matched
 
 
 def test_the_writer_is_off_in_tests_unless_turned_on(tmp_path, monkeypatch):

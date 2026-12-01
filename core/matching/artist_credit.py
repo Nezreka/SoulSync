@@ -11,8 +11,9 @@ This module is the one place. Three layers:
 
 **Syntax.** One tokenizer knows every separator and how sure it is:
 
-- ``;``, ``|`` and a spaced `` / `` (and their full-width forms) propose
-  boundaries between credits; stored artist names can contain them too
+- ``;``, a spaced `` | `` and a spaced `` / `` (and their full-width forms)
+  propose boundaries between credits; stored artist names can contain them
+  too. An unspaced ``|`` is part of a name ("M|O|O|N", "FUJI||||||||||TA")
 - ``feat.``, ``ft.``, ``featuring``, a spaced lowercase ``x`` and ``×`` mark
   guests: they cut too ("Lil Nas X" has no spaced lowercase x, "Axwell Λ
   Ingrosso" no separator at all)
@@ -52,6 +53,9 @@ that knows:
       piece is the band that artist leads ("Bob Marley & The Wailers")
    c. a known act
    d. names ``is_artist`` knows make up the piece (split)
+   Across a spelled-out "and" or a joining word (with, vs., meets) every
+   piece needs evidence for b and d, and a library row by a piece's name is
+   none: a solo "Penny" or a ghost "Sparrow" leaves "Penny and Sparrow" whole
    e. otherwise it stays whole; in a piece of a proven list, commas split,
       and each part of that goes through a-e again
 4. a string with no cutting separator goes through a-e as one piece
@@ -77,7 +81,8 @@ logger = get_logger("matching.artist_credit")
 # ── syntax ───────────────────────────────────────────────────────────────────
 
 _SEP_RE = re.compile(
-    r"(?P<hard>\s*[;；|]\s*|\s+[/／]\s+)"
+    # a pipe cuts only when spaced, like the x: "M|O|O|N" is one name
+    r"(?P<hard>\s*[;；]\s*|\s+[|｜/／]\s+)"
     r"|(?P<marker>\s+(?:feat\.?|ft\.?|featuring)\s+|\s+(?-i:x)\s+|\s*×\s*)"
     # words that join artists as often as they sit inside a band's name
     # (MAN WITH A MISSION, Bear vs. Shark, Boy Meets Girl): evidence decides
@@ -154,13 +159,21 @@ def tokens(text: Any) -> Tuple[List[str], List[Tuple[str, str]]]:
     return names, seps
 
 
+def _word_joined(seps: Sequence[Tuple[str, str]]) -> bool:
+    """a spelled-out "and" or a joining word (with, vs., meets, ...) between
+    two names: those sit inside band names ("Penny and Sparrow", "Bear vs.
+    Shark"), so one known piece proves no list there, every piece must"""
+    return any(kind == "link" or (kind == "amp" and raw.strip().casefold() == "and")
+               for kind, raw in seps)
+
+
 def _strength(kind: str) -> int:
     return {"hard": 4, "marker": 3, "comma": 2, "amp": 1, "link": 1, "slash": 0}.get(kind, 0)
 
 
 def sure_parts(credit: Any) -> List[str]:
     """the pieces a credit's sure separators make (feat., ft., featuring, a
-    spaced lowercase x, ×, ;, |), each as written. Commas, ampersands,
+    spaced lowercase x, ×, ;, a spaced |), each as written. Commas, ampersands,
     slashes and joining words stay inside their piece for the evidence to
     decide."""
     names, seps = tokens(credit)
@@ -501,6 +514,14 @@ class _Segment:
         key = name_key(text)
         return key in self.acts or _ask(self.is_act, text)
 
+    def evidenced(self, text: str) -> bool:
+        """a piece of a word-joined credit that is an artist by evidence: a
+        provider credits it, the caller vouches for it, or it is a known act.
+        A library row by that name is not enough there: a solo "Penny" or a
+        ghost "Sparrow" left by an old split proves no "Penny and Sparrow" """
+        key = name_key(text)
+        return key in self.credited or key in self.known_keys or self.act(text)
+
     def decide(self, text: str, in_list: bool) -> Tuple[List[str], str]:
         names, seps = tokens(text)
         if len(names) < 2:
@@ -522,7 +543,7 @@ class _Segment:
         # inside an artist. The very same decision function handles the whole
         # credit and every smaller piece, with identical evidence precedence.
         if any(kind in SURE for kind, _raw in seps):
-            # a ";", "|" or " / " is never inside an act's name: across one,
+            # a ";", " | " or " / " is never inside an act's name: across one,
             # only a credit list holds a name together (the spans below)
             if (not runs and not any(kind == "hard" for kind, _raw in seps)
                     and self.act(text)):
@@ -549,19 +570,22 @@ class _Segment:
                 return out, deciding[0] if deciding else "structure"
         if runs:
             anchors = [_join(names, seps, i, j) for i, j in runs]
-            if not leads_a_band(text, anchors):
-                return self._cut(names, seps, runs), "known"
-            return [clean_credit(text)], "band"
+            if leads_a_band(text, anchors):
+                return [clean_credit(text)], "band"
+            found = self._cut(names, seps, runs)
+            if not _word_joined(seps) or all(self.evidenced(p) for p in found):
+                return found, "known"
         # 4. a known act
         if self.act(text):
             return [clean_credit(text)], "act"
         # 5. names the library or the caller knows make it up; a keep-whole
         # name is an artist for this too
         if self.is_artist is not None or self.acts:
-            runs = _runs(names, seps, lambda t: name_key(t) in self.acts
-                         or _ask(self.is_artist, t))
+            word = _word_joined(seps)
+            runs = _runs(names, seps, self.evidenced if word else (
+                lambda t: name_key(t) in self.acts or _ask(self.is_artist, t)))
             covered = sum(j - i + 1 for i, j in runs) == len(names)
-            enough = covered if self.min_runs is None else len(runs) >= self.min_runs
+            enough = covered if self.min_runs is None or word else len(runs) >= self.min_runs
             if runs and (covered or enough) and (len(runs) >= 2 or not covered):
                 return self._cut(names, seps, runs), "artist"
         # 6. whole, or the commas of a list a known name proved. What is
