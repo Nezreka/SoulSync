@@ -253,6 +253,15 @@ Each extra folder has a **Read-only** switch, for music that isn't SoulSync's to
 
 The guard covers everything SoulSync runs, not a list of places that remember to check: any attempt to write into the folder is refused the way a read-only drive refuses it. A folder that holds your music library folder, the download folder or the staging folder can't be read-only (every import would fail): it's left writable and the log says why. A read-only Docker mount (\`:ro\`) works too, and doesn't need the switch.
 
+## Coming from Lidarr
+
+**Library › Folders › Coming from Lidarr** brings a Lidarr setup in, using the Lidarr address and API key from **Downloads › Lidarr**. Lidarr is only read, never changed.
+
+1. **Look at Lidarr** lists its root folders (how many artists each holds, whether SoulSync can see it), its artists and how many monitored albums it's still missing.
+2. Pick the folders to add. Each is **read-only** by default, so SoulSync never touches Lidarr's files while both run; switch it off when SoulSync should take the folder over. In Docker, type the path SoulSync sees the folder at.
+3. Pick which artists join your watchlist: **Monitored**, **All** or **None**. They're added by their MusicBrainz id; the watchlist's discography backfill then fills what's missing.
+4. **Bring it in** adds the folders, starts a scan and adds the artists. Running it again adds nothing twice.
+
 ## Other toggles
 
 - **Replace lower quality files on import** (Quality tab) — when importing a file SoulSync already has, keep the better copy automatically

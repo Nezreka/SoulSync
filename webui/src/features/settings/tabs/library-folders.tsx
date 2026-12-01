@@ -33,6 +33,7 @@ import {
 } from './library-card';
 import { ServerFoldersSection } from './library-coverage';
 import { FolderWatchSection } from './library-folder-watch';
+import { LidarrImport } from './library-lidarr-import';
 import { SecondaryLibrary } from './library-secondary';
 import { text } from './source-panels';
 
@@ -440,6 +441,8 @@ export function MusicFolders({ store }: { store: SettingsStore }) {
           its albums download into your music library folder. A read-only mount works too.
         </p>
       </Card>
+
+      <LidarrImport />
 
       <SecondaryLibrary
         store={store}

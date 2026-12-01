@@ -25184,6 +25184,8 @@ app.register_blueprint(_bp_player_info())
 # ...and play on: a phone drives another screen through the server
 from api.player_remote import create_blueprint as _bp_player_remote
 app.register_blueprint(_bp_player_remote())
+from api.lidarr_import import create_blueprint as _bp_lidarr_import
+app.register_blueprint(_bp_lidarr_import())
 from api.player_social import create_blueprint as _bp_player_social
 app.register_blueprint(_bp_player_social())
 # ...and its downloads: devices, what's on them, copies made for them

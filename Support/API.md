@@ -667,6 +667,11 @@ The reactions are a fixed set of 18 animated emoji (Noto Animated Emoji by Googl
 - `POST /api/player/social/share/<id>/reply` with `{emoji}`: answer what was sent with a reaction (the same one again takes it back); the sender hears it (`share_reply`). `DELETE /api/player/social/share/<id>` takes it off your list.
 - Playing something that was sent to you opens it; playing it through finishes it (an episode opens a show that was sent), and the sender hears it unless you turned `tell_sender` off.
 
+#### Coming from Lidarr (admin)
+
+- `POST /api/lidarr-import/preview` with `{url?, api_key?}` (default: Downloads > Lidarr): Lidarr's `roots` (`{lidarr_path, name, artists, free_bytes, visible, already_added}`), `artists` (`{total, monitored, with_mbid, sample}`) and `missing_albums`. Lidarr is only read.
+- `POST /api/lidarr-import/apply` with `{folders: [{path, read_only}], artists: monitored|all|none, url?, api_key?}`: adds the folders to the music folders (read-only unless `read_only: false`; a folder SoulSync can't see, or a read-only one holding the library, download or staging folder, is refused with why), starts a scan, and adds the artists to the caller's watchlist by MusicBrainz id. Answers `{folders: {added, refused}, artists: {added, already, skipped}, scan}`.
+
 #### Play on: a phone drives a TV
 
 A paired screen that can be driven (the TV app) waits on its inbox while it's open; that wait is also how it reads as online. Commands not picked up within a minute are dropped.
