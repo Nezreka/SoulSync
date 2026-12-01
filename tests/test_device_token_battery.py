@@ -189,6 +189,7 @@ OPTED_IN = {
     "video_api.video_issues_create": A.PLAYBACK,
     "lib2_list_albums": A.PLAYBACK,
     "lib2_list_songs": A.PLAYBACK,
+    "lib2_shuffle_songs": A.PLAYBACK,
     "lib2_list_artists": A.PLAYBACK,
     "lib2_get_artist": A.PLAYBACK,
     "lib2_get_album": A.PLAYBACK,

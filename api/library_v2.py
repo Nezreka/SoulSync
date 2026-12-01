@@ -1793,6 +1793,23 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         _song_payload(result["songs"])
         return jsonify({"success": True, **result})
 
+    @_route("/api/library/v2/songs/shuffle")
+    @device_playback
+    def lib2_shuffle_songs():
+        """songs from all over the library in a random order: "shuffle my
+        library" (the app's home screen widget). ?count= up to 500"""
+        from core.library2 import queries as Q
+        try:
+            count = int(request.args.get("count", 150))
+        except (TypeError, ValueError):
+            return _fail("count must be an integer")
+        if not 1 <= count <= 500:
+            return _fail("count must be between 1 and 500")
+        with closing(_conn()) as conn:
+            songs = Q.song_rows(conn, Q.shuffle_song_ids(conn, count=count))
+        _song_payload(songs)
+        return jsonify({"success": True, "songs": songs})
+
     @_route("/api/library/v2/recent-albums")
     @device_playback
     def lib2_recent_albums():
