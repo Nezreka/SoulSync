@@ -395,6 +395,12 @@ export function VideoImport() {
           />
         </Row>
         <Check
+          id="vo-hardlinks"
+          field="torrent_hardlinks"
+          label="Hardlink torrents instead of copying"
+          help="A torrent keeps seeding the same file your library plays, so it doesn't take the disk twice. Needs the download and library folders on the same drive; a copy is made when they aren't."
+        />
+        <Check
           id="vo-verify"
           field="verify_with_ffprobe"
           label="Verify with ffprobe"

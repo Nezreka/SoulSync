@@ -920,6 +920,8 @@ The **Downloads** page is the mission-control view for video acquisition. Every 
 4. **Organize** — finished files are renamed and moved into your library according to your [organization settings](#vdl-organize), then your media server is told to scan.
 :::
 
+**Torrents keep seeding without taking the disk twice.** A torrent's file is never moved out from under your client. With **Hardlink torrents instead of copying** on (Settings > Library > Video organization, on by default), it goes into your library as a hardlink: the library and the torrent share one file, so a 40 GB film uses 40 GB, not 80. When the seeding rules later remove the torrent's data, the library keeps the film. A hardlink needs the download and library folders on the same drive (in Docker, one mount holding both); when they aren't, the file is copied like before.
+
 > [!NOTE]
 > Grabbing from the download modal's read-only lookups is open to any video-enabled profile. Actions that actually start a download require the profile's **download permission**; changing profiles, formats, and client config is admin-only.
 
