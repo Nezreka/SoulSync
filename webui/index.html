@@ -281,6 +281,11 @@
                     <span class="login-oidc-or">or</span>
                     <button id="login-oidc-button" type="button" class="login-oidc-button">Sign in with OIDC</button>
                 </div>
+                <!-- shown when the Guest profile is on (webui/src/shell/guest-signin.ts) -->
+                <div id="login-guest" class="login-guest" hidden>
+                    <button id="login-guest-button" type="button" class="login-guest-button">Continue as guest</button>
+                    <span class="login-guest-note">Watch and listen. Nothing is saved.</span>
+                </div>
                 <p id="login-error" class="launch-pin-error" style="display: none;"></p>
                 <button class="launch-pin-forgot" onclick="showLoginRecovery()">Forgot password?</button>
             </div>

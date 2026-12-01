@@ -6007,6 +6007,7 @@ class MusicDatabase:
         ("session_epoch", "INTEGER DEFAULT 0"),        # bump = every signed-in browser signs out
         ("disabled", "INTEGER DEFAULT 0"),             # turned off: kept, but nobody can open it
         ("discover_adventurousness", "REAL DEFAULT NULL"),  # own Discover dial, NULL = the global default
+        ("is_guest", "INTEGER DEFAULT 0"),             # the built-in Guest (core/guest.py)
     )
 
     def _add_profile_controls(self, cursor):
@@ -6078,6 +6079,7 @@ class MusicDatabase:
             'max_rating': val('max_rating', None),
             'session_epoch': int(val('session_epoch', 0) or 0),
             'disabled': bool(val('disabled', 0)),
+            'is_guest': bool(val('is_guest', 0)),
         }
 
     # ── people and permissions (#2166, #2167, #2168) ─────────────────────
@@ -10513,6 +10515,8 @@ class MusicDatabase:
         match, and the profiles table itself is handled separately."""
         if profile_id == 1:
             return False  # Cannot delete the default admin profile
+        if (self.get_profile(profile_id) or {}).get('is_guest'):
+            return False  # the Guest is turned off, never deleted (core/guest.py)
         try:
             with self._get_connection() as conn:
                 cursor = conn.cursor()

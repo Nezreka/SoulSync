@@ -935,6 +935,45 @@ def _device_token_gate():
     return None
 
 
+# --- Remote access port (before_request hook) ---
+# the Connect https port (core/connect/rendezvous.py) is the one a router opens
+# to the internet. paired apps bring a device token; a browser with none would
+# otherwise be a home visit: the profile picker, and in any profile without a
+# pin. so there, unless signing in is required, a tokenless request gets only
+# what pairing and the music apps need. home addresses are unchanged.
+_CONNECT_OPEN_PREFIXES = (
+    "/api/devices/local/", "/api/devices/redeem", "/api/devices/reachability/",
+    "/rest/", "/api/player/cast-stream/", "/api/player/cast-hls/",
+)
+
+
+@app.before_request
+def _connect_port_gate():
+    from core.connect.rendezvous import CONNECT_ENVIRON_KEY
+    if not request.environ.get(CONNECT_ENVIRON_KEY):
+        return None
+    if g.get('device_auth') or request.method == 'OPTIONS':
+        return None
+    if request.path.startswith(_CONNECT_OPEN_PREFIXES):
+        return None
+    if _require_login_enabled():
+        return None  # the sign-in page, then the login gate as at home
+    from api.auth import request_has_valid_api_key
+    if request_has_valid_api_key():
+        return None
+    from core.security.launch_lock import is_html_navigation
+    words = ("This is SoulSync's remote access for paired apps. To use SoulSync in a browser "
+             "away from home, the owner turns on Require login in Settings.")
+    if is_html_navigation(request.method, request.headers.get('Accept', ''),
+                          request.headers.get('Sec-Fetch-Mode', '')):
+        from markupsafe import escape
+        return (f"<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+                f"<title>SoulSync</title><body style='font-family:system-ui;background:#0b0d14;color:#ddd;"
+                f"display:grid;place-items:center;min-height:90vh;margin:0;padding:16px'>"
+                f"<div style='max-width:420px'><h2>SoulSync</h2><p>{escape(words)}</p></div>", 403)
+    return jsonify({"success": False, "error": "remote_browser_needs_login", "message": words}), 403
+
+
 # --- API key scope (before_request hook) ---
 # Registered ahead of the login / launch-PIN / profile gates on purpose: each of
 # them waves a valid key through, so a read-scope key has to be held to its
@@ -1307,6 +1346,26 @@ def _set_profile_context():
         from core.permissions import admin_map as _perm_admin_map
         g.perms, g.perms_source = _perm_admin_map(), 'admin'
     g.profile_id = pid
+
+
+@app.before_request
+def _guest_plays_only():
+    """the Guest profile (core/guest.py) plays and changes nothing. a write
+    that keeps a record (progress, watched, settings) is answered and
+    dropped, so a player shows no error; any other write is refused."""
+    pid = getattr(g, 'profile_id', None)
+    if pid is None or request.method in ('GET', 'HEAD', 'OPTIONS'):
+        return None
+    from core.guest import is_guest, write_verdict
+    if not is_guest(pid):
+        return None
+    verdict = write_verdict(request.method, request.path)
+    if verdict == 'drop':
+        return jsonify({"success": True, "guest": True})
+    if verdict == 'refuse':
+        return jsonify({"success": False, "error": "guest_plays_only",
+                        "message": "Guests can watch and listen. Ask for your own profile to do more."}), 403
+    return None
 
 
 @app.after_request
@@ -26960,6 +27019,14 @@ def start_runtime_services():
         # Opt-out env for anyone who wants it off.
         if os.environ.get('SOULSYNC_NO_DISCOVER_WARMUP', '0') != '1':
             _start_discover_warmer()
+
+        # the built-in Guest profile (core/guest.py), made once: on unless
+        # signing in is required
+        try:
+            from core.guest import ensure_guest as _ensure_guest
+            _ensure_guest(get_database(), login_required=bool(_require_login_enabled()))
+        except Exception as _guest_err:
+            logger.error("Guest profile not made: %s", _guest_err)
 
         # the server identity (core/connect/server_key.py): made or restored
         # now, so its encrypted copy is in the database before any backup

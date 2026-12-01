@@ -1058,6 +1058,7 @@ function pfNoDownloads(p) { return !!p && !p.is_admin && (p.can_download === fal
 // carry id/name/avatar/is_admin/has_pin/has_password, so everything past
 // that is optional.
 function profileMetaLine(p) {
+    if (p.is_guest) return 'Watch and listen';
     const bits = [];
     if (pfIsOwner(p)) bits.push('Owner');
     else if (p.is_admin) bits.push('Admin');
@@ -1362,8 +1363,10 @@ function showProfilePicker(profiles, canCancel = false) {
 
     grid.innerHTML = '';
     pfPickerNote('');
-    // a turned-off profile is only there for admins, dimmed, to turn back on
-    _pfProfilesCache.filter(p => !p.disabled || isAdmin).forEach(p => {
+    // a turned-off profile is only there for admins, dimmed, to turn back on.
+    // the Guest is always the last tile
+    _pfProfilesCache.filter(p => !p.disabled || isAdmin)
+        .sort((a, b) => (a.is_guest ? 1 : 0) - (b.is_guest ? 1 : 0)).forEach(p => {
         const meta = p.disabled ? 'Off' : profileMetaLine(p);
         const isCurrent = !!(currentProfile && currentProfile.id === p.id);
         const tile = pfEl('button', {
@@ -1445,6 +1448,13 @@ async function handleProfileClick(profile, profileCount = 0) {
     // the server says no to a turned-off profile (admins still get in)
     if (profile.disabled && !profile.is_admin) {
         pfPickerNote('This profile is turned off');
+        return;
+    }
+    if (profile.is_guest) {
+        // never a pin or password: the admin turning it on was the yes
+        const ok = await selectProfile(profile.id);
+        if (ok) window.location.reload();
+        else pfPickerNote('Guest is turned off');
         return;
     }
     if (profileLoginMode && currentProfile) {
@@ -2116,8 +2126,16 @@ function _pfSidesOf(p) {
 }
 
 function _pfRoleLine(p) {
+    if (p.is_guest) return 'Built-in';
     if (pfIsOwner(p)) return 'Owner';
     return p.is_admin ? 'Admin' : 'Member';
+}
+
+// the Guest's card: who it's for, and that it leaves no trace
+function isOffGuestWords(p) {
+    return p.disabled
+        ? 'Off. Turn it on to let people without a profile watch and listen.'
+        : 'For people without a profile. Watches and listens, records nothing, no PIN.';
 }
 
 function _pfSummary(p, loginMode) {
@@ -2309,7 +2327,9 @@ function _pfManageCard(p, loginMode) {
     const isSelf = me.id === p.id;
     // profile 1 is only ever changed by itself
     const canEdit = !pfIsOwner(p) || pfIsOwner(me);
-    const summary = _pfSummary(p, loginMode && !p.is_admin);
+    const summary = p.is_guest
+        ? { text: isOffGuestWords(p) }
+        : _pfSummary(p, loginMode && !p.is_admin);
     const isOff = !!p.disabled;
     const role = pfEl('span', { class: 'pf-card-role' }, [
         _pfRoleLine(p),
@@ -2334,15 +2354,16 @@ function _pfManageCard(p, loginMode) {
 
     const items = [];
     if (canEdit) items.push({ label: 'Edit', icon: PF_ICONS.edit, run: () => openProfileEditor({ mode: isSelf ? 'self' : 'edit', profile: p }) });
-    if (!isSelf && !pfIsOwner(p) && p.has_pin) items.push({ label: 'Reset PIN', run: () => resetProfilePin(p) });
-    if (!isSelf && !p.is_admin) items.push({ label: p.has_password ? 'Change login password' : 'Set login password', run: () => openProfilePasswordModal(p) });
+    if (!isSelf && !pfIsOwner(p) && p.has_pin && !p.is_guest) items.push({ label: 'Reset PIN', run: () => resetProfilePin(p) });
+    if (!isSelf && !p.is_admin && !p.is_guest) items.push({ label: p.has_password ? 'Change login password' : 'Set login password', run: () => openProfilePasswordModal(p) });
     items.push({ label: 'Devices', icon: PF_ICONS.devices, run: () => openProfileDevices(p) });
     if (canEdit) items.push({ label: isSelf ? 'Sign out other devices' : 'Sign out everywhere', icon: PF_ICONS.signout, run: () => signOutProfileEverywhere(p) });
     // the owner and yourself can't be turned off: that would lock the door
     if (!isSelf && !pfIsOwner(p)) {
         items.push({ label: isOff ? 'Turn back on' : 'Turn off', icon: PF_ICONS.power, run: () => setProfileDisabled(p, !isOff) });
     }
-    if (!isSelf && !pfIsOwner(p)) {
+    // the Guest is turned off, never deleted
+    if (!isSelf && !pfIsOwner(p) && !p.is_guest) {
         if (items.length) items.push('sep');
         items.push({ label: 'Delete', danger: true, run: () => deleteProfile(p) });
     }

@@ -151,6 +151,8 @@ def register_routes(bp):
 
         try:
             db = get_database()
+            if (db.get_profile(profile_id) or {}).get("is_guest"):
+                return api_error("CONFLICT", "The Guest profile can be turned off, not deleted.", 409)
             ok = db.delete_profile(profile_id)
             if ok:
                 _sweep_video_profile_data(profile_id)

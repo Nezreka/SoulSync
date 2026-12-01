@@ -111,6 +111,45 @@ def auth_login():
         return jsonify({'success': False, 'error': str(e)}), 500
 
 
+def _guest_open(database):
+    """the Guest's id when it's on, else None (core/guest.py)"""
+    from core.guest import guest_profile_id
+    pid = guest_profile_id(database)
+    if pid is None:
+        return None
+    prof = database.get_profile(pid) or {}
+    return None if prof.get('disabled') else pid
+
+
+@bp.route('/api/auth/guest/available', methods=['GET'])
+@public
+def guest_signin_available():
+    """whether the sign-in screen offers "continue as guest" """
+    if _closed_by_oidc_only():
+        return jsonify({'success': True, 'enabled': False})
+    try:
+        return jsonify({'success': True, 'enabled': _guest_open(get_database()) is not None})
+    except Exception:  # noqa: BLE001 - can't tell: don't offer it
+        return jsonify({'success': True, 'enabled': False})
+
+
+@bp.route('/api/auth/guest', methods=['POST'])
+@public
+def guest_signin():
+    """sign this browser in as the Guest, when the admin turned it on"""
+    closed = _closed_by_oidc_only()
+    if closed:
+        return closed
+    database = get_database()
+    pid = _guest_open(database)
+    if pid is None:
+        return jsonify({'success': False, 'error': 'guest_off',
+                        'message': 'Guest is turned off on this server.'}), 403
+    _complete_sign_in(database, pid)
+    prof = database.get_profile(pid) or {}
+    return jsonify({'success': True, 'profile': {'id': pid, 'name': prof.get('name'), 'is_admin': False}})
+
+
 def _closed_by_oidc_only():
     """a 403 for the sign-ins oidc-only closes (#1839), or None"""
     from core.security.oidc_only import refuse_unless_open

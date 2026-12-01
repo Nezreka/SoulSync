@@ -756,6 +756,9 @@ def delete_profile(profile_id):
         target = database.get_profile(profile_id)
         if not target:
             return jsonify({'success': False, 'error': 'Profile not found'}), 404
+        if target.get('is_guest'):
+            return jsonify({'success': False, 'error': 'guest_kept',
+                            'message': "The Guest profile can be turned off, not deleted."}), 409
 
         success = database.delete_profile(profile_id)
         if success:
@@ -790,6 +793,9 @@ def check_profile_pick(database, profile, *, pin, password, ip, now,
     profile_id = int(profile['id'])
     if profile.get('disabled') and not profile.get('is_admin'):
         return (jsonify({'success': False, 'error': 'This profile is turned off', 'disabled': True}), 403), False
+    if profile.get('is_guest'):
+        # no pin or password, ever: turning it on is the admin's yes
+        return None, False
     if _require_login_enabled() and is_new_sign_in:
         # switching to another profile is a password sign-in, which
         # oidc-only closes (#1839)
@@ -1073,6 +1079,10 @@ def set_profile_pin(profile_id):
 
         if not current or not may_manage_profile(current_pid, current['is_admin'], profile_id):
             return jsonify({'success': False, 'error': 'Unauthorized'}), 403
+        from core.guest import is_guest as _is_guest
+        if _is_guest(profile_id, database):
+            return jsonify({'success': False, 'error': 'guest_no_pin',
+                            'message': "The Guest profile never has a PIN."}), 409
 
         data = request.json or {}
         pin = data.get('pin', '')
@@ -1108,6 +1118,10 @@ def set_profile_password_endpoint(profile_id):
         current = database.get_profile(current_pid)
         if not current or not may_manage_profile(current_pid, current['is_admin'], profile_id):
             return jsonify({'success': False, 'error': 'Unauthorized'}), 403
+        from core.guest import is_guest as _is_guest
+        if _is_guest(profile_id, database):
+            return jsonify({'success': False, 'error': 'guest_no_password',
+                            'message': "The Guest profile never has a password."}), 409
         data = request.json or {}
         password = data.get('password', '')
         # No-gaps: clearing a password while login mode is on would lock that

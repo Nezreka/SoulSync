@@ -37,6 +37,7 @@ import { installBuildCheck } from './build-check';
 import { patchChatMessages } from './chat-morph';
 import { refreshDiscoverInboxBadge, startDiscoverInboxBadge } from './discover-inbox-badge';
 import { installFeatures } from './features';
+import { initGuestSignIn } from './guest-signin';
 import {
   _handoffLibrarySearchToEnhancedSearch,
   _updateSidebarLibraryBreadcrumb,
@@ -65,10 +66,10 @@ import {
 } from './my-accounts';
 import { installMyPermissions } from './my-permissions';
 import { initOidcOnlyAdmin, refreshOidcOnlySettingsStatus } from './oidc-only';
-import { initOidcAdminStatus, initOidcSignIn } from './oidc-signin';
 import './download-modal-library';
 import './library-switch';
 import './server-activity';
+import { initOidcAdminStatus, initOidcSignIn } from './oidc-signin';
 import {
   closeDownloadOriginsModal,
   deleteSelectedOriginEntries,
@@ -204,6 +205,7 @@ initSidebarWeather();
 const onReady = () => {
   initWeatherPreviewSettings();
   void initPlexSignIn();
+  void initGuestSignIn();
   void initOidcSignIn();
   initOidcAdminStatus();
   initOidcOnlyAdmin();
