@@ -146,17 +146,19 @@ class TrackNumberRepairJob(RepairJob):
                 self._apply_live(context, plans, settings, result)
                 continue
             for plan in plans:
-                self._file_finding(context, plan, result)
+                self._file_finding(context, plan, result,
+                                   reorganize=bool(settings.get('reorganize_files', True)))
             if context.update_progress:
                 context.update_progress(result.scanned, total)
         return result
 
-    def _file_finding(self, context: JobContext, plan: Dict[str, Any], result: JobResult) -> None:
+    def _file_finding(self, context: JobContext, plan: Dict[str, Any], result: JobResult, *,
+                      reorganize: bool = True) -> None:
         subject = plan['subject']
         if not context.create_finding:
             return
         details = subject_details(subject)
-        details.update(finding_details(plan))
+        details.update(finding_details(plan, reorganize=reorganize))
         details.update({
             'track_id': f"lib2:{subject['track_id']}",
             'file_id': int(subject['file_id']),
@@ -209,7 +211,8 @@ class TrackNumberRepairJob(RepairJob):
                 context.report_change(
                     finding_type='track_number_mismatch', action='fixed_track_number',
                     entity_type='track', entity_id=f"lib2:{subject['track_id']}",
-                    file_path=str(subject.get('path') or ''), details=finding_details(plan))
+                    file_path=str(subject.get('path') or ''),
+                    details=finding_details(plan, reorganize=bool(settings.get('reorganize_files', True))))
 
 
 # ======================================================================
@@ -451,8 +454,9 @@ def album_plans(conn, album_id: int, files: List[Dict[str, Any]], *, threshold: 
     return plans
 
 
-def finding_details(plan: Dict[str, Any]) -> Dict[str, Any]:
-    """what a finding carries and says: the three numbers and the change"""
+def finding_details(plan: Dict[str, Any], *, reorganize: bool = True) -> Dict[str, Any]:
+    """what a finding carries and says: the three numbers and the change,
+    and what happens to the file's name (Reorganize files)"""
     target, library, file_slot = plan['target'], plan['library'], plan['file']
     multi = plan['discs'] > 1
 
@@ -466,12 +470,16 @@ def finding_details(plan: Dict[str, Any]) -> Dict[str, Any]:
         changes.append(f"Library: track {show(library)} -> {show(target)} (the release's tracklist)")
     if file_slot and file_slot != target:
         changes.append(f"File: track {show(file_slot)} -> {show(target)}")
-    changes.append('The file\'s tags follow through Library Re-tag, its name through Library Reorganize')
+    changes.append('The number tags are written by Library Re-tag')
+    changes.append('The file is renamed by Library Reorganize after your folder template: a file '
+                   'filed somewhere else moves into the template\'s folder' if reorganize else
+                   'The file keeps its name and folder (Reorganize files is off)')
     details = {
         'current_track_num': library[0],
         'file_track_num': file_slot[0] if file_slot else None,
         'correct_track_num': target[0],
         'heal': bool(plan['heal']),
+        'reorganize_files': bool(reorganize),
         'changes': changes,
     }
     if multi:
