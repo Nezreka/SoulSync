@@ -338,6 +338,8 @@ For non-Spotify playlists (YouTube, Tidal, Deezer links, files), tracks need to 
 4. **Sync** the playlist — only discovered tracks are included; unmatched tracks are skipped
 :::
 
+When the playlist comes from the same service as your metadata source, discovery skips the search and looks each track up by its own id: a **Deezer** playlist with Deezer as the source, a **Spotify** playlist with Spotify, and an **Apple Music** (iTunes link) playlist with iTunes. The id is the exact track, so the search can't miss it or pick the wrong version. Apple Music ids are looked up 50 at a time in your **Storefront country** (Settings → Connections → iTunes / Apple Music); a track that store doesn't carry falls back to the normal search.
+
 A track identification couldn't find is skipped by a download too. **Download Missing Tracks** says so first when some aren't identified: **Retry, then download** tries just those again (a lookup that failed earlier often works the second time) and carries on into the download, and **Download the rest** downloads what's identified now. **Sync & download** retries them on every run by itself.
 
 > [!TIP]

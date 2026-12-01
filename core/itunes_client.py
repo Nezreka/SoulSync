@@ -46,6 +46,31 @@ def rate_limited(func):
             raise e
     return wrapper
 
+# track ids a store's /lookup didn't have, {(country, id): when}. a playlist's
+# ids are prefetched in one go, then each track asks again: the misses
+# shouldn't cost a second call each.
+_TRACK_MISS_TTL = 600.0
+_TRACK_MISS_MAX = 5000
+_track_misses: Dict[tuple, float] = {}
+_track_miss_lock = threading.Lock()
+
+
+def _recent_track_miss(country: str, track_id: str, now: float) -> bool:
+    with _track_miss_lock:
+        at = _track_misses.get((country, track_id))
+        return at is not None and now - at < _TRACK_MISS_TTL
+
+
+def _remember_track_misses(country: str, track_ids: List[str], now: float) -> None:
+    if not track_ids:
+        return
+    with _track_miss_lock:
+        if len(_track_misses) + len(track_ids) > _TRACK_MISS_MAX:
+            _track_misses.clear()
+        for tid in track_ids:
+            _track_misses[(country, tid)] = now
+
+
 def _clean_itunes_album_name(album_name: str) -> str:
     """
     Remove iTunes-specific suffixes like " - Single", " - EP" from album names.
@@ -249,6 +274,9 @@ class iTunesClient:
     # every search costs ~3s of rate limit.
     SEARCH_FALLBACK_COUNTRIES = ['US', 'GB', 'DE', 'FR', 'SE']
     SEARCH_FALLBACK_LIMIT = 3
+
+    # ids per /lookup call when fetching tracks by id
+    TRACK_LOOKUP_BATCH = 50
 
     def __init__(self, country: str = None):
         self._fixed_country = country.upper() if country else None
@@ -495,6 +523,69 @@ class iTunesClient:
 
         return clean_names
     
+    def get_tracks_by_ids(self, track_ids: List[Any]) -> Dict[str, Track]:
+        """{id: Track} for the apple track ids this store has (#2377).
+
+        one /lookup?id=a,b,c per 50 ids, home store only: an id the store
+        doesn't carry is left out, so the caller searches instead. no other
+        stores are tried, unlike _lookup. a miss is remembered for a while so
+        asking for the same ids again costs nothing, and a cached track costs
+        no call at all."""
+        wanted = []
+        for tid in track_ids or []:
+            tid = str(tid or '').strip()
+            if tid.isdigit() and tid not in wanted:
+                wanted.append(tid)
+        if not wanted:
+            return {}
+
+        cache = get_metadata_cache()
+        country = self.country
+        raws: Dict[str, Dict[str, Any]] = {}
+        to_fetch = []
+        now = time.monotonic()
+        for tid in wanted:
+            cached = cache.get_entity('itunes', 'track', tid)
+            if cached and cached.get('trackId'):
+                raws[tid] = cached
+            elif not _recent_track_miss(country, tid, now):
+                to_fetch.append(tid)
+
+        for i in range(0, len(to_fetch), self.TRACK_LOOKUP_BATCH):
+            batch = to_fetch[i:i + self.TRACK_LOOKUP_BATCH]
+            try:
+                response = self.session.get(
+                    self.LOOKUP_URL,
+                    params={'id': ','.join(batch), 'country': country},
+                    timeout=30,
+                )
+                if response.status_code != 200:
+                    logger.debug("iTunes track lookup returned %s", response.status_code)
+                    continue
+                results = response.json().get('results', [])
+            except Exception as e:  # noqa: BLE001 - no tracks just means search
+                logger.debug("iTunes track lookup failed: %s", e)
+                continue
+            found = {}
+            for item in results:
+                if item.get('wrapperType') == 'track' and item.get('kind') == 'song':
+                    tid = str(item.get('trackId', ''))
+                    if tid in batch:
+                        found[tid] = item
+            if found:
+                cache.store_entities_bulk('itunes', 'track', list(found.items()))
+            raws.update(found)
+            _remember_track_misses(country, [t for t in batch if t not in found], now)
+
+        if not raws:
+            return {}
+        artist_ids = {str(r.get('artistId', '')) for r in raws.values() if r.get('artistId')}
+        clean = self._get_clean_artist_names(list(artist_ids)) if artist_ids else {}
+        return {
+            tid: Track.from_itunes_track(raw, clean_artist_name=clean.get(str(raw.get('artistId', ''))))
+            for tid, raw in raws.items()
+        }
+
     def get_track_details(self, track_id: str) -> Optional[Dict[str, Any]]:
         """Get detailed track information including album data and track number"""
         # Check cache for raw track data
