@@ -584,3 +584,65 @@ def test_music_assistant_is_discovered_on_8095_by_its_info_endpoint():
     assert found == {"music_assistant": "http://localhost:8095"}
     from core.onboarding import probes as probes_module
     assert "music_assistant" in probes_module.SERVICES and "music_assistant" in discovery.SERVICES
+
+
+# ── a folder or files owned by someone else (umbrel: some songs root's) ──
+
+@pytest.fixture
+def linux_paths(monkeypatch):
+    """the docker cases on a windows test run: its tmp paths look like drives"""
+    import re
+    monkeypatch.setattr(paths, "_WINDOWS_DRIVE", re.compile(r"(?!)"))
+
+
+def test_cant_write_names_who_soulsync_runs_as_and_the_owner(tmp_path, linux_paths):
+    r = paths.check_path(str(tmp_path), docker=True, writable=lambda p: False,
+                         runs_as=lambda: (1000, 1000), owner_of=lambda p: (0, 0))
+    assert r["state"] == "problem"
+    assert "runs as 1000:1000" in r["message"] and "0:0 (root)" in r["message"]
+    assert "sudo chown -R 1000:1000" in r["message"]
+    assert "PUID=0" not in r["message"]  # never suggest running as root
+    r = paths.check_path(str(tmp_path), docker=True, writable=lambda p: False,
+                         runs_as=lambda: (1000, 1000), owner_of=lambda p: (1026, 100))
+    assert "PUID=1026 and PGID=100" in r["message"]
+
+
+def test_files_inside_someone_elses_are_a_note_not_a_problem(tmp_path, linux_paths):
+    seen = []
+
+    def scan(folder, who):
+        seen.append((folder, who))
+        return {"count": 312, "looked": 2000, "owner": "0:0", "example": "x", "partial": True}
+
+    r = paths.check_path(str(tmp_path), docker=True, runs_as=lambda: (1000, 1000), scan_stuck=scan)
+    assert r["state"] == "ok" and r["stuck"]["count"] == 312
+    assert r["note"].startswith("312+ files or folders in here belong to 0:0 (root)")
+    assert seen == [(r["resolved"], (1000, 1000))]
+    clean = paths.check_path(str(tmp_path), docker=True, runs_as=lambda: (1000, 1000),
+                             scan_stuck=lambda f, w: None)
+    assert "note" not in clean and "stuck" not in clean
+
+
+def test_stuck_files_reads_the_write_bits(tmp_path, monkeypatch):
+    import types
+    (tmp_path / "a").mkdir()
+    for n in ("one.flac", "two.flac", "three.flac"):
+        (tmp_path / "a" / n).write_bytes(b"x")
+    owners = {"one.flac": (0, 0, 0o644), "two.flac": (1000, 1000, 0o644), "three.flac": (0, 1000, 0o664)}
+
+    def fake_lstat(path):
+        name = path.replace("\\", "/").rsplit("/", 1)[-1]
+        uid, gid, mode = owners.get(name, (1000, 1000, 0o755))
+        return types.SimpleNamespace(st_uid=uid, st_gid=gid, st_mode=mode)
+
+    monkeypatch.setattr(paths.os, "lstat", fake_lstat)
+    got = paths.stuck_files(str(tmp_path), (1000, 1000))
+    # root's 644 file can't be changed; the group-writable one can
+    assert got["count"] == 1 and got["owner"] == "0:0" and got["example"].endswith("one.flac")
+    assert got["partial"] is False
+    owners["one.flac"] = (1000, 1000, 0o644)
+    assert paths.stuck_files(str(tmp_path), (1000, 1000)) is None
+    # the look is capped
+    owners.update({n: (0, 0, 0o644) for n in ("one.flac", "two.flac", "three.flac")})
+    capped = paths.stuck_files(str(tmp_path), (1000, 1000), limit=2)
+    assert capped["partial"] is True and capped["looked"] == 2

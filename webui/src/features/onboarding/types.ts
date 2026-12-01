@@ -118,6 +118,8 @@ export interface PathCheck {
   state: 'ok' | 'create' | 'problem';
   message: string;
   free_bytes: number | null;
+  /** files inside belong to another user, so they can't be retagged or moved */
+  note?: string;
 }
 
 export interface OpenOptions {
