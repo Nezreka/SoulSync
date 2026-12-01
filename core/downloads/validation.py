@@ -1171,16 +1171,22 @@ def _note_soulseek_quality_drops(before, after, client, why):
             not_quarantined = dropped
     clear = {id(r) for r in not_quarantined}
     try:
-        from core.downloads.size_limit import configured_limit, filter_music_candidates
-        size_ok = {id(r) for r in filter_music_candidates(list(not_quarantined))}
+        from core.downloads.size_limit import (
+            configured_limit, size_reject_reason, too_small_for_lossless)
         cap = configured_limit()
+        size_why = {id(r): size_reject_reason(r, cap=cap) for r in not_quarantined}
     except Exception:  # noqa: BLE001 - explanation only
-        size_ok, cap = clear, 0
+        size_why, cap = {}, 0
     for r in dropped:
         conf = getattr(r, 'confidence', None)
         if id(r) not in clear:
             _note(why, r, 'quarantined', "this exact file failed an earlier import", conf)
-        elif id(r) not in size_ok:
+        elif size_why.get(id(r)) == 'too_small':
+            kbps = too_small_for_lossless(r) or 0
+            _note(why, r, 'too_small',
+                  f"claims {str(getattr(r, 'quality', '') or '').upper()} but its size is only "
+                  f"{kbps:.0f} kbit/s: too small to be real lossless audio", conf)
+        elif size_why.get(id(r)) == 'too_large':
             size_mb = (getattr(r, 'size', 0) or 0) / 1_000_000
             _note(why, r, 'too_large', f"{size_mb:.0f} MB, over the {cap:g} MB/min limit", conf)
         else:
