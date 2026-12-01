@@ -14649,8 +14649,15 @@ class VideoDatabase:
 
     def cache_video_dates(self, pairs) -> int:
         """Persist learned YouTube upload dates ([{youtube_id, published_at}, …]).
-        Idempotent; only stores non-empty dates. Returns rows written."""
-        rows = [(p.get("youtube_id"), p.get("published_at")) for p in (pairs or [])
+        Idempotent; only stores non-empty dates. Returns rows written.
+
+        the earlier date wins. a date read off youtube's "2 months ago" is a
+        guess that is never earlier than the real upload (youtube rounds the
+        age down: 59 days reads "1 month ago"), and the next scan guessed
+        again and wrote over the real date the rss feed or yt-dlp had given.
+        keeping the earlier one lets a real date stick and a guess only get
+        better."""
+        rows = [(p.get("youtube_id"), str(p.get("published_at"))[:10]) for p in (pairs or [])
                 if p.get("youtube_id") and p.get("published_at")]
         if not rows:
             return 0
@@ -14658,7 +14665,10 @@ class VideoDatabase:
         try:
             conn.executemany(
                 "INSERT INTO youtube_video_dates (youtube_id, published_at) VALUES (?, ?) "
-                "ON CONFLICT(youtube_id) DO UPDATE SET published_at=excluded.published_at", rows)
+                "ON CONFLICT(youtube_id) DO UPDATE SET published_at = CASE "
+                "WHEN youtube_video_dates.published_at IS NULL "
+                "  OR substr(excluded.published_at, 1, 10) < substr(youtube_video_dates.published_at, 1, 10) "
+                "THEN excluded.published_at ELSE youtube_video_dates.published_at END", rows)
             conn.commit()
             return len(rows)
         finally:

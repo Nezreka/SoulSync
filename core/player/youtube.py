@@ -80,6 +80,26 @@ def followed(conn, profile_id: int) -> Dict[str, Dict[str, Any]]:
                                        AND source_id IS NOT NULL""", (int(profile_id),))}
 
 
+def _day(value: Any) -> Optional[str]:
+    """'YYYY-MM-DD' from what the ledger or the cache holds ('20260701',
+    '2026-07-01', '2026-07-01T…', a unix time), None for anything else."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, (int, float)):
+        from datetime import datetime, timezone
+        try:
+            return datetime.fromtimestamp(value, tz=timezone.utc).date().isoformat()
+        except (OverflowError, OSError, ValueError):
+            return None
+    text = str(value).strip()
+    if len(text) == 8 and text.isdigit():
+        text = f"{text[0:4]}-{text[4:6]}-{text[6:8]}"
+    text = text[:10]
+    if len(text) == 10 and text[4] == "-" and text[7] == "-" and text.replace("-", "").isdigit():
+        return text
+    return None
+
+
 def _video(row, channel_title: Optional[str], ledger: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
     vid = row["youtube_id"]
     on_disk = ledger.get(vid)
@@ -90,7 +110,9 @@ def _video(row, channel_title: Optional[str], ledger: Dict[str, Dict[str, Any]])
         "channel_title": channel_title,
         "thumbnail": thumbnail(vid, row["thumbnail_url"]),
         "duration_seconds": parse_duration(row["duration"]),
-        "published_at": row["published_at"],
+        # the file's own date (yt-dlp's upload_date) is the real one; the
+        # catalog's may be a guess from "2 months ago"
+        "published_at": _day((on_disk or {}).get("published_at")) or _day(row["published_at"]),
         "views": row["view_count"],
         "downloaded": on_disk is not None,
     }
@@ -104,7 +126,7 @@ def _ledger_video(vid: str, entry: Dict[str, Any], channel_title: Optional[str])
         "channel_title": channel_title,
         "thumbnail": thumbnail(vid, entry.get("poster_url")),
         "duration_seconds": None,
-        "published_at": entry.get("published_at"),
+        "published_at": _day(entry.get("published_at")),
         "views": None,
         "downloaded": True,
         "downloaded_at": entry.get("completed_at"),

@@ -1447,9 +1447,12 @@ def test_video_date_cache_roundtrip(db):
                                  {"youtube_id": "b", "published_at": "2023-01-01"},
                                  {"youtube_id": "c", "published_at": ""}]) == 2   # blank skipped
     assert db.get_video_dates(["a", "b", "c", "d"]) == {"a": "2024-06-01", "b": "2023-01-01"}
-    # upsert refreshes
+    # a later date is a guess from "N months ago": it never replaces a real one
     db.cache_video_dates([{"youtube_id": "a", "published_at": "2025-12-31"}])
-    assert db.get_video_dates(["a"]) == {"a": "2025-12-31"}
+    assert db.get_video_dates(["a"]) == {"a": "2024-06-01"}
+    # an earlier one is closer to the truth and wins
+    db.cache_video_dates([{"youtube_id": "a", "published_at": "2024-05-20"}])
+    assert db.get_video_dates(["a"]) == {"a": "2024-05-20"}
 
 
 def test_channel_enrichment_tracking(db):
