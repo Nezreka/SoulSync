@@ -20,8 +20,14 @@ import type {
   MovieDetail,
   MovieLibraryPayload,
   OwnedBook,
+  Moments,
   Pagination,
   PlayerProfile,
+  Share,
+  ShareItem,
+  SocialHome,
+  SocialPerson,
+  SocialPrefs,
   Person,
   PodcastShow,
   PodcastSub,
@@ -801,6 +807,12 @@ export interface Note {
   mine: boolean;
   created_at: number;
   edited_at: number | null;
+  /** a reply's comment; null on a comment */
+  parent_id?: number | null;
+  /** a comment's reactions, by reaction id: how many */
+  reactions?: Record<string, number>;
+  /** the ones of those that are yours */
+  my_reactions?: string[];
 }
 
 export const notesQuery = (itemType: string, itemId: string) =>
@@ -819,7 +831,7 @@ export const noteEdits = {
   add: async (
     itemType: string,
     itemId: string,
-    note: { body?: string; at?: number; shared?: boolean },
+    note: { body?: string; at?: number; shared?: boolean; parent_id?: number },
   ) =>
     (
       await apiClient
@@ -829,7 +841,109 @@ export const noteEdits = {
   edit: async (id: number, changes: { body?: string; shared?: boolean }) =>
     (await apiClient.patch(`player/note/${id}`, { json: changes }).json<{ note: Note }>()).note,
   remove: async (id: number) => apiClient.delete(`player/note/${id}`).json(),
+  /** add or take back a reaction on a comment or a reply */
+  react: async (id: number, emoji: string) =>
+    apiClient
+      .post(`player/note/${id}/react`, { json: { emoji } })
+      .json<{ reactions: Record<string, number>; my_reactions: string[] }>(),
 };
+
+// ── the social layer: reactions at moments, send to, sent to you ──────
+
+export const socialQuery = () =>
+  queryOptions({
+    queryKey: ['player', 'social'],
+    queryFn: async () => apiClient.get('player/social').json<SocialHome>(),
+    staleTime: 5 * MINUTE,
+  });
+
+export const saveSocialPrefs = async (changes: Partial<SocialPrefs>) =>
+  (await apiClient.put('player/social/prefs', { json: changes }).json<{ prefs: SocialPrefs }>())
+    .prefs;
+
+/** how finely the heat line is cut */
+export const HEAT_BUCKETS = 160;
+
+export const momentsQuery = (itemType: string, itemId: string, duration?: number | null) =>
+  queryOptions({
+    queryKey: ['player', 'moments', itemType, itemId, duration ? Math.round(duration) : 0],
+    queryFn: async () => {
+      const search: Record<string, string | number> = {};
+      if (duration && duration > 0) {
+        search.duration = Math.round(duration);
+        search.buckets = HEAT_BUCKETS;
+      }
+      return apiClient
+        .get(`player/social/moments/${itemType}/${encodeURIComponent(itemId)}`, {
+          searchParams: search,
+        })
+        .json<Moments>();
+    },
+    staleTime: 30_000,
+  });
+
+export const reactAt = async (itemType: string, itemId: string, at: number, emoji: string) =>
+  (
+    await apiClient
+      .post(`player/social/react/${itemType}/${encodeURIComponent(itemId)}`, {
+        json: { at, emoji },
+      })
+      .json<{ reaction: { id: number; at: number; emoji: string; merged: boolean } }>()
+  ).reaction;
+
+export const socialPeopleQuery = () =>
+  queryOptions({
+    queryKey: ['player', 'social', 'people'],
+    queryFn: async () =>
+      (await apiClient.get('player/social/people').json<{ people: SocialPerson[] }>()).people,
+    staleTime: MINUTE,
+  });
+
+export interface SendResult {
+  sent: number;
+  to: string[];
+  skipped: string[];
+}
+
+/** send a title, or a moment in it; a refusal throws with the server's words */
+export const sendShare = async (body: {
+  to: number[];
+  item: ShareItem;
+  at?: number | null;
+  message?: string;
+  emoji?: string | null;
+}): Promise<SendResult> => {
+  try {
+    return await apiClient.post('player/social/send', { json: body }).json<SendResult>();
+  } catch (e) {
+    throw new Error(await refusalText(e, "That didn't send. Try again."));
+  }
+};
+
+export const inboxQuery = () =>
+  queryOptions({
+    queryKey: ['player', 'social', 'inbox'],
+    queryFn: async () =>
+      apiClient.get('player/social/inbox').json<{ shares: Share[]; unseen: number }>(),
+    staleTime: MINUTE,
+  });
+
+export const shareQuery = (id: number) =>
+  queryOptions({
+    queryKey: ['player', 'social', 'share', id],
+    queryFn: async () =>
+      apiClient.get(`player/social/share/${id}`).json<{ share: Share; mine: boolean }>(),
+    staleTime: 30_000,
+  });
+
+export const replyToShare = async (id: number, emoji: string) =>
+  (
+    await apiClient
+      .post(`player/social/share/${id}/reply`, { json: { emoji } })
+      .json<{ share: Share }>()
+  ).share;
+
+export const hideShare = async (id: number) => apiClient.delete(`player/social/share/${id}`).json();
 
 // ── an artist's most played songs ─────────────────────────────────────
 
