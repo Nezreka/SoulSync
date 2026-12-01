@@ -639,10 +639,10 @@ class PlaylistSyncService:
 
     def _align_own_playlist(self, playlist, server_type, media_client, tracks,
                             profile_id, server_playlist_id=None) -> str:
-        """after a reconcile, one of soulsync's own playlists (not a mirror)
-        gets its order on the server too. never fails the sync."""
-        from core.sync.playlist_order import align_after_sync, is_own_playlist
-        if not is_own_playlist(getattr(playlist, 'id', ''), profile_id):
+        """after a reconcile, the server playlist gets the playlist's order
+        too: your own, and a mirror's (its source's). never fails the sync."""
+        from core.sync.playlist_order import align_after_sync, follows_its_order
+        if not follows_its_order(getattr(playlist, 'id', ''), profile_id):
             return 'skipped'
         desired = [str(getattr(t, 'ratingKey', '') or '') for t in tracks or []]
         return align_after_sync(server_type, media_client, playlist.name, desired,

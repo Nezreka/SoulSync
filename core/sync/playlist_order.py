@@ -76,10 +76,12 @@ def align_after_sync(server_type: str, client: Any, playlist_name: str,
         return "failed"
 
 
-def is_own_playlist(sync_id: Any, profile_id: Optional[int] = None, db: Any = None) -> bool:
-    """the sync is of one of soulsync's own playlists (made here, liked
-    songs): its order is set in soulsync, so the server follows it. a
-    mirror's order belongs to its source and stays the align button's call."""
+def follows_its_order(sync_id: Any, profile_id: Optional[int] = None, db: Any = None) -> bool:
+    """the sync is of a soulsync playlist, so the server follows its order:
+    your own (its order is set in soulsync) and a mirror (its order is its
+    source's, and the sync wrote it in that order; a re-ordered spotify
+    playlist kept its old order on the server). anything else, or a playlist
+    we can't read, is left alone."""
     from core.sync.mirrored_server_link import mirrored_pk_from_sync_id
     pk = mirrored_pk_from_sync_id(sync_id)
     if pk is None:
@@ -90,11 +92,10 @@ def is_own_playlist(sync_id: Any, profile_id: Optional[int] = None, db: Any = No
             db = MusicDatabase()
         row = db.get_mirrored_playlist(pk, profile_id=profile_id) if profile_id else \
             db.get_mirrored_playlist(pk)
-        from core.playlists.user_playlists import is_user_playlist
-        return bool(row) and is_user_playlist(row)
+        return bool(row)
     except Exception as exc:  # noqa: BLE001 - unsure: leave the order alone
-        logger.debug("own playlist check for %s failed: %s", sync_id, exc)
+        logger.debug("playlist order check for %s failed: %s", sync_id, exc)
         return False
 
 
-__all__ = ["align_after_sync", "is_own_playlist", "server_playlist_ids", "write_server_order"]
+__all__ = ["align_after_sync", "follows_its_order", "server_playlist_ids", "write_server_order"]

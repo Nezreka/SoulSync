@@ -86,20 +86,24 @@ def test_an_unknown_server_or_a_missing_playlist_is_left_alone():
     assert nd.writes == []
 
 
-def test_only_soulsyncs_own_playlists_follow_their_order():
+def test_your_own_playlists_and_mirrors_follow_their_order():
+    """a mirror follows its source's order too: a re-ordered spotify playlist
+    kept its old order on the server"""
     rows = {5: {"id": 5, "source": "soulsync", "source_playlist_id": "x"},
             6: {"id": 6, "source": "spotify", "source_playlist_id": "y"}}
     db = SimpleNamespace(get_mirrored_playlist=lambda pk, profile_id=None: rows.get(pk))
-    assert po.is_own_playlist("mirrored_5", 1, db=db) is True
-    assert po.is_own_playlist("auto_mirror_5", 1, db=db) is True
-    assert po.is_own_playlist("mirrored_6", 1, db=db) is False
-    assert po.is_own_playlist("5", 1, db=db) is False
+    assert po.follows_its_order("mirrored_5", 1, db=db) is True
+    assert po.follows_its_order("auto_mirror_5", 1, db=db) is True
+    assert po.follows_its_order("mirrored_6", 1, db=db) is True
+    # not a soulsync playlist, or one that's gone: left alone
+    assert po.follows_its_order("5", 1, db=db) is False
+    assert po.follows_its_order("mirrored_7", 1, db=db) is False
 
 
 @pytest.mark.parametrize("own", [True, False])
-def test_the_reconcile_sync_asks_for_the_order_only_for_your_own(monkeypatch, own):
-    """the wiring: a reconcile sync of your own playlist reorders the server,
-    a mirror's does not."""
+def test_the_reconcile_sync_asks_for_the_order_only_for_soulsync_playlists(monkeypatch, own):
+    """the wiring: a reconcile sync of a soulsync playlist reorders the
+    server, anything else does not."""
     import core.wishlist_service as wishlist_module
     from services.sync_service import PlaylistSyncService
     monkeypatch.setattr(wishlist_module, "get_wishlist_service", lambda: Mock())
@@ -118,7 +122,7 @@ def test_the_reconcile_sync_asks_for_the_order_only_for_your_own(monkeypatch, ow
     client.last_playlist_write_refusal = None
     client._last_validated_write_skipped = []
     service._get_active_media_client = lambda: (client, "plex")
-    monkeypatch.setattr(po, "is_own_playlist", lambda sync_id, profile_id=None, db=None: own)
+    monkeypatch.setattr(po, "follows_its_order", lambda sync_id, profile_id=None, db=None: own)
     seen = []
     monkeypatch.setattr(po, "align_after_sync",
                         lambda server, c, name, desired, playlist_id=None:
