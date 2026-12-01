@@ -103,10 +103,12 @@ def list_kinds(
 
 def list_playlists(manager: PersonalizedPlaylistManager, profile_id: int) -> Dict[str, Any]:
     """List every persisted playlist for a profile."""
+    from core.personalized.rotation import rotating_ids
     records = manager.list_playlists(profile_id)
+    rotating = rotating_ids(manager.database, profile_id)
     return {
         'success': True,
-        'playlists': [_record_to_dict(r) for r in records],
+        'playlists': [{**_record_to_dict(r), 'rotating': r.id in rotating} for r in records],
     }
 
 
@@ -119,11 +121,12 @@ def get_playlist_with_tracks(
     """Get the playlist row + its current track snapshot. Auto-creates
     the row from default config if it doesn't exist (so the UI's first-
     paint of an unseen kind works without a separate ensure call)."""
+    from core.personalized.rotation import rotating_ids
     record = manager.ensure_playlist(kind, variant, profile_id)
     tracks = manager.get_playlist_tracks(record.id)
     return {
         'success': True,
-        'playlist': _record_to_dict(record),
+        'playlist': {**_record_to_dict(record), 'rotating': record.id in rotating_ids(manager.database, profile_id)},
         'tracks': [_track_to_dict(t) for t in tracks],
     }
 

@@ -266,6 +266,8 @@ Some playlists change on their own: a weekly chart, a discovery mix, a Beatport 
 - **Rotating keep played** in the cleaner's settings decides whether listening keeps a song. It is on by default. Turn it off and a song that left the playlist is removed however often you played it. Favourites, ratings and other playlists still keep it
 - **Rotating playlist wait** in the cleaner's settings is how long a song must be gone before it is removed. The default is one day, so a sync that came back short can't cost you files
 - Works on mirrored playlists and on **My Playlists**, where removing a song by hand counts as leaving. Request lists and Liked Songs can't be rotating
+- Personalized playlists (Daily Mixes, Hidden Gems, Time Machine and the rest) synced by the **Personalized playlist pipeline** automation: tick **Rotating** in that automation, and each playlist it syncs cleans up after itself the same way. One you imported into your mirrored playlists uses its own Settings switch instead
+- A song still in one of your personalized playlists is kept by it, rotating or not, so the cleaner's retention window never removes a song a mix is still playing you
 - Use **Reconcile** or **Replace** sync mode with Rotating. **Append only** keeps every song in the server playlist, and a song in a server playlist is kept while curation signals are on
 
 ## Bootlegs, edits and unofficial remixes

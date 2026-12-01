@@ -216,6 +216,8 @@ Settings: `library.watch_folders` (default true), `library.watch_poll_minutes` (
 
 Settings: `holiday_music.mode` (`season` default, `always`, `never`), `holiday_music.season_start` (`11-15`), `holiday_music.season_end` (`01-06`), `holiday_music.write_tag` (false). Out of season, every Discover track list, personalized playlist, radio, recipe mix, the player's rows and a Subsonic app's `getRandomSongs` leave holiday songs out; the personalized kind `holiday_mix` is the in-season Holiday mix.
 
+Rotating personalized playlists (#2351): `PUT /api/personalized/playlist/<kind>[/<variant>]/rotating` with `{"rotating": true|false}` marks one of your personalized playlists rotating (answers `{success, rotating, cleaner_turned_on}`; turning it on turns the Expired Download Cleaner on). `GET /api/personalized/playlists` and `GET /api/personalized/playlist/<kind>[/<variant>]` say `rotating` per playlist. The Personalized playlist pipeline automation's `rotating` config sets it on every playlist the automation syncs, each run.
+
 ### Secondary library (web UI routes, #2332)
 
 - `GET /api/secondary-library`: `{rules: {enabled, path, name, match_holiday, genres, album_titles, active, problem}, check: {checked, hidden, server, folder, files_on_disk, server_sees}}` (the last check, after a scan).

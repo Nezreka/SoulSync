@@ -4858,6 +4858,7 @@ function _renderBlockConfigFields(slotKey, blockType, config) {
     if (blockType === 'personalized_pipeline') {
         const refreshFirstChecked = config.refresh_first ? ' checked' : '';
         const skipWishlistChecked = config.skip_wishlist ? ' checked' : '';
+        const rotatingChecked = config.rotating ? ' checked' : '';
         // Stash existing selections on a hidden input as JSON so the
         // async populator can mark them checked once kinds load. The
         // visible picker container starts as a loading message.
@@ -4879,6 +4880,10 @@ function _renderBlockConfigFields(slotKey, blockType, config) {
         </div>
         <div class="config-row">
             <label><input type="checkbox" id="cfg-${slotKey}-skip_wishlist"${skipWishlistChecked}> Skip wishlist processing</label>
+        </div>
+        <div class="config-row" style="flex-direction:column;align-items:stretch;gap:4px;">
+            <label><input type="checkbox" id="cfg-${slotKey}-rotating"${rotatingChecked}> Rotating: remove songs these playlists downloaded once they leave</label>
+            <div style="color:rgba(255,255,255,0.35);font-size:11px;text-transform:none;letter-spacing:0;">A song stays if you played, favorited or rated it, or it's in another playlist. Turns the Expired Download Cleaner on.</div>
         </div>
         ${_autoSyncModeRowHtml(slotKey, config.sync_mode, blockType)}
         <div class="config-row" style="color:rgba(255,255,255,0.35);font-size:11px;">Runs 2 phases: Snapshot → Sync → Download Missing</div>`;
@@ -5437,10 +5442,12 @@ function _readPlacedConfig(slotKey) {
         }
         const refreshFirstCb = document.getElementById('cfg-' + slotKey + '-refresh_first');
         const skipWl = document.getElementById('cfg-' + slotKey + '-skip_wishlist');
+        const rotatingCb = document.getElementById('cfg-' + slotKey + '-rotating');
         return {
             kinds,
             refresh_first: refreshFirstCb ? refreshFirstCb.checked : false,
             skip_wishlist: skipWl ? skipWl.checked : false,
+            rotating: rotatingCb ? rotatingCb.checked : false,
             sync_mode: document.getElementById('cfg-' + slotKey + '-sync_mode')?.value || '',
         };
     }

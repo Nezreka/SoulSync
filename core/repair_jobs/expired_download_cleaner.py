@@ -580,6 +580,21 @@ class ExpiredDownloadCleanerJob(RepairJob):
                     _add(watched, getattr(a, 'artist_name', None))
             except Exception as e:
                 logger.debug("expired cleanup: watchlist lookup failed for %s: %s", pid, e)
+        # personalized playlists (#2351): their current songs keep their
+        # downloads, and one marked rotating lets go of what left it
+        try:
+            from core.personalized.rotation import membership as _personalized
+            for pl in _personalized(db, normalize_track_key):
+                entry = _entry(pl.get('name'))
+                if entry is None:
+                    continue
+                entry['rotating'] = bool(pl.get('rotating')) and entry['rotating'] is not False
+                if not pl.get('keys'):
+                    entry['unreadable'] = True
+                else:
+                    entry['keys'] |= pl['keys']
+        except Exception as e:
+            logger.debug("expired cleanup: personalized playlists unreadable: %s", e)
         for mid, sname in sync_names.items():
             if mid in seen_mirror_ids:
                 continue
