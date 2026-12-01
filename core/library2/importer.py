@@ -208,7 +208,7 @@ def featured_from_title(title: str) -> List[str]:
 
 def _credit_names_for_import(raw: str) -> List[str]:
     """The artists a flat legacy credit names: cut where the kernel is sure
-    (``feat.``, ``x``, ``;``, ``|``), every piece as written.
+    (``feat.``, ``x``, ``;``, a spaced ``|``), every piece as written.
 
     A legacy ``track_artist`` does not say whether ``,`` ``&`` ``and`` ``+``
     or ``/`` is a list: ``Earth, Wind & Fire`` and ``Hall & Oates`` are

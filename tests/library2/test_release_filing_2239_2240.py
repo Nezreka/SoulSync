@@ -270,8 +270,13 @@ def test_a_solo_artist_named_like_the_first_piece_moves_nothing(imported_conn, b
     _artist(imported_conn, ghost)
     album = _album(imported_conn, _artist(imported_conn, band), "Band Record", album_type="album")
     track = _track(imported_conn, album, "Song", [solo], album_artist_tag=band)
+    # an old split left both pieces as the track's artists: no proof either
+    other = _album(imported_conn, _artist(imported_conn, band), "Second Record",
+                   album_type="album")
+    both = _track(imported_conn, other, "Song 2", [solo, ghost], album_artist_tag=band)
     _repair(imported_conn)
     assert _album_of(imported_conn, track)["artist"] == band
+    assert _album_of(imported_conn, both)["artist"] == band
 
 
 def test_a_locked_combined_credit_album_stays(imported_conn):
