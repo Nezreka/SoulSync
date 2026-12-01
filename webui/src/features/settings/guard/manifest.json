@@ -505,6 +505,23 @@
       "asked": "guard-secret",
       "click": ["Save"]
     },
+    "#dlchain-album-own": {
+      "sel": "#dlchain-album-own",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "settings": {
+          "download_source": {
+            "album_hybrid_order": ["soulseek", "youtube", "qobuz"]
+          }
+        }
+      },
+      "asked": true,
+      "shows": ["download_source.album_hybrid_order"]
+    },
     "#audiobook-marketplace": {
       "sel": "#audiobook-marketplace",
       "kind": "select",
@@ -12944,6 +12961,13 @@
       "anchor": "dlchain-panel",
       "count": 1,
       "sides": ["music"],
+      "scenario": "music"
+    },
+    "#stg-view-downloads-sources \"More about this setting\"": {
+      "label": "More about this setting",
+      "anchor": "stg-view-downloads-sources",
+      "count": 1,
+      "sides": ["music", "video"],
       "scenario": "music"
     },
     "#audiobook-download-options \"More about this setting\"": {

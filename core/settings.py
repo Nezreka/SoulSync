@@ -649,6 +649,7 @@ class ConfigManager:
                 "hybrid_primary": "soulseek",  # Legacy: primary source for hybrid mode
                 "hybrid_secondary": "youtube",  # Legacy: fallback source for hybrid mode
                 "hybrid_order": [],  # Ordered list of sources for hybrid mode (overrides primary/secondary)
+                "album_hybrid_order": [],  # Whole albums: the same sources rearranged; empty = hybrid_order
                 "stream_source": "youtube",  # Options: "youtube" (instant, default), "active" (use download source; falls back to youtube if soulseek), "deezer_preview" (30s deezer clip, youtube when there is none)
                 # Album-bundle (torrent / usenet single-source) poll tuning.
                 # Downloader is polled every N seconds until the release

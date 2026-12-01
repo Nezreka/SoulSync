@@ -632,6 +632,10 @@ def _resolve_album_bundle_sources(config_manager: Any) -> list[str]:
     order = config_manager.get('download_source.hybrid_order', ['hifi', 'youtube', 'soulseek'])
     if not order:
         order = [config_manager.get('download_source.hybrid_primary', '')]
+    # albums can have their own order (download_source.album_hybrid_order):
+    # the same sources, rearranged, so torrent can lead for albums only
+    from core.downloads.source_policy import album_source_order
+    order = album_source_order(order, config_manager.get)
 
     sources = []
     seen = set()

@@ -667,6 +667,10 @@ The reactions are a fixed set of 18 animated emoji (Noto Animated Emoji by Googl
 - `POST /api/player/social/share/<id>/reply` with `{emoji}`: answer what was sent with a reaction (the same one again takes it back); the sender hears it (`share_reply`). `DELETE /api/player/social/share/<id>` takes it off your list.
 - Playing something that was sent to you opens it; playing it through finishes it (an episode opens a show that was sent), and the sender hears it unless you turned `tell_sender` off.
 
+#### Album order
+
+`download_source.album_hybrid_order` (in `POST /api/settings`, the `download_source` section) is the order whole albums take the music sources in, in hybrid mode. It only rearranges `hybrid_order`'s sources: a name not in it is ignored, one it leaves out keeps its place after the named ones, and `[]` (the default) means albums use `hybrid_order`. Album downloads and album upgrades read it; singles never do.
+
 #### Coming from Lidarr (admin)
 
 - `POST /api/lidarr-import/preview` with `{url?, api_key?}` (default: Downloads > Lidarr): Lidarr's `roots` (`{lidarr_path, name, artists, free_bytes, visible, already_added}`), `artists` (`{total, monitored, with_mbid, sample}`) and `missing_albums`. Lidarr is only read.
