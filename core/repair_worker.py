@@ -7513,9 +7513,8 @@ class RepairWorker:
         return {'success': True, 'action': 'used_file_tags', 'message': ', '.join(parts).capitalize()}
 
     def _fix_album_release_year_mismatch(self, entity_type, entity_id, file_path, details):
-        """The album's release year and original date healed in the catalogue
-        from the stored MusicBrainz answer, then the files follow: Re-tag's
-        writer for the date tags, the Reorganize queue for the folder."""
+        """The album's files that are behind the library's original release
+        date get it through Re-tag's writer."""
         from core.repair_jobs.album_release_year_repair import apply_release_year_fix
         # The album is the finding's subject. An upstream finding names a
         # legacy album id, which would be some other row in lib2_albums.
@@ -7523,14 +7522,9 @@ class RepairWorker:
         if stale:
             return stale
         album_id = _lib2_id(entity_id)
-        if not album_id or not details.get('canonical_year'):
-            return {'success': False, 'error': 'Missing album_id or canonical_year in finding details'}
-        # The job keeps its options in its settings dict, like every job.
-        cfg = self._config_manager
-        settings = (cfg.get('repair.jobs.album_release_year_repair.settings', {}) if cfg else {}) or {}
-        from core.repair_jobs.album_release_year_repair import AlbumReleaseYearRepairJob
-        return apply_release_year_fix(self, album_id, details,
-                                      {**AlbumReleaseYearRepairJob.default_settings, **settings})
+        if not album_id:
+            return {'success': False, 'error': 'Missing album_id in finding details'}
+        return apply_release_year_fix(self, album_id, details or {})
 
     # --- Album Completeness Auto-Fill ---
 

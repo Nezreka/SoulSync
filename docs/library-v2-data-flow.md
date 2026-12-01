@@ -129,6 +129,10 @@ Scoped operations already available:
   few fields of many files without opening them
 - `mb_recordings.recording_answer(conn, track_id, mbid, client)`: what
   MusicBrainz says a recording id is, stored and reused
+- `original_dates.ensure_original_dates(conn, album, tracks, client, per_track=...)`:
+  when the album (and a compilation's songs) first came out, stored as a
+  provider snapshot and in `original_release_date`; `mb_reconcile` fills the
+  album's from the release group it matches
 
 
 Split Artists is the reference: it scans library artists, decides with the

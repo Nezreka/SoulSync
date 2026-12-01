@@ -57,7 +57,7 @@ flowchart LR
         TS["🔷 Tag snapshot fetcher · #2372<br/>fetch_tag_snapshot"]:::prev
         SS["🟣 stored_snapshot<br/>read once when never read<br/>or before it kept the ids"]:::thispr
         MBR["🟣 MusicBrainz recording check<br/>mb_recordings"]:::thispr
-        MBY["🟣 MusicBrainz release year<br/>a provider snapshot per album"]:::thispr
+        MBY["🟣 Original-date fetcher<br/>original_dates · mb_reconcile<br/>(stored, into the catalogue)"]:::thispr
         TL["⚙️ Tracklist fetcher<br/>resolve_tracklist"]:::owner
         MBC["🟣 MusicBrainz compilation plan<br/>a provider snapshot per album"]:::thispr
     end
@@ -76,7 +76,7 @@ flowchart LR
         SA["✅ Split Artists · #2153"]:::done
         RR["🔷 Release repair · Fix Unknown Artists ·<br/>BPM apply · AcoustID retag · #2372"]:::prev
         TNR["🟣 Track Number Repair<br/>the library's numbering"]:::thispr
-        ARY["🟣 Album Release Year<br/>year, original release date"]:::thispr
+        ARY["🟣 Album Release Year<br/>files behind the original date"]:::thispr
         MBID["🟣 MBID Mismatch<br/>the library's MusicBrainz ids"]:::thispr
         ATC["🟣 Album Tag Consistency<br/>files vs library (one album)"]:::thispr
         CO["🟣 Compilation Origins<br/>songs to their original albums"]:::thispr
@@ -208,8 +208,8 @@ SQL. A fetcher storing evidence (a tag snapshot, a credit list) changes
 nothing a person reviewed, so it records and the heal that would use it
 asks.
 
-🟣 This PR: Track Number Repair, MBID Mismatch and Album Release Year change
-the library now, so their lock scope (`JOB_LOCK_SCOPE`) is `metadata`;
+🟣 This PR: Track Number Repair and MBID Mismatch change the library now, so
+their lock scope (`JOB_LOCK_SCOPE`) is `metadata`;
 Compilation Origins moves songs between albums, so its scope is `match`.
 Their file writes pass Gate 2 like every other.
 
@@ -231,7 +231,7 @@ Their file writes pass Gate 2 like every other.
 | BPM apply (Metadata Gap) | wrote the bpm with the repair worker's own codec | catalogue first, then `retag.write_approved(['bpm'])`: the file still changes on approve | 🔷 #2372 |
 | AcoustID mismatch "retag" | re-homed the file in the catalogue, then wrote title and artist with its own field set | the same re-home, then `retag.write_approved(['title', 'artist', 'artists'])`: never album artist (#1289) | 🔷 #2372 |
 | Track Number Repair | read every file's number, wrote the number tags with its own codec and renamed the file; after a download it walked the album folders with its own provider cascade | heals the library's numbering from the owning edition or a stored complete tracklist (a hand-set number wins); the files follow through `follow_approved` (number tags, Reorganize names the file); a download batch asks for a scoped run | 🟣 this PR |
-| Album Release Year | asked MusicBrainz about every album on every run, wrote ORIGINALDATE / DATE with its own codec, renamed the album folder itself | the answer is a stored provider snapshot; heals `original_release_date` (new, album and song #2053) and, with Update Date Tag, the album's year as a reasoned edit a provider refresh does not undo (a year set by hand is kept); Re-tag projects ORIGINALDATE / ORIGINALYEAR, Reorganize names the folder | 🟣 this PR |
+| Album Release Year | asked MusicBrainz about every album on every run, wrote ORIGINALDATE / DATE with its own codec, set the album's year, renamed the album folder itself | the original release date is a catalogue fact (`original_release_date`, new, album and song #2053) the fetchers store (`original_dates`, asked once and kept; `mb_reconcile` when it matches the group). The job asks the fetcher for albums missing it and reports the files behind; Re-tag writes ORIGINALDATE / ORIGINALYEAR. It sets no year and moves no folder | 🟣 this PR |
 | MBID Mismatch | read every file's ids, asked MusicBrainz about every embedded id on every run, stripped / rewrote tags with its own codec | checks the library's recording id once (`mb_recordings`, stored); a wrong id is cleared in the library, Re-tag takes it out of the files (`write_approved(clear=...)`); an album's files with another release id get the library's | 🟣 this PR |
 | Album Tag Consistency (one album) | opened every file, took the majority as the truth and wrote it with its own codec | reads the stored snapshots; the library is the reference (`stored_differences`), applying hands those tags to Re-tag | 🟣 this PR |
 | Album Tag Consistency (a release split over several albums, #2072) | writes the majority's album tags into all their files so a media server shows one album; the library keeps several | unchanged: Re-tag has nothing to write while the library holds several albums. Settling which release they are in the library is its own change | 🚧 to do |
@@ -386,11 +386,11 @@ What changes for users, job by job:
   and name follow (the file name after your folder template now, through
   Reorganize; its Reorganize files setting turns that off). A file whose
   number is behind a library that is already right is the same finding.
-- **Album Release Year** keeps what MusicBrainz said and asks again after
-  180 days (14 when it found nothing). The album's year it sets shows on the
-  album page as an edit with the job's name; a year you set by hand is kept.
-  The folder is renamed by Reorganize after your template, not by replacing
-  a year in the folder's name.
+- **Album Release Year** puts the original release date into the files'
+  ORIGINALDATE / ORIGINALYEAR tags. The date is stored by the fetchers and
+  kept (asked again after 180 days, 14 when nothing was found). The job no
+  longer changes the album's year or renames its folder: which date an album
+  shows is the library's question, not this job's.
 - **MBID Mismatch** asks MusicBrainz once per track and id. Its fix also
   clears the id in the library, and the album pass writes the library's
   release id, not the majority's (an album the library has no MusicBrainz

@@ -4,9 +4,9 @@ Covers:
 - Registration and category metadata
 - Year extraction
 - MusicBrainz canonical year resolution waterfall (the fetcher)
-- The healer: the answer stored and reused, the catalogue healed (original
-  release date, the album's year as a reasoned edit, the songs of a
-  compilation), the files following through Re-tag and Reorganize
+- The original-date fetcher: the answer stored and reused, the catalogue's
+  original release dates (the album's, the songs of a compilation)
+- The job: the files behind the library, written by Re-tag
 """
 
 from __future__ import annotations
@@ -180,15 +180,22 @@ def _worker(db, tmp_path, settings=None):
     return worker
 
 
-def test_scan_dry_run_generates_findings(tmp_path, monkeypatch):
+def _original(db, album_id):
+    with db._get_connection() as conn:
+        return tuple(conn.execute("SELECT year, original_release_date FROM lib2_albums WHERE id=?",
+                                  (album_id,)).fetchone())
+
+
+def test_scan_fetches_the_original_date_and_reports_the_files(tmp_path, monkeypatch):
     db, ctx, _mb, findings, f1, album_id = _jazz(tmp_path)
-    import core.repair_jobs.album_release_year_repair as repair
-    original_resolve = repair.resolve_canonical_album_year
+    import core.library2.original_dates as fetcher
+    original_resolve = fetcher.resolve_canonical_album_year
     requested_titles = []
     def resolve_with_titles(**kwargs):
         requested_titles.extend(kwargs.get('track_titles') or [])
         return original_resolve(**kwargs)
-    monkeypatch.setattr(repair, 'resolve_canonical_album_year', resolve_with_titles)
+    monkeypatch.setattr(fetcher, 'resolve_canonical_album_year', resolve_with_titles)
+    before = f1.read_bytes()
 
     result = AlbumReleaseYearRepairJob().scan(ctx)
 
@@ -196,15 +203,10 @@ def test_scan_dry_run_generates_findings(tmp_path, monkeypatch):
     assert result.scanned == 1 and result.findings_created == 1
     f = findings[0]
     assert f['finding_type'] == 'album_release_year_mismatch'
-    assert f['details']['canonical_year'] == '1978'
-    assert f['details']['current_year'] == '2011'
-    assert 'Album year: 2011 -> 1978' in f['description']
-    assert 'Original release date: none -> 1978-11-10' in f['description']
-    # In dry run, files and the library are untouched
-    before = f1.read_bytes()
-    with db._get_connection() as conn:
-        assert tuple(conn.execute("SELECT year, original_release_date FROM lib2_albums WHERE id=?",
-                                  (album_id,)).fetchone()) == (2011, None)
+    assert f['details']['original_dates'] == ['1978-11-10']
+    assert '1 file(s) get the original release date 1978 (the files have none)' in f['description']
+    # the fetcher stored the fact; the album's own year and the file are untouched
+    assert _original(db, album_id) == (2011, '1978-11-10')
     assert f1.read_bytes() == before
 
 
@@ -217,90 +219,47 @@ def test_the_answer_is_stored_and_asked_once(tmp_path):
     assert len(findings) == 2
 
 
-def test_applying_heals_the_library_and_the_files_follow(tmp_path, monkeypatch):
+def test_a_date_mb_reconcile_stored_needs_no_lookup(tmp_path):
+    db, ctx, mb_client, findings, _f1, album_id = _jazz(tmp_path)
+    with db._get_connection() as conn:
+        conn.execute("UPDATE lib2_albums SET original_release_date='1978-11-10' WHERE id=?", (album_id,))
+        conn.commit()
+    AlbumReleaseYearRepairJob().scan(ctx)
+    assert mb_client.search_release.call_count == 0 and len(findings) == 1
+
+
+def test_applying_has_re_tag_write_the_original_date(tmp_path):
     from mutagen.flac import FLAC
-    queued = []
-    monkeypatch.setattr('core.library2.reorganize_bridge.enqueue_album_reorganize',
-                        lambda _db, album_id: queued.append(album_id))
     db, ctx, mb_client, findings, f1, album_id = _jazz(tmp_path)
     AlbumReleaseYearRepairJob().scan(ctx)
 
     out = _worker(db, tmp_path)._fix_album_release_year_mismatch(
         'album', f'lib2:{album_id}', None, findings[0]['details'])
 
-    assert out['success'], out
-    with db._get_connection() as conn:
-        assert conn.execute("SELECT original_release_date FROM lib2_albums WHERE id=?",
-                            (album_id,)).fetchone()[0] == '1978-11-10'
-        edit = conn.execute("SELECT value_json, reason FROM lib2_metadata_overrides WHERE entity_type='release_group'"
-                            " AND entity_id=? AND field_name='year'", (album_id,)).fetchone()
-    assert edit[0] == '1978' and edit[1] == 'Album Release Year'
+    assert out['success'] and out['fixed_files'] == 1, out
     audio = FLAC(str(f1))
     assert audio['ORIGINALDATE'] == ['1978-11-10'] and audio['ORIGINALYEAR'] == ['1978']
-    assert audio['DATE'] == ['1978-11-10']
-    assert queued == [album_id]   # the folder follows through Reorganize
+    assert audio['DATE'] == ['2011']   # the album's date is the library's, not this job's
+    assert _original(db, album_id) == (2011, '1978-11-10')
     assert mb_client.search_release.call_count == 1   # the fix asks nobody
 
-    # the next scan has nothing left to say
     findings.clear()
     AlbumReleaseYearRepairJob().scan(ctx)
-    assert findings == []
+    assert findings == []   # nothing left to say
 
 
-def test_rename_folders_off_leaves_the_folder_to_the_user(tmp_path, monkeypatch):
-    queued = []
-    monkeypatch.setattr('core.library2.reorganize_bridge.enqueue_album_reorganize',
-                        lambda _db, album_id: queued.append(album_id))
-    db, ctx, _mb, findings, _f1, album_id = _jazz(tmp_path)
-    AlbumReleaseYearRepairJob().scan(ctx)
-    out = _worker(db, tmp_path, {'rename_folders': False})._fix_album_release_year_mismatch(
-        'album', f'lib2:{album_id}', None, findings[0]['details'])
-    assert out['success'] and queued == []
-
-
-def test_update_date_tag_off_changes_only_the_original_date(tmp_path, monkeypatch):
+def test_a_locked_album_keeps_its_tags(tmp_path):
+    from core.library2 import locks
     from mutagen.flac import FLAC
-    monkeypatch.setattr('core.library2.reorganize_bridge.enqueue_album_reorganize', lambda *_a: None)
-    settings = {'update_date_tag': False}
-    db, ctx, _mb, findings, f1, album_id = _jazz(tmp_path, settings=settings)
-    AlbumReleaseYearRepairJob().scan(ctx)
-    assert 'Album year' not in findings[0]['description']
-    out = _worker(db, tmp_path, settings)._fix_album_release_year_mismatch(
-        'album', f'lib2:{album_id}', None, findings[0]['details'])
-    assert out['success'], out
-    audio = FLAC(str(f1))
-    assert audio['ORIGINALDATE'] == ['1978-11-10'] and audio['DATE'] == ['2011']
-
-
-def test_a_year_set_by_hand_is_kept(tmp_path):
-    from core.library2.metadata_overrides import set_field_override
-    db, ctx, _mb, findings, _f1, album_id = _jazz(tmp_path)
-    with db._get_connection() as conn:
-        set_field_override(conn, entity_type='release_group', entity_id=album_id, field_name='year', value=1999)
-        conn.commit()
-    AlbumReleaseYearRepairJob().scan(ctx)
-    assert 'Album year' not in findings[0]['description']
-
-
-def test_a_stale_finding_asks_for_a_new_scan(tmp_path):
     db, ctx, _mb, findings, f1, album_id = _jazz(tmp_path)
     AlbumReleaseYearRepairJob().scan(ctx)
-    details = {**findings[0]['details'], 'canonical_year': '1977'}
-    before = f1.read_bytes()
-    out = _worker(db, tmp_path)._fix_album_release_year_mismatch('album', f'lib2:{album_id}', None, details)
-    assert not out['success'] and out['retryable']
-    assert f1.read_bytes() == before
-
-
-def test_a_locked_album_is_left_alone(tmp_path):
-    from core.library2 import locks
-    db, ctx, mb_client, findings, _f1, album_id = _jazz(tmp_path)
     with db._get_connection() as conn:
         locks.set_lock(conn, 'album', album_id)
         conn.commit()
     locks.invalidate()
-    AlbumReleaseYearRepairJob().scan(ctx)
-    assert findings == [] and mb_client.search_release.call_count == 0
+    _worker(db, tmp_path)._fix_album_release_year_mismatch(
+        'album', f'lib2:{album_id}', None, findings[0]['details'])
+    assert 'ORIGINALDATE' not in FLAC(str(f1))
 
 
 def test_repair_worker_fix_execution_with_text_album_id(tmp_path):
@@ -502,37 +461,31 @@ def test_compilation_songs_are_left_alone_unless_asked(tmp_path):
     _db, ctx, mb_client, findings, _files, _aid = _compilation_fixture(tmp_path, {'dry_run': True})
     AlbumReleaseYearRepairJob().scan(ctx)
     mb_client.get_release.assert_not_called()
-    # the album's own original date is new to the library: that much is said
-    assert all('song(s)' not in f['description'] for f in findings)
 
 
-def test_compilation_songs_get_the_year_they_first_came_out(tmp_path, monkeypatch):
+def test_compilation_songs_get_the_year_they_first_came_out(tmp_path):
     from mutagen.flac import FLAC
-    monkeypatch.setattr('core.library2.reorganize_bridge.enqueue_album_reorganize', lambda *_a: None)
     settings = {'dry_run': True, 'compilation_track_years': True}
     db, ctx, _mb, findings, (f1, f2, f3), album_id = _compilation_fixture(tmp_path, settings)
     AlbumReleaseYearRepairJob().scan(ctx)
     assert len(findings) == 1
-    details = findings[0]['details']
-    assert details['canonical_year'] == '2006'
-    assert '2 song(s) get the year they first came out (1981 to 2005)' in findings[0]['description']
-    assert 'Album year' not in findings[0]['description']
-
-    out = _worker(db, tmp_path, settings)._fix_album_release_year_mismatch(
-        'album', f'lib2:{album_id}', None, details)
-    assert out['success'], out
     with db._get_connection() as conn:
         rows = dict(conn.execute("SELECT id, original_release_date FROM lib2_tracks WHERE album_id=?",
                                  (album_id,)).fetchall())
-        assert conn.execute("SELECT year FROM lib2_albums WHERE id=?", (album_id,)).fetchone()[0] == 2006
+        kind = conn.execute("SELECT album_type FROM lib2_albums WHERE id=?", (album_id,)).fetchone()[0]
     assert rows == {1: '2005-10-03', 2: '1981-09-07', 3: None}
+    assert kind == 'compilation'   # what MusicBrainz says, for a kind nobody knew
+
+    out = _worker(db, tmp_path, settings)._fix_album_release_year_mismatch(
+        'album', f'lib2:{album_id}', None, findings[0]['details'])
+    assert out['success'], out
     a1, a2, a3 = FLAC(str(f1)), FLAC(str(f2)), FLAC(str(f3))
     assert (a1['ORIGINALYEAR'], a1['ORIGINALDATE'], a1['DATE']) == (['2005'], ['2005-10-03'], ['2006'])
     assert (a2['ORIGINALYEAR'], a2['DATE']) == (['1981'], ['2006'])
-    # nothing was found for it: the original date it had stays
+    # nothing was found for it, and a compilation's own date is no song's:
+    # the original date it had stays
     assert a3['ORIGINALDATE'] == ['1999'] and a3['DATE'] == ['2006']
 
-    # and the next scan has nothing left to say (no flip back to the album year)
     findings.clear()
     AlbumReleaseYearRepairJob().scan(ctx)
     assert findings == []

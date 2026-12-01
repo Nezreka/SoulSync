@@ -499,8 +499,11 @@ def _db_data_for_row(conn, row: Any) -> Dict[str, Any]:
         "track_count": row["expected_track_count"] or row["track_count"],
     }
     keys = row.keys()
+    # a song's own first release; the album's, unless the album is a
+    # compilation: its first release is no song's (#2053)
     original = ((row["track_original_date"] if "track_original_date" in keys else None)
-                or (row["album_original_date"] if "album_original_date" in keys else None))
+                or (row["album_original_date"] if "album_original_date" in keys
+                    and str(row["album_type"] or "").lower() != "compilation" else None))
     if original:
         # #2053: when the song (on a compilation) or the release first came
         # out, the ORIGINALDATE tag, as the import writes it when enabled

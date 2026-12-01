@@ -33,7 +33,7 @@ from contextlib import closing
 from typing import Any, Dict, List, Optional
 
 from core.repair_jobs import register_job
-from core.repair_jobs.album_release_year_repair import _fold_title, extract_year, song_title
+from core.library2.original_dates import _fold_title, extract_year, song_title
 from core.repair_jobs.base import JobContext, JobResult, RepairJob, artist_scoped_subjects
 from core.various_artists_ids import VARIOUS_ARTISTS_IDS
 from utils.logging_config import get_logger
