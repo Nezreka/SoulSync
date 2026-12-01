@@ -65,7 +65,7 @@ flowchart LR
     subgraph H["2 · Healers: change the catalogue only"]
         SA["✅ Split Artists · #2153<br/>the one job that splits"]:::done
         RC["✅ They send request_split · #2153<br/>new album artist after an import ·<br/>artist reconcile · local credit pass ·<br/>collab ghost clean-up"]:::done
-        RR["🔷 Release repair · #2372<br/>(#2142 / #2240) every start, not once"]:::thispr
+        RR["🔷 Release repair · #2372<br/>(#2142 / #2240) once per version,<br/>then the albums whose files changed"]:::thispr
         AMR["🔷 Artist Merge Review · #2372<br/>reads stored snapshots"]:::thispr
         UAR["🔷 Fix Unknown Artists · #2372"]:::thispr
         BPM["🔷 BPM apply · #2372<br/>(Metadata Gap)"]:::thispr
@@ -123,7 +123,7 @@ sequenceDiagram
     participant LK as Lock (#2046)
     participant RT as Re-tag / Reorganize
 
-    Start->>RR: every start, after the import
+    Start->>RR: after the import: once per version, then changed albums
     RR->>DB: albums whose files' stored album artist names someone else
     opt a file was never read
         RR->>TS: fetch_tag_snapshot(file)
@@ -207,7 +207,7 @@ asks.
 | Split Artists | split names itself, wrote tags | heals the catalogue (`heal_combined_artist`), asks Re-tag / Reorganize | ✅ #2153 |
 | Reconcile, local credit pass, collab ghosts, after a download | each split on its own rule | hand list-like names to Split Artists (`request_split`) | ✅ #2153 |
 | Credit fetcher | provider lookups inside each job | one scoped fetcher, answers stored (`lib2_credit_checks`) | ✅ #2153 |
-| Release repair (#2142 / #2240) | once per marker (`_v2`, `_v3`, a new marker per case), read files itself, its own SQL for locks | every start from stored snapshots, never-read files through the snapshot fetcher, VA spellings one artist, the moved files queued for a findings-only Re-tag / Reorganize run, locks through the lock kernel (the album page shows what was kept) | 🔷 this PR (#2372) |
+| Release repair (#2142 / #2240) | once per marker (`_v2`, `_v3`, a new marker per case), read files itself, its own SQL for locks | one full pass per version, then on each start only the albums whose files changed since the last pass, from stored snapshots; a credit line nothing proves a list gets no artist of its own; never-read files through the snapshot fetcher, VA spellings one artist, the moved files queued for a findings-only Re-tag / Reorganize run, locks through the lock kernel (the album page shows what was kept) | 🔷 this PR (#2372) |
 | Re-tag and the tag check | own exception for compilations (`keeps_various_artists`) | project the catalogue, no case of their own | 🔷 this PR (#2372) |
 | Artist Merge Review | read every file's tags for "merged by mistake" | reads stored snapshots (fetcher for never-read files) | 🔷 this PR (#2372) |
 | Compilation credit (A05), Various Artists id heal (#2229), release kind | changed a locked album's credits without asking; release kind read the lock table with its own SQL | ask the lock kernel (`locks.blocks`, `lock_map`) | 🔷 this PR (#2372) |

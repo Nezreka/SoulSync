@@ -25,9 +25,11 @@ the album's page shows what it kept away.
 A healer: it reads the catalogue (the album, its credits, its files' stored
 tag snapshots), changes only the catalogue, and the start queues the moved
 files for a findings-only Re-tag and Reorganize run (the follow-up queue the
-repair worker takes when it is idle). It runs on
-every start, not once: the snapshots it reads keep arriving, and a release
-the old filing split after the last pass is found the next time. Re-tag and
+repair worker takes when it is idle). The start runs one full pass per
+``PASS_VERSION`` and after that only the albums whose files changed since the
+last pass: the snapshots it reads keep arriving, and a release the old
+filing split after a pass is found the next time, without reading every
+file's snapshot on every start. Re-tag and
 the tag check never keep a file's value over the catalogue's for it.
 """
 
@@ -50,6 +52,11 @@ MAX_FILE_READS = 5000
 
 #: the lock scope a kept release is remembered under: whose album it is
 LOCK_SCOPE = "match"
+
+#: a change to what the repair decides: the start runs one full pass per
+#: version, and after it only the albums whose files changed (v4: a credit
+#: line nobody proves a list gets no artist of its own, #2372's review)
+PASS_VERSION = 4
 
 
 def _locked(conn: Any, album_id: int) -> bool:
@@ -358,7 +365,7 @@ def _apply(conn: Any, proposal: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
 def rehome_track_lead_releases(
     conn: Any, *, fetch_snapshot: Optional[Callable[[Any, int, str], Any]] = fetch_tag_snapshot,
-    max_file_reads: int = MAX_FILE_READS,
+    max_file_reads: int = MAX_FILE_READS, album_ids: Optional[Iterable[int]] = None,
 ) -> Dict[str, Any]:
     """put releases filed under a track's lead (or their whole credit line)
     back under the artist their files name. a locked album stays, and the
@@ -367,7 +374,7 @@ def rehome_track_lead_releases(
     albums a lock kept (``held``). does not commit."""
     stats: Dict[str, Any] = {"albums_checked": 0, "albums_moved": 0, "albums_merged": 0,
                              "albums_held": 0, "file_reads": 0}
-    proposals = plan_rehomes(conn, fetch_snapshot=fetch_snapshot,
+    proposals = plan_rehomes(conn, album_ids=album_ids, fetch_snapshot=fetch_snapshot,
                              max_file_reads=max_file_reads, stats=stats)
     moved: List[int] = []
     held: List[int] = []

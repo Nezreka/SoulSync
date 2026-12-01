@@ -898,23 +898,45 @@ def _split_same_named_releases(database: Any, conn: Any) -> Dict[str, int]:
 
 def _rehome_track_lead_releases(database: Any, conn: Any) -> Dict[str, int]:
     """#2142 / #2240: releases filed under a track's lead artist or under
-    their whole credit line go back under the artist their files name. every
-    start, not once: the proof is the files' tag snapshots, which keep
-    arriving, and a library the old filing split after a pass is found on the
-    next one (the v2 / v3 markers this kept were spent each time). the start
-    runs before the repair worker, so the moved files wait in the follow-up
-    queue (#2229's): the worker hands them to Re-tag and Reorganize as a
-    findings-only run when it is idle. commits."""
+    their whole credit line go back under the artist their files name. one
+    full pass per version of the repair, then on every start only the albums
+    whose files changed since the last pass (a snapshot arrived, the old
+    filing added a file): a full pass reads every live file's snapshot, 45-60
+    s on an 11 GB library (#2372's review). the start runs before the repair
+    worker, so the moved files wait in the follow-up queue (#2229's): the
+    worker hands them to Re-tag and Reorganize as a findings-only run when it
+    is idle. commits."""
     if get_state(database).get("status") != "done":
         return {}
-    from core.library2.release_artist_repair import rehome_track_lead_releases
+    from core.library2.release_artist_repair import PASS_VERSION, rehome_track_lead_releases
+    from core.library2.schema import _done_once, _mark_done
     from core.library2.various_artists_guard import queue_findings_followup
-    stats = rehome_track_lead_releases(conn)
+    cursor = conn.cursor()
+    full = f"track_lead_releases_rehomed_v{PASS_VERSION}"
+    mark = conn.execute("SELECT MAX(updated_at) FROM lib2_track_files").fetchone()[0]
+    album_ids = None
+    if _done_once(cursor, full):
+        since = conn.execute("SELECT applied_at FROM lib2_upgrade_repairs WHERE name=?",
+                             (_REHOME_SEEN,)).fetchone()
+        if since is not None and since[0]:
+            # >=: a file stored in the same second as the last pass's mark
+            album_ids = [row[0] for row in conn.execute(
+                "SELECT DISTINCT album_id FROM lib2_tracks WHERE id IN"
+                " (SELECT track_id FROM lib2_track_files WHERE updated_at >= ?)", (since[0],))]
+            if len(album_ids) > _REHOME_SCOPE_MAX:
+                album_ids = None   # most of the library changed: one full pass
+    if album_ids == []:
+        _remember_rehome_mark(conn, mark)
+        conn.commit()
+        return {}
+    stats = rehome_track_lead_releases(conn, album_ids=album_ids)
     track_ids = stats.pop("track_ids", [])
     stats.pop("held", None)
     if track_ids:
         stats["files_followed_up"] = queue_findings_followup(
             conn, track_ids, reason="release_back_under_album_artist")
+    _mark_done(cursor, full)
+    _remember_rehome_mark(conn, mark)
     conn.commit()
     if track_ids:
         logger.info("releases filed under a track's lead moved to their album artist: %s", stats)
@@ -924,6 +946,19 @@ def _rehome_track_lead_releases(database: Any, conn: Any) -> Dict[str, int]:
         except Exception as exc:  # noqa: BLE001
             logger.debug("post-rehome outbox drain failed: %s", exc)
     return {key: value for key, value in stats.items() if value}
+
+
+#: lib2_upgrade_repairs row whose applied_at holds the newest file change the
+#: release repair has seen; the next start reads the albums changed since
+_REHOME_SEEN = "track_lead_releases_seen"
+#: more changed albums than this and the start runs one full pass instead
+_REHOME_SCOPE_MAX = 10000
+
+
+def _remember_rehome_mark(conn: Any, mark: Any) -> None:
+    if mark:
+        conn.execute("INSERT OR REPLACE INTO lib2_upgrade_repairs(name, applied_at)"
+                     " VALUES(?, ?)", (_REHOME_SEEN, mark))
 
 
 def run_deferred_backfills(database: Any, *,

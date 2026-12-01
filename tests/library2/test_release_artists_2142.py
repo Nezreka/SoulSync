@@ -471,6 +471,48 @@ def test_the_start_runs_the_repair_every_time_after_the_import(legacy_db, import
     assert take_findings_followups(imported_conn)["library_retag"] == [cut_path]
 
 
+def test_the_start_reads_only_the_albums_whose_files_changed(legacy_db, imported_conn,
+                                                            monkeypatch):
+    """#2372's review, 3: a full pass every start cost 45-60 s on an 11 GB
+    library. one full pass per version of the repair, then only the albums
+    whose files changed since the last pass"""
+    from core.library2 import bootstrap
+    from core.library2 import release_artist_repair as R
+    monkeypatch.setattr(bootstrap, "get_state", lambda db: {"status": "done"})
+    seen = []
+    real = R.rehome_track_lead_releases
+
+    def spy(conn, **kw):
+        seen.append(kw.get("album_ids"))
+        return real(conn, **kw)
+    monkeypatch.setattr(R, "rehome_track_lead_releases", spy)
+    host = _artist(imported_conn, "16BL")
+    first = _album(imported_conn, host, "One")
+    one = _track(imported_conn, first, "A", [(host, "primary")], album_artist_tag="16BL")
+    second = _album(imported_conn, host, "Two")
+    two = _track(imported_conn, second, "B", [(host, "primary")], album_artist_tag="16BL")
+
+    def touch(track, when):
+        imported_conn.execute("UPDATE lib2_track_files SET updated_at=? WHERE track_id=?",
+                              (when, track))
+        imported_conn.commit()
+    touch(one, "2030-01-01 00:00:00")
+    touch(two, "2030-01-02 00:00:00")
+
+    bootstrap._rehome_track_lead_releases(legacy_db, imported_conn)
+    assert seen == [None]                     # the version's full pass
+    bootstrap._rehome_track_lead_releases(legacy_db, imported_conn)
+    assert seen[-1] == [second]               # the last pass's newest file only
+    touch(one, "2030-02-01 00:00:00")         # a snapshot of album One arrived
+    bootstrap._rehome_track_lead_releases(legacy_db, imported_conn)
+    # album Two's file sits on the last mark's second, read again (>=)
+    assert sorted(seen[-1]) == sorted([first, second])
+    # a new version of the repair reads everything once more
+    monkeypatch.setattr(R, "PASS_VERSION", R.PASS_VERSION + 1)
+    bootstrap._rehome_track_lead_releases(legacy_db, imported_conn)
+    assert seen[-1] is None
+
+
 def test_an_unreadable_file_is_not_read_again_every_start(imported_conn):
     """a failed read stores its own sentinel (missing_tags_json 'null'):
     the start's repair doesn't go back to the file each time"""
