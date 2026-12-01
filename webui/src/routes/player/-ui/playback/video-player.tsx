@@ -8,8 +8,8 @@
  *
  * keys while full screen: space or k play/pause, j/l or arrows 10 seconds,
  * up/down volume, f full screen, m mute, n next, e episodes, h chapters,
- * i stats, c subtitles, s skips an intro / recap / credits, escape closes
- * what's open, then leaves.
+ * i stats, c subtitles, s skips an intro / recap / credits, r reacts,
+ * escape closes what's open, then leaves.
  */
 
 import { useQueryClient } from '@tanstack/react-query';
@@ -22,6 +22,7 @@ import { current, nextIndex } from '../../-engine/queue';
 import { clock } from '../../-engine/timeline';
 import { NextIcon, PauseIcon, PlayIcon } from '../icons';
 import { ReportIssueButton } from '../report-issue';
+import { MomentsLayer, ReactButton, SendMomentButton, useMomentsFor } from '../social/moments';
 import { inPlayer } from '../trailer';
 import { ChaptersPanel } from './chapters-panel';
 import {
@@ -108,6 +109,7 @@ function FullPlayer({ state, onLeave }: { state: PlayerState; onLeave: () => voi
     chaptersButton.current?.focus({ preventScroll: true });
   }, []);
   const marks = useMarks(item);
+  const social = useMomentsFor(item, state);
   const [finding, setFinding] = useState(false);
   const fit = useFit();
   useEffect(() => {
@@ -250,6 +252,7 @@ function FullPlayer({ state, onLeave }: { state: PlayerState; onLeave: () => voi
       ) : null}
 
       <PartyReactionsOverlay hudVisible={!idle} />
+      {social.on ? <MomentsLayer state={state} moments={social.moments} /> : null}
       <SkipButton state={state} />
       <div className={s.fullTop}>
         <button
@@ -328,6 +331,8 @@ function FullPlayer({ state, onLeave }: { state: PlayerState; onLeave: () => voi
           chapters={state.chapters}
           spans={state.tracks?.markers}
           marks={marks}
+          heat={social.moments?.heat}
+          peaks={social.moments?.peaks}
           onSeek={(t) => engine.seek(t)}
         />
         <div className={s.fullRow}>
@@ -414,6 +419,12 @@ function FullPlayer({ state, onLeave }: { state: PlayerState; onLeave: () => voi
               >
                 <ChaptersIcon />
               </button>
+            ) : null}
+            {social.on ? (
+              <>
+                <ReactButton item={item} className={s.ctl} />
+                <SendMomentButton item={item} className={s.ctl} />
+              </>
             ) : null}
             <MarkButton item={item} />
             <AudioMenu state={state} />

@@ -32,6 +32,7 @@ import {
   SetupSection,
 } from './-ui/settings/server';
 import p from './-ui/settings/settings.module.css';
+import { SharingSection } from './-ui/settings/sharing';
 import {
   LookSection,
   MusicSection,
@@ -67,6 +68,8 @@ function SectionBody({ id, isAdmin }: { id: SectionId; isAdmin: boolean }) {
       );
     case 'notifications':
       return <NotificationsSection />;
+    case 'sharing':
+      return <SharingSection />;
     case 'setup':
       return <SetupSection />;
     case 'downloads':

@@ -2129,6 +2129,72 @@ a.nowTitle:hover {
   text-transform: uppercase;
 }
 
+/* the heat: where people reacted, a soft ridge sitting on the bar */
+.heat {
+  position: absolute;
+  right: 0;
+  bottom: 50%;
+  left: 0;
+  width: 100%;
+  height: calc(var(--u) * 2);
+  overflow: visible;
+  opacity: 0.8;
+  pointer-events: none;
+  transition: opacity var(--dur-moderate) ease;
+}
+
+.seek[data-size='small'] .heat {
+  height: calc(var(--u) * 0.9);
+}
+
+.seekTrack:hover .heat,
+.seekTrack:focus-visible .heat,
+.seekTrack[data-dragging='true'] .heat {
+  opacity: 1;
+}
+
+.heatTop {
+  stop-color: var(--accent-light);
+  stop-opacity: 0.8;
+}
+
+.heatBottom {
+  stop-color: var(--accent);
+  stop-opacity: 0.08;
+}
+
+.heatLine {
+  fill: none;
+  stroke: var(--accent-light);
+  stroke-opacity: 0.85;
+  stroke-width: 1.4;
+}
+
+/* the moments people reacted to most: an emoji over the ridge, click to jump */
+.peak {
+  position: absolute;
+  bottom: calc(50% + var(--u) * 1.9);
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  padding: calc(var(--u) * 0.15);
+  border: none;
+  border-radius: var(--radius-circle);
+  background: none;
+  cursor: pointer;
+  transform: translateX(-50%);
+  transform-origin: 50% 100%;
+  transition: transform var(--dur-fast) var(--pl-ease);
+}
+
+.peak:hover {
+  transform: translateX(-50%) scale(1.35);
+}
+
+.seek[data-size='small'] .peak {
+  display: none;
+}
+
 .markForm {
   position: absolute;
   right: 0;

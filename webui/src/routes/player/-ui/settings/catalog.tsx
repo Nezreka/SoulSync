@@ -15,6 +15,7 @@ import {
   InfoIcon,
   ListIcon,
   MusicIcon,
+  PeopleIcon,
   PlayIcon,
   SparkIcon,
   TvIcon,
@@ -28,6 +29,7 @@ export type SectionId =
   | 'look'
   | 'sidebar'
   | 'notifications'
+  | 'sharing'
   | 'setup'
   | 'downloads'
   | 'converting'
@@ -58,6 +60,7 @@ export const SECTION_IDS: readonly SectionId[] = [
   'look',
   'sidebar',
   'notifications',
+  'sharing',
   'setup',
   'downloads',
   'converting',
@@ -136,6 +139,16 @@ const YOU: SectionInfo[] = [
     inside: 'New episodes, films, quiet hours',
     description:
       'What the bell and your phone tell you about: new episodes of your shows, good films, requests and invites. Quiet hours and a daily digest keep it calm.',
+    scope: 'This profile',
+  },
+  {
+    id: 'sharing',
+    group: 'you',
+    icon: <PeopleIcon />,
+    title: 'Reactions and sharing',
+    inside: 'Reactions while watching, sending',
+    description:
+      'Whose reactions show while you watch, and whether people who send you something hear that you watched it.',
     scope: 'This profile',
   },
 ];

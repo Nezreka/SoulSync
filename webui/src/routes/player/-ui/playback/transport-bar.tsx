@@ -16,6 +16,7 @@ import { PlayerLink } from '../kit';
 import { SongActions } from '../music/song-actions';
 import { ReportIssueButton } from '../report-issue';
 import { RetryImg } from '../retry-img';
+import { useMomentsFor } from '../social/moments';
 import { ChapterMenu, SleepMenu, SpeedMenu, VolumeControl } from './controls';
 import {
   BackSecondsIcon,
@@ -41,6 +42,8 @@ export function TransportBar() {
   const loading = useLoading(state);
   const item = current(state.queue);
   const marks = useMarks(item);
+  // a video tucked into the bar keeps its heat line
+  const social = useMomentsFor(item, state);
   if (!item) return null;
   const engine = getEngine();
   const long = LONG_FORM.has(item.type);
@@ -175,6 +178,7 @@ export function TransportBar() {
           buffered={state.buffered}
           chapters={state.chapters}
           marks={marks}
+          heat={social.moments?.heat}
           onSeek={(t) => engine.seek(t)}
         />
       </div>

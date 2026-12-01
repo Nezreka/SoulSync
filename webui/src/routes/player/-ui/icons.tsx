@@ -313,3 +313,29 @@ export const BellIcon = () => (
     <path d="M10 19a2 2 0 0 0 4 0" />
   </Icon>
 );
+
+/** send to someone: a paper plane */
+export const SendIcon = () => (
+  <Icon>
+    <path d="M21 3 10.5 13.5" />
+    <path d="m21 3-6.5 18-4-7.5L3 9.5z" />
+  </Icon>
+);
+
+/** react: a smile with a plus */
+export const ReactIcon = () => (
+  <Icon>
+    <path d="M20.6 10.2A9 9 0 1 1 13.8 3.2" />
+    <path d="M8.5 14.5a4.5 4.5 0 0 0 7 0" />
+    <path d="M9 9.5h.01M15 9.5h.01" />
+    <path d="M19 2.5v5M16.5 5h5" />
+  </Icon>
+);
+
+/** reply: an arrow turning back */
+export const ReplyIcon = () => (
+  <Icon>
+    <path d="M9 14 4 9l5-5" />
+    <path d="M4 9h10.5A5.5 5.5 0 0 1 20 14.5V20" />
+  </Icon>
+);
