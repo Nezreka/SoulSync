@@ -292,8 +292,12 @@ def _owner_named(conn: Any, tagged: str, album_id: int, artist_name: str) -> str
     verdict = _provider_verdict(conn, tagged, album_id)
     if verdict is not None and verdict[0] == "split":
         return verdict[1][0]
-    if len(sure_parts(tagged)) > 1:
-        return ""   # "Blackstreet feat. Dr. Dre & Queen Pen" is never one artist's name
+    sure = sure_parts(tagged)
+    if len(sure) > 1:
+        # a guest or a ";" is never inside one artist's name, whatever row
+        # the library holds by it: the first piece decides on its own
+        # ("Blackstreet feat. Dr. Dre & Queen Pen" is Blackstreet's)
+        return _owner_named(conn, sure[0], album_id, artist_name)
     from core.imports.collab_artist import library_has_identified_artist
     if verdict is not None or library_has_identified_artist(tagged, conn):
         return tagged

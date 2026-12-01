@@ -377,21 +377,17 @@ def test_the_repair_leaves_an_album_whose_artist_is_no_performer_there(imported_
     assert stats["albums_moved"] == stats["albums_merged"] == 0
 
 
-@pytest.mark.parametrize("tag,library,identified_whole", [
-    ("Marc Streitenfeld, Ben Frost", ["Ben Frost"], False),
-    ("Elton John, Dua Lipa", ["Elton John"], False),
-    ("Blackstreet feat. Dr. Dre & Queen Pen", ["Blackstreet", "Queen Pen"], True),
+@pytest.mark.parametrize("tag,library", [
+    ("Marc Streitenfeld, Ben Frost", ["Ben Frost"]),
+    ("Elton John, Dua Lipa", ["Elton John"]),
 ])
-def test_a_credit_line_nobody_proves_gets_no_artist_of_its_own(imported_conn, tag, library,
-                                                               identified_whole):
+def test_a_credit_line_nobody_proves_gets_no_artist_of_its_own(imported_conn, tag, library):
     """Nezreka's review of #2372, 2: files tagged with a whole credit line
-    that nothing proves a list (or that a ghost row with an id holds) moved
-    the release to a new or ghost artist named after the line. it stays"""
+    that nothing proves a list moved the release to a new artist named after
+    the line. it stays"""
     from core.library2.release_artist_repair import plan_rehomes, rehome_track_lead_releases
     for name in library:
         _artist(imported_conn, name)
-    if identified_whole:
-        _artist(imported_conn, tag, spotify_id="ghost-id")
     lead = _artist(imported_conn, "PNAU")
     album = _album(imported_conn, lead, "Cold Heart")
     _track(imported_conn, album, "Cold Heart", [(lead, "primary")], album_artist_tag=tag)
@@ -403,6 +399,25 @@ def test_a_credit_line_nobody_proves_gets_no_artist_of_its_own(imported_conn, ta
     assert imported_conn.execute("SELECT primary_artist_id FROM lib2_albums WHERE id=?",
                                  (album,)).fetchone()[0] == lead
     assert imported_conn.execute("SELECT COUNT(*) FROM lib2_artists").fetchone()[0] == before
+
+
+def test_a_guest_credit_line_goes_to_its_lead_never_to_its_ghost(imported_conn):
+    """Nezreka's review of #2372, 2: a ghost row with an id named after the
+    whole line ("Blackstreet feat. Dr. Dre & Queen Pen") does not make it one
+    artist. a feat. always cuts: the release goes to Blackstreet"""
+    from core.library2.release_artist_repair import rehome_track_lead_releases
+    line = "Blackstreet feat. Dr. Dre & Queen Pen"
+    lead = _artist(imported_conn, "Blackstreet", spotify_id="sp-bs")
+    ghost = _artist(imported_conn, line, spotify_id="ghost-id")
+    dre = _artist(imported_conn, "Dr. Dre")
+    album = _album(imported_conn, dre, "No Diggity")
+    _track(imported_conn, album, "No Diggity", [(dre, "primary")], album_artist_tag=line)
+    imported_conn.commit()
+
+    assert rehome_track_lead_releases(imported_conn, fetch_snapshot=None)["albums_moved"] == 1
+    owner = imported_conn.execute("SELECT primary_artist_id FROM lib2_albums WHERE id=?",
+                                  (album,)).fetchone()[0]
+    assert owner == lead != ghost
 
 
 def test_a_band_named_like_a_list_still_gets_its_release(imported_conn):
