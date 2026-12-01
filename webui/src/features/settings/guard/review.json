@@ -187,6 +187,10 @@
   ],
   "noSave": [
     {
+      "match": "^#video-library-title$",
+      "why": "Titles shown as (#2367): a video library preference saved through the video library's own request, not /api/settings; disabled until the library list loads"
+    },
+    {
       "match": "^#music-app-(profile|name)$",
       "why": "Set up a music app: whose music and the device name are only read when Set up is pressed, which creates the device"
     },

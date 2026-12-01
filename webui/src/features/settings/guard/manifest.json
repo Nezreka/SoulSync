@@ -6861,6 +6861,56 @@
       "asked": "guard-probe",
       "noSave": "a filter box over a list on the page: saves nothing (Enter in the genre box adds a genre, pinned by the genreWhitelist composite)"
     },
+    "#genre-roll-up": {
+      "sel": "#genre-roll-up",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": true,
+      "to": false,
+      "saves": {
+        "settings": {
+          "genre_whitelist": {
+            "roll_up": false
+          }
+        }
+      },
+      "asked": false,
+      "shows": ["genre_whitelist.roll_up"]
+    },
+    "#genre-parents": {
+      "sel": "#genre-parents",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": "guard-probe",
+      "saves": {
+        "settings": {
+          "genre_whitelist": {
+            "parents": ["guard-probe"]
+          }
+        }
+      },
+      "asked": "guard-probe"
+    },
+    "#max-genres": {
+      "sel": "#max-genres",
+      "kind": "number",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": "6",
+      "saves": {
+        "settings": {
+          "genre_whitelist": {
+            "max_genres": 6
+          }
+        }
+      },
+      "asked": "6",
+      "shows": ["genre_whitelist.max_genres"]
+    },
     "#audiobook-embed-metadata": {
       "sel": "#audiobook-embed-metadata",
       "kind": "checkbox",
@@ -10052,6 +10102,24 @@
       },
       "asked": true
     },
+    "#music-app-daily-mixes": {
+      "sel": "#music-app-daily-mixes",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": true,
+      "to": true,
+      "saves": {
+        "requests": [
+          {
+            "method": "PUT",
+            "url": "/api/devices/music-apps/settings",
+            "body": "{\"show_daily_mixes\":false}"
+          }
+        ]
+      },
+      "asked": false
+    },
     "#music-app-otf-enabled": {
       "sel": "#music-app-otf-enabled",
       "kind": "checkbox",
@@ -11235,6 +11303,18 @@
       },
       "asked": "US",
       "showsEndpoint": "/api/video/enrichment/config"
+    },
+    "#video-library-title": {
+      "sel": "#video-library-title",
+      "kind": "select",
+      "only": "video",
+      "sides": ["music", "video"],
+      "scenario": "video",
+      "from": "",
+      "to": null,
+      "saves": null,
+      "disabled": true,
+      "noSave": "Titles shown as (#2367): a video library preference saved through the video library's own request, not /api/settings; disabled until the library list loads"
     },
     "#tmdb-api-key": {
       "sel": "#tmdb-api-key",
@@ -12910,6 +12990,181 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#video-alt-title-countries-group \"More about this setting\"": {
+      "label": "More about this setting",
+      "anchor": "video-alt-title-countries-group",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#video-alt-title-countries \"France\"": {
+      "label": "France",
+      "anchor": "video-alt-title-countries",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#video-alt-title-countries \"Belgium\"": {
+      "label": "Belgium",
+      "anchor": "video-alt-title-countries",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#video-alt-title-countries \"Canada\"": {
+      "label": "Canada",
+      "anchor": "video-alt-title-countries",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#video-alt-title-countries \"Germany\"": {
+      "label": "Germany",
+      "anchor": "video-alt-title-countries",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#video-alt-title-countries \"Austria\"": {
+      "label": "Austria",
+      "anchor": "video-alt-title-countries",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#video-alt-title-countries \"Switzerland\"": {
+      "label": "Switzerland",
+      "anchor": "video-alt-title-countries",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#video-alt-title-countries \"Italy\"": {
+      "label": "Italy",
+      "anchor": "video-alt-title-countries",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#video-alt-title-countries \"Spain\"": {
+      "label": "Spain",
+      "anchor": "video-alt-title-countries",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#video-alt-title-countries \"Mexico\"": {
+      "label": "Mexico",
+      "anchor": "video-alt-title-countries",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#video-alt-title-countries \"Brazil\"": {
+      "label": "Brazil",
+      "anchor": "video-alt-title-countries",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#video-alt-title-countries \"Portugal\"": {
+      "label": "Portugal",
+      "anchor": "video-alt-title-countries",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#video-alt-title-countries \"Netherlands\"": {
+      "label": "Netherlands",
+      "anchor": "video-alt-title-countries",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#video-alt-title-countries \"Sweden\"": {
+      "label": "Sweden",
+      "anchor": "video-alt-title-countries",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#video-alt-title-countries \"Denmark\"": {
+      "label": "Denmark",
+      "anchor": "video-alt-title-countries",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#video-alt-title-countries \"Norway\"": {
+      "label": "Norway",
+      "anchor": "video-alt-title-countries",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#video-alt-title-countries \"Finland\"": {
+      "label": "Finland",
+      "anchor": "video-alt-title-countries",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#video-alt-title-countries \"Poland\"": {
+      "label": "Poland",
+      "anchor": "video-alt-title-countries",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#video-alt-title-countries \"Czechia\"": {
+      "label": "Czechia",
+      "anchor": "video-alt-title-countries",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#video-alt-title-countries \"Hungary\"": {
+      "label": "Hungary",
+      "anchor": "video-alt-title-countries",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#video-alt-title-countries \"Russia\"": {
+      "label": "Russia",
+      "anchor": "video-alt-title-countries",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#video-alt-title-countries \"Turkey\"": {
+      "label": "Turkey",
+      "anchor": "video-alt-title-countries",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#video-alt-title-countries \"Japan\"": {
+      "label": "Japan",
+      "anchor": "video-alt-title-countries",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#video-alt-title-countries \"South Korea\"": {
+      "label": "South Korea",
+      "anchor": "video-alt-title-countries",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#video-alt-title-countries \"China\"": {
+      "label": "China",
+      "anchor": "video-alt-title-countries",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#stg-behaviour-video \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-behaviour-video",
@@ -14348,7 +14603,7 @@
     "#stg-library-tags-music \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-library-tags-music",
-      "count": 1,
+      "count": 4,
       "sides": ["music", "video"],
       "scenario": "music"
     },
@@ -14672,7 +14927,7 @@
     "#stg-view-appearance-all \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-view-appearance-all",
-      "count": 9,
+      "count": 10,
       "sides": ["music", "video"],
       "scenario": "music"
     },
@@ -15310,7 +15565,7 @@
     "#stg-view-devices-all \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-view-devices-all",
-      "count": 4,
+      "count": 5,
       "sides": ["music", "video"],
       "scenario": "music"
     },

@@ -1582,7 +1582,8 @@ def _process_metasync_depot_source(pp: dict, metadata: dict, cfg, runtime,
             _mark("album", album_sid, "genres", genres)
         if artist_sid:
             _mark("artist", artist_sid, "genres", genres)
-        pp["depot_genres"] = genres[:5]
+        # every one: the one Max genres cut comes after roll-up (#2373)
+        pp["depot_genres"] = list(genres)
 
     if marks:
         logger.info("MetaSync depot promoted %d field(s) for '%s'",
@@ -1662,13 +1663,19 @@ def _lastfm_artist_genre_fallback(lf_client, artist_name: str, cfg) -> list[str]
             if matched and norm not in seen:
                 seen.add(norm)
                 genres.append(matched)
-            if len(genres) >= 5:
+            if len(genres) >= _max_genres(cfg):
                 break
     # Cache even empty results (negative caching) so a Last.fm outage or an
     # artist with no valid genres doesn't re-hit the network per track.
     with lfm_artist_tags_cache_lock:
         _bounded_cache_set(lfm_artist_tags_cache, cache_key, list(genres), _LFM_ARTIST_TAGS_CACHE_MAX_ENTRIES)
     return genres
+
+
+def _max_genres(cfg) -> int:
+    """the one Max genres limit (#2373, core/genre_tree.py)"""
+    from core.genre_tree import max_genres
+    return max_genres(cfg)
 
 
 def _with_holiday_genre(genres: list[str], metadata: dict) -> list[str]:
@@ -1972,7 +1979,9 @@ def _write_embedded_metadata(audio_file, metadata: dict, pp: dict, cfg, symbols)
                 if key and key not in seen:
                     seen.add(key)
                     merged.append(_genre_case(genre))
-                if len(merged) >= 5:
+                # the one Max genres (#2373), after roll-up and duplicates,
+                # before Holiday so the limit never cuts it
+                if len(merged) >= _max_genres(cfg):
                     break
             merged = _with_holiday_genre(merged, metadata)
             if merged:
@@ -1997,7 +2006,7 @@ def _write_embedded_metadata(audio_file, metadata: dict, pp: dict, cfg, symbols)
                     if key and key not in seen:
                         seen.add(key)
                         merged_fallback.append(_genre_case(genre))
-                    if len(merged_fallback) >= 5:
+                    if len(merged_fallback) >= _max_genres(cfg):
                         break
                 merged_fallback = _with_holiday_genre(merged_fallback, metadata)
                 if merged_fallback:
@@ -3024,13 +3033,15 @@ def extract_source_metadata(context: dict, artist: dict, album_info: dict) -> di
     if genres:
         from core.genre_filter import filter_genres
 
+        # every source genre goes in: cutting to the first 2 before the
+        # filter lost the ones that would have rolled up (#2373)
         filtered = filter_genres(
-            list(genres[:2]),
+            list(genres),
             cfg,
             artist_names=[metadata.get("artist"), metadata.get("album_artist")],
         )
         if filtered:
-            metadata["genre"] = ", ".join(filtered)
+            metadata["genre"] = ", ".join(filtered[:_max_genres(cfg)])
 
     if batch_album_distrusted:
         # m1 (#1567): never take artwork from the poisoned batch — neither the
