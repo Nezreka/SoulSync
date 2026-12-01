@@ -45,3 +45,25 @@ def test_a_bpm_is_compared_as_a_number():
 def test_a_core_field_is_still_judged_by_its_check():
     checks = dict(ALL_GOOD, title='mismatch')
     assert _verify([_row('title', 'Yellow')], {'title': 'Yellow'}, checks) is False
+
+
+# ── #2381: the stored snapshot has to carry what the verifier reads ──
+
+def test_the_stored_snapshot_keeps_isrc_bpm_and_source_ids():
+    """the tests above build the snapshot by hand; the real one comes from
+    normalized_tag_snapshot, which dropped all three, so nothing closed"""
+    from core.library2.tag_cache import normalized_tag_snapshot
+    read = {'title': 'The Descent', 'isrc': 'GBLV62116229', 'bpm': 100.0,
+            'source_ids': {'ITUNES_TRACK_ID': '6770628585', 'DEEZER_TRACK_ID': '2356151485', 'EMPTY': ''}}
+    snap = normalized_tag_snapshot(read)
+    assert snap['isrc'] == 'GBLV62116229' and snap['bpm'] == 100.0
+    assert snap['source_ids'] == {'ITUNES_TRACK_ID': '6770628585', 'DEEZER_TRACK_ID': '2356151485'}
+    diff = [_row('ITUNES_TRACK_ID', '6770628585'), _row('DEEZER_TRACK_ID', '2356151485'),
+            _row('bpm', '100.0'), _row('isrc', 'GBLV62116229')]
+    assert _verify(diff, snap) is not False
+
+
+def test_a_file_without_them_gets_no_empty_keys():
+    from core.library2.tag_cache import normalized_tag_snapshot
+    snap = normalized_tag_snapshot({'title': 'x', 'isrc': '', 'bpm': None, 'source_ids': {}})
+    assert 'isrc' not in snap and 'bpm' not in snap and 'source_ids' not in snap

@@ -46,6 +46,16 @@ def normalized_tag_snapshot(file_tags: Dict[str, Any]) -> Dict[str, Any]:
     ):
         if file_tags.get(k) is not None:
             res[k] = file_tags[k]
+    # what a re-tag writes and its verifier reads back (#2381): without them
+    # in the snapshot an isrc, bpm or source id finding never closed
+    for k in ("isrc", "bpm"):
+        if file_tags.get(k) not in (None, ""):
+            res[k] = file_tags[k]
+    ids = file_tags.get("source_ids")
+    if isinstance(ids, dict):
+        kept = {str(k): v for k, v in ids.items() if v not in (None, "")}
+        if kept:
+            res["source_ids"] = kept
     return res
 
 
