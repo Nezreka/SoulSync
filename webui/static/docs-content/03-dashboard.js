@@ -886,16 +886,17 @@ The **\<Server\> Metadata Updater** card (e.g. "Plex Metadata Updater") is shown
 
 ![Metadata Updater card pushing fresh artist art and metadata to the media server](dash-metadata-updater.jpg)
 
-- **Artist photo**: a big square photo for artists without one. fanart.tv first, then TheAudioDB, then Deezer, with Spotify's 640px photo as the last resort.
+- **Artist photo**: a big square photo for artists without one. With **Photos: HD first** (the default): fanart.tv, then TheAudioDB, then Deezer, with Spotify's 640px photo as the last resort. With **Photos: Spotify first**: Spotify's photo, with the HD sources as the fallback.
 - **Artist background**: the wide picture Plexamp and the Plex web app (and Jellyfin's backdrop) show behind an artist page, for artists without one. From fanart.tv, then TheAudioDB.
 - Genres from your library, and on Plex, album art.
 - **Biography** (Plex only): an artist with an empty summary gets the Last.fm bio your library already has. A summary with any text in it is left alone.
 
-Pictures are tied to the artist by its MusicBrainz or Deezer id (TheAudioDB by name only on an exact match), so a namesake's photo never lands on the wrong artist, and art the server already has is never replaced. fanart.tv needs a free key: **Settings → Connections → fanart.tv** (the video side's fanart.tv key is used when that's empty). Spotify is optional.
+Pictures are tied to the artist by its MusicBrainz or Deezer id (TheAudioDB only by MusicBrainz id, never by a name alone), so a namesake's photo never lands on the wrong artist, and art the server already has is never replaced. fanart.tv needs a free key: **Settings → Connections → fanart.tv** (the video side's fanart.tv key is used when that's empty). Spotify is optional.
 
 ## Controls
 
 - **Refresh interval** select — **6 months** / **3 months** / **1 month** (default) / **2 weeks** / **1 week** / **Full refresh**. Only artists whose metadata is older than the interval are processed (**Full refresh** = everyone); manually-ignored artists are always skipped. Disabled while running.
+- **Photos** select — **HD first** / **Spotify first**: which source an artist's photo comes from first, the other being the fallback. Remembered between runs.
 - **Begin Update** → **Stop Update** while running → **Stopping…** while it winds down.
 
 ## What it updates

@@ -82,19 +82,21 @@ def _norm(name: Any) -> str:
 
 
 def audiodb_images(name: str, mbid: str) -> Dict[str, List[str]]:
-    """photos and backgrounds from TheAudioDB, by MusicBrainz id first. a name
-    search only counts when it found exactly this name."""
+    """photos and backgrounds from TheAudioDB, tied to the artist by its
+    MusicBrainz id. a name search alone isn't enough: the first artist with the
+    same name (two bands called Bush, a Kiss tribute) put a stranger's photo on
+    the artist. it only counts when it carries this same MusicBrainz id."""
     data = None
+    if not mbid:
+        return {'photos': [], 'backgrounds': []}
     try:
         from core.audiodb_client import AudioDBClient
         client = AudioDBClient()
-        if mbid:
-            data = client.lookup_artist_by_mbid(mbid)
+        data = client.lookup_artist_by_mbid(mbid)
         if not data and name:
             found = client.search_artist(name)
-            if found and _norm(found.get('strArtist')) == _norm(name) and (
-                    not mbid or not found.get('strMusicBrainzID')
-                    or found.get('strMusicBrainzID') == mbid):
+            if found and _norm(found.get('strArtist')) == _norm(name) and \
+                    found.get('strMusicBrainzID') == mbid:
                 data = found
     except Exception as e:  # noqa: BLE001
         logger.debug("TheAudioDB lookup failed for %r: %s", name, e)

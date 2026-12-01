@@ -310,6 +310,8 @@ const DEFAULT_DESCRIPTION = 'Updates artist photos, genres, and album art from S
 export function MetadataUpdaterCard() {
   const server = useActiveMediaServer();
   const [interval, setIntervalDays] = useState('30');
+  // which artist photo goes first; the saved choice arrives with the status
+  const [photoSource, setPhotoSource] = useState<'hd' | 'spotify' | null>(null);
   const [stopping, setStopping] = useState(false);
   const announcedRef = useRef(false);
   // The vanilla's `stopping` branch touches ONLY the button and the phase line:
@@ -322,6 +324,9 @@ export function MetadataUpdaterCard() {
     isRunning: (state) => state.status === 'running',
     intervalMs: 1000,
     onState: (state) => {
+      if (photoSource === null && state.photo_source_setting) {
+        setPhotoSource(state.photo_source_setting === 'spotify' ? 'spotify' : 'hd');
+      }
       if (state.status === 'running') {
         announcedRef.current = false;
         setStopping(false);
@@ -346,7 +351,7 @@ export function MetadataUpdaterCard() {
   const onClick = useCallback(async () => {
     if (!running && !isStopping) {
       try {
-        await startMetadataUpdate(Number.parseInt(interval, 10));
+        await startMetadataUpdate(Number.parseInt(interval, 10), photoSource ?? undefined);
         toast('Metadata update started!', 'success');
         announcedRef.current = false;
         await poll.refresh();
@@ -418,6 +423,19 @@ export function MetadataUpdaterCard() {
             <option value="14">2 weeks</option>
             <option value="7">1 week</option>
             <option value="0">Full refresh</option>
+          </select>
+          <select
+            id="metadata-photo-source"
+            aria-label="Artist photos"
+            title="Where an artist's photo comes from first. The other is the fallback."
+            value={photoSource ?? 'hd'}
+            disabled={running || isStopping}
+            onChange={(event) =>
+              setPhotoSource(event.target.value === 'spotify' ? 'spotify' : 'hd')
+            }
+          >
+            <option value="hd">Photos: HD first</option>
+            <option value="spotify">Photos: Spotify first</option>
           </select>
           <button
             type="button"

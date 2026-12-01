@@ -21816,6 +21816,12 @@ def start_metadata_update():
         # Get refresh interval from request
         data = request.get_json() or {}
         refresh_interval_days = data.get('refresh_interval_days', 30)
+        # which artist photo goes first ('hd' or 'spotify'), remembered
+        photo_source = data.get('photo_source')
+        if photo_source in ('hd', 'spotify'):
+            config_manager.set('metadata_updater.photo_source', photo_source)
+        else:
+            photo_source = config_manager.get('metadata_updater.photo_source', 'hd')
 
         # Check active server and client availability - EXACTLY like dashboard.py
         active_server = config_manager.get_active_media_server()
@@ -21871,7 +21877,8 @@ def start_metadata_update():
             'started_at': datetime.now(),
             'completed_at': None,
             'error': None,
-            'refresh_interval_days': refresh_interval_days
+            'refresh_interval_days': refresh_interval_days,
+            'photo_source': photo_source,
         })
 
         # Start the metadata update worker - EXACTLY like dashboard.py
@@ -21883,7 +21890,8 @@ def start_metadata_update():
                     media_client,
                     spotify_client,
                     active_server,
-                    refresh_interval_days
+                    refresh_interval_days,
+                    photo_source=photo_source,
                 )
                 metadata_update_runtime_worker = metadata_worker
                 metadata_worker.run()
@@ -21939,6 +21947,7 @@ def get_metadata_update_status():
         if state_copy.get('completed_at'):
             state_copy['completed_at'] = state_copy['completed_at'].isoformat()
 
+        state_copy['photo_source_setting'] = config_manager.get('metadata_updater.photo_source', 'hd')
         return jsonify({"success": True, "status": state_copy})
 
     except Exception as e:
