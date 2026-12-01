@@ -173,7 +173,7 @@ def rehome_track_lead_releases(
         # #2240: a tag naming the whole credit ('all artists combined')
         # is its first artist's release, never an artist of its own
         target_name = sorted(names)[0]
-        target_name = _credit_lead(conn, target_name, album_id, artist_name) or target_name
+        target_name = _credit_lead(conn, target_name, album_id) or target_name
         if _same_act(artist_name, target_name, aliases):
             continue  # the filed artist leads the credit
         stats["albums_checked"] += 1
@@ -212,23 +212,32 @@ def _library_has(conn: Any) -> Callable[[str], bool]:
     return has
 
 
-def _credit_lead(conn: Any, credit: str, album_id: int, *others: str) -> str:
-    """the first artist of ``credit`` when it is a whole credit line: the
-    album's credited artists and the library's own prove it a list. ''
-    when it is one artist's name (Earth, Wind & Fire). a track credit
-    vouches for a name only when a provider identified that artist: the old
-    filing split credit lines into rows ("Penny" and "Sparrow" on "Penny and
-    Sparrow"'s track), and those would prove the very split they came from."""
+def _credit_lead(conn: Any, credit: str, album_id: int) -> str:
+    """the first artist of ``credit`` when it is a whole credit line, by the
+    folder's first-listed rule (``credit_lead_artist``); '' when it is one
+    artist's name (Earth, Wind & Fire). the repair has no context of its
+    own: what it knows is the catalogue, and it hands that over as what it
+    is. the provider credit lists stored for the album's tracks are
+    evidence; its artist rows are library knowledge (identified ones as
+    acts), never names a context vouches for: the old filing split credit
+    lines into rows ("Penny" and "Sparrow" on "Penny and Sparrow"'s track),
+    and as vouched names those would prove the very split they came from."""
     from core.imports.collab_artist import credit_lead_artist, library_has_identified_artist
-    credited = [row[0] for row in conn.execute(
-        "SELECT DISTINCT ar.name FROM lib2_tracks t"
-        "  JOIN lib2_track_artists ta ON ta.track_id = t.id"
-        "  JOIN lib2_artists ar ON ar.id = ta.artist_id WHERE t.album_id = ?"
-        "   AND (COALESCE(ar.spotify_id,'') <> '' OR COALESCE(ar.musicbrainz_id,'') <> ''"
-        "        OR COALESCE(ar.external_ids,'{}') NOT IN ('','{}'))",
-        (int(album_id),)) if row[0]]
-    return credit_lead_artist(credit, [*credited, *others], _library_has(conn),
-                              lambda name: library_has_identified_artist(name, conn))
+    return credit_lead_artist(credit, (), _library_has(conn),
+                              lambda name: library_has_identified_artist(name, conn),
+                              evidence=album_credit_lists(conn, album_id))
+
+
+def album_credit_lists(conn: Any, album_id: int) -> List[Any]:
+    """the provider credit lists stored for an album's tracks, most trusted
+    first per track (``stored_track_credits`` without the catalogue's own)"""
+    from core.matching.artist_credit import stored_track_credits
+    lists: List[Any] = []
+    for (track_id,) in conn.execute("SELECT id FROM lib2_tracks WHERE album_id=?",
+                                    (int(album_id),)).fetchall():
+        lists.extend(e for e in stored_track_credits(conn, track_id)
+                     if not e[0].endswith(":split"))
+    return lists
 
 
 def _rehome_whole_credit(conn: Any, album: Any, tagged: set, stats: Dict[str, int]) -> None:

@@ -13,6 +13,25 @@ values. Everything else (tags on disk, a media server, a provider's live
 answer) is a source that gets written INTO the catalogue, or a projection that
 is written FROM it.
 
+**No band-aid fixes.** A reported case is a symptom of a rule that decided
+wrong. The fix changes that rule where it lives (the kernel, the healer, the
+fetcher that owns the question), so every case of its kind is decided right,
+not just the one in the report. Not acceptable as a fix:
+
+- a check in one caller that the other callers of the same question lack
+  ("only this repair filters out ghost rows")
+- a branch for the reported name, separator or shape that the general rule
+  does not explain
+- a caller deciding on its own after the kernel answered ("the kernel said
+  whole, but here we cut at the first piece anyway")
+- a caller handing data to a kernel at the wrong evidence level (catalogue
+  rows passed as names the context vouches for)
+
+If the right rule cannot be stated in one sentence that also covers cases
+nobody reported, the fix is not done. The report becomes a test in the
+kernel's corpus, next to a test of the general rule (a hostile case: the
+same shape with other names).
+
 ## Three responsibilities, one catalogue
 
 Library Overhaul separates three operations. A job can orchestrate them, but
@@ -196,6 +215,22 @@ A catalogue row's existence is weaker than a contextual anchor: an old
 Drake. A provider credit explicitly naming the whole string as one artist
 still takes precedence. Keep both cases covered by regression tests.
 
+What a separator needs before it cuts, and what keeps a name whole, is one
+table in the credit kernel, the same for every caller:
+
+| Separator | Cuts | Kept whole by |
+|---|---|---|
+| `feat.`, `ft.`, `featuring`, a spaced lowercase `x`, `×`, `;`, a spaced `\|` or `/` | always | a provider list, the user's keep-whole name, or a name the context vouches for spanning it; a library row by the whole name is no proof (old name matches gave ghost rows ids) |
+| `,`, `&`, `+`, an unspaced `/` | when evidence makes up the pieces: a provider list, a name the context vouches for, an identified act, or (where the caller opts in, `min_runs`) library artists | anything that names the whole as one act |
+| a spelled-out `and`, `with`, `w/`, `vs.`, `pres.`, `meets` | only when every piece is an artist by evidence (a provider list, a vouched name, an identified act); a library row by a piece's name is none ("Penny and Sparrow" next to a solo "Penny") | as above |
+| an unspaced `\|`, a capital `X`, `Λ` | never: part of the name ("M\|O\|O\|N", "Lil Nas X") | |
+
+A caller passes what it holds at the level it is: a provider's stored lists
+as `evidence`, names its own context vouches for (the download's artist) as
+`known`, the library's rows through `is_act` / `is_artist`. The catalogue's
+own track credits are library knowledge, never vouched names: they may be
+what an old split left, and would prove the very split they came from.
+
 ## Existing migration boundary
 
 This document defines the required architecture, not a claim that all older
@@ -238,5 +273,9 @@ Path Mismatch is Reorganize's own finding and stays its writer.
 - [ ] Does a healer commit catalogue changes before delegating file work?
 - [ ] Is the projection optional, scoped, lock-aware and retryable?
 - [ ] Is the root cause fixed in its owning layer rather than patched per caller?
+      Can the rule be said in one sentence that covers the unreported cases
+      of the same kind too (no band-aid fixes, see "The rule")?
+- [ ] Does every caller hand its data to the kernel at the level it is
+      (provider list = evidence, own context = known, library rows = lookups)?
 - [ ] Is a reported case added to that kernel's test corpus
       (`tests/matching/test_artist_credit_corpus.py` for credits)?
