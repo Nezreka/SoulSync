@@ -261,7 +261,7 @@ def _track_lead_proposal(conn, album, names, aliases, resolve_alias_group, find_
         return None  # the files don't agree whose release it is
     # #2240: a tag naming the whole credit ('all artists combined') is its
     # first artist's release, never an artist of its own
-    target = _owner_named(conn, sorted(names)[0], int(album["id"]), artist_name)
+    target = _owner_named(conn, sorted(names)[0], int(album["id"]))
     if not target:
         return None  # a credit line that names no one artist: it stays
     if same_act(artist_name, target, aliases):
@@ -274,47 +274,24 @@ def _track_lead_proposal(conn, album, names, aliases, resolve_alias_group, find_
     return {"target": target, "reason": "track_lead"}
 
 
-def _owner_named(conn: Any, tagged: str, album_id: int, artist_name: str) -> str:
-    """the artist a release's files name as its album artist, '' when they
-    name no one artist. a credit line proven a list goes to its first
-    artist (#2240); one that only reads as a list ("Marc Streitenfeld, Ben
-    Frost", "Elton John, Dua Lipa") goes nowhere unless a provider credits
-    it as one artist on the album's tracks or the library identifies it as
-    one act ("Above & Beyond"): a row named after a credit line is the ghost
-    #2153 stops, and the album is no worse off where it is filed"""
+def _owner_named(conn: Any, tagged: str, album_id: int) -> str:
+    """the one artist a release's files name as its album artist, '' when
+    they name no one artist. the credit kernel decides from what the library
+    holds (``_credit_knowledge``): a credit line proven a list goes to its
+    first artist, the folder's first-listed rule (#2240); a name evidence
+    calls one artist (no separator, a provider list, an identified act, the
+    user's keep-whole name) is the owner; a line nothing explains ("Marc
+    Streitenfeld, Ben Frost") names no one, and the album stays where it is
+    filed: an artist made from a credit line is the ghost #2153 stops"""
     from core.imports.compilation import is_various_artists_name
-    from core.matching.artist_credit import sure_parts, tokens
+    from core.matching.artist_credit import decide_credit
     if is_various_artists_name(tagged):
         return _various_artists_target(conn)
-    lead = _credit_lead(conn, tagged, album_id, artist_name)
-    if lead or len(tokens(tagged)[0]) < 2:
-        return lead or tagged
-    verdict = _provider_verdict(conn, tagged, album_id)
-    if verdict is not None and verdict[0] == "split":
-        return verdict[1][0]
-    sure = sure_parts(tagged)
-    if len(sure) > 1:
-        # a guest or a ";" is never inside one artist's name, whatever row
-        # the library holds by it: the first piece decides on its own
-        # ("Blackstreet feat. Dr. Dre & Queen Pen" is Blackstreet's)
-        return _owner_named(conn, sure[0], album_id, artist_name)
-    from core.imports.collab_artist import library_has_identified_artist
-    if verdict is not None or library_has_identified_artist(tagged, conn):
-        return tagged
-    return ""
-
-
-def _provider_verdict(conn: Any, name: str, album_id: int):
-    """what the provider credit lists stored for the album's tracks say about
-    ``name``: ("whole" | "split", names, via) from the first that decides"""
-    from core.matching.artist_credit import credit_verdict, stored_track_credits
-    for (track_id,) in conn.execute("SELECT id FROM lib2_tracks WHERE album_id=?",
-                                    (int(album_id),)).fetchall():
-        verdict = credit_verdict(name, [e for e in stored_track_credits(conn, track_id)
-                                        if not e[0].endswith(":split")])
-        if verdict is not None:
-            return verdict
-    return None
+    lead = _credit_lead(conn, tagged, album_id)
+    if lead:
+        return lead
+    decision = decide_credit(tagged, **_credit_knowledge(conn, album_id))
+    return tagged if not decision.split and decision.via != "whole" else ""
 
 
 def _whole_credit_proposal(conn, album, tagged, resolve_alias_group, find_artist,
@@ -410,23 +387,42 @@ def _library_has(conn: Any) -> Callable[[str], bool]:
     return has
 
 
-def _credit_lead(conn: Any, credit: str, album_id: int, *others: str) -> str:
-    """the first artist of ``credit`` when it is a whole credit line: the
-    album's credited artists and the library's own prove it a list. ''
-    when it is one artist's name (Earth, Wind & Fire). a track credit
-    vouches for a name only when a provider identified that artist: the old
-    filing split credit lines into rows ("Penny" and "Sparrow" on "Penny and
-    Sparrow"'s track), and those would prove the very split they came from."""
-    from core.imports.collab_artist import credit_lead_artist, library_has_identified_artist
-    credited = [row[0] for row in conn.execute(
-        "SELECT DISTINCT ar.name FROM lib2_tracks t"
-        "  JOIN lib2_track_artists ta ON ta.track_id = t.id"
-        "  JOIN lib2_artists ar ON ar.id = ta.artist_id WHERE t.album_id = ?"
-        "   AND (COALESCE(ar.spotify_id,'') <> '' OR COALESCE(ar.musicbrainz_id,'') <> ''"
-        "        OR COALESCE(ar.external_ids,'{}') NOT IN ('','{}'))",
-        (int(album_id),)) if row[0]]
-    return credit_lead_artist(credit, [*credited, *others], _library_has(conn),
-                              lambda name: library_has_identified_artist(name, conn))
+def _credit_lead(conn: Any, credit: str, album_id: int) -> str:
+    """the first artist of ``credit`` when it is a whole credit line, by the
+    folder's first-listed rule (``credit_lead_artist``); '' when it is one
+    artist's name (Earth, Wind & Fire). the repair has no context of its
+    own: what it knows is the catalogue, and it hands that over as what it
+    is. the provider credit lists stored for the album's tracks are
+    evidence; its artist rows are library knowledge (identified ones as
+    acts), never names a context vouches for: the old filing split credit
+    lines into rows ("Penny" and "Sparrow" on "Penny and Sparrow"'s track),
+    and as vouched names those would prove the very split they came from."""
+    from core.imports.collab_artist import credit_lead_artist
+    knowledge = _credit_knowledge(conn, album_id)
+    return credit_lead_artist(credit, (), knowledge["is_artist"], knowledge["is_act"],
+                              evidence=knowledge["evidence"])
+
+
+def _credit_knowledge(conn: Any, album_id: int) -> Dict[str, Any]:
+    """what the library holds about an album's credits, at the level the
+    credit kernel takes it: the provider lists stored for its tracks as
+    evidence, identified artists as acts, artist rows as library artists"""
+    from core.imports.collab_artist import library_has_identified_artist
+    return {"evidence": album_credit_lists(conn, album_id),
+            "is_act": lambda name: library_has_identified_artist(name, conn),
+            "is_artist": _library_has(conn)}
+
+
+def album_credit_lists(conn: Any, album_id: int) -> List[Any]:
+    """the provider credit lists stored for an album's tracks, most trusted
+    first per track (``stored_track_credits`` without the catalogue's own)"""
+    from core.matching.artist_credit import stored_track_credits
+    lists: List[Any] = []
+    for (track_id,) in conn.execute("SELECT id FROM lib2_tracks WHERE album_id=?",
+                                    (int(album_id),)).fetchall():
+        lists.extend(e for e in stored_track_credits(conn, track_id)
+                     if not e[0].endswith(":split"))
+    return lists
 
 
 __all__ = ["plan_rehomes", "rehome_track_lead_releases"]

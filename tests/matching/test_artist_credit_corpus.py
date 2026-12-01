@@ -150,6 +150,15 @@ CORPUS = [
      "Nezreka's 2nd review of #2153, 1"),
     ("Kenny Rogers and Dolly Parton", {"library": _lib("Kenny Rogers", "Dolly Parton")},
      ["Kenny Rogers", "Dolly Parton"], "every piece known: a list"),
+    # across a sure separator an identified library row by the whole name
+    # (a ghost an old match by name gave an id) holds nothing together; a
+    # provider list crediting it as one artist does
+    ("Blackstreet feat. Dr. Dre & Queen Pen",
+     {"library": _lib("Blackstreet feat. Dr. Dre & Queen Pen")},
+     ["Blackstreet", "Dr. Dre & Queen Pen"], "Nezreka's review of #2372, 2"),
+    ("Blackstreet feat. Dr. Dre & Queen Pen",
+     {"evidence": [("spotify credits", ["Blackstreet feat. Dr. Dre & Queen Pen"])]},
+     ["Blackstreet feat. Dr. Dre & Queen Pen"], "a provider list still wins"),
     # an unspaced pipe is part of the name, like the unspaced x
     ("M|O|O|N", {}, ["M|O|O|N"], "Nezreka's 2nd review of #2153, 2"),
     ("FUJI||||||||||TA", {}, ["FUJI||||||||||TA"], "Nezreka's 2nd review of #2153, 2"),

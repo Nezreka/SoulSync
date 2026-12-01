@@ -70,7 +70,7 @@ def credit_segments(name: str) -> list:
 
 
 def split_credit_primary(album_artist: str, known_names=(), library_has=None,
-                         library_knows=None) -> str:
+                         library_knows=None, evidence=()) -> str:
     """the first artist of a credit the source gave as one string, '' when
     it can't tell the string is a list.
 
@@ -110,7 +110,7 @@ def split_credit_primary(album_artist: str, known_names=(), library_has=None,
         return ((library_has is not None and _safe_lookup(library_has, name))
                 or (library_knows is not None and _safe_lookup(library_knows, name)))
 
-    decision = decide_credit(combined, known=known,
+    decision = decide_credit(combined, evidence=evidence, known=known,
                              is_act=is_act if library_knows is not None else None,
                              is_artist=is_artist if (library_has or library_knows) else None,
                              min_runs=2)
@@ -161,7 +161,7 @@ from core.matching.artist_credit import (  # noqa: E402,F401
 
 
 def credit_lead_artist(credit: str, known_names=(), library_has=None,
-                       library_knows=None) -> str:
+                       library_knows=None, evidence=()) -> str:
     """the first artist of a credit line given as one name, when it is
     provably a list (#2240). the library files a release under an artist,
     never under a whole credit: "12th Planet, BARELY ALIVE & PhaseOne" made
@@ -170,7 +170,8 @@ def credit_lead_artist(credit: str, known_names=(), library_has=None,
     are artists ("Earth, Wind & Fire"). the folder's first-listed rule
     (collab_primary) for a credit that comes without artist lists."""
     return collab_primary(str(credit or "").strip(), known_names=known_names,
-                          library_has=library_has, library_knows=library_knows)
+                          library_has=library_has, library_knows=library_knows,
+                          evidence=evidence)
 
 
 def library_has_identified_artist(name: str, conn=None) -> bool:
@@ -201,14 +202,17 @@ def library_has_identified_artist(name: str, conn=None) -> bool:
                 logger.debug("library lookup close failed: %s", exc)
 
 
-def _has_hard_separator(name) -> bool:
-    """a ";" or " / " in the name: never part of an act's name"""
-    from core.matching.artist_credit import tokens
-    return any(kind == "hard" for kind, _raw in tokens(name)[1])
+def _has_sure_separator(name) -> bool:
+    """a guest marker, ";" or a spaced "|" or "/" in the name: never part of
+    an act's name, whatever row the library holds by it (the kernel's
+    ``sure_parts``)"""
+    from core.matching.artist_credit import sure_parts
+    return len(sure_parts(name)) > 1
 
 
 def collab_primary(album_artist: str, album_artists=None, track_artists=None,
-                   known_names=(), library_has=None, library_knows=None) -> str:
+                   known_names=(), library_has=None, library_knows=None,
+                   evidence=()) -> str:
     """the album artist under 'first listed', '' when it stays as it is.
 
     one rule for the folder ($albumartist, both template builders) and the
@@ -218,12 +222,20 @@ def collab_primary(album_artist: str, album_artists=None, track_artists=None,
     ``library_knows(name)``: the library holds an identified artist by that
     exact name. such a name is one artist whatever its words are: a track
     credited to "Above" (or a library holding "Above" and "Beyond") never
-    turns "Above & Beyond" into a list (#2131). only a ";" or " / " still
-    reads as one, those are never part of an act's name."""
+    turns "Above & Beyond" into a list (#2131). a sure separator (feat.,
+    x, ";", a spaced "|" or "/") still reads as one, those are never part of
+    an act's name."""
     primary = first_listed_artist(album_artist, album_artists)
     if primary:
         return primary
-    if (library_knows is not None and not _has_hard_separator(album_artist)
+    # a provider's credit list for these tracks decides first (``evidence``:
+    # the kernel's (via, names) lists), before any library row is asked
+    from core.matching.artist_credit import credit_verdict
+    evidence = list(evidence or ())
+    verdict = credit_verdict(album_artist, evidence) if evidence else None
+    if verdict is not None:
+        return verdict[1][0] if verdict[0] == "split" else ""
+    if (library_knows is not None and not _has_sure_separator(album_artist)
             and _safe_lookup(library_knows, album_artist)):
         return ""
     if not primary and track_artists:
@@ -232,7 +244,8 @@ def collab_primary(album_artist: str, album_artists=None, track_artists=None,
         names = list(known_names or ())
         names.extend(album_artists or ())
         names.extend(track_artists or ())
-        primary = split_credit_primary(album_artist, names, library_has, library_knows)
+        primary = split_credit_primary(album_artist, names, library_has, library_knows,
+                                       evidence)
     return primary
 
 

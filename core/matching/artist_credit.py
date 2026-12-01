@@ -543,10 +543,13 @@ class _Segment:
         # inside an artist. The very same decision function handles the whole
         # credit and every smaller piece, with identical evidence precedence.
         if any(kind in SURE for kind, _raw in seps):
-            # a ";", " | " or " / " is never inside an act's name: across one,
-            # only a credit list holds a name together (the spans below)
+            # a guest marker, a ";", " | " or " / " is never inside an act's
+            # name: across one, only a provider's credit list or the user's
+            # keep-whole name holds it together (the spans below). A library
+            # row by the whole name is no proof: an old match by name gave
+            # ghosts like "Blackstreet feat. Dr. Dre & Queen Pen" an id
             if (not runs and not any(kind == "hard" for kind, _raw in seps)
-                    and self.act(text)):
+                    and key in self.acts):
                 return [clean_credit(text)], "act"
             protected = set()
             spans = _runs(names, seps, lambda t: name_key(t) in self.credited
