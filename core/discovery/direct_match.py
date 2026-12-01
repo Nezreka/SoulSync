@@ -31,7 +31,9 @@ logger = get_logger("discovery.direct_match")
 _DEEZER_SOURCES = frozenset({"deezer"})
 _SPOTIFY_SOURCES = frozenset({"spotify", "spotify_public"})
 _BEATPORT_SOURCES = frozenset({"beatport"})
-_ITUNES_SOURCES = frozenset({"itunes_link"})
+# itunes_link: an apple music mirror. itunes: a user playlist track whose page
+# was an itunes result (core.playlists.track_origin)
+_ITUNES_SOURCES = frozenset({"itunes_link", "itunes"})
 _SPOTIFY_ID_RE = re.compile(r"[A-Za-z0-9]{22}")
 
 

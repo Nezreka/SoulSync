@@ -136,7 +136,7 @@ def test_other_sources_and_clients_never_use_the_id():
     assert direct_source_match('itunes_link', 'itunes', True, '1406275328',
                                fallback_client=client) is None
     # other playlists' ids aren't apple ids
-    for source in ('youtube', 'deezer', 'spotify', 'tidal', 'itunes'):
+    for source in ('youtube', 'deezer', 'spotify', 'tidal', 'soulsync'):
         assert direct_source_match(source, 'itunes', False, '1406275328',
                                    fallback_client=client) is None
     assert client.session.calls == []
@@ -311,3 +311,32 @@ def test_identify_button_matches_an_apple_mirror_by_id():
     assert states['mirrored_5']['discovery_results'][1]['matched_data']['id'] == '1406275399'
     assert client.search_calls == []
     assert len(client.track_lookups()) == 1     # batched
+
+
+def test_user_playlist_track_with_an_itunes_origin_matches_by_id():
+    """a song added to your own playlist from an itunes result keeps its apple
+    id as its origin; identify fetches it the same way"""
+    client = _ITunes()
+    track = dict(_track(track_id=7, name='Engel', artist='Rasmus Seebach'),
+                 extra_data=json.dumps({'origin': {'source': 'itunes', 'id': '1406275328'}}))
+    deps = _build_deps(tracks_by_playlist={'p1': [track]}, spotify_auth=False,
+                       discovery_source='itunes', fallback_source='itunes')
+    deps.get_metadata_fallback_client = lambda: client
+
+    dp.run_playlist_discovery_worker([_playlist('p1', source='soulsync')], deps=deps)
+
+    extra = _written(deps)
+    assert extra['matched_data']['id'] == '1406275328'
+    assert extra['confidence'] == 1.0
+    assert client.search_calls == []
+
+
+def test_user_playlist_itunes_origin_needs_itunes_as_the_source():
+    client = _ITunes()
+    assert direct_source_match('itunes', 'deezer', False, '1406275328',
+                               fallback_client=client) is None
+    assert direct_source_match('itunes', 'itunes', True, '1406275328',
+                               fallback_client=client) is None
+    assert direct_source_match('itunes', 'itunes', False, 'abc',
+                               fallback_client=client) is None
+    assert client.session.calls == []
