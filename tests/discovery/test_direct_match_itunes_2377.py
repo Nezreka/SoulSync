@@ -140,9 +140,34 @@ def test_other_sources_and_clients_never_use_the_id():
         assert direct_source_match(source, 'itunes', False, '1406275328',
                                    fallback_client=client) is None
     assert client.session.calls == []
-    # a client that isn't the itunes one (discogs falling back, a stub)
+    # a client that isn't the itunes one never gets the id, even one that
+    # would answer it
+    class _Other:
+        calls = []
+
+        def get_tracks_by_ids(self, ids):
+            self.calls.append(ids)
+            return {i: object() for i in ids}
+
+    other = _Other()
     assert direct_source_match('itunes_link', 'itunes', False, '1406275328',
-                               fallback_client=object()) is None
+                               fallback_client=other) is None
+    prefetch_direct_matches('itunes_link', 'itunes', False, ['1406275328'], fallback_client=other)
+    assert other.calls == []
+
+
+def test_only_the_songs_asked_for_come_back():
+    class _Chatty(_Session):
+        def get(self, url, params=None, timeout=None):
+            resp = super().get(url, params, timeout)
+            resp._results = resp._results + [_song(999), {'wrapperType': 'collection',
+                                                           'collectionId': 1406275328}]
+            return resp
+
+    client = _ITunes()
+    client.session = _Chatty({'1406275328': ENGEL, '77': ARTIST})
+    found = client.get_tracks_by_ids(['1406275328'])
+    assert list(found) == ['1406275328']
 
 
 def test_a_failed_lookup_falls_back():
@@ -219,30 +244,41 @@ def _written(deps):
     return extra if isinstance(extra, dict) else json.loads(extra)
 
 
-def _engel_track():
-    return dict(_track(track_id=7, name='Engel', artist='Rasmus Seebach'),
-                source_track_id='1406275328')
+SECOND = dict(_song(1406275399), trackName='Under Overfladen')
+
+
+def _engel_tracks():
+    return [dict(_track(track_id=7, name='Engel', artist='Rasmus Seebach'),
+                 source_track_id='1406275328'),
+            dict(_track(track_id=8, name='Under Overfladen', artist='Rasmus Seebach'),
+                 source_track_id='1406275399')]
+
+
+def _two_song_store():
+    return {'1406275328': ENGEL, '1406275399': SECOND, '77': ARTIST}
 
 
 def test_identification_stores_the_apple_track_without_searching():
-    client = _ITunes()
-    deps = _build_deps(tracks_by_playlist={'p1': [_engel_track()]}, spotify_auth=False,
+    client = _ITunes(store=_two_song_store())
+    deps = _build_deps(tracks_by_playlist={'p1': _engel_tracks()}, spotify_auth=False,
                        discovery_source='itunes', fallback_source='itunes')
     deps.get_metadata_fallback_client = lambda: client
 
     dp.run_playlist_discovery_worker([_playlist('p1', source='itunes_link')], deps=deps)
 
-    extra = _written(deps)
-    assert extra['matched_data']['id'] == '1406275328'
-    assert extra['confidence'] == 1.0
+    writes = {tid: (e if isinstance(e, dict) else json.loads(e))
+              for tid, e in deps._db.extra_data_writes}
+    assert writes[7]['matched_data']['id'] == '1406275328'
+    assert writes[8]['matched_data']['id'] == '1406275399'
+    assert writes[7]['confidence'] == 1.0
     assert client.search_calls == []
-    # the prefetch fetched it, the track itself read the cache
-    assert len(client.track_lookups()) == 1
+    # one batched call for both, each track then read the cache
+    assert client.track_lookups() == [{'id': '1406275328,1406275399', 'country': 'DK'}]
 
 
 def test_identification_searches_when_the_store_lacks_the_id():
     client = _ITunes(store={})
-    deps = _build_deps(tracks_by_playlist={'p1': [_engel_track()]}, spotify_auth=False,
+    deps = _build_deps(tracks_by_playlist={'p1': _engel_tracks()[:1]}, spotify_auth=False,
                        discovery_source='itunes', fallback_source='itunes')
     deps.get_metadata_fallback_client = lambda: client
 
@@ -257,11 +293,13 @@ def test_identify_button_matches_an_apple_mirror_by_id():
     from tests.discovery.test_discovery_youtube import _build_deps as yt_deps, _seed_state
 
     states = {}
-    _seed_state('mirrored_5', states, tracks=[{
-        'name': 'Engel', 'artists': ['Rasmus Seebach'], 'duration_ms': 215000,
-        'id': '1406275328', 'db_track_id': 7}])
+    _seed_state('mirrored_5', states, tracks=[
+        {'name': 'Engel', 'artists': ['Rasmus Seebach'], 'duration_ms': 215000,
+         'id': '1406275328', 'db_track_id': 7},
+        {'name': 'Under Overfladen', 'artists': ['Rasmus Seebach'], 'duration_ms': 0,
+         'id': '1406275399', 'db_track_id': 8}])
     states['mirrored_5']['playlist']['source'] = 'itunes_link'
-    client = _ITunes()
+    client = _ITunes(store=_two_song_store())
     deps = yt_deps(states=states, spotify_auth=False, discovery_source='itunes')
     deps.get_metadata_fallback_client = lambda: client
 
@@ -270,5 +308,6 @@ def test_identify_button_matches_an_apple_mirror_by_id():
     result = states['mirrored_5']['discovery_results'][0]
     assert result['status'] == 'Found'
     assert result['matched_data']['id'] == '1406275328'
+    assert states['mirrored_5']['discovery_results'][1]['matched_data']['id'] == '1406275399'
     assert client.search_calls == []
-    assert len(client.track_lookups()) == 1
+    assert len(client.track_lookups()) == 1     # batched
