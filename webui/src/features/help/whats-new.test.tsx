@@ -112,12 +112,8 @@ describe('Show me', () => {
     window.navigateToPage = vi.fn() as never;
     useHelpStore.setState({ open: true });
     render(<WhatsNewView {...PROPS} />);
-    const item = screen
-      .getByRole('heading', { name: 'Big-library speed and fixes' })
-      .closest('li')!;
-    fireEvent.click(
-      within(item).getByRole('button', { name: 'Show me: Big-library speed and fixes' }),
-    );
+    const item = screen.getByRole('heading', { name: 'Setup and fixes' }).closest('li')!;
+    fireEvent.click(within(item).getByRole('button', { name: 'Show me: Setup and fixes' }));
     expect(window.navigateToPage).toHaveBeenCalledWith('library', undefined);
     expect(useHelpStore.getState().open).toBe(true);
   });
@@ -126,11 +122,11 @@ describe('Show me', () => {
     window.SoulSyncWebShellBridge = { isPageAllowed: (id: string) => id !== 'settings' } as never;
     render(<WhatsNewView {...PROPS} />);
     const settings = screen
-      .getByRole('heading', { name: 'SoulSync Player App 0.5.5' })
+      .getByRole('heading', { name: 'SoulSync Player App 0.6.0' })
       .closest('li')!;
     expect(within(settings).queryByRole('button', { name: /Show me/ })).toBeNull();
     const year = screen
-      .getByRole('heading', { name: 'GPU transcoding and HLS quality picker' })
+      .getByRole('heading', { name: 'GPU transcoding, Trickplay and skip intro' })
       .closest('li')!;
     expect(within(year).queryByRole('button', { name: /Show me/ })).toBeNull();
   });

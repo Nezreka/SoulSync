@@ -1,17 +1,20 @@
 **SoulSync 3.7.1 is out** :musical_note:
 
-**Live TV & DVR.** Connect HDHomeRun tuners, M3U/IPTV playlists and XMLTV guides with a shared HLS relay, timeshift pause/rewind buffer, and DVR recording rules that land straight in your library.
+**Live TV & DVR.** HDHomeRun, M3U/IPTV and XMLTV with a shared HLS relay, timeshift pause/rewind and DVR rules that record into your library.
 
-**Hardware transcoding, HLS VOD & Trickplay.** Real GPU probing (NVENC, VAAPI, QSV, VideoToolbox) with CPU fallback, segmented HLS VOD quality switching (Original down to 360p), automatic HDR tonemapping, chapter thumbnails, skip intro/recap/credits/commercials, and `.trickplay` seek previews.
+**Transcoding & AI subtitles.** Real GPU transcoding with CPU fallback, HLS quality switching with HDR tonemapping, Trickplay previews, skip intro/recap/credits, and a Whisper subtitle queue with auto-sync and translation.
 
-**AI Subtitles & Music Analysis.** Dedicated Whisper subtitle queue, ffsubsync auto-sync and translation. Music gets waveforms, BPM/key, Sweet Fades, Sonic Radio and ReplayGain volume levelling everywhere.
+**Music analysis.** Waveforms, BPM/key, Sweet Fades, Sonic Radio and ReplayGain levelling, plus holiday music in season (#2332) and genres that roll up to their parent (#2373).
 
-**Player & Big-Library Speed.** Auto-play next episode/collection movie, Video Playlists, in-app trailers, two-way Plex/Jellyfin Continue Watching & watched sync, Live Channels & Playlists in search, Holiday Music in-season routing (#2332), and big SQLite index + cache speedups (~120-250ms Discover playlists).
+**Reactions & Send to.** React while you watch with animated emoji, see when others reacted on the seek bar, and send anyone a title or one moment in it with a note. Comments get reactions and replies.
 
-**SoulSync Player App 0.5.5.** Brings the HLS VOD quality picker, Trickplay scrub previews, real Live TV in the Guide, in-app trailers, Video Playlists, AI subtitles, watched offline auto-delete (#2340), Music Playlists hub overhaul, and TV D-pad Back-focus restoration to Android & Shield TV.
-Release 0.5.5: <https://github.com/Nezreka/soulsync-mobile-app/releases/tag/v0.5.5>
-Latest APK: <https://github.com/Nezreka/soulsync-mobile-app/releases/latest>
+**The player.** Plex-style title pages, Play version, a Guest profile, Play on (your phone drives the TV), two-way Plex/Jellyfin Continue Watching, and auto-play next.
 
-**Downloads & Library.** Multiple download client instances with per-library routing (#2336), whole-album quality upgrades, Subsonic on-the-fly streaming (#2341), opt-in MusicBrainz/AcoustID give-back (#2335), native rating badges (#2327), and fixes across #2328 to #2344.
+**Player App 0.6.0.** Picture in picture, home screen widgets, Android Auto, Play on, skip intro, voice search, reactions and Send to on Android and Shield TV.
+<https://github.com/Nezreka/soulsync-mobile-app/releases/latest>
+
+**Playlists & downloads.** Your playlist order reaches the server (#2374), rotating personalized playlists (#2351), Apple Music ID matching (#2377), pipelines for every profile (#2378), multiple download clients (#2336) and Subsonic streaming (#2341).
+
+**Fixes.** Re-tag findings that close (#2381, #2383), the cleaner keeps hand-picked songs (#2382), a gated remote access port, and fixes across #2327 to #2383.
 
 Full notes on GitHub.
