@@ -926,6 +926,17 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
             _download_kwargs = {}
             if track_info.get('quality_profile_id') is not None:
                 _download_kwargs['quality_profile_id'] = track_info['quality_profile_id']
+            if username == 'torrent':
+                # one song from an album torrent downloads just that song
+                _wanted_title = str(track_info.get('name') or '').strip()
+                if _wanted_title:
+                    _artists = track_info.get('artists') or []
+                    _first = _artists[0] if isinstance(_artists, list) and _artists else _artists
+                    _download_kwargs['wanted_track'] = {
+                        'title': _wanted_title,
+                        'artist': (_first.get('name', '') if isinstance(_first, dict)
+                                   else str(_first or '')),
+                    }
             try:
                 download_id = deps.run_async(
                     deps.download_orchestrator.download(

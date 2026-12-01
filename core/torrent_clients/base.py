@@ -288,6 +288,8 @@ async def add_torrent_smart(
     fallback_magnet: Optional[str] = None,
     verify_files=None,
     adopt_existing: bool = False,
+    pick_files=None,
+    selection: Optional[dict] = None,
 ) -> Optional[str]:
     """Add a release the way Sonarr/Radarr do: magnets go straight to the
     client; HTTP download links are fetched server-side and handed over as
@@ -310,6 +312,13 @@ async def add_torrent_smart(
     skipped when the payload never materialises (a magnet, or a fetch that
     failed): no file list is no evidence, and the caller's title-level check
     has already had its say.
+
+    ``pick_files`` gets the .torrent's ``(name, size)`` list and returns the
+    names to download, or None for all of them. A torrent this call adds is
+    narrowed to those files; one the client already held is never narrowed
+    (it may be the user's), the picked files are only switched back on.
+    ``selection`` (a dict) is filled with ``keep``, ``sizes`` and ``applied``
+    so the caller can import only what it asked for.
     """
     from utils.logging_config import get_logger
     logger = get_logger('torrent.add')
@@ -340,7 +349,33 @@ async def add_torrent_smart(
         if adopted:
             return adopted
         return await adapter.add_torrent(magnet, category=category, save_path=save_path)
+    async def _narrow(torrent_id, keep, *, only):
+        if not torrent_id or not keep or not hasattr(adapter, 'set_wanted_files'):
+            return False
+        try:
+            done = bool(await adapter.set_wanted_files(str(torrent_id), keep, only=only))
+        except Exception as e:  # the grab still stands, just whole
+            logger.warning("Could not pick files in torrent %s: %s", str(torrent_id)[:12], e)
+            return False
+        if not done:
+            logger.info("Torrent %s: the client didn't take the file pick, downloading it whole",
+                        str(torrent_id)[:12])
+        return done
+
     if file_bytes is not None:
+        keep = None
+        if pick_files is not None:
+            from core.quality.torrent_contents import torrent_files
+            listed = torrent_files(file_bytes)
+            if listed:
+                try:
+                    keep = pick_files(listed)
+                except Exception as e:
+                    logger.warning("Torrent file pick failed, downloading it whole: %s", e)
+                    keep = None
+            if keep and selection is not None:
+                selection['keep'] = list(keep)
+                selection['sizes'] = {name: size for name, size in listed if name in keep}
         if verify_files is not None:
             from core.quality.torrent_contents import torrent_file_names
             names = torrent_file_names(file_bytes)
@@ -354,8 +389,27 @@ async def add_torrent_smart(
         from core.quality.torrent_contents import torrent_info_hash
         adopted = await _adopt(torrent_info_hash(file_bytes))
         if adopted:
+            if keep:
+                applied = await _narrow(adopted, keep, only=False)
+                if selection is not None:
+                    selection['applied'] = applied
             return adopted
-        return await adapter.add_torrent_file(file_bytes, category=category, save_path=save_path)
+        # narrowing is only for a torrent this call adds. clients answer a
+        # duplicate add with the existing torrent's hash, so ask first.
+        held_before = bool(keep) and bool(
+            await find_existing_torrent(adapter, torrent_info_hash(file_bytes) or ''))
+        added = await adapter.add_torrent_file(file_bytes, category=category, save_path=save_path)
+        if keep and added:
+            if held_before or isinstance(added, AdoptedRef):
+                applied = await _narrow(added, keep, only=False)
+            else:
+                applied = await _narrow(added, keep, only=True)
+                if applied:
+                    logger.info("Torrent %s: downloading %d of its files: %s",
+                                str(added)[:12], len(keep), keep[0])
+            if selection is not None:
+                selection['applied'] = applied
+        return added
 
     if fallback_magnet:
         logger.warning(
