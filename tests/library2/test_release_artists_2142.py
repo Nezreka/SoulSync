@@ -377,6 +377,60 @@ def test_the_repair_leaves_an_album_whose_artist_is_no_performer_there(imported_
     assert stats["albums_moved"] == stats["albums_merged"] == 0
 
 
+@pytest.mark.parametrize("tag,library,identified_whole", [
+    ("Marc Streitenfeld, Ben Frost", ["Ben Frost"], False),
+    ("Elton John, Dua Lipa", ["Elton John"], False),
+    ("Blackstreet feat. Dr. Dre & Queen Pen", ["Blackstreet", "Queen Pen"], True),
+])
+def test_a_credit_line_nobody_proves_gets_no_artist_of_its_own(imported_conn, tag, library,
+                                                               identified_whole):
+    """Nezreka's review of #2372, 2: files tagged with a whole credit line
+    that nothing proves a list (or that a ghost row with an id holds) moved
+    the release to a new or ghost artist named after the line. it stays"""
+    from core.library2.release_artist_repair import plan_rehomes, rehome_track_lead_releases
+    for name in library:
+        _artist(imported_conn, name)
+    if identified_whole:
+        _artist(imported_conn, tag, spotify_id="ghost-id")
+    lead = _artist(imported_conn, "PNAU")
+    album = _album(imported_conn, lead, "Cold Heart")
+    _track(imported_conn, album, "Cold Heart", [(lead, "primary")], album_artist_tag=tag)
+    imported_conn.commit()
+    before = imported_conn.execute("SELECT COUNT(*) FROM lib2_artists").fetchone()[0]
+
+    assert plan_rehomes(imported_conn) == []
+    rehome_track_lead_releases(imported_conn, fetch_snapshot=None)
+    assert imported_conn.execute("SELECT primary_artist_id FROM lib2_albums WHERE id=?",
+                                 (album,)).fetchone()[0] == lead
+    assert imported_conn.execute("SELECT COUNT(*) FROM lib2_artists").fetchone()[0] == before
+
+
+def test_a_band_named_like_a_list_still_gets_its_release(imported_conn):
+    """the evidence that keeps a band whole moves its release: an identified
+    "Above & Beyond", a provider list crediting "Simon & Garfunkel" as one"""
+    from core.library2.release_artist_repair import rehome_track_lead_releases
+    _artist(imported_conn, "Above & Beyond", spotify_id="sp-ab")
+    bayer = _artist(imported_conn, "Andrew Bayer")
+    first = _album(imported_conn, bayer, "Group Therapy")
+    _track(imported_conn, first, "Sun & Moon", [(bayer, "primary")],
+           album_artist_tag="Above & Beyond")
+    paul = _artist(imported_conn, "Paul Simon")
+    second = _album(imported_conn, paul, "Bookends")
+    track = _track(imported_conn, second, "America", [(paul, "primary")],
+                   album_artist_tag="Simon & Garfunkel")
+    imported_conn.execute("INSERT INTO lib2_provider_credits(entity_type, entity_id, source,"
+                          " position, name, source_artist_id) VALUES('track', ?, 'spotify', 0,"
+                          " 'Simon & Garfunkel', 'sg')", (track,))
+    imported_conn.commit()
+
+    stats = rehome_track_lead_releases(imported_conn, fetch_snapshot=None)
+    owners = dict(imported_conn.execute(
+        "SELECT al.id, ar.name FROM lib2_albums al JOIN lib2_artists ar"
+        " ON ar.id = al.primary_artist_id WHERE al.id IN (?, ?)", (first, second)).fetchall())
+    assert stats["albums_moved"] == 2
+    assert owners == {first: "Above & Beyond", second: "Simon & Garfunkel"}
+
+
 def test_the_start_runs_the_repair_every_time_after_the_import(legacy_db, imported_conn,
                                                                monkeypatch):
     """a healer, not a once-marker: a release the old filing split after the

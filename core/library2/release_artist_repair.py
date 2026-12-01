@@ -254,12 +254,9 @@ def _track_lead_proposal(conn, album, names, aliases, resolve_alias_group, find_
         return None  # the files don't agree whose release it is
     # #2240: a tag naming the whole credit ('all artists combined') is its
     # first artist's release, never an artist of its own
-    from core.imports.compilation import is_various_artists_name
-    target = sorted(names)[0]
-    if is_various_artists_name(target):
-        target = _various_artists_target(conn)
-    else:
-        target = _credit_lead(conn, target, int(album["id"]), artist_name) or target
+    target = _owner_named(conn, sorted(names)[0], int(album["id"]), artist_name)
+    if not target:
+        return None  # a credit line that names no one artist: it stays
     if same_act(artist_name, target, aliases):
         return None  # the filed artist leads the credit
     old_group = _old_group(conn, album, resolve_alias_group)
@@ -268,6 +265,45 @@ def _track_lead_proposal(conn, album, names, aliases, resolve_alias_group, find_
     if not _not_already_theirs(conn, target, old_group, find_artist):
         return None
     return {"target": target, "reason": "track_lead"}
+
+
+def _owner_named(conn: Any, tagged: str, album_id: int, artist_name: str) -> str:
+    """the artist a release's files name as its album artist, '' when they
+    name no one artist. a credit line proven a list goes to its first
+    artist (#2240); one that only reads as a list ("Marc Streitenfeld, Ben
+    Frost", "Elton John, Dua Lipa") goes nowhere unless a provider credits
+    it as one artist on the album's tracks or the library identifies it as
+    one act ("Above & Beyond"): a row named after a credit line is the ghost
+    #2153 stops, and the album is no worse off where it is filed"""
+    from core.imports.compilation import is_various_artists_name
+    from core.matching.artist_credit import sure_parts, tokens
+    if is_various_artists_name(tagged):
+        return _various_artists_target(conn)
+    lead = _credit_lead(conn, tagged, album_id, artist_name)
+    if lead or len(tokens(tagged)[0]) < 2:
+        return lead or tagged
+    verdict = _provider_verdict(conn, tagged, album_id)
+    if verdict is not None and verdict[0] == "split":
+        return verdict[1][0]
+    if len(sure_parts(tagged)) > 1:
+        return ""   # "Blackstreet feat. Dr. Dre & Queen Pen" is never one artist's name
+    from core.imports.collab_artist import library_has_identified_artist
+    if verdict is not None or library_has_identified_artist(tagged, conn):
+        return tagged
+    return ""
+
+
+def _provider_verdict(conn: Any, name: str, album_id: int):
+    """what the provider credit lists stored for the album's tracks say about
+    ``name``: ("whole" | "split", names, via) from the first that decides"""
+    from core.matching.artist_credit import credit_verdict, stored_track_credits
+    for (track_id,) in conn.execute("SELECT id FROM lib2_tracks WHERE album_id=?",
+                                    (int(album_id),)).fetchall():
+        verdict = credit_verdict(name, [e for e in stored_track_credits(conn, track_id)
+                                        if not e[0].endswith(":split")])
+        if verdict is not None:
+            return verdict
+    return None
 
 
 def _whole_credit_proposal(conn, album, tagged, resolve_alias_group, find_artist,
