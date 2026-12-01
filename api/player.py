@@ -797,6 +797,47 @@ _music_cache: dict = {}
 # a library's genres move slowly; a cold read is a pass over every owned track
 # (seconds on a 300k-track library), so a profile pays it a few times a day
 _MUSIC_CACHE_SECONDS = 6 * 3600
+_music_disk_lock = threading.Lock()
+
+
+def _music_disk_path():
+    """the music channels kept across restarts: the dev server restarts all
+    day, and a cold read was 13 s every time the guide opened after one"""
+    from core.connect.server_key import state_dir
+    return state_dir() / "player_cache" / "music_channels.json"
+
+
+def _music_disk_get(key):
+    try:
+        import json as _json
+        with _music_disk_lock:
+            data = _json.loads(_music_disk_path().read_text(encoding="utf-8"))
+        hit = data.get(_json.dumps(list(key)))
+        if hit and time.time() - float(hit[0]) < _MUSIC_CACHE_SECONDS:
+            return hit[1]
+    except Exception:  # noqa: BLE001 - no file, or a bad one: read the library
+        return None
+    return None
+
+
+def _music_disk_put(key, channels) -> None:
+    try:
+        import json as _json
+        path = _music_disk_path()
+        with _music_disk_lock:
+            try:
+                data = _json.loads(path.read_text(encoding="utf-8"))
+            except Exception:  # noqa: BLE001
+                data = {}
+            now = time.time()
+            data = {k: v for k, v in data.items() if now - float(v[0]) < _MUSIC_CACHE_SECONDS}
+            data[_json.dumps(list(key))] = [now, channels]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".part")
+            tmp.write_text(_json.dumps(data), encoding="utf-8")
+            tmp.replace(path)
+    except Exception as e:  # noqa: BLE001 - the in-memory copy still serves
+        logger.debug("music channels not kept on disk: %s", e)
 
 
 @bp.route("/api/player/music-channels", methods=["GET"])
@@ -818,6 +859,10 @@ def music_channels():
     hit = _music_cache.get(key)
     if hit and now - hit[0] < _MUSIC_CACHE_SECONDS:
         return jsonify({"success": True, "channels": hit[1]})
+    kept = _music_disk_get(key)
+    if kept is not None:
+        _music_cache[key] = (now, kept)
+        return jsonify({"success": True, "channels": kept})
     try:
         with closing(get_database()._get_connection()) as conn:
             channels = mc.read(conn, hide_explicit=clean)
@@ -825,6 +870,7 @@ def music_channels():
         logger.exception("player music channels failed")
         return jsonify({"success": False, "error": "Could not read the music library"}), 500
     _music_cache[key] = (time.monotonic(), channels)
+    _music_disk_put(key, channels)
     return jsonify({"success": True, "channels": channels})
 
 

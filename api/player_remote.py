@@ -14,6 +14,7 @@ import time
 from flask import Blueprint, g, jsonify, request
 
 from core.connect.device_access import device_playback
+from core.permissions import self_only
 from core.player import remote
 from utils.logging_config import get_logger
 
@@ -74,6 +75,7 @@ def _now_playing(device_id: str, now: float):
 
 @bp.route("/api/player/remote/targets", methods=["GET"])
 @device_playback
+@self_only
 def remote_targets():
     """the screens this profile may drive: online ones first, what each plays"""
     pid, is_admin = _me()
@@ -96,6 +98,7 @@ def remote_targets():
 
 @bp.route("/api/player/remote/inbox", methods=["GET"])
 @device_playback
+@self_only
 def remote_inbox():
     """this screen's long poll for commands (a paired device only)"""
     did = _my_device_id()
@@ -111,6 +114,7 @@ def remote_inbox():
 
 @bp.route("/api/player/remote/<device_id>/command", methods=["POST"])
 @device_playback
+@self_only
 def remote_command(device_id):
     """{action, args}: drive one of this profile's screens"""
     pid, is_admin = _me()
