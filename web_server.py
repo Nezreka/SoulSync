@@ -1378,7 +1378,8 @@ def _log_slow_request(response):
     """Log slow HTTP requests so we can identify UI stall sources."""
     try:
         path = request.path
-        if path.startswith('/socket.io/'):
+        # a screen's play-on inbox is a long poll: waiting is its job
+        if path.startswith('/socket.io/') or path == '/api/player/remote/inbox':
             return response
 
         start = getattr(g, 'request_start_monotonic', None)
