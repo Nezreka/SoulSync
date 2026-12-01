@@ -53,6 +53,7 @@ import { gateNeeded, ProfileChip, WhoGate } from './profiles';
 import { Search } from './search';
 import { NAV, NAV_GROUPS, useSections, type NavEntry } from './sections';
 import { Sheet } from './sheet';
+import { SendSheetHost } from './social/send-sheet';
 import { focusFirstIn, useSpatialNav } from './use-spatial-nav';
 
 const TOP_LEVEL_PATHS = new Set([
@@ -568,6 +569,7 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
       <ReminderBell />
       <AddToPlaylistHost />
       <AddToVideoPlaylistHost />
+      <SendSheetHost />
       <ContextMenuHost />
       <ItemInfoHost />
       {gate && profiles ? (
