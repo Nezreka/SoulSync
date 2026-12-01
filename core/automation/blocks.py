@@ -34,6 +34,18 @@ _SYNC_MODE_OPTIONS = [
     {"value": "replace", "label": "Replace (delete and recreate)"},
 ]
 
+# #2378: an admin's "all" run can cover every profile's mirrors. the server
+# checks the automation's owner is an admin (core/playlists/all_profiles)
+ALL_PROFILES_HELP = (
+    "Also runs every other profile's mirrored playlists, each as its owner. "
+    "Left alone: disabled and guest profiles, a profile with its own all-playlists "
+    "automation, and any playlist with its own schedule or with auto sync paused."
+)
+_ALL_PROFILES_FIELD = {
+    "key": "all_profiles", "type": "checkbox", "label": "For every profile",
+    "default": False, "admin_only": True, "requires": "all", "description": ALL_PROFILES_HELP,
+}
+
 TRIGGERS: list[dict] = [
     {"type": "schedule", "label": "Schedule", "icon": "clock", "scope": "both", "description": "Run on a timer interval", "available": True,
      "config_fields": [
@@ -370,7 +382,8 @@ ACTIONS: list[dict] = [
     {"type": "refresh_mirrored", "label": "Refresh Mirrored Playlist", "icon": "copy", "description": "Re-fetch playlist from source and update mirror", "available": True,
      "config_fields": [
          {"key": "playlist_id", "type": "mirrored_playlist_select", "label": "Playlist"},
-         {"key": "all", "type": "checkbox", "label": "Refresh all mirrored playlists", "default": False}
+         {"key": "all", "type": "checkbox", "label": "Refresh all mirrored playlists", "default": False},
+         _ALL_PROFILES_FIELD,
      ]},
     {"type": "sync_playlist", "label": "Sync Playlist", "icon": "sync", "description": "Sync mirrored playlist to media server", "available": True,
      "config_fields": [
@@ -391,6 +404,7 @@ ACTIONS: list[dict] = [
      "config_fields": [
          {"key": "playlist_id", "type": "mirrored_playlist_select", "label": "Playlist"},
          {"key": "all", "type": "checkbox", "label": "Process all mirrored playlists", "default": False},
+         _ALL_PROFILES_FIELD,
          {"key": "skip_wishlist", "type": "checkbox", "label": "Skip wishlist processing", "default": False},
          {"key": "sync_mode", "type": "select", "label": "Sync mode", "options": _SYNC_MODE_OPTIONS, "default": ""},
      ]},

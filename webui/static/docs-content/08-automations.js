@@ -201,6 +201,8 @@ Automations can be organized into named **groups** (e.g. "Nightly Operations", "
 | **Playlist Pipeline** | Full pipeline for mirrored playlists (refresh → discover → sync) |
 | **Personalized Playlist Pipeline** | Sync personalized/generated playlists |
 
+"All mirrored playlists" covers the playlists of the profile that owns the automation. On an admin's own **Playlist Pipeline** or **Refresh Mirrored Playlist**, **For every profile** (under the "all" box) also runs every other profile's mirrored playlists, each one refreshed with its owner's source logins and synced as its owner, so one schedule keeps a household's mirrors up to date. It leaves alone what someone already decided: disabled profiles and the guest profile, a profile with its own "all mirrored playlists" automation (on or paused), and any playlist with its own schedule or with its auto sync paused. The run's log and history line say what happened for each profile. A member's automation never reaches past its owner, whatever it has saved.
+
 ## Listening history
 
 | Action | What it does |
