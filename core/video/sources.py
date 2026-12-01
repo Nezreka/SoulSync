@@ -1019,6 +1019,17 @@ class PlexVideoSource:
             logger.exception("Plex: set_watched failed for %s", server_id)
             return {"ok": False, "error": str(e)}
 
+    def set_progress(self, server_id, position_ms: int, duration_ms: int | None = None, kind: str = "movie") -> dict:
+        """Push a resume position (viewOffset) to Plex so Continue Watching stays in sync."""
+        try:
+            item = self._server.fetchItem(int(server_id))
+            pos = max(0, int(position_ms))
+            item.updateProgress(pos)
+            return {"ok": True}
+        except Exception as e:   # noqa: BLE001
+            logger.debug("Plex: set_progress failed for %s: %s", server_id, e)
+            return {"ok": False, "error": str(e)}
+
     # Floor for a full watch-state read: lastViewedAt is set by playing (even
     # partly) and by marking played, so "viewed since 2000" is every title the
     # token's user has touched.
@@ -1780,6 +1791,26 @@ class JellyfinVideoSource:
             return {"ok": True}
         except Exception as e:   # noqa: BLE001
             logger.exception("Jellyfin: set_watched failed for %s", server_id)
+            return {"ok": False, "error": str(e)}
+
+    def set_progress(self, server_id, position_ms: int, duration_ms: int | None = None, kind: str = "movie") -> dict:
+        """Push a resume position to Jellyfin so Continue Watching stays in sync."""
+        import requests
+        base, headers = self._jf()
+        if not base:
+            return {"ok": False, "error": "Jellyfin not configured"}
+        try:
+            ticks = max(0, int(position_ms)) * 10_000
+            r = requests.post(
+                base + "/Sessions/Playing/Stopped",
+                headers=headers,
+                json={"ItemId": str(server_id), "PositionTicks": ticks},
+                timeout=15,
+            )
+            r.raise_for_status()
+            return {"ok": True}
+        except Exception as e:   # noqa: BLE001
+            logger.debug("Jellyfin: set_progress failed for %s: %s", server_id, e)
             return {"ok": False, "error": str(e)}
 
     # ── Collections (BoxSets; SoulSync-managed) ───────────────────────────────

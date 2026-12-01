@@ -28,7 +28,7 @@ TABLES_WITH_PROFILES = ("watch_progress", "player_favorite_channels", "player_ho
                         "player_offline_devices", "player_offline_items", "player_offline_wishes",
                         "player_offline_rules", "player_offline_plays",
                         "player_notifications", "player_notification_pending",
-                        "player_notification_prefs")
+                        "player_notification_prefs", "player_video_playlists")
 
 
 def default_path() -> str:

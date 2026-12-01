@@ -75,6 +75,9 @@ export interface CatalogRecentEpisode {
   added_at: string | null;
   /** its length, for the guide's premiere slot */
   runtime_seconds?: number | null;
+  /** the season's own poster, when it has one: home rows show it like plex */
+  season_id?: number | null;
+  has_season_poster?: boolean;
 }
 
 export interface CatalogYoutube {
@@ -88,6 +91,8 @@ export interface CatalogYoutube {
   channel_id: string | null;
   channel_title: string | null;
   added_at: string | null;
+  /** the year's season poster soulsync wrote next to the download (api/player.py) */
+  season_poster?: string | null;
 }
 
 /**
@@ -128,6 +133,8 @@ export interface VideoCatalog {
   recent_episodes: CatalogRecentEpisode[];
   youtube: CatalogYoutube[];
   kinds: { movies: boolean; shows: boolean; youtube: boolean };
+  /** this profile's watched ids (core/player/watched_overlay.py); none from an older server */
+  watched?: { movie: string[]; episode: string[]; youtube: string[] };
 }
 
 // ── music (library v2) ─────────────────────────────────────────────────
@@ -513,8 +520,21 @@ export interface ExtraTitle {
   library_id?: number | null;
 }
 
+/** one tmdb review (core/video/enrichment/clients.py _parse_extras) */
+export interface TitleReview {
+  author: string;
+  content: string;
+  /** out of 10 */
+  rating?: number | null;
+  created?: string | null;
+  avatar?: string | null;
+}
+
 export interface Extras {
   trailer?: { key: string; name?: string | null } | null;
+  /** every review, newest first; `review` is the older single field */
+  reviews?: TitleReview[];
+  review?: TitleReview | null;
   videos?: { key: string; name?: string | null; type?: string | null }[];
   gallery?: {
     backdrops?: { thumb: string; full: string }[];
@@ -536,4 +556,112 @@ export interface Extras {
     name?: string | null;
     air_date?: string | null;
   } | null;
+}
+
+// ── the social layer: reactions, moments, send to ─────────────────────
+
+/** one of the 18 animated reactions (noto animated emoji) */
+export interface SocialReaction {
+  id: string;
+  /** the noto asset name: /static/emoji/<codepoint>.json */
+  codepoint: string;
+  emoji: string;
+  label: string;
+}
+
+export type SocialSee = 'everyone' | 'mine' | 'off';
+
+export interface SocialPrefs {
+  /** whose reactions show while watching */
+  see: SocialSee;
+  /** a sender hears when you watched what they sent */
+  tell_sender: boolean;
+}
+
+export interface SocialHome {
+  reactions: SocialReaction[];
+  quick: string[];
+  attribution: string;
+  /** false for the guest: no social ui at all */
+  enabled: boolean;
+  /** a capped profile (a kid's) sends no note */
+  capped: boolean;
+  prefs: SocialPrefs;
+  unseen?: number;
+}
+
+export interface MomentReaction {
+  id: number;
+  at: number;
+  emoji: string;
+  profile_id: number;
+  name: string | null;
+  avatar_color?: string | null;
+  mine: boolean;
+}
+
+export interface MomentPeak {
+  at: number;
+  count: number;
+  emoji: string;
+}
+
+export interface Moments {
+  see: SocialSee;
+  reactions: MomentReaction[];
+  heat?: number[];
+  peaks?: MomentPeak[];
+  activity: { people: number; reactions: number; top: string[] };
+  /** "3 people reacted", empty when quiet */
+  line: string;
+}
+
+export interface SocialPerson {
+  id: number;
+  name: string | null;
+  avatar_color?: string | null;
+  avatar_url?: string | null;
+  last_sent?: number | null;
+}
+
+export interface SocialWho {
+  name?: string | null;
+  avatar_color?: string | null;
+  avatar_url?: string | null;
+}
+
+export interface Share {
+  id: number;
+  from_profile: number;
+  to_profile: number;
+  item_type: string;
+  item_id: string;
+  parent_id: string | null;
+  title: string;
+  subtitle: string | null;
+  artwork: string | null;
+  /** the moment it was sent from, in seconds */
+  at: number | null;
+  message: string;
+  emoji: string | null;
+  created_at: number;
+  seen: boolean;
+  opened: boolean;
+  finished: boolean;
+  finished_at: number | null;
+  reply_emoji: string | null;
+  reply_at: number | null;
+  from: SocialWho;
+  to: SocialWho;
+  link: string;
+}
+
+/** what a send carries about the title */
+export interface ShareItem {
+  item_type: string;
+  item_id: string;
+  title: string;
+  subtitle?: string | null;
+  artwork?: string | null;
+  parent_id?: string | null;
 }

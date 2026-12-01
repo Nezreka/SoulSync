@@ -572,6 +572,48 @@ def test_daily_mixes_are_read_only_playlists(lib, env, db, monkeypatch):
     assert body(call("getPlaylist", a, id="mx-9"))["error"]["code"] == 70
 
 
+def _one_mix(lib, env, db, monkeypatch):
+    mixes = {"mixes": [{"name": "Daily Mix 1", "subtitle": "x", "tracks": [
+        {"name": "Song Two %s" % env.tag, "artists": [{"name": "Artist %s" % env.tag}], "owned": True,
+         "lib2_track_id": lib["t2"]}]}]}
+    real = db.get_curated_playlist
+    monkeypatch.setattr(db, "get_curated_playlist",
+                        lambda key, pid=1: mixes if pid == lib["pid"] else real(key, pid))
+
+
+def test_daily_mixes_can_be_left_out_of_music_apps(lib, env, db, monkeypatch):
+    """#2376 (gzetk on discord): no playlists on soulsync, yet the daily mixes
+    showed in the subsonic app, and syncing them to the server showed them
+    twice. the admin can turn the built-in mixes off."""
+    _one_mix(lib, env, db, monkeypatch)
+    cfg = {}
+    real_get = web_server.config_manager.get
+    monkeypatch.setattr(web_server.config_manager, "get", lambda k, d=None: cfg[k] if k in cfg else real_get(k, d))
+    monkeypatch.setattr(web_server.config_manager, "set", lambda k, v: cfg.__setitem__(k, v))
+    a = key(lib["app"])
+    assert "mx-1" in {p["id"] for p in body(call("getPlaylists", a))["playlists"]["playlist"]}
+    c = _client(1)
+    assert c.get("/api/devices/music-apps").get_json()["show_daily_mixes"] is True
+    r = c.put("/api/devices/music-apps/settings", json={"show_daily_mixes": False})
+    assert r.status_code == 200 and r.get_json()["show_daily_mixes"] is False
+    assert cfg["music_apps.show_daily_mixes"] is False
+    lists = body(call("getPlaylists", a))["playlists"].get("playlist", [])
+    assert not [p for p in lists if p["id"].startswith("mx-")]
+    assert body(call("getPlaylist", a, id="mx-1"))["error"]["code"] == 70
+
+
+def test_a_mix_kept_as_a_playlist_of_its_name_shows_once(lib, env, db, monkeypatch):
+    """#2376: the profile's own "Daily Mix 1" and the built-in one were two
+    rows of the same name in the app."""
+    _one_mix(lib, env, db, monkeypatch)
+    db.mirror_playlist(source="spotify", source_playlist_id="dm_%s" % env.tag, name="Daily Mix 1",
+                       tracks=[{"track_name": "Song Two %s" % env.tag, "artist_name": "Artist %s" % env.tag,
+                                "album_name": "", "duration_ms": 0}], profile_id=lib["pid"])
+    lists = body(call("getPlaylists", key(lib["app"])))["playlists"]["playlist"]
+    named = [p["id"] for p in lists if p["name"] == "Daily Mix 1"]
+    assert len(named) == 1 and named[0].startswith("pl-")
+
+
 def test_liked_songs_and_mirrored_playlists_are_read_only(lib, env, db):
     a = key(lib["app"])
     body(call("star", a, id="tr-%d" % lib["t1"]))

@@ -126,6 +126,10 @@ def set_private_session(database, profile_id: Any, on: bool,
 
 
 def in_private_session(database, profile_id: Any, now: Optional[datetime] = None) -> bool:
+    # the Guest records nothing: always private
+    from core.guest import is_guest
+    if is_guest(profile_id, database):
+        return True
     try:
         return bool(get_privacy(database, profile_id, now)["private_session"])
     except Exception as e:  # noqa: BLE001 - can't tell: record, as before this existed

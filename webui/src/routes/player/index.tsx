@@ -32,6 +32,7 @@ import {
   recentAlbumCards,
   recentBookCards,
   recentEpisodeCards,
+  withWatched,
   recentMovieCards,
   recentYoutubeCards,
   showCard,
@@ -39,7 +40,7 @@ import {
 import { hashSeed, programsInWindow, seededShuffle } from './-lib/schedule';
 import { genresOf } from './-lib/video';
 import {
-  albumsQuery,
+  recentAlbumsQuery,
   booksQuery,
   guideCatalogQuery,
   guidePremieresQuery,
@@ -66,6 +67,7 @@ import { notifyError } from './-ui/notice';
 import { StyledRow } from './-ui/page-rows';
 import { playItems } from './-ui/playback/use-player';
 import { useSections } from './-ui/sections';
+import { SentToYouRow } from './-ui/social/sent-row';
 
 export const Route = createFileRoute('/player/')({
   validateSearch: (search: Record<string, unknown>): { customize?: boolean } =>
@@ -172,7 +174,7 @@ function PlayerHome() {
     retry: false,
   });
   const albums = useQuery({
-    ...albumsQuery({ sort: 'added', limit: 20 }),
+    ...recentAlbumsQuery(50),
     enabled: sections.music && secondaryReady,
   });
   const books = useQuery({ ...booksQuery(), enabled: sections.audiobooks && secondaryReady });
@@ -350,7 +352,7 @@ function PlayerHome() {
         .slice(0, 60)
         .map(movieCard),
       copies,
-    ).slice(0, 18);
+    ).slice(0, 50);
     return { title: theme.title, cards };
   }, [movies, copies]);
   const watching = useMemo(
@@ -365,14 +367,14 @@ function PlayerHome() {
       out[id] = [{ title, cards, more: more ? { to: more } : undefined }];
     };
     // each title once, the card on the main library's copy (cut after, so a row stays full)
-    const once = (cards: RailCard[], n = 20) => oneCardPerTitle(cards, copies).slice(0, n);
+    const once = (cards: RailCard[], n = 50) => oneCardPerTitle(cards, copies).slice(0, n);
     out.continue = watching.map((r) => ({ title: r.label, cards: r.cards }));
     one('live-guide', 'On Live TV right now', liveGuideCards, '/player/guide');
     one('premieres', 'Premieres tonight', premiereCards, '/player/guide');
     one(
       'new-episodes',
-      'New episodes',
-      cat && shows ? recentEpisodeCards(cat.recent_episodes) : [],
+      'Recently added episodes',
+      cat && shows ? withWatched(recentEpisodeCards(cat.recent_episodes), cat.watched) : [],
       '/player/tv',
     );
     one('collections', 'Collections', collectionCards, '/player/movies?tab=collections');
@@ -381,7 +383,7 @@ function PlayerHome() {
     one(
       'recent-movies',
       'Recently added movies',
-      movies ? once(recentMovieCards(movies, 60)) : [],
+      movies ? withWatched(once(recentMovieCards(movies, 60)), cat?.watched) : [],
       '/player/movies?tab=library',
     );
     out.because = because;
@@ -404,7 +406,12 @@ function PlayerHome() {
       recentAlbumCards(albums.data?.albums ?? []),
       '/player/music',
     );
-    one('youtube', 'New on YouTube', cat ? recentYoutubeCards(cat.youtube) : [], '/player/youtube');
+    one(
+      'youtube',
+      'Recently added YouTube',
+      cat ? withWatched(recentYoutubeCards(cat.youtube), cat.watched) : [],
+      '/player/youtube',
+    );
     const topGenre = movies ? genresOf(movies)[0] : undefined;
     one(
       'genre-picks',
@@ -458,7 +465,7 @@ function PlayerHome() {
     one(
       'podcasts',
       'Your podcasts',
-      (podcasts.data ?? []).slice(0, 20).map((p) => ({
+      (podcasts.data ?? []).slice(0, 50).map((p) => ({
         key: `podcast:${p.id}`,
         title: p.title,
         subtitle: p.author ?? undefined,
@@ -590,7 +597,7 @@ function PlayerHome() {
             title="SoulSync Discovery Playlists"
             more={{ to: '/player/music?tab=playlists', label: `All ${discoverCards.length}` }}
           >
-            {discoverCards.slice(0, 24).map((pl) => (
+            {discoverCards.slice(0, 50).map((pl) => (
               <DiscoverCard key={pl.key} card={pl} />
             ))}
           </Rail>,
@@ -629,6 +636,7 @@ function PlayerHome() {
       {billboard ? <Billboard slides={slides} /> : <h1 className={s.pageTitle}>Home</h1>}
 
       <div className={billboard ? s.homeRows : undefined}>
+        <SentToYouRow />
         {drawn}
         {loading ? <SkeletonRail /> : null}
 

@@ -165,6 +165,7 @@ export async function fetchCollections(kind: TitleKind): Promise<CollectionRef[]
 export interface LegacyItem {
   id: number | string;
   title: string;
+  display_title?: string | null;
   year?: number | null;
   has_poster?: boolean;
   resolution?: string | null;

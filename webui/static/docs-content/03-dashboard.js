@@ -273,7 +273,7 @@ The background repair worker runs automated jobs on configurable schedules, incl
 | Watchlist & Wishlist Reconcile | Reconciles monitored artists with the Watchlist and monitored tracks that have no file with the Wishlist, and asks for better copies of tracks below their quality profile, a few each run |
 | Empty Folder Cleaner | Finds truly-empty folders (or folders holding only OS junk like .DS_Store) in the library root — never touches a folder containing audio or cover art |
 | Expired Download Cleaner | Proposes deleting watchlist/playlist-sourced downloads past their per-origin retention window; always keeps actively-mirrored playlists, watched artists, and tracks you've played more than once (optional auto-delete). Also cleans up after **Rotating** playlists: a song the playlist downloaded goes once it has left the playlist, with no retention window |
-| Genre Tag Cleanup | Re-applies the strict genre whitelist to genres stored before it was enabled — one finding per artist/album with off-whitelist genres |
+| Genre Tag Cleanup | Re-applies the strict genre whitelist to genres stored before it was enabled — one finding per artist/album with off-whitelist genres. Each finding says what rolled up to a parent (Pop Punk → Punk Rock), what was dropped and what was over **Max genres**; approve it, then run **Write Tags** to rewrite the files |
 | Genre Enrichment | Adds conservatively translated genres from stored metadata and caches |
 | Library Re-tag | Rewrites tags + cover art from a fresh metadata-source pull, in place (no moves, renames, or re-matching) — dry-run findings show old → new for every track. An import fills the tags it left blank from what the library knows (genre, disc total) before it checks the file, so a fresh import doesn't file blanks as findings. Blanks the library learns about later are filled the same way while **Fill empty tags automatically** allows it (see Filled Tags), and only what differs is filed. Two spellings of one artist ("The" and case aside) are one credit |
 | Live/Commentary Cleaner | Finds live performances, commentary, interviews, and spoken-word content in the library |
@@ -507,7 +507,7 @@ Bulk: **✔ Approve all**, **🧹 Clean orphaned** (removes dead log rows whose 
 > Approve means "I listened, it's the right track" — the file is marked human-verified and nothing flags it again.
 
 ### 🛡 Quarantine
-Files that **failed** verification and were **not** imported. Trigger badges: **DURATION / INTEGRITY**, **ACOUSTID MISMATCH**, **ACOUSTID UNVERIFIED**, **BIT DEPTH FILTER**. Alternative rejected candidates for the same track fold behind "▾ N more"; **🗑 Delete all N** clears a whole candidate group.
+Files that **failed** verification and were **not** imported. Trigger badges: **DURATION / INTEGRITY**, **ACOUSTID MISMATCH**, **ACOUSTID UNVERIFIED**, **BIT DEPTH FILTER**. Alternative rejected candidates for the same track fold behind "▾ N more"; **🗑 Delete all N** clears a whole candidate group. The ⋯ menu also deletes one kind at a time (in your library, not confirmed, failed integrity check, AcoustID mismatch, bit depth filter), each with its count, so you can clear the noise before going through the rest.
 
 Per-row: Play, Compare, Audit, **✔ Approve** (re-imports this exact file into the library, marked human-verified — nothing is renamed), **⤴ Recover** (legacy sidecars without embedded context go back to Staging for manual import), **🗑 Delete** (permanent).
 
@@ -886,16 +886,17 @@ The **\<Server\> Metadata Updater** card (e.g. "Plex Metadata Updater") is shown
 
 ![Metadata Updater card pushing fresh artist art and metadata to the media server](dash-metadata-updater.jpg)
 
-- **Artist photo**: a big square photo for artists without one. fanart.tv first, then TheAudioDB, then Deezer, with Spotify's 640px photo as the last resort.
+- **Artist photo**: a big square photo for artists without one. With **Photos: HD first** (the default): fanart.tv, then TheAudioDB, then Deezer, with Spotify's 640px photo as the last resort. With **Photos: Spotify first**: Spotify's photo, with the HD sources as the fallback.
 - **Artist background**: the wide picture Plexamp and the Plex web app (and Jellyfin's backdrop) show behind an artist page, for artists without one. From fanart.tv, then TheAudioDB.
 - Genres from your library, and on Plex, album art.
 - **Biography** (Plex only): an artist with an empty summary gets the Last.fm bio your library already has. A summary with any text in it is left alone.
 
-Pictures are tied to the artist by its MusicBrainz or Deezer id (TheAudioDB by name only on an exact match), so a namesake's photo never lands on the wrong artist, and art the server already has is never replaced. fanart.tv needs a free key: **Settings → Connections → fanart.tv** (the video side's fanart.tv key is used when that's empty). Spotify is optional.
+Pictures are tied to the artist by its MusicBrainz or Deezer id (TheAudioDB only by MusicBrainz id, never by a name alone), so a namesake's photo never lands on the wrong artist, and art the server already has is never replaced. fanart.tv needs a free key: **Settings → Connections → fanart.tv** (the video side's fanart.tv key is used when that's empty). Spotify is optional.
 
 ## Controls
 
 - **Refresh interval** select — **6 months** / **3 months** / **1 month** (default) / **2 weeks** / **1 week** / **Full refresh**. Only artists whose metadata is older than the interval are processed (**Full refresh** = everyone); manually-ignored artists are always skipped. Disabled while running.
+- **Photos** select — **HD first** / **Spotify first**: which source an artist's photo comes from first, the other being the fallback. Remembered between runs.
 - **Begin Update** → **Stop Update** while running → **Stopping…** while it winds down.
 
 ## What it updates

@@ -36,8 +36,12 @@ def parse_duration(text: Any) -> Optional[int]:
 
 
 def thumbnail(youtube_id: str, url: Any = None) -> str:
-    """the cached thumbnail, else youtube's own 16:9 still for the id."""
+    """the cached thumbnail, else youtube's own 16:9 still for the id.
+    Signed A/B test URLs (hq720_custom_*?sqp=...) expire with 404, so
+    replace those with the permanent hqdefault.jpg for the video id."""
     if isinstance(url, str) and url.startswith("https://"):
+        if "i.ytimg.com/vi/" in url and ("_custom_" in url or "?sqp=" in url):
+            return f"https://i.ytimg.com/vi/{youtube_id}/hqdefault.jpg"
         return url
     return f"https://i.ytimg.com/vi/{youtube_id}/mqdefault.jpg"
 
@@ -76,6 +80,26 @@ def followed(conn, profile_id: int) -> Dict[str, Dict[str, Any]]:
                                        AND source_id IS NOT NULL""", (int(profile_id),))}
 
 
+def _day(value: Any) -> Optional[str]:
+    """'YYYY-MM-DD' from what the ledger or the cache holds ('20260701',
+    '2026-07-01', '2026-07-01T…', a unix time), None for anything else."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, (int, float)):
+        from datetime import datetime, timezone
+        try:
+            return datetime.fromtimestamp(value, tz=timezone.utc).date().isoformat()
+        except (OverflowError, OSError, ValueError):
+            return None
+    text = str(value).strip()
+    if len(text) == 8 and text.isdigit():
+        text = f"{text[0:4]}-{text[4:6]}-{text[6:8]}"
+    text = text[:10]
+    if len(text) == 10 and text[4] == "-" and text[7] == "-" and text.replace("-", "").isdigit():
+        return text
+    return None
+
+
 def _video(row, channel_title: Optional[str], ledger: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
     vid = row["youtube_id"]
     on_disk = ledger.get(vid)
@@ -86,7 +110,9 @@ def _video(row, channel_title: Optional[str], ledger: Dict[str, Dict[str, Any]])
         "channel_title": channel_title,
         "thumbnail": thumbnail(vid, row["thumbnail_url"]),
         "duration_seconds": parse_duration(row["duration"]),
-        "published_at": row["published_at"],
+        # the file's own date (yt-dlp's upload_date) is the real one; the
+        # catalog's may be a guess from "2 months ago"
+        "published_at": _day((on_disk or {}).get("published_at")) or _day(row["published_at"]),
         "views": row["view_count"],
         "downloaded": on_disk is not None,
     }
@@ -100,11 +126,42 @@ def _ledger_video(vid: str, entry: Dict[str, Any], channel_title: Optional[str])
         "channel_title": channel_title,
         "thumbnail": thumbnail(vid, entry.get("poster_url")),
         "duration_seconds": None,
-        "published_at": entry.get("published_at"),
+        "published_at": _day(entry.get("published_at")),
         "views": None,
         "downloaded": True,
         "downloaded_at": entry.get("completed_at"),
     }
+
+
+def wanted_ids(conn, video_ids) -> Dict[str, str]:
+    """youtube id -> how a missing video is on its way, like a show's missing
+    episode: "downloading" while it fetches, its wishlist status once wished
+    (any profile's: it's fetched for the house), "requested" while a request
+    waits on approval. nothing for a video nobody asked for."""
+    ids = [v for v in dict.fromkeys(video_ids) if v]
+    if not ids:
+        return {}
+    out: Dict[str, str] = {}
+    try:
+        for start in range(0, len(ids), 500):
+            chunk = ids[start:start + 500]
+            marks = ",".join("?" for _ in chunk)
+            for r in conn.execute(
+                    "SELECT youtube_id FROM video_requests WHERE kind = 'youtube' "
+                    "AND status = 'pending' AND youtube_id IN (%s)" % marks, chunk):
+                out[r[0]] = "requested"
+            for r in conn.execute(
+                    "SELECT source_id, status FROM video_wishlist WHERE kind = 'video' "
+                    "AND source = 'youtube' AND source_id IN (%s)" % marks, chunk):
+                out[r[0]] = r[1] or "wanted"
+            for r in conn.execute(
+                    "SELECT media_id FROM video_downloads WHERE source = 'youtube' "
+                    "AND status IN ('queued', 'downloading', 'importing', 'searching') "
+                    "AND media_id IN (%s)" % marks, chunk):
+                out[r[0]] = "downloading"
+    except Exception:  # noqa: BLE001 - the page reads without it
+        return out
+    return out
 
 
 def home(conn, profile_id: int) -> Dict[str, Any]:
@@ -195,6 +252,12 @@ def channel(conn, channel_id: str, profile_id: int) -> Optional[Dict[str, Any]]:
     seen = {v["id"] for v in videos}
     # downloads the catalog cache doesn't list (older uploads) still belong here
     videos += [_ledger_video(vid, e, title) for vid, e in on_disk.items() if vid not in seen]
+    # a video not on disk is missing, the way a show's episode is: say when
+    # it's already on its way so the app shows that instead of a request
+    wanted = wanted_ids(conn, [v["id"] for v in videos if not v["downloaded"]])
+    for v in videos:
+        if not v["downloaded"]:
+            v["wanted"] = wanted.get(v["id"])
     return {
         "channel": {
             "id": channel_id,

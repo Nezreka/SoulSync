@@ -43,16 +43,27 @@ def _float(v: Any) -> float:
 
 
 def resolution_from_dimensions(width: Any, height: Any) -> str | None:
-    """Bucket real pixel dimensions into a resolution label. Uses the LARGER axis so
-    a letterboxed 1920x800 movie reads as 1080p (not 720p by its short side)."""
-    ref = max(_int(width), _int(height))
-    if ref <= 0:
+    """Bucket real pixel dimensions into a resolution label, by EITHER axis.
+
+    The long side catches cropped widescreen (a letterboxed 1920x800 movie is
+    1080p, not 720p by its short side). The short side catches narrow full
+    height frames: a 4:3 1440x1080 or 1480x1080 film is 1080p and a 2880x2160
+    one is 2160p, though their long side falls short of the widescreen cut
+    (#2385). Portrait video (1080x1920) reads by the same two sides."""
+    w, h = _int(width), _int(height)
+    if w <= 0 and h <= 0:
         return None
-    if ref >= 3000:
+    if w > 0 and h > 0:
+        long_side, short_side = max(w, h), min(w, h)
+    elif w > 0:   # width only: read as the long side
+        long_side, short_side = w, 0
+    else:         # height only: read as the short side
+        long_side, short_side = 0, h
+    if long_side >= 3000 or short_side >= 1900:
         return "2160p"
-    if ref >= 1700:
+    if long_side >= 1700 or short_side >= 1000:
         return "1080p"
-    if ref >= 1100:
+    if long_side >= 1100 or short_side >= 650:
         return "720p"
     return "480p"
 

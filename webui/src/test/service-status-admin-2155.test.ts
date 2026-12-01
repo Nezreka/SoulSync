@@ -8,9 +8,12 @@ import { describe, expect, it } from 'vitest';
  * sides. Runs init.js's real updateProfileIndicator against a small sidebar.
  */
 
-const INIT = readFileSync(resolve(process.cwd(), 'static/init.js'), 'utf8');
+const INIT = readFileSync(resolve(process.cwd(), 'static/init.js'), 'utf8').replace(/\r\n/g, '\n');
 // the sidebar rule updateProfileIndicator hands the nav to (#2156)
-const NAV = readFileSync(resolve(process.cwd(), 'static/profile-nav.js'), 'utf8');
+const NAV = readFileSync(resolve(process.cwd(), 'static/profile-nav.js'), 'utf8').replace(
+  /\r\n/g,
+  '\n',
+);
 
 function extract(name: string): string {
   const start = INIT.indexOf(`function ${name}() {`);

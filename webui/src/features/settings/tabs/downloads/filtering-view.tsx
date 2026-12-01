@@ -10,7 +10,17 @@ import { useState } from 'react';
 
 import type { SettingsStore } from '../../settings-store';
 
-import { Btn, Card, ChipList, NumberField, Row, Select, Switch, TextField } from '../../ui';
+import {
+  Btn,
+  Card,
+  ChipList,
+  NumberField,
+  Row,
+  Select,
+  Switch,
+  TextArea,
+  TextField,
+} from '../../ui';
 import { PREFERRED_VERSIONS, addGenre, toFloat } from '../downloads';
 import { useChanged, useNumber, useValues } from './behaviour-view';
 
@@ -240,6 +250,89 @@ export function GenresCard({ store }: { store: SettingsStore }) {
         />
       </Row>
       <Genres store={store} enabled={values.genreWhitelist} genres={values.genres} />
+      <GenreRollUp store={store} />
     </Card>
+  );
+}
+
+/** #2373: roll-up, your own parents, and the one Max genres */
+function GenreRollUp({ store }: { store: SettingsStore }) {
+  const { values } = useValues(store);
+  const off = !values.genreWhitelist;
+  const rollChanged = useChanged(store, 'genre_whitelist', 'roll_up');
+  const parentsChanged = useChanged(store, 'genre_whitelist', 'parents');
+  const maxChanged = useChanged(store, 'genre_whitelist', 'max_genres');
+  const [parents, setParents] = useState(values.genreParents);
+  const max = useNumber(store, values.maxGenres, (raw) => {
+    const n = Math.round(Number(raw));
+    store.set(
+      'genre_whitelist',
+      'max_genres',
+      Number.isFinite(n) && n >= 1 ? Math.min(n, 20) : null,
+    );
+  });
+  const saveParents = () => {
+    const lines = parents
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+    store.set('genre_whitelist', 'parents', lines);
+  };
+  return (
+    <>
+      <Row
+        sub
+        off={off}
+        label="Roll up instead of drop"
+        htmlFor="genre-roll-up"
+        changed={rollChanged}
+        help="A genre that isn't on the list becomes its nearest parent that is: Pop Punk becomes Punk Rock, Deep House becomes House."
+        more="Only when there's no parent on the list is it dropped. The family tree is beets' genre tree, with your own lines below on top."
+      >
+        <Switch
+          id="genre-roll-up"
+          checked={values.genreRollUp}
+          disabled={off}
+          onChange={(event) => store.set('genre_whitelist', 'roll_up', event.target.checked)}
+        />
+      </Row>
+      <Row
+        sub
+        off={off || !values.genreRollUp}
+        label="Genre parents"
+        htmlFor="genre-parents"
+        changed={parentsChanged}
+        help="Your own family tree lines, one per line: child -> parent. They win over the built-in tree."
+        more="For example: Hyperpop -> Pop. Leave it empty to use the built-in tree as it is."
+      >
+        <TextArea
+          id="genre-parents"
+          mono
+          rows={4}
+          value={parents}
+          disabled={off || !values.genreRollUp}
+          placeholder={'Hyperpop -> Pop\nPhonk -> Hip Hop'}
+          onChange={(event) => setParents(event.target.value)}
+          onBlur={saveParents}
+        />
+      </Row>
+      <Row
+        label="Max genres"
+        htmlFor="max-genres"
+        changed={maxChanged}
+        help="How many genres a song or album keeps, on downloads, Write Tags, Genre Enrichment and Genre Tag Cleanup."
+        more="Counted after roll-up and duplicates, so it never cuts a genre that rolled into one already kept. Holiday is added after the limit."
+      >
+        <NumberField
+          id="max-genres"
+          min="1"
+          max="20"
+          step="1"
+          placeholder="5"
+          value={max.value}
+          onChange={(event) => max.onChange(event.target.value)}
+        />
+      </Row>
+    </>
   );
 }

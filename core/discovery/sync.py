@@ -350,6 +350,13 @@ async def _database_only_find_track(spotify_track, candidate_pool=None):
         except Exception as e:
             logger.debug("provider-id match failed: %s", e)
 
+        # an exact soundcloud upload is that one file: only the id-keyed legs
+        # above may answer, never a library track with the same names
+        from core.wishlist.soundcloud_exact import is_exact_id
+        if any(is_exact_id(_id) for _id in match_lookup_ids(spotify_track)):
+            logger.info(f"No id match for exact upload '{original_title}'; skipping the name matcher")
+            return None, 0.0
+
         # Try each artist, then the playlist's own names for them (#2222)
         for artist in (sync_artist_names(spotify_track) or spotify_track.artists):
             if isinstance(artist, str):
@@ -359,10 +366,14 @@ async def _database_only_find_track(spotify_track, candidate_pool=None):
             else:
                 artist_name = str(artist)
 
+            # #2331: the copy on the playlist's album wins
+            from core.discovery.album_pref import album_name as _album_name
+            _sync_album = _album_name(getattr(spotify_track, 'album', None)) or None
             db_track, confidence = db.check_track_exists(
                 original_title, artist_name,
                 confidence_threshold=0.80,
-                server_source=active_server
+                server_source=active_server,
+                prefer_album=_sync_album,
             )
 
             if not (db_track and confidence >= 0.80):
@@ -375,7 +386,8 @@ async def _database_only_find_track(spotify_track, candidate_pool=None):
                     if (_canon_title, _canon_artist) != (original_title, artist_name):
                         _alt_track, _alt_conf = db.check_track_exists(
                             _canon_title, _canon_artist,
-                            confidence_threshold=0.80, server_source=active_server)
+                            confidence_threshold=0.80, server_source=active_server,
+                            prefer_album=_sync_album)
                         if _alt_track and _alt_conf > confidence:
                             db_track, confidence = _alt_track, _alt_conf
                 except Exception as _canon_err:

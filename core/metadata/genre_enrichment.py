@@ -189,11 +189,25 @@ def collect_cached_candidates(cache, row: dict, entity_type: str) -> tuple[list[
     return out, hits
 
 
-def propose_genres(existing: list[str], candidates: list[dict], whitelist: list[str], max_genres: int, cache=None, run_cache=None) -> dict:
+def propose_genres(existing: list[str], candidates: list[dict], whitelist: list[str], max_genres: int, cache=None, run_cache=None,
+                   parents=None) -> dict:
+    """``parents`` (core/genre_tree.py): a genre off the whitelist rolls up to
+    its nearest parent on it before the fuzzy spelling match is tried (#2373)"""
     original = list(existing or [])
     translated = []
+    spelled = {}
+    if parents is not None:
+        for g in whitelist or []:
+            spelled.setdefault(_normalize_for_match(g), g)
     for candidate in candidates:
-        result = translate_genre(candidate['raw_genre'], whitelist, cache, run_cache)
+        up = None
+        if parents is not None:
+            from core.genre_tree import nearest_allowed
+            up = nearest_allowed(candidate['raw_genre'], spelled, parents)
+        if up is not None:
+            result = {'status': 'accepted', 'matched_genre': spelled[up], 'score': 1.0, 'candidates': []}
+        else:
+            result = translate_genre(candidate['raw_genre'], whitelist, cache, run_cache)
         item = dict(candidate, translated_genre=result.get('matched_genre'), score=result.get('score'), status=result['status'], candidates=result.get('candidates', []), cache_hit=result.get('cache_hit', False))
         translated.append(item)
     existing_norm = {_normalize_for_match(x) for x in original}

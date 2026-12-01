@@ -28,8 +28,6 @@ import {
   libraryThumb,
   posterSet,
   remoteImage,
-  stillSet,
-  WIDE_SIZES,
   youtubeThumb,
   type ImgSize,
 } from './images';
@@ -306,11 +304,12 @@ export function recentEpisodeCards(
     key: `episode:${e.id}`,
     title: e.show_title,
     subtitle: `S${e.season_number} E${e.episode_number}${e.title ? ` · ${e.title}` : ''}`,
-    ...(e.has_still
-      ? { art: stillSet(e.id).src, artSet: stillSet(e.id).srcSet, artSizes: WIDE_SIZES }
-      : { art: posterUrl('show', e.show_id, 342) }),
+    // the season's poster, else the show's, like plex: not the episode still
+    ...(e.has_season_poster && e.season_id
+      ? posterArt('season', e.season_id)
+      : posterArt('show', e.show_id)),
     href: `/player/tv/${e.show_id}`,
-    shape: 'wide' as const,
+    shape: 'poster' as const,
   }));
 }
 
@@ -331,9 +330,15 @@ export function recentYoutubeCards(videos: readonly CatalogYoutube[], limit = 20
     key: `youtube:${v.id}`,
     title: v.title,
     subtitle: v.channel_title ?? undefined,
-    art: youtubeThumb(v.thumbnail_url, 'card', v.id),
-    href: v.channel_id ? `/player/youtube/${encodeURIComponent(v.channel_id)}` : '/player/youtube',
-    shape: 'wide' as const,
+    // the year's season poster soulsync composed for the channel, like the tv
+    // app; the still when the server is older and sends none
+    art: v.season_poster ? appURL(v.season_poster) : youtubeThumb(v.thumbnail_url, 'card', v.id),
+    // its channel, opened on this video: browse first, one more click plays
+    // it, the way an episode opens its season (the tv and phone do the same)
+    href: v.channel_id
+      ? `/player/youtube/${encodeURIComponent(v.channel_id)}?video=${encodeURIComponent(v.id)}`
+      : '/player/youtube',
+    shape: (v.season_poster ? 'poster' : 'wide') as 'poster' | 'wide',
     badge: v.duration_seconds ? clockDurationShort(v.duration_seconds) : undefined,
   }));
 }
@@ -346,7 +351,7 @@ export function bookCover(book: OwnedBook, size: ImgSize = 'card'): string {
     : appURL(`/api/audiobooks/library/${encodeURIComponent(book.asin)}/cover`);
 }
 
-function posterArt(kind: 'movie' | 'show', id: number) {
+function posterArt(kind: 'movie' | 'show' | 'season', id: number) {
   const set = posterSet(kind, id);
   return { art: set.src, artSet: set.srcSet, artSizes: CARD_SIZES };
 }
@@ -402,4 +407,52 @@ export function ytChannelCard(c: YtChannel): RailCard {
     href: `/player/youtube/${encodeURIComponent(c.id)}`,
     shape: 'square',
   };
+}
+
+/** "Self", "Himself - Guest", "Herself (archive footage)": a talk show or news spot, not a role
+ *  for a "More with" row (the app's DetailPresentation.isSelfCredit reads the same) */
+export function isSelfCredit(role?: string | null): boolean {
+  return /^(self|himself|herself|themselves|themself)\b/i.test((role ?? '').trim());
+}
+
+/** each title once by tmdb id (a 4K library's copy is the same film), and never the page's own */
+export function onceByTmdb<T extends { tmdb_id?: number | null }>(
+  items: T[],
+  selfTmdb?: number | null,
+): T[] {
+  const seen = new Set<number>();
+  const out: T[] = [];
+  for (const it of items) {
+    const t = it.tmdb_id ?? 0;
+    if (t > 0) {
+      if (selfTmdb && t === selfTmdb) continue;
+      if (seen.has(t)) continue;
+      seen.add(t);
+    }
+    out.push(it);
+  }
+  return out;
+}
+
+/**
+ * the home rows' check means "watched", Plex's way: on a row of things you
+ * own, "in your library" was on every card and said nothing. cards whose key
+ * is movie:/episode:/youtube: get the check when the profile watched them.
+ */
+export function withWatched(
+  cards: RailCard[],
+  watched?: { movie: string[]; episode: string[]; youtube: string[] },
+): RailCard[] {
+  if (!watched) return cards;
+  const sets: Record<string, Set<string>> = {
+    movie: new Set(watched.movie),
+    episode: new Set(watched.episode),
+    youtube: new Set(watched.youtube),
+  };
+  return cards.map((c) => {
+    const [kind, id] = c.key.split(':');
+    const set = kind ? sets[kind] : undefined;
+    if (!set || id === undefined) return c;
+    return { ...c, have: set.has(id) ? 'Watched' : undefined };
+  });
 }

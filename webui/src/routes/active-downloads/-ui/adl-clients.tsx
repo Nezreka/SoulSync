@@ -1297,12 +1297,16 @@ export function AdlClientsTab() {
     soulsync: owned,
     external: activeAll.length - owned,
   };
+  // only what is moving now: slskd reports a finished transfer's average
+  // speed, and summing those showed a frozen 485 MB/s with nothing running (#2364)
   const downSpeed = activeVisible.reduce(
     (sum, item) =>
-      sum +
-      ((item as { speed?: number; download_speed?: number }).speed ??
-        (item as { download_speed?: number }).download_speed ??
-        0),
+      stateBucket(clientState(item as { state: string; paused?: boolean })) !== 'downloading'
+        ? sum
+        : sum +
+          ((item as { speed?: number; download_speed?: number }).speed ??
+            (item as { download_speed?: number }).download_speed ??
+            0),
     0,
   );
   const upSpeed =

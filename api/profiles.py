@@ -31,6 +31,8 @@ def _sweep_player_profile_data(profile_id: int) -> None:
         lineup.forget_profile(get_player_database(), profile_id)
         settings.forget(profile_id)
         presence.forget_profile(profile_id)
+        from core.player import social
+        social.forget_profile(get_player_database(), profile_id)
     except Exception:   # noqa: BLE001 - sweep is additive, never fatal
         import logging
         logging.getLogger("api_profiles").debug(
@@ -151,6 +153,8 @@ def register_routes(bp):
 
         try:
             db = get_database()
+            if (db.get_profile(profile_id) or {}).get("is_guest"):
+                return api_error("CONFLICT", "The Guest profile can be turned off, not deleted.", 409)
             ok = db.delete_profile(profile_id)
             if ok:
                 _sweep_video_profile_data(profile_id)

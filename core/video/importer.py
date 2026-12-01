@@ -22,6 +22,7 @@ import json
 import os
 import re
 import shutil
+import threading
 import uuid
 from typing import Any, Callable
 
@@ -146,6 +147,7 @@ def _ctx(dl: dict) -> dict:
         "video_title": sc.get("video_title"),
         "published_at": sc.get("published_at"),
         "youtube_id": sc.get("youtube_id"),
+        "picked_by_user": bool(sc.get("picked_by_user")),
         # the scene (TVDB) numbering, when it differs (core/video/numbering.py)
         "alt_season": sc.get("alt_season"),
         "alt_episode": sc.get("alt_episode"),
@@ -389,7 +391,7 @@ def plan_import(dl: dict, src_path: str, *, list_dir: Callable, probe: dict | No
             return _reject("Looks like a sample, not the feature", bad_release=True)
         if scope not in ("movie", "episode", "youtube"):
             return _reject("Season/complete packs need manual import")
-        if scope in ("movie", "episode"):
+        if scope in ("movie", "episode") and not ctx.get("picked_by_user"):
             other = _names_other_title(dl, name, probe, want_titles)
             if other:
                 return _reject("This is %s, not %s" % (other, ctx.get("title") or "this title"),
@@ -729,6 +731,53 @@ def run_import(dl: dict, src_path: str, *, fs: Any, prober: Callable | None = No
     return patch
 
 
+_UMASK_LOCK = threading.Lock()
+
+
+def _current_umask() -> int:
+    """Read the process umask without racing other threads on Linux."""
+    try:
+        with open("/proc/self/status", encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("Umask:"):
+                    return int(line.split(":", 1)[1].strip(), 8)
+    except OSError:
+        pass
+    with _UMASK_LOCK:
+        umask = os.umask(0o022)
+        os.umask(umask)
+        return umask
+
+
+def ensure_accessible_mode(path: str) -> None:
+    """Repair broken file permissions (such as mode 000 from a torrent client or
+    archive extractor) using the process's active UMASK so SoulSync and media
+    servers can always read imported files. Best-effort on SMB/NFS shares."""
+    if os.name == "nt":
+        return
+    try:
+        st = os.stat(path)
+        if (st.st_mode & 0o600) == 0o600:
+            return
+        umask = _current_umask()
+        want = 0o666 & ~umask
+        if (want & 0o600) != 0o600:
+            want |= 0o644
+        os.chmod(path, want)
+    except OSError as e:
+        logger.debug("video import: could not adjust permissions on %s (%s)", os.path.basename(str(path)), e)
+
+
+def _copy_timestamps_only(src: str, dst: str) -> None:
+    """Copy atime/mtime without copying broken source permission bits like 000."""
+    try:
+        st = os.stat(src)
+        os.utime(dst, (st.st_atime, st.st_mtime))
+    except OSError as e:
+        logger.info("video import: kept the copy of %s without its timestamps (%s)",
+                    os.path.basename(str(dst)), e)
+
+
 def atomic_verified_copy(src: str, dst: str) -> None:
     """Copy ``src`` to ``dst`` without ever exposing a partial file at the
     final name, and refuse to accept a short copy.
@@ -751,16 +800,11 @@ def atomic_verified_copy(src: str, dst: str) -> None:
     tmp = os.path.join(os.path.dirname(d) or ".",
                        os.path.basename(d) + ".tmp." + uuid.uuid4().hex[:8])
     try:
-        # the data first, then the metadata as a courtesy. copy2 did both, and
-        # on shares that refuse chmod/utime/xattrs (unraid shfs, nfs with squash,
-        # smb) the metadata step raised "[Errno 13] Permission denied" AFTER the
-        # data was safely copied, failing an import that had worked (a user's report, sept 25 2026)
+        # copy bytes first, then timestamps only (never copystat mode bits: a
+        # torrent download with mode 000 would stamp 000 onto the library copy).
         shutil.copyfile(src, tmp)
-        try:
-            shutil.copystat(src, tmp)
-        except OSError as e:
-            logger.info("video import: kept the copy of %s without its timestamps/permissions (%s)",
-                        os.path.basename(d), e)
+        _copy_timestamps_only(src, tmp)
+        ensure_accessible_mode(tmp)
         src_size = os.path.getsize(src)
         tmp_size = os.path.getsize(tmp)
         if src_size != tmp_size:
@@ -786,6 +830,7 @@ def atomic_verified_move(src: str, dst: str) -> None:
     os.makedirs(os.path.dirname(str(dst)) or ".", exist_ok=True)
     try:
         os.replace(str(src), str(dst))
+        ensure_accessible_mode(str(dst))
         return
     except OSError as e:
         if getattr(e, "errno", None) != errno.EXDEV:

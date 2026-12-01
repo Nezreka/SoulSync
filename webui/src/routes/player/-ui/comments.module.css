@@ -192,3 +192,137 @@
   min-width: 0;
   color: var(--pl-text-2);
 }
+
+.face[data-small='true'] {
+  width: calc(var(--u) * 1.7);
+  height: calc(var(--u) * 1.7);
+  font-size: calc(var(--u) * 0.75);
+}
+
+/* how many people reacted while watching, with the top reactions */
+.activity {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.55);
+  margin: 0;
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.88);
+}
+
+.activityFaces {
+  display: inline-flex;
+  gap: calc(var(--u) * 0.1);
+}
+
+/* a comment's reactions and its reply button */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--u) * 0.4);
+  margin-top: calc(var(--u) * 0.45);
+}
+
+.reactions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--u) * 0.35);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.3);
+  height: calc(var(--u) * 1.8);
+  padding: 0 calc(var(--u) * 0.55) 0 calc(var(--u) * 0.4);
+  border: 1px solid var(--white-a10);
+  border-radius: var(--radius-pill);
+  background: var(--white-a04);
+  color: var(--pl-text-2);
+  font: inherit;
+  font-size: calc(var(--u) * 0.8);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    transform var(--dur-fast) var(--pl-ease);
+}
+
+.chip:hover:not(:disabled) {
+  background: var(--white-a08);
+  transform: translateY(-1px);
+}
+
+.chip[data-on='true'] {
+  border-color: rgba(var(--accent-rgb), 0.55);
+  background: rgba(var(--accent-rgb), 0.16);
+  color: var(--pl-text);
+}
+
+.chip:disabled {
+  cursor: default;
+}
+
+.chipCount {
+  min-width: 1ch;
+  font-weight: 700;
+}
+
+.addReaction,
+.replyBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.3);
+  height: calc(var(--u) * 1.8);
+  padding: 0 calc(var(--u) * 0.45);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--pl-text-3);
+  font: inherit;
+  font-size: calc(var(--u) * 0.8);
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) ease,
+    color var(--dur-fast) ease;
+}
+
+.addReaction:hover,
+.addReaction[aria-expanded='true'],
+.replyBtn:hover,
+.replyBtn[aria-expanded='true'] {
+  background: var(--white-a06);
+  color: var(--pl-text);
+}
+
+.addReaction svg,
+.replyBtn svg {
+  width: calc(var(--u) * 1.05);
+  height: calc(var(--u) * 1.05);
+}
+
+/* replies, under their comment on a thread line */
+.thread {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.2);
+  margin: calc(var(--u) * 0.6) 0 0;
+  padding: 0 0 0 calc(var(--u) * 1);
+  border-left: 2px solid var(--white-a08);
+  list-style: none;
+}
+
+.reply {
+  display: flex;
+  gap: calc(var(--u) * 0.6);
+  padding: calc(var(--u) * 0.45) 0;
+}
+
+.replyForm {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.5);
+}

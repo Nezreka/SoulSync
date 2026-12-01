@@ -506,6 +506,43 @@ def _library_folders_visible(roots: Dict[str, int], path: Optional[str] = None) 
     return any(os.path.isdir(prefix) for prefix in roots)
 
 
+def identity_from_folders(path: str, roots: Dict[str, int]) -> Dict[str, Any]:
+    """Who an untagged file is, from where it sits under a library folder:
+    ``<root>/Artist/Album/01 - Title.flac``. The album folder may repeat the
+    artist and carry a year ("Jimi Hendrix - Both Sides of the Sky",
+    "Gorillaz - 2026 The Mountain"). Empty when the file isn't two folders
+    deep under a root: then there is no artist folder to trust."""
+    import re
+    from core.imports.filename import parse_filename_metadata
+    text = str(path or "")
+    best = max((p for p in roots if text.startswith(p)), key=len, default=None)
+    # no root claims it (a watched folder the roots table doesn't list): the
+    # scan only walks library folders, so the last three parts still read
+    # Artist/Album/file
+    rest = text[len(best):] if best is not None else text
+    parts = [x for x in re.split(r"[\\/]", rest) if x]
+    if best is None:
+        parts = parts[-3:]
+    if len(parts) < 3:
+        return {}
+    artist, album = parts[-3].strip(), parts[-2].strip()
+    if album.lower().startswith(artist.lower() + " - "):
+        album = album[len(artist) + 3:].strip()
+    year = None
+    m = re.match(r"^\(?(\d{4})\)?\s+(.+)$", album)
+    if m:
+        year, album = m.group(1), m.group(2).strip()
+    meta = parse_filename_metadata(parts[-1])
+    title = (meta.get("title") or "").strip()
+    if not artist or not album or not title:
+        return {}
+    info: Dict[str, Any] = {"name": title, "artist": artist, "album": album,
+                            "track_number": meta.get("track_number"), "disc_number": None}
+    if year:
+        info["year"] = year
+    return info
+
+
 def adopt_scanned_file(cursor, path: Optional[str], server_path: Optional[str],
                        server_source: str, server_info: Optional[Dict[str, Any]] = None) -> bool:
     """Bring a listed file the catalogue lacks in through the import writer.
@@ -536,6 +573,13 @@ def adopt_scanned_file(cursor, path: Optional[str], server_path: Optional[str],
         # music you own: the server listing it is how dev's library knew it
         from core.library2 import tag_cache
         tags = tag_cache.read_tag_snapshot(path)
+        # a file that isn't audio (0 bytes, a download cut off by a disk error)
+        # stays out: adopted, it became a song by "Unknown Artist" (Nov 29,
+        # two dead Jimi Hendrix files from a 2024 download)
+        if tags.get("error"):
+            logger.warning("%s scan left out %s: not playable audio (%s)",
+                           server_source, path, tags["error"])
+            return False
         artist = tags.get("album_artist") or tags.get("artist")
         track_info = {"name": tags.get("title"), "artist": artist, "album": tags.get("album"),
                       "track_number": tags.get("track_number"),
@@ -546,6 +590,15 @@ def adopt_scanned_file(cursor, path: Optional[str], server_path: Optional[str],
             from core.library.release_identity import read_release_identity
             track_info["year"] = tags.get("year")
             track_info["release_mbid"] = read_release_identity(path)[0] or None
+        else:
+            # untagged audio: the folders say who it is (Artist/Album/01 - Title,
+            # the layout every library tool writes). no artist folder, no guess:
+            # a scan never invents "Unknown Artist"
+            track_info = identity_from_folders(path, roots)
+            if not track_info:
+                logger.warning("%s scan left out %s: no artist or title in its tags or its folders",
+                               server_source, path)
+                return False
     elif (server_info and server_info.get("name") and server_info.get("artist")
           and not _library_folders_visible(roots, path)):
         # the media server is on another machine: SoulSync can't open its

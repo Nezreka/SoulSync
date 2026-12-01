@@ -13,11 +13,22 @@ vi.mock('../-player.api', () => ({
   albumsQuery: () => empty('albums'),
   artistsQuery: () => empty('artists'),
   booksQuery: () => empty('books'),
+  guideChannelsQuery: () => empty('guide'),
+  playlistsQuery: () => empty('playlists'),
   podcastSubsQuery: () => empty('pods'),
   songsQuery: () => empty('songs'),
+  studioCollectionsQuery: () => empty('collections'),
   tmdbSearchQuery: () => empty('tmdb'),
   videoCatalogQuery: () => empty('cat'),
   youtubeHomeQuery: () => empty('yt'),
+}));
+vi.mock('../-lib/live', async (orig) => ({
+  ...(await orig<typeof import('../-lib/live')>()),
+  fetchLiveChannels: async () => [],
+}));
+vi.mock('../-lib/video-playlists', async (orig) => ({
+  ...(await orig<typeof import('../-lib/video-playlists')>()),
+  fetchVideoPlaylists: async () => [],
 }));
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => vi.fn(),

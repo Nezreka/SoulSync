@@ -11,7 +11,7 @@ import re
 import threading
 import time
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, g, jsonify, request
 
 from core.connect.device_access import device_playback
 from core.permissions import requires, requires_any, self_only
@@ -94,7 +94,24 @@ def put_progress():
         return _bad(e)
     except Exception:  # noqa: BLE001
         return _failed("save")
+    # Sync resume offset or completion back to Plex/Jellyfin in the background
+    itype = body.get("item_type")
+    iid = body.get("item_id")
+    if itype in ("movie", "episode") and _may_see_title(str(itype), str(iid or "")):
+        if row.get("finished"):
+            watched.mark(itype, iid)
+        else:
+            watched.sync_progress(itype, iid, row.get("position_seconds") or 0, row.get("duration_seconds"))
+    _social_progress(pid, row, body)
     return jsonify({"success": True, "progress": row})
+
+
+def _social_progress(pid, row, body):
+    """what someone sent this profile for the title is opened, or watched"""
+    from api.player_social import after_progress
+    meta = body.get("meta") if isinstance(body.get("meta"), dict) else {}
+    parent = meta.get("parent_id") or ((row.get("meta") or {}).get("parent_id") if isinstance(row, dict) else None)
+    after_progress(pid, body.get("item_type"), body.get("item_id"), bool(row.get("finished")), parent)
 
 
 @bp.route("/api/player/progress/lookup", methods=["POST"])
@@ -130,29 +147,114 @@ def finish_progress():
         return _bad(e)
     except Exception:  # noqa: BLE001
         return _failed("finish")
+    _social_progress(pid, dict(row or {}, finished=True), body)
     return jsonify({"success": True, "progress": row,
                     "watched": _mark_if_allowed(body.get("item_type"), body.get("item_id"))})
+
+
+@bp.route("/api/player/watched", methods=["GET"])
+@device_playback
+@self_only
+def get_watched_ids():
+    """Return finished item_ids for a given item_type (youtube, podcast_episode, audiobook, etc.)."""
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    item_type = request.args.get("item_type")
+    try:
+        ids = progress.finished_ids(player_db(), pid, item_type)
+    except progress.ProgressError as e:
+        return _bad(e)
+    return jsonify({"success": True, "item_type": str(item_type or "").strip().lower(), "ids": ids})
 
 
 @bp.route("/api/player/watched", methods=["POST"])
 @device_playback
 @self_only
 def mark_watched():
-    """the player is into the credits of a movie or episode: it counts as
-    watched (in soulsync and on the media server account)"""
+    """Mark/unmark any supported player item as watched/played:
+    - movie, episode, season, show: updates video_library.db + pushes to Plex/Jellyfin
+      and keeps watch_progress in sync.
+    - youtube, podcast, podcast_episode, audiobook, etc.: marks finished=1 (or removes
+      finished row when watched=false) in watch_progress. Supports single item_id or
+      batch item_ids."""
     pid = _profile()
     if pid is None:
         return _signed_out()
     body = request.get_json(silent=True) or {}
-    return jsonify({"success": True, "watched": _mark_if_allowed(body.get("item_type"), body.get("item_id"))})
+    item_type = str(body.get("item_type") or "").strip().lower()
+    is_watched = True if "watched" not in body else bool(body.get("watched"))
+    raw_ids = body.get("item_ids")
+    if isinstance(raw_ids, list) and raw_ids:
+        ids = [str(x).strip() for x in raw_ids if str(x or "").strip()]
+    else:
+        iid = str(body.get("item_id") or "").strip()
+        ids = [iid] if iid else []
+    if not item_type or not ids:
+        return jsonify({"success": False, "error": "item_type and item_id are required"}), 400
+
+    if item_type in ("movie", "episode", "season", "show"):
+        ok = False
+        for iid in ids:
+            marked = _mark_if_allowed(item_type, iid, watched_flag=is_watched)
+            ok = ok or marked
+            # Keep local watch_progress in sync so Continue Watching updates immediately
+            try:
+                if item_type in ("movie", "episode"):
+                    if is_watched:
+                        progress.finish(player_db(), pid, item_type, iid)
+                    else:
+                        progress.remove(player_db(), pid, item_type, iid)
+                elif item_type in ("show", "season"):
+                    from api.video import get_video_db
+                    vdb = get_video_db()
+                    with vdb._get_connection() as conn:
+                        if item_type == "show":
+                            ep_rows = conn.execute(
+                                "SELECT id FROM episodes WHERE show_id = ?", (int(iid),)
+                            ).fetchall()
+                        else:
+                            ep_rows = conn.execute(
+                                "SELECT id FROM episodes WHERE season_id = ?", (int(iid),)
+                            ).fetchall()
+                    for (eid,) in ep_rows:
+                        if is_watched:
+                            progress.finish(player_db(), pid, "episode", str(eid))
+                        else:
+                            progress.remove(player_db(), pid, "episode", str(eid))
+            except Exception:  # noqa: BLE001
+                logger.debug("watched progress sync skipped for %s %s", item_type, iid, exc_info=True)
+        return jsonify({"success": True, "watched": ok if is_watched else False, "state": is_watched})
+
+    # Non-video media (youtube, podcast, podcast_episode, audiobook, track, ...)
+    try:
+        for iid in ids:
+            if is_watched:
+                progress.finish(player_db(), pid, item_type, iid)
+            else:
+                progress.remove(player_db(), pid, item_type, iid)
+    except progress.ProgressError as e:
+        return _bad(e)
+    return jsonify({"success": True, "watched": is_watched, "state": is_watched, "count": len(ids)})
 
 
-def _mark_if_allowed(item_type, item_id):
+def _mark_if_allowed(item_type, item_id, *, watched_flag: bool = True):
     """watched goes to the media server account too: only for a title this
     profile may see (a kids profile marking any movie id watched pushed it)"""
-    if item_type in ("movie", "episode") and not _may_see_title(str(item_type), str(item_id or "")):
+    if item_type in ("movie", "episode", "show") and not _may_see_title(str(item_type), str(item_id or "")):
         return False
-    return watched.mark(item_type, item_id)
+    if item_type == "season":
+        try:
+            from api.video import get_video_db
+            with get_video_db()._get_connection() as conn:
+                r = conn.execute("SELECT show_id FROM seasons WHERE id = ?", (int(item_id),)).fetchone()
+            if r and not _may_see_title("show", str(r[0])):
+                return False
+        except Exception:  # noqa: BLE001
+            logger.debug("season show lookup failed for season %s", item_id, exc_info=True)
+    if watched_flag:
+        return watched.mark(item_type, item_id)
+    return watched.mark(item_type, item_id, watched=False)
 
 
 @bp.route("/api/player/progress", methods=["DELETE"])
@@ -183,6 +285,11 @@ def continue_rail():
     types = [t for t in raw.split(",") if t.strip()]
     try:
         items = progress.continue_list(player_db(), pid, types, request.args.get("limit"))
+        from core.video.watch_scope import current_watcher
+        items = progress.merge_media_server_continue(
+            items, get_video_db(), current_watcher().rows, types, request.args.get("limit"),
+            finished_here=progress.finished_at(player_db(), pid),
+        )
     except progress.ProgressError as e:
         return _bad(e)
     except Exception:  # noqa: BLE001
@@ -258,6 +365,13 @@ _cache: dict = {}
 _cache_lock = threading.Lock()
 
 
+def _youtube_id(row):
+    """a catalog youtube entry's video id: a dict row or a field list (catalog.py)"""
+    if isinstance(row, dict):
+        return row.get("id") or row.get("video_id")
+    return row[0] if row else None
+
+
 def shape_video_catalog(raw, sees_movies, sees_shows, sees_youtube, cap):
     """drop the kinds and ratings this profile can't have. pure, so the
     filtering is tested apart from the db."""
@@ -289,7 +403,10 @@ def shape_video_catalog(raw, sees_movies, sees_shows, sees_youtube, cap):
     }
 
 
-_CACHE_STALE_SECONDS = 600
+# a stale catalog is served (and refreshed behind it) for this long. it was
+# 10 minutes: after that idle, the next page open (search, home) paid a cold
+# 3-7s read. the 30s fresh window still bounds how old a busy server's is
+_CACHE_STALE_SECONDS = 6 * 3600
 _cache_refreshing: set = set()
 _cache_key_locks: dict = {}
 
@@ -358,6 +475,86 @@ def _read_catalog(sees_movies, sees_shows, sees_youtube, *, force: bool = False)
         return raw
 
 
+@bp.route("/api/player/youtube-poster/<video_id>", methods=["GET"])
+@device_playback
+@requires_any("movies.access", "tv.access")
+def youtube_poster(video_id):
+    """Serve the composed per-year season poster (or channel poster.jpg) that
+    SoulSync saves alongside downloaded YouTube videos, falling back to the
+    channel avatar URL when no local file is reachable."""
+    import os
+    from flask import Response, abort, send_file
+    from core.video.path_resolver import resolve_video_file_path, video_base_dirs
+
+    vid = str(video_id or "").strip()
+    if not vid or len(vid) > 32:
+        abort(404)
+    kind = str(request.args.get("kind") or "season").strip().lower()
+    vdb = get_video_db()
+    conn = vdb._get_connection()
+    try:
+        row = conn.execute(
+            "SELECT dest_path, published_at, channel_id FROM video_download_history "
+            "WHERE source = 'youtube' AND outcome = 'completed' AND pruned_at IS NULL "
+            "AND media_id = ? AND dest_path IS NOT NULL ORDER BY completed_at DESC LIMIT 1",
+            (vid,),
+        ).fetchone()
+        avatar_url = None
+        if row and row[2]:
+            arow = conn.execute(
+                "SELECT avatar_url FROM youtube_channel_meta WHERE channel_id = ? LIMIT 1",
+                (row[2],),
+            ).fetchone()
+            if arow and arow[0]:
+                avatar_url = str(arow[0])
+    finally:
+        conn.close()
+
+    if row and row[0]:
+        local_video = resolve_video_file_path(row[0], video_base_dirs(vdb))
+        if local_video:
+            season_dir = os.path.dirname(os.path.abspath(local_video))
+            channel_dir = os.path.dirname(season_dir)
+            year = str(row[1] or "")[:4]
+            if kind == "channel":
+                candidates = [
+                    os.path.join(channel_dir, "poster.jpg"),
+                    os.path.join(season_dir, "poster.jpg"),
+                ]
+            else:
+                candidates = [
+                    os.path.join(season_dir, "poster.jpg"),
+                ]
+                if year.isdigit():
+                    candidates.append(os.path.join(channel_dir, f"season{year}-poster.jpg"))
+                candidates.append(os.path.join(channel_dir, "poster.jpg"))
+            for path in candidates:
+                if os.path.isfile(path):
+                    resp = send_file(path, conditional=True)
+                    resp.headers["Cache-Control"] = "public, max-age=3600"
+                    return resp
+
+    # stream the avatar from here, never redirect: the app loads server images
+    # through a client pinned to this server's cert, so a hop to google's host
+    # fails tls and the tile draws blank. youtube avatar hosts only.
+    from urllib.parse import urlparse
+    host = (urlparse(avatar_url or "").hostname or "").lower()
+    if host in ("yt3.googleusercontent.com", "yt3.ggpht.com"):
+        if avatar_url.endswith("=s0"):
+            avatar_url = avatar_url[:-3] + "=s512"
+        try:
+            import requests
+            r = requests.get(avatar_url, timeout=8)
+            ctype = r.headers.get("Content-Type", "")
+            if r.status_code == 200 and ctype.startswith("image/"):
+                resp = Response(r.content, mimetype=ctype.split(";")[0])
+                resp.headers["Cache-Control"] = "public, max-age=3600"
+                return resp
+        except Exception:  # noqa: BLE001 - a missing avatar is a 404, not a 500
+            logger.debug("youtube poster avatar fetch failed for %s", vid, exc_info=True)
+    abort(404)
+
+
 @bp.route("/api/player/video-catalog", methods=["GET"])
 @device_playback
 @requires_any("movies.access", "tv.access")
@@ -411,7 +608,20 @@ def video_catalog():
             # and the clock the day is counted on, so every device seeds the
             # same schedule whatever timezone it is in
             return jsonify({"success": True, **day, "frozen": True, "clock": guide_day.clock()})
-        return jsonify({"success": True, **shaped()})
+        out = shaped()
+        # this profile's watched titles, a small layer over the shared catalog:
+        # the home rows' cards show a check (core/player/watched_overlay.py)
+        try:
+            from core.player.watched_overlay import watched_overlay
+            from core.video.watch_scope import current_watcher
+            out["watched"] = watched_overlay(
+                get_video_db(), player_db(), current_watcher().rows, _profile(),
+                episode_ids=[e.get("id") for e in out.get("recent_episodes", [])],
+                youtube_ids=[_youtube_id(y) for y in out.get("youtube", [])],
+            )
+        except Exception:  # noqa: BLE001 - cards without checks, never a broken catalog
+            logger.debug("watched overlay unreadable", exc_info=True)
+        return jsonify({"success": True, **out})
     except Exception:  # noqa: BLE001
         logger.exception("player video catalog failed")
         return jsonify({"success": False, "error": "Could not read the video library"}), 500
@@ -468,6 +678,43 @@ def collection_poster(collection_id: int):
 
 
 _collections_cache: dict = {}
+_collections_refreshing = threading.Event()
+
+
+def _refresh_collections_bg() -> None:
+    """resolve every collection with no time budget, behind the requests"""
+    from core.player import collections as coll
+    try:
+        data = coll.read(get_video_db(), budget_s=float("inf"))
+        _collections_cache["all"] = (time.monotonic(), data)
+    except Exception:  # noqa: BLE001 - the last answer stays
+        logger.debug("collections refresh failed", exc_info=True)
+    finally:
+        _collections_refreshing.clear()
+
+
+def _collections_data():
+    """the resolved collections, never waiting on a full resolve.
+
+    389 collections (list ones fetch a remote list) never fit the 12s
+    budget, so every answer was partial, partial answers weren't cached,
+    and every call to /collections spent the full 12s again (search and
+    home both ask). now the last answer is served at once, partial or not,
+    and a complete resolve runs behind it, one at a time."""
+    from core.player import collections as coll
+    now = time.monotonic()
+    hit = _collections_cache.get("all")
+    fresh = hit is not None and now - hit[0] < 1800 and not hit[1].get("partial")
+    if not fresh and not _collections_refreshing.is_set():
+        _collections_refreshing.set()
+        threading.Thread(target=_refresh_collections_bg, daemon=True,
+                         name="player-collections").start()
+    if hit is not None:
+        return hit[1]
+    # nothing yet (a cold start): a quick partial answer while the full one runs
+    data = coll.read(get_video_db(), budget_s=3.0)
+    _collections_cache.setdefault("all", (now, data))
+    return data
 
 
 @bp.route("/api/player/collections", methods=["GET"])
@@ -481,14 +728,7 @@ def collections():
     from core.player import collections as coll
     try:
         sees_movies, sees_shows, sees_youtube, cap = _video_view()
-        now = time.monotonic()
-        hit = _collections_cache.get("all")
-        if hit and now - hit[0] < 1800:
-            data = hit[1]
-        else:
-            data = coll.read(get_video_db())
-            if not data.get("partial"):
-                _collections_cache["all"] = (now, data)
+        data = _collections_data()
         shaped = shape_video_catalog(_read_catalog(sees_movies, sees_shows, sees_youtube),
                                      sees_movies, sees_shows, sees_youtube, cap)
         visible = {"movie": {r[0] for r in shaped.get("movies") or []},
@@ -567,6 +807,47 @@ _music_cache: dict = {}
 # a library's genres move slowly; a cold read is a pass over every owned track
 # (seconds on a 300k-track library), so a profile pays it a few times a day
 _MUSIC_CACHE_SECONDS = 6 * 3600
+_music_disk_lock = threading.Lock()
+
+
+def _music_disk_path():
+    """the music channels kept across restarts: the dev server restarts all
+    day, and a cold read was 13 s every time the guide opened after one"""
+    from core.connect.server_key import state_dir
+    return state_dir() / "player_cache" / "music_channels.json"
+
+
+def _music_disk_get(key):
+    try:
+        import json as _json
+        with _music_disk_lock:
+            data = _json.loads(_music_disk_path().read_text(encoding="utf-8"))
+        hit = data.get(_json.dumps(list(key)))
+        if hit and time.time() - float(hit[0]) < _MUSIC_CACHE_SECONDS:
+            return hit[1]
+    except Exception:  # noqa: BLE001 - no file, or a bad one: read the library
+        return None
+    return None
+
+
+def _music_disk_put(key, channels) -> None:
+    try:
+        import json as _json
+        path = _music_disk_path()
+        with _music_disk_lock:
+            try:
+                data = _json.loads(path.read_text(encoding="utf-8"))
+            except Exception:  # noqa: BLE001
+                data = {}
+            now = time.time()
+            data = {k: v for k, v in data.items() if now - float(v[0]) < _MUSIC_CACHE_SECONDS}
+            data[_json.dumps(list(key))] = [now, channels]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".part")
+            tmp.write_text(_json.dumps(data), encoding="utf-8")
+            tmp.replace(path)
+    except Exception as e:  # noqa: BLE001 - the in-memory copy still serves
+        logger.debug("music channels not kept on disk: %s", e)
 
 
 @bp.route("/api/player/music-channels", methods=["GET"])
@@ -588,6 +869,10 @@ def music_channels():
     hit = _music_cache.get(key)
     if hit and now - hit[0] < _MUSIC_CACHE_SECONDS:
         return jsonify({"success": True, "channels": hit[1]})
+    kept = _music_disk_get(key)
+    if kept is not None:
+        _music_cache[key] = (now, kept)
+        return jsonify({"success": True, "channels": kept})
     try:
         with closing(get_database()._get_connection()) as conn:
             channels = mc.read(conn, hide_explicit=clean)
@@ -595,6 +880,7 @@ def music_channels():
         logger.exception("player music channels failed")
         return jsonify({"success": False, "error": "Could not read the music library"}), 500
     _music_cache[key] = (time.monotonic(), channels)
+    _music_disk_put(key, channels)
     return jsonify({"success": True, "channels": channels})
 
 
@@ -1488,7 +1774,9 @@ def presence_beat():
     body = request.get_json(silent=True)
     shared = _shares(pid)
     try:
-        presence.beat(pid, body, shared=shared, ip=request.remote_addr, client=_beat_client())
+        dev = getattr(g, "device", None) or {}
+        presence.beat(pid, body, shared=shared, ip=request.remote_addr, client=_beat_client(),
+                      device_id=dev.get("id"))
     except presence.PresenceError as e:
         return _bad(e)
     return jsonify({"success": True, "shared": shared,
@@ -1598,7 +1886,9 @@ def list_notes(item_type, item_id):
     if not _may_see_title(item_type, item_id):
         return jsonify({"success": False, "error": "not_found", "message": "Nothing here."}), 404
     try:
-        return jsonify({"success": True, "notes": _with_people(notes.list_for(player_db(), pid, item_type, item_id))})
+        from core.player import social
+        got = notes.list_for(player_db(), pid, item_type, item_id)
+        return jsonify({"success": True, "notes": _with_people(social.with_reactions(player_db(), pid, got))})
     except notes.NoteError as e:
         return _bad(e)
     except Exception:  # noqa: BLE001
@@ -1619,11 +1909,21 @@ def add_note(item_type, item_id):
     body = request.get_json(silent=True) or {}
     try:
         note = notes.add(player_db(), pid, item_type, item_id, body.get("body"), body.get("at"),
-                         body.get("shared"))
+                         body.get("shared"), parent_id=body.get("parent_id"))
     except notes.NoteError as e:
         return _bad(e)
     except Exception:  # noqa: BLE001
         return _failed("note save", "Couldn't save that.")
+    if note.get("parent_id") is not None:
+        try:
+            from api.player_social import notify_reply
+            with player_db()._get_connection() as conn:
+                parent = notes._get(conn, note["parent_id"])
+            if parent:
+                notify_reply(parent, note, pid)
+        except Exception:  # noqa: BLE001 - the reply stands without its notification
+            logger.exception("notes: couldn't tell the comment's author about a reply")
+    note.update({"reactions": {}, "my_reactions": []})
     return jsonify({"success": True, "note": _with_people([note])[0]})
 
 

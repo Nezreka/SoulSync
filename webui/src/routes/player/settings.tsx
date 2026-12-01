@@ -21,7 +21,9 @@ import {
   type SectionId,
   type SectionInfo,
 } from './-ui/settings/catalog';
+import { ConvertingSection } from './-ui/settings/converting';
 import { SavedContext } from './-ui/settings/kit';
+import { LiveTvSection } from './-ui/settings/live-tv';
 import { NotificationsSection } from './-ui/settings/notifications';
 import {
   DownloadsSection,
@@ -30,6 +32,7 @@ import {
   SetupSection,
 } from './-ui/settings/server';
 import p from './-ui/settings/settings.module.css';
+import { SharingSection } from './-ui/settings/sharing';
 import {
   LookSection,
   MusicSection,
@@ -65,10 +68,16 @@ function SectionBody({ id, isAdmin }: { id: SectionId; isAdmin: boolean }) {
       );
     case 'notifications':
       return <NotificationsSection />;
+    case 'sharing':
+      return <SharingSection />;
     case 'setup':
       return <SetupSection />;
     case 'downloads':
       return <DownloadsSection />;
+    case 'converting':
+      return <ConvertingSection />;
+    case 'live-tv':
+      return <LiveTvSection />;
     case 'guide':
       return <LiveGuideSection isAdmin={isAdmin} />;
     case 'issues':

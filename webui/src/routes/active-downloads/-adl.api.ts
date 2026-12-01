@@ -403,6 +403,11 @@ export function quarantineDelete(
   );
 }
 
+/** Delete exactly these entries: the review menu's "Delete all <group>". */
+export function quarantineDeleteMany(ids: string[]): Promise<QuarantineDeleteResult> {
+  return readJson<QuarantineDeleteResult>(apiClient.post('quarantine/delete', { json: { ids } }));
+}
+
 export function quarantineClear(): Promise<AdlResult> {
   return readJson<AdlResult>(apiClient.post('quarantine/clear'));
 }

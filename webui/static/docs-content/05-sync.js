@@ -232,6 +232,7 @@ On Plex, an admin also gets **Tag in Plex**: it adds a mood (the playlist's name
 
 **Open editor** is also on a mirrored playlist and on its card in the source tab it came from. For a playlist that hasn't synced yet there is no server playlist to edit, so the editor shows each song next to the library track it will sync as instead. Swap any of them for another version you have (the extended mix over the radio edit), pick one for a song it didn't find, or mark one as *not this one* so the sync downloads it. Your picks are used when you sync.
 
+- **Your playlist's order goes to the server**: drag songs in one of **My Playlists**, or sort it (Title, Artist, **Shuffled** and the rest) and press **Save as playlist order**, then sync. In Reconcile mode the server playlist is put in that order too, songs added on the server stay at the end. A mirrored playlist does the same with its source's order, so a Spotify playlist that gets re-ordered comes out in the new order on the server after its next sync
 - **Adopt into My Playlists**: a playlist made on the server instead of in SoulSync offers to be adopted. It becomes one of your playlists under the same name, each track stays paired with the server track it came from (so a sync never drops one it can't match), and syncing it updates that same server playlist
 - Smart playlists, and any playlist the server won't let you edit, are never offered for adoption. The server builds those, so they stay as they are
 - On Jellyfin, a playlist SoulSync makes is private to the account it syncs as. To share one with everyone, open it in Jellyfin and turn on public there: later syncs update it in place and leave that alone. Playlists older versions made are public; change them the same way if you want them private
@@ -265,6 +266,8 @@ Some playlists change on their own: a weekly chart, a discovery mix, a Beatport 
 - **Rotating keep played** in the cleaner's settings decides whether listening keeps a song. It is on by default. Turn it off and a song that left the playlist is removed however often you played it. Favourites, ratings and other playlists still keep it
 - **Rotating playlist wait** in the cleaner's settings is how long a song must be gone before it is removed. The default is one day, so a sync that came back short can't cost you files
 - Works on mirrored playlists and on **My Playlists**, where removing a song by hand counts as leaving. Request lists and Liked Songs can't be rotating
+- Personalized playlists (Daily Mixes, Hidden Gems, Time Machine and the rest) synced by the **Personalized playlist pipeline** automation: tick **Rotating** in that automation, and each playlist it syncs cleans up after itself the same way. One you imported into your mirrored playlists uses its own Settings switch instead
+- A song still in one of your personalized playlists is kept by it, rotating or not, so the cleaner's retention window never removes a song a mix is still playing you
 - Use **Reconcile** or **Replace** sync mode with Rotating. **Append only** keeps every song in the server playlist, and a song in a server playlist is kept while curation signals are on
 
 ## Bootlegs, edits and unofficial remixes
@@ -334,6 +337,8 @@ For non-Spotify playlists (YouTube, Tidal, Deezer links, files), tracks need to 
 3. SoulSync matches each track to official metadata — results are cached globally, so a track discovered once never needs re-matching
 4. **Sync** the playlist — only discovered tracks are included; unmatched tracks are skipped
 :::
+
+When the playlist comes from the same service as your metadata source, discovery skips the search and looks each track up by its own id: a **Deezer** playlist with Deezer as the source, a **Spotify** playlist with Spotify, and an **Apple Music** (iTunes link) playlist with iTunes. The id is the exact track, so the search can't miss it or pick the wrong version. Apple Music ids are looked up 50 at a time in your **Storefront country** (Settings → Connections → iTunes / Apple Music); a track that store doesn't carry falls back to the normal search.
 
 A track identification couldn't find is skipped by a download too. **Download Missing Tracks** says so first when some aren't identified: **Retry, then download** tries just those again (a lookup that failed earlier often works the second time) and carries on into the download, and **Download the rest** downloads what's identified now. **Sync & download** retries them on every run by itself.
 

@@ -1,0 +1,55 @@
+"""'shuffle my library' (the app's home screen widget): songs from all over
+the library in a random order, read by primary key so a 300k-track library
+answers at once. only songs with a live file here; never one twice."""
+
+from __future__ import annotations
+
+import random
+
+from core.library2.queries import shuffle_song_ids, song_rows
+from core.library2.schema import ensure_library_v2_schema
+from tests import lib2_seed
+
+
+def _library(tmp_path, owned=60, missing=20):
+    c = lib2_seed.row_conn(str(tmp_path / "shuffle.db"))
+    ensure_library_v2_schema(c)
+    have = [lib2_seed.track(c, f"Artist {i % 7}", f"Album {i % 9}", f"Song {i}", owned=True)
+            for i in range(owned)]
+    gone = [lib2_seed.track(c, "Nobody", "Wishlist", f"Wanted {i}", owned=False) for i in range(missing)]
+    return c, set(have), set(gone)
+
+
+def test_only_owned_songs_never_twice(tmp_path):
+    c, have, gone = _library(tmp_path)
+    ids = shuffle_song_ids(c, count=40, rng=random.Random(1))
+    assert len(ids) == 40 and len(set(ids)) == 40
+    assert set(ids) <= have and not set(ids) & gone
+
+
+def test_spread_across_the_library_and_random(tmp_path):
+    c, have, _ = _library(tmp_path)
+    a = shuffle_song_ids(c, count=30, rng=random.Random(1))
+    b = shuffle_song_ids(c, count=30, rng=random.Random(2))
+    assert a != b
+    # not just the low ids: picks reach the top of the id range too
+    assert max(a) > sorted(have)[len(have) // 2]
+
+
+def test_a_small_library_gives_what_it_has(tmp_path):
+    c, have, _ = _library(tmp_path, owned=5, missing=0)
+    ids = shuffle_song_ids(c, count=150, rng=random.Random(3))
+    assert set(ids) == have
+
+
+def test_rows_come_back_in_the_shuffled_order(tmp_path):
+    c, _, _ = _library(tmp_path)
+    ids = shuffle_song_ids(c, count=10, rng=random.Random(4))
+    rows = song_rows(c, ids)
+    assert [r["track_id"] for r in rows] == ids
+
+
+def test_an_empty_library(tmp_path):
+    c = lib2_seed.row_conn(str(tmp_path / "empty.db"))
+    ensure_library_v2_schema(c)
+    assert shuffle_song_ids(c, count=10) == []

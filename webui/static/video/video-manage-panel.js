@@ -287,7 +287,8 @@
                 ? '<div class="vmg-field"><label>Season packs</label>' +
                     '<select class="vmg-input" data-vmg-pack-pref>' +
                     PACK_PREFS.map(function (o) {
-                        var cur = d.pack_preference || 'auto';
+                        var raw = d.pack_preference || 'auto';
+                        var cur = raw === 'prefer' ? 'prefer_packs' : (raw === 'never' ? 'episodes_only' : raw);
                         return '<option value="' + o[0] + '"' + (o[0] === cur ? ' selected' : '') +
                             '>' + esc(o[1]) + '</option>';
                     }).join('') + '</select></div>'
@@ -306,8 +307,10 @@
     var SOURCES = [['torrent', 'Torrent'], ['usenet', 'Usenet'], ['soulseek', 'Soulseek']];
     var PACK_PREFS = [
         ['auto', 'Follow the global setting'],
-        ['prefer', 'Always try a season pack first'],
-        ['never', 'Never grab season packs'],
+        ['prefer_packs', 'Prefer season packs'],
+        ['prefer_episodes', 'Prefer individual episodes'],
+        ['packs_only', 'Season packs only'],
+        ['episodes_only', 'Individual episodes only'],
     ];
     // Like inputHtml but for the override fields, which are not lockable metadata
     // (there is no server-side field to hand back, so no lock badge).

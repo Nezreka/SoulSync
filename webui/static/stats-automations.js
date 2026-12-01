@@ -4382,6 +4382,7 @@ async function _openAutomationBuilder(editId) {
                 _autoBuilder.then = [{ type: a.notify_type, config: a.notify_config || {} }];
             }
             _autoBuilder.isSystem = !!a.is_system;
+            _autoBuilder.ownerId = a.is_system ? 1 : (a.profile_id || 1);
         } catch (err) { showToast('Failed to load automation', 'error'); return; }
     } else {
         _bEl('name').value = '';
@@ -4811,7 +4812,7 @@ function _renderBlockConfigFields(slotKey, blockType, config) {
         </div>
         <div class="config-row">
             <label><input type="checkbox" id="cfg-${slotKey}-all"${allChecked} onchange="_autoTogglePlaylistSelect('${slotKey}')"> Refresh all mirrored playlists</label>
-        </div>`;
+        </div>${_autoAllProfilesRowHtml(slotKey, config)}`;
     }
     if (blockType === 'sync_playlist') {
         const allChecked = config.all ? ' checked' : '';
@@ -4848,7 +4849,7 @@ function _renderBlockConfigFields(slotKey, blockType, config) {
         </div>
         <div class="config-row">
             <label><input type="checkbox" id="cfg-${slotKey}-all"${allChecked} onchange="_autoTogglePlaylistSelect('${slotKey}')"> Process all mirrored playlists</label>
-        </div>
+        </div>${_autoAllProfilesRowHtml(slotKey, config)}
         <div class="config-row">
             <label><input type="checkbox" id="cfg-${slotKey}-skip_wishlist"${skipWishlistChecked}> Skip wishlist processing</label>
         </div>
@@ -4858,6 +4859,7 @@ function _renderBlockConfigFields(slotKey, blockType, config) {
     if (blockType === 'personalized_pipeline') {
         const refreshFirstChecked = config.refresh_first ? ' checked' : '';
         const skipWishlistChecked = config.skip_wishlist ? ' checked' : '';
+        const rotatingChecked = config.rotating ? ' checked' : '';
         // Stash existing selections on a hidden input as JSON so the
         // async populator can mark them checked once kinds load. The
         // visible picker container starts as a loading message.
@@ -4879,6 +4881,10 @@ function _renderBlockConfigFields(slotKey, blockType, config) {
         </div>
         <div class="config-row">
             <label><input type="checkbox" id="cfg-${slotKey}-skip_wishlist"${skipWishlistChecked}> Skip wishlist processing</label>
+        </div>
+        <div class="config-row" style="flex-direction:column;align-items:stretch;gap:4px;">
+            <label><input type="checkbox" id="cfg-${slotKey}-rotating"${rotatingChecked}> Rotating: remove songs these playlists downloaded once they leave</label>
+            <div style="color:rgba(255,255,255,0.35);font-size:11px;text-transform:none;letter-spacing:0;">A song stays if you played, favorited or rated it, or it's in another playlist. Turns the Expired Download Cleaner on.</div>
         </div>
         ${_autoSyncModeRowHtml(slotKey, config.sync_mode, blockType)}
         <div class="config-row" style="color:rgba(255,255,255,0.35);font-size:11px;">Runs 2 phases: Snapshot → Sync → Download Missing</div>`;
@@ -5221,6 +5227,39 @@ function _autoTogglePlaylistSelect(slotKey) {
     const allCb = document.getElementById('cfg-' + slotKey + '-all');
     const sel = document.getElementById('cfg-' + slotKey + '-playlist_id');
     if (sel) sel.disabled = allCb && allCb.checked;
+    // "for every profile" only means something on top of "all" (#2378)
+    const everyCb = document.getElementById('cfg-' + slotKey + '-all_profiles');
+    if (everyCb) everyCb.disabled = !(allCb && allCb.checked);
+}
+
+// #2378: an admin's "all" run can cover every profile's mirrored playlists.
+// shown to admins on their own (or a new) automation only: the server
+// ignores it on an automation a member owns, so it never shows there.
+function _autoCanRunEveryProfile() {
+    if (typeof currentProfile === 'undefined' || !currentProfile) return false;
+    if (!(currentProfile.is_admin || currentProfile.id === 1)) return false;
+    const owner = _autoBuilder.editId ? _autoBuilder.ownerId : currentProfile.id;
+    return owner === undefined || owner === null || Number(owner) === Number(currentProfile.id);
+}
+
+function _autoAllProfilesRowHtml(slotKey, config) {
+    if (!_autoCanRunEveryProfile()) return '';
+    const checked = config.all_profiles ? ' checked' : '';
+    const disabled = config.all ? '' : ' disabled';
+    return `
+        <div class="config-row">
+            <label><input type="checkbox" id="cfg-${slotKey}-all_profiles"${checked}${disabled}> For every profile</label>
+        </div>
+        <div class="config-row" style="color:rgba(255,255,255,0.35);font-size:11px;">Also runs every other profile's mirrored playlists, each synced as its owner. Left alone: disabled and guest profiles, a profile with its own all-playlists automation, and any playlist with its own schedule or with auto sync paused.</div>`;
+}
+
+// what the all_profiles box saves: its state when shown, else what the
+// automation already had (an edit that can't see the box doesn't clear it)
+function _autoReadAllProfiles(slotKey, slot) {
+    const cb = document.getElementById('cfg-' + slotKey + '-all_profiles');
+    if (cb) return cb.checked;
+    const prev = slot && slot.config;
+    return !!(prev && prev.all_profiles);
 }
 
 // --- Personalized Playlist Picker (multi-select kind+variant) ---
@@ -5397,6 +5436,7 @@ function _readPlacedConfig(slotKey) {
         return {
             playlist_id: document.getElementById('cfg-' + slotKey + '-playlist_id')?.value || '',
             all: allCb ? allCb.checked : false,
+            all_profiles: _autoReadAllProfiles(slotKey, data),
         };
     }
     if (type === 'sync_playlist') {
@@ -5419,6 +5459,7 @@ function _readPlacedConfig(slotKey) {
         return {
             playlist_id: document.getElementById('cfg-' + slotKey + '-playlist_id')?.value || '',
             all: allCb ? allCb.checked : false,
+            all_profiles: _autoReadAllProfiles(slotKey, data),
             skip_wishlist: skipWl ? skipWl.checked : false,
             sync_mode: document.getElementById('cfg-' + slotKey + '-sync_mode')?.value || '',
         };
@@ -5437,10 +5478,12 @@ function _readPlacedConfig(slotKey) {
         }
         const refreshFirstCb = document.getElementById('cfg-' + slotKey + '-refresh_first');
         const skipWl = document.getElementById('cfg-' + slotKey + '-skip_wishlist');
+        const rotatingCb = document.getElementById('cfg-' + slotKey + '-rotating');
         return {
             kinds,
             refresh_first: refreshFirstCb ? refreshFirstCb.checked : false,
             skip_wishlist: skipWl ? skipWl.checked : false,
+            rotating: rotatingCb ? rotatingCb.checked : false,
             sync_mode: document.getElementById('cfg-' + slotKey + '-sync_mode')?.value || '',
         };
     }

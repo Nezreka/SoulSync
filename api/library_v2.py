@@ -1731,7 +1731,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 review_filter=request.args.get("review", ""),
                 # the player's genre and label pages
                 genre=request.args.get("genre", ""),
-                label=request.args.get("label", ""))
+                label=request.args.get("label", ""),
+                # #2332: holiday music only | hide it
+                holiday=request.args.get("holiday", ""))
         for album in albums:
             _apply_artwork_urls(album, "album")
         total_pages = (total + limit - 1) // limit
@@ -1790,6 +1792,283 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         refresh_in_background(get_database())
         _song_payload(result["songs"])
         return jsonify({"success": True, **result})
+
+    @_route("/api/library/v2/songs/shuffle")
+    @device_playback
+    def lib2_shuffle_songs():
+        """songs from all over the library in a random order: "shuffle my
+        library" (the app's home screen widget). ?count= up to 500"""
+        from core.library2 import queries as Q
+        try:
+            count = int(request.args.get("count", 150))
+        except (TypeError, ValueError):
+            return _fail("count must be an integer")
+        if not 1 <= count <= 500:
+            return _fail("count must be between 1 and 500")
+        with closing(_conn()) as conn:
+            songs = Q.song_rows(conn, Q.shuffle_song_ids(conn, count=count))
+        _song_payload(songs)
+        return jsonify({"success": True, "songs": songs})
+
+    @_route("/api/library/v2/recent-albums")
+    @device_playback
+    def lib2_recent_albums():
+        """the newest albums you own, for home's Recently Added Music: the album
+        list (sort=added) took 17s cold on a big library, this walks the added
+        index and stops (core/library2/quick_search.py recent_albums)"""
+        from core.library2.quick_search import recent_albums
+        try:
+            limit = max(1, min(200, int(request.args.get("limit", 50))))
+        except (TypeError, ValueError):
+            limit = 50
+        with closing(_conn()) as conn:
+            albums = recent_albums(conn, limit)
+        for a in albums:
+            _apply_artwork_urls(a, "album")
+        return jsonify({"success": True, "albums": albums})
+
+    @_route("/api/library/v2/quick-search")
+    @device_playback
+    def lib2_quick_search():
+        """The search box's music answer in one quick read: the top artists,
+        albums and songs for ``q``, in the shapes the artist, album and song
+        lists return. the player asked those three page readers instead,
+        11s, 5s and 2s on the live library for a dozen names
+        (core/library2/quick_search.py)."""
+        from core.library2.quick_search import quick_search
+
+        def _n(key: str, default: int) -> int:
+            try:
+                return max(0, min(50, int(request.args.get(key, default))))
+            except (TypeError, ValueError):
+                return default
+
+        q = (request.args.get("q") or "").strip()[:200]
+        with closing(_conn()) as conn:
+            result = quick_search(conn, q, artists=_n("artists", 12), albums=_n("albums", 12),
+                                  songs=_n("songs", 20))
+        for a in result["artists"]:
+            _apply_artwork_urls(a, "artist")
+        for a in result["albums"]:
+            _apply_artwork_urls(a, "album")
+        _song_payload(result["songs"])
+        from core.library2.song_search import refresh_in_background
+        refresh_in_background(get_database())
+        return jsonify({"success": True, "query": q, **result})
+
+    @_route("/api/library/v2/songs/ids")
+    @device_playback
+    def lib2_list_song_ids():
+        """Every matching song id for the Songs tab's current filters (#2339),
+        so 'Select all matching' works across pages without loading every row."""
+        from core.library2 import queries as Q
+        quality = request.args.get("quality", "")
+        with closing(_conn()) as conn:
+            result = Q.list_song_ids(
+                conn,
+                search=request.args.get("search", ""),
+                letter=request.args.get("letter", "all"),
+                dupes=request.args.get("dupes") == "1",
+                quality=quality if quality in ("lossless", "upgradable") else "",
+                profile_id=_intent_profile(),
+            )
+        return jsonify({"success": True, **result})
+
+    @_route("/api/library/v2/songs/bulk-delete", methods=["POST"])
+    def lib2_bulk_delete_songs():
+        """Delete many selected songs at once (#2339). When delete_files is true,
+        deletes audio files (via the journaled quarantine path), cleans up
+        leftover sidecars (artwork, lyrics, nfo) in folders with no audio left,
+        removes now-empty album/artist folders safely, and drops empty albums
+        and artists from the database."""
+        from core.imports.paths import docker_resolve_path
+        from core.library.deleted_quarantine import quarantine_mover
+        from core.library2.file_delete import (
+            FileDeleteError, delete_entity_files, preview_entity_files,
+            remove_entity_file_records,
+        )
+        body = request.get_json(silent=True) or {}
+        raw_ids = body.get("ids")
+        if not isinstance(raw_ids, list) or not raw_ids:
+            return _fail("ids must be a non-empty list of track ids")
+        try:
+            track_ids = list(dict.fromkeys(int(x) for x in raw_ids))
+        except (TypeError, ValueError):
+            return _fail("ids must be integers")
+        delete_files = bool(body.get("delete_files"))
+        add_blacklist = bool(body.get("blacklist"))
+        cleanup_empty = bool(body.get("cleanup_empty", True))
+
+        db = get_database()
+        by_album: Dict[int, List[int]] = {}
+        file_ids_by_album: Dict[int, List[int]] = {}
+        touched_artists: set = set()
+        touched_dirs: set = set()
+        blacklist_entries: List[tuple] = []
+
+        with closing(db._get_connection()) as conn:
+            # batch-resolve tracks -> album, artist, live files, and paths
+            for chunk_start in range(0, len(track_ids), 500):
+                chunk = track_ids[chunk_start:chunk_start + 500]
+                ph = ",".join("?" * len(chunk))
+                rows = conn.execute(
+                    f"SELECT t.id, t.album_id, t.title, al.primary_artist_id, COALESCE(ar.name,'') "
+                    f"FROM lib2_tracks t "
+                    f"JOIN lib2_albums al ON al.id = t.album_id "
+                    f"LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id "
+                    f"WHERE t.id IN ({ph})", chunk).fetchall()
+                for r in rows:
+                    tid, aid, title, artist_id, artist_name = int(r[0]), int(r[1]), r[2] or "", r[3], r[4] or ""
+                    by_album.setdefault(aid, []).append(tid)
+                    if artist_id is not None:
+                        touched_artists.add(int(artist_id))
+                    frows = conn.execute(
+                        "SELECT id, path FROM lib2_track_files WHERE track_id=? "
+                        "AND COALESCE(file_state,'active')<>'deleted' ORDER BY is_primary DESC",
+                        (tid,)).fetchall()
+                    for fr in frows:
+                        file_ids_by_album.setdefault(aid, []).append(int(fr[0]))
+                        if fr[1]:
+                            touched_dirs.add(os.path.dirname(str(fr[1])))
+                    if add_blacklist and frows and frows[0][1]:
+                        blacklist_entries.append((
+                            title, artist_name,
+                            os.path.basename(str(frows[0][1]).replace("\\", "/")),
+                        ))
+
+        if not file_ids_by_album:
+            return jsonify({
+                "success": True, "deleted_count": 0, "files_deleted": 0,
+                "files_failed": 0, "albums_removed": 0, "artists_removed": 0,
+                "folders_removed": 0, "blacklisted": 0,
+            })
+
+        transfer = docker_resolve_path(config_get("soulseek.transfer_path", "./Transfer"))
+        deleted_count = 0
+        files_deleted = 0
+        files_failed = 0
+        for aid, fids in file_ids_by_album.items():
+            try:
+                if not delete_files:
+                    op = remove_entity_file_records(
+                        db, entity="albums", entity_id=aid, file_ids=fids,
+                        actor="user", actor_profile_id=_profile())
+                    _reproject_after_file_removal(op.get("track_ids") or [])
+                    deleted_count += len(op.get("track_ids") or [])
+                else:
+                    preview = preview_entity_files(db, entity="albums", entity_id=aid, file_ids=fids)
+                    op = delete_entity_files(
+                        db, entity="albums", entity_id=aid,
+                        preview_token=preview.get("preview_token"),
+                        file_ids=fids, actor="user", actor_profile_id=_profile(),
+                        unlink=quarantine_mover(transfer, "library_delete"), mode="quarantine")
+                    _reproject_after_file_removal(op.get("track_ids") or [])
+                    deleted_count += len(op.get("track_ids") or [])
+                    items = op.get("items") or []
+                    files_deleted += sum(1 for i in items if i.get("status") == "deleted")
+                    files_failed += sum(1 for i in items if i.get("status") == "failed")
+            except FileDeleteError as exc:
+                logger.debug("bulk song delete failed for album %s: %s", aid, exc)
+                files_failed += len(fids)
+
+        blacklisted = sum(1 for entry in blacklist_entries if _blacklist(db, entry))
+
+        albums_removed = 0
+        artists_removed = 0
+        folders_removed = 0
+        if delete_files and cleanup_empty:
+            _AUDIO_EXTS = {".flac", ".mp3", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".aiff", ".alac", ".wma", ".wv", ".ape"}
+            _SIDECAR_EXTS = {".lrc", ".txt", ".nfo", ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".cue", ".log", ".m3u", ".m3u8"}
+            roots = {os.path.normcase(os.path.abspath(transfer))}
+            try:
+                from core.library2.library_roots import configured_roots
+                for rt in configured_roots(db).keys():
+                    if rt:
+                        roots.add(os.path.normcase(os.path.abspath(rt)))
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("could not read configured_roots for cleanup: %s", exc)
+
+            # remove sidecars in folders that no longer hold any audio files, then prune empty folders up to library roots
+            for folder in sorted(touched_dirs, key=len, reverse=True):
+                if not folder or not os.path.isdir(folder):
+                    continue
+                norm = os.path.normcase(os.path.abspath(folder))
+                if norm in roots:
+                    continue
+                try:
+                    entries = os.listdir(folder)
+                except OSError:
+                    continue
+                has_audio = any(
+                    os.path.splitext(name)[1].lower() in _AUDIO_EXTS
+                    or os.path.isdir(os.path.join(folder, name))
+                    for name in entries
+                )
+                if not has_audio:
+                    for name in entries:
+                        if os.path.splitext(name)[1].lower() in _SIDECAR_EXTS:
+                            try:
+                                os.remove(os.path.join(folder, name))
+                            except OSError:
+                                pass
+                cur_dir = folder
+                while cur_dir and os.path.isdir(cur_dir):
+                    if os.path.normcase(os.path.abspath(cur_dir)) in roots:
+                        break
+                    try:
+                        if os.listdir(cur_dir):
+                            break
+                        os.rmdir(cur_dir)
+                        folders_removed += 1
+                    except OSError:
+                        break
+                    parent = os.path.dirname(cur_dir)
+                    if parent == cur_dir:
+                        break
+                    cur_dir = parent
+
+            # remove empty albums and empty artists from the DB
+            with closing(db._get_connection()) as conn:
+                for aid in list(by_album.keys()):
+                    rem = conn.execute(
+                        "SELECT COUNT(*) FROM lib2_track_files f "
+                        "JOIN lib2_tracks t ON t.id = f.track_id "
+                        "WHERE t.album_id=? AND COALESCE(f.file_state,'active')<>'deleted'",
+                        (aid,)).fetchone()[0]
+                    if rem == 0:
+                        conn.execute("DELETE FROM lib2_tracks WHERE album_id=?", (aid,))
+                        conn.execute("DELETE FROM lib2_album_artists WHERE album_id=?", (aid,))
+                        cur = conn.execute("DELETE FROM lib2_albums WHERE id=?", (aid,))
+                        if cur.rowcount:
+                            albums_removed += 1
+                conn.commit()
+                empty_artists = []
+                for artist_id in sorted(touched_artists):
+                    rem_tracks = conn.execute(
+                        "SELECT COUNT(*) FROM lib2_track_files f "
+                        "JOIN lib2_tracks t ON t.id = f.track_id "
+                        "JOIN lib2_albums al ON al.id = t.album_id "
+                        "WHERE al.primary_artist_id=? AND COALESCE(f.file_state,'active')<>'deleted'",
+                        (artist_id,)).fetchone()[0]
+                    rem_albums = conn.execute(
+                        "SELECT COUNT(*) FROM lib2_albums WHERE primary_artist_id=?",
+                        (artist_id,)).fetchone()[0]
+                    if rem_tracks == 0 and rem_albums == 0:
+                        empty_artists.append(artist_id)
+            for artist_id in empty_artists:
+                if _remove_artist(artist_id) is not None:
+                    artists_removed += 1
+
+        return jsonify({
+            "success": True,
+            "deleted_count": deleted_count,
+            "files_deleted": files_deleted,
+            "files_failed": files_failed,
+            "albums_removed": albums_removed,
+            "artists_removed": artists_removed,
+            "folders_removed": folders_removed,
+            "blacklisted": blacklisted,
+        })
 
     @_route("/api/library/v2/songs/<int:track_id>/copies")
     def lib2_song_copies(track_id):
@@ -2309,6 +2588,66 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                         "album_id": album_id, "track_id": track_id,
                         "monitored": monitor})
 
+    def _holiday_names(conn, entity: str, eid: int) -> Optional[Dict[str, Any]]:
+        """the names (and genres) a holiday flag is keyed by, for one row"""
+        if entity == "artist":
+            row = conn.execute("SELECT name, genres, mood, style FROM lib2_artists WHERE id = ?",
+                               (eid,)).fetchone()
+            return row and {"artist": row[0], "genres": [row[1], row[2], row[3]]}
+        if entity == "album":
+            row = conn.execute(
+                "SELECT ar.name, al.title, al.genres, ar.genres FROM lib2_albums al"
+                " JOIN lib2_artists ar ON ar.id = al.primary_artist_id WHERE al.id = ?",
+                (eid,)).fetchone()
+            return row and {"artist": row[0], "album": row[1], "genres": [row[2], row[3]]}
+        if entity == "track":
+            row = conn.execute(
+                "SELECT ar.name, al.title, t.title, al.genres, ar.genres FROM lib2_tracks t"
+                " JOIN lib2_albums al ON al.id = t.album_id"
+                " JOIN lib2_artists ar ON ar.id = al.primary_artist_id WHERE t.id = ?",
+                (eid,)).fetchone()
+            return row and {"artist": row[0], "album": row[1], "title": row[2],
+                            "genres": [row[3], row[4]]}
+        return None
+
+    @_route("/api/library/v2/holiday/<entity>/<int:eid>", methods=["GET", "POST"])
+    def lib2_holiday_flag(entity, eid):
+        """#2332: is this artist, album or track holiday music, and why. POST
+        {"holiday": true | false | null} sets it by hand (null: automatic).
+        kept by name, so a rescan or a retag never undoes it."""
+        from core import holiday_music as H
+        if entity not in H.SCOPES:
+            return _fail("entity must be artist, album or track")
+        with closing(_conn()) as conn:
+            names = _holiday_names(conn, entity, eid)
+        if not names:
+            return _fail("Not found", 404)
+        db = get_database()
+        if request.method == "POST":
+            body = request.get_json(silent=True) or {}
+            value = body.get("holiday", None)
+            if value not in (True, False, None):
+                return _fail("holiday must be true, false or null")
+            try:
+                H.set_override(db, entity, value, artist=names.get("artist"),
+                               album=names.get("album", ""), title=names.get("title", ""))
+            except ValueError as exc:
+                return _fail(str(exc))
+            try:
+                from api.discover_routes import invalidate_discover_shelf_cache
+                invalidate_discover_shelf_cache()
+            except Exception as exc:  # noqa: BLE001 - the shelf catches up on its own
+                logger.debug("discover shelf cache not cleared: %s", exc)
+        state = H.status(db, artist=names.get("artist"), album=names.get("album", ""),
+                         title=names.get("title", ""), genres=names.get("genres") or [])
+        return jsonify({"success": True, **state, "season": H.policy(db).to_json()})
+
+    @_route("/api/library/v2/holiday/overrides")
+    def lib2_holiday_overrides():
+        """every holiday flag set by hand, newest first"""
+        from core import holiday_music as H
+        return jsonify({"success": True, "overrides": H.list_overrides(get_database())})
+
     @_route("/api/library/v2/artists/<int:artist_id>")
     @device_playback
     def lib2_get_artist(artist_id):
@@ -2426,6 +2765,16 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             try:
                 database = get_database()
                 worker_conn = database._get_connection()
+                # flagged first, so a crash mid-resolve leaves it set: safe,
+                # the in-flight guard is per-process and the next open
+                # reschedules it
+                try:
+                    worker_conn.execute(
+                        "UPDATE lib2_albums SET tracklist_status='pending' WHERE id=?",
+                        (album_id,))
+                    worker_conn.commit()
+                except Exception as e:  # noqa: BLE001 - the resolve still runs
+                    logger.debug("tracklist pending flag failed (%s): %s", album_id, e)
                 from core.library2.completeness import load_album_catalogue
                 from core.library2.mirror_outbox import drain_since, queue_mark
                 # the landed tracks queue a member's wish for their wishlist
@@ -2516,16 +2865,12 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                     # every other request with "database is locked". The client
                     # gets what exists now plus `tracklist_sync.status`, and
                     # refetches when the build lands.
-                    # Flag it before answering so this very response already
-                    # says "pending" and the client starts polling instead of
-                    # rendering a partial list as if it were final. A crash
-                    # mid-resolve leaves the flag set, which is safe: the
-                    # in-flight guard is per-process, so the next open
-                    # reschedules it.
-                    conn.execute(
-                        "UPDATE lib2_albums SET tracklist_status='pending' WHERE id=?",
-                        (album_id,))
-                    conn.commit()
+                    # This response says "pending" (the in-flight check below)
+                    # so the client polls instead of taking a partial list as
+                    # final. The stored flag is written by the resolve itself:
+                    # written here, a read waited on SQLite's write lock behind
+                    # whatever else was writing, and an album took 22-36s to
+                    # open from the TV's Recently Added Music row.
                     _schedule_tracklist_resolve(album_id)
             data = Q.get_album(conn, album_id)
         if data is None:
@@ -5079,11 +5424,19 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         """Remove an artist (and their releases/tracks/file links) from
         Library v2. Files on disk are untouched; watchlist + wishlist mirrors
         are removed so nothing keeps auto-downloading for it."""
+        stats = _remove_artist(artist_id)
+        if stats is None:
+            return _fail("Artist not found", 404)
+        return jsonify({"success": True, **stats})
+
+    def _remove_artist(artist_id: int) -> Optional[Dict[str, Any]]:
+        """the artist delete itself, the single route's and the bulk delete's
+        (#2333). None when there is no such artist"""
         db = get_database()
         with closing(db._get_connection()) as conn:
             row = conn.execute("SELECT id FROM lib2_artists WHERE id=?", (artist_id,)).fetchone()
             if not row:
-                return _fail("Artist not found", 404)
+                return None
             # asked before the rows go: a media-server artist comes back on the
             # server's next sync, and the answer says so (3.6.1 did)
             servers = _artist_media_servers(conn, artist_id)
@@ -5121,8 +5474,146 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             # this delete's own withdrawals, not the oldest rows of a backlog
             drain_since(db, mark)
             _delete_artwork_files(db, "artist", artist_id)
-        return jsonify({"success": True, **stats, "media_servers": servers,
-                        "returns_on_rescan": bool(servers)})
+        return {**stats, "media_servers": servers, "returns_on_rescan": bool(servers)}
+
+    # --- #2333: delete the files of several artists at once ------------------
+    # the bulk bar's "Delete files": each artist goes the way the remove
+    # dialog's "delete the files" takes one, its files into the deleted-files
+    # folder through the journaled ADR-05 delete, then the artist delete.
+    # nothing here decides anything a single delete doesn't.
+
+    BULK_DELETE_LIMIT = 5000
+
+    def _bulk_artist_ids():
+        body = request.get_json(silent=True)
+        raw = body.get("ids") if isinstance(body, dict) else None
+        if (not isinstance(raw, list) or not raw
+                or any(isinstance(v, bool) or not isinstance(v, int) for v in raw)):
+            raise ValueError("ids must be a non-empty list of artist ids")
+        if len(raw) > BULK_DELETE_LIMIT:
+            raise ValueError(f"at most {BULK_DELETE_LIMIT} artists at once")
+        return list(dict.fromkeys(int(v) for v in raw))
+
+    def _keep_days() -> float:
+        try:
+            return float(config_get("library.deleted_keep_days", 0) or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    def _artist_file_blocker(preview: Dict[str, Any]) -> Optional[str]:
+        """why a file delete would refuse this artist, in the dialog's words"""
+        if preview.get("unsafe_count"):
+            return (f"{preview['unsafe_count']} file(s) sit outside your library folders, "
+                    "so nothing was deleted")
+        if preview.get("shared_reference_count"):
+            return "a file is shared with another artist's tracks, so nothing was deleted"
+        return None
+
+    @_route("/api/library/v2/artists/delete-files/preview", methods=["POST"])
+    def lib2_bulk_delete_files_preview():
+        """What deleting these artists' files would do: artists, albums,
+        files and their size, and whether they can be restored."""
+        from core.library2.file_delete import FileDeleteError, preview_entity_files
+        try:
+            artist_ids = _bulk_artist_ids()
+        except ValueError as exc:
+            return _fail(str(exc))
+        db = get_database()
+        with closing(db._get_connection()) as conn:
+            marks = ",".join("?" for _ in artist_ids)
+            found = {int(r[0]): r[1] for r in conn.execute(
+                f"SELECT id, name FROM lib2_artists WHERE id IN ({marks})", artist_ids)}
+            albums = conn.execute(
+                f"SELECT COUNT(*) FROM lib2_albums WHERE primary_artist_id IN ({marks})",
+                artist_ids).fetchone()[0]
+        files = size = missing = 0
+        blocked = []
+        for artist_id in artist_ids:
+            if artist_id not in found:
+                continue
+            try:
+                preview = preview_entity_files(db, entity="artists", entity_id=artist_id)
+            except FileDeleteError as exc:
+                blocked.append({"id": artist_id, "name": found[artist_id], "reason": str(exc)})
+                continue
+            files += int(preview.get("file_count") or 0)
+            size += int(preview.get("total_size") or 0)
+            missing += int(preview.get("missing_count") or 0)
+            reason = _artist_file_blocker(preview)
+            if reason:
+                blocked.append({"id": artist_id, "name": found[artist_id], "reason": reason})
+        return jsonify({"success": True, "artists": len(found), "albums": int(albums),
+                        "files": files, "total_size": size, "missing": missing,
+                        "blocked": blocked, "not_found": len(artist_ids) - len(found),
+                        "mode": "quarantine", "keep_days": _keep_days()})
+
+    def _delete_artist_and_files(db, artist_id: int) -> Dict[str, Any]:
+        """one artist: its files into the deleted-files folder, then off the
+        library. raises FileDeleteError with what stopped it"""
+        from core.imports.paths import docker_resolve_path
+        from core.library.deleted_quarantine import quarantine_mover
+        from core.library2.file_delete import (
+            FileDeleteError, delete_entity_files, preview_entity_files,
+        )
+        preview = preview_entity_files(db, entity="artists", entity_id=artist_id)
+        reason = _artist_file_blocker(preview)
+        if reason:
+            raise FileDeleteError(reason, 409)
+        deleted = failed = 0
+        track_ids: List[int] = []
+        if preview.get("file_count"):
+            transfer = docker_resolve_path(config_get("soulseek.transfer_path", "./Transfer"))
+            operation = delete_entity_files(
+                db, entity="artists", entity_id=artist_id,
+                preview_token=preview.get("preview_token"), actor="user",
+                actor_profile_id=_profile(),
+                unlink=quarantine_mover(transfer, "library_delete"), mode="quarantine")
+            items = operation.get("items") or []
+            deleted = sum(1 for i in items if i.get("status") == "deleted")
+            failed = sum(1 for i in items if i.get("status") == "failed")
+            track_ids = list(operation.get("track_ids") or [])
+            if operation.get("status") != "completed":
+                # as the dialog does: the artist stays for review, and what did
+                # go is told to the wishlist
+                _reproject_after_file_removal(track_ids)
+                raise FileDeleteError(
+                    f"deleting the files {operation.get('status')}; the artist was kept for review",
+                    409)
+        stats = _remove_artist(artist_id)
+        if stats is None:
+            _reproject_after_file_removal(track_ids)
+            raise FileDeleteError("Artist not found", 404)
+        return {"files_deleted": deleted, "files_failed": failed, **stats}
+
+    @_route("/api/library/v2/artists/delete-files", methods=["POST"])
+    def lib2_bulk_delete_files():
+        """Delete the files of each artist and take it off the library, one
+        at a time. One artist failing doesn't stop the rest: every artist
+        answers for itself."""
+        from core.library2.file_delete import FileDeleteError
+        try:
+            artist_ids = _bulk_artist_ids()
+        except ValueError as exc:
+            return _fail(str(exc))
+        db = get_database()
+        results = []
+        for artist_id in artist_ids:
+            try:
+                outcome = _delete_artist_and_files(db, artist_id)
+                results.append({"id": artist_id, "ok": True, **outcome})
+            except FileDeleteError as exc:
+                results.append({"id": artist_id, "ok": False, "error": str(exc)})
+            except Exception as exc:  # noqa: BLE001 - one artist never stops the rest
+                logger.exception("bulk file delete failed for artist %s", artist_id)
+                results.append({"id": artist_id, "ok": False, "error": str(exc) or "Delete failed"})
+        done = [r for r in results if r["ok"]]
+        return jsonify({
+            "success": True,
+            "deleted": len(done),
+            "failed": len(results) - len(done),
+            "files_deleted": sum(r.get("files_deleted", 0) for r in done),
+            "results": results,
+        })
 
     @_route("/api/library/v2/albums/<int:album_id>", methods=["DELETE"])
     def lib2_delete_album(album_id):

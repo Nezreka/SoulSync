@@ -86,6 +86,42 @@ def _run_mirrored_playlist_pipeline(
     trigger_source = config.get('_trigger_source') or (
         'manual' if str(automation_id or '').startswith('mirrored_') else 'automation'
     )
+    fns = dict(refresh_fn=refresh_fn, sync_one_fn=sync_one_fn,
+               sync_and_wishlist_fn=sync_and_wishlist_fn)
+    try:
+        try:
+            groups = _all_profile_groups(config, deps, automation_id)
+        except Exception as e:  # noqa: BLE001 - pipeline callers should receive status dicts
+            deps.update_progress(automation_id, status='error', progress=100,
+                                 phase='Pipeline error',
+                                 log_line=f"Couldn't list every profile's playlists: {e}",
+                                 log_type='error')
+            return {'status': 'error', 'error': str(e), '_manages_own_progress': True}
+        if groups is not None:
+            return _run_all_profiles(config, deps, groups, automation_id=automation_id,
+                                     trigger_source=trigger_source, **fns)
+        # decided once: the refresh step mustn't re-ask (and re-log) it
+        config = {**config, 'all_profiles': False}
+        return _run_pipeline_once(config, deps, automation_id=automation_id,
+                                  trigger_source=trigger_source, **fns)
+    finally:
+        deps.state.set_pipeline_running(False)
+
+
+def _run_pipeline_once(
+    config: Dict[str, Any],
+    deps: Any,
+    *,
+    automation_id: Any,
+    trigger_source: str,
+    refresh_fn: RefreshFn,
+    sync_one_fn: SyncOneFn,
+    sync_and_wishlist_fn: SyncAndWishlistFn,
+    finish: bool = True,
+) -> Dict[str, Any]:
+    """One pass over one owner's playlists. ``finish=False`` is a single
+    profile inside an all-profiles run: the run's own last line and status
+    come from the caller."""
     pipeline_start = time.time()
     history_playlists: List[Dict[str, Any]] = []
     before_snapshots: Dict[int, Dict[str, Any]] = {}
@@ -103,16 +139,16 @@ def _run_mirrored_playlist_pipeline(
         # automations keep the historic default.
         owner_profile_id = config.get('profile_id')
 
+        playlist_ids = config.get('playlist_ids')
         playlists = _resolve_pipeline_playlists(
-            db, playlist_id, process_all, profile_id=owner_profile_id
+            db, playlist_id, process_all, profile_id=owner_profile_id,
+            playlist_ids=playlist_ids,
         )
         if playlists is None:
-            deps.state.set_pipeline_running(False)
             return {'status': 'error', 'error': 'No playlist specified'}
 
         playlists = _filter_refreshable_playlists(playlists)
         if not playlists:
-            deps.state.set_pipeline_running(False)
             return {'status': 'error', 'error': 'No refreshable playlists found'}
         history_playlists = list(playlists)
         before_snapshots = {
@@ -143,6 +179,7 @@ def _run_mirrored_playlist_pipeline(
             playlist_id=playlist_id,
             process_all=process_all,
             profile_id=owner_profile_id,
+            playlist_ids=playlist_ids,
         )
         # M13/M14: the discovery outcome is honest, not always 'completed'.
         discovery_status = discovery_phase.get('status', 'completed')
@@ -211,14 +248,17 @@ def _run_mirrored_playlist_pipeline(
             sync_summary, result_errors, final_log_line, final_log_type)
         final_log_line, final_log_type = apply_refresh_errors(
             refresh_errors, refresh_messages, result_errors, final_log_line, final_log_type)
-        deps.update_progress(
-            automation_id,
-            status='finished',
-            progress=100,
-            phase='Refreshed from source' if refresh_only else 'Pipeline complete',
-            log_line=final_log_line,
-            log_type=final_log_type,
-        )
+        if finish:
+            deps.update_progress(
+                automation_id,
+                status='finished',
+                progress=100,
+                phase='Refreshed from source' if refresh_only else 'Pipeline complete',
+                log_line=final_log_line,
+                log_type=final_log_type,
+            )
+        else:
+            deps.update_progress(automation_id, log_line=final_log_line, log_type='info')
 
         result = {
             'status': 'completed',
@@ -245,11 +285,9 @@ def _run_mirrored_playlist_pipeline(
             )
         except Exception as history_error:  # noqa: BLE001 - history should never fail a successful pipeline
             deps.logger.debug(f"[Pipeline] History recording failed: {history_error}")
-        deps.state.set_pipeline_running(False)
         return result
 
     except Exception as e:  # noqa: BLE001 - pipeline callers should receive status dicts
-        deps.state.set_pipeline_running(False)
         try:
             if history_playlists:
                 _record_playlist_pipeline_history(
@@ -264,15 +302,151 @@ def _run_mirrored_playlist_pipeline(
                 )
         except Exception as history_error:  # noqa: BLE001 - history should never mask pipeline errors
             deps.logger.debug(f"[Pipeline] History recording failed after error: {history_error}")
+        if finish:
+            deps.update_progress(
+                automation_id,
+                status='error',
+                progress=100,
+                phase='Pipeline error',
+                log_line=f'Pipeline failed: {e}',
+                log_type='error',
+            )
+        else:
+            deps.update_progress(automation_id, log_line=f'Pipeline failed: {e}', log_type='warning')
+        return {'status': 'error', 'error': str(e), '_manages_own_progress': True}
+
+
+def _all_profile_groups(config: Dict[str, Any], deps: Any, automation_id: Any):
+    """The per-profile groups when this run covers every profile (#2378),
+    else None (a normal run). A member's automation with the flag set runs
+    on its owner's own mirrors, as if the flag weren't there."""
+    if not (config.get('all') and config.get('all_profiles')):
+        return None
+    from core.playlists.all_profiles import all_profiles_owner, profile_groups
+    db = deps.get_database()
+    owner = all_profiles_owner(db, config)
+    if owner is None:
         deps.update_progress(
             automation_id,
-            status='error',
-            progress=100,
-            phase='Pipeline error',
-            log_line=f'Pipeline failed: {e}',
-            log_type='error',
+            log_line="Every profile is for an admin's automation: running this owner's playlists only",
+            log_type='skip',
         )
-        return {'status': 'error', 'error': str(e), '_manages_own_progress': True}
+        return None
+    return profile_groups(db, owner, automation_id)
+
+
+def _profile_line(group: Dict[str, Any], result: Dict[str, Any] | None) -> str:
+    name = group['name']
+    if group.get('skipped'):
+        return f"{name}: skipped, {group['skipped']}"
+    left_out = len(group.get('left_out') or [])
+    tail = f", {left_out} left out" if left_out else ''
+    if result is None or result.get('error') == 'No refreshable playlists found':
+        return f"{name}: nothing to run{tail}"
+    if result.get('status') != 'completed':
+        return f"{name}: failed, {result.get('error') or result.get('reason') or 'unknown error'}{tail}"
+    parts = [f"{result.get('playlists_refreshed', '0')} refreshed",
+             f"{result.get('tracks_synced', '0')} synced"]
+    errors = int(result.get('sync_errors') or 0) + int(result.get('refresh_errors') or 0)
+    if errors:
+        parts.append(f"{errors} failed")
+    return f"{name}: " + ', '.join(parts) + tail
+
+
+def _run_all_profiles(
+    config: Dict[str, Any],
+    deps: Any,
+    groups: List[Dict[str, Any]],
+    *,
+    automation_id: Any,
+    trigger_source: str,
+    refresh_fn: RefreshFn,
+    sync_one_fn: SyncOneFn,
+    sync_and_wishlist_fn: SyncAndWishlistFn,
+) -> Dict[str, Any]:
+    """Run the pipeline once per profile, each as that profile: its refresh
+    reads with its own source logins, its syncs write as it (#2378). One
+    profile failing never stops the next."""
+    from core.profile_context import reset_background_profile, set_background_profile
+
+    start = time.time()
+    lines: List[str] = []
+    failures: List[str] = []
+    totals = {'playlists_refreshed': 0, 'tracks_synced': 0, 'sync_skipped': 0,
+              'wishlist_queued': 0, 'sync_errors': 0, 'refresh_errors': 0}
+    ran = 0
+    deps.update_progress(
+        automation_id,
+        progress=1,
+        phase=f'Pipeline: {len(groups)} profile(s)',
+        log_line=f'Every profile: {len(groups)} profile(s)',
+        log_type='info',
+    )
+    for group in groups:
+        name = group['name']
+        if group.get('skipped'):
+            deps.update_progress(automation_id, log_line=f"{name}: skipped, {group['skipped']}",
+                                 log_type='skip')
+            lines.append(_profile_line(group, None))
+            continue
+        for pl_name, reason in group.get('left_out') or []:
+            deps.update_progress(automation_id, log_line=f'{name}: left out "{pl_name}", {reason}',
+                                 log_type='skip')
+        ids = [pl['id'] for pl in group['playlists'] if pl.get('id')]
+        if not ids:
+            lines.append(_profile_line(group, None))
+            continue
+        deps.update_progress(automation_id, log_line=f'{name}: {len(ids)} playlist(s)',
+                             log_type='info')
+        sub = dict(config)
+        sub.update(all=False, all_profiles=False, playlist_id=None, playlist_ids=ids,
+                   profile_id=group['profile_id'])
+        token = set_background_profile(group['profile_id'])
+        try:
+            result = _run_pipeline_once(
+                sub, deps, automation_id=automation_id, trigger_source=trigger_source,
+                refresh_fn=refresh_fn, sync_one_fn=sync_one_fn,
+                sync_and_wishlist_fn=sync_and_wishlist_fn, finish=False)
+        except Exception as e:  # noqa: BLE001 - one profile never stops the next
+            result = {'status': 'error', 'error': str(e)}
+        finally:
+            reset_background_profile(token)
+        lines.append(_profile_line(group, result))
+        if result.get('status') == 'completed':
+            ran += 1
+            for key in totals:
+                try:
+                    totals[key] += int(result.get(key) or 0)
+                except (TypeError, ValueError):
+                    pass
+            if result.get('error'):
+                failures.append(f"{name}: {result['error']}")
+        elif result.get('error') != 'No refreshable playlists found':
+            failures.append(f"{name}: {result.get('error') or 'unknown error'}")
+
+    duration = int(time.time() - start)
+    summary = '; '.join(lines)
+    deps.update_progress(
+        automation_id,
+        status='finished',
+        progress=100,
+        phase='Pipeline complete',
+        log_line=f'Every profile in {duration // 60}m {duration % 60}s: {summary}',
+        # the history card shows this line: one profile's errors must not
+        # hide behind another's success
+        log_type='error' if failures else 'success',
+    )
+    result: Dict[str, Any] = {
+        'status': 'completed',
+        '_manages_own_progress': True,
+        'profiles': summary,
+        'profiles_run': str(ran),
+        'duration_seconds': str(duration),
+        **{key: str(value) for key, value in totals.items()},
+    }
+    if failures:
+        result['error'] = '; '.join(failures)
+    return result
 
 
 def _pipeline_history_timestamp(ts: float) -> str:
@@ -354,7 +528,21 @@ def _resolve_pipeline_playlists(
     process_all: bool,
     *,
     profile_id: Any = None,
+    playlist_ids: Any = None,
 ) -> List[Dict[str, Any]] | None:
+    if playlist_ids:
+        # one profile's share of an all-profiles run (#2378), read fresh so
+        # discovery sees what the refresh just wrote
+        found = []
+        for pid in playlist_ids:
+            playlist = (
+                db.get_mirrored_playlist(int(pid), profile_id=int(profile_id))
+                if profile_id
+                else db.get_mirrored_playlist(int(pid))
+            )
+            if playlist:
+                found.append(playlist)
+        return found
     if process_all:
         # automations never save profile_id, so "all" falls back to the profile
         # the engine is running this as (the automation's owner), not admin
@@ -427,6 +615,7 @@ def _run_discovery_phase(
     playlist_id: Any,
     process_all: bool,
     profile_id: Any = None,
+    playlist_ids: Any = None,
 ) -> Dict[str, Any]:
     """Run the discovery phase; returns a phase-result dict.
 
@@ -446,7 +635,7 @@ def _run_discovery_phase(
     )
 
     disc_playlists = _resolve_pipeline_playlists(
-        db, playlist_id, process_all, profile_id=profile_id
+        db, playlist_id, process_all, profile_id=profile_id, playlist_ids=playlist_ids
     ) or []
     disc_playlists = [p for p in disc_playlists if p]
 

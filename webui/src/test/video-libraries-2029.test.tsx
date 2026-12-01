@@ -153,6 +153,11 @@ describe('settings: more libraries', () => {
       indexer_ids: [],
       auto_search: true,
       upgrades: true,
+      chapter_thumbs: true,
+      // skip markers: found, no recaps, and a new library saves .edl files
+      markers: true,
+      markers_recaps: false,
+      markers_write: true,
     });
   });
 
@@ -181,6 +186,11 @@ describe('settings: more libraries', () => {
       indexer_ids: [],
       auto_search: true,
       upgrades: true,
+      chapter_thumbs: true,
+      // a library from before skip markers doesn't write .edl files until asked
+      markers: true,
+      markers_recaps: false,
+      markers_write: false,
     });
   });
 
@@ -394,16 +404,18 @@ describe('settings: a library picks its indexers (#2029 step 4)', () => {
       return new Response(JSON.stringify({ success: true }));
     });
     await waitFor(() => expect(doc.querySelectorAll('.video-library-row').length).toBe(3));
-    const row = doc.querySelectorAll('.video-library-row')[2] as HTMLElement;
-    const box = row.querySelector('.video-library-indexers') as HTMLDetailsElement;
+    // looked up fresh each time: when the settings finish loading the list is
+    // drawn again, and a card held from before that is a detached copy
+    const row = () => doc.querySelectorAll('.video-library-row')[2] as HTMLElement;
+    const box = row().querySelector('.video-library-indexers') as HTMLDetailsElement;
     expect(box.querySelector('summary')!.textContent).toBe('Indexers: every one');
     box.open = true;
     act(() => {
       box.dispatchEvent(new Event('toggle'));
     });
-    await waitFor(() => expect(row.querySelectorAll('.video-library-idx').length).toBe(2));
-    (row.querySelector('.video-library-idx[value="7"]') as HTMLInputElement).checked = true;
-    click(row.querySelector('[data-library-action="save"]'));
+    await waitFor(() => expect(row().querySelectorAll('.video-library-idx').length).toBe(2));
+    (row().querySelector('.video-library-idx[value="7"]') as HTMLInputElement).checked = true;
+    click(row().querySelector('[data-library-action="save"]'));
     const put = calls(fetcher).find((c) => c[1]?.method === 'PUT');
     expect(JSON.parse(put![1]!.body as string).indexer_ids).toEqual([7]);
   });
@@ -422,5 +434,17 @@ describe('settings: automatic search and upgrades per library (#2029 step 5)', (
     const body = JSON.parse(put![1]!.body as string);
     expect(body.auto_search).toBe(false);
     expect(body.upgrades).toBe(true);
+  });
+
+  it('turns chapter pictures off for one library', async () => {
+    const { doc, fetcher } = setup();
+    await waitFor(() => expect(doc.querySelectorAll('.video-library-row').length).toBe(3));
+    const row = doc.querySelectorAll('.video-library-row')[2] as HTMLElement;
+    const chapters = row.querySelector('.video-library-chapters') as HTMLInputElement;
+    expect(chapters.checked).toBe(true);
+    chapters.checked = false;
+    click(row.querySelector('[data-library-action="save"]'));
+    const put = calls(fetcher).find((c) => c[1]?.method === 'PUT');
+    expect(JSON.parse(put![1]!.body as string).chapter_thumbs).toBe(false);
   });
 });

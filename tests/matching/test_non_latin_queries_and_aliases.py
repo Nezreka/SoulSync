@@ -85,3 +85,51 @@ def test_youtube_romanized_artist_alias_passes_artist_gate(monkeypatch):
     accepted = validation._score_streaming_candidates([yt], track)
     assert len(accepted) == 1
     assert accepted[0].filename == yt.filename
+
+
+def _yt(video_id, title, artist, channel, handle):
+    r = TrackResult(
+        username="youtube",
+        filename=f"{video_id}||{title}",
+        size=1,
+        bitrate=256,
+        duration=229000,
+        quality="opus",
+        free_upload_slots=999,
+        upload_speed=999999,
+        queue_length=0,
+        artist=artist,
+        title="魔法少女A",
+    )
+    r._source_metadata = {"channel": channel, "channel_handle": handle}
+    return r
+
+
+def _magical_girl():
+    return Track(id="5", name="魔法少女A", artists=["彩糸乃七"], album="魔法少女A",
+                 duration_ms=229000, popularity=0)
+
+
+def test_the_artists_own_channel_lends_its_handle_to_the_topic_upload(monkeypatch):
+    # #2353: musicbrainz knows no alias for a small artist; the MV comes from her
+    # own channel (彩糸乃七, @saishinonana) and the topic upload is "Saishinonana"
+    from core.downloads import validation
+
+    monkeypatch.setattr(validation, "matching_engine", MusicMatchingEngine())
+    monkeypatch.setattr(validation, "_artist_aliases", lambda name: [])
+    mv = _yt("ljZbvuZmQpg", "彩糸乃七 feat.初音ミク / 魔法少女A【MV】", "彩糸乃七", "彩糸乃七", "@saishinonana")
+    topic = _yt("eksy1uWA60g", "魔法少女A - Magical GirlA", "Saishinonana", "Saishinonana - Topic", "")
+    accepted = validation._score_streaming_candidates([mv, topic], _magical_girl())
+    assert topic.filename in [r.filename for r in accepted]
+
+
+def test_another_artists_channel_lends_nothing(monkeypatch):
+    # only a channel named exactly like the artist can lend its handle
+    from core.downloads import validation
+
+    monkeypatch.setattr(validation, "matching_engine", MusicMatchingEngine())
+    monkeypatch.setattr(validation, "_artist_aliases", lambda name: [])
+    cover = _yt("aaaaaaaaaaa", "魔法少女A cover", "Someone Else", "Someone Else", "@saishinonana")
+    topic = _yt("eksy1uWA60g", "魔法少女A - Magical GirlA", "Saishinonana", "Saishinonana - Topic", "")
+    accepted = validation._score_streaming_candidates([cover, topic], _magical_girl())
+    assert topic.filename not in [r.filename for r in accepted]

@@ -50,6 +50,8 @@ export interface LibraryFile {
   naming?: { expected?: string; expected_name?: string; conforms: boolean } | null;
   best?: boolean;
   below_cutoff?: boolean;
+  /** the profile's audio languages when this file has none of them (#2366) */
+  language_miss?: string[] | null;
   /** the download that landed this file; absent for one soulsync didn't fetch */
   source?: FileSource;
 }

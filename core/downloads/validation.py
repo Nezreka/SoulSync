@@ -675,6 +675,31 @@ def _release_artist_matches(expected_artists, candidate_artist):
         name = untagged
 
 
+def _youtube_handle_aliases(results, expected_artists) -> list:
+    """#2353: the @handles of channels named exactly like the artist, as more
+    names for them. "彩糸乃七" (@saishinonana) uploads the MV, and her topic
+    channel is "Saishinonana - Topic": the handle is the romanized name
+    musicbrainz doesn't know for a small artist. only a channel whose name IS
+    the artist can lend one, so another artist's topic channel never gets in.
+    every result counts, before any filter, so a rejected MV still lends it."""
+    wanted = {matching_engine.normalize_string(str(a or '')) for a in expected_artists or [] if a}
+    wanted.discard('')
+    wanted_raw = {str(a or '').strip().casefold() for a in expected_artists or [] if a}
+    handles = []
+    for r in results or ():
+        if getattr(r, 'username', None) != 'youtube':
+            continue
+        meta = getattr(r, '_source_metadata', None) or {}
+        channel = str(meta.get('channel') or '').strip()
+        handle = str(meta.get('channel_handle') or '').strip().lstrip('@')
+        if not channel or not handle:
+            continue
+        if channel.casefold() in wanted_raw or matching_engine.normalize_string(channel) in wanted:
+            if handle not in handles:
+                handles.append(handle)
+    return handles
+
+
 def _score_streaming_candidates(results, spotify_track, why=None):
     """Match-filter structured-metadata hits (YouTube, Tidal, torrent, …)."""
     source_label = results[0].username.replace('_dl', '').title()
@@ -694,6 +719,7 @@ def _score_streaming_candidates(results, spotify_track, why=None):
 
     scored = []
     _strict_duration_sources = {'tidal', 'qobuz', 'hifi', 'deezer_dl', 'amazon'}
+    _handle_aliases = _youtube_handle_aliases(results, expected_artists)
     for r in results:
         # Score using matching engine's generic scorer (same weights as Soulseek).
         if r.username in ('torrent', 'usenet'):
@@ -892,6 +918,7 @@ def _score_streaming_candidates(results, spotify_track, why=None):
                     _yt_aliases = list(_artist_aliases(expected_artists[0]) or [])
                 except Exception:
                     _yt_aliases = []
+                _yt_aliases += _handle_aliases
                 for _al in _yt_aliases:
                     _al_norm = matching_engine.normalize_string(str(_al or ''))
                     if not _al_norm:

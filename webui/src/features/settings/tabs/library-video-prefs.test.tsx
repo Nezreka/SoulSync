@@ -102,6 +102,26 @@ describe('Video pages and Monitor Specials', () => {
     expect(shell.showToast).toHaveBeenCalledWith('Preferences saved', 'success');
   });
 
+  it('which title the library shows (#2367): read first, then saved with the rest', async () => {
+    answers['GET /api/video/enrichment/config'] = {
+      billboard_autoplay: false,
+      watch_region: 'US',
+      library_title: 'FR',
+    };
+    section();
+    // unread, it can't post a default over what was saved
+    expect(el('video-library-title').disabled).toBe(true);
+    await act(() => videoPrefs.load());
+    expect(el('video-library-title').value).toBe('FR');
+    fireEvent.change(el('video-library-title'), { target: { value: 'original' } });
+    await waitFor(() => expect(posts('/api/video/enrichment/config')).toHaveLength(1));
+    expect(posts('/api/video/enrichment/config')[0]).toEqual({
+      billboard_autoplay: false,
+      watch_region: 'US',
+      library_title: 'original',
+    });
+  });
+
   it('Monitor Specials posts its one key to the downloads config', async () => {
     section();
     await act(() => videoDownloads.load());

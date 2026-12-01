@@ -32,6 +32,7 @@ export const ACCENT_PALETTE: Record<PlayerAccentColor, { rgb: string; lightRgb: 
   rose: { rgb: '244, 63, 94', lightRgb: '251, 113, 133' },
   crimson: { rgb: '239, 68, 68', lightRgb: '248, 113, 113' },
 };
+import { AddToVideoPlaylistHost } from './add-to-video-playlist';
 import { PlayerBootOverlay } from './boot-loader';
 import { ContextMenuHost } from './context-menu';
 import { BackIcon, CamcorderIcon, ChevronIcon, ExitIcon, GearIcon, MoreIcon } from './icons';
@@ -52,6 +53,7 @@ import { gateNeeded, ProfileChip, WhoGate } from './profiles';
 import { Search } from './search';
 import { NAV, NAV_GROUPS, useSections, type NavEntry } from './sections';
 import { Sheet } from './sheet';
+import { SendSheetHost } from './social/send-sheet';
 import { focusFirstIn, useSpatialNav } from './use-spatial-nav';
 
 const TOP_LEVEL_PATHS = new Set([
@@ -70,6 +72,7 @@ const TOP_LEVEL_PATHS = new Set([
   '/player/downloads',
   '/player/admin-users',
   '/player/collections',
+  '/player/video-playlists',
   '/player/settings',
   '/player/home-videos',
 ]);
@@ -565,6 +568,8 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
       <ServerOrderHost />
       <ReminderBell />
       <AddToPlaylistHost />
+      <AddToVideoPlaylistHost />
+      <SendSheetHost />
       <ContextMenuHost />
       <ItemInfoHost />
       {gate && profiles ? (

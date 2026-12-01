@@ -74,10 +74,13 @@ class Session:
     ip: Optional[str] = None
     client: Dict[str, Any] = field(default_factory=dict)
     stream: Dict[str, Any] = field(default_factory=dict)
+    # the paired device beating, when one is: "play on" reads what a screen
+    # it drives is playing (api/player_remote.py)
+    device_id: Optional[str] = None
 
 
 # what visible_to never hands a member
-PRIVATE_FIELDS = ("session", "shared", "ip", "client", "stream")
+PRIVATE_FIELDS = ("session", "shared", "ip", "client", "stream", "device_id")
 
 _sessions: Dict[Tuple[int, str], Session] = {}
 # admin orders waiting for a screen's next beat
@@ -156,7 +159,8 @@ def clean_client(v: Any) -> Dict[str, Any]:
 
 
 def beat(profile_id: int, body: Any, *, now: Optional[float] = None, shared: bool = True,
-         ip: Optional[str] = None, client: Optional[Dict[str, Any]] = None) -> Optional[Session]:
+         ip: Optional[str] = None, client: Optional[Dict[str, Any]] = None,
+         device_id: Optional[str] = None) -> Optional[Session]:
     """a screen is playing something (or paused on it). None when an admin
     just stopped this screen: its beats aren't kept for a little while."""
     if not isinstance(body, dict):
@@ -190,7 +194,8 @@ def beat(profile_id: int, body: Any, *, now: Optional[float] = None, shared: boo
             # what the screen says it is wins over what the request looks like
             client={**(client or {}), **told},
             # a beat that doesn't say how it plays keeps what the last one said
-            stream=stream or (old.stream if same and old else {}))
+            stream=stream or (old.stream if same and old else {}),
+            device_id=str(device_id) if device_id is not None else None)
         _sessions[key] = s
         if len(_sessions) > MAX_SESSIONS:
             _sweep(t)

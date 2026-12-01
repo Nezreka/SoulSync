@@ -691,7 +691,26 @@ def test_tmdb_extras_featured_review(monkeypatch):
     monkeypatch.setitem(sys.modules, "requests", types.SimpleNamespace(get=lambda u, **k: _Resp(detail)))
     ex = TMDBClient("KEY").extras("movie", 1)
     assert ex["review"] == {"author": "Roger", "content": "A masterpiece.",
-                            "rating": 9, "created": "2021-10-22"}
+                            "rating": 9, "created": "2021-10-22", "avatar": None}
+
+
+def test_tmdb_extras_every_review_newest_first_with_avatars(monkeypatch):
+    # the detail page's Ratings & Reviews row: all of them, not just the first
+    detail = {"reviews": {"results": [
+        {"author": "Old", "content": "First.", "created_at": "2019-01-01T00:00:00Z",
+         "author_details": {"avatar_path": "/https://secure.gravatar.com/avatar/x.jpg"}},
+        {"author": "Empty", "content": "", "created_at": "2025-01-01T00:00:00Z"},
+        {"author": "New", "content": "Latest.", "created_at": "2026-11-01T00:00:00Z",
+         "author_details": {"rating": 8, "avatar_path": "/abc.jpg"}},
+        {"author": "Odd", "content": "Bad path.", "created_at": "2024-01-01T00:00:00Z",
+         "author_details": {"avatar_path": "/http://insecure.example/a.jpg"}}]}}
+    monkeypatch.setitem(sys.modules, "requests", types.SimpleNamespace(get=lambda u, **k: _Resp(detail)))
+    ex = TMDBClient("KEY").extras("movie", 1)
+    assert [r["author"] for r in ex["reviews"]] == ["New", "Odd", "Old"]
+    assert ex["reviews"][0]["avatar"] == "https://image.tmdb.org/t/p/w185/abc.jpg"
+    assert ex["reviews"][1]["avatar"] is None            # plain http is not loaded
+    assert ex["reviews"][2]["avatar"] == "https://secure.gravatar.com/avatar/x.jpg"
+    assert ex["review"]["author"] == "Old"                # older clients: tmdb's first, as before
 
 
 def test_tmdb_extras_tv_full_cast_episode_counts(monkeypatch):
@@ -1550,3 +1569,27 @@ def test_rematch_rejects_unknown_service_or_item(db):
     mid = db.upsert_movie("plex", {"server_id": "m1", "title": "M"})
     assert db.rematch_item("movie", mid, "tvdb", 5) is False    # tvdb is shows-only
     assert db.rematch_item("movie", 99999, "tmdb", 5) is False  # no such row
+
+
+def test_collection_row_marks_the_films_you_have(db, monkeypatch):
+    # nov 29: an owned good mythical evening showed the request mark in its own
+    # collection row while the similar rails knew it was owned
+    mid = db.upsert_movie("plex", {"server_id": "m1", "title": "GME 2021", "tmdb_id": 1003735})
+    eng = VideoEnrichmentEngine(db, {})
+    extras = {"similar": [], "recommendations": [],
+              "collection": {"id": 7, "name": "Good Mythical Evening", "items": [
+                  {"kind": "movie", "tmdb_id": 1003735, "title": "GME 2021"},
+                  {"kind": "movie", "tmdb_id": 42, "title": "Not owned"}]}}
+    eng.workers = {"tmdb": types.SimpleNamespace(
+        enabled=True, client=types.SimpleNamespace(extras=lambda kind, tid, region=None: extras))}
+    monkeypatch.setattr(eng, "_region", lambda: "US")
+    monkeypatch.setattr(eng, "_server_watch_link", lambda *a, **k: None)
+    out = eng.item_extras("movie", mid)
+    got = {x["tmdb_id"]: x.get("library_id") for x in out["collection"]["items"]}
+    assert got[1003735] == mid and got[42] is None
+
+
+def test_stamp_collection_leaves_an_empty_or_missing_row_alone(db):
+    eng = VideoEnrichmentEngine(db, {})
+    assert eng._stamp_collection(None) is None
+    assert eng._stamp_collection({"id": 1, "items": []}) == {"id": 1, "items": []}

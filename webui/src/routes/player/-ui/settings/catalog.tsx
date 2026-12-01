@@ -7,6 +7,7 @@ import type { ReactNode } from 'react';
 
 import {
   BellIcon,
+  CamcorderIcon,
   DownloadIcon,
   GearIcon,
   GridIcon,
@@ -14,6 +15,7 @@ import {
   InfoIcon,
   ListIcon,
   MusicIcon,
+  PeopleIcon,
   PlayIcon,
   SparkIcon,
   TvIcon,
@@ -27,8 +29,11 @@ export type SectionId =
   | 'look'
   | 'sidebar'
   | 'notifications'
+  | 'sharing'
   | 'setup'
   | 'downloads'
+  | 'converting'
+  | 'live-tv'
   | 'guide'
   | 'issues';
 
@@ -55,8 +60,10 @@ export const SECTION_IDS: readonly SectionId[] = [
   'look',
   'sidebar',
   'notifications',
+  'sharing',
   'setup',
   'downloads',
+  'converting',
   'guide',
   'issues',
 ];
@@ -134,6 +141,16 @@ const YOU: SectionInfo[] = [
       'What the bell and your phone tell you about: new episodes of your shows, good films, requests and invites. Quiet hours and a daily digest keep it calm.',
     scope: 'This profile',
   },
+  {
+    id: 'sharing',
+    group: 'you',
+    icon: <PeopleIcon />,
+    title: 'Reactions and sharing',
+    inside: 'Reactions while watching, sending',
+    description:
+      'Whose reactions show while you watch, and whether people who send you something hear that you watched it.',
+    scope: 'This profile',
+  },
 ];
 
 const SERVER: SectionInfo[] = [
@@ -155,6 +172,26 @@ const SERVER: SectionInfo[] = [
     inside: 'Smaller copies, room',
     description:
       'Phones keep downloads, and the web player saves files to a computer. A smaller copy is made once by the server and kept for the next person who asks.',
+    scope: 'Admin',
+  },
+  {
+    id: 'converting',
+    group: 'server',
+    icon: <CamcorderIcon />,
+    title: 'Converting',
+    inside: 'GPU, how many at once',
+    description:
+      "Video a screen can't play is converted as it streams. Pick the GPU, how many run at once, and test it.",
+    scope: 'Admin',
+  },
+  {
+    id: 'live-tv',
+    group: 'server',
+    icon: <TvIcon />,
+    title: 'Live TV',
+    inside: 'Antenna tuners, M3U, XMLTV',
+    description:
+      'Add an HDHomeRun antenna tuner or your own M3U playlist and XMLTV guide. Viewers on the same channel share a tuner.',
     scope: 'Admin',
   },
   {
@@ -181,7 +218,7 @@ const SERVER: SectionInfo[] = [
 
 /** a member's own reports sit with their things; the queue is the admin's */
 const MY_REPORTS: SectionInfo = {
-  ...SERVER[3],
+  ...SERVER.find((x) => x.id === 'issues')!,
   group: 'you',
   inside: 'What you flagged',
   description:

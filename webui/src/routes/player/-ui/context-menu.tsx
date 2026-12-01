@@ -11,9 +11,11 @@ import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 import type { DownloadItemType } from '../-lib/downloads';
+import type { ShareItem } from '../-player.types';
 
 import { GROUP_OF, offlineSettingsQuery, type GroupType } from '../-lib/offline';
 import { albumItems, bookItem, episodeItems, movieItem } from '../-lib/play-items';
+import { backdropUrl } from '../-lib/rails';
 import {
   addToWatchlist,
   albumQuery,
@@ -24,6 +26,7 @@ import {
   type InfoItemType,
   type SongRef,
 } from '../-player.api';
+import { openAddToVideoPlaylist } from './add-to-video-playlist';
 import m from './context-menu.module.css';
 import { DownloadSheet } from './download-sheet';
 import {
@@ -33,6 +36,7 @@ import {
   MoreIcon,
   PlayIcon,
   PlusIcon,
+  SendIcon,
   ShuffleIcon,
   WatchlistIcon,
   XIcon,
@@ -41,6 +45,8 @@ import { openItemInfo } from './item-info';
 import { openAddToPlaylist } from './music/add-to-playlist';
 import { getEngine, playItems } from './playback/use-player';
 import { FlagIcon, ReportIssueDialog, type ReportTarget } from './report-issue';
+import { shareArtwork, SHAREABLE, useSocial } from './social/reactions';
+import { openSendSheet } from './social/send-store';
 import { inPlayer } from './trailer';
 
 export interface ContextMenuExtraAction {
@@ -303,6 +309,7 @@ export function ContextMenuHost() {
   const qc = useQueryClient();
   const offline = useQuery({ ...offlineSettingsQuery(), retry: false });
   const downloadsOff = !!offline.data && !offline.data.allow_downloads && !offline.data.is_admin;
+  const social = useSocial();
 
   useEffect(() => {
     const fn: Listener = (next) => {
@@ -618,6 +625,37 @@ export function ContextMenuHost() {
       keepOpen: !song,
     });
   }
+  const videoPlaylistKind: 'movie' | 'episode' | 'youtube' | 'home' | null =
+    target.kind === 'movie' || target.kind === 'episode' || target.kind === 'youtube'
+      ? target.kind
+      : info?.type === 'home'
+        ? 'home'
+        : null;
+  const videoPlaylistId = videoPlaylistKind === 'home' ? info?.id : target.id;
+  if (isOwned && videoPlaylistKind && videoPlaylistId) {
+    items.push({
+      key: 'video-playlist',
+      label: 'Add to video playlist',
+      icon: <PlusIcon />,
+      run: () =>
+        openAddToVideoPlaylist({
+          item_type: videoPlaylistKind,
+          item_id: String(videoPlaylistId),
+          title: target.title,
+          subtitle: target.subtitle ?? '',
+          artwork: target.artwork ?? null,
+        }),
+    });
+  }
+  const send = social && isOwned ? shareFor(target, info) : null;
+  if (send) {
+    items.push({
+      key: 'send',
+      label: 'Send to…',
+      icon: <SendIcon />,
+      run: () => openSendSheet({ item: send }),
+    });
+  }
   if (!isOwned && target.onRequest) {
     const fn = target.onRequest;
     items.push({
@@ -777,6 +815,46 @@ export function ContextMenuHost() {
       )}
     </>
   );
+}
+
+/** a menu target as something to send, when it can be sent */
+export function shareFor(
+  target: ContextMenuTarget,
+  info: { type: InfoItemType; id: string } | null,
+): ShareItem | null {
+  const kind =
+    target.kind === 'podcast'
+      ? info?.type === 'podcast_episode'
+        ? 'podcast_episode'
+        : null
+      : SHAREABLE.has(target.kind)
+        ? target.kind
+        : null;
+  const id = kind === 'podcast_episode' ? info?.id : target.id;
+  if (!kind || !id) return null;
+  const href = target.href ?? '';
+  const parent =
+    kind === 'episode'
+      ? href.match(/\/player\/tv\/(\d+)/)?.[1]
+      : kind === 'track'
+        ? href.match(/\/player\/music\/album\/(\d+)/)?.[1]
+        : kind === 'podcast_episode'
+          ? href.match(/\/player\/podcasts\/([^/?#]+)/)?.[1]
+          : kind === 'youtube'
+            ? href.match(/\/player\/youtube\/([^/?#]+)/)?.[1]
+            : undefined;
+  const wide =
+    (kind === 'movie' || kind === 'show') && /^\d+$/.test(id)
+      ? backdropUrl(kind, Number(id), 780)
+      : null;
+  return {
+    item_type: kind,
+    item_id: id,
+    title: target.title,
+    subtitle: target.subtitle ?? null,
+    artwork: shareArtwork(wide ?? target.artwork),
+    parent_id: parent ? decodeURIComponent(parent) : null,
+  };
 }
 
 function QueueIcon() {

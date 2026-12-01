@@ -988,9 +988,11 @@ def _maybe_stage_album_track(context, final_path):
                     from core.audiobook_routing import routed_root_for_context
                     from core.imports.paths import (
                         import_owner_id, library_root_for_profile, lidarr_root_for_context)
+                    from core.library_rules import secondary_root_for_context
                     transfer_dir = (routed_root_for_context(context)
                                     or lidarr_root_for_context(context)
                                     or library_root_for_profile(import_owner_id(batch))
+                                    or secondary_root_for_context(context)
                                     or docker_resolve_path(
                                         config_manager.get('soulseek.transfer_path', './Transfer')))
                     album_folder = os.path.dirname(final_path)
@@ -2538,6 +2540,28 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                 logger.info(f"[Protection] Destination exists and source already gone - file already transferred: {os.path.basename(final_path)}")
                 _confirm_existing_file_bookkeeping(
                     context, artist_context, album_info)
+                return
+            # an exact soundcloud upload's path carries its own id
+            # (paths.exact_upload_path); a file already there is never proof
+            # this upload is in, nor one to replace. fail, keep the download.
+            from core.wishlist.soundcloud_exact import is_exact_track
+            if is_exact_track(get_import_track_info(context)):
+                logger.error("[Protection] Exact SoundCloud upload would land on an existing file, "
+                             "not importing: %s", final_path)
+                task_id = context.get('task_id')
+                batch_id = context.get('batch_id')
+                if task_id:
+                    with tasks_lock:
+                        if task_id in download_tasks:
+                            download_tasks[task_id]['status'] = 'failed'
+                            download_tasks[task_id]['error_message'] = (
+                                "Exact SoundCloud upload: a different file is already at "
+                                "its library path")
+                    if batch_id:
+                        _notify_download_completed(batch_id, task_id, success=False)
+                context['_context_failure_msg'] = 'exact upload destination already exists'
+                with matched_context_lock:
+                    matched_downloads_context.pop(context_key, None)
                 return
             # THE backstop for sella's incident: an upgrade/replace must NEVER
             # swap a good library file for a materially shorter one. Before any

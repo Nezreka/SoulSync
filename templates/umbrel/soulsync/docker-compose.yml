@@ -1,0 +1,39 @@
+services:
+  app_proxy:
+    environment:
+      APP_HOST: soulsync_web_1
+      APP_PORT: 8008
+      # soulsync has its own login (Settings > Security). the player app and
+      # api clients come in on their own port, not through this proxy
+      PROXY_AUTH_ADD: "false"
+
+  web:
+    image: boulderbadgedad/soulsync:3.7.0@sha256:5dc5c3ace13f321a4d342b33baa8c09b34e4ed711aabf84bcf57e83f817c6a14
+    restart: on-failure
+    stop_grace_period: 1m
+    environment:
+      # umbrel's own user owns everything under storage
+      - PUID=1000
+      - PGID=1000
+      - UMASK=022
+      - PYTHONPATH=/app
+      - SOULSYNC_CONFIG_PATH=/app/config/config.json
+      # 8443, 8888 and 8889 are taken by other umbrel apps
+      - SOULSYNC_CONNECT_TLS_PORT=18443
+      - SOULSYNC_SPOTIFY_CALLBACK_PORT=8518
+      - SOULSYNC_TIDAL_CALLBACK_PORT=8528
+    ports:
+      - 18443:18443   # the soulsync player app (phone, tv)
+      - 8518:8518     # spotify sign-in callback
+      - 8528:8528     # tidal sign-in callback
+    volumes:
+      - ${APP_DATA_DIR}/data/config:/app/config
+      - ${APP_DATA_DIR}/data/database:/app/data
+      - ${APP_DATA_DIR}/data/logs:/app/logs
+      # downloads land here, get checked and tagged, then move to the library
+      - ${UMBREL_ROOT}/data/storage/downloads/soulsync:/app/downloads
+      # the music library: the same folder navidrome and plex read on umbrel
+      - ${UMBREL_ROOT}/data/storage/downloads/music:/app/Transfer
+      # everything else in downloads, for movie and show folders: pick
+      # /media/movies, /media/tv and so on in settings
+      - ${UMBREL_ROOT}/data/storage/downloads:/media

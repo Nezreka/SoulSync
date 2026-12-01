@@ -733,7 +733,10 @@ def _process_musicbrainz_source(pp: dict, metadata: dict, cfg, runtime, track_ti
         # the album context names more than one) — or is left out entirely
         # when no credit matches, instead of sorting under the whole credit.
         album_names = _primary_album_names
-        pp["id_tags"].update(release_tags(release_detail, album_artist_names=album_names or None))
+        rel_tags = release_tags(release_detail, album_artist_names=album_names or None)
+        pp["id_tags"].update(rel_tags)
+        if "MUSICBRAINZ_ALBUMCOMMENT" not in rel_tags:
+            pp.setdefault("clear_tags", set()).add("MUSICBRAINZ_ALBUMCOMMENT")
         # Recording details must correspond to the final release recording,
         # not the earlier name-search result (which can be a different version).
         if pp["recording_mbid"]:
@@ -758,6 +761,8 @@ def _process_musicbrainz_source(pp: dict, metadata: dict, cfg, runtime, track_ti
             # fetched recording dict; no extra lookup needed.
             if recording_disambiguation:
                 pp["id_tags"]["MUSICBRAINZ_TRACKCOMMENT"] = recording_disambiguation
+            elif final_recording:
+                pp.setdefault("clear_tags", set()).add("MUSICBRAINZ_TRACKCOMMENT")
 
     # Genre fallback chain: most MusicBrainz recordings don't carry genres at
     # the track level, but releases and artists usually do. If the recording
@@ -1577,7 +1582,8 @@ def _process_metasync_depot_source(pp: dict, metadata: dict, cfg, runtime,
             _mark("album", album_sid, "genres", genres)
         if artist_sid:
             _mark("artist", artist_sid, "genres", genres)
-        pp["depot_genres"] = genres[:5]
+        # every one: the one Max genres cut comes after roll-up (#2373)
+        pp["depot_genres"] = list(genres)
 
     if marks:
         logger.info("MetaSync depot promoted %d field(s) for '%s'",
@@ -1657,13 +1663,28 @@ def _lastfm_artist_genre_fallback(lf_client, artist_name: str, cfg) -> list[str]
             if matched and norm not in seen:
                 seen.add(norm)
                 genres.append(matched)
-            if len(genres) >= 5:
+            if len(genres) >= _max_genres(cfg):
                 break
     # Cache even empty results (negative caching) so a Last.fm outage or an
     # artist with no valid genres doesn't re-hit the network per track.
     with lfm_artist_tags_cache_lock:
         _bounded_cache_set(lfm_artist_tags_cache, cache_key, list(genres), _LFM_ARTIST_TAGS_CACHE_MAX_ENTRIES)
     return genres
+
+
+def _max_genres(cfg) -> int:
+    """the one Max genres limit (#2373, core/genre_tree.py)"""
+    from core.genre_tree import max_genres
+    return max_genres(cfg)
+
+
+def _with_holiday_genre(genres: list[str], metadata: dict) -> list[str]:
+    """#2332: "Holiday" added when the setting is on and this is holiday
+    music, so Navidrome and AudioMuse can filter it too. off: unchanged"""
+    from core.holiday_music import tag_genres
+    meta = metadata if isinstance(metadata, dict) else {}
+    return tag_genres(list(genres), {"title": meta.get("title"), "album": meta.get("album"),
+                                     "artist": meta.get("album_artist") or meta.get("artist")})
 
 
 def _write_genre_frame(audio_file, genres: list[str], cfg, symbols, source: str = "merged") -> None:
@@ -1844,10 +1865,19 @@ def _write_embedded_metadata(audio_file, metadata: dict, pp: dict, cfg, symbols)
     written = []
     release_year = pp["release_year"]
 
-    from core.metadata.musicbrainz_tags import write_tag
+    from core.metadata.musicbrainz_tags import remove_tag, write_tag
     for tag_name, value in filtered_tags.items():
         write_tag(audio_file, tag_name, value, symbols)
         written.append(tag_name)
+    # #2350: Clear stale disambiguation tags when retagging onto a MusicBrainz
+    # release/recording that has no disambiguation comment.
+    for tag_name in (pp.get("clear_tags") or ()):
+        if tag_name in filtered_tags:
+            continue
+        config_path = SOURCE_TAG_CONFIG.get(tag_name)
+        if config_path and not _tag_enabled(cfg, config_path):
+            continue
+        remove_tag(audio_file, tag_name, symbols)
     if filtered_tags.get("DATE"):
         metadata["date"] = str(filtered_tags["DATE"])
 
@@ -1949,8 +1979,11 @@ def _write_embedded_metadata(audio_file, metadata: dict, pp: dict, cfg, symbols)
                 if key and key not in seen:
                     seen.add(key)
                     merged.append(_genre_case(genre))
-                if len(merged) >= 5:
+                # the one Max genres (#2373), after roll-up and duplicates,
+                # before Holiday so the limit never cuts it
+                if len(merged) >= _max_genres(cfg):
                     break
+            merged = _with_holiday_genre(merged, metadata)
             if merged:
                 _write_genre_frame(audio_file, merged, cfg, symbols)
         elif cfg.get("lastfm.tags.artist_genre_fallback", False):
@@ -1973,8 +2006,9 @@ def _write_embedded_metadata(audio_file, metadata: dict, pp: dict, cfg, symbols)
                     if key and key not in seen:
                         seen.add(key)
                         merged_fallback.append(_genre_case(genre))
-                    if len(merged_fallback) >= 5:
+                    if len(merged_fallback) >= _max_genres(cfg):
                         break
+                merged_fallback = _with_holiday_genre(merged_fallback, metadata)
                 if merged_fallback:
                     _write_genre_frame(audio_file, merged_fallback, cfg, symbols, source="fallback")
 
@@ -2999,13 +3033,15 @@ def extract_source_metadata(context: dict, artist: dict, album_info: dict) -> di
     if genres:
         from core.genre_filter import filter_genres
 
+        # every source genre goes in: cutting to the first 2 before the
+        # filter lost the ones that would have rolled up (#2373)
         filtered = filter_genres(
-            list(genres[:2]),
+            list(genres),
             cfg,
             artist_names=[metadata.get("artist"), metadata.get("album_artist")],
         )
         if filtered:
-            metadata["genre"] = ", ".join(filtered)
+            metadata["genre"] = ", ".join(filtered[:_max_genres(cfg)])
 
     if batch_album_distrusted:
         # m1 (#1567): never take artwork from the poisoned batch — neither the

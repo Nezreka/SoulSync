@@ -180,6 +180,8 @@ def device_me():
                     "name": prof.get("name") or "",
                     "avatar_color": prof.get("avatar_color"),
                     "avatar_url": prof.get("avatar_url"),
+                    # the Guest (core/guest.py): the app hides what it can't do
+                    "guest": bool(prof.get("is_guest")),
                 }
         except Exception:  # noqa: BLE001
             profile_info = None
@@ -300,6 +302,7 @@ def device_switch_profile():
             "name": profile.get("name"),
             "avatar_color": profile.get("avatar_color"),
             "avatar_url": profile.get("avatar_url"),
+            "guest": bool(profile.get("is_guest")),
         },
     })
 
@@ -343,8 +346,10 @@ def create_code():
     except Exception:  # noqa: BLE001
         logger.debug("connect rendezvous register failed", exc_info=True)
     _audit("device_code_created", detail=note.strip()[:80] or None)
+    _remember_browser_address()
     out = {"success": True, "code": C.display(code), **row}
     out.update(_pairing(C.display(code)))
+    out["connect"] = _connect_view()
     return jsonify(out), 201
 
 
@@ -357,6 +362,36 @@ def cancel_code(code_id):
     return jsonify({"success": True})
 
 
+def _remember_browser_address():
+    """the admin's browser reached this server at a home ip: in docker that
+    is the host's address, the one a phone can use (#2328)."""
+    try:
+        from urllib.parse import urlsplit
+
+        from core.connect import rendezvous
+
+        rendezvous.remember_lan_hint(urlsplit(request.host_url).hostname, config_manager)
+    except Exception:  # noqa: BLE001
+        logger.debug("could not keep the browser address", exc_info=True)
+
+
+def _connect_view():
+    """whether a phone can find this server with a code right now, and the
+    addresses it will try (#2328)."""
+    from core.connect import rendezvous as RV
+    try:
+        status = RV.pairing_status(get_database, config_manager)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("pairing status failed", exc_info=True)
+        status = {"state": "off", "ready": False, "words": f"Pairing status unavailable: {exc}",
+                  "error": None, "listening": False, "listener_error": None, "tls_port": None}
+    try:
+        targets = RV.app_targets(config_manager)
+    except Exception:  # noqa: BLE001
+        targets = []
+    return {**status, "targets": targets, "upnp": RV.upnp_status(config_manager)}
+
+
 # ── redemption (the app, with its code) ──────────────────────────────────
 
 def _secure_enough() -> bool:
@@ -367,6 +402,66 @@ def _secure_enough() -> bool:
         return True
     ip = request.remote_addr or ""
     return ip.startswith("127.") or ip == "::1" or is_home_address(ip)
+
+
+_local_lookup_limiter = AttemptLimiter(max_attempts=10, window_seconds=60)
+
+
+def _home_network_request() -> bool:
+    """this machine or the home network, https or not: the local pairing routes
+    answer nothing to the internet."""
+    from core.connect.addresses import is_home_address
+    ip = request.remote_addr or ""
+    return ip.startswith("127.") or ip == "::1" or is_home_address(ip)
+
+
+@bp.route("/api/devices/local/hello", methods=["GET"])
+@public
+def local_hello():
+    """an app on the home network probing for this server, to pair without the
+    connect service. home network only; nothing secret, just the fingerprint."""
+    if not _home_network_request():
+        return jsonify({"success": False, "error": "home_network_only"}), 403
+    from core.connect import rendezvous
+    try:
+        hello = rendezvous.local_hello(get_database, config_manager)
+    except Exception:  # noqa: BLE001
+        logger.debug("local pairing hello failed", exc_info=True)
+        hello = None
+    if hello is None:
+        return jsonify({"success": False, "error": "not_ready",
+                        "message": "This server is still setting up pairing."}), 503
+    return jsonify({"success": True, **hello})
+
+
+@bp.route("/api/devices/local/lookup", methods=["POST"])
+@public
+def local_lookup():
+    """{selector, reply_key} -> {sealed}: the sealed answer the connect service
+    would relay, for an app on the home network (core/connect/rendezvous.py
+    local_answer). the app verifies it the same way; it still redeems the code
+    over the pinned https the answer sets up. every failure reads the same."""
+    if not _home_network_request():
+        return jsonify({"success": False, "error": "home_network_only"}), 403
+    ip = request.remote_addr or "unknown"
+    now = time.time()
+    locked, retry = _local_lookup_limiter.is_locked(ip, now)
+    if locked:
+        return (jsonify({"success": False, "error": "rate_limited", "retry_after_seconds": retry}),
+                429, {"Retry-After": str(retry)})
+    body = request.get_json(silent=True) or {}
+    from core.connect import rendezvous
+    from core.connect.identity import b64url_decode, b64url_encode
+    sealed = None
+    try:
+        reply_key = b64url_decode(str(body.get("reply_key") or ""))
+        sealed = rendezvous.local_answer(get_database, config_manager, str(body.get("selector") or ""), reply_key)
+    except Exception:  # noqa: BLE001 - a malformed request is a failed lookup
+        logger.debug("local pairing lookup failed", exc_info=True)
+    if sealed is None:
+        _local_lookup_limiter.record_failure(ip, now)
+        return jsonify({"success": False, "error": "lookup_failed"}), 404
+    return jsonify({"success": True, "sealed": b64url_encode(sealed)})
 
 
 @bp.route("/api/devices/redeem", methods=["POST"])
@@ -431,7 +526,7 @@ def _server_payload():
     conf = configured(config_manager.get)
     return {**public_view(_identity()), "addresses": addrs, **conf, "warnings": warnings(addrs),
             "probe": _probe_view(R.latest(), conf["remote_url"]), "guidance": R.GUIDANCE,
-            "upnp": RV.upnp_status(config_manager)}
+            "upnp": RV.upnp_status(config_manager), "connect": _connect_view()}
 
 
 def _probe_view(probe, remote_url):
@@ -446,6 +541,7 @@ def server_view():
     """this server for Settings > Devices: fingerprint, addresses (local
     first), the saved remote and extra addresses, plain-http warnings, the
     last reachability probe and the guidance for getting in from outside."""
+    _remember_browser_address()
     return jsonify({"success": True, **_server_payload()})
 
 
@@ -547,6 +643,7 @@ def music_apps_view():
     server's addresses, the media server switches and the transcoder."""
     from core.connect.pick import pick_list
     from core.subsonic import bridge as B
+    from core.subsonic import on_the_fly as OTF
     from core.subsonic import transcode as X
     db = get_database()
     profiles = [{"id": p["id"], "name": p["name"]} for p in pick_list(db, "music", login_mode=False)]
@@ -563,7 +660,11 @@ def music_apps_view():
                     "transcode_slots": X.clamp_jobs(config_manager.get("music_apps.transcode_slots",
                                                                        X.MAX_JOBS)),
                     "slots_range": [X.MIN_JOBS, X.MOST_JOBS],
-                    "formats": sorted(X.FORMATS), "ffmpeg": bool(X.ffmpeg())})
+                    "formats": sorted(X.FORMATS), "ffmpeg": bool(X.ffmpeg()),
+                    "on_the_fly_enabled": OTF.enabled(config_manager.get),
+                    "on_the_fly_ttl_days": OTF.ttl_days(config_manager.get),
+                    "on_the_fly_promote_wishlist": OTF.promote_wishlist(config_manager.get),
+                    "show_daily_mixes": bool(config_manager.get("music_apps.show_daily_mixes", True))})
 
 
 @bp.route("/api/devices/music-apps", methods=["POST"])
@@ -611,6 +712,7 @@ def set_up_music_app():
 def save_music_app_settings():
     """{bridge: {plex|jellyfin|navidrome: bool}, transcode_format?, transcode_slots?}"""
     from core.subsonic import bridge as B
+    from core.subsonic import on_the_fly as OTF
     from core.subsonic import transcode as X
     body = request.get_json(silent=True) or {}
     bridge = body.get("bridge") or {}
@@ -631,6 +733,19 @@ def save_music_app_settings():
             return jsonify({"success": False,
                             "error": f"Songs converted at once: pick {X.MIN_JOBS} to {X.MOST_JOBS}"}), 400
         config_manager.set("music_apps.transcode_slots", slots)
-    _audit("music_apps_settings", detail=json.dumps({"bridge": bridge, "format": fmt, "slots": slots},
+    if "on_the_fly_enabled" in body:
+        config_manager.set("music_apps.on_the_fly_enabled", bool(body["on_the_fly_enabled"]))
+    if "on_the_fly_ttl_days" in body:
+        ttl = body["on_the_fly_ttl_days"]
+        if isinstance(ttl, bool) or not isinstance(ttl, int) or not OTF.MIN_TTL_DAYS <= ttl <= OTF.MAX_TTL_DAYS:
+            return jsonify({"success": False,
+                            "error": f"Keep temporary files for: pick {OTF.MIN_TTL_DAYS} to {OTF.MAX_TTL_DAYS} days"}), 400
+        config_manager.set("music_apps.on_the_fly_ttl_days", ttl)
+    if "show_daily_mixes" in body:
+        config_manager.set("music_apps.show_daily_mixes", bool(body["show_daily_mixes"]))
+    if "on_the_fly_promote_wishlist" in body:
+        config_manager.set("music_apps.on_the_fly_promote_wishlist", bool(body["on_the_fly_promote_wishlist"]))
+    _audit("music_apps_settings", detail=json.dumps({"bridge": bridge, "format": fmt, "slots": slots,
+                                                     "otf": body.get("on_the_fly_enabled")},
                                                     sort_keys=True)[:200])
     return music_apps_view()

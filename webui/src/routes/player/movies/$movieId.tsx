@@ -11,15 +11,18 @@ import {
   extrasQuery,
   movieDetailQuery,
   movieFilesQuery,
+  versionsQuery,
   progressLookupQuery,
   videoCatalogQuery,
 } from '../-player.api';
+import { ChaptersRow } from '../-ui/chapters-row';
 import { Comments } from '../-ui/comments';
 import { MoreButton } from '../-ui/context-menu';
 import {
   CollectionRail,
   DetailLayout,
   ExtrasVideos,
+  Reviews,
   Gallery,
   InfoPanel,
   Keywords,
@@ -44,7 +47,7 @@ import {
   money,
   Ratings,
 } from '../-ui/video-facts';
-import { CastRow, VersionPicker } from '../-ui/video-parts';
+import { CastRow, OtherLibraryCopies, VersionPicker } from '../-ui/video-parts';
 import { WatchlistButton } from '../-ui/watchlist';
 
 export const Route = createFileRoute('/player/movies/$movieId')({
@@ -58,6 +61,8 @@ function MoviePage() {
   const ok = sections.movies && Number.isFinite(id);
   const detail = useQuery({ ...movieDetailQuery(id), enabled: ok, retry: false });
   const files = useQuery({ ...movieFilesQuery(id), enabled: ok, retry: false });
+  // the same film in another library (the 4K one keeps its own row)
+  const copies = useQuery({ ...versionsQuery('movie', id), enabled: ok });
   const saved = useQuery({ ...progressLookupQuery('movie', [String(id)]), enabled: ok });
   const catalog = useQuery({ ...videoCatalogQuery(), enabled: ok });
   const extras = useQuery({ ...extrasQuery('movie', id), enabled: ok });
@@ -185,7 +190,17 @@ function MoviePage() {
                 <Keywords words={extras.data?.keywords} />
               </Section>
             ) : null}
+            {best ? (
+              <ChaptersRow
+                itemType="movie"
+                itemId={String(id)}
+                part={playFile}
+                duration={seconds}
+                onPlayAt={(t) => playItems([movieItem(m, playFile)], 0, { startAt: t })}
+              />
+            ) : null}
             <ExtrasVideos videos={extras.data?.videos} />
+            <Reviews extras={extras.data} />
             <CastRow cast={m.cast} />
             <CollectionRail collection={extras.data?.collection} owned={owned} selfTmdb={tmdbId} />
             <RelatedDiscoveryRails
@@ -216,6 +231,15 @@ function MoviePage() {
                   bare
                   value={version}
                   onChange={setVersion}
+                />
+                <OtherLibraryCopies
+                  versions={copies.data}
+                  currentId={id}
+                  onPlay={(v) =>
+                    playItems([
+                      movieItem({ id: v.item_id, title: m.title, year: m.year }, v.file_id),
+                    ])
+                  }
                 />
               </InfoPanel>
             ) : null}

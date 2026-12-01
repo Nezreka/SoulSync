@@ -184,6 +184,29 @@ def _soulseek_size_error(dl, src) -> str | None:
     return None
 
 
+def _drop_refused_soulseek_copy(db, dl: dict, upd: dict) -> bool:
+    """A finished Soulseek download refused as "Not an upgrade" will never be
+    imported: the library already holds as good a copy. Nothing seeds it, so
+    delete it instead of leaving it in the download folder, the way a finished
+    import reclaims its copy. Only a file inside the Soulseek download folder."""
+    if str(dl.get("source") or "").lower() != "soulseek" \
+            or not str(upd.get("error") or "").startswith("Not an upgrade"):
+        return False
+    from core.settings import config_manager
+    raw_root = str(config_manager.get("soulseek.download_path", "") or "").strip()
+    if not raw_root:
+        # realpath("") is the working directory: no setting means no folder to clean
+        return False
+    root = os.path.realpath(raw_root)
+    path = str(upd.get("dest_path") or "")
+    if not path or root in ("", "/") or not os.path.realpath(path).startswith(root + os.sep):
+        return False
+    _reclaim_source(path)
+    db.update_video_download(dl["id"], status="failed",
+                             error=str(upd.get("error")) + " · removed the download")
+    return True
+
+
 def _reclaim_source(path) -> None:
     """Remove a download copy AFTER its import row is persisted (best-effort)."""
     if not path:
@@ -1155,6 +1178,9 @@ def write_subtitles_for(db, dl, dest_path, settings, fs):
                 if key is not None:
                     db.subtitle_mark(video_kind, video_id, lang, "failed", hi=hi, forced=forced)
                 continue
+            # a human subtitle replaces an ai one for the same language
+            from core.video.subtitles.worker import _retire_ai
+            _retire_ai(db, dest_path, lang, pid, forced)
             if key is not None:
                 db.subtitle_mark(video_kind, video_id, lang, "have", hi=hi, forced=forced)
                 # the upgrade loop's baseline: without a scored history row
@@ -2331,6 +2357,8 @@ def _tick(db) -> bool:
                 # rejects (pack / wrong episode / not-an-upgrade) are NOT tagged.
                 if upd.get("_bad_release") and dl.get("username") and dl.get("filename"):
                     _blocklist_release(db, dl, upd.get("error") or "Bad release")
+                if upd.get("status") == "import_failed":
+                    _drop_refused_soulseek_copy(db, dl, upd)
             # The import placed the file and the row is persisted — NOW reclaim the
             # download copy. Reclaiming before the persist (the old order) meant a
             # restart in between left a correctly-placed library file with a stuck
@@ -2504,6 +2532,13 @@ def ensure_started(db_provider, *, wake: bool = True) -> None:
         _ensure_subtitles(db_provider)
     except Exception:  # noqa: BLE001 - subtitles never break the monitor
         logger.exception("subtitle worker failed to start")
+    # the ai subtitle queue: its own thread, so a long transcription never
+    # holds up the wanted loop. idle (a db poll every 30 s) with no jobs.
+    try:
+        from core.video.subtitles.ai.queue import ensure_started as _ensure_ai_subtitles
+        _ensure_ai_subtitles(db_provider)
+    except Exception:  # noqa: BLE001
+        logger.exception("ai subtitle queue failed to start")
 
 
 __all__ = ["process_download", "ensure_started"]

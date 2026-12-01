@@ -46,6 +46,9 @@ from typing import Any, Dict, List, Optional
 
 from core.automation.deps import AutomationDeps
 from core.automation.handlers._pipeline_shared import apply_sync_errors, run_sync_and_wishlist
+from utils.logging_config import get_logger
+
+logger = get_logger("automation.personalized_pipeline")
 
 
 # Sync state key prefix so personalized syncs don't collide with
@@ -115,6 +118,10 @@ def auto_personalized_pipeline(config: Dict[str, Any], deps: AutomationDeps) -> 
         )
 
         profile_id = deps.get_current_profile_id()
+        # rotating (#2351): the automation says, every run, whether what its
+        # playlists downloaded goes once it leaves them
+        if isinstance(config.get('rotating'), bool):
+            apply_rotating(manager, kinds_config, profile_id, config['rotating'])
         playload_payloads = _build_payloads_for_kinds(
             deps, manager, kinds_config, profile_id,
             automation_id=automation_id,
@@ -278,6 +285,28 @@ def _build_payloads_for_kinds(
             'sync_id': f'{_SYNC_ID_PREFIX}_{record.kind}_{record.variant or "_"}',
         })
     return payloads
+
+
+def apply_rotating(manager: Any, kinds_config: List[Dict[str, Any]], profile_id: int, on: bool) -> int:
+    """mark this automation's playlists rotating or not (#2351), and turn the
+    Expired Download Cleaner on when they are, the way a mirror's switch
+    does. how many playlists it set. never fails the run."""
+    from core.personalized.rotation import set_rotating
+    done = 0
+    for entry in kinds_config or []:
+        try:
+            record = manager.ensure_playlist(entry.get('kind'), entry.get('variant') or '', profile_id)
+            if set_rotating(manager.database, record.id, profile_id, on):
+                done += 1
+        except Exception as e:  # noqa: BLE001 - one bad kind skips only itself
+            logger.debug("rotating not set for %s: %s", entry, e)
+    if on and done:
+        try:
+            from api.mirrored_playlists import _ensure_cleaner_enabled
+            _ensure_cleaner_enabled()
+        except Exception as e:  # noqa: BLE001
+            logger.debug("cleaner not turned on for rotating playlists: %s", e)
+    return done
 
 
 def _track_to_sync_shape(track: Any) -> Dict[str, Any]:

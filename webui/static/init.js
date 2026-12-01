@@ -1058,6 +1058,7 @@ function pfNoDownloads(p) { return !!p && !p.is_admin && (p.can_download === fal
 // carry id/name/avatar/is_admin/has_pin/has_password, so everything past
 // that is optional.
 function profileMetaLine(p) {
+    if (p.is_guest) return 'Watch and listen';
     const bits = [];
     if (pfIsOwner(p)) bits.push('Owner');
     else if (p.is_admin) bits.push('Admin');
@@ -1311,15 +1312,20 @@ function pfCloseMenus(restoreFocus = true) {
 
 // arrow keys between items, escape and tab and outside clicks close
 function _pfWireMenu(menu, anchor, close) {
-    const items = () => Array.from(menu.querySelectorAll('[role="menuitem"]'));
+    const items = () => Array.from(menu.querySelectorAll('[role="menuitem"]')).filter(el => !el.hidden);
     const onKey = (e) => {
+        const inInput = document.activeElement && document.activeElement.tagName === 'INPUT' && menu.contains(document.activeElement);
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; }
+        if (inInput) {
+            if (e.key === 'ArrowDown') { e.preventDefault(); items()[0]?.focus(); }
+            return;
+        }
         const list = items();
         const index = list.indexOf(document.activeElement);
         if (e.key === 'ArrowDown') { e.preventDefault(); list[(index + 1) % list.length]?.focus(); }
         else if (e.key === 'ArrowUp') { e.preventDefault(); list[(index - 1 + list.length) % list.length]?.focus(); }
         else if (e.key === 'Home') { e.preventDefault(); list[0]?.focus(); }
         else if (e.key === 'End') { e.preventDefault(); list[list.length - 1]?.focus(); }
-        else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
         else if (e.key === 'Tab') { close(); }
     };
     const onDown = (e) => {
@@ -1342,7 +1348,8 @@ function _pfWireMenu(menu, anchor, close) {
         anchor.setAttribute('aria-expanded', 'false');
         if (restoreFocus && document.contains(anchor)) anchor.focus();
     };
-    setTimeout(() => items()[0]?.focus(), 0);
+    const search = menu.querySelector('.pf-menu-search');
+    setTimeout(() => (search || items()[0])?.focus(), 0);
 }
 
 // ── Picker ─────────────────────────────────────────────────────────────
@@ -1356,8 +1363,10 @@ function showProfilePicker(profiles, canCancel = false) {
 
     grid.innerHTML = '';
     pfPickerNote('');
-    // a turned-off profile is only there for admins, dimmed, to turn back on
-    _pfProfilesCache.filter(p => !p.disabled || isAdmin).forEach(p => {
+    // a turned-off profile is only there for admins, dimmed, to turn back on.
+    // the Guest is always the last tile
+    _pfProfilesCache.filter(p => !p.disabled || isAdmin)
+        .sort((a, b) => (a.is_guest ? 1 : 0) - (b.is_guest ? 1 : 0)).forEach(p => {
         const meta = p.disabled ? 'Off' : profileMetaLine(p);
         const isCurrent = !!(currentProfile && currentProfile.id === p.id);
         const tile = pfEl('button', {
@@ -1439,6 +1448,13 @@ async function handleProfileClick(profile, profileCount = 0) {
     // the server says no to a turned-off profile (admins still get in)
     if (profile.disabled && !profile.is_admin) {
         pfPickerNote('This profile is turned off');
+        return;
+    }
+    if (profile.is_guest) {
+        // never a pin or password: the admin turning it on was the yes
+        const ok = await selectProfile(profile.id);
+        if (ok) window.location.reload();
+        else pfPickerNote('Guest is turned off');
         return;
     }
     if (profileLoginMode && currentProfile) {
@@ -1817,32 +1833,66 @@ function openProfileQuickSwitch(button, profiles) {
     const label = (text, icon) => [pfEl('span', { html: icon, style: 'display:contents' }), pfEl('span', { class: 'pf-menu-item-text', text })];
 
     if (others.length) {
-        menu.append(pfEl('div', { class: 'pf-menu-label', text: 'SWITCH TO', 'aria-hidden': 'true' }));
-        others.forEach(p => {
+        // keep the user list inside its own scroll area so a big server's
+        // imported users never push edit/manage/sign out off the screen (#2338)
+        const switchWrap = pfEl('div', { class: 'pf-menu-switch' });
+        switchWrap.append(pfEl('div', { class: 'pf-menu-label', text: 'SWITCH TO', 'aria-hidden': 'true' }));
+        const scroll = pfEl('div', { class: 'pf-menu-scroll' });
+        const rows = others.map(p => {
             const meta = profileLoginMode ? 'Password' : (p.has_pin ? 'PIN' : '');
-            menu.append(item([
+            const btn = item([
                 pfAvatar(p, 'pf-avatar--sm'),
                 pfEl('span', { class: 'pf-menu-item-text' }, [
                     pfEl('span', { class: 'pf-menu-item-name', text: p.name }),
                     meta ? pfEl('span', { class: 'pf-menu-item-meta', text: meta }) : null,
                 ]),
-            ], () => handleProfileClick(p, profiles.length)));
+            ], () => handleProfileClick(p, profiles.length));
+            scroll.append(btn);
+            return { btn, name: String(p.name || '').toLowerCase() };
         });
-        menu.append(pfEl('div', { class: 'pf-menu-sep', role: 'separator' }));
+        if (others.length > 5) {
+            const empty = pfEl('div', { class: 'pf-menu-empty', text: 'No matching profiles' });
+            empty.hidden = true;
+            const search = pfEl('input', {
+                type: 'search',
+                class: 'pf-menu-search',
+                placeholder: `Search ${others.length} profiles…`,
+                'aria-label': 'Filter profiles',
+                autocomplete: 'off',
+            });
+            search.addEventListener('input', () => {
+                const q = search.value.trim().toLowerCase();
+                let visible = 0;
+                rows.forEach(({ btn, name }) => {
+                    const hit = !q || name.includes(q);
+                    btn.hidden = !hit;
+                    if (hit) visible += 1;
+                });
+                empty.hidden = visible > 0;
+            });
+            switchWrap.append(pfEl('div', { class: 'pf-menu-search-wrap' }, search));
+            scroll.append(empty);
+        }
+        switchWrap.append(scroll);
+        menu.append(switchWrap);
     }
-    menu.append(item(label('Edit my profile', PF_ICONS.edit), () => openProfileEditor({ mode: 'self' })));
+
+    const footer = pfEl('div', { class: 'pf-menu-footer' });
+    if (others.length) footer.append(pfEl('div', { class: 'pf-menu-sep', role: 'separator' }));
+    footer.append(item(label('Edit my profile', PF_ICONS.edit), () => openProfileEditor({ mode: 'self' })));
     // my account is the member's own media server login + music services;
     // the admin runs on the app's accounts, so it's theirs only
     if (!me.is_admin && typeof window.openMyAccountsModal === 'function') {
-        menu.append(item(label('Profile & account', PF_ICONS.user), () => window.openMyAccountsModal()));
+        footer.append(item(label('Profile & account', PF_ICONS.user), () => window.openMyAccountsModal()));
     }
     if (me.is_admin) {
-        menu.append(item(label('Manage profiles', PF_ICONS.people), () => openProfileManager()));
+        footer.append(item(label('Manage profiles', PF_ICONS.people), () => openProfileManager()));
     }
     if (profileLoginMode) {
-        menu.append(pfEl('div', { class: 'pf-menu-sep', role: 'separator' }));
-        menu.append(item(label('Sign out', PF_ICONS.signout), () => soulsyncLogout()));
+        footer.append(pfEl('div', { class: 'pf-menu-sep', role: 'separator' }));
+        footer.append(item(label('Sign out', PF_ICONS.signout), () => soulsyncLogout()));
     }
+    menu.append(footer);
 
     document.body.append(menu);
     const rect = button.getBoundingClientRect();
@@ -2076,8 +2126,16 @@ function _pfSidesOf(p) {
 }
 
 function _pfRoleLine(p) {
+    if (p.is_guest) return 'Built-in';
     if (pfIsOwner(p)) return 'Owner';
     return p.is_admin ? 'Admin' : 'Member';
+}
+
+// the Guest's card: who it's for, and that it leaves no trace
+function isOffGuestWords(p) {
+    return p.disabled
+        ? 'Off. Turn it on to let people without a profile watch and listen.'
+        : 'For people without a profile. Watches and listens, records nothing, no PIN.';
 }
 
 function _pfSummary(p, loginMode) {
@@ -2269,7 +2327,9 @@ function _pfManageCard(p, loginMode) {
     const isSelf = me.id === p.id;
     // profile 1 is only ever changed by itself
     const canEdit = !pfIsOwner(p) || pfIsOwner(me);
-    const summary = _pfSummary(p, loginMode && !p.is_admin);
+    const summary = p.is_guest
+        ? { text: isOffGuestWords(p) }
+        : _pfSummary(p, loginMode && !p.is_admin);
     const isOff = !!p.disabled;
     const role = pfEl('span', { class: 'pf-card-role' }, [
         _pfRoleLine(p),
@@ -2294,15 +2354,16 @@ function _pfManageCard(p, loginMode) {
 
     const items = [];
     if (canEdit) items.push({ label: 'Edit', icon: PF_ICONS.edit, run: () => openProfileEditor({ mode: isSelf ? 'self' : 'edit', profile: p }) });
-    if (!isSelf && !pfIsOwner(p) && p.has_pin) items.push({ label: 'Reset PIN', run: () => resetProfilePin(p) });
-    if (!isSelf && !p.is_admin) items.push({ label: p.has_password ? 'Change login password' : 'Set login password', run: () => openProfilePasswordModal(p) });
+    if (!isSelf && !pfIsOwner(p) && p.has_pin && !p.is_guest) items.push({ label: 'Reset PIN', run: () => resetProfilePin(p) });
+    if (!isSelf && !p.is_admin && !p.is_guest) items.push({ label: p.has_password ? 'Change login password' : 'Set login password', run: () => openProfilePasswordModal(p) });
     items.push({ label: 'Devices', icon: PF_ICONS.devices, run: () => openProfileDevices(p) });
     if (canEdit) items.push({ label: isSelf ? 'Sign out other devices' : 'Sign out everywhere', icon: PF_ICONS.signout, run: () => signOutProfileEverywhere(p) });
     // the owner and yourself can't be turned off: that would lock the door
     if (!isSelf && !pfIsOwner(p)) {
         items.push({ label: isOff ? 'Turn back on' : 'Turn off', icon: PF_ICONS.power, run: () => setProfileDisabled(p, !isOff) });
     }
-    if (!isSelf && !pfIsOwner(p)) {
+    // the Guest is turned off, never deleted
+    if (!isSelf && !pfIsOwner(p) && !p.is_guest) {
         if (items.length) items.push('sep');
         items.push({ label: 'Delete', danger: true, run: () => deleteProfile(p) });
     }

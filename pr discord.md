@@ -1,29 +1,20 @@
-**SoulSync 3.7.0 is out** :musical_note:
+**SoulSync 3.7.1 is out** :musical_note:
 
-**SoulSync now has its own player.** Your movies, TV, music, YouTube, audiobooks, podcasts and live guide, straight from your server, like a Plex or Jellyfin player. Open it with **Open the player** at the top of the sidebar. The first time, an admin runs a short setup: name the server, sort folders into libraries (4K, Kids, Anime) and choose who sees what. Every profile arranges its own rows.
+**Live TV & DVR.** HDHomeRun, M3U/IPTV and XMLTV with a shared HLS relay, timeshift pause/rewind and DVR rules that record into your library.
 
-**The app.** The player on Android phones, tablets and TV, with offline downloads. Pair it by scanning the QR in Settings, Devices.
-Repo: <https://github.com/Nezreka/soulsync-mobile-app>
-APK: <https://github.com/Nezreka/soulsync-mobile-app/releases/latest>
+**Transcoding & AI subtitles.** Real GPU transcoding with CPU fallback, HLS quality switching with HDR tonemapping, Trickplay previews, skip intro/recap/credits, and a Whisper subtitle queue with auto-sync and translation.
 
-**Notifications.** New episodes, good new films, requests and more, per profile, with quiet hours.
+**Music analysis.** Waveforms, BPM/key, Sweet Fades, Sonic Radio and ReplayGain levelling, plus holiday music in season (#2332) and genres that roll up to their parent (#2373).
 
-**Skip intro, parties and casting.** Skip intro from the file's chapters, watch parties, and Chromecast that plays anything.
+**Reactions & Send to.** React while you watch with animated emoji, see when others reacted on the seek bar, and send anyone a title or one moment in it with a note. Comments get reactions and replies.
 
-**Video without a media server.** SoulSync Standalone scans your movie and TV folders itself, and Plex and Jellyfin can run as one library.
+**The player.** Plex-style title pages, Play version, a Guest profile, Play on (your phone drives the TV), two-way Plex/Jellyfin Continue Watching, and auto-play next.
 
-**Backups.** One Backups page, every database covered, a restore that checks first, and a repair for a damaged database. "Keep 5" keeping only one is fixed.
+**Player App 0.6.0.** Picture in picture, home screen widgets, Android Auto, Play on, skip intro, voice search, reactions and Send to on Android and Shield TV.
+<https://github.com/Nezreka/soulsync-mobile-app/releases/latest>
 
-**Requests and people.** A playlist's songs are one request (#2302) and members can ask for a feature (#2304).
+**Playlists & downloads.** Your playlist order reaches the server (#2374), rotating personalized playlists (#2351), Apple Music ID matching (#2377), pipelines for every profile (#2378), multiple download clients (#2336) and Subsonic streaming (#2341).
 
-**Playlists.** Search public playlists by name (#2305), sync several at once with or without downloading (#2309), and songs only YouTube has download from their own video (#2306).
-
-**Search.** Identify a song by listening (thanks Jygijiji).
-
-**Downloads.** Four ways a download could lose a file are closed, and deep verify can catch fake lossless (off by default).
-
-**Extension 0.3.0.** Faster, more accurate badges: <https://github.com/Nezreka/soulsync-extension/releases/tag/v0.3.0>
-
-**Thanks** to savemosca, EffakT, PapaBearDoes, TaunGadd, jonjomckay, adityaanikam and Jygijiji for their PRs.
+**Fixes.** Re-tag findings that close (#2381, #2383), the cleaner keeps hand-picked songs (#2382), a gated remote access port, and fixes across #2327 to #2383.
 
 Full notes on GitHub.

@@ -325,6 +325,31 @@ def apply_group_overrides(candidates: List[Dict[str, Any]],
     return candidates or []
 
 
+def apply_refused_releases(candidates: List[Dict[str, Any]], refused: set) -> List[Dict[str, Any]]:
+    """Mark releases this title already downloaded and refused at import as
+    rejected. ``refused`` = {(username, filename)} from the download history."""
+    if not refused:
+        return candidates or []
+    for c in candidates or []:
+        if c.get("accepted") and (c.get("username"), c.get("filename")) in refused:
+            c["accepted"] = False
+            c["rejected"] = "already downloaded for this title and refused at import"
+    return candidates or []
+
+
+def _refused_for_item(item: Dict[str, Any], media_type: str) -> set:
+    """The refused pairs for this wished item. Best-effort: a read failure is no filter."""
+    try:
+        from api.video import get_video_db
+        if media_type == "movie":
+            return get_video_db().refused_release_pairs(item.get("tmdb_id"))
+        return get_video_db().refused_release_pairs(
+            item.get("show_tmdb_id"), item.get("season_number"), item.get("episode_number"))
+    except Exception:   # noqa: BLE001 - an assist, never blocks a search
+        logger.debug("refused-release lookup failed", exc_info=True)
+        return set()
+
+
 def item_key(item: Dict[str, Any], media_type: str) -> tuple:
     """Stable identity for de-duping a wished item against active downloads."""
     if media_type == "movie":
@@ -507,6 +532,20 @@ def tmdb_identity(kind: str, tmdb_id: Any) -> Dict[str, Any]:
 # TMDB's own (english) name and the original-language one. each extra name
 # is one more text query per search, so this stays small
 MAX_SEARCH_TITLES = 3
+# and at most this many more, the names the countries you picked know the
+# title by (#2367)
+MAX_REGIONAL_TITLES = 2
+
+
+def _alt_title_countries() -> List[str]:
+    """the countries whose titles a search asks under too (Downloads
+    settings, #2367). [] when unset or unreadable"""
+    try:
+        from api.video import get_video_db
+        from core.video.download_config import normalize_countries
+        return normalize_countries(get_video_db().get_setting("alt_title_countries"))
+    except Exception:   # noqa: BLE001 - an extra name is an assist, never a blocker
+        return []
 
 
 def search_titles(primary: Any, kind: str, tmdb_id: Any) -> List[str]:
@@ -528,7 +567,19 @@ def search_titles(primary: Any, kind: str, tmdb_id: Any) -> List[str]:
             out.append(t)
         if len(out) >= MAX_SEARCH_TITLES:
             break
-    return out
+    # the names the countries you picked know it by (#2367): private
+    # trackers index "Dragons", not "How to Train Your Dragon". asked
+    # right after the library's own name, so they're never the ones cut
+    regional = ident.get("regional") if isinstance(ident.get("regional"), dict) else {}
+    extra = []
+    for country in _alt_title_countries():
+        for t in regional.get(country) or []:
+            t = str(t or "").strip()
+            key = normalize_title(t) if t else ""
+            if t and key and key not in seen and len(extra) < MAX_REGIONAL_TITLES:
+                seen.add(key)
+                extra.append(t)
+    return out[:1] + extra + out[1:]
 
 
 _TITLE_YEAR = re.compile(r"\((\d{4})\)\s*$")
@@ -1017,11 +1068,12 @@ def _search_one_source(source: str, item: Dict[str, Any], media_type: str):
     else:
         return None, "unsupported source %r" % source
     alt = ctx_alt(ctx)
+    pack_ep_cnt = len(item.get("_pack_members") or []) or None
     cands = _evaluate_hits(hits, profile, ctx["scope"], ctx.get("season"), ctx.get("episode"),
                            want_year=ctx.get("year"),
                            want_title=ctx.get("titles") or ctx.get("title"),
                            want_date=ctx.get("air_date"), want_absolute=ctx.get("absolute"),
-                           want_alt=alt)
+                           want_alt=alt, pack_episode_count=pack_ep_cnt)
     for c in cands:
         if source == "torrent" and str(c.get("indexer_id") or "").lower() == "extto":
             c["source"] = "extto"
@@ -1117,9 +1169,11 @@ def _default_search(item: Dict[str, Any], media_type: str):
     snapshot: Dict[str, Any] = {"chain": list(chain), "sources": {}}
     item["_source_snapshot"] = snapshot
     overrides = title_overrides_for_item(item, media_type)
+    refused = _refused_for_item(item, media_type)
     for src in chain:
         cands, err = _search_one_source(src, item, media_type)
         cands = apply_group_overrides(cands, overrides) if cands is not None else None
+        cands = apply_refused_releases(cands, refused) if cands is not None else None
         snapshot["sources"][src] = source_outcome(cands, err)
         if cands is None:
             skips.append("%s skipped — %s" % (src, err or "search didn't run"))
@@ -1170,8 +1224,35 @@ def item_source_chain(item: Dict[str, Any], media_type: str, chain: List[str]) -
 
 
 def _pack_preference_for(item: Dict[str, Any]) -> str:
-    """This show's season-pack preference: auto | prefer | never."""
+    """This show's season-pack preference: auto | prefer | prefer_packs | prefer_episodes | packs_only | episodes_only | never."""
     return str(title_overrides_for_item(item, "episode").get("pack_preference") or "auto")
+
+
+def _effective_pack_mode(item: Dict[str, Any], config: Dict[str, Any], profile: Optional[Dict[str, Any]] = None) -> str:
+    """Resolve effective season pack mode (#2345):
+    prefer_packs | prefer_episodes | packs_only | episodes_only."""
+    aliases = {"prefer": "prefer_packs", "never": "episodes_only"}
+    show_pref = aliases.get(_pack_preference_for(item), _pack_preference_for(item))
+    if show_pref in ("prefer_packs", "prefer_episodes", "packs_only", "episodes_only"):
+        return show_pref
+    if isinstance(profile, dict):
+        prof_pref = aliases.get(str(profile.get("season_pack_preference") or ""),
+                                str(profile.get("season_pack_preference") or ""))
+        if prof_pref in ("prefer_packs", "prefer_episodes", "packs_only", "episodes_only"):
+            return prof_pref
+    return "prefer_packs" if config.get("season_pack_first", True) is not False else "episodes_only"
+
+
+def _effective_pack_min_missing(config: Dict[str, Any], profile: Optional[Dict[str, Any]] = None) -> int:
+    if isinstance(profile, dict) and profile.get("season_pack_min_missing"):
+        try:
+            return max(1, int(profile["season_pack_min_missing"]))
+        except (TypeError, ValueError):
+            pass
+    try:
+        return max(1, int(config.get("season_pack_min_missing", MIN_SEASON_PACK_EPISODES)))
+    except (TypeError, ValueError):
+        return MIN_SEASON_PACK_EPISODES
 
 
 def _default_enqueue(item: Dict[str, Any], best: Dict[str, Any], candidates: List[Dict[str, Any]],
@@ -1458,17 +1539,32 @@ def auto_video_process_wishlist(
         active = set(active_keys(media_type) or set())
         todo = [it for it in items if item_key(it, media_type) not in active]
         if media_type == "episode":
-            # Global setting, overridable per show: 'never' keeps that show on the
-            # per-episode path even when packs are on, 'prefer' reaches for a pack
-            # even when they are globally off.
-            pack_on = config.get("season_pack_first", True) is not False
-            packable = [it for it in todo
-                        if _pack_preference_for(it) == "prefer"
-                        or (pack_on and _pack_preference_for(it) != "never")]
+            # Resolve per-show override → quality profile preference → global config (#2345).
+            _profile_for_pack = None
+            try:
+                from api.video import get_video_db as _pack_db
+                from core.video.quality_profile import load_for_item as _pack_profile
+                _pdb = _pack_db()
+                _profile_for_pack = lambda row: _pack_profile(_pdb, row)  # noqa: E731
+            except Exception:  # noqa: BLE001
+                _profile_for_pack = lambda row: None  # noqa: E731
+            packable_by_min: Dict[tuple, List[Dict[str, Any]]] = {}
+            for it in todo:
+                prof = _profile_for_pack(it)
+                mode = _effective_pack_mode(it, config, prof)
+                if mode in ("prefer_packs", "packs_only"):
+                    min_m = _effective_pack_min_missing(config, prof)
+                    packable_by_min.setdefault((min_m, mode == "packs_only"), []).append(it)
+            packs = []
+            for (min_m, is_only), group in packable_by_min.items():
+                built = season_pack_requests(group, active, min_m)
+                if is_only:
+                    for p in built:
+                        p["_pack_only"] = True
+                packs.extend(built)
         else:
-            packable = []
-        if packable:
-            packs = season_pack_requests(packable, active, config.get("season_pack_min_missing", MIN_SEASON_PACK_EPISODES))
+            packs = []
+        if packs:
             covered = {("episode", str(p.get("show_tmdb_id")), int(s), int(e))
                        for p in packs for s, e in (p.get("_pack_members") or [])}
             todo = packs + [it for it in todo if item_key(it, media_type) not in covered]
@@ -1660,7 +1756,7 @@ def auto_video_process_wishlist(
             # this run. Before, the pack's "Not a full-season pack" verdict was
             # stamped on every member and they were never searched on their own,
             # so a season with plenty of single-episode releases sat untouched.
-            fall_back = (it.get("_pack_rows") and not ok and not didnt_run
+            fall_back = (it.get("_pack_rows") and not it.get("_pack_only") and not ok and not didnt_run
                          and not budget_deferred and not stop_requested(gen))
             if fall_back:
                 rows = list(it["_pack_rows"])

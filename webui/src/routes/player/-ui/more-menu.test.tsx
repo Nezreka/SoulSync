@@ -232,6 +232,6 @@ describe('a page’s ⋯', () => {
       within(menu())
         .getAllByRole('menuitem')
         .map((b) => b.textContent),
-    ).toEqual(['Download', 'Info', 'Report an issue']);
+    ).toEqual(['Add to video playlist', 'Download', 'Info', 'Report an issue']);
   });
 });

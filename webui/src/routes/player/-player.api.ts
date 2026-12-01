@@ -1,7 +1,9 @@
 import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 
 import { apiClient, readJson, refusalText } from '@/app/api-client';
+import { appURL } from '@/platform/url-base';
 
+import type { Chapter } from './-engine/types';
 import type { HomeLayout, LayoutCatalog } from './-lib/home-layout';
 import type { ServerPremiere } from './-lib/premieres';
 import type { ServerResume } from './-lib/rails';
@@ -18,8 +20,14 @@ import type {
   MovieDetail,
   MovieLibraryPayload,
   OwnedBook,
+  Moments,
   Pagination,
   PlayerProfile,
+  Share,
+  ShareItem,
+  SocialHome,
+  SocialPerson,
+  SocialPrefs,
   Person,
   PodcastShow,
   PodcastSub,
@@ -38,6 +46,12 @@ import { setGuideClock } from './-lib/schedule';
 const MINUTE = 60_000;
 
 // ── progress (the player's own store) ──────────────────────────────────
+
+/** the name Settings picks to show (#2367). the player only shows a title,
+ *  it never searches with one, so the detail's title is that name here */
+function shownTitle<T extends { title?: string | null; display_title?: string | null }>(d: T): T {
+  return d && d.display_title ? { ...d, title: d.display_title } : d;
+}
 
 export const continueQuery = (itemTypes: string[] = []) =>
   queryOptions({
@@ -167,6 +181,18 @@ export const albumsQuery = (opts: {
           },
         })
         .json<{ albums?: LibAlbum[]; pagination?: Pagination }>(),
+    staleTime: 2 * MINUTE,
+  });
+
+/** home's Recently Added Music: the newest albums you own off the added
+ *  index (the album list sorted by added took 17s cold on a big library) */
+export const recentAlbumsQuery = (limit = 50) =>
+  queryOptions({
+    queryKey: ['player', 'music', 'recent-albums', limit],
+    queryFn: () =>
+      apiClient
+        .get('library/v2/recent-albums', { searchParams: { limit } })
+        .json<{ albums?: LibAlbum[] }>(),
     staleTime: 2 * MINUTE,
   });
 
@@ -417,13 +443,22 @@ export type PlayerAccentColor = 'emerald' | 'violet' | 'ocean' | 'amber' | 'rose
 export type CommercialEra = 'auto' | '70s' | '80s' | '90s' | '2000s' | 'kids' | 'mix';
 export type CommercialMode = 'short' | 'cable';
 
+/** what happens at an intro, credits or a recap: a button, skipped on its own, or nothing */
+export type SkipMode = 'ask' | 'auto' | 'never';
+
 export interface PlayerSettings {
   share_activity: boolean;
   autoplay_next: boolean;
   still_watching_after: number;
+  skip_intro?: SkipMode;
+  skip_credits?: SkipMode;
+  skip_recap?: SkipMode;
+  /** the next episode counts down from where the credits start */
+  next_at_credits?: boolean;
   show_movie_ratings: boolean;
   show_tv_episode_count: boolean;
   show_year_on_cards: boolean;
+  show_episode_badges?: boolean;
   accent_color?: PlayerAccentColor;
   commercials_enabled?: boolean;
   commercials_era?: CommercialEra;
@@ -432,6 +467,16 @@ export interface PlayerSettings {
   sidebar_order?: string[];
   /** places left out of the sidebar */
   sidebar_hidden?: string[];
+  /** volume levelling for music (smart: album gain while an album plays in order) */
+  loudness_mode?: 'off' | 'track' | 'album' | 'smart';
+  /** the loudness levelled music plays at, LUFS */
+  loudness_target?: number;
+  /** dB on top of levelling */
+  loudness_preamp?: number;
+  /** never turn a song up past where its peak distorts */
+  loudness_prevent_clipping?: boolean;
+  /** level very quiet or very loud videos */
+  video_loudness?: boolean;
 }
 
 export interface CommercialClip {
@@ -762,6 +807,12 @@ export interface Note {
   mine: boolean;
   created_at: number;
   edited_at: number | null;
+  /** a reply's comment; null on a comment */
+  parent_id?: number | null;
+  /** a comment's reactions, by reaction id: how many */
+  reactions?: Record<string, number>;
+  /** the ones of those that are yours */
+  my_reactions?: string[];
 }
 
 export const notesQuery = (itemType: string, itemId: string) =>
@@ -780,7 +831,7 @@ export const noteEdits = {
   add: async (
     itemType: string,
     itemId: string,
-    note: { body?: string; at?: number; shared?: boolean },
+    note: { body?: string; at?: number; shared?: boolean; parent_id?: number },
   ) =>
     (
       await apiClient
@@ -790,7 +841,109 @@ export const noteEdits = {
   edit: async (id: number, changes: { body?: string; shared?: boolean }) =>
     (await apiClient.patch(`player/note/${id}`, { json: changes }).json<{ note: Note }>()).note,
   remove: async (id: number) => apiClient.delete(`player/note/${id}`).json(),
+  /** add or take back a reaction on a comment or a reply */
+  react: async (id: number, emoji: string) =>
+    apiClient
+      .post(`player/note/${id}/react`, { json: { emoji } })
+      .json<{ reactions: Record<string, number>; my_reactions: string[] }>(),
 };
+
+// ── the social layer: reactions at moments, send to, sent to you ──────
+
+export const socialQuery = () =>
+  queryOptions({
+    queryKey: ['player', 'social'],
+    queryFn: async () => apiClient.get('player/social').json<SocialHome>(),
+    staleTime: 5 * MINUTE,
+  });
+
+export const saveSocialPrefs = async (changes: Partial<SocialPrefs>) =>
+  (await apiClient.put('player/social/prefs', { json: changes }).json<{ prefs: SocialPrefs }>())
+    .prefs;
+
+/** how finely the heat line is cut */
+export const HEAT_BUCKETS = 160;
+
+export const momentsQuery = (itemType: string, itemId: string, duration?: number | null) =>
+  queryOptions({
+    queryKey: ['player', 'moments', itemType, itemId, duration ? Math.round(duration) : 0],
+    queryFn: async () => {
+      const search: Record<string, string | number> = {};
+      if (duration && duration > 0) {
+        search.duration = Math.round(duration);
+        search.buckets = HEAT_BUCKETS;
+      }
+      return apiClient
+        .get(`player/social/moments/${itemType}/${encodeURIComponent(itemId)}`, {
+          searchParams: search,
+        })
+        .json<Moments>();
+    },
+    staleTime: 30_000,
+  });
+
+export const reactAt = async (itemType: string, itemId: string, at: number, emoji: string) =>
+  (
+    await apiClient
+      .post(`player/social/react/${itemType}/${encodeURIComponent(itemId)}`, {
+        json: { at, emoji },
+      })
+      .json<{ reaction: { id: number; at: number; emoji: string; merged: boolean } }>()
+  ).reaction;
+
+export const socialPeopleQuery = () =>
+  queryOptions({
+    queryKey: ['player', 'social', 'people'],
+    queryFn: async () =>
+      (await apiClient.get('player/social/people').json<{ people: SocialPerson[] }>()).people,
+    staleTime: MINUTE,
+  });
+
+export interface SendResult {
+  sent: number;
+  to: string[];
+  skipped: string[];
+}
+
+/** send a title, or a moment in it; a refusal throws with the server's words */
+export const sendShare = async (body: {
+  to: number[];
+  item: ShareItem;
+  at?: number | null;
+  message?: string;
+  emoji?: string | null;
+}): Promise<SendResult> => {
+  try {
+    return await apiClient.post('player/social/send', { json: body }).json<SendResult>();
+  } catch (e) {
+    throw new Error(await refusalText(e, "That didn't send. Try again."));
+  }
+};
+
+export const inboxQuery = () =>
+  queryOptions({
+    queryKey: ['player', 'social', 'inbox'],
+    queryFn: async () =>
+      apiClient.get('player/social/inbox').json<{ shares: Share[]; unseen: number }>(),
+    staleTime: MINUTE,
+  });
+
+export const shareQuery = (id: number) =>
+  queryOptions({
+    queryKey: ['player', 'social', 'share', id],
+    queryFn: async () =>
+      apiClient.get(`player/social/share/${id}`).json<{ share: Share; mine: boolean }>(),
+    staleTime: 30_000,
+  });
+
+export const replyToShare = async (id: number, emoji: string) =>
+  (
+    await apiClient
+      .post(`player/social/share/${id}/reply`, { json: { emoji } })
+      .json<{ share: Share }>()
+  ).share;
+
+export const hideShare = async (id: number) => apiClient.delete(`player/social/share/${id}`).json();
 
 // ── an artist's most played songs ─────────────────────────────────────
 
@@ -954,7 +1107,7 @@ export const lyricsQuery = (trackId: string) =>
 export const movieDetailQuery = (id: number) =>
   queryOptions({
     queryKey: ['player', 'movie', id],
-    queryFn: () => apiClient.get(`video/detail/movie/${id}`).json<MovieDetail>(),
+    queryFn: () => apiClient.get(`video/detail/movie/${id}`).json<MovieDetail>().then(shownTitle),
     staleTime: 2 * MINUTE,
   });
 
@@ -965,10 +1118,38 @@ export const movieFilesQuery = (id: number) =>
     staleTime: 2 * MINUTE,
   });
 
+/** one copy of a title, in any library (core/player/versions.py) */
+export interface TitleVersion {
+  item_id: number;
+  file_id: number;
+  height: number | null;
+  resolution: string | null;
+  video_codec: string | null;
+  audio_codec: string | null;
+  dynamic_range: string | null;
+  audio_channels: number | null;
+  atmos: boolean;
+  edition: string | null;
+  size_bytes: number | null;
+  library: string | null;
+  file_name: string | null;
+}
+
+/** every copy of a movie or episode, the 4K library's too, best first */
+export const versionsQuery = (kind: 'movie' | 'episode', id: number) =>
+  queryOptions({
+    queryKey: ['player', 'versions', kind, id],
+    queryFn: async () =>
+      (await apiClient.get(`player/versions/${kind}/${id}`).json<{ versions?: TitleVersion[] }>())
+        .versions ?? [],
+    staleTime: 2 * MINUTE,
+    retry: false,
+  });
+
 export const showDetailQuery = (id: number) =>
   queryOptions({
     queryKey: ['player', 'show', id],
-    queryFn: () => apiClient.get(`video/detail/show/${id}`).json<ShowDetail>(),
+    queryFn: () => apiClient.get(`video/detail/show/${id}`).json<ShowDetail>().then(shownTitle),
     staleTime: 2 * MINUTE,
   });
 
@@ -1710,6 +1891,26 @@ export const playableQuery = (itemType: string, itemId: string) =>
       await apiClient
         .get(`player/playable/${itemType}/${encodeURIComponent(itemId)}`)
         .json<{ duration?: number; chapters?: { start: number; title: string }[] }>(),
+    staleTime: 10 * MINUTE,
+    retry: false,
+  });
+
+/**
+ * a movie's or an episode's chapters with their pictures, for its detail
+ * page. the server answers from what it already knows (never reads the file),
+ * so it's instant; none until the file's been played or its pictures made.
+ */
+export const chaptersQuery = (itemType: string, itemId: string, part?: number | string | null) =>
+  queryOptions({
+    queryKey: ['player', 'chapters', itemType, itemId, part ?? null],
+    queryFn: async () => {
+      const body = await apiClient
+        .get(`player/chapters/${itemType}/${encodeURIComponent(itemId)}`, {
+          searchParams: part ? { part: String(part) } : {},
+        })
+        .json<{ chapters?: Chapter[] }>();
+      return (body.chapters ?? []).map((c) => ({ ...c, thumb: c.thumb ? appURL(c.thumb) : null }));
+    },
     staleTime: 10 * MINUTE,
     retry: false,
   });

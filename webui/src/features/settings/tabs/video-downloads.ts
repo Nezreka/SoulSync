@@ -52,9 +52,10 @@ export function downloadsBody(c: DownloadsConfig) {
     seed_overrides: c.seed_overrides || {},
     usenet_remove_completed: str('usenet_remove_completed') || 'off',
     redownload_failed: c.redownload_failed !== false,
+    alt_title_countries: c.alt_title_countries,
   };
   // the extra folders: their list arrived with the load, else they are left alone
-  for (const k of ['movies_additional_paths', 'tv_additional_paths'])
+  for (const k of ['movies_additional_paths', 'tv_additional_paths', 'alt_title_countries'])
     if (!Array.isArray(body[k])) delete body[k];
   return body;
 }

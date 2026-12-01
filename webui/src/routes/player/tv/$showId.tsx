@@ -12,6 +12,7 @@ import { rankVersions, resolutionLabel } from '../-lib/video';
 import {
   episodeExtraQuery,
   extrasQuery,
+  playerSettingsQuery,
   progressLookupQuery,
   requestOptionsQuery,
   requestTitle,
@@ -26,6 +27,7 @@ import { MoreButton, openContextMenu, type ContextMenuTarget } from '../-ui/cont
 import {
   DetailLayout,
   ExtrasVideos,
+  Reviews,
   Gallery,
   InfoPanel,
   Keywords,
@@ -108,6 +110,8 @@ function EpisodeRow({
   }, [autoExpand]);
   const [reqBusy, setReqBusy] = useState(false);
   const [reqResult, setReqResult] = useState<RequestResult | null>(null);
+  // runtime on the picture only with the episode badges setting (the row below says it anyway)
+  const badges = useQuery(playerSettingsQuery()).data?.settings?.show_episode_badges ?? false;
   const epExtra = useQuery({
     ...episodeExtraQuery(showTmdbId ?? 0, seasonNumber, episode.episode_number),
     enabled: expanded && !!showTmdbId && showTmdbId > 0,
@@ -131,6 +135,8 @@ function EpisodeRow({
   const epCrew = epExtra.data?.crew ?? [];
   const epCode = `S${String(seasonNumber).padStart(2, '0')}E${String(episode.episode_number).padStart(2, '0')}`;
   const epIssueTitle = `${showTitle} · ${epCode}${episode.title ? ` — ${episode.title}` : ''}`;
+  // not owned and not aired yet: a date after today, or no date at all
+  const upcoming = !owned && (!episode.air_date || episode.air_date.slice(0, 10) > todayIso());
   const canRequestEpisode = !owned && !!showTmdbId && showTmdbId > 0 && requestMode !== 'none';
   const handleRequestEpisode = async () => {
     if (!canRequestEpisode || !showTmdbId || reqBusy) return;
@@ -198,6 +204,7 @@ function EpisodeRow({
       data-expanded={expanded ? 'true' : undefined}
       data-watched={episode.watched ? 'true' : undefined}
       data-missing={owned ? undefined : 'true'}
+      data-upcoming={upcoming ? 'true' : undefined}
     >
       <div
         className={s.episodeHeader}
@@ -248,9 +255,16 @@ function EpisodeRow({
               ▶
             </span>
           ) : (
-            <span className={s.episodeMissingPill}>MISSING</span>
+            // not aired yet reads differently from aired-but-missing
+            <span className={s.episodeMissingPill} data-state={upcoming ? 'upcoming' : 'missing'}>
+              {upcoming
+                ? episode.air_date
+                  ? `AIRS ${shortDate(episode.air_date).toUpperCase()}`
+                  : 'NOT AIRED YET'
+                : 'MISSING'}
+            </span>
           )}
-          {seconds ? (
+          {badges && seconds ? (
             <span className={s.episodeRuntimeBadge}>{Math.max(1, Math.round(seconds / 60))}m</span>
           ) : null}
           {done !== undefined ? (
@@ -263,10 +277,12 @@ function EpisodeRow({
           <span className={s.rowTitle}>{episode.title || `Episode ${episode.episode_number}`}</span>
           <span className={s.rowSub}>
             {[
-              shortDate(episode.air_date),
+              upcoming && episode.air_date
+                ? `Airs ${shortDate(episode.air_date)}`
+                : shortDate(episode.air_date),
               episode.rating ? `★ ${episode.rating.toFixed(1)}` : '',
               best?.resolution ? resolutionLabel(best.resolution) : '',
-              owned ? '' : 'Not in library',
+              owned || upcoming ? '' : 'Not in library',
             ]
               .filter(Boolean)
               .join(' · ')}
@@ -764,6 +780,7 @@ function ShowPage() {
               </div>
             </Section>
             <ExtrasVideos videos={extras.data?.videos} />
+            <Reviews extras={extras.data} />
             <CastRow cast={show.cast} />
             <RelatedDiscoveryRails
               kind="show"
@@ -834,4 +851,10 @@ function ShowPage() {
       />
     </>
   );
+}
+
+/** today as yyyy-mm-dd in local time, to compare with an episode's air date */
+function todayIso(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }

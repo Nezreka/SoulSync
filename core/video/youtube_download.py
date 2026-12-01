@@ -646,8 +646,8 @@ def process_youtube_download(
         # names the fix, because that one is almost always a stale yt-dlp. The RAW text
         # is kept in the archived row: the strike weighting reads it, so replacing it
         # here would break the "not released yet doesn't count" rule.
-        from core.video.youtube_errors import human_reason
-        err = human_reason(raw) or raw
+        from core.youtube_errors import human_reason, plain_error
+        err = human_reason(raw) or plain_error(raw)
         completed = now()
         update_row(dl.get("id"), status="failed", error=err, completed_at=completed)
         archive(dl, {"status": "failed", "error": raw, "completed_at": completed})

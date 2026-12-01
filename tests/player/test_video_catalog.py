@@ -107,6 +107,33 @@ def test_recent_episodes_newest_first(conn):
     assert [e["id"] for e in catalog.recent_episodes(conn)] == [1001, 1000]
 
 
+def _season_poster(conn):
+    conn.execute("UPDATE seasons SET poster_url='/s.jpg' WHERE id=100")
+    conn.execute("CREATE TABLE IF NOT EXISTS overlay_apply (kind TEXT, item_id INTEGER, "
+                 "template_id INTEGER, base_sha TEXT, values_sig TEXT, applied_at TEXT, "
+                 "plex_poster_key TEXT)")
+
+
+def test_a_recent_episode_shows_its_season_poster(conn):
+    _season_poster(conn)
+    assert {e["has_season_poster"] for e in catalog.recent_episodes(conn)} == {True}
+
+
+def test_a_show_with_an_overlay_poster_shows_that_instead_of_a_plain_season(conn):
+    # the badges made in overlay studio are on the show's poster; the season's
+    # is plain, so the card takes the show's, as plex shows it
+    _season_poster(conn)
+    conn.execute("INSERT INTO overlay_apply (kind, item_id, template_id) VALUES ('show', 10, 1)")
+    assert {e["has_season_poster"] for e in catalog.recent_episodes(conn)} == {False}
+
+
+def test_a_season_with_its_own_overlay_keeps_its_poster(conn):
+    _season_poster(conn)
+    conn.execute("INSERT INTO overlay_apply (kind, item_id, template_id) "
+                 "VALUES ('show', 10, 1), ('season', 100, 1)")
+    assert {e["has_season_poster"] for e in catalog.recent_episodes(conn)} == {True}
+
+
 def test_downloaded_youtube_only(conn):
     vids = catalog.downloaded_youtube(conn)
     # pruned and failed downloads aren't on disk
@@ -226,7 +253,7 @@ def test_collections_route_shows_only_members_the_profile_can_see(monkeypatch):
         {"id": 2, "name": "Late night", "media_type": "movie", "members": [12], "pinned": False},
         {"id": 3, "name": "Sitcoms", "media_type": "show", "members": [20], "pinned": False},
     ], "partial": False}
-    monkeypatch.setattr(coll, "read", lambda db: shelves)
+    monkeypatch.setattr(coll, "read", lambda db, **_kw: shelves)
     monkeypatch.setattr(player_api, "get_video_db", lambda: None)
     player_api._collections_cache.clear()
     # movies 10 and 11 pass the cap, 12 is over it; tv isn't part of the profile
@@ -242,3 +269,36 @@ def test_collections_route_shows_only_members_the_profile_can_see(monkeypatch):
     app.register_blueprint(player_api.create_blueprint())
     body = app.test_client().get("/api/player/collections").get_json()
     assert [(c["name"], c["members"]) for c in body["collections"]] == [("Heists", [10, 11])]
+
+
+def test_a_partial_collections_answer_is_kept_and_completed_behind(monkeypatch):
+    """389 collections never fit the 12s budget: every answer was partial,
+    partial answers weren't cached, and every call spent the 12s again. the
+    last answer is served at once now, and a complete resolve runs behind."""
+    import threading
+
+    import api.player as player_api
+    from core.player import collections as coll
+
+    calls = []
+    done = threading.Event()
+
+    def read(db, budget_s=12.0):
+        calls.append(budget_s)
+        if budget_s == float("inf"):
+            done.set()
+            return {"collections": [{"id": 1}], "partial": False}
+        return {"collections": [], "partial": True}
+
+    monkeypatch.setattr(coll, "read", read)
+    monkeypatch.setattr(player_api, "get_video_db", lambda: None)
+    player_api._collections_cache.clear()
+    player_api._collections_refreshing.clear()
+
+    first = player_api._collections_data()
+    assert done.wait(5)
+    second = player_api._collections_data()
+    assert first["partial"] is True              # a cold start answers quickly
+    assert second == {"collections": [{"id": 1}], "partial": False}
+    # one quick read and one full one, not a 12s read per call
+    assert sorted(calls) == [3.0, float("inf")]

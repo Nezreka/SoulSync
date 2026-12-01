@@ -94,7 +94,7 @@ def test_a_new_library_comes_in_off_and_on_this_day_comes_in_on_after_continue()
     # the default layout has it too, after continue
     default = hl.default_layout([MOVIES, TV, HOME])
     assert _ids(default)[:2] == ["continue", "home-memories"]
-    assert _ids(hl.default_layout())[:2] == ["continue", "live-guide"]
+    assert _ids(hl.default_layout())[:2] == ["continue", "recent-movies"]
 
 
 def test_library_rows_never_crowd_out_a_homes_own_rows():

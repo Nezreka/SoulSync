@@ -13,6 +13,7 @@ imports only re/typing; the music side never imports it.
 
 from __future__ import annotations
 
+import os
 import re
 import unicodedata
 from typing import Any
@@ -74,7 +75,10 @@ _SXXEXX = re.compile(r"\bS(\d{1,3})[\s.]?E(\d{1,3})\b", re.I)        # S02E03 / 
 _SXXEXX_SPAN = re.compile(
     r"\bS(\d{1,3})[\s.]?E(\d{1,3})((?:[-.\s]?E\d{1,3})+|-\d{1,3}(?![\dp]))\b", re.I)
 _SXX = re.compile(r"\bS(\d{1,3})\b", re.I)                          # S02 (pack)
-_SEASON_WORD = re.compile(r"\bseason[\s.]?(\d{1,2})\b", re.I)        # Season 2
+# Season 2, and the word in the languages packs are named in: french packs
+# are "Saison 1", german "Staffel 1" (#2368)
+_SEASON_WORD = re.compile(
+    r"\b(?:season|saison|staffel|temporada|stagione)[\s._-]?(\d{1,2})\b", re.I)
 _COMPLETE = re.compile(r"\b(complete|collection|all\s?seasons)\b", re.I)
 # A full disc image: the whole Blu-ray / DVD (an .iso, or a BDMV / VIDEO_TS
 # folder), not a playable file. Nothing in the importer can take one, so a grab
@@ -282,7 +286,7 @@ _META_BOUNDARY = re.compile(
     r"\b(?:2160p|1080[pi]|720[pi]|480[pi]|576[pi]|4k|uhd"
     r"|blu-?ray|bdrip|brrip|web-?dl|web-?rip|web|hdtv|dvdrip|dvd|remux|hdcam|cam|telesync|hdts"
     r"|x264|x265|h\.?264|h\.?265|hevc|avc|av1"
-    r"|s\d{1,3}(?:e\d{1,3})?|season"
+    r"|s\d{1,3}(?:e\d{1,3})?|season|(?:saison|staffel|temporada|stagione)[ ._-]?\d{1,2}"
     # a complete-series pack's own words end the title too: 'Show.Complete.Series'
     # and 'Show.The.Complete.Series' are Show (#2233). bare COMPLETE only right
     # before a quality or source token, so a title with the word in it stays whole
@@ -508,6 +512,16 @@ def _extra_words_ok(rest: list, rel_year, want_year) -> bool:
                     for tok in words))
 
 
+# folder names libraries use inside a show or film folder, normalized
+_LIBRARY_FOLDER_NAMES = frozenset((
+    "extras", "specials", "special", "featurettes", "featurette", "bonus",
+    "bonus features", "behind the scenes", "deleted scenes", "interviews",
+    "trailers", "shorts", "other", "scenes", "samples", "sample",
+))
+# a file name that names its show: 'Attack on Titan - S00E15', not 'S01E01 - Pilot'
+_NAME_BEFORE_EPISODE = re.compile(r"^\s*(?!s\d{1,3}e\d)[^\W\d_].*?[\s._-]s\d{1,3}e\d{1,4}", re.I)
+
+
 def titles_match(release_name: Any, want_title: Any, want_year: Any = None) -> bool:
     """True when a release's parsed title matches ANY acceptable title (primary +
     aliases). Exact after normalization, tolerating only trailing edition words
@@ -535,12 +549,8 @@ def titles_match(release_name: Any, want_title: Any, want_year: Any = None) -> b
     segs = [s for s in re.split(r"[\\/]+", raw) if s.strip()]
     if len(segs) > 1:
         cands += segs
-    saw_any = False
-    for cand in cands:
-        got = normalize_title(extract_title(cand))
-        if not got:
-            continue
-        saw_any = True
+
+    def matches(cand, got):
         anime = _anime_title(cand)
         if anime and anime in wants:
             return True                                  # '[SubsPlease] One Piece - 1071'
@@ -564,6 +574,25 @@ def titles_match(release_name: Any, want_title: Any, want_year: Any = None) -> b
                                    _release_title_year(cand) if multi else None,
                                    want_year if multi else None):
                     return True
+        return False
+
+    # a library's bonus folder ('Attack on Titan/Extras/Attack on Titan - S00E15')
+    # is not a show called Extras. it may only stand in for the show's name when
+    # the file's own name doesn't name a different show
+    stem = os.path.splitext(segs[-1])[0] if len(segs) > 1 else ""
+    file_got = normalize_title(extract_title(stem)) if _NAME_BEFORE_EPISODE.match(stem) else ""
+    file_names_other = bool(file_got) and not matches(segs[-1], file_got)
+    saw_any = False
+    for i, cand in enumerate(cands):
+        got = normalize_title(extract_title(cand))
+        if not got:
+            continue
+        saw_any = True
+        is_parent_folder = 0 < i < len(cands) - 1
+        if is_parent_folder and file_names_other and got in _LIBRARY_FOLDER_NAMES:
+            continue
+        if matches(cand, got):
+            return True
     return not saw_any
 
 

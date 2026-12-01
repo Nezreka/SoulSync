@@ -475,6 +475,37 @@ def delete_quarantine_entry(quarantine_dir: str, entry_id: str) -> bool:
     return removed
 
 
+def delete_quarantine_entries(quarantine_dir: str, entry_ids: List[str]) -> Tuple[int, int]:
+    """delete many entries with one folder listing: (deleted, missing).
+
+    one ``delete_quarantine_entry`` per id lists the whole folder each time,
+    so a few thousand ids read the folder a few thousand times."""
+    wanted = {str(e) for e in entry_ids if e}
+    files: Dict[str, str] = {}
+    if wanted and os.path.isdir(quarantine_dir):
+        for name in os.listdir(quarantine_dir):
+            if name.endswith(_QUARANTINE_SUFFIX):
+                entry_id = _entry_id_from_filename(name)
+                if entry_id in wanted:
+                    files.setdefault(entry_id, os.path.join(quarantine_dir, name))
+    deleted = missing = 0
+    for entry_id in entry_ids:
+        removed = False
+        for path in (files.pop(str(entry_id), None) if entry_id else None,
+                     os.path.join(quarantine_dir, f"{entry_id}.json") if entry_id else None):
+            if path and os.path.isfile(path):
+                try:
+                    os.remove(path)
+                    removed = True
+                except OSError as exc:
+                    logger.error("Failed to delete quarantine entry %s: %s", path, exc)
+        if removed:
+            deleted += 1
+        else:
+            missing += 1
+    return deleted, missing
+
+
 def _restore_filename(quarantined_filename: str, sidecar_original: Optional[str] = None) -> str:
     """Resolve the filename to restore.
 

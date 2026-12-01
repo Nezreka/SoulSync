@@ -109,6 +109,12 @@ def default_profile() -> dict:
         "library": "main",
         "max_movie_gb": 0,      # per-item size guard, split by runtime (0 = no limit)
         "max_episode_gb": 0,
+        # season pack preferences & size caps (#2345):
+        # prefer_packs | prefer_episodes | packs_only | episodes_only
+        "season_pack_preference": "prefer_packs",
+        "season_pack_min_missing": 3,
+        "max_season_pack_gb": 0,
+        "max_season_pack_episode_gb": 0,
         # preferred size (#2033): a tie-break only, closer ranks higher among
         # releases that tie on quality and custom formats. 0 = off
         "preferred_movie_gb": 0,
@@ -208,6 +214,19 @@ def normalize(raw: Any) -> dict:
 
     d["max_movie_gb"] = _clamp_size(raw.get("max_movie_gb"))
     d["max_episode_gb"] = _clamp_size(raw.get("max_episode_gb"))
+    # season pack preferences & size limits (#2345)
+    sp_pref = str(raw.get("season_pack_preference") or "").strip().lower()
+    sp_aliases = {"prefer": "prefer_packs", "never": "episodes_only", "auto": "prefer_packs"}
+    sp_pref = sp_aliases.get(sp_pref, sp_pref)
+    if sp_pref in ("prefer_packs", "prefer_episodes", "packs_only", "episodes_only"):
+        d["season_pack_preference"] = sp_pref
+    d["season_pack_min_missing"] = max(1, min(50, _coerce_int(raw.get("season_pack_min_missing"), d["season_pack_min_missing"])))
+    d["max_season_pack_gb"] = _clamp_size(raw.get("max_season_pack_gb"))
+    try:
+        sp_ep = round(max(0.0, min(50.0, float(raw.get("max_season_pack_episode_gb") or 0))), 1)
+    except (TypeError, ValueError):
+        sp_ep = 0.0
+    d["max_season_pack_episode_gb"] = int(sp_ep) if sp_ep == int(sp_ep) else sp_ep
     # preferred size, in tenths of a GB (episodes live under 1 GB). never above
     # the hard cap, a target past it could never be grabbed
     for pref, cap in (("preferred_movie_gb", "max_movie_gb"),

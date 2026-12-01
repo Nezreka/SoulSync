@@ -309,9 +309,13 @@ def toggle_mirrored_playlist_autosync_endpoint(playlist_id):
 @requires("music.access")
 def get_mirrored_playlists_list():
     """Return simple list of mirrored playlists for automation config dropdowns."""
+    # an admin may read someone else's (?profile_id / X-Profile-Id, #2379)
+    from api.helpers import target_profile_or_error
+    profile_id, profile_err = target_profile_or_error(request, request.args.get('profile_id'))
+    if profile_err:
+        return profile_err
     try:
         database = get_database()
-        profile_id = get_current_profile_id()
         playlists = database.get_mirrored_playlists(profile_id=profile_id)
         spotify_authed = bool(_spotify_client() and _spotify_client().is_spotify_authenticated())
         return jsonify({
@@ -325,12 +329,19 @@ def get_mirrored_playlists_list():
 @bp.route('/api/mirrored-playlists', methods=['GET'])
 @requires("music.access")
 def get_mirrored_playlists_endpoint():
-    """List all mirrored playlists for the active profile."""
+    """List all mirrored playlists for the active profile.
+
+    an admin session or admin key may name another profile with ?profile_id
+    or X-Profile-Id (#2379); a member always reads their own.
+    """
+    from api.helpers import target_profile_or_error
+    profile_id, profile_err = target_profile_or_error(request, request.args.get('profile_id'))
+    if profile_err:
+        return profile_err
     try:
         from core.playlists.source_refs import describe_mirrored_source_ref
         from core.playlists.naming import effective_mirrored_name
         database = get_database()
-        profile_id = get_current_profile_id()
         is_req_param = request.args.get('is_request_list')
         is_req_filter = None
         if is_req_param is not None:

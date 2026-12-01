@@ -1177,7 +1177,8 @@
         if (/\b\d{4}[\s._-]\d{2}[\s._-]\d{2}\b/.test(t)) return false;  // a dated daily
         // The season token must start a word: bare /S\d/ also matches the '5' in an
         // audio tag like 'DTS5.1', which would file a MOVIE as a season pack.
-        return /[Ss]eason[\s._-]*\d{1,2}|(?:^|[\s._\-[(])[Ss]\d{1,2}(?![\dEe])/.test(t);
+        // french packs say Saison, german Staffel (#2368)
+        return /(?:[Ss]eason|[Ss]aison|[Ss]taffel|[Tt]emporada|[Ss]tagione)[\s._-]*\d{1,2}|(?:^|[\s._\-[(])[Ss]\d{1,2}(?![\dEe])/.test(t);
     }
 
     // Which of two ranked releases is better (#2033): the server's rank values
@@ -1562,7 +1563,8 @@
         var missing = 0;
         eps.forEach(function (e) {
             var es = epState(e, st.today);
-            st.epMeta[sn + '_' + e.episode_number] = { state: es };
+            st.epMeta[sn + '_' + e.episode_number] = { state: es, title: e.title || null,
+                air_date: e.air_date || null };
             // specials start unticked: grabbing a whole show shouldn't pull in
             // every extra and bonus clip. one click on the season ticks them (SeadogsBooty)
             if (es === 'missing') { missing++; if (sn !== 0) st.sel.add(sn + '_' + e.episode_number); }
@@ -1856,6 +1858,52 @@
         el.innerHTML = '<div class="vdl-res-empty">No download source configured — pick one on Settings → Downloads.</div>';
     }
 
+    // the episodes no source had go on the wishlist, which keeps searching
+    // for them; Grab season used to leave them on "No release found" (#2369)
+    function wishlistMissed(st, sn, missed) {
+        if (!missed.length || !st.tvId) return Promise.resolve(false);
+        var episodes = missed.map(function (en) {
+            var m = st.epMeta[sn + '_' + en] || {};
+            return { season_number: sn, episode_number: en, title: m.title || null, air_date: m.air_date || null };
+        });
+        return fetch('/api/video/wishlist/add', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ show: { tmdb_id: st.tvId, title: st.title, poster_url: st.poster || null },
+                                   episodes: episodes }),
+        }).then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (d) {
+              var ok = !!(d && d.success);
+              if (ok) document.dispatchEvent(new CustomEvent('soulsync:video-wishlist-changed'));
+              return ok;
+          }).catch(function () { return false; });
+    }
+
+    // a wholly missing season none of whose episodes turned up on their own:
+    // one season pack search before giving up. the episodes may only exist as
+    // a pack named the way its language names a season ("Saison 1") (#2368)
+    function grabSeasonPack(container, st, sn) {
+        var src = (st.sources || []).filter(function (s) { return s === 'usenet' || s === 'torrent'; })[0];
+        if (!src) return Promise.resolve({ ok: false });
+        return new Promise(function (resolve) {
+            var panel = document.createElement('div');
+            panel.className = 'vdl-results vdl-res-noanim';
+            ensureScratch(container).appendChild(panel);
+            searchInto(container, panel, { scope: 'season', title: st.title, season: sn, source: src }, [],
+                function () {
+                    var rows = panel._rows || [];
+                    var pack = null;
+                    for (var i = 0; i < rows.length; i++) {
+                        var r = rows[i];
+                        if (r.accepted && r.username && (r.is_season_pack || _isSeasonPack(r))) { pack = r; break; }
+                    }
+                    if (!pack) { resolve({ ok: false }); return; }
+                    sendGrab(buildGrabPayload(panel, pack)).then(function (res) {
+                        resolve((res && res.ok) ? { ok: true, id: res.id } : { ok: false });
+                    });
+                });
+        });
+    }
+
     function grabSeason(container, st, sn) {
         // EVERY configured source, not just the first. Asking only sources[0] meant a
         // show that Soulseek had but Prowlarr didn't was reported as unavailable.
@@ -1868,6 +1916,10 @@
         }
         eps.sort(function (a, b) { return a - b; });
         if (!eps.length) { toast('No missing episodes in this season', 'info'); return; }
+        var whole = true;
+        for (var k2 in st.epMeta) {
+            if (k2.indexOf(sn + '_') === 0 && st.epMeta[k2].state === 'owned') { whole = false; break; }
+        }
         // make sure the season is open so the user sees the rows light up
         var card = container.querySelector('.vdl-season[data-vdl-season="' + sn + '"]');
         if (card) card.classList.add('vdl-season--open');
@@ -1885,8 +1937,36 @@
             // once is what backs Prowlarr up past its timeout on a slow indexer,
             // and every episode after the first few failed (SeadogsBooty, Dexter S1)
             var queue = eps.map(function (en) { return [en, 0]; });
-            var n = 0, active = 0, MAX = 3;
+            var n = 0, active = 0, MAX = 3, grabbed = 0, missed = [];
             function finished() { return !queue.length && !active; }
+            function done() {
+                missed.sort(function (a, b) { return a - b; });
+                var reset = function () { if (btn) { btn.disabled = false; btn.textContent = 'Grab season'; } };
+                if (!grabbed && whole && missed.length === eps.length) {
+                    if (btn) btn.textContent = 'Trying a season pack…';
+                    eps.forEach(function (en) { epSearching(_epEl(container, sn, en)); });
+                    grabSeasonPack(container, st, sn).then(function (r) {
+                        if (r.ok) {
+                            eps.forEach(function (en) { epTrack(_epEl(container, sn, en), r.id); });
+                            document.dispatchEvent(new CustomEvent('soulsync:video-download-started'));
+                            toast('Grabbing season ' + sn + ' as one pack', 'success');
+                            reset();
+                            return;
+                        }
+                        eps.forEach(function (en) { epNoRelease(_epEl(container, sn, en)); });
+                        wishlistMissed(st, sn, missed).then(function (ok) {
+                            if (ok) toast('Nothing out yet, season ' + sn + ' added to wishlist', 'info');
+                            reset();
+                        });
+                    });
+                    return;
+                }
+                wishlistMissed(st, sn, missed).then(function (ok) {
+                    if (ok) toast(missed.length + ' episode' + (missed.length === 1 ? '' : 's') +
+                        ' not out yet, added to wishlist', 'info');
+                    reset();
+                });
+            }
             function pump() {
                 while (active < MAX && queue.length) {
                     var item = queue.shift();
@@ -1896,11 +1976,13 @@
                     (function (en, tries) {
                         autoGrabEpisode(container, st, sn, en, src, tries === 0).then(function (r) {
                             active--;
-                            if (r && !r.ok && r.errored && tries === 0) {
+                            if (r && r.ok) grabbed++;
+                            else if (r && r.errored && tries === 0) {
                                 MAX = 1;
                                 queue.push([en, 1]);
                             }
-                            if (finished()) { if (btn) { btn.disabled = false; btn.textContent = 'Grab season'; } }
+                            else missed.push(en);
+                            if (finished()) done();
                             else pump();
                         });
                     })(item[0], item[1]);

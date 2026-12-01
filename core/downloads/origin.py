@@ -45,7 +45,21 @@ def is_hand_picked(playlist_id: Any, playlist_name: Any = None, is_album_downloa
         return True
     if str(playlist_id or '').startswith(HAND_PICKED_ID_PREFIXES):
         return True
-    return playlist_name is not None and str(playlist_name).strip().casefold() in _PLACEHOLDER_NAMES
+    if playlist_name is None:
+        return False
+    folded = str(playlist_name).strip().casefold()
+    return folded in _PLACEHOLDER_NAMES or is_wishlist_batch_label(folded)
+
+
+def is_wishlist_batch_label(name: Any) -> bool:
+    """a label the wishlist made up for its own retry batches ('Wishlist (Auto
+    - Singles)', 'Wishlist (Album: X)', 'Wishlist (Residual)'). rows written
+    before #1932 carry one as their playlist name, and no mirror is called
+    that (#2382). a real playlist that only starts 'Wishlist (' isn't one"""
+    if not isinstance(name, str):
+        return False
+    folded = name.strip().casefold()
+    return folded == 'wishlist (residual)' or folded.startswith(('wishlist (auto - ', 'wishlist (album: '))
 
 
 def _parse_source_info(raw: Any) -> Dict[str, Any]:

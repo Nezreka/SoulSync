@@ -1696,6 +1696,10 @@ def ensure_library_v2_schema(connection: Any, *, run_backfills: bool = True) -> 
     # what each file that imported without a match most likely is
     from core.library2.unmatched_identify import ensure_unmatched_match_schema
     ensure_unmatched_match_schema(cursor)
+    # each file's loudness, measured when its tags have none (the players
+    # level with it). additive, rebuildable from the files
+    from core.loudness import ensure_schema as ensure_loudness_schema
+    ensure_loudness_schema(cursor)
     # #2229: no artist row keeps a provider's "Various Artists" id
     try:
         from core.library2.various_artists_guard import ensure_various_artists_guard
@@ -1705,6 +1709,31 @@ def ensure_library_v2_schema(connection: Any, *, run_backfills: bool = True) -> 
     if run_backfills:
         run_library_v2_backfills(connection)
     logger.debug("Library schema ensured")
+
+
+def repair_object_labels(cursor: Any) -> int:
+    """labels stored as a provider's object, qobuz's ``{'name': ..., 'id': ...}``
+    written as text: back to the name. scoped by the broken shape, so a healthy
+    library finds nothing"""
+    import ast
+    fixed = 0
+    for table in ("lib2_albums", "lib2_artists"):
+        try:
+            rows = cursor.execute(
+                f"SELECT id, label FROM {table} WHERE label LIKE '{{''name'':%'").fetchall()  # noqa: S608
+        except Exception:  # noqa: BLE001 - a table from before the column
+            continue
+        for row in rows:
+            row_id, raw = row[0], row[1]
+            try:
+                parsed = ast.literal_eval(raw)
+            except (ValueError, SyntaxError):
+                continue
+            name = parsed.get("name") if isinstance(parsed, dict) else None
+            name = name.strip() if isinstance(name, str) else ""
+            cursor.execute(f"UPDATE {table} SET label = ? WHERE id = ?", (name or None, row_id))  # noqa: S608
+            fixed += 1
+    return fixed
 
 
 def run_library_v2_backfills(connection: Any, *, commit: bool = False,
@@ -1743,6 +1772,16 @@ def run_library_v2_backfills(connection: Any, *, commit: bool = False,
     def _report(stage: str, done: int, total: int) -> None:
         if progress is not None:
             progress(stage, done, total)
+
+    if not _stopped():
+        try:
+            fixed = repair_object_labels(cursor)
+            stats["object_labels"] = fixed
+            if fixed:
+                logger.info("Repaired %d record labels stored as a provider object", fixed)
+            _commit()
+        except Exception as e:  # noqa: BLE001
+            logger.error("record label repair failed (will retry next start): %s", e)
 
     if not _stopped():
         try:
