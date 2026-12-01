@@ -110,6 +110,26 @@ def test_a_writable_choice_and_a_folder_holding_the_library(tmp_path):
     assert plan["read_only_paths"] == []
 
 
+def test_read_only_folders_never_nest(tmp_path):
+    from core.library.read_only import problems
+    (tmp_path / "music" / "Jazz").mkdir(parents=True)
+    (tmp_path / "other").mkdir()
+    top, inner = str(tmp_path / "music"), str(tmp_path / "music" / "Jazz")
+    cfg = _Cfg(**{"library.music_paths": [], "library.read_only_paths": [inner]})
+    # a folder holding a read-only one takes its place
+    plan = li.plan_folders([{"path": top}], cfg)
+    assert plan["read_only_paths"] == [top]
+    assert problems(plan["read_only_paths"], []) == []
+    # a folder inside one is already read-only: added as a music folder only
+    cfg = _Cfg(**{"library.music_paths": [], "library.read_only_paths": [top]})
+    plan = li.plan_folders([{"path": inner}], cfg)
+    assert plan["read_only_paths"] == [top] and plan["music_paths"] == [inner]
+    assert plan["added"] == [{"path": inner, "read_only": True, "new": True}]
+    # and nothing changes when it's already both
+    cfg = _Cfg(**{"library.music_paths": [inner], "library.read_only_paths": [top]})
+    assert li.plan_folders([{"path": inner}], cfg)["added"] == []
+
+
 class _Db:
     def __init__(self, have=()):
         self.have, self.added = set(have), []

@@ -128,7 +128,7 @@ def preview(reader: LidarrReader, config_manager: Any) -> Dict[str, Any]:
 def plan_folders(folders: Iterable[Dict[str, Any]], config_manager: Any) -> Dict[str, Any]:
     """the music folders and read-only folders after adding ``folders``
     ({path, read_only}), and what can't be added and why"""
-    from core.library.read_only import problems
+    from core.library.read_only import _inside, _norm_root, problems
     music = [p for p in (config_manager.get("library.music_paths", []) or []) if isinstance(p, str)]
     ro = [p for p in (config_manager.get("library.read_only_paths", []) or []) if isinstance(p, str)]
     managed = [v for v in (config_manager.get(k, "") for k in ("soulseek.transfer_path", "soulseek.download_path",
@@ -149,17 +149,24 @@ def plan_folders(folders: Iterable[Dict[str, Any]], config_manager: Any) -> Dict
             if issues:
                 refused.append({"path": path, "why": " ".join(issues)})
                 continue
-        if _norm(path) in have:
-            # already a music folder: only its read-only mark may change
-            if want_ro and _norm(path) not in {_norm(p) for p in ro}:
-                ro.append(path)
-                added.append({"path": path, "read_only": True, "new": False})
-            continue
-        music.append(path)
-        have.add(_norm(path))
+        new = _norm(path) not in have
         if want_ro:
-            ro.append(path)
-        added.append({"path": path, "read_only": want_ro, "new": True})
+            # read-only folders never nest (settings refuses to save a list
+            # that does): a folder inside one already is read-only, and one
+            # holding some takes their place
+            here = _norm_root(path)
+            covered = any(_inside(here, _norm_root(r) or "") for r in ro)
+            if not covered:
+                ro = [r for r in ro if not _inside(_norm_root(r) or "", here)]
+                ro.append(path)
+            if not new and covered:
+                continue  # already a music folder, already read-only
+        if new:
+            music.append(path)
+            have.add(_norm(path))
+        elif not want_ro:
+            continue      # already a music folder: only its read-only mark may change
+        added.append({"path": path, "read_only": want_ro, "new": new})
     return {"music_paths": music, "read_only_paths": ro, "added": added, "refused": refused}
 
 
