@@ -5,7 +5,8 @@ a mirrored deezer playlist already knows each track's deezer id. with deezer
 as the metadata source, searching deezer by artist + title for that track can
 only lose: the search can miss it or pick a reprise / karaoke version (#1565),
 while /track/{id} is the exact track. same for spotify playlists with spotify
-as the source.
+as the source, and for apple music links with itunes as the source: apple's
+search misses tracks its lookup?id= returns (#2377).
 
 returns the same Track object a search would, so the rest of identification
 stores it unchanged. anything that doesn't pan out returns None and the
@@ -30,6 +31,9 @@ logger = get_logger("discovery.direct_match")
 _DEEZER_SOURCES = frozenset({"deezer"})
 _SPOTIFY_SOURCES = frozenset({"spotify", "spotify_public"})
 _BEATPORT_SOURCES = frozenset({"beatport"})
+# an apple music link mirror stores apple's track id; a user playlist's origin
+# from an apple page is filed as "itunes"
+_ITUNES_SOURCES = frozenset({"itunes_link", "itunes"})
 _SPOTIFY_ID_RE = re.compile(r"[A-Za-z0-9]{22}")
 
 
@@ -61,6 +65,9 @@ def direct_source_match(
             # of the albums the song is on
             if _is_spotify_client(fallback_client):
                 return _spotify_track(fallback_client, track_id)
+        if (playlist_source in _ITUNES_SOURCES and discovery_source == "itunes"
+                and not use_spotify):
+            return _itunes_track(fallback_client, track_id)
         if playlist_source in _BEATPORT_SOURCES:
             return _beatport_track(discovery_source, use_spotify, track_id,
                                    spotify_client, fallback_client)
@@ -80,6 +87,22 @@ def _deezer_track(client: Any, track_id: str) -> Optional[Any]:
     if not raw or not raw.get("id"):
         return None
     return DeezerTrack.from_deezer_track(raw)
+
+
+def _itunes_track(client: Any, track_id: str) -> Optional[Any]:
+    from core.itunes_client import iTunesClient, Track as ITunesTrack
+
+    # apple track ids are numbers; anything else isn't one
+    if not track_id.isdigit() or not isinstance(client, iTunesClient):
+        return None
+    details = client.get_track_details(track_id)
+    raw = (details or {}).get("raw_data")
+    # a playlist can hold a music video, which the lookup also returns as a
+    # track; the search only takes songs
+    if not raw or not raw.get("trackId") or raw.get("kind") != "song":
+        return None
+    # the same clean artist name a search would have given the track
+    return ITunesTrack.from_itunes_track(raw, clean_artist_name=details.get("primary_artist"))
 
 
 def _is_spotify_client(client: Any) -> bool:

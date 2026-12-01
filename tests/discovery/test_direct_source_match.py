@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 
 from core.deezer_client import DeezerClient
+from core.itunes_client import iTunesClient
 from core.discovery import playlist as dp
 from core.discovery.direct_match import direct_source_match
 from tests.discovery.test_discovery_playlist import _build_deps, _playlist, _track
@@ -69,6 +70,40 @@ class _Spotify:
         return []
 
 
+ITUNES_RAW = {
+    'wrapperType': 'track',
+    'kind': 'song',
+    'trackId': 1406275328,
+    'trackName': 'Engel',
+    'artistId': 5,
+    'artistName': 'Rasmus Seebach',
+    'collectionId': 1406275000,
+    'collectionName': 'Engel - Single',
+    'trackTimeMillis': 215000,
+    'trackCount': 1,
+    'releaseDate': '2018-07-27T07:00:00Z',
+}
+
+
+class _ITunes(iTunesClient):
+    def __init__(self, raw=ITUNES_RAW, artist='Rasmus Seebach'):
+        self.raw = raw
+        self.artist = artist
+        self.lookups = []
+        self.search_calls = []
+
+    def get_track_details(self, track_id):
+        self.lookups.append(track_id)
+        if not self.raw:
+            return None
+        return {'id': str(self.raw['trackId']), 'primary_artist': self.artist,
+                'raw_data': self.raw}
+
+    def search_tracks(self, query='', limit=20, **kw):
+        self.search_calls.append(query)
+        return []
+
+
 # ── the helper ───────────────────────────────────────────────────────────────
 
 def test_deezer_playlist_with_deezer_source_uses_the_id():
@@ -86,6 +121,41 @@ def test_spotify_playlist_with_spotify_source_uses_the_id():
     assert match.id == '0flxRcIYyhr9teLBjouwQ8'
     # a spotify id is never looked up in another catalogue
     assert client.lookups == [('0flxRcIYyhr9teLBjouwQ8', False)]
+
+
+def test_apple_music_link_with_itunes_source_uses_the_id():
+    client = _ITunes(artist='Rasmus Seebach (clean)')
+    match = direct_source_match('itunes_link', 'itunes', False, '1406275328',
+                                fallback_client=client)
+    assert match.id == '1406275328'
+    assert match.name == 'Engel'
+    # the clean artist name, as a search would have stored it
+    assert match.artists == ['Rasmus Seebach (clean)']
+    assert client.lookups == ['1406275328']
+
+    # only with itunes as the source and a numeric id; anything else searches
+    other = _ITunes()
+    assert direct_source_match('itunes_link', 'deezer', False, '1406275328',
+                               fallback_client=other) is None
+    assert direct_source_match('itunes_link', 'itunes', True, '1406275328',
+                               fallback_client=other) is None
+    assert direct_source_match('itunes_link', 'itunes', False, 'mirrored_3',
+                               fallback_client=other) is None
+    assert other.lookups == []
+    # a client that isn't apple's is never asked an apple id
+    assert direct_source_match('itunes_link', 'itunes', False, '1406275328',
+                               fallback_client=_Deezer()) is None
+    assert direct_source_match('itunes_link', 'itunes', False, '1406275328',
+                               fallback_client=_ITunes(raw=None)) is None
+    # a music video is a "track" to the lookup, but not a song
+    assert direct_source_match('itunes_link', 'itunes', False, '1406275328',
+                               fallback_client=_ITunes(raw=dict(ITUNES_RAW, kind='music-video'))) is None
+
+
+def test_user_playlist_apple_origin_with_itunes_source_uses_the_id():
+    client = _ITunes()
+    match = direct_source_match('itunes', 'itunes', False, '1406275328', fallback_client=client)
+    assert match.id == '1406275328'
 
 
 def test_different_services_never_use_the_id():
@@ -145,6 +215,22 @@ def test_identification_stores_the_spotify_track_without_searching():
 
     assert _written(deps)['matched_data']['id'] == '0flxRcIYyhr9teLBjouwQ8'
     assert spotify.search_calls == []
+
+
+def test_identification_stores_the_apple_music_track_without_searching():
+    itunes = _ITunes()
+    track = dict(_track(track_id=7, name='Engel', artist='Rasmus Seebach'),
+                 source_track_id='1406275328')
+    deps = _build_deps(tracks_by_playlist={'p1': [track]}, spotify_auth=False,
+                       discovery_source='itunes', fallback_source='itunes')
+    deps.get_metadata_fallback_client = lambda: itunes
+
+    dp.run_playlist_discovery_worker([_playlist('p1', source='itunes_link')], deps=deps)
+
+    extra = _written(deps)
+    assert extra['matched_data']['id'] == '1406275328'
+    assert extra['confidence'] == 1.0
+    assert itunes.search_calls == []
 
 
 def test_a_failed_lookup_still_searches():
