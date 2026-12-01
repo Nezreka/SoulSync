@@ -956,6 +956,11 @@ def _connect_port_gate():
         return None
     if request.path.startswith(_CONNECT_OPEN_PREFIXES):
         return None
+    # the app's reachability probe before pairing (CandidateAddressRacer): a
+    # tokenless GET here must answer 401 from the device check, not 403, or
+    # a new phone finds no address that works
+    if request.path == "/api/devices/me":
+        return None
     if _require_login_enabled():
         return None  # the sign-in page, then the login gate as at home
     from api.auth import request_has_valid_api_key

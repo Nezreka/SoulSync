@@ -76,3 +76,11 @@ def test_the_listener_marks_its_requests():
         return []
     mark_connect(app)({}, lambda *a: None)
     assert seen[CONNECT_ENVIRON_KEY] is True
+
+
+def test_the_apps_reachability_probe_still_reads_as_reachable():
+    """a new phone checks each address with a tokenless GET /api/devices/me
+    and counts a 2xx or a 401 as "here" (CandidateAddressRacer); a 403 made
+    pairing say no address worked"""
+    r = _anon().get("/api/devices/me", environ_overrides=REMOTE)
+    assert r.status_code in (200, 401)
