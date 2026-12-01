@@ -100,7 +100,7 @@ export interface MirroredDetailModalProps {
   onOpenSettings?: () => void;
 }
 
-export type TrackSort = 'custom' | 'title' | 'artist' | 'album' | 'added' | 'duration';
+export type TrackSort = 'custom' | 'title' | 'artist' | 'album' | 'added' | 'duration' | 'shuffle';
 
 export const TRACK_SORTS: { value: TrackSort; label: string }[] = [
   { value: 'custom', label: 'Custom order' },
@@ -109,16 +109,44 @@ export const TRACK_SORTS: { value: TrackSort; label: string }[] = [
   { value: 'artist', label: 'Artist' },
   { value: 'album', label: 'Album' },
   { value: 'duration', label: 'Duration' },
+  { value: 'shuffle', label: 'Shuffled' },
 ];
+
+/** the same shuffle every time for one seed, so the rows hold still until
+ *  you ask for a new one (#2374) */
+function seededShuffle<T>(items: readonly T[], seed: number): T[] {
+  const out = [...items];
+  let state = seed >>> 0 || 1;
+  const next = () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  for (let i = out.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(next() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
 
 /** the rows in a display order. the playlist's own order never changes:
  *  positions stay the track's, so remove still hits the right row. date added
  *  is newest first; rows from before it was recorded keep their order at the
  *  end. */
-export function sortTracks(tracks: readonly MirroredTrack[], sort: TrackSort): MirroredTrack[] {
+export function sortTracks(
+  tracks: readonly MirroredTrack[],
+  sort: TrackSort,
+  seed = 1,
+): MirroredTrack[] {
   if (sort === 'custom') return [...tracks];
+  if (sort === 'shuffle') return seededShuffle(tracks, seed);
   const text = (v: string | undefined) => (v ?? '').toLocaleLowerCase();
-  const by: Record<Exclude<TrackSort, 'custom'>, (a: MirroredTrack, b: MirroredTrack) => number> = {
+  const by: Record<
+    Exclude<TrackSort, 'custom' | 'shuffle'>,
+    (a: MirroredTrack, b: MirroredTrack) => number
+  > = {
     title: (a, b) => text(a.track_name).localeCompare(text(b.track_name)),
     artist: (a, b) =>
       text(a.artist_name).localeCompare(text(b.artist_name)) ||
@@ -135,6 +163,13 @@ export function sortTracks(tracks: readonly MirroredTrack[], sort: TrackSort): M
     .map((t, i) => ({ t, i }))
     .sort((x, y) => by[sort](x.t, y.t) || x.i - y.i)
     .map((x) => x.t);
+}
+
+/** a sorted view as the playlist's own order: every current 1-based
+ *  position once, in the order the view shows them (#2374) */
+export function sortedOrder(tracks: readonly MirroredTrack[], sort: TrackSort, seed = 1): number[] {
+  const at = new Map(tracks.map((t, i) => [t, i + 1]));
+  return sortTracks(tracks, sort, seed).map((t) => at.get(t) ?? 0);
 }
 
 function PlayGlyph() {
@@ -455,6 +490,7 @@ export function MirroredDetailModal({
   const own = isUserPlaylist(data);
   const liked = isLikedPlaylist(data);
   const [sort, setSort] = useState<TrackSort>(liked ? 'added' : 'custom');
+  const [seed, setSeed] = useState(() => Math.floor(Math.random() * 2 ** 31) + 1);
   // an empty playlist of yours opens straight onto finding songs for it
   const [addOpen, setAddOpen] = useState(own && tracks.length === 0);
   const [playing, setPlaying] = useState<PlaylistPlayMode | null>(null);
@@ -496,7 +532,7 @@ export function MirroredDetailModal({
     seg.status === 'unchecked' && checkingLibrary ? { ...seg, label: 'being checked…' } : seg,
   );
   const placements = placementSegments(data.placement_counts, data.server_type);
-  const shownTracks = sortTracks(tracks, sort).filter(
+  const shownTracks = sortTracks(tracks, sort, seed).filter(
     (t) =>
       !statusFilter ||
       (statusFilter === 'not_on_server' || statusFilter === 'duplicate'
@@ -1206,7 +1242,38 @@ export function MirroredDetailModal({
         {tracks.length > 1 ? (
           <div className="mm-sortbar">
             {editable && sort !== 'custom' ? (
-              <span className="mm-sort-note">Back to custom order to drag tracks around</span>
+              <span className="mm-sort-note">
+                <span>Back to custom order to drag tracks around</span>
+                {statusFilter ? null : (
+                  <>
+                    {' · '}
+                    <button
+                      type="button"
+                      className="mm-status-fix"
+                      disabled={busy}
+                      title="Make this the playlist's order. A sync puts the server playlist in it too"
+                      onClick={() => {
+                        setBusy(true);
+                        onReorder?.(sortedOrder(tracks, sort, seed));
+                        setSort('custom');
+                      }}
+                    >
+                      Save as playlist order
+                    </button>
+                  </>
+                )}
+              </span>
+            ) : null}
+            {sort === 'shuffle' ? (
+              <button
+                type="button"
+                className="mm-status-fix"
+                onClick={() =>
+                  setSeed((s) => (s % 2147483646) + 1 + Math.floor(Math.random() * 997))
+                }
+              >
+                Shuffle again
+              </button>
             ) : null}
             <label className="mm-sort">
               <select

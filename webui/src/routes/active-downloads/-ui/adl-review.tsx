@@ -10,7 +10,12 @@ import type { AdlDeletedEntry, AdlDownload, AdlQuarantineEntry, AdlSubView } fro
 import type { QuarantineGroup } from '../-adl.use-verification';
 import type { DlFact } from './dl-parts';
 
-import { formatBytes, quarantineSourceLabel } from '../-adl.helpers';
+import {
+  formatBytes,
+  type QuarantineKind,
+  quarantineSourceLabel,
+  triggerTag,
+} from '../-adl.helpers';
 import { formatTag, isHighQuality, musicJourney, parseStamp, relTime } from '../-dl.format';
 import {
   DlAvatar,
@@ -315,17 +320,6 @@ export function AdlUnverifiedRow({
 }
 
 // ── Quarantine ────────────────────────────────────────────────────────────
-
-const TRIGGER_TAGS: Record<string, string> = {
-  integrity: 'Failed integrity check',
-  acoustid: 'AcoustID mismatch',
-  acoustid_unverified: 'Not confirmed',
-  bit_depth: 'Bit depth filter',
-};
-
-function triggerTag(trigger: string | undefined): string {
-  return TRIGGER_TAGS[String(trigger ?? '')] ?? 'Quarantined';
-}
 
 function libraryLine(entry: AdlQuarantineEntry): string {
   const m = entry.library_match;
@@ -716,6 +710,7 @@ export function AdlReviewBanner({
   quarantineCount,
   quarantineLoaded,
   quarantineTrackCount = null,
+  quarantineKinds = [],
   deletedCount,
   onSubView,
   onApproveAll,
@@ -723,6 +718,7 @@ export function AdlReviewBanner({
   onDeleteAll,
   onQuarantineApproveAll,
   onQuarantineClearAll,
+  onQuarantineDeleteKind,
   onRestoreAllDeleted,
   onEmptyDeleted,
 }: {
@@ -733,6 +729,8 @@ export function AdlReviewBanner({
   quarantineLoaded: boolean;
   /** distinct tracks behind the quarantined files, null until the list loads. */
   quarantineTrackCount?: number | null;
+  /** the kinds the menu offers to delete at once; count null while the list is partial */
+  quarantineKinds?: { kind: QuarantineKind; count: number | null }[];
   deletedCount: number | null;
   onSubView: (view: AdlSubView) => void;
   onApproveAll: () => void;
@@ -740,6 +738,7 @@ export function AdlReviewBanner({
   onDeleteAll: () => void;
   onQuarantineApproveAll: () => void;
   onQuarantineClearAll: () => void;
+  onQuarantineDeleteKind?: (kind: QuarantineKind) => void;
   onRestoreAllDeleted: () => void;
   onEmptyDeleted: () => void;
 }) {
@@ -765,6 +764,13 @@ export function AdlReviewBanner({
                 label: `Approve all (${quarantineCount})`,
                 onSelect: onQuarantineApproveAll,
               },
+              // one kind at a time, to sort the pile before going through the rest
+              ...(onQuarantineDeleteKind ? quarantineKinds : []).map(({ kind, count }) => ({
+                key: `delete-${kind.key}`,
+                label: `Delete all ${kind.label}${count == null ? '' : ` (${count})`}`,
+                danger: true,
+                onSelect: () => onQuarantineDeleteKind?.(kind),
+              })),
               { key: 'clear', label: 'Delete all', danger: true, onSelect: onQuarantineClearAll },
             ]
           : []

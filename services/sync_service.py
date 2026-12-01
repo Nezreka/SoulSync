@@ -637,6 +637,17 @@ class PlaylistSyncService:
                 "Reconcile sync errored for '%s' (%s) — falling back to replace", playlist_name, e)
         return client.update_playlist(playlist_name, tracks, **id_kw)
 
+    def _align_own_playlist(self, playlist, server_type, media_client, tracks,
+                            profile_id, server_playlist_id=None) -> str:
+        """after a reconcile, one of soulsync's own playlists (not a mirror)
+        gets its order on the server too. never fails the sync."""
+        from core.sync.playlist_order import align_after_sync, is_own_playlist
+        if not is_own_playlist(getattr(playlist, 'id', ''), profile_id):
+            return 'skipped'
+        desired = [str(getattr(t, 'ratingKey', '') or '') for t in tracks or []]
+        return align_after_sync(server_type, media_client, playlist.name, desired,
+                                playlist_id=server_playlist_id)
+
     def _resolve_mirrored_server_playlist_id(
         self,
         playlist,
@@ -1008,6 +1019,12 @@ class PlaylistSyncService:
                                 ok = self._reconcile_or_replace(
                                     media_client, playlist.name, plex_tracks,
                                     **_navidrome_id_kw)
+                                if ok:
+                                    # reconcile only adds and removes: your own
+                                    # playlist's order goes to the server too (#2374)
+                                    self._align_own_playlist(
+                                        playlist, server_type, media_client, plex_tracks,
+                                        profile_id, server_playlist_id)
                             else:
                                 ok = media_client.update_playlist(
                                     playlist.name, plex_tracks, **_navidrome_id_kw)

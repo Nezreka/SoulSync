@@ -19,6 +19,7 @@ import {
   quarantineClear,
   quarantineCompareStream,
   quarantineDelete,
+  quarantineDeleteMany,
   quarantineEntry,
   quarantinePlay,
   quarantineRecover,
@@ -31,7 +32,7 @@ import {
   verificationPlay,
   verificationWrongSong,
 } from './-adl.api';
-import { verificationHistoryId } from './-adl.helpers';
+import { type QuarantineKind, verificationHistoryId } from './-adl.helpers';
 import { ADL_DONE_STATUSES, ADL_REVIEW_STATUSES } from './-adl.types';
 
 const toast = (message: string, type: string) => window.showToast?.(message, type);
@@ -470,6 +471,44 @@ export async function clearAllQuarantine(
     else toast(data.error || 'Clear failed', 'error');
   } catch {
     toast('Clear failed', 'error');
+  }
+  onDone();
+}
+
+/**
+ * "Delete all <kind>" from the review menu: every entry of one kind in the
+ * whole list. The confirm names the count, and exactly those ids go, so a file
+ * quarantined while the dialog was open stays.
+ */
+export async function deleteQuarantineKind(
+  kind: QuarantineKind,
+  entries: AdlQuarantineEntry[],
+  onDone: () => void,
+): Promise<void> {
+  const ids = entries.filter(kind.matches).map((entry) => entry.id);
+  if (!ids.length) {
+    toast(`No quarantined file ${kind.what} is left`, 'info');
+    onDone();
+    return;
+  }
+  const n = ids.length;
+  const files = `${n} quarantined file${n === 1 ? '' : 's'}`;
+  const confirmed = await window.showConfirmDialog?.({
+    title: `Delete all ${kind.label}`,
+    message: `This permanently deletes the ${files} ${kind.what}, and their metadata sidecars. Cannot be undone.`,
+    confirmText: `Delete ${n}`,
+    cancelText: 'Cancel',
+    destructive: true,
+  });
+  if (!confirmed) return;
+  try {
+    const data = await quarantineDeleteMany(ids);
+    if (data.success) {
+      const gone = data.deleted ?? n;
+      toast(`Deleted ${gone} quarantined file${gone === 1 ? '' : 's'}`, 'success');
+    } else toast(data.error || 'Delete failed', 'error');
+  } catch {
+    toast('Delete failed', 'error');
   }
   onDone();
 }
