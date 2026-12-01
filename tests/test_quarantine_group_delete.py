@@ -161,3 +161,21 @@ def test_ids_must_be_a_list(client):
     r = client.post('/api/quarantine/delete', json={'ids': '2026_x'})
     assert r.status_code == 400
     assert client.post('/api/quarantine/delete').status_code == 400
+
+
+def test_a_big_delete_reads_the_folder_once(client, monkeypatch):
+    """one listing for the whole request: per-id lookups listed the folder
+    once per id, so deleting a few thousand read it a few thousand times."""
+    for i in range(5):
+        _entry(client.quarantine_dir, f'2026_b{i}', 'Sly', f'Song {i}')
+    calls = []
+    real = os.listdir
+    monkeypatch.setattr(os, 'listdir', lambda p: calls.append(p) or real(p))
+    body = client.post('/api/quarantine/delete',
+                       json={'ids': [f'2026_b{i}' for i in range(5)]}).get_json()
+    assert body == {'success': True, 'deleted': 5, 'missing': 0}
+    assert len(calls) == 1
+
+
+def test_a_body_that_is_not_an_object_is_a_400(client):
+    assert client.post('/api/quarantine/delete', json=['2026_x']).status_code == 400

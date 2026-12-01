@@ -46,7 +46,7 @@ The **padlock** on an album or an artist is for when you have gone through it an
 - **Your own hands are never blocked** — editing, retagging or reorganizing a locked album from its page works as before
 - **Kept away** lists the jobs the lock turned back, so you can see it working
 - **Changed since your review** shows when a file of a locked album was replaced, renamed, added or removed outside SoulSync. **Mark reviewed again** clears it
-- **Lock and next** (on the album page) locks the album and opens the artist's next album that is not reviewed. On the artist page the padlock on an album row locks it and you stay on the page, so you can go down the list. The artist's toolbar shows the count, e.g. "14 of 20 reviewed"
+- **Lock and next** (on the album page) locks the album and opens the artist's next album that is not reviewed. On the artist page the padlock on an album row locks it and you stay on the page, so you can go down the list. The artist's toolbar shows the count, e.g. "14 of 20 reviewed". The toolbar padlock and the **N to rename** count can be hidden in View Settings > Artist page, which also picks what My Library and Discovery each show (You and the artist, You play most, Similar Artists, Concerts)
 - **An artist's lock** covers the artist (photo, details, folder, match). Albums are locked one by one, so a new release still gets tagged; locking an artist offers **And all current albums**
 - Locking needs the admin profile. Everyone sees the padlock on what is locked
 
