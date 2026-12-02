@@ -34,6 +34,8 @@ bp = Blueprint("player_reviews", __name__)
 
 # what finishing asks to rate. a song is too short to ask about; its album is
 PROMPT_KINDS = ("movie", "episode", "album", "audiobook", "podcast_episode", "youtube")
+# what the player's own end screen asks about (at the credits or the end)
+END_SCREEN_KINDS = ("movie", "episode")
 PROMPTS = "player_rate_prompts"
 HOME_DAYS = 30
 
@@ -479,15 +481,25 @@ def _ensure_prompts(db) -> None:
     _prompt_ready.add(key)
 
 
-def _finished(pid: int, kind: str, ident: str) -> bool:
+def _finished(pid: int, kind: str, ident: str, at_end: bool = False) -> bool:
     """played through, by the server's own record (an album has none: the
-    app says so when its last song ends)"""
+    app says so when its last song ends). at_end: the player's end screen is
+    up (the credits or the end) for a movie or episode. the credits' saves
+    put finished back to 0 until the very end, so most of it played here is
+    enough (a jump straight to the credits isn't)"""
     if kind == "album":
         return True
     try:
         from core.player import progress
         row = progress.get(_db(), pid, kind, ident)
-        return bool(row and row.get("finished"))
+        if not row:
+            return False
+        if row.get("finished"):
+            return True
+        if at_end and kind in END_SCREEN_KINDS:
+            pos, dur = row.get("position_seconds") or 0, row.get("duration_seconds") or 0
+            return bool(dur) and pos >= dur * 0.5
+        return False
     except Exception:  # noqa: BLE001 - can't tell: don't ask
         return False
 
@@ -496,9 +508,10 @@ def _finished(pid: int, kind: str, ident: str) -> bool:
 @device_playback
 @self_only
 def rating_prompt():
-    """{item_type, item_id, meta?}: something just finished; should the app
-    ask "rate it?" (once per title, only when it was played through, never
-    when it's rated already or the person turned the question off)"""
+    """{item_type, item_id, meta?, at_end?}: something just finished; should
+    the app ask "rate it?" (once per title, only when it was played through,
+    never when it's rated already or the person turned the question off).
+    at_end: the player's end screen asks, at the credits or the end"""
     pid = _me()
     if pid is None:
         return _signed_out()
@@ -516,7 +529,7 @@ def rating_prompt():
             return no
     except ratings.RatingError:
         return no
-    if not _finished(pid, kind, ident):
+    if not _finished(pid, kind, ident, bool(body.get("at_end"))):
         return no
     db = _db()
     _ensure_prompts(db)

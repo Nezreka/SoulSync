@@ -18,6 +18,7 @@ import { remoteImage } from '../../-lib/images';
 import { saveSocialPrefs, socialQuery } from '../../-player.api';
 import { PlayerLink } from '../kit';
 import { notifyError } from '../notice';
+import { askedAtEnd } from './rate-at-end';
 import { rateEdits, starsText } from './ratings-api';
 import r from './ratings.module.css';
 import { StarPicker } from './stars';
@@ -95,6 +96,8 @@ function onFinished(e: Event) {
     return;
   }
   if (!ASK_KINDS.has(item.type)) return;
+  // the end screen asked already (rate-at-end.tsx): one ask per title
+  if (askedAtEnd(item.type, item.id)) return;
   void ask(item.type, item.id, {
     title: item.title,
     subtitle: item.subtitle,
