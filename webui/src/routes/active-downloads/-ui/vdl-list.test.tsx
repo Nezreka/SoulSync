@@ -5,6 +5,8 @@
  */
 
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { VdlDownload, VdlMeta } from '../-vdl.types';
@@ -295,6 +297,40 @@ describe('season groups', () => {
     const surfaces = container.querySelectorAll('[data-vdl-list] > .dlc-list');
     expect(surfaces).toHaveLength(1);
     expect(surfaces[0].querySelectorAll('.dlc-row')).toHaveLength(2);
+  });
+});
+
+describe('a failed row with a tick box on a phone (#2396)', () => {
+  // Thibs: on a phone a failed row drew Retry under the poster and the title
+  // past the buttons. the phone block pinned the actions to column 3, which in
+  // a row with a tick box is where the title goes
+  const CSS = readFileSync(resolve(process.cwd(), 'static/downloads-premier.css'), 'utf8');
+  const phone = (() => {
+    const at = CSS.indexOf('@media (max-width: 760px) {\n    .dlc-row {');
+    expect(at, 'the phone row block is gone').toBeGreaterThan(-1);
+    return CSS.slice(at, CSS.indexOf('\n}', at));
+  })();
+  const rule = (selector: string) => {
+    const at = phone.indexOf(`\n    ${selector} {`);
+    expect(at, `${selector} has no phone rule`).toBeGreaterThan(-1);
+    return phone.slice(at, phone.indexOf('}', at));
+  };
+
+  it('puts the actions in the last column, after the title', () => {
+    // tick box, poster, title, actions: four columns
+    expect(rule('.dlc-row.dlc-row-pick')).toMatch(
+      /grid-template-columns: 18px 40px minmax\(0, 1fr\) auto;/,
+    );
+    expect(rule('.dlc-row.dlc-row-pick .dlc-acts')).toContain('grid-column: 4;');
+    expect(rule('.dlc-row.dlc-row-pick .dlc-meta')).toContain('grid-column: 3 / 5;');
+  });
+
+  it('those rules reach the row React draws', () => {
+    const { container } = list([dl({ status: 'failed', error: 'stalled' })], {
+      cardActions: { ...actions(), onSelectFailed: vi.fn() },
+    });
+    expect(container.querySelector('.dlc-row.dlc-row-pick .dlc-acts')).not.toBeNull();
+    expect(container.querySelector('.dlc-row.dlc-row-pick .dlc-meta')).not.toBeNull();
   });
 });
 
