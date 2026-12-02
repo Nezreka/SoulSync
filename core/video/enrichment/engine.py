@@ -1149,12 +1149,20 @@ class VideoEnrichmentEngine:
                 return None
             if not p:
                 return None
-            self._cache_put(("person", tmdb_id), p)
-        # Re-annotate ownership fresh each call (cheap) so it tracks the library.
+            # a person's page barely changes in a day: six hours keeps a busy
+            # filmography from costing a tmdb call every time it's opened
+            self._cache_put(("person", tmdb_id), p, ttl=21600)
+        # a copy per call: ownership is fresh each time (cheap) and the cached
+        # record never carries one request's answer into the next
         srv = self._server()
+        p = dict(p)
+        credits = []
         for c in p.get("credits") or []:
+            c = dict(c)
             if c.get("tmdb_id"):
                 c["library_id"] = self.db.library_id_for_tmdb(c["kind"], c["tmdb_id"], srv)
+            credits.append(c)
+        p["credits"] = credits
         return p
 
     @staticmethod

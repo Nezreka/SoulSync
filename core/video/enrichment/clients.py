@@ -1254,13 +1254,47 @@ class TMDBClient:
         import requests
         r = requests.get(self.BASE + "/person/" + str(tmdb_id), params={
             "api_key": self.api_key,
-            "append_to_response": "combined_credits,external_ids,images"}, timeout=15)
+            "append_to_response": "combined_credits,external_ids,images,tagged_images"}, timeout=15)
         r.raise_for_status()
-        d = r.json() or {}
-        if not d.get("id"):
+        return self.person_from(r.json() or {})
+
+    # links out, from tmdb's external ids. wikipedia has no id of its own
+    # there, wikidata's GoToLinkedPage hops to the english article.
+    _PERSON_LINKS = (
+        ("imdb_id", "imdb", "IMDb", "https://www.imdb.com/name/{}"),
+        ("wikidata_id", "wikipedia", "Wikipedia",
+         "https://www.wikidata.org/wiki/Special:GoToLinkedPage/enwiki/{}"),
+        ("wikidata_id", "wikidata", "Wikidata", "https://www.wikidata.org/wiki/{}"),
+        ("instagram_id", "instagram", "Instagram", "https://www.instagram.com/{}"),
+        ("twitter_id", "x", "X", "https://x.com/{}"),
+        ("tiktok_id", "tiktok", "TikTok", "https://www.tiktok.com/@{}"),
+        ("facebook_id", "facebook", "Facebook", "https://www.facebook.com/{}"),
+    )
+    PERSON_PHOTOS_MAX = 60
+    PERSON_STILLS_MAX = 40
+
+    @classmethod
+    def person_links(cls, ext, homepage=None) -> list:
+        """[{site, label, url}] for the ids tmdb has. ids only, never a url
+        tmdb didn't build from one, so a bad value can't point anywhere odd."""
+        ext = ext or {}
+        out = []
+        for key, site, label, fmt in cls._PERSON_LINKS:
+            val = str(ext.get(key) or "").strip().lstrip("@")
+            if val and re.fullmatch(r"[A-Za-z0-9._-]{1,100}", val):
+                out.append({"site": site, "label": label, "url": fmt.format(val)})
+        home = str(homepage or "").strip()
+        if home.startswith(("https://", "http://")):
+            out.append({"site": "homepage", "label": "Website", "url": home})
+        return out
+
+    def person_from(self, d) -> dict | None:
+        """tmdb's person record (with combined_credits, external_ids, images,
+        tagged_images appended) as the person page reads it."""
+        if not d or not d.get("id"):
             return None
         cc = d.get("combined_credits") or {}
-        seen, credits = set(), []
+        by_key, credits = {}, []
 
         def add(c, department, role):
             mt, tid = c.get("media_type"), c.get("id")
@@ -1268,16 +1302,26 @@ class TMDBClient:
                 return
             kind = "movie" if mt == "movie" else "show"
             key = (kind, tid)
-            if key in seen:               # same title in two roles → keep the first
+            job = {"department": department, "role": role}
+            if key in by_key:             # same title in two roles: keep the first, list both
+                prev = by_key[key]
+                if job not in prev["jobs"]:
+                    prev["jobs"].append(job)
+                prev["episodes"] = max(prev["episodes"] or 0, c.get("episode_count") or 0) or None
                 return
-            seen.add(key)
             date = c.get("release_date") or c.get("first_air_date") or ""
-            credits.append({
+            row = {
                 "kind": kind, "tmdb_id": tid, "title": c.get("title") or c.get("name"),
                 "year": (date or "")[:4] or None, "date": date or None,
-                "department": department, "role": role,
+                "department": department, "role": role, "jobs": [job],
                 "popularity": c.get("popularity") or 0,
-                "poster": (self.POSTER_W + c["poster_path"]) if c.get("poster_path") else None})
+                "rating": round(float(c.get("vote_average") or 0), 1) or None,
+                "votes": int(c.get("vote_count") or 0),
+                "episodes": c.get("episode_count") or None,
+                "poster": (self.POSTER_W + c["poster_path"]) if c.get("poster_path") else None,
+                "backdrop": (self.BACKDROP_W + c["backdrop_path"]) if c.get("backdrop_path") else None}
+            by_key[key] = row
+            credits.append(row)
 
         # Cast first (so an actor-director title files under Acting), then crew.
         for c in (cc.get("cast") or []):
@@ -1287,7 +1331,7 @@ class TMDBClient:
         credits.sort(key=lambda x: x["popularity"], reverse=True)
         profiles = (d.get("images") or {}).get("profiles") or []
         photos = [{"thumb": self.PROFILE + p["file_path"], "full": self.IMG + p["file_path"]}
-                  for p in profiles[:16] if p.get("file_path")]
+                  for p in profiles[:self.PERSON_PHOTOS_MAX] if p.get("file_path")]
         akas = [a for a in (d.get("also_known_as") or []) if a][:6]
         return {
             "tmdb_id": d.get("id"), "name": d.get("name"),
@@ -1296,7 +1340,28 @@ class TMDBClient:
             "birthday": d.get("birthday") or None, "deathday": d.get("deathday") or None,
             "place_of_birth": d.get("place_of_birth") or None,
             "photo": (self.PROFILE + d["profile_path"]) if d.get("profile_path") else None,
-            "photos": photos, "also_known_as": akas, "credits": credits}
+            "photos": photos, "stills": self._tagged_stills(d.get("tagged_images")),
+            "links": self.person_links(d.get("external_ids"), d.get("homepage")),
+            "also_known_as": akas, "credits": credits}
+
+    def _tagged_stills(self, tagged) -> list:
+        """tmdb's tagged images: scenes and stills the person is in, each
+        with the title it's from (the kids filter needs that)."""
+        out, seen = [], set()
+        for t in ((tagged or {}).get("results") or []):
+            path, media = t.get("file_path"), t.get("media") or {}
+            mt = t.get("media_type")
+            if not path or path in seen or mt not in ("movie", "tv") or not media.get("id"):
+                continue
+            if t.get("image_type") not in ("backdrop", "still"):
+                continue                  # posters are on the filmography already
+            seen.add(path)
+            out.append({"thumb": self.BACKDROP_W + path, "full": self.IMG + path,
+                        "kind": "movie" if mt == "movie" else "show", "tmdb_id": media["id"],
+                        "title": media.get("title") or media.get("name") or None})
+            if len(out) >= self.PERSON_STILLS_MAX:
+                break
+        return out
 
 
 def _tvdb_remote_ids(remote_ids) -> dict:

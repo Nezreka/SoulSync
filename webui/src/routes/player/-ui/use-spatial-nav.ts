@@ -95,6 +95,11 @@ export function useSpatialNav(rootRef: RefObject<HTMLElement | null>) {
       const dir = directionForKey(event.key);
       if (!dir) return;
       if (ownsArrow(active, dir)) return;
+      // an open modal (the photo viewer) owns the arrows: focus is still on
+      // the tile that opened it, and moving that would eat the key the
+      // viewer pages with
+      const modal = document.querySelector('[aria-modal="true"]');
+      if (modal && !(active && modal.contains(active))) return;
 
       const list = candidates(root);
       if (!list.length) return;

@@ -265,16 +265,62 @@ export interface CastMember {
   tmdb_id?: number | null;
 }
 
+/** this profile's place in a title you own */
+export interface PersonWatch {
+  state: 'watched' | 'started' | 'new';
+  /** 0..1: how far into a movie, or the share of a show's episodes watched */
+  progress: number;
+  /** a file to play (a movie row can be a wish with no file) */
+  playable?: boolean;
+  episodes?: number;
+  episodes_watched?: number;
+}
+
 export interface PersonCredit {
   kind: 'movie' | 'show';
   tmdb_id: number;
   title: string;
   year?: number | string | null;
+  /** the release or first air date, yyyy-mm-dd */
+  date?: string | null;
   role?: string | null;
   department?: string | null;
+  /** every job on this title: an actor who also produced it has both */
+  jobs?: { department: string; role?: string | null }[] | null;
   poster?: string | null;
+  backdrop?: string | null;
+  popularity?: number | null;
+  /** tmdb's audience score, 0..10, and how many votes it stands on */
+  rating?: number | null;
+  votes?: number | null;
+  episodes?: number | null;
+  /** dated after today */
+  upcoming?: boolean;
   /** the library title when you own it */
   library_id?: number | null;
+  watch?: PersonWatch | null;
+}
+
+/** a title of theirs in your library, from the library's own credits */
+export interface PersonTitle {
+  kind: 'movie' | 'show';
+  library_id: number;
+  tmdb_id?: number | null;
+  title: string;
+  year?: number | string | null;
+  rating?: number | null;
+  poster?: string | null;
+  roles?: string[];
+  watch?: PersonWatch | null;
+}
+
+export interface PersonImage {
+  thumb: string;
+  full: string;
+  /** a still knows the title it's from */
+  kind?: 'movie' | 'show';
+  tmdb_id?: number;
+  title?: string | null;
 }
 
 export interface Person {
@@ -286,9 +332,33 @@ export interface Person {
   known_for?: string | null;
   photo?: string | null;
   /** tmdb profile images, a small and a full copy of each */
-  photos?: { thumb: string; full: string }[] | null;
+  photos?: PersonImage[] | null;
+  /** scenes and stills they're tagged in */
+  stills?: PersonImage[] | null;
+  /** imdb, wikipedia, socials: only the ones tmdb has */
+  links?: { site: string; label: string; url: string }[] | null;
   also_known_as?: string[] | null;
   credits?: PersonCredit[];
+  /** their owned titles this profile hasn't finished, started ones first */
+  up_next?: PersonTitle[];
+}
+
+/** the page's local half: no tmdb call, so it's there first */
+export interface PersonLibrary {
+  name?: string | null;
+  photo?: string | null;
+  titles: PersonTitle[];
+  up_next: PersonTitle[];
+  collaborators: {
+    tmdb_id: number;
+    name: string;
+    photo?: string | null;
+    /** titles in your library they're both on */
+    shared: number;
+    job: string;
+  }[];
+  following: boolean;
+  can_follow: boolean;
 }
 
 export interface VideoDetailBase {

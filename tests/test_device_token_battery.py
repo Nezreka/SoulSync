@@ -181,6 +181,10 @@ OPTED_IN = {
     "video_api.video_tmdb_detail": A.PLAYBACK,
     "video_api.video_tmdb_season": A.PLAYBACK,
     "video_api.video_person_detail": A.PLAYBACK,
+    # the person page's local half, and following them from it (the video
+    # gate still holds the follow to the profile's download right)
+    "video_api.video_person_library": A.PLAYBACK,
+    "video_api.video_person_follow": A.PLAYBACK,
     "video_api.video_detail_extras": A.PLAYBACK,
     "video_api.video_episode_extra": A.PLAYBACK,
     "video_api.video_calendar": A.PLAYBACK,

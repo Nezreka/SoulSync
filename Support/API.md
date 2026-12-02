@@ -970,6 +970,21 @@ A watchlist holds up to 1000 titles. Draw only what your catalog has: a title th
 
 ---
 
+## Person pages
+
+The player's actor and crew pages (web `/player/person/<tmdb_id>`, the phone and TV apps) read two routes. Both use the signed-in session or a paired device, and both keep a kids profile's rating cap: an over-cap title, and any still from one, never comes back.
+
+- `GET /api/video/person/<tmdb_id>`: TMDB's half, cached six hours. `{tmdb_id, name, biography, known_for, birthday, deathday, place_of_birth, photo, photos, stills, links, also_known_as, credits, up_next}`.
+  - `photos`: every profile photo TMDB has (up to 60), `{thumb, full}`.
+  - `stills`: scenes they're tagged in (TMDB's tagged images, backdrops and stills only, up to 40), `{thumb, full, kind, tmdb_id, title}`.
+  - `links`: `{site, label, url}` for the ids TMDB has: `imdb`, `wikipedia` (through Wikidata), `wikidata`, `instagram`, `x`, `tiktok`, `facebook`, and `homepage`.
+  - `credits`: one per title, most popular first. `{kind, tmdb_id, title, year, date, department, role, jobs: [{department, role}], popularity, rating, votes, episodes, poster, backdrop, upcoming, library_id, watch}`. `jobs` is every job they had on it (an actor who also produced it has both); `department`/`role` is the first. `upcoming` is dated after today. An owned credit carries `watch`: `{state: "watched"|"started"|"new", progress, playable, episodes?, episodes_watched?}` for the calling profile.
+  - `up_next`: their titles you own that this profile hasn't finished and can play, the ones it's in the middle of first (latest first), then the rest best rated first. `{kind, library_id, tmdb_id, title, year, rating, poster, roles, watch}`.
+- `GET /api/video/person/<tmdb_id>/library`: the local half, no TMDB call, so a page can draw it first. `{name, photo, titles, up_next, collaborators, following, can_follow}`. `titles` are their library titles from the library's own credits, with `watch`. `collaborators` are the people on two or more of those titles with them, most shared first: `{tmdb_id, name, photo, shared, job}`. `following` says whether this profile follows them; `can_follow` whether it may.
+- `POST /api/video/person/<tmdb_id>/follow` `{name, photo?}` follows them, `DELETE` stops. It's the video watchlist's person follow (the same rows as `/api/video/watchlist`), so it needs the same right to download. Answers `{success, following}`. `photo` is kept only when it's a TMDB image.
+
+---
+
 ## Endpoints
 
 ### System
