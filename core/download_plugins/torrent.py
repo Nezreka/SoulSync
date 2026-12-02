@@ -96,7 +96,14 @@ from core.prowlarr_client import (
     canonical_protocol,
 )
 from core.search.warnings import note_indexer_failure
-from core.torrent_clients import get_active_adapter as get_active_torrent_adapter
+from core.torrent_clients import get_adapter_for_library as _adapter_for_library
+
+
+def get_active_torrent_adapter():
+    """The torrent client music downloads use: the instance the Music library
+    is routed to (Settings > Downloads, per library, #2336), else the default.
+    Every grab, poll, removal and seed push asks this one, so they agree."""
+    return _adapter_for_library("music")
 from utils.async_helpers import run_async
 from utils.logging_config import get_logger
 
@@ -685,9 +692,8 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
                 ratio_goal = config_manager.get('torrent_client.seed_ratio_goal', 0)
                 time_goal = config_manager.get('torrent_client.seed_time_goal_hours', 0)
                 if ratio_goal or time_goal:
-                    from core.torrent_clients import get_active_adapter as _adapter
                     from core.torrent_clients.share_limits import push_seed_goal
-                    if push_seed_goal(_adapter(), torrent_hash, ratio_goal, time_goal):
+                    if push_seed_goal(get_active_torrent_adapter(), torrent_hash, ratio_goal, time_goal):
                         return  # the client now enforces the goal itself
                     # push failed/unsupported → fall through to the sweep
         except Exception as e:

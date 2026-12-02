@@ -64,7 +64,13 @@ from core.quality.release_format import (
     evaluate_release,
     is_sample_release,
 )
-from core.usenet_clients import get_active_adapter as get_active_usenet_adapter
+from core.usenet_clients import get_adapter_for_library as _adapter_for_library
+
+
+def get_active_usenet_adapter():
+    """The usenet client music downloads use: the instance the Music library
+    is routed to (#2336), else the default."""
+    return _adapter_for_library("music")
 from core.usenet_clients.nzb_fetch import NzbFetchError
 from utils.async_helpers import run_async
 from utils.logging_config import get_logger

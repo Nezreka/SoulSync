@@ -172,3 +172,23 @@ def test_the_wishlist_row_keeps_the_client_the_grab_went_to():
     rec = build_download_record(item, best, [], media_type="movie", target_dir="/movies-4k/X", query="x")
     assert rec["client_ref"] == "abc" and rec["client_id"] == "deluge-4k"
     assert rec["routing_key"] == "video_library:5"
+
+
+# ── music: one library, one routed instance for everything ───────────────────
+
+def test_music_downloads_use_the_instance_music_is_routed_to(monkeypatch):
+    import core.torrent_clients as tc
+    import core.usenet_clients as uc
+    from core.download_plugins import torrent as torrent_plugin
+    from core.download_plugins import usenet as usenet_plugin
+    from core.settings import config_manager
+    real = config_manager.get
+    routing = {"music": {"torrent_client_id": "qbit-music", "usenet_client_id": "sab-music"}}
+    monkeypatch.setattr(config_manager, "get", lambda key, default=None:
+                        routing if key == "download_routing.libraries" else real(key, default))
+    monkeypatch.setattr(tc, "get_adapter_for_client", lambda cid: ("torrent", cid))
+    monkeypatch.setattr(uc, "get_adapter_for_client", lambda cid: ("usenet", cid))
+    assert torrent_plugin.get_active_torrent_adapter() == ("torrent", "qbit-music")
+    assert usenet_plugin.get_active_usenet_adapter() == ("usenet", "sab-music")
+    routing.clear()
+    assert torrent_plugin.get_active_torrent_adapter() == ("torrent", None)
