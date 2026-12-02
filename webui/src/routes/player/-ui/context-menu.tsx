@@ -44,6 +44,7 @@ import {
 import { openItemInfo } from './item-info';
 import { openAddToPlaylist } from './music/add-to-playlist';
 import { getEngine, playItems } from './playback/use-player';
+import { openRateSheet, RATEABLE } from './ratings/rate-sheet';
 import { FlagIcon, ReportIssueDialog, type ReportTarget } from './report-issue';
 import { shareArtwork, SHAREABLE, useSocial } from './social/reactions';
 import { openSendSheet } from './social/send-store';
@@ -656,6 +657,15 @@ export function ContextMenuHost() {
       run: () => openSendSheet({ item: send }),
     });
   }
+  const rate = social ? rateFor(target, info) : null;
+  if (rate) {
+    items.push({
+      key: 'rate',
+      label: 'Rate…',
+      icon: <RateStarIcon />,
+      run: () => openRateSheet(rate),
+    });
+  }
   if (!isOwned && target.onRequest) {
     const fn = target.onRequest;
     items.push({
@@ -814,6 +824,57 @@ export function ContextMenuHost() {
         </div>,
       )}
     </>
+  );
+}
+
+/**
+ * a menu target as something to rate: a song or an album (same stars as
+ * the music apps), or anything else the player rates. the guest gets none
+ * (the menu only offers it with the social side on)
+ */
+export function rateFor(
+  target: ContextMenuTarget,
+  info: { type: InfoItemType; id: string } | null,
+): Parameters<typeof openRateSheet>[0] | null {
+  const kind =
+    target.kind === 'podcast'
+      ? info?.type === 'podcast_episode'
+        ? 'podcast_episode'
+        : null
+      : RATEABLE.has(target.kind)
+        ? target.kind
+        : null;
+  const id = kind === 'podcast_episode' ? info?.id : target.id;
+  if (!kind || !id || target.owned === false) return null;
+  // the music apps' ids and seasons are numbers; a menu's "5:2" season isn't one
+  if ((kind === 'track' || kind === 'album' || kind === 'season') && !/^\d+$/.test(id)) return null;
+  return {
+    kind: kind as Parameters<typeof openRateSheet>[0]['kind'],
+    id,
+    meta: {
+      title: target.title,
+      subtitle: target.subtitle ?? null,
+      artwork: shareArtwork(target.artwork),
+      href: target.href ?? undefined,
+    },
+  };
+}
+
+function RateStarIcon() {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 3.2l2.7 5.6 6.1.8-4.5 4.2 1.2 6.1L12 17l-5.5 2.9 1.2-6.1-4.5-4.2 6.1-.8z" />
+    </svg>
   );
 }
 

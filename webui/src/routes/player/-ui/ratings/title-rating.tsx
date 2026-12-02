@@ -26,15 +26,36 @@ export function invalidateRatings(
   void queryClient.invalidateQueries({ queryKey: ['player', 'ratings-lookup', kind] });
 }
 
+/**
+ * one title's saves go out one after another, and only the newest answer
+ * is drawn: a quick 5 then 4½ (keys, a remote) must end on 4½, whatever
+ * order the server answers in. shared by the page, a sheet and the card
+ */
+const chains = new Map<string, Promise<unknown>>();
+const latest = new Map<string, number>();
+
+export function saveInOrder(kind: string, id: string, stars: number | null, meta?: RateMeta) {
+  const k = `${kind}:${id}`;
+  const n = (latest.get(k) ?? 0) + 1;
+  latest.set(k, n);
+  const run = (chains.get(k) ?? Promise.resolve()).then(() => rateEdits.set(kind, id, stars, meta));
+  chains.set(
+    k,
+    run.catch(() => undefined),
+  );
+  return run.then((got) => ({ ...got, stale: latest.get(k) !== n }));
+}
+
 export function useRate(kind: string, id: string, meta?: RateMeta) {
   const queryClient = useQueryClient();
   const key = ratingQuery(kind, id).queryKey;
   return useMutation({
-    mutationFn: (stars: number | null) => rateEdits.set(kind, id, stars, meta),
+    mutationFn: (stars: number | null) => saveInOrder(kind, id, stars, meta),
     onMutate: (stars) => {
       queryClient.setQueryData<TitleRating>(key, (old) => (old ? { ...old, rating: stars } : old));
     },
     onSuccess: (got) => {
+      if (got.stale) return;
       queryClient.setQueryData<TitleRating>(key, (old) =>
         old ? { ...old, rating: got.rating, server: got.server } : old,
       );

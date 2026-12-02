@@ -5,7 +5,7 @@
  * half star, Home and End go to the ends, Delete clears.
  */
 
-import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 
 import r from './ratings.module.css';
 
@@ -79,6 +79,12 @@ export function StarPicker({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<number | null>(null);
+  // keys move from the last value set, not the last one drawn: two quick
+  // presses (a remote held down) would otherwise both start from the old one
+  const last = useRef(value);
+  useEffect(() => {
+    last.current = value;
+  }, [value]);
   const shown = hover ?? value ?? 0;
   const at = (e: PointerEvent<HTMLDivElement>) => {
     const box = ref.current?.getBoundingClientRect();
@@ -90,16 +96,18 @@ export function StarPicker({
   };
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (disabled) return;
-    const now = value ?? 0;
+    const now = last.current ?? 0;
     let next: number | null | undefined;
-    if (e.key === 'ArrowRight' || e.key === 'ArrowUp') next = Math.min(5, now + 0.5);
-    else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') next = now <= 0.5 ? null : now - 0.5;
+    // left and right only: up and down move on (a remote's d-pad)
+    if (e.key === 'ArrowRight') next = Math.min(5, now + 0.5);
+    else if (e.key === 'ArrowLeft') next = now <= 0.5 ? null : now - 0.5;
     else if (e.key === 'Home') next = 0.5;
     else if (e.key === 'End') next = 5;
     else if (e.key === 'Delete' || e.key === 'Backspace' || e.key === '0') next = null;
     if (next === undefined) return;
     e.preventDefault();
     e.stopPropagation();
+    last.current = next;
     onChange(next);
   };
   return (

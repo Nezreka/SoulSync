@@ -13,9 +13,12 @@ import type { PlayItem } from '../../-engine/types';
 import type { ReviewsPage } from './ratings-api';
 
 vi.mock('@tanstack/react-router', () => ({
-  Link: ({ children, ...rest }: { children: unknown; className?: string }) => (
-    <a className={rest.className}>{children as never}</a>
+  Link: ({ children, ...rest }: { children: unknown; className?: string; to?: string }) => (
+    <a className={rest.className} href={rest.to}>
+      {children as never}
+    </a>
   ),
+  useNavigate: () => () => undefined,
 }));
 
 const api = vi.hoisted(() => ({
@@ -38,9 +41,20 @@ vi.mock('@/app/api-client', () => ({
 
 import { FINISHED_EVENT } from '../../-engine/browser';
 import { sortTitles } from '../../-lib/video';
+import { rateFor } from '../context-menu';
+import { ownsArrow } from '../use-spatial-nav';
 import { albumFinished, RatePromptHost, showRatePrompt } from './rate-prompt';
-import { ServerReviews } from './reviews-section';
+import { openRateSheet, RateSheetHost, closeRateSheet } from './rate-sheet';
+import {
+  barHeights,
+  Distribution,
+  gaveWords,
+  halfStars,
+  restingWords,
+  ServerReviews,
+} from './reviews-section';
 import { pointToStars, StarPicker, Stars } from './stars';
+import { saveInOrder } from './title-rating';
 
 function wrap(ui: React.ReactNode) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -124,10 +138,21 @@ describe('stars', () => {
     fireEvent.keyDown(slider, { key: 'ArrowLeft' });
     fireEvent.keyDown(slider, { key: 'End' });
     fireEvent.keyDown(slider, { key: 'Delete' });
-    expect(changes).toEqual([3.5, 2.5, 5, null]);
+    expect(changes).toEqual([3.5, 3, 5, null]);
     rerender(<StarPicker value={0.5} onChange={(v) => changes.push(v)} />);
     fireEvent.keyDown(screen.getByRole('slider'), { key: 'ArrowLeft' });
     expect(changes.at(-1)).toBe(null);
+  });
+
+  it('quick presses move from the last one, not the one drawn', () => {
+    const changes: (number | null)[] = [];
+    // the parent hasn't redrawn yet: value stays 3 while keys arrive
+    render(<StarPicker value={3} onChange={(v) => changes.push(v)} />);
+    const slider = screen.getByRole('slider');
+    fireEvent.keyDown(slider, { key: 'End' });
+    fireEvent.keyDown(slider, { key: 'ArrowLeft' });
+    fireEvent.keyDown(slider, { key: 'ArrowLeft' });
+    expect(changes).toEqual([5, 4.5, 4]);
   });
 
   it('clicking the rating you gave takes it back', () => {
@@ -354,5 +379,192 @@ describe('rate it?', () => {
     const [url, opts] = api.put.mock.calls[0] as [string, { json: Record<string, unknown> }];
     expect(url).toBe('player/social/prefs');
     expect(opts.json).toEqual({ rate_prompt: false });
+  });
+});
+
+describe('how the stars fall', () => {
+  const server = (distribution: Record<string, number>) => ({
+    average: 4,
+    count: Object.values(distribution).reduce((a, b) => a + b, 0),
+    distribution,
+  });
+
+  it('says each half star in words', () => {
+    expect(halfStars('0.5')).toBe('½★');
+    expect(halfStars('4')).toBe('4★');
+    expect(halfStars('4.5')).toBe('4½★');
+    expect(gaveWords(12, '4')).toBe('12 people gave 4★');
+    expect(gaveWords(1, '3.5')).toBe('1 person gave 3½★');
+    expect(gaveWords(0, '1')).toBe('Nobody gave 1★');
+  });
+
+  it('says only what is true before you point', () => {
+    const c = (d: Record<string, number>) =>
+      ['0.5', '1', '1.5', '2', '2.5', '3', '3.5', '4', '4.5', '5'].map((k) => d[k] ?? 0);
+    expect(restingWords(c({ '4': 1 }))).toBe('1 person gave 4★');
+    expect(restingWords(c({ '3.5': 1, '4': 1, '4.5': 1, '5': 1 }))).toBe('From 3½★ to 5★');
+    expect(restingWords(c({ '3': 3, '4': 9, '4.5': 6 }))).toBe('Most gave 4★');
+    expect(restingWords(c({}))).toBe('');
+  });
+
+  it('sizes each bar against the biggest, nobody is no bar', () => {
+    expect(barHeights({ '4': 1 })).toEqual([0, 0, 0, 0, 0, 0, 0, 100, 0, 0]);
+    expect(barHeights({ '3.5': 1, '4': 1, '4.5': 2, '5': 1 })).toEqual([
+      0, 0, 0, 0, 0, 0, 50, 50, 100, 50,
+    ]);
+    expect(barHeights({})).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  });
+
+  it('is labelled at the ends and reads a bar on hover, focus or tap', () => {
+    render(<Distribution server={server({ '3': 2, '4': 12, '5': 6 })} />);
+    expect(screen.getByText('½★')).toBeTruthy();
+    expect(screen.getByText('5★')).toBeTruthy();
+    expect(screen.getByText('Most gave 4★')).toBeTruthy();
+    const bar = screen.getByRole('button', { name: '12 people gave 4★' });
+    expect((bar.firstChild as HTMLElement).style.height).toBe('100%');
+    const three = screen.getByRole('button', { name: '2 people gave 3★' });
+    expect((three.firstChild as HTMLElement).style.height).toBe('17%');
+    // hover then click (a mouse) keeps it, it doesn't toggle back off
+    fireEvent.pointerEnter(three, { pointerType: 'mouse' });
+    fireEvent.click(three);
+    expect(screen.getByText('2 people gave 3★', { selector: 'p' })).toBeTruthy();
+    fireEvent.blur(three);
+    expect(screen.getByText('Most gave 4★')).toBeTruthy();
+    fireEvent.focus(screen.getByRole('button', { name: 'Nobody gave ½★' }));
+    expect(screen.getByText('Nobody gave ½★', { selector: 'p' })).toBeTruthy();
+    expect(screen.getAllByRole('button').length).toBe(10);
+  });
+});
+
+describe('Rate… in the menu', () => {
+  const base = { x: 0, y: 0, title: 'Laser Beam', subtitle: 'Low', artwork: null };
+
+  it('rates a song by its library id, and an album', () => {
+    expect(
+      rateFor({ ...base, kind: 'track', id: '100', href: '/player/music/album/10' }, null),
+    ).toEqual({
+      kind: 'track',
+      id: '100',
+      meta: { title: 'Laser Beam', subtitle: 'Low', artwork: null, href: '/player/music/album/10' },
+    });
+    expect(rateFor({ ...base, kind: 'album', id: '10' }, null)?.kind).toBe('album');
+  });
+
+  it("isn't offered for what can't be rated", () => {
+    expect(rateFor({ ...base, kind: 'track', id: null }, null)).toBeNull();
+    expect(rateFor({ ...base, kind: 'track', id: '100', owned: false }, null)).toBeNull();
+    expect(rateFor({ ...base, kind: 'season', id: '5:2' }, null)).toBeNull();
+    expect(rateFor({ ...base, kind: 'other', id: '1' }, null)).toBeNull();
+    expect(rateFor({ ...base, kind: 'podcast', id: '9' }, null)).toBeNull();
+    expect(
+      rateFor({ ...base, kind: 'podcast', id: '9' }, { type: 'podcast_episode', id: 'ep-1' })?.id,
+    ).toBe('ep-1');
+  });
+
+  it('the sheet sets the same rating the music apps read', async () => {
+    api.get.mockResolvedValue({
+      rating: null,
+      server: { average: null, count: 0, distribution: {} },
+      reviews: 0,
+      can: { rate: true, review: true, words: true, moderate: false },
+    });
+    api.put.mockResolvedValue({
+      rating: 4.5,
+      server: { average: 4.5, count: 1, distribution: {} },
+    });
+    wrap(<RateSheetHost />);
+    act(() =>
+      openRateSheet({ kind: 'track', id: '100', meta: { title: 'Laser Beam', subtitle: 'Low' } }),
+    );
+    expect(await screen.findByText('Rate Laser Beam')).toBeTruthy();
+    expect(screen.getByText('The same stars your music apps show.')).toBeTruthy();
+    const slider = await screen.findByRole('slider');
+    await vi.waitFor(() => expect(slider.getAttribute('aria-disabled')).toBeNull());
+    fireEvent.keyDown(slider, { key: 'End' });
+    await vi.waitFor(() => expect(api.put).toHaveBeenCalled());
+    const [url, opts] = api.put.mock.calls[0] as [string, { json: Record<string, unknown> }];
+    expect(url).toBe('player/ratings/track/100');
+    expect(opts.json.rating).toBe(5);
+    act(() => closeRateSheet());
+  });
+});
+
+describe('the rate-it card says what you finished', () => {
+  it('names it, says you just finished it, and links to its page', () => {
+    wrap(<RatePromptHost />);
+    act(() =>
+      showRatePrompt({
+        item_type: 'youtube',
+        item_id: 'abc',
+        title: 'The making of Heat',
+        subtitle: 'Behind the scenes',
+        artwork: null,
+        href: '/player/youtube/UCx',
+      }),
+    );
+    expect(screen.getByText('You just finished · Behind the scenes')).toBeTruthy();
+    const link = screen.getByText('Rate The making of Heat?').closest('a');
+    expect(link?.getAttribute('href')).toBe('/player/youtube/UCx');
+  });
+});
+
+describe('the wiring', () => {
+  it('the menu offers Rate and the shell draws its sheet and the rate-it card', async () => {
+    const menu = (await import('../context-menu.tsx?raw')).default;
+    const shell = (await import('../shell.tsx?raw')).default;
+    // the item itself, not the import
+    expect(menu).toMatch(
+      /key: 'rate',\s+label: 'Rate…',[\s\S]{0,80}run: \(\) => openRateSheet\(rate\)/,
+    );
+    expect(menu).toMatch(/const rate = social \? rateFor\(target, info\) : null;/);
+    expect(shell).toMatch(/^\s*<RateSheetHost \/>\s*$/m);
+    expect(shell).toMatch(/^\s*<RatePromptHost \/>\s*$/m);
+  });
+});
+
+describe('quick changes save in order', () => {
+  it('sends one after another and only the newest answer counts', async () => {
+    const order: number[] = [];
+    let release: (() => void) | null = null;
+    api.put.mockImplementation((_url: string, opts: { json: { rating: number } }) => {
+      order.push(opts.json.rating);
+      // the first answer is slow: the second must still wait for it
+      if (opts.json.rating === 5)
+        return new Promise((res) => {
+          release = () => res({ rating: 5, server: {} });
+        });
+      return Promise.resolve({ rating: opts.json.rating, server: {} });
+    });
+    const a = saveInOrder('track', '77', 5);
+    const b = saveInOrder('track', '77', 4.5);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(order).toEqual([5]);
+    release!();
+    const [ga, gb] = await Promise.all([a, b]);
+    expect(order).toEqual([5, 4.5]);
+    expect(ga.stale).toBe(true);
+    expect(gb.stale).toBe(false);
+  });
+});
+
+describe('arrow keys on the stars', () => {
+  it('the stars keep left and right; up and down still move on', () => {
+    const slider = document.createElement('div');
+    slider.setAttribute('role', 'slider');
+    expect(ownsArrow(slider, 'left')).toBe(true);
+    expect(ownsArrow(slider, 'right')).toBe(true);
+    expect(ownsArrow(slider, 'up')).toBe(false);
+    expect(ownsArrow(slider, 'down')).toBe(false);
+    // a field keeps its caret, a plain button doesn't keep anything
+    expect(ownsArrow(document.createElement('input'), 'left')).toBe(true);
+    expect(ownsArrow(document.createElement('input'), 'down')).toBe(false);
+    expect(ownsArrow(document.createElement('button'), 'left')).toBe(false);
+    expect(ownsArrow(null, 'left')).toBe(false);
+  });
+
+  it('the remote navigation asks before taking an arrow', async () => {
+    const src = (await import('../use-spatial-nav.ts?raw')).default;
+    expect(src).toMatch(/^\s*if \(ownsArrow\(active, dir\)\) return;\s*$/m);
   });
 });

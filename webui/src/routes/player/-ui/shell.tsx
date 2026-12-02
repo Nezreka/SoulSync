@@ -51,6 +51,7 @@ import { VideoPlayer } from './playback/video-player';
 import s from './player.module.css';
 import { gateNeeded, ProfileChip, WhoGate } from './profiles';
 import { RatePromptHost } from './ratings/rate-prompt';
+import { RateSheetHost } from './ratings/rate-sheet';
 import { Search } from './search';
 import { NAV, NAV_GROUPS, useSections, type NavEntry } from './sections';
 import { Sheet } from './sheet';
@@ -573,6 +574,7 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
       <AddToVideoPlaylistHost />
       <SendSheetHost />
       <RatePromptHost />
+      <RateSheetHost />
       <ContextMenuHost />
       <ItemInfoHost />
       {gate && profiles ? (
