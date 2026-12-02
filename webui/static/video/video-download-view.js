@@ -255,7 +255,7 @@
         var show = dl && ['downloading', 'queued', 'searching', 'completed', 'failed'].indexOf(dl.status) > -1;
         if (!show) { box.hidden = true; box.innerHTML = ''; box._wired = false; return; }
         box.hidden = false;
-        var st = dl.status, pct = Math.max(0, Math.min(100, dl.progress || 0));
+        var st = dl.status, pct = Math.round(Math.max(0, Math.min(100, dl.progress || 0)));
         if (st === 'completed') pct = 100;
         box.className = 'vdl-active vdl-active--' + (st === 'completed' ? 'done' : (st === 'failed' ? 'fail' : 'active'));
         var label = st === 'completed' ? 'Downloaded' : st === 'failed' ? 'Download failed'
@@ -1364,7 +1364,7 @@
     var CHAIN_WAIT_MS = 5 * 60 * 1000;
 
     function _chainLabel(c) {
-        var st = c.status, pct = Math.max(0, Math.min(100, c.progress || 0));
+        var st = c.status, pct = Math.round(Math.max(0, Math.min(100, c.progress || 0)));
         if (st === 'completed') return 'Downloaded';
         if (st === 'failed' || st === 'cancelled') return TRACK_LABEL[st] || 'Failed';
         if (st === 'downloading') return 'Downloading ' + pct + '%';
@@ -1431,7 +1431,7 @@
                 var dl = d && d.download;
                 if (!dl) { foot._t = setTimeout(tick, 2000); return; }
                 var st = dl.status;
-                var pct = Math.max(0, Math.min(100, dl.progress || 0));
+                var pct = Math.round(Math.max(0, Math.min(100, dl.progress || 0)));
                 if (st === 'completed') pct = 100;
                 var active = !(st in TRACK_DONE);
                 foot.className = 'vdl-res-track vdl-res-track--' +
@@ -1718,7 +1718,7 @@
 
     function epStatusRender(epEl, dl) {
         var stEl = epEl.querySelector('[data-vdl-ep-status]'); if (!stEl) return;
-        var st = dl.status, pct = Math.max(0, Math.min(100, dl.progress || 0));
+        var st = dl.status, pct = Math.round(Math.max(0, Math.min(100, dl.progress || 0)));
         if (st === 'completed') pct = 100;
         epEl.classList.remove('vdl-ep--dl-active', 'vdl-ep--dl-done', 'vdl-ep--dl-fail');
         if (st === 'completed') {
