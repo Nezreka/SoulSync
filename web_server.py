@@ -26712,6 +26712,15 @@ def start_runtime_services():
         except Exception as _gb_err:
             logger.debug(f"could not start the give back worker: {_gb_err}")
 
+        # music news (core/discovery/news.py): music sites' feeds, matched to
+        # each profile's artists. waits out a library upgrade like the workers
+        try:
+            from core.discovery import news as _news
+            from core.library2.migration_gate import defer_or_call as _defer_news
+            _defer_news(lambda: _news.start_worker(get_database), get_database(), "music news")
+        except Exception as _news_err:
+            logger.debug(f"could not start music news: {_news_err}")
+
         # #2205: fold the wal back in every few minutes, so a busy install
         # can't sit on a multi-GB wal file (SOULSYNC_DB_CHECKPOINT_MINUTES=0
         # turns it off)

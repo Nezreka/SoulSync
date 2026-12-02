@@ -2589,6 +2589,182 @@ def discover_chart_save():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+# ── music news: stories from music sites, and the ones about your artists (core/discovery/news) ──
+
+def _news_hidden(db, pid):
+    """a story goes when one of its artists is blocked, or its title names a
+    blocked artist the profile doesn't have (top stories carry no matches)"""
+    from core.discovery import news as N
+    from core.discovery.blocked import BlockedArtists
+    blocked = BlockedArtists.load(db, pid)
+    if blocked.is_empty:
+        return None
+    by_name = N.Matcher([{"name": n, "names": [n]} for n in blocked.names], loose=True) if blocked.names else None
+    return lambda story: blocked.hides(story) or bool(
+        by_name and by_name.match(story["title"], story.get("summary") or "", []))
+
+
+def _news_saved_ids(db, pid):
+    """the stories this profile saved to its inbox"""
+    out = set()
+    try:
+        with db._get_connection() as conn:
+            for (key,) in conn.execute("SELECT entity_key FROM discovery_inbox WHERE profile_id = ? "
+                                       "AND kind = 'artist_news' AND state = 'saved' "
+                                       "AND entity_key LIKE '%news:%'", (pid,)).fetchall():
+                m = re.search(r"news:(\d+)", key or '')
+                if m:
+                    out.add(int(m.group(1)))
+    except Exception as exc:  # noqa: BLE001 - not knowing what's saved isn't an error
+        logger.debug("news saved lookup failed: %s", exc)
+    return out
+
+
+@bp.route('/api/discover/news', methods=['GET'])
+@requires("music.discover")
+@_hide_blocked({'stories': WORKS})
+def discover_news():
+    """music news, newest first. mode for-you (about this profile's artists)
+    or top (everything), an optional group. read from what the news worker
+    stored; this never fetches"""
+    try:
+        from core.discovery import news as N
+        from core.image_cache import cached_image_url
+        from core.profile_context import is_admin_request
+        db, pid = get_database(), get_current_profile_id()
+        mode = 'top' if request.args.get('mode') == 'top' else 'for-you'
+        group = str(request.args.get('group') or '')
+        if group and group not in N.GROUPS:
+            return jsonify({"success": False, "error": "unknown group"}), 400
+        try:
+            limit = int(request.args.get('limit') or 30)
+            offset = int(request.args.get('offset') or 0)
+        except ValueError:
+            return jsonify({"success": False, "error": "limit and offset are numbers"}), 400
+        out = N.read_stories(db, pid, mode=mode, group=group, limit=limit, offset=offset,
+                             hidden=_news_hidden(db, pid))
+        saved = _news_saved_ids(db, pid)
+        for story in out["stories"]:
+            story["image"] = cached_image_url(story["image"]) if story["image"] else None
+            story["saved"] = story["id"] in saved
+        return jsonify({"success": True, "mode": mode, "group": group, **out,
+                        "groups": N.groups(db), "failing": N.failing_feeds(db),
+                        "enabled": N.enabled(), "refreshing": N.is_running(),
+                        "last_run": N.status()["last_run"], "admin": is_admin_request()})
+    except Exception as e:
+        logger.error(f"Error reading music news: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@bp.route('/api/discover/news/<int:story_id>/save', methods=['POST'])
+@requires("music.discover")
+def discover_news_save(story_id):
+    """keep a story in the inbox's saved list"""
+    try:
+        from core.discovery import inbox as _inbox
+        from core.discovery import news as N
+        db, pid = get_database(), get_current_profile_id()
+        story = N.story(db, pid, story_id)
+        if story is None:
+            return jsonify({"success": False, "error": "No such story"}), 404
+        artist = (story["artists"] or [{}])[0].get("name") or ''
+        item_id = _inbox.upsert(db, pid, 'artist_news', _inbox.item_key(artist, f"news:{story_id}", ''),
+                                title=story["title"], artist_name=artist, image_url=story["image"] or '',
+                                item_date=(story["published"] or '')[:10],
+                                payload={'url': story["link"], 'provider': 'music-news',
+                                         'source': story["source"]["name"], 'summary': story["summary"] or None},
+                                state='saved')
+        ok = bool(item_id) and _inbox.set_state(db, pid, item_id, 'saved')
+        return jsonify({"success": ok})
+    except Exception as e:
+        logger.error(f"Error saving a news story: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@bp.route('/api/discover/news/feeds', methods=['GET'])
+@admin_only
+def discover_news_feeds():
+    """every feed with its health, and the groups"""
+    from core.discovery import news as N
+    db = get_database()
+    feeds = N.feed_list(db)
+    groups = [{"id": g, "label": label,
+               "feeds": sum(1 for f in feeds if f["group"] == g),
+               "enabled": sum(1 for f in feeds if f["group"] == g and f["enabled"])}
+              for g, label in N.GROUPS.items()]
+    return jsonify({"success": True, "feeds": feeds, "groups": [g for g in groups if g["feeds"]],
+                    "all_groups": [{"id": g, "label": label} for g, label in N.GROUPS.items()],
+                    "enabled": N.enabled(), "refreshing": N.is_running(), "last_run": N.status()["last_run"]})
+
+
+@bp.route('/api/discover/news/feeds', methods=['POST'])
+@admin_only
+def discover_news_feed_add():
+    from core.discovery import news as N
+    body = request.get_json(silent=True) or {}
+    feed, error = N.add_feed(get_database(), body.get('url') or '', body.get('name') or '',
+                             body.get('group') or 'custom')
+    if feed is None:
+        return jsonify({"success": False, "error": error}), 400
+    return jsonify({"success": True, "feed": feed})
+
+
+@bp.route('/api/discover/news/feeds/<int:feed_id>', methods=['PUT'])
+@admin_only
+def discover_news_feed_set(feed_id):
+    from core.discovery import news as N
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body.get('enabled'), bool):
+        return jsonify({"success": False, "error": "enabled is true or false"}), 400
+    if not N.set_feed_enabled(get_database(), feed_id, body['enabled']):
+        return jsonify({"success": False, "error": "No such feed"}), 404
+    return jsonify({"success": True})
+
+
+@bp.route('/api/discover/news/feeds/<int:feed_id>', methods=['DELETE'])
+@admin_only
+def discover_news_feed_remove(feed_id):
+    from core.discovery import news as N
+    ok, error = N.remove_feed(get_database(), feed_id)
+    if not ok:
+        return jsonify({"success": False, "error": error}), 404 if error == "No such feed" else 400
+    return jsonify({"success": True})
+
+
+@bp.route('/api/discover/news/groups/<group>', methods=['PUT'])
+@admin_only
+def discover_news_group_set(group):
+    from core.discovery import news as N
+    body = request.get_json(silent=True) or {}
+    if group not in N.GROUPS or not isinstance(body.get('enabled'), bool):
+        return jsonify({"success": False, "error": "unknown group, or enabled isn't true or false"}), 400
+    return jsonify({"success": True, "changed": N.set_group_enabled(get_database(), group, body['enabled'])})
+
+
+@bp.route('/api/discover/news/settings', methods=['PUT'])
+@admin_only
+def discover_news_settings():
+    """music news on or off for the whole server: off, no feed is asked"""
+    from core.discovery import news as N
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body.get('enabled'), bool):
+        return jsonify({"success": False, "error": "enabled is true or false"}), 400
+    N.set_enabled(body['enabled'])
+    return jsonify({"success": True, "enabled": body['enabled']})
+
+
+@bp.route('/api/discover/news/refresh', methods=['POST'])
+@admin_only
+def discover_news_refresh():
+    """ask every enabled feed now, past its wait. the worker does it, not
+    this request"""
+    from core.discovery import news as N
+    if not N.enabled():
+        return jsonify({"success": False, "error": "Music news is off"}), 400
+    N.nudge(force=True)
+    return jsonify({"success": True, "started": True})
+
+
 # ── blocked genres: never recommended (core/discovery/genre_blocks) ──
 
 @bp.route('/api/discover/genre-blocks', methods=['GET'])
