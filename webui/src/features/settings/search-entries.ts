@@ -1002,6 +1002,14 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     keywords: 'collab collaboration album artist',
   },
   {
+    label: 'Titles shown as',
+    tab: 'library',
+    anchor: id('video-library-title'),
+    file: 'library-video-prefs.tsx',
+    hint: 'original or localized movie and show titles',
+    keywords: 'title language original localized translated french country name display',
+  },
+  {
     label: 'Movie naming template',
     tab: 'library',
     anchor: id('vo-movie-template'),

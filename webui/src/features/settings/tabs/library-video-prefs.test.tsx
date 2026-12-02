@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createSettingsStore } from '../settings-store';
 import { AppearanceTab } from './appearance-tab';
-import { MonitorSpecialsRow, VideoPagesCard } from './library-video-prefs';
+import { MonitorSpecialsRow, VideoPagesCard, VideoTitlesCard } from './library-video-prefs';
 import { videoDownloads } from './video-downloads';
 import { videoPrefs } from './video-prefs';
 
@@ -58,6 +58,7 @@ const section = () =>
   render(
     <>
       <VideoPagesCard />
+      <VideoTitlesCard />
       <MonitorSpecialsRow />
     </>,
   );
@@ -72,6 +73,8 @@ describe('Video pages and Monitor Specials', () => {
     expect(el('video-watch-region').closest('[data-stg-new="appearance"]')).not.toBeNull();
     const card = el('video-watch-region').closest('[data-video-only]')!;
     expect(card.textContent).toContain('Video pages');
+    // which title the library shows moved to Library > Naming (#2407)
+    expect(el('video-library-title')).toBeNull();
   });
 
   it('reads both configs the first time the Library tab is shown', async () => {

@@ -5107,6 +5107,17 @@
       "asked": "$show/Season $season/$title-guard",
       "shows": ["file_organization.templates.podcast_path"]
     },
+    "#video-library-title": {
+      "sel": "#video-library-title",
+      "kind": "select",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": null,
+      "saves": null,
+      "disabled": true,
+      "noSave": "Titles shown as (#2367, Library > Naming, Movies and TV): saved through the video enrichment config's own request, not /api/settings; disabled until its value is read"
+    },
     "#vo-movie-template": {
       "sel": "#vo-movie-template",
       "kind": "text",
@@ -11284,18 +11295,6 @@
       "asked": "US",
       "showsEndpoint": "/api/video/enrichment/config"
     },
-    "#video-library-title": {
-      "sel": "#video-library-title",
-      "kind": "select",
-      "only": "video",
-      "sides": ["music", "video"],
-      "scenario": "video",
-      "from": "",
-      "to": null,
-      "saves": null,
-      "disabled": true,
-      "noSave": "Titles shown as (#2367): a video library preference saved through the video library's own request, not /api/settings; disabled until the library list loads"
-    },
     "#tmdb-api-key": {
       "sel": "#tmdb-api-key",
       "kind": "text",
@@ -14531,6 +14530,13 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#stg-library-naming-video \"More about this setting\"": {
+      "label": "More about this setting",
+      "anchor": "stg-library-naming-video",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#vo-reset": {
       "id": "vo-reset",
       "count": 1,
@@ -15025,7 +15031,7 @@
     "#stg-view-appearance-all \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-view-appearance-all",
-      "count": 10,
+      "count": 9,
       "sides": ["music", "video"],
       "scenario": "music"
     },
