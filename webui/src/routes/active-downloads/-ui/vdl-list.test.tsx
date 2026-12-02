@@ -250,6 +250,46 @@ describe('season groups', () => {
     expect(onCancelGroup).toHaveBeenCalledWith([1, 2]);
   });
 
+  it('a cancelled pack grabbed again shows the new one downloading (#2397)', () => {
+    // Thibs: the season header said "0 of 1 imported, 1 failed" and the only
+    // row was the cancelled pack, while the new pack downloaded unseen
+    const pack = (id: number, over: Partial<VdlDownload>) =>
+      dl({
+        id,
+        kind: 'show',
+        title: "Siren's Kiss",
+        media_id: 77,
+        is_pack: true,
+        search_ctx: JSON.stringify({ season: 1, scope: 'season' }),
+        ...over,
+      });
+    const { container } = list([
+      pack(20, { status: 'downloading', progress: 15, speed_bps: 15_800_000 }),
+      pack(11, { status: 'failed', error: 'Trying another release' }),
+    ]);
+    const sub = container.querySelector('.dlc-gsub')?.textContent || '';
+    expect(sub).toContain('Season pack downloading');
+    expect(sub).not.toContain('failed');
+    expect(sub).not.toContain('of 1 imported');
+    const rows = [...container.querySelectorAll('.dlc-group-rows .dlc-row')];
+    expect(rows.map((r) => r.getAttribute('data-dl-id'))).toEqual(['20', '11']);
+    expect(rows[0].querySelector('.dlc-live-pill')?.textContent).toBe('Downloading · 15%');
+  });
+
+  it('an episode cancelled and grabbed again counts once (#2397)', () => {
+    const { container } = list([
+      ep(5, 2, { status: 'downloading' }),
+      ep(1, 1, { status: 'completed' }),
+      ep(2, 2, { status: 'cancelled', error: 'Cancelled' }),
+    ]);
+    const sub = container.querySelector('.dlc-gsub')?.textContent || '';
+    expect(sub).toContain('1 of 2 imported');
+    expect(sub).toContain('1 downloading');
+    expect(container.querySelector('.dlc-gbad')).toBeNull();
+    // both attempts are still rows, the old one can be retried or removed
+    expect(container.querySelectorAll('.dlc-group-rows .dlc-row')).toHaveLength(3);
+  });
+
   it('standalone rows share one surface between groups', () => {
     const { container } = list([dl({ id: 7 }), dl({ id: 8, title: 'Oppenheimer' })]);
     const surfaces = container.querySelectorAll('[data-vdl-list] > .dlc-list');
