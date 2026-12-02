@@ -18,6 +18,7 @@ const engineState = {
     unknown
   > | null,
   status: 'playing' as string,
+  phase: null as string | null,
   position: 600,
   duration: 6000,
   live: false,
@@ -89,6 +90,7 @@ beforeEach(() => {
   engine.stop.mockClear();
   engineState.item = { type: 'movie', id: '7', title: 'Heat', subtitle: '1995' };
   engineState.status = 'playing';
+  engineState.phase = null;
   vi.stubGlobal('fetch', fetchMock);
 });
 
@@ -97,6 +99,27 @@ afterEach(() => {
 });
 
 describe('the heartbeat', () => {
+  it('says a real stall at once, and not a seek', async () => {
+    const view = mount();
+    await waitFor(() => expect(beats()).toHaveLength(1));
+    expect(beats()[0].buffering).toBe(false);
+    engineState.phase = 'seeking';
+    engineState.status = 'buffering';
+    view.rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <Screen />
+      </QueryClientProvider>,
+    );
+    expect(beats().every((b) => b.buffering === false)).toBe(true);
+    engineState.phase = 'buffering';
+    view.rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <Screen />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(beats().some((b) => b.buffering === true)).toBe(true));
+  });
+
   it("beats even when the profile doesn't share, and says how it plays", async () => {
     mount();
     await waitFor(() => expect(beats()).toHaveLength(1));

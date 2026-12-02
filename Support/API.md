@@ -196,6 +196,18 @@ A profile with fewer than five taste seeds (artists played at least twice, watch
 - `POST /api/discover/starter/picks` `{artists: [{name, deezer_id, image_url}]}`: keep them as this profile's picked artists and fetch their similar artists in the background (`build` reports progress). An empty list is a `400`.
 - While a profile is new and has no recommendations, `GET /api/discover/similar-artists` answers chart picks with `starter: true`, each with `explanation: {kind: "trending", seeds: [{name: "Deezer's Rock chart"}]}`, and the hero does the same. Recommendations from picked artists carry `explanation.kind: "picked"`.
 
+### Background work (web UI routes)
+
+What SoulSync works out in the background (song analysis, loudness, intros and credits, video preview thumbnails, enrichment) and when. Admins only.
+
+- `GET /api/background-work/live`: `{mode, pressure: {cpu, background_cpu, foreground_cpu, free_memory, playing, transcodes, cpu_transcodes, stalled_ago, holders}, lanes: [{key: music|video|enrichment, title, active, lead, jobs: [{key, label, state: working|waiting|paused|idle|off, why, done, total, eta_s, verb, item: {title, subtitle, art}}]}]}`. `foreground_cpu` is the machine's CPU minus this work. `why` says in plain words why a job waits (a stream converting on the CPU, a scan, the night window).
+- `POST /api/background-work/<music|video>/pause` and `/resume`: every job in that lane. Enrichment keeps its own controls.
+- `GET /api/background-work/settings`: `{mode, thumbs: {location, folder, fallback_path, reserve_pct, reserve_gb, cap_gb}, music: {enabled, write_tags}, libraries: [{id, name, kind, mode, videos, est_bytes, free_bytes}]}`. A YouTube row (`id: null`) comes first when there are YouTube videos.
+- `PUT /api/background-work/settings` with any of `{mode: smart|idle|night|always, location: beside|data, folder: <full path or "">, youtube: off|new|played|all, music_enabled, music_write_tags: off|new|all}`. A bad value is refused (`400`) before anything is saved.
+- A video library's previews: `PUT /api/video/libraries/folders/<id>` `{options: {preview_thumbs: off|new|played|all}}`.
+- A player heartbeat (`POST /api/player/presence`) may carry `buffering: true` when the player ran dry (not on a seek): heavy work pauses for two minutes.
+- `GET /api/analysis/track/<id>` now also carries `bpm_source` and `key_source` (`tag`, `metadata` or `analysis`), `bpm_confidence`, `key_confidence`, and the analysis's own `analysis_bpm` / `analysis_key`.
+
 ### Your Year extras (web UI routes)
 
 Everything reads the same twelve-month window and listening pile as `GET /api/stats/year`.

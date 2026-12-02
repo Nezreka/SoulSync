@@ -191,6 +191,46 @@ Opus files get their gain as R128 tags (RFC 7845), which Opus players read; olde
 `
         },
         {
+            id: 'player-background-work',
+            title: 'Background Work',
+            lede: 'Intros, loudness, song analysis and preview thumbnails, worked out while streams have room.',
+            body: `
+SoulSync prepares a lot in the background: it finds intros and credits, measures loudness, analyses every song and makes video preview thumbnails. All of it steps aside for people watching and listening.
+
+**Smart** (the default) watches the machine rather than waiting for nobody to be playing. A conversion running on the CPU, a player that starts buffering, low memory or a busy CPU pause the heavy work on the spot, mid-file, and it carries on where it was once there has been room for a while. A song playing or a direct play doesn't stop it, and a conversion on the GPU leaves the CPU free. A library scan or a playlist sync holds it too.
+
+The other choices: **When nobody is playing** (waits until every screen has stopped), **Nights only** (1 to 7 am) and **Always** (never steps aside, for a machine with room to spare). Pick one in player setup's **Extras** step, or Settings, Server, Background work.
+
+Every job takes what matters first: something someone just played, then what was added lately, then what people watch, then the rest, newest first.
+
+**See it live:** admins get a **Working in the background** strip at the top of the web UI's notification pane: music, video and enrichment, each with what it is on right now, how far along, how long is left, and why it is waiting when it is. Music and video have a pause button.
+`
+        },
+        {
+            id: 'player-preview-thumbnails',
+            title: 'Preview Thumbnails',
+            lede: 'The pictures above the seek bar, made in the background.',
+            body: `
+A small picture every 10 seconds of a video, shown above the seek bar as you drag. Each library chooses (player setup, Extras): **Off**, **New** (videos added from now on, the default, so a full drive isn't filled by surprise), **New + played** (new ones plus anything someone watches) or **Everything**. YouTube videos have their own row.
+
+Only B-frames are skipped while decoding, so a two-hour film takes under a minute and a few MB, and the pictures are accurate to the second. HDR is tone mapped.
+
+**Where they go:** beside the video, in a folder named like the video with .trickplay on the end (the same layout Jellyfin uses, so each reads the other's). They move with the video when SoulSync renames it. A drive with less than 5% (at least 20 GB) free, or a read-only folder, sends them to SoulSync's own folder instead, which keeps to 10 GB. You can also keep them all in SoulSync's folder, or point that folder at another drive. With no room anywhere a video is skipped, said why in the notification pane, and looked at again a day later.
+`
+        },
+        {
+            id: 'player-song-analysis',
+            title: 'Song Analysis',
+            lede: 'Tempo, key, waveform and where each song really starts and ends, for the whole library.',
+            body: `
+Every song is analysed in the background (on by default; it only adds a few KB a song to the database): its tempo, musical key, a waveform, and where it really starts and ends, for smoother transitions. New songs go first and a song you play jumps the queue.
+
+A tempo or key already tagged in the file wins: on a test of 400 songs the tags agreed with the music services 98% of the time, the analysis 67% (87% allowing half and double tempo). The services' tempo comes next, and the analysis fills the rest. Both answers are kept with where each came from.
+
+**Writing tags:** a confident tempo or key can be written into a file that is missing it. By default only files added from now on are written; you can include your whole library or switch it off. A hand-tagged file or album is never touched, and a tag already there is never replaced.
+`
+        },
+        {
             id: 'player-shortcuts',
             title: 'Keyboard Shortcuts',
             lede: 'Control playback without touching the mouse.',
