@@ -360,7 +360,13 @@ function ReviewCard({
             </button>
           ) : null}
           {review.mine || moderate ? (
-            <button type="button" className={c.remove} onClick={() => setConfirm(true)} data-nav>
+            <button
+              type="button"
+              className={c.remove}
+              data-mod={review.mine ? undefined : 'true'}
+              onClick={() => setConfirm(true)}
+              data-nav
+            >
               {review.mine ? 'Delete' : 'Take down'}
             </button>
           ) : null}

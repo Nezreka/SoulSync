@@ -21,6 +21,7 @@ import { notifyError } from '../notice';
 import { rateEdits, starsText } from './ratings-api';
 import r from './ratings.module.css';
 import { StarPicker } from './stars';
+import { Thumb } from './thumb';
 import { invalidateRatings } from './title-rating';
 
 /** a card nobody touched goes after this long */
@@ -162,7 +163,7 @@ export function RatePromptHost() {
       onPointerEnter={stopTimer}
       onFocus={stopTimer}
     >
-      {art ? <img className={r.promptArt} src={art} alt="" /> : null}
+      <Thumb className={r.promptArt} src={art} />
       <div className={r.promptText}>
         <span className={r.promptTitle}>
           {rated ? `You gave ${asked.title} ${starsText(rated)}` : `Rate ${asked.title}?`}

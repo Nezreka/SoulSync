@@ -13,6 +13,7 @@ import { Empty, PageTitle, PlayerLink, styles as s } from './-ui/kit';
 import { myRatingsQuery, type RateKind } from './-ui/ratings/ratings-api';
 import r from './-ui/ratings/ratings.module.css';
 import { Stars } from './-ui/ratings/stars';
+import { Thumb } from './-ui/ratings/thumb';
 import { ago } from './-ui/social/reactions';
 
 const KINDS: { value: RateKind | ''; label: string }[] = [
@@ -115,7 +116,7 @@ function RatingsPage() {
                   className={r.mineArt}
                   data-square={SQUARE.has(row.item_type) ? 'true' : undefined}
                 >
-                  {art ? <img src={art} alt="" loading="lazy" decoding="async" /> : null}
+                  <Thumb src={art} />
                 </span>
                 <span className={r.mineText}>
                   <span className={r.mineTitle}>{row.title}</span>

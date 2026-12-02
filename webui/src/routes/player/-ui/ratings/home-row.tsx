@@ -12,6 +12,7 @@ import { ago } from '../social/reactions';
 import { recentReviewsQuery } from './ratings-api';
 import r from './ratings.module.css';
 import { Stars } from './stars';
+import { Thumb } from './thumb';
 
 export function ReviewedRow() {
   const q = useQuery(recentReviewsQuery());
@@ -32,7 +33,7 @@ export function ReviewedRow() {
           >
             <span className={r.homeTop}>
               <span className={r.homeArt}>
-                {art ? <img src={art} alt="" loading="lazy" decoding="async" /> : null}
+                <Thumb src={art} />
               </span>
               <span className={r.mineText}>
                 <span className={r.mineTitle}>{rv.title.title}</span>

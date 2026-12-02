@@ -269,6 +269,22 @@
   background: rgba(var(--accent-rgb), 0.08);
 }
 
+.card [data-mod='true'] {
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+
+.card:hover [data-mod='true'],
+.card:focus-within [data-mod='true'] {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .card [data-mod='true'] {
+    opacity: 1;
+  }
+}
+
 .cardHead {
   display: flex;
   flex-wrap: wrap;
@@ -598,6 +614,7 @@
 
   .dist {
     max-width: none;
+    height: calc(var(--u) * 2.4);
   }
 
   .prompt {
