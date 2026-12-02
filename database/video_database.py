@@ -15210,6 +15210,26 @@ class VideoDatabase:
         else:
             join, m_pc, _lv, _vo = _watch_cols("m", "movie", watcher)
             s_watched = None
+        # the name Settings shows (#2401): the library searches and sorts by
+        # it, and finds a title by its original or picked country's name too
+        from core.video import display_titles
+        name_mode = ""
+        try:
+            name_conn = self._get_connection()
+            try:
+                name_mode = display_titles.read_mode(name_conn)
+                has_names = name_conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'video_title_names'"
+                ).fetchone() is not None
+            finally:
+                name_conn.close()
+        except Exception:   # noqa: BLE001 - the server's titles, as before
+            has_names = False
+        shown = display_titles.sql_shown(name_mode, "tn") if has_names else None
+        names_on = has_names and (bool(shown) or bool(search))
+        if names_on:
+            join += (f" LEFT JOIN video_title_names tn ON tn.kind = '{'show' if is_shows else 'movie'}'"
+                     f" AND tn.tmdb_id = {alias}.tmdb_id")
         src = f"{tbl} {alias}{join}"
 
         where, params = [], []
@@ -15225,10 +15245,18 @@ class VideoDatabase:
             where.append(f"{alias}.video_library_id = ?")
             params.append(vlib)
         if search:
-            where.append(f"{alias}.title LIKE ? COLLATE NOCASE")
-            params.append("%" + search + "%")
+            like = "%" + search + "%"
+            if names_on:
+                match = display_titles.sql_names_match(name_mode, "tn")
+                where.append(f"({alias}.title LIKE ? COLLATE NOCASE OR {match})")
+                params.extend([like] * (1 + match.count("?")))
+            else:
+                where.append(f"{alias}.title LIKE ? COLLATE NOCASE")
+                params.append(like)
+        sort_col = (f"COALESCE({shown}, {alias}.sort_title, {alias}.title)" if shown
+                    else f"COALESCE({alias}.sort_title, {alias}.title)")
         if letter and letter != "all":
-            col = f"COALESCE({alias}.sort_title, {alias}.title)"
+            col = sort_col
             if letter == "#":
                 where.append(f"substr(UPPER({col}), 1, 1) NOT BETWEEN 'A' AND 'Z'")
             else:
@@ -15275,7 +15303,7 @@ class VideoDatabase:
                              "EXISTS (SELECT 1 FROM episodes e WHERE e.show_id=s.id AND e.has_file=1)")
         where_sql = (" WHERE " + " AND ".join(where)) if where else ""
 
-        title_key = f"COALESCE({alias}.sort_title, {alias}.title) COLLATE NOCASE ASC"
+        title_key = f"{sort_col} COLLATE NOCASE ASC"
         # display rating: IMDb once OMDb has synced it, TMDB audience score before (both 0-10)
         rating_key = f"COALESCE({alias}.imdb_rating, {alias}.rating)"
         if is_shows:

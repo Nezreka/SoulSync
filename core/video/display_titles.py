@@ -34,6 +34,11 @@ _backfill_running = threading.Event()
 # the setting starts one at once
 BACKFILL_EVERY_SECONDS = 600
 _last_backfill = [0.0]
+# the names kept are read from tmdb this way. a change to how they're read
+# bumps it, and the next pass asks again for every title (#2401: a french
+# film kept its working title as its french name)
+NAMES_VERSION = 2
+NAMES_VERSION_SETTING = "library_title_names_version"
 
 
 def normalize_mode(value: Any) -> str:
@@ -91,6 +96,57 @@ def name_map(conn, kind: str, mode: Optional[str] = None) -> Dict[int, str]:
     return out
 
 
+def lookup(conn, kind: str, mode: Optional[str] = None) -> Dict[int, tuple]:
+    """{tmdb_id: (the name shown or None, [every name searched])} for the
+    library pages' search and sort (#2401). searched: the original title,
+    and the picked country's names. {} when nothing is kept"""
+    mode = read_mode(conn) if mode is None else mode
+    try:
+        rows = conn.execute("SELECT tmdb_id, original, regional FROM video_title_names WHERE kind = ?",
+                            (kind,)).fetchall()
+    except Exception:   # noqa: BLE001 - before the table exists
+        return {}
+    out: Dict[int, tuple] = {}
+    for r in rows:
+        regional = r[2]
+        if isinstance(regional, str):
+            try:
+                regional = json.loads(regional)
+            except (TypeError, ValueError):
+                regional = None
+        names = [str(r[1]).strip()] if r[1] and str(r[1]).strip() else []
+        if mode and mode != "original" and isinstance(regional, dict):
+            names += [str(n).strip() for n in (regional.get(mode) or []) if str(n or "").strip()]
+        shown = pick(mode, r[1], regional) if mode else None
+        if names or shown:
+            out[int(r[0])] = (shown, names)
+    return out
+
+
+def sql_shown(mode: str, alias: str = "n") -> Optional[str]:
+    """the SQL for the name ``mode`` shows, off a video_title_names row
+    joined as ``alias``. None for the server's title. the mode is
+    normalize_mode's, letters only, so it is safe inside the path"""
+    if mode == "original":
+        return f"NULLIF(TRIM({alias}.original), '')"
+    if len(mode) == 2 and mode.isalpha():
+        return (f"NULLIF(TRIM(CASE WHEN json_valid({alias}.regional) "
+                f"THEN json_extract({alias}.regional, '$.{mode.upper()}[0]') END), '')")
+    return None
+
+
+def sql_names_match(mode: str, alias: str = "n") -> str:
+    """SQL true when a kept name matches the one ? (a LIKE pattern): the
+    original title, or one of the picked country's names. takes the pattern
+    once, or twice for a country"""
+    sql = f"{alias}.original LIKE ? COLLATE NOCASE"
+    if len(mode) == 2 and mode.isalpha():
+        sql += (f" OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid({alias}.regional) "
+                f"THEN {alias}.regional ELSE '{{}}' END, '$.{mode.upper()}') j "
+                f"WHERE j.value LIKE ? COLLATE NOCASE)")
+    return sql
+
+
 def _tmdb_int(v: Any) -> Optional[int]:
     try:
         return int(v) if v not in (None, "") else None
@@ -119,6 +175,9 @@ def store(conn, kind: str, tmdb_id: int, ident: Dict[str, Any]) -> None:
         "ON CONFLICT(kind, tmdb_id) DO UPDATE SET original = excluded.original, "
         "regional = excluded.regional, fetched_at = excluded.fetched_at",
         (kind, int(tmdb_id), ident.get("original_name"), json.dumps(regional, ensure_ascii=False)))
+    # names this code kept are current: they're never cleared as stale
+    conn.execute("INSERT OR IGNORE INTO video_settings (key, value) VALUES (?, ?)",
+                 (NAMES_VERSION_SETTING, str(NAMES_VERSION)))
 
 
 def missing(conn, limit: int = BACKFILL_BATCH) -> List[tuple]:
@@ -144,6 +203,7 @@ def backfill(db, identity=None, limit: int = BACKFILL_BATCH) -> int:
         from core.automation.handlers.video_process_wishlist import tmdb_identity as identity
     conn = db._get_connection()
     try:
+        _forget_stale_names(conn)
         todo = missing(conn, limit)
     finally:
         conn.close()
@@ -162,6 +222,23 @@ def backfill(db, identity=None, limit: int = BACKFILL_BATCH) -> int:
         finally:
             conn.close()
     return done
+
+
+def _forget_stale_names(conn) -> None:
+    """names kept before the way they're read changed are asked for again"""
+    try:
+        row = conn.execute("SELECT value FROM video_settings WHERE key = ?",
+                           (NAMES_VERSION_SETTING,)).fetchone()
+        have = int(row[0]) if row and str(row[0] or "").isdigit() else 1
+        if have >= NAMES_VERSION:
+            return
+        conn.execute("DELETE FROM video_title_names")
+        conn.execute("INSERT OR REPLACE INTO video_settings (key, value) VALUES (?, ?)",
+                     (NAMES_VERSION_SETTING, str(NAMES_VERSION)))
+        conn.commit()
+        logger.info("display titles: names kept the old way go, they're asked for again")
+    except Exception:   # noqa: BLE001 - old names are better than none
+        logger.debug("stale display title names not cleared", exc_info=True)
 
 
 def maybe_backfill(force: bool = False) -> bool:
