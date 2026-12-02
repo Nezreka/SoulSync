@@ -47,6 +47,29 @@ describe('auto quality from the browser', () => {
     });
   });
 
+  it('a pinned copy is asked for by its own item and file', async () => {
+    const urls: string[] = [];
+    const { apiClient } = await import('@/app/api-client');
+    const get = apiClient.get;
+    (apiClient as { get: unknown }).get = (url: string, opts: never) => {
+      urls.push(url);
+      return (get as (u: string, o: never) => unknown)(url, opts);
+    };
+    try {
+      await browserDeps().playable(movie, 'auto', {
+        ...pick,
+        cap: '720p',
+        pin: { item: '9', part: '77' },
+      });
+      await browserDeps().playable(movie, '720p', { ...pick, pin: { item: '9', part: '77' } });
+    } finally {
+      (apiClient as { get: unknown }).get = get;
+    }
+    expect(urls).toEqual(['player/playable/movie/9', 'player/playable/movie/5']);
+    expect(calls[0]).toMatchObject({ part: '77', cap: '720p' });
+    expect(calls[1]).toEqual({ q: '720p' });
+  });
+
   it('a picked quality sends none of it', async () => {
     await browserDeps().playable(movie, '720p', pick);
     expect(calls[0]).toEqual({ q: '720p' });

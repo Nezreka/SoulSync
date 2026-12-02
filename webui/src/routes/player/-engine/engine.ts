@@ -96,6 +96,8 @@ export interface Playable {
   /** auto quality: what the server picked and why */
   auto?: {
     file_id?: number;
+    /** the item the picked copy belongs to (another library's copy has its own) */
+    item_id?: string | number;
     height?: number;
     quality: string;
     converts: boolean;
@@ -230,6 +232,10 @@ export interface TrackPick {
   delay?: number;
   /** auto quality, after stalling: no taller than this rung */
   cap?: string;
+  /** auto quality, after stalling: the copy that was playing, converted
+   *  down rather than swapped for another (another copy can sit on a
+   *  sleeping drive that takes half a minute to wake) */
+  pin?: { item: string; part: string };
 }
 
 /** how loud it can go: past 1, the sound is amplified (a gain node) */
@@ -293,6 +299,8 @@ export class PlayerEngine {
   /** auto quality: real stalls lately, and the rung it stepped down to */
   private stalls: number[] = [];
   private autoCap: { rung: string; until: number } | null = null;
+  /** the copy a step-down keeps playing, for this item only */
+  private autoPin: { for: string; item: string; part: string } | null = null;
   /** the item the tracks above were read for */
   private tracksFor: string | null = null;
 
@@ -726,7 +734,12 @@ export class PlayerEngine {
   private capped(): TrackPick {
     const cap =
       this.autoCap && this.autoCap.until > this.deps.now() ? this.autoCap.rung : undefined;
-    return cap && this.state.quality === 'auto' ? { ...this.pick, cap } : this.pick;
+    if (!cap || this.state.quality !== 'auto') return this.pick;
+    const pin =
+      this.autoPin && this.autoPin.for === this.state.item?.id
+        ? { item: this.autoPin.item, part: this.autoPin.part }
+        : undefined;
+    return pin ? { ...this.pick, cap, pin } : { ...this.pick, cap };
   }
 
   /** auto quality: a second real stall within a minute steps one rung down
@@ -749,6 +762,18 @@ export class PlayerEngine {
     if (lower === playingRung) return;
     this.stalls = [];
     this.autoCap = { rung: lower, until: now + 600_000 };
+    // keep the copy that was playing: it converts down on the fly
+    // (a movie's or episode's part is its file id)
+    const playingFile = auto?.file_id ?? this.playable?.file_id;
+    const kind = this.state.item.type;
+    this.autoPin =
+      playingFile != null && (kind === 'movie' || kind === 'episode')
+        ? {
+            for: this.state.item.id,
+            item: String(auto?.item_id ?? this.state.item.id),
+            part: String(playingFile),
+          }
+        : null;
     void this.load({ startAt: this.state.position, live: this.state.live, keepTracks: true });
   }
 

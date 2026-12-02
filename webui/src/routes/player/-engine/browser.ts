@@ -84,19 +84,24 @@ async function playable(item: PlayItem, quality: Quality, pick: TrackPick): Prom
     if (said) auto.confirm4k = said;
   }
   const ask = async (extra: Record<string, string | number>) => {
-    const res = await apiClient.get(`player/playable/${item.type}/${encodeURIComponent(item.id)}`, {
-      searchParams: {
-        ...(item.part ? { part: item.part } : {}),
-        ...(quality !== 'original' ? { q: video ? quality : 'original' } : {}),
-        ...(pick.audio ? { audio: pick.audio } : {}),
-        ...(pick.burn !== null ? { burn: pick.burn } : {}),
-        ...(pick.delay ? { delay: pick.delay } : {}),
-        ...extra,
+    // after a step-down: the copy that was playing (pin), not a fresh pick
+    const pin = quality === 'auto' && video ? pick.pin : undefined;
+    const res = await apiClient.get(
+      `player/playable/${item.type}/${encodeURIComponent(pin ? pin.item : item.id)}`,
+      {
+        searchParams: {
+          ...(pin ? { part: pin.part } : item.part ? { part: item.part } : {}),
+          ...(quality !== 'original' ? { q: video ? quality : 'original' } : {}),
+          ...(pick.audio ? { audio: pick.audio } : {}),
+          ...(pick.burn !== null ? { burn: pick.burn } : {}),
+          ...(pick.delay ? { delay: pick.delay } : {}),
+          ...extra,
+        },
+        throwHttpErrors: false,
+        // finding the file can mean a sleeping drive spinning up (half a minute is normal)
+        timeout: PLAYABLE_TIMEOUT_MS,
       },
-      throwHttpErrors: false,
-      // finding the file can mean a sleeping drive spinning up (half a minute is normal)
-      timeout: PLAYABLE_TIMEOUT_MS,
-    });
+    );
     return [
       res,
       (await res.json().catch(() => ({}))) as Partial<Playable> & {

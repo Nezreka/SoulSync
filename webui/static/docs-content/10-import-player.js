@@ -216,7 +216,7 @@ Every job takes what matters first: something someone just played, then what was
 1. **A copy that plays as it is**, with no converting at all: the tallest one that fits the screen and the connection, even another library's copy of the same film. A 1080p screen that can play the 4K file plays it and scales it down itself.
 2. **Otherwise the least converting**: the smallest copy that is still big enough, converted to 1080p, 720p or 480p to suit the screen and the connection.
 
-The speed is measured with a 2 MB download from the server, at most every ten minutes, so it covers your server's upload as well as the device's download. If playback keeps stalling, Auto steps down a rung at the same spot (1080p, 720p, then 480p) and stays there for ten minutes.
+The speed is measured with a 2 MB download from the server, at most every ten minutes, so it covers your server's upload as well as the device's download. If playback keeps stalling, Auto steps down a rung at the same spot (1080p, 720p, then 480p) and stays there for ten minutes. It converts the file that was playing rather than switching to another copy, so a copy on a sleeping drive never makes you wait half a minute.
 
 **Converting 4K**: when the only way to play something is converting a 4K file, the player asks first: convert it, play the original (when the device might manage it), or ask for a smaller copy in another movie library so next time nothing needs converting. Tick **Remember for this device** to stop being asked. Admins choose Ask first, Just convert or Never in Settings, Server, Converting.
 

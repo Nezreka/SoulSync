@@ -452,6 +452,41 @@ describe('auto quality', () => {
     expect(caps).toEqual([undefined, '720p', '480p']);
   });
 
+  it('a step-down keeps the copy that was playing, for that item only', async () => {
+    const pins: unknown[] = [];
+    const t = setup({
+      playable: (_item, _q, pick) => {
+        pins.push(pick?.pin);
+        return {
+          url: '/s/movie/1',
+          duration: 6000,
+          file_id: 77,
+          // auto picked another library's copy (its own item id)
+          auto: {
+            file_id: 77,
+            item_id: 9,
+            quality: 'original',
+            height: 2160,
+            converts: false,
+            why: 'plays as it is',
+          },
+        };
+      },
+    });
+    t.engine.playItems([movie('1'), movie('2')]);
+    await t.flush();
+    t.media.video!.tick(300);
+    stall(t);
+    t.advance(5_000);
+    stall(t);
+    await t.flush();
+    expect(pins).toEqual([undefined, { item: '9', part: '77' }]);
+    // the next item picks afresh (the cap stays, the pin doesn't)
+    t.engine.next();
+    await t.flush();
+    expect(pins.at(-1)).toBeUndefined();
+  });
+
   it('a quality picked by hand never moves', async () => {
     const caps: (string | undefined)[] = [];
     const t = setup({
