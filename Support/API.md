@@ -367,6 +367,21 @@ What is sent: AcoustID `POST /v2/submit` (gzipped; `client`, `clientversion`, `d
 
 A MusicBrainz application can be supplied with the `MUSICBRAINZ_OAUTH_CLIENT_ID` / `MUSICBRAINZ_OAUTH_CLIENT_SECRET` env vars or the `giveback.musicbrainz_client_id` / `giveback.musicbrainz_client_secret` settings until SoulSync ships its own.
 
+### Notification outbox (web UI routes)
+
+Every outgoing note, an automation's Then step (Discord, Pushbullet, Telegram, ntfy, Gotify, webhook) or a video Connection, is written to the outbox before it's sent. A note that fails for a reason that can clear up (no connection, a timeout, a 5xx, 408, 425 or 429) tries again 1, 2, 4, 8 and 16 minutes later, six tries in all. One that still fails, or fails for a reason that can't clear up (another 4xx, a missing URL or token, a member's step aimed at a private address), goes on the dead letter list. A lease keeps two senders off the same note, and a note whose sender died mid-send is picked up when its lease runs out (two minutes). A sent note keeps no copy of its config; sent notes are kept 7 days, dead ones 30.
+
+- `GET /api/automations/outbox?side=music|video` answers `{notes, sent_24h, dead, retrying}`. Each note: `{id, channel, channel_label, source: automation|video, source_id, source_name, status: retrying|dead, attempts, max_attempts, next_attempt_at, reason, created_at, updated_at, replayable, profile_id}`. An admin sees everyone's notes, a member their own automations'.
+- `POST /api/automations/outbox/<id>/replay` (admins only) puts a dead or waiting note back with fresh tries. `404` when it was already sent.
+- A run's result says how its notes went when one didn't go out: `notify` is a sentence like `Discord queued, will retry (Discord webhook returned 503: ...)` or `Webhook failed: ...`. All sent adds nothing.
+- A member's own automations still send only to public addresses (checked on every try, retries too), and redirects aren't followed.
+
+Secrets in note configs (Discord `webhook_url`, Pushbullet `access_token`, Telegram `bot_token`, ntfy `token` and `password`, Gotify `token`, webhook `url` and `headers` values, a video Connection's `url` and `token`) are encrypted at rest and come back masked from `GET /api/automations`, `GET /api/automations/<id>` and `GET /api/video/notifications`: the scheme and host of a URL, then dots and the last four characters. Send a masked value back unchanged on `POST`/`PUT` and the saved secret is kept; a masked value that matches nothing saved is refused with a `400`. `POST /api/automations/test-notify` takes `automation_id` so a masked step tests with its saved secret; `POST /api/video/notifications/test` uses the connection's `id` the same way.
+
+`GET /api/automations/blocks` and `GET /api/video/automations/blocks` carry `variable_help`, one `{variable: what it means}` catalogue for both sides. Every run has `{time}`, `{name}`, `{run_count}`, `{status}`, `{profile}` and `{profile_id}`. **Track Downloaded** adds `{path}`, `{album_path}`, `{lib2_track_id}`, `{lib2_album_id}`, `{lib2_artist_id}`, `{lib2_file_id}`, `{musicbrainz_track_id}`, `{musicbrainz_album_id}`, `{musicbrainz_artist_id}` and `{isrc}`; **Import Complete** and an import's **Batch Complete** add `{path}` and `{album_path}` (the album folder) and the album's and artist's ids; **Import Needs Attention** adds `{path}`; the video download events add `{path}`.
+
+Video Connections (`/api/video/notifications`) take `type` `discord`, `webhook`, `telegram`, `ntfy` (`topic`, optional `server`, `token`, `priority` 1-5), `gotify` (`server`, `token`, `priority` 0-10) or `pushbullet` (`token`). `GET` also lists the `types`.
+
 ### Paired devices: listen anywhere (web UI and app routes)
 
 Settings > Devices pairs music apps with this server. A device gets its own token, never an API key. The admin routes are `@admin_only`; the device's own routes take the token in `X-Device-Token: sdt_...` (or `Authorization: Bearer sdt_...`) and no cookie. A request may carry a device token or an API key, not both (`400 device_one_credential`).

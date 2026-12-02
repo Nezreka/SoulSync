@@ -1729,7 +1729,11 @@ A hearing-impaired track counts for a plain request. A forced track never does, 
             title: 'Notifications',
             lede: 'Get pinged when grabs land, imports finish, and upgrades arrive.',
             body: `
-Wire up event **notifications** — Discord, webhook, Telegram — for grabs, imports, and upgrades, and send a **test** to verify delivery before you rely on it.
+Wire up event **notifications** for grabs, imports, and upgrades: Discord, a webhook (it gets the raw event as JSON), Telegram, ntfy, Gotify or Pushbullet. Send a **test** to verify delivery before you rely on it.
+
+They go out the same way automation notes do: a note that fails because the other end is down or busy tries again a few times, and one that still fails waits on the video **Automations** page under **Activity**, with the reason and a **Replay** button.
+
+URLs and tokens are encrypted where they're saved and show masked here. Leave a masked field alone to keep it; **Test** uses the saved one.
 
 ![Notification settings live on the Notifications pill of the video side's Connections](vset-notify.jpg)
 
