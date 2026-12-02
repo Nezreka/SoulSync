@@ -111,6 +111,8 @@ def normalize_options(raw: Any) -> Dict[str, Any]:
     - markers: the marker job finds its intros and credits (on by default)
     - markers_recaps: it finds recaps too, which reads the previous
       episode's whole soundtrack once (off by default)
+    - preview_thumbs: off | new | played | all, which videos get preview
+      thumbnails in the background (new by default)
     - markers_write: the markers are also written next to each video as a
       Kodi .edl file (on for a new library; a library from before v79 was
       switched off by the migration)"""
@@ -133,7 +135,20 @@ def normalize_options(raw: Any) -> Dict[str, Any]:
             "chapter_thumbs": _flag(raw.get("chapter_thumbs")),
             "markers": _flag(raw.get("markers")),
             "markers_recaps": _on(raw.get("markers_recaps")),
-            "markers_write": _flag(raw.get("markers_write"))}
+            "markers_write": _flag(raw.get("markers_write")),
+            "preview_thumbs": _thumbs_mode(raw.get("preview_thumbs"))}
+
+
+THUMB_MODES = ("off", "new", "played", "all")
+
+
+def _thumbs_mode(value: Any) -> str:
+    """preview thumbnails for this library (core/video/preview_thumbs):
+    off, new (videos added from now on: the default, so a full drive isn't
+    filled by surprise), played (new ones plus anything someone watches),
+    all (the whole library, newest first)"""
+    v = str(value or "").strip().lower()
+    return v if v in THUMB_MODES else "new"
 
 
 def _flag(value: Any) -> bool:

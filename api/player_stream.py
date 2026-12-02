@@ -181,6 +181,14 @@ def playable(item_type, item_id):
             logger.debug("analysis bump failed", exc_info=True)
     elif item_type in VIDEO_TYPES:
         out["loudness"] = _video_loudness(source)
+        # a video someone starts gets its preview thumbnails next (when its
+        # library makes them for played videos)
+        if source.mode == "file" and source.path:
+            try:
+                from core.video.preview_thumbs_job import bump as _thumbs_bump
+                _thumbs_bump(str(source.path))
+            except Exception:  # noqa: BLE001 - it plays regardless
+                logger.debug("thumbnail bump failed", exc_info=True)
     return jsonify({"success": True, **out})
 
 

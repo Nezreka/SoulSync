@@ -9,6 +9,7 @@ doesn't count toward its timeout.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import threading
 import time
@@ -26,8 +27,11 @@ def run(cmd: Sequence[str], *, job: str, cost: str = HEAVY, timeout: Optional[fl
     if capture_output:
         stdout = stderr = subprocess.PIPE
     gov = governor or get_governor()
+    extra: dict = {}
+    if os.name == "nt":  # windows has no nice: its idle priority class instead
+        extra["creationflags"] = getattr(subprocess, "IDLE_PRIORITY_CLASS", 0)
     proc = subprocess.Popen(list(cmd), stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,  # noqa: S603 - our own argv
-                            stdout=stdout, stderr=stderr)
+                            stdout=stdout, stderr=stderr, **extra)
     gov.register(job, proc.pid, cost)
     out: List[Any] = [None, None]
     err: List[BaseException] = []

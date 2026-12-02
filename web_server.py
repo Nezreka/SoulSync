@@ -726,6 +726,13 @@ try:
     _get_marker_job().start()
 except Exception:   # noqa: BLE001 - no markers is still a working server
     logger.exception("the skip marker job didn't start")
+# video preview thumbnails (the pictures above the seek bar), library by
+# library, stepping aside for streams (core/video/preview_thumbs_job.py)
+try:
+    from core.video.preview_thumbs_job import get_job as _get_thumbs_job
+    _get_thumbs_job().start()
+except Exception:   # noqa: BLE001 - no previews is still a working server
+    logger.exception("the preview thumbnail job didn't start")
 # ai subtitles: live 'video:subtitles:ai' job progress (player, title page, settings)
 from core.video.subtitles.ai.queue import set_emitter as _set_ai_subs_emit
 _set_ai_subs_emit(socketio.emit)
