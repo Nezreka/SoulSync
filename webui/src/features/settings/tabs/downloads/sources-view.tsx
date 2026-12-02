@@ -46,6 +46,7 @@ import {
   chainUses,
   sourcesModel,
 } from '../sources-model';
+import { DownloadClients } from './download-clients';
 import {
   KIND_WORD,
   changeText,
@@ -516,6 +517,9 @@ export function SourcesView({
           </Row>
         </More>
       </Card>
+
+      {/* more than one client, and which library goes where (#2336) */}
+      <DownloadClients onOpenDefault={(kind) => model.openModal(kind)} />
     </>
   );
 }
