@@ -3,6 +3,7 @@
 Unknown sizes/durations cannot be checked and remain eligible. This is a
 candidate filter, not a disk quota or a promise about post-processed output.
 """
+import re
 from math import isfinite
 
 from utils.logging_config import get_logger
@@ -40,6 +41,7 @@ def exceeds_size_limit(size_bytes, duration_ms, limit):
 # dip toward that, so a lone file only gets the floor nothing real goes under.
 LOSSLESS_TRACK_FLOOR_KBPS = 128.0
 
+_SILENCE = re.compile(r'\bsilence\b', re.IGNORECASE)
 _LOSSLESS = frozenset({'flac', 'alac', 'wav', 'aiff', 'aif', 'ape', 'wv', 'dsd', 'dsf'})
 # sources whose size is a release's or an estimate, never one peer's file
 _NOT_A_PEER_FILE = frozenset({'torrent', 'usenet', 'lidarr'})
@@ -56,6 +58,10 @@ def too_small_for_lossless(candidate, expected_duration_ms=None):
     lossless audio can, else None. no size, no length or not lossless: no
     opinion (fail open). the listing's own length wins over the song's."""
     if not _is_peer_file(candidate):
+        return None
+    # a real "[silence]" track (a hidden-track gap) compresses to almost
+    # nothing: small is what it is
+    if _SILENCE.search(str(getattr(candidate, 'filename', '') or '').replace('\\', '/').rsplit('/', 1)[-1]):
         return None
     fmt = str(getattr(candidate, 'quality', '') or '').strip().lower()
     if fmt not in _LOSSLESS:

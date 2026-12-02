@@ -715,11 +715,14 @@ class ProwlarrClient:
                 # of the app walking into the same wall a second later.
                 try:
                     from core.prowlarr_throttle import note_indexer_rate_limited, note_rate_limited
-                    note_rate_limited(resp.headers.get('Retry-After'))
-                    # a search sent to one indexer: that one rests too
+                    # a search sent to one indexer names who said no: that one
+                    # rests and the healthy ones carry on. one that can't say
+                    # (all indexers in one request) pauses every search a bit
                     only = _single_indexer(params)
                     if only is not None:
                         note_indexer_rate_limited(only, resp.headers.get('Retry-After'))
+                    else:
+                        note_rate_limited(resp.headers.get('Retry-After'))
                 except Exception:  # noqa: BLE001 - never let bookkeeping sink a request
                     logger.debug("Prowlarr 429 cooldown could not be recorded", exc_info=True)
             if not resp.ok:

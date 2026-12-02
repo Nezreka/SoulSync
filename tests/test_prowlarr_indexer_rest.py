@@ -113,10 +113,13 @@ def test_a_search_429_from_one_indexer_rests_it(monkeypatch):
     monkeypatch.setattr(pc.http_requests, 'get', lambda *a, **k: _Resp(429, {'Retry-After': '300'}))
     _client()._api_get('search', params=[('query', 'x'), ('indexerIds', 4)])
     assert pt.is_indexer_resting(4)
+    # and only that one: the healthy indexers aren't paused for it
+    assert pt.status()['cooldown_remaining'] == 0
     # a search across several indexers can't say which one: none rests
     pt._reset_for_tests()
     _client()._api_get('search', params=[('query', 'x'), ('indexerIds', 4), ('indexerIds', 5)])
     assert pt.resting_indexers() == {}
+    assert pt.status()['cooldown_remaining'] > 0   # so every search waits a bit
 
 
 # ── grabs ────────────────────────────────────────────────────────────────────

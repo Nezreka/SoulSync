@@ -90,3 +90,15 @@ def test_the_reason_says_which(monkeypatch):
     assert size_limit.size_reject_reason(_peer('flac', 1_000_000, 240_000)) == 'too_small'
     assert size_limit.size_reject_reason(_peer('flac', 100_000_000, 240_000), cap=10) == 'too_large'
     assert size_limit.size_reject_reason(_peer('flac', 30_000_000, 240_000), cap=10) is None
+
+
+def test_a_real_silence_track_is_never_too_small(monkeypatch):
+    # a hidden-track gap ("[silence]") compresses to almost nothing
+    monkeypatch.setattr(size_limit, 'configured_limit', lambda: 0)
+    gap = SimpleNamespace(username='peer', filename='Album/07 - [silence].flac',
+                          quality='flac', size=200_000, duration=240_000)
+    assert size_limit.filter_music_candidates([gap]) == [gap]
+    # "silence" inside another word isn't the silence track
+    other = SimpleNamespace(username='peer', filename='Album/07 - Silenced.flac',
+                            quality='flac', size=200_000, duration=240_000)
+    assert size_limit.filter_music_candidates([other]) == []
