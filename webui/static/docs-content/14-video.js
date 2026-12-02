@@ -1698,6 +1698,18 @@ Enter API keys for **TMDB, TVDB, OMDb, fanart.tv, OpenSubtitles, SubDL, SubSourc
 `
         },
         {
+            id: 'vset-titles',
+            title: 'Titles Shown As',
+            lede: 'Show movies and shows by your server\'s title, the original one, or the name a country knows them by.',
+            body: `
+**Settings › Library › Naming**, with **Movies and TV** picked, has **Titles shown as**: your server's title (the default), the **original title**, or **the title in** a country (How to Train Your Dragon is "Dragons" in France). It is the same on the music and video sides.
+
+The names come from TMDB and fill in over a few minutes. A film made in that country goes by its original title there, and working titles are never used. A title without a name keeps your server's.
+
+Only what you see changes: the library, the library manager, the detail pages and the player. The library sorts by the name it shows, and searching finds a title by its original name or the picked country's too. File names and searches keep your server's title; to also search under a country's names, pick it under **Downloads › Behaviour**.
+`
+        },
+        {
             id: 'vset-subtitles',
             title: 'Subtitles',
             lede: 'Bazarr built in: fetch only what is missing, upgrade what is weak, and keep forced tracks alongside full ones.',
@@ -1727,9 +1739,9 @@ A hearing-impaired track counts for a plain request. A forced track never does, 
             title: 'Notifications',
             lede: 'Get pinged when grabs land, imports finish, and upgrades arrive.',
             body: `
-Wire up event **notifications** — Discord, webhook, Telegram — for grabs, imports, and upgrades, and send a **test** to verify delivery before you rely on it.
+Wire up event **notifications** (Discord, webhook, Telegram) for grabs, imports, and upgrades, and send a **test** to verify delivery before you rely on it. They live on **Settings › Connections › Notifications**, on either side of the app. Music sends its own from **Automations** with a Notify step.
 
-![Notification settings live on the Notifications pill of the video side's Connections](vset-notify.jpg)
+![Notification settings live on the Notifications pill of Connections](vset-notify.jpg)
 
 > [!WARNING]
 > Notification config exposes webhook URLs and bot tokens, so it's **admin-only**.

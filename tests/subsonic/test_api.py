@@ -696,3 +696,36 @@ def test_the_slot_setting_saves_and_reaches_the_stream(env, monkeypatch):
     monkeypatch.setattr(X, "open_stream", lambda path, plan, offset=0, **kw: seen.append(kw) or iter([b"converted"]))
     assert call("stream", key(app), id="tr-%d" % tid, maxBitRate=64).data == b"converted"
     assert seen[0]["max_jobs"] == 2
+
+
+# ── your plays stay yours ──────────────────────────────
+
+def _own_pile(db, pid):
+    from core.listening_import.spotify_export import ensure_schema
+    from core.listening_scope import HISTORY_IMPORT_COLUMN
+    with db._get_connection() as conn:
+        ensure_schema(conn)
+        conn.execute(f"UPDATE profiles SET {HISTORY_IMPORT_COLUMN} = 1 WHERE id = ?", (pid,))
+        conn.commit()
+
+
+def _played(db, tid, pid, times=1):
+    db.insert_listening_events([{"track_id": f"p{tid}-{pid}-{n}", "title": "x", "artist": "y",
+                                 "played_at": f"2026-11-0{n + 1} 10:00:00", "duration_ms": 1,
+                                 "server_source": "soulsync", "profile_id": pid, "lib2_track_id": tid}
+                                for n in range(times)])
+
+
+def test_frequent_albums_are_from_your_own_plays_only(env, db):
+    me, _ = env.profile()
+    them, _ = env.profile()
+    _own_pile(db, me)
+    _own_pile(db, them)
+    mine, my_album = env.track("Mine")
+    theirs, their_album = env.track("Theirs", album=None)
+    _played(db, mine, me)
+    _played(db, theirs, them, times=3)
+    got = body(call("getAlbumList2", key(env.app(me)), type="frequent", size=50))
+    ids = [a["id"] for a in got["albumList2"].get("album", [])]
+    assert L.sid(L.ALBUM, my_album) in ids
+    assert L.sid(L.ALBUM, their_album) not in ids, "another profile's plays never order your albums"

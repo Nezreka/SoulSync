@@ -3044,6 +3044,8 @@ The video search the web UI runs (`POST /api/video/downloads/search`, `/download
 
 A `query` in the search body (`/downloads/search/start`, `/downloads/search`) is run as typed on every source: one text search, no ids or structured search added. Leave it out for the usual search.
 
+A search for a title SoulSync can name (a `tmdb_id`, sent or filled from the library) leaves out releases named for a different film or show and returns how many as `other_titles` (#2399). Words typed in `query` count as a name for the title, so a release named that way comes back.
+
 A show's search (#2233) takes `scope` `series` (complete packs), `season` (with `season`) or `episode` (with `season` and `episode`):
 
 - `with_episodes: true` on a `season` search (a `with_episodes=1` query parameter on the poll) judges that season's single episodes as themselves instead of rejecting them as not a season pack, so packs and episodes come back together.

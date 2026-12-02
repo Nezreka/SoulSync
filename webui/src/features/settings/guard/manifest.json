@@ -5107,6 +5107,17 @@
       "asked": "$show/Season $season/$title-guard",
       "shows": ["file_organization.templates.podcast_path"]
     },
+    "#video-library-title": {
+      "sel": "#video-library-title",
+      "kind": "select",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": null,
+      "saves": null,
+      "disabled": true,
+      "noSave": "Titles shown as (#2367, Library > Naming, Movies and TV): saved through the video enrichment config's own request, not /api/settings; disabled until its value is read"
+    },
     "#vo-movie-template": {
       "sel": "#vo-movie-template",
       "kind": "text",
@@ -10456,7 +10467,6 @@
       "sel": "[data-vq-notify=\"4\"] input[data-vq-nt-f=\"name\"]",
       "weak": "row",
       "kind": "text",
-      "only": "video",
       "sides": ["video"],
       "scenario": "video",
       "from": "Discord",
@@ -10477,7 +10487,6 @@
       "sel": "[data-vq-notify=\"4\"] select[data-vq-nt-f=\"type\"]",
       "weak": "row",
       "kind": "select",
-      "only": "video",
       "sides": ["video"],
       "scenario": "video",
       "from": "discord",
@@ -10498,7 +10507,6 @@
       "sel": "input[data-vq-nt-f=\"enabled\"][type=\"checkbox\"][role=\"switch\"][aria-label=\"Use Discord\"]",
       "weak": "context",
       "kind": "checkbox",
-      "only": "video",
       "sides": ["video"],
       "scenario": "video",
       "from": true,
@@ -10519,7 +10527,6 @@
       "sel": "[data-vq-notify=\"4\"] input[data-vq-nt-f=\"url\"]",
       "weak": "row",
       "kind": "text",
-      "only": "video",
       "sides": ["video"],
       "scenario": "video",
       "from": "https://d/hook",
@@ -10540,7 +10547,6 @@
       "sel": "[data-vq-notify=\"4\"] input[data-vq-nt-f=\"token\"]",
       "weak": "row",
       "kind": "text",
-      "only": "video",
       "sides": ["video"],
       "scenario": "video",
       "from": "",
@@ -10561,7 +10567,6 @@
       "sel": "[data-vq-notify=\"4\"] input[data-vq-nt-f=\"chat_id\"]",
       "weak": "row",
       "kind": "text",
-      "only": "video",
       "sides": ["video"],
       "scenario": "video",
       "from": "",
@@ -10582,7 +10587,6 @@
       "sel": "[data-vq-notify=\"4\"] input[data-vq-nt-ev=\"video_download_completed\"]",
       "weak": "row",
       "kind": "checkbox",
-      "only": "video",
       "sides": ["video"],
       "scenario": "video",
       "from": true,
@@ -10603,7 +10607,6 @@
       "sel": "[data-vq-notify=\"4\"] input[data-vq-nt-ev=\"video_upgrade_completed\"]",
       "weak": "row",
       "kind": "checkbox",
-      "only": "video",
       "sides": ["video"],
       "scenario": "video",
       "from": false,
@@ -10624,7 +10627,6 @@
       "sel": "[data-vq-notify=\"4\"] input[data-vq-nt-ev=\"video_download_failed\"]",
       "weak": "row",
       "kind": "checkbox",
-      "only": "video",
       "sides": ["video"],
       "scenario": "video",
       "from": false,
@@ -10645,7 +10647,6 @@
       "sel": "[data-vq-notify=\"4\"] input[data-vq-nt-ev=\"video_watchlist_added\"]",
       "weak": "row",
       "kind": "checkbox",
-      "only": "video",
       "sides": ["video"],
       "scenario": "video",
       "from": false,
@@ -10666,7 +10667,6 @@
       "sel": "[data-vq-notify=\"5\"] input[data-vq-nt-f=\"name\"]",
       "weak": "row",
       "kind": "text",
-      "only": "video",
       "sides": ["video"],
       "scenario": "video",
       "from": "TG",
@@ -10687,7 +10687,6 @@
       "sel": "[data-vq-notify=\"5\"] select[data-vq-nt-f=\"type\"]",
       "weak": "row",
       "kind": "select",
-      "only": "video",
       "sides": ["video"],
       "scenario": "video",
       "from": "telegram",
@@ -10708,7 +10707,6 @@
       "sel": "input[data-vq-nt-f=\"enabled\"][type=\"checkbox\"][role=\"switch\"][aria-label=\"Use TG\"]",
       "weak": "context",
       "kind": "checkbox",
-      "only": "video",
       "sides": ["video"],
       "scenario": "video",
       "from": false,
@@ -10729,7 +10727,6 @@
       "sel": "[data-vq-notify=\"5\"] input[data-vq-nt-f=\"url\"]",
       "weak": "row",
       "kind": "text",
-      "only": "video",
       "sides": ["video"],
       "scenario": "video",
       "from": "",
@@ -10750,7 +10747,6 @@
       "sel": "[data-vq-notify=\"5\"] input[data-vq-nt-f=\"token\"]",
       "weak": "row",
       "kind": "text",
-      "only": "video",
       "sides": ["video"],
       "scenario": "video",
       "from": "tok",
@@ -10771,7 +10767,6 @@
       "sel": "[data-vq-notify=\"5\"] input[data-vq-nt-f=\"chat_id\"]",
       "weak": "row",
       "kind": "text",
-      "only": "video",
       "sides": ["video"],
       "scenario": "video",
       "from": "42",
@@ -10792,7 +10787,6 @@
       "sel": "[data-vq-notify=\"5\"] input[data-vq-nt-ev=\"video_download_completed\"]",
       "weak": "row",
       "kind": "checkbox",
-      "only": "video",
       "sides": ["video"],
       "scenario": "video",
       "from": false,
@@ -10813,7 +10807,6 @@
       "sel": "[data-vq-notify=\"5\"] input[data-vq-nt-ev=\"video_upgrade_completed\"]",
       "weak": "row",
       "kind": "checkbox",
-      "only": "video",
       "sides": ["video"],
       "scenario": "video",
       "from": false,
@@ -10834,7 +10827,6 @@
       "sel": "[data-vq-notify=\"5\"] input[data-vq-nt-ev=\"video_download_failed\"]",
       "weak": "row",
       "kind": "checkbox",
-      "only": "video",
       "sides": ["video"],
       "scenario": "video",
       "from": false,
@@ -10855,7 +10847,6 @@
       "sel": "[data-vq-notify=\"5\"] input[data-vq-nt-ev=\"video_watchlist_added\"]",
       "weak": "row",
       "kind": "checkbox",
-      "only": "video",
       "sides": ["video"],
       "scenario": "video",
       "from": false,
@@ -11303,18 +11294,6 @@
       },
       "asked": "US",
       "showsEndpoint": "/api/video/enrichment/config"
-    },
-    "#video-library-title": {
-      "sel": "#video-library-title",
-      "kind": "select",
-      "only": "video",
-      "sides": ["music", "video"],
-      "scenario": "video",
-      "from": "",
-      "to": null,
-      "saves": null,
-      "disabled": true,
-      "noSave": "Titles shown as (#2367): a video library preference saved through the video library's own request, not /api/settings; disabled until the library list loads"
     },
     "#tmdb-api-key": {
       "sel": "#tmdb-api-key",
@@ -12253,13 +12232,19 @@
     "#stg-pill-connections-metasync": {
       "id": "stg-pill-connections-metasync",
       "count": 1,
-      "sides": ["music"],
+      "sides": ["music", "video"],
       "scenario": "music"
     },
     "#stg-pill-connections-giveback": {
       "id": "stg-pill-connections-giveback",
       "count": 1,
-      "sides": ["music"],
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-pill-connections-notifications": {
+      "id": "stg-pill-connections-notifications",
+      "count": 1,
+      "sides": ["music", "video"],
       "scenario": "music"
     },
     "#stg-server-card \"Test server\"": {
@@ -12944,6 +12929,118 @@
     "#stg-view-downloads-sources \"Filesystem access: the easiest setup· read once when you install\"": {
       "label": "Filesystem access: the easiest setup· read once when you install",
       "anchor": "stg-view-downloads-sources",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#download-clients \"More about this setting\"": {
+      "label": "More about this setting",
+      "anchor": "download-clients",
+      "count": 2,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#download-client-list \"Test\"": {
+      "label": "Test",
+      "anchor": "download-client-list",
+      "count": 3,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#download-client-list \"Settings\"": {
+      "label": "Settings",
+      "anchor": "download-client-list",
+      "count": 2,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#download-client-list \"Edit\"": {
+      "label": "Edit",
+      "anchor": "download-client-list",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#download-client-list \"Remove 4K Deluge\"": {
+      "label": "Remove 4K Deluge",
+      "anchor": "download-client-list",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#download-clients \"Torrent client\"": {
+      "label": "Torrent client",
+      "anchor": "download-clients",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#download-clients \"Usenet client\"": {
+      "label": "Usenet client",
+      "anchor": "download-clients",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#download-routing-list \"Change where Music downloads\"": {
+      "label": "Change where Music downloads",
+      "anchor": "download-routing-list",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#download-routing-list \"Change where Audiobooks downloads\"": {
+      "label": "Change where Audiobooks downloads",
+      "anchor": "download-routing-list",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#download-routing-list \"Change where Movies 4K downloads\"": {
+      "label": "Change where Movies 4K downloads",
+      "anchor": "download-routing-list",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#download-client-sheet \"Close\"": {
+      "label": "Close",
+      "anchor": "download-client-sheet",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#download-client-sheet \"Cancel\"": {
+      "label": "Cancel",
+      "anchor": "download-client-sheet",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#download-client-sheet \"Save\"": {
+      "label": "Save",
+      "anchor": "download-client-sheet",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#download-routing-sheet \"Close\"": {
+      "label": "Close",
+      "anchor": "download-routing-sheet",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#download-routing-sheet \"Use the defaults\"": {
+      "label": "Use the defaults",
+      "anchor": "download-routing-sheet",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#download-routing-sheet \"Save\"": {
+      "label": "Save",
+      "anchor": "download-routing-sheet",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
@@ -14433,6 +14530,13 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#stg-library-naming-video \"More about this setting\"": {
+      "label": "More about this setting",
+      "anchor": "stg-library-naming-video",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#vo-reset": {
       "id": "vo-reset",
       "count": 1,
@@ -14927,7 +15031,7 @@
     "#stg-view-appearance-all \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-view-appearance-all",
-      "count": 10,
+      "count": 9,
       "sides": ["music", "video"],
       "scenario": "music"
     },
@@ -15608,12 +15712,6 @@
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
-    },
-    "#stg-pill-connections-notifications": {
-      "id": "stg-pill-connections-notifications",
-      "count": 1,
-      "sides": ["video"],
-      "scenario": "video"
     },
     "#service-tile-grid \"TMDB: Key saved. Settings\"": {
       "label": "TMDB: Key saved. Settings",

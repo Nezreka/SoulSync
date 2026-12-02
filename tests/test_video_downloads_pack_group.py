@@ -128,8 +128,10 @@ def test_the_head_alone_keeps_the_group_visible():
 
 def test_the_tally_counts_episodes_not_the_batch():
     """`done + '/' + total` over members would read 8/9 for a complete season of
-    eight — the batch counted as one of its own children."""
-    assert "const total = episodes.length;" in _LIST
+    eight — the batch counted as one of its own children. #2397: each episode
+    counts once too, an old failed pack's copy never next to the new one."""
+    assert "const counted = vdlTallyEpisodes(episodes);" in _LIST
+    assert "const total = counted.length;" in _LIST
     assert "${done} of ${total} imported" in _LIST
 
 

@@ -620,7 +620,8 @@ export class PlayerEngine {
     if (!item || this.state.kind !== 'video') return;
     const delay = Math.max(-10_000, Math.min(10_000, Math.round(ms)));
     if (delay === (this.pick.delay ?? 0)) return;
-    this.deps.store.set(`delay:${item.type}:${item.id}`, String(delay));
+    // per file: another copy of this title, or another title, keeps its own
+    this.deps.store.set(audioDelayKey(item, this.state.source?.fileId ?? null), String(delay));
     this.pick = { ...this.pick, delay };
     this.set({ audioDelay: delay });
     void this.load({ startAt: this.state.position, live: this.state.live, keepTracks: true });
@@ -923,7 +924,8 @@ export class PlayerEngine {
     this.setPhase('locating');
     const key = `${item.type}:${item.id}:${item.part ?? ''}`;
     if (!options.keepTracks || this.tracksFor !== key) {
-      const saved = Number(this.deps.store.get(`delay:${item.type}:${item.id}`)) || 0;
+      // the copy asked for is known now; the default copy only once the server answers (below)
+      const saved = Number(this.deps.store.get(audioDelayKey(item, null))) || 0;
       this.pick = { audio: 0, burn: null, delay: kind === 'video' ? saved : 0 };
       this.tracksFor = null;
       this.set({
@@ -977,6 +979,26 @@ export class PlayerEngine {
       return;
     }
     if (token !== this.loadToken) return;
+    // the server picked the copy: if that file has its own audio sync, ask again with it
+    if (kind === 'video' && playable.file_id != null && !item.part) {
+      const own = Number(this.deps.store.get(audioDelayKey(item, playable.file_id))) || 0;
+      if (own !== (this.pick.delay ?? 0)) {
+        this.pick = { ...this.pick, delay: own };
+        this.set({ audioDelay: own });
+        try {
+          playable = await this.deps.playable(item, this.state.quality, this.pick);
+        } catch (error) {
+          if (token !== this.loadToken) return;
+          this.set({
+            status: 'error',
+            phase: null,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          return;
+        }
+        if (token !== this.loadToken) return;
+      }
+    }
     if (playable.verdict?.verdict === 'no' && !playable.transcode) {
       // can't play as it is, and the server can't convert it: say so, never a silent picture
       this.set({
@@ -1458,4 +1480,13 @@ function withParam(url: string, key: string, value: string | null) {
 function withPart(url: string, index: number) {
   const u = url.replace(/([?&])part=[^&]*/, '').replace(/[?&]$/, '');
   return `${u}${u.includes('?') ? '&' : '?'}part=${index}`;
+}
+
+/** where a video's audio sync is kept: per file (two copies of a movie can
+ *  need different sync, and another title never inherits it) */
+export function audioDelayKey(item: PlayItem, fileId: number | null): string {
+  const file = fileId ?? (item.part ? Number(item.part) : null);
+  return file != null && Number.isFinite(file)
+    ? `delay:file:${file}`
+    : `delay:${item.type}:${item.id}:default`;
 }

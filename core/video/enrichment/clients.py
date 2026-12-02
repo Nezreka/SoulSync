@@ -60,16 +60,23 @@ def tmdb_certification(kind, dr, region="US"):
 
 
 def _regional_titles(kind, d, alt_rows, tr):
-    """{"FR": ["Dragons"], ...}: each country's names for a title, its
-    translation first, the original and english names left out"""
-    skip = {str(d.get(k) or "").strip().lower()
-            for k in ("title", "original_title", "name", "original_name")}
+    """{"FR": ["Dragons"], ...}: each country's names for a title, its own
+    translation first.
+
+    #2401: a french film has no french alternative title (its original one
+    already is) and tmdb leaves the french translation's title empty, so
+    "Les Tontons flingueurs" was never france's name and its working title
+    "Le terminus des prétentieux" was shown instead. an empty translation in
+    the original language is the original title, a country the title comes
+    from knows it by the original, and a working title is never a name"""
+    original = str(d.get("original_title" if kind == "movie" else "original_name") or "").strip()
+    lang = str(d.get("original_language") or "").strip().lower()
     out = {}
 
     def add(country, title):
         country = str(country or "").strip().upper()
         t = str(title or "").strip()
-        if len(country) != 2 or not t or t.lower() in skip:
+        if len(country) != 2 or not t:
             return
         names = out.setdefault(country, [])
         if t.lower() not in {n.lower() for n in names} and len(names) < 4:
@@ -77,12 +84,22 @@ def _regional_titles(kind, d, alt_rows, tr):
 
     for row in ((tr or {}).get("translations") or []):
         data = (row or {}).get("data") if isinstance(row, dict) else None
-        if isinstance(data, dict):
-            add(row.get("iso_3166_1"), data.get("title" if kind == "movie" else "name"))
+        if not isinstance(data, dict):
+            continue
+        t = str(data.get("title" if kind == "movie" else "name") or "").strip()
+        if not t and lang and str(row.get("iso_639_1") or "").strip().lower() == lang:
+            t = original
+        add(row.get("iso_3166_1"), t)
+    origin = d.get("origin_country") if isinstance(d.get("origin_country"), list) else []
+    if not origin:
+        origin = [c.get("iso_3166_1") for c in (d.get("production_countries") or [])
+                  if isinstance(c, dict)][:1]
+    for country in origin:
+        add(country, original)
     for a in (alt_rows or []):
-        if isinstance(a, dict):
+        if isinstance(a, dict) and "working" not in str(a.get("type") or "").lower():
             add(a.get("iso_3166_1"), a.get("title"))
-    return out
+    return {c: names for c, names in out.items() if names}
 
 
 def parse_title_identity(kind, d):

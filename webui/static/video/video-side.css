@@ -1124,6 +1124,18 @@ body[data-side="video"] .dashboard-header-sweep {
     .vd-ep { grid-template-columns: 36px minmax(0, 1fr) auto auto auto; gap: 10px; }
     .vd-ep-thumb { display: none; }
 }
+/* a phone: the badge, the live download and the buttons drop to a second line
+   under the episode. on one line they squeezed the title to a word a line and
+   the date ran under the badge (#2398) */
+@media (max-width: 620px) {
+    .vd-ep:not(.vd-ep--yt) { grid-template-columns: 36px auto minmax(0, 1fr) auto; row-gap: 8px; }
+    .vd-ep:not(.vd-ep--yt) > .vd-ep-info { grid-column: 2 / 4; grid-row: 1; }
+    .vd-ep:not(.vd-ep--yt) > .vd-ep-badge { grid-column: 2; grid-row: 2; }
+    .vd-ep:not(.vd-ep--yt) > .vd-ep-get { grid-column: 3; grid-row: 2; flex-wrap: wrap; }
+    .vd-ep:not(.vd-ep--yt) > .vd-ep-chev { grid-column: 4; grid-row: 1; }
+    .vd-ep:not(.vd-ep--yt) .vd-ep-rt { white-space: normal; }
+    .vd-ep:not(.vd-ep--yt) .vd-ep-dl { min-width: 0; }
+}
 /* The detail page full-bleeds with -40px margins over the .page padding — but
    mobile.css shrinks that padding to 16px (<=768) / 12px (<=480), so the fixed
    -40 overhung the viewport by up to 28px per side (billboard, title, actions
@@ -5199,6 +5211,8 @@ body[data-side="video"] #gsearch-aura {
 .vdl-pack .vdl-r-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vdl-pack-meta { font-size: 12px; font-weight: 600; color: var(--white-a55); white-space: nowrap; flex: 0 0 auto; }
 .vdl-pack-get { flex: 0 0 auto; }
+/* the spec line under a pack's name, lined up with its episode list (#2395) */
+.vdl-pack .vdl-pack-spec { padding: 0 12px 10px 30px; margin-top: -4px; }
 /* on a phone the name keeps its own line; what it covers and GET PACK wrap under it */
 @media (max-width: 620px) {
     .vdl-pack .vdl-pack-head { flex-wrap: wrap; row-gap: 8px; }

@@ -234,9 +234,9 @@ def test_schedule_looks_up_each_folder_once(tmp_path, monkeypatch):
             self.target()
 
     monkeypatch.setattr(artist_nfo.threading, "Thread", _Inline)
-    monkeypatch.setattr(artist_nfo, "_artwork_tried", set())
+    monkeypatch.setattr(artist_nfo, "_artwork_tried", {})
     monkeypatch.setattr(artist_image, "write_artist_artwork",
-                        lambda folder, name, mbid: ran.append(folder) or {})
+                        lambda folder, name, mbid, **ids: ran.append(folder) or {})
     assert artist_nfo.schedule_artist_artwork(str(tmp_path), "3JS", MBID)
     assert not artist_nfo.schedule_artist_artwork(str(tmp_path), "3JS", MBID)
     assert ran == [str(tmp_path)]

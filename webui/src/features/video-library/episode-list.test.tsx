@@ -560,6 +560,44 @@ describe('an episode’s menu', () => {
     expect(container.querySelector('.vd-ep--menu')).not.toBeNull();
   });
 
+  it('on a phone the badge and the grab drop under the episode (#2398)', () => {
+    // Thibs: at phone width the badge, the live grab and the buttons sat on the
+    // title's line and squeezed it to a word a line, the date ran under the
+    // badge. the phone block moves them to a second row; its selectors have to
+    // reach the row React really draws, or the rule does nothing
+    const CSS = readFileSync(resolve(process.cwd(), 'static/video/video-side.css'), 'utf8');
+    const at = CSS.indexOf('@media (max-width: 620px) {\n    .vd-ep:not(.vd-ep--yt)');
+    expect(at, 'the phone episode row block is gone').toBeGreaterThan(-1);
+    const block = CSS.slice(at, CSS.indexOf('\n}', at));
+    const place = (child: string) => {
+      const m = new RegExp(`\\.vd-ep:not\\(\\.vd-ep--yt\\) > \\.${child} \\{([^}]*)\\}`).exec(
+        block,
+      );
+      expect(m, `${child} has no place on a phone`).not.toBeNull();
+      return m![1];
+    };
+    expect(place('vd-ep-badge')).toContain('grid-row: 2');
+    expect(place('vd-ep-get')).toContain('grid-row: 2');
+    expect(place('vd-ep-info')).toContain('grid-row: 1');
+    expect(place('vd-ep-chev')).toContain('grid-row: 1');
+    expect(block).toContain('.vd-ep:not(.vd-ep--yt) .vd-ep-rt { white-space: normal; }');
+
+    const { container } = render(
+      <EpisodeList
+        {...props({
+          season: season([MISSING]),
+          downloads: { '1_2': { status: 'downloading', progress: 42 } },
+        })}
+      />,
+    );
+    for (const child of ['vd-ep-info', 'vd-ep-badge', 'vd-ep-get', 'vd-ep-chev']) {
+      expect(
+        container.querySelector(`.vd-ep:not(.vd-ep--yt) > .${child}`),
+        `${child} is not a direct child of the row`,
+      ).not.toBeNull();
+    }
+  });
+
   it('shows a grab on its row as it runs, and as done', () => {
     const { container, rerender } = render(
       <EpisodeList
@@ -580,6 +618,16 @@ describe('an episode’s menu', () => {
       />,
     );
     expect(container.querySelector('.vd-ep-dl-txt')?.textContent).toBe('42%');
+    // the client reports a float: a row read 13.585403100876306% (#2398)
+    rerender(
+      <EpisodeList
+        {...props({
+          season: season([MISSING]),
+          downloads: { '1_2': { status: 'downloading', progress: 13.585403100876306 } },
+        })}
+      />,
+    );
+    expect(container.querySelector('.vd-ep-dl-txt')?.textContent).toBe('14%');
     rerender(<EpisodeList {...props({ season: season([MISSING]), finished: { '1_2': 1 } })} />);
     expect(container.querySelector('.vd-ep-get--done')).not.toBeNull();
     expect(container.querySelector('.vd-ep-dl-txt--done')?.textContent).toBe('✓ Downloaded');

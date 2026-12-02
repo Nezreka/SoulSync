@@ -605,6 +605,7 @@ A complete video side with its own database, pages and pipeline. Switch sides fr
 - A download is in the library the moment it lands, with no wait on a server scan.
 - **15 enrichment workers** fill in ratings, artwork, subtitles, anime data, streaming availability and more.
 - **Bulk edit & field locks**: edits are written to SoulSync and pushed to your server, and locked fields are never overwritten by enrichment.
+- **Titles shown as** your server's, the original one, or a country's (Settings, Library, Naming): the library sorts by the name it shows and search finds a title by its original or local name too. Files and searches keep the server's title.
 
 <details>
 <summary><b>The 15 enrichment workers</b></summary>

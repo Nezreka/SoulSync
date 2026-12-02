@@ -508,9 +508,6 @@ function AcoustidCard({ store }: { store: SettingsStore }) {
         year: 'numeric',
       })
     : '1 January 2027';
-  // soulsync's own application key makes this field unneeded; one already
-  // saved stays visible, so it can be seen and cleared
-  const showAppKey = !account?.builtin_app_key || !!key.value;
 
   async function link() {
     setBusy(true);
@@ -634,30 +631,30 @@ function AcoustidCard({ store }: { store: SettingsStore }) {
       >
         <SecretField id="acoustid-user-key" placeholder="AcoustID user API key" {...userKey} />
       </SheetField>
-      {showAppKey ? (
-        <SheetField
-          label="Application API key"
-          htmlFor="acoustid-api-key"
-          help={secretNote(
-            key.value,
-            account?.builtin_app_key
-              ? 'Not needed: SoulSync has its own application key.'
-              : 'An application key, not your user account key.',
-          )}
-          more={
-            <>
-              Only for an application you registered yourself at{' '}
-              <a href="https://acoustid.org/new-application" target="_blank" rel="noreferrer">
-                acoustid.org/new-application
-              </a>
-              . Your user key above is still needed with it. The fpcalc fingerprint tool is
-              downloaded when needed.
-            </>
-          }
-        >
-          <SecretField id="acoustid-api-key" placeholder="AcoustID Application API Key" {...key} />
-        </SheetField>
-      ) : null}
+      {/* optional with soulsync's own key, but acoustid's rate limit is per
+          application key, so an install's own one gets a budget of its own (#2390) */}
+      <SheetField
+        label="Application API key"
+        htmlFor="acoustid-api-key"
+        help={secretNote(
+          key.value,
+          account?.builtin_app_key
+            ? "Optional: your own key gets its own rate limit. SoulSync's shared key is used otherwise."
+            : 'An application key, not your user account key.',
+        )}
+        more={
+          <>
+            Only for an application you registered yourself at{' '}
+            <a href="https://acoustid.org/new-application" target="_blank" rel="noreferrer">
+              acoustid.org/new-application
+            </a>
+            . Your user key above is still needed with it, and an account linked with one click
+            keeps using SoulSync's key. The fpcalc fingerprint tool is downloaded when needed.
+          </>
+        }
+      >
+        <SecretField id="acoustid-api-key" placeholder="AcoustID Application API Key" {...key} />
+      </SheetField>
       <SheetGroup title="Options" />
       <Row
         label="Verify downloads"

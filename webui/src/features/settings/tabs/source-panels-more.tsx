@@ -662,7 +662,7 @@ export function UsenetPanel({
         label="Client"
         htmlFor="usenet-client-type"
         help="SABnzbd: default WebUI port 8080. NZBGet: default WebUI port 6789."
-        more="Where SoulSync sends NZBs once Prowlarr finds them. Pick one usenet downloader. SABnzbd signs in with an API key; NZBGet with a username and password. SABnzbd: default WebUI port 8080. NZBGet: default WebUI port 6789."
+        more="Where SoulSync sends NZBs once Prowlarr finds them. Pick one usenet downloader. SABnzbd signs in with an API key; NZBGet with a username and password."
       >
         <Select
           id="usenet-client-type"

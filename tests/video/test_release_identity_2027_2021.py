@@ -151,8 +151,9 @@ def test_a_different_show_is_refused_by_title(api):
     resp = api.post("/api/video/downloads/search/start", json={
         "scope": "episode", "title": "Shuriken School", "season": 1, "episode": 6,
         "source": "usenet", "tmdb_id": 14})
-    row = _by_title(resp)[LOVE_LOWER]
-    assert row["accepted"] is False and "Wrong title" in row["rejected"]
+    # another show is never this one: left out of the list and counted (#2399)
+    assert LOVE_LOWER not in _by_title(resp)
+    assert resp.get_json()["other_titles"] == 1
 
 
 def test_basic_search_without_an_id_is_left_alone(api, engine):

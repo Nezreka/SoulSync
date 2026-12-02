@@ -445,7 +445,7 @@ def _ranked_albums(ctx, kind: str) -> Optional[List[int]]:
         order = "COUNT(*) DESC" if kind == "frequent" else "MAX(lh.played_at) DESC"
         rows = ctx.conn.execute(
             "SELECT t.album_id FROM listening_history lh JOIN lib2_tracks t ON t.id = lh.lib2_track_id "
-            f"WHERE lh.lib2_track_id IS NOT NULL{stats_owner_clause(owner, 'lh')} "
+            f"WHERE lh.lib2_track_id IS NOT NULL AND {stats_owner_clause(owner, 'lh')} "
             f"GROUP BY t.album_id ORDER BY {order} LIMIT 2000").fetchall()
         return [int(r[0]) for r in rows]
     return None
