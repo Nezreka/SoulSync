@@ -50,6 +50,7 @@ import { ChannelBanner } from './playback/tuner';
 import { VideoPlayer } from './playback/video-player';
 import s from './player.module.css';
 import { gateNeeded, ProfileChip, WhoGate } from './profiles';
+import { RatePromptHost } from './ratings/rate-prompt';
 import { Search } from './search';
 import { NAV, NAV_GROUPS, useSections, type NavEntry } from './sections';
 import { Sheet } from './sheet';
@@ -68,6 +69,7 @@ const TOP_LEVEL_PATHS = new Set([
   '/player/podcasts',
   '/player/audiobooks',
   '/player/watchlist',
+  '/player/ratings',
   '/player/watching',
   '/player/downloads',
   '/player/admin-users',
@@ -570,6 +572,7 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
       <AddToPlaylistHost />
       <AddToVideoPlaylistHost />
       <SendSheetHost />
+      <RatePromptHost />
       <ContextMenuHost />
       <ItemInfoHost />
       {gate && profiles ? (

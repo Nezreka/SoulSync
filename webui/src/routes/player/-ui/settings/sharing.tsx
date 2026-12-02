@@ -10,6 +10,7 @@ import type { SocialHome, SocialPrefs, SocialSee } from '../../-player.types';
 
 import { saveSocialPrefs, socialQuery } from '../../-player.api';
 import { notifyError } from '../notice';
+import { rateEdits, reviewSettingsQuery } from '../ratings/ratings-api';
 import { AnimatedEmoji } from '../social/animated-emoji';
 import { ATTRIBUTION, QUICK } from '../social/reactions';
 import e from '../social/social.module.css';
@@ -95,8 +96,53 @@ export function SharingSection() {
             onChange={(tell_sender) => save.mutate({ tell_sender })}
           />
         </Row>
+        <Row
+          label="Ask me to rate what I finish"
+          help="A small card in the corner after a film, an episode, a book or an album. Never in the way."
+        >
+          <Switch
+            on={prefs.rate_prompt !== false}
+            label="Ask me to rate what I finish"
+            busy={save.isPending}
+            onChange={(rate_prompt) => save.mutate({ rate_prompt })}
+          />
+        </Row>
       </Card>
+      <KidsReviews />
       <p className={e.attribution}>{social.data.attribution || ATTRIBUTION}</p>
     </>
+  );
+}
+
+/** the admin's: whether kids write words in reviews, or only give stars */
+function KidsReviews() {
+  const queryClient = useQueryClient();
+  const onSaved = useSaved();
+  const q = useQuery(reviewSettingsQuery());
+  const save = useMutation({
+    mutationFn: (kids_text: boolean) => rateEdits.saveSettings({ kids_text }),
+    onSuccess: (got) => {
+      queryClient.setQueryData(reviewSettingsQuery().queryKey, (old: typeof q.data) =>
+        old ? { ...old, settings: got.settings } : old,
+      );
+      onSaved();
+    },
+    onError: notifyError("Couldn't save that setting"),
+  });
+  if (!q.data?.admin) return null;
+  return (
+    <Card label="Reviews on this server">
+      <Row
+        label="Kids can write reviews"
+        help="Off: profiles with a rating limit rate with stars only, and don't reply to reviews."
+      >
+        <Switch
+          on={q.data.settings.kids_text}
+          label="Kids can write reviews"
+          busy={save.isPending}
+          onChange={(on) => save.mutate(on)}
+        />
+      </Row>
+    </Card>
   );
 }

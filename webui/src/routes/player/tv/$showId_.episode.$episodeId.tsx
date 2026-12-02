@@ -15,6 +15,8 @@ import { DetailLayout, InfoPanel, Section } from '../-ui/detail';
 import { Art, Badge, Hero, PlayButton, PlayerLink, VerdictBadge, styles as s } from '../-ui/kit';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
 import { playItems } from '../-ui/playback/use-player';
+import { ServerReviews } from '../-ui/ratings/reviews-section';
+import { HeroRating } from '../-ui/ratings/title-rating';
 import { useSections } from '../-ui/sections';
 import { Facts } from '../-ui/video-facts';
 import { CastRow, VersionPicker } from '../-ui/video-parts';
@@ -145,19 +147,26 @@ function EpisodePage() {
           </>
         }
         badges={
-          <div className={s.badges}>
-            {ep.watched ? <Badge tone="yes">Watched</Badge> : null}
-            {!owned ? <Badge>Not in your library</Badge> : null}
-            {activeFile?.resolution ? (
-              <Badge>{resolutionLabel(activeFile.resolution)}</Badge>
-            ) : null}
-            {activeFile?.playable ? (
-              <VerdictBadge
-                verdict={activeFile.playable.verdict}
-                reasons={activeFile.playable.reasons}
-              />
-            ) : null}
-          </div>
+          <>
+            <div className={s.badges}>
+              {ep.watched ? <Badge tone="yes">Watched</Badge> : null}
+              {!owned ? <Badge>Not in your library</Badge> : null}
+              {activeFile?.resolution ? (
+                <Badge>{resolutionLabel(activeFile.resolution)}</Badge>
+              ) : null}
+              {activeFile?.playable ? (
+                <VerdictBadge
+                  verdict={activeFile.playable.verdict}
+                  reasons={activeFile.playable.reasons}
+                />
+              ) : null}
+            </div>
+            <HeroRating
+              kind="episode"
+              id={String(ep.id)}
+              meta={{ title: ep.title || code, subtitle: show.title }}
+            />
+          </>
         }
         overview={ep.overview}
         actions={
@@ -303,6 +312,12 @@ function EpisodePage() {
             </Section>
 
             <CastRow cast={show.cast} />
+            <ServerReviews
+              kind="episode"
+              id={String(ep.id)}
+              title={ep.title || code}
+              meta={{ title: ep.title || code, subtitle: show.title }}
+            />
             <Comments itemType="episode" itemId={String(ep.id)} title={`${show.title} · ${code}`} />
           </>
         }

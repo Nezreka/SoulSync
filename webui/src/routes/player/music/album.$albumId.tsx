@@ -20,6 +20,8 @@ import m from '../-ui/music/music.module.css';
 import { TrackList } from '../-ui/music/track-list';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
 import { getEngine, playItems } from '../-ui/playback/use-player';
+import { ServerReviews } from '../-ui/ratings/reviews-section';
+import { HeroRating } from '../-ui/ratings/title-rating';
 import { useSections } from '../-ui/sections';
 
 export const Route = createFileRoute('/player/music/album/$albumId')({
@@ -185,15 +187,22 @@ function AlbumPage() {
           </>
         }
         badges={
-          qualities.length ? (
-            <div className={s.badges}>
-              {qualities.slice(0, 3).map((q) => (
-                <span key={q} className={qualityBadgeClass(q)}>
-                  {q}
-                </span>
-              ))}
-            </div>
-          ) : null
+          <>
+            {qualities.length ? (
+              <div className={s.badges}>
+                {qualities.slice(0, 3).map((q) => (
+                  <span key={q} className={qualityBadgeClass(q)}>
+                    {q}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            <HeroRating
+              kind="album"
+              id={String(id)}
+              meta={{ title: a.title, subtitle: a.primary_artist?.name ?? null }}
+            />
+          </>
         }
         actions={
           <>
@@ -346,6 +355,12 @@ function AlbumPage() {
         />
       ) : null}
 
+      <ServerReviews
+        kind="album"
+        id={String(id)}
+        title={a.title}
+        meta={{ title: a.title, subtitle: a.primary_artist?.name ?? null }}
+      />
       <Comments itemType="album" itemId={String(id)} title={a.title} />
     </>
   );

@@ -42,6 +42,7 @@ import { Route as PlayerWatchlistRouteImport } from './routes/player/watchlist'
 import { Route as PlayerWatchingRouteImport } from './routes/player/watching'
 import { Route as PlayerVideoPlaylistsRouteImport } from './routes/player/video-playlists'
 import { Route as PlayerSettingsRouteImport } from './routes/player/settings'
+import { Route as PlayerRatingsRouteImport } from './routes/player/ratings'
 import { Route as PlayerHomeVideosRouteImport } from './routes/player/home-videos'
 import { Route as PlayerGuideRouteImport } from './routes/player/guide'
 import { Route as PlayerDownloadsRouteImport } from './routes/player/downloads'
@@ -249,6 +250,11 @@ const PlayerVideoPlaylistsRoute = PlayerVideoPlaylistsRouteImport.update({
 const PlayerSettingsRoute = PlayerSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
+  getParentRoute: () => PlayerRouteRoute,
+} as any)
+const PlayerRatingsRoute = PlayerRatingsRouteImport.update({
+  id: '/ratings',
+  path: '/ratings',
   getParentRoute: () => PlayerRouteRoute,
 } as any)
 const PlayerHomeVideosRoute = PlayerHomeVideosRouteImport.update({
@@ -509,6 +515,7 @@ export interface FileRoutesByFullPath {
   '/player/downloads': typeof PlayerDownloadsRoute
   '/player/guide': typeof PlayerGuideRoute
   '/player/home-videos': typeof PlayerHomeVideosRoute
+  '/player/ratings': typeof PlayerRatingsRoute
   '/player/settings': typeof PlayerSettingsRoute
   '/player/video-playlists': typeof PlayerVideoPlaylistsRoute
   '/player/watching': typeof PlayerWatchingRoute
@@ -583,6 +590,7 @@ export interface FileRoutesByTo {
   '/player/downloads': typeof PlayerDownloadsRoute
   '/player/guide': typeof PlayerGuideRoute
   '/player/home-videos': typeof PlayerHomeVideosRoute
+  '/player/ratings': typeof PlayerRatingsRoute
   '/player/settings': typeof PlayerSettingsRoute
   '/player/video-playlists': typeof PlayerVideoPlaylistsRoute
   '/player/watching': typeof PlayerWatchingRoute
@@ -662,6 +670,7 @@ export interface FileRoutesById {
   '/player/downloads': typeof PlayerDownloadsRoute
   '/player/guide': typeof PlayerGuideRoute
   '/player/home-videos': typeof PlayerHomeVideosRoute
+  '/player/ratings': typeof PlayerRatingsRoute
   '/player/settings': typeof PlayerSettingsRoute
   '/player/video-playlists': typeof PlayerVideoPlaylistsRoute
   '/player/watching': typeof PlayerWatchingRoute
@@ -742,6 +751,7 @@ export interface FileRouteTypes {
     | '/player/downloads'
     | '/player/guide'
     | '/player/home-videos'
+    | '/player/ratings'
     | '/player/settings'
     | '/player/video-playlists'
     | '/player/watching'
@@ -816,6 +826,7 @@ export interface FileRouteTypes {
     | '/player/downloads'
     | '/player/guide'
     | '/player/home-videos'
+    | '/player/ratings'
     | '/player/settings'
     | '/player/video-playlists'
     | '/player/watching'
@@ -894,6 +905,7 @@ export interface FileRouteTypes {
     | '/player/downloads'
     | '/player/guide'
     | '/player/home-videos'
+    | '/player/ratings'
     | '/player/settings'
     | '/player/video-playlists'
     | '/player/watching'
@@ -1196,6 +1208,13 @@ declare module '@tanstack/react-router' {
       path: '/settings'
       fullPath: '/player/settings'
       preLoaderRoute: typeof PlayerSettingsRouteImport
+      parentRoute: typeof PlayerRouteRoute
+    }
+    '/player/ratings': {
+      id: '/player/ratings'
+      path: '/ratings'
+      fullPath: '/player/ratings'
+      preLoaderRoute: typeof PlayerRatingsRouteImport
       parentRoute: typeof PlayerRouteRoute
     }
     '/player/home-videos': {
@@ -1550,6 +1569,7 @@ interface PlayerRouteRouteChildren {
   PlayerDownloadsRoute: typeof PlayerDownloadsRoute
   PlayerGuideRoute: typeof PlayerGuideRoute
   PlayerHomeVideosRoute: typeof PlayerHomeVideosRoute
+  PlayerRatingsRoute: typeof PlayerRatingsRoute
   PlayerSettingsRoute: typeof PlayerSettingsRoute
   PlayerVideoPlaylistsRoute: typeof PlayerVideoPlaylistsRoute
   PlayerWatchingRoute: typeof PlayerWatchingRoute
@@ -1590,6 +1610,7 @@ const PlayerRouteRouteChildren: PlayerRouteRouteChildren = {
   PlayerDownloadsRoute: PlayerDownloadsRoute,
   PlayerGuideRoute: PlayerGuideRoute,
   PlayerHomeVideosRoute: PlayerHomeVideosRoute,
+  PlayerRatingsRoute: PlayerRatingsRoute,
   PlayerSettingsRoute: PlayerSettingsRoute,
   PlayerVideoPlaylistsRoute: PlayerVideoPlaylistsRoute,
   PlayerWatchingRoute: PlayerWatchingRoute,

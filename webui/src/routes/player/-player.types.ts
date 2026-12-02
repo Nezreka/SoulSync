@@ -576,6 +576,8 @@ export interface SocialPrefs {
   see: SocialSee;
   /** a sender hears when you watched what they sent */
   tell_sender: boolean;
+  /** "rate it?" after finishing something */
+  rate_prompt?: boolean;
 }
 
 export interface SocialHome {

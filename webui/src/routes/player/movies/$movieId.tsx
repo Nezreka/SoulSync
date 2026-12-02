@@ -35,6 +35,8 @@ import { Badge, Hero, PlayButton, VerdictBadge, styles as s } from '../-ui/kit';
 import { CrewList, mergeCrew, StudioLink, VideoGenreLinks } from '../-ui/links';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
 import { playItems } from '../-ui/playback/use-player';
+import { ServerReviews } from '../-ui/ratings/reviews-section';
+import { ServerScore, YourRating } from '../-ui/ratings/title-rating';
 import { useSections } from '../-ui/sections';
 import { BackgroundTrailer, TrailerButton } from '../-ui/trailer';
 import {
@@ -91,6 +93,7 @@ function MoviePage() {
   const owned = ownedByTmdb(catalog.data?.movies ?? []);
   const genreMatches = moreLikeThis(catalog.data?.movies ?? [], { id, genres: m.genres ?? [] });
   const ends = seconds ? new Date(Date.now() + seconds * 1000) : null;
+  const rateMeta = { title: m.title, subtitle: m.year ? String(m.year) : null };
 
   return (
     <>
@@ -120,7 +123,8 @@ function MoviePage() {
               ) : null}
               {m.watched ? <Badge tone="yes">Watched</Badge> : null}
             </div>
-            <Ratings d={m} />
+            <Ratings d={m} extra={<ServerScore kind="movie" id={String(id)} />} />
+            <YourRating kind="movie" id={String(id)} meta={rateMeta} />
           </>
         }
         overview={m.overview}
@@ -219,6 +223,7 @@ function MoviePage() {
               selfTmdb={tmdbId}
             />
             <Gallery gallery={extras.data?.gallery} />
+            <ServerReviews kind="movie" id={String(id)} title={m.title} meta={rateMeta} />
             <Comments itemType="movie" itemId={String(id)} title={m.title} />
           </>
         }

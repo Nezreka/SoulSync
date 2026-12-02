@@ -66,6 +66,7 @@ import { DiscoverCard } from './-ui/music/discover-card';
 import { notifyError } from './-ui/notice';
 import { StyledRow } from './-ui/page-rows';
 import { playItems } from './-ui/playback/use-player';
+import { ReviewedRow } from './-ui/ratings/home-row';
 import { useSections } from './-ui/sections';
 import { SentToYouRow } from './-ui/social/sent-row';
 
@@ -638,6 +639,7 @@ function PlayerHome() {
       <div className={billboard ? s.homeRows : undefined}>
         <SentToYouRow />
         {drawn}
+        {loading ? null : <ReviewedRow />}
         {loading ? <SkeletonRail /> : null}
 
         {nothing ? (

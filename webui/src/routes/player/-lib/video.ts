@@ -2,25 +2,47 @@
 
 import type { CatalogMovie, CatalogShow, VideoFile } from '../-player.types';
 
-export type VideoSort = 'added' | 'title' | 'year' | 'rating';
+export type VideoSort = 'added' | 'title' | 'year' | 'rating' | 'mine' | 'server';
 
 export const VIDEO_SORTS: { value: VideoSort; label: string }[] = [
   { value: 'added', label: 'Recently added' },
   { value: 'title', label: 'A to Z' },
   { value: 'year', label: 'Newest' },
   { value: 'rating', label: 'Top rated' },
+  { value: 'mine', label: 'My rating' },
+  { value: 'server', label: 'Server rating' },
 ];
 
-type Sortable = Pick<CatalogMovie | CatalogShow, 'title' | 'year' | 'rating' | 'added_at'>;
+/** the sorts that need stars from this server (ratings/ratings-api.ts lookup) */
+export const STAR_SORTS: ReadonlySet<VideoSort> = new Set(['mine', 'server']);
+
+type Sortable = Pick<CatalogMovie | CatalogShow, 'title' | 'year' | 'rating' | 'added_at'> & {
+  id?: number | string;
+};
 
 /** titles sort without a leading "the" or "a", like a shelf */
 export function sortKey(title: string): string {
   return title.replace(/^(the|a|an)\s+/i, '').toLocaleLowerCase();
 }
 
-export function sortTitles<T extends Sortable>(items: readonly T[], sort: VideoSort): T[] {
+/**
+ * ``stars`` (by id) for 'mine' and 'server': your rating, or the server's
+ * average. the highest first; the ones nobody rated after, A to Z
+ */
+export function sortTitles<T extends Sortable>(
+  items: readonly T[],
+  sort: VideoSort,
+  stars?: ReadonlyMap<string, number>,
+): T[] {
   const out = items.slice();
   switch (sort) {
+    case 'mine':
+    case 'server':
+      return out.sort(
+        (a, b) =>
+          (stars?.get(String(b.id)) ?? 0) - (stars?.get(String(a.id)) ?? 0) ||
+          sortKey(a.title).localeCompare(sortKey(b.title)),
+      );
     case 'title':
       return out.sort((a, b) => sortKey(a.title).localeCompare(sortKey(b.title)));
     case 'year':
@@ -145,7 +167,9 @@ export function validateBrowseSearch(search: Record<string, unknown>): BrowseSea
     search.sort === 'title' ||
     search.sort === 'year' ||
     search.sort === 'rating' ||
-    search.sort === 'added'
+    search.sort === 'added' ||
+    search.sort === 'mine' ||
+    search.sort === 'server'
   )
     out.sort = search.sort;
   if (typeof search.genre === 'string' && search.genre) out.genre = search.genre;

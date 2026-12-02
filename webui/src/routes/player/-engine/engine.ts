@@ -115,6 +115,11 @@ export interface EngineDeps {
   /** a movie or episode is into its credits: mark it watched (library + media server) */
   watched?: (item: PlayItem) => void;
   /**
+   * something played to its end (not skipped): the "rate it?" question
+   * hears of it (a song: to tell when its album was listened through)
+   */
+  ended?: (item: PlayItem, queue: readonly PlayItem[]) => void;
+  /**
    * a song has really been listened to (ten seconds in): it goes into the
    * listening history. resolves to the play's id, or null when it wasn't
    * recorded (a private session, a failed request).
@@ -1190,6 +1195,7 @@ export class PlayerEngine {
     }
     this.save(true);
     this.stopSaving();
+    this.tellEnded();
     if (this.state.sleep && 'endOfItem' in this.state.sleep) {
       this.set({ status: 'ended', sleep: null });
       return;
@@ -1256,6 +1262,7 @@ export class PlayerEngine {
     });
     this.save(true);
     this.stopSaving();
+    this.tellEnded();
     this.set({ queue: Q.goTo(this.state.queue, to) });
     void this.load({ live: this.state.live });
   }
@@ -1284,6 +1291,17 @@ export class PlayerEngine {
   /** save now (pause, page hidden, another item): the caller doesn't wait */
   saveNow() {
     this.save(false);
+  }
+
+  /** played to its end: whoever listens (the "rate it?" question) hears it */
+  private tellEnded() {
+    const item = this.state.item;
+    if (!item || this.state.live) return;
+    try {
+      this.deps.ended?.(item, this.state.queue.items);
+    } catch {
+      /* a listener's trouble never stops the next song */
+    }
   }
 
   private save(finished: boolean) {

@@ -41,6 +41,8 @@ import { Art, Badge, Hero, HScroll, PlayButton, VerdictBadge, styles as s } from
 import { CrewList, mergeCrew, NetworkLink, VideoGenreLinks } from '../-ui/links';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
 import { playItems } from '../-ui/playback/use-player';
+import { ServerReviews } from '../-ui/ratings/reviews-section';
+import { ServerScore, YourRating } from '../-ui/ratings/title-rating';
 import { useSections } from '../-ui/sections';
 import { BackgroundTrailer, TrailerButton } from '../-ui/trailer';
 import {
@@ -599,7 +601,8 @@ function ShowPage() {
               {show.content_rating ? <Badge>{show.content_rating}</Badge> : null}
               {show.status ? <Badge>{ended ? 'Ended' : 'Still airing'}</Badge> : null}
             </div>
-            <Ratings d={show} />
+            <Ratings d={show} extra={<ServerScore kind="show" id={String(id)} />} />
+            <YourRating kind="show" id={String(id)} meta={{ title: show.title }} />
           </>
         }
         overview={show.overview}
@@ -721,6 +724,21 @@ function ShowPage() {
                     {current.episode_total ?? current.episodes.length} episodes in your library
                   </span>
                   <span className={s.seasonHeadActions}>
+                    {current.id ? (
+                      <YourRating
+                        kind="season"
+                        id={String(current.id)}
+                        size={18}
+                        label="Rate season"
+                        meta={{
+                          title:
+                            current.season_number === 0
+                              ? 'Specials'
+                              : `Season ${current.season_number}`,
+                          subtitle: show.title,
+                        }}
+                      />
+                    ) : null}
                     {(current.episode_owned ?? 0) > 0 ? (
                       <DownloadButton
                         type="season"
@@ -797,6 +815,12 @@ function ShowPage() {
               selfTmdb={tmdbId}
             />
             <Gallery gallery={extras.data?.gallery} />
+            <ServerReviews
+              kind="show"
+              id={String(id)}
+              title={show.title}
+              meta={{ title: show.title }}
+            />
             <Comments itemType="show" itemId={String(id)} title={show.title} />
           </>
         }
