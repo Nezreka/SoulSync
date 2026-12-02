@@ -199,6 +199,14 @@
       "why": "the settings search box: it filters the page and saves nothing"
     },
     {
+      "match": "^#bundle-include-key$",
+      "why": "the key switch for the one-file backup download: read when Download is pressed, never saved"
+    },
+    {
+      "match": "^input\\[type=\"file\"\\]\\[aria-label=\"Backup file\"\\]$",
+      "why": "the backup file picker: it uploads a file to restore and saves no setting"
+    },
+    {
       "match": "^#(dlchain-filter|genre-whitelist-search)$|Find someone",
       "why": "a filter box over a list on the page: saves nothing (Enter in the genre box adds a genre, pinned by the genreWhitelist composite)"
     },

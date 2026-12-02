@@ -34,6 +34,28 @@
       "asked": "guard-probe",
       "noSave": "the settings search box: it filters the page and saves nothing"
     },
+    "#bundle-include-key": {
+      "sel": "#bundle-include-key",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": null,
+      "saves": null,
+      "disabled": true,
+      "noSave": "the key switch for the one-file backup download: read when Download is pressed, never saved"
+    },
+    "input[type=\"file\"][aria-label=\"Backup file\"]": {
+      "sel": "input[type=\"file\"][aria-label=\"Backup file\"]",
+      "weak": "context",
+      "kind": "file",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": null,
+      "saves": null,
+      "noSave": "the backup file picker: it uploads a file to restore and saves no setting"
+    },
     "div[role=\"radiogroup\"][aria-label=\"Media server\"]": {
       "sel": "div[role=\"radiogroup\"][aria-label=\"Media server\"]",
       "weak": "context",
