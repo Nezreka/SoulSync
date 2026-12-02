@@ -5,7 +5,8 @@
  * This is the whole picture: the music database, the player's and the
  * audiobooks' (which ride along with every music backup), the video
  * database, and the key every saved credential is encrypted with. Each can
- * be backed up, downloaded and restored from here.
+ * be backed up, downloaded and restored from here, and all of it at once
+ * (whole-backup.tsx): one zip down, one zip back up.
  *
  * It loads when the pill is first opened, and again on each arrival.
  */
@@ -32,6 +33,8 @@ import {
 
 import { Btn, Card, Note, Row } from '../../ui';
 import s from '../../ui/settings.module.css';
+import { sizeOf } from './sizes';
+import { WholeBackup } from './whole-backup';
 
 interface CompanionBackup {
   filename: string;
@@ -67,11 +70,7 @@ export function stampOf(filename: string): string {
   });
 }
 
-export function sizeOf(bytes: number): string {
-  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
-  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
-  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-}
+export { sizeOf };
 
 async function confirm(title: string, message: string, confirmText: string) {
   return (await window.showConfirmDialog?.({ title, message, confirmText })) ?? false;
@@ -358,6 +357,7 @@ export function BackupsView({ shown, opened }: { shown: boolean; opened: number 
   return (
     <div className={s.cards}>
       <DatabaseHealth shown={shown} onRestore={(name) => void restoreMusic(name)} />
+      <WholeBackup shown={shown} />
       <Card
         title="Music"
         hint="The library, playlists, wishlist, listening history and every setting. The newest five are kept."

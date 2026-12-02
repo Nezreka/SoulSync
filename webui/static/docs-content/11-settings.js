@@ -288,7 +288,22 @@ The guard covers everything SoulSync runs, not a list of places that remember to
 
 ## Backups
 
-Backups don't live in Settings — they're on the **Tools** page, in the **Backup Manager** card: create a backup now, download copies for off-site storage, and restore from any previous backup. Scheduled backups run through the Backup Database system automation.
+Backups live under **Settings > System > Backups**: every database (music, video, player, audiobooks) with its backups, back up now, download, restore and delete. Each backup is checked, and a restore checks first and keeps what was there. Scheduled backups run through the Backup Database system automation.
+
+### Everything in one file
+
+**Download** makes one zip of everything a rescan can't bring back: every database, profile pictures and playlist covers, a \`README.txt\` and a \`manifest.json\` with the version, each database's schema, and a size and checksum for every file. The databases are copied and checked on the server first (a big library takes a few minutes, and needs free space for the copies), then the zip streams to your browser.
+
+**Put the encryption key in it** decides whether the key file goes in too. Every login and API key saved in Settings is locked with that key. With it in, a restore on another server has them all, and anyone with the zip can read them. Without it, the zip's README says a key is needed, and on another server they have to be entered again (or bring the key file over: **Download the key** further down the page).
+
+**Restore from a file** takes a zip from here, or one database backup file. It uploads in pieces, so an 11 GB library is fine, and nothing changes until you confirm:
+
+- every file is checked against its checksum, and a zip with anything the manifest doesn't list is refused
+- each database is checked (\`quick_check\`), and one from a newer SoulSync is refused: update first
+- the key is tried on the saved logins, and you are told whether they come back
+- you see each database's size and version, now and in the backup, before you confirm
+
+A full backup is swapped in the next time SoulSync starts, before anything opens a database. What is there now is kept beside it as \`<file>.pre-restore_<date>\` (the newest three are kept), and if any file can't be moved, everything is put back as it was. **Restart SoulSync to finish.** A music database on its own is restored right away, the way the Restore button on its backups does it.
 
 > [!WARNING]
 > **A backup is a secret.** It holds this server's identity (the key behind the **Server fingerprint** under Settings > System > Security), encrypted with the same \`.encryption_key\` as your saved passwords. Keep backups and that key private. A backup restored on another machine together with its \`.encryption_key\` answers as the same server, so **never run a restored copy next to the original**: shut the old one down first, or paired devices end up talking to whichever one answered last.
