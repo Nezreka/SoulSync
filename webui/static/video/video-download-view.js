@@ -545,6 +545,15 @@
         });
     }
 
+    // the server leaves out releases named for another film or show (#2399):
+    // an indexer that can't match a season search answers with any show's
+    // season 1. say how many, so an empty list doesn't read as "nothing"
+    function _otherTitlesNote(n) {
+        if (!(n > 0)) return '';
+        return ' ' + n + (n === 1 ? ' release named for another title was' : ' releases named for other titles were') +
+            ' left out. If it\'s this title under another name, search for that name.';
+    }
+
     // Render the result cards (shared by the immediate mock path and live polling).
     function renderResults(resultsEl, params, rows, live, done, totalFiles) {
         rows = rows || [];
@@ -555,7 +564,8 @@
                 resultsEl.innerHTML = '<div class="vdl-res-empty">Soulseek returned ' + totalFiles + ' file' + (totalFiles === 1 ? '' : 's') +
                     ', but none are video releases — likely audio/other for this title. Try a different title or source.</div>';
             } else {
-                resultsEl.innerHTML = '<div class="vdl-res-empty">No matching releases found.</div>';
+                resultsEl.innerHTML = '<div class="vdl-res-empty">No matching releases found.' +
+                    _otherTitlesNote(resultsEl._otherTitles) + '</div>';
             }
             return;
         }
@@ -583,7 +593,10 @@
         resultsEl.querySelector('[data-vdl-res-head]').innerHTML =
             '<strong>' + rows.length + '</strong> result' + (rows.length === 1 ? '' : 's') +
             ' · <span class="vdl-res-okn">' + okN + ' meet your profile</span>' +
-            (narrowed ? ' · <span class="vdl-res-shown">' + shown.length + ' match your filter</span>' : '') + badge;
+            (narrowed ? ' · <span class="vdl-res-shown">' + shown.length + ' match your filter</span>' : '') +
+            (resultsEl._otherTitles > 0 ? ' · <span class="vdl-res-shown">' + resultsEl._otherTitles +
+                (resultsEl._otherTitles === 1 ? ' release for another title' : ' releases for other titles') +
+                ' left out</span>' : '') + badge;
         list.innerHTML = shown.length
             ? shown.map(function (it) { return resultCardHTML(it.row, it.index, params.scope); }).join('')
             : '<div class="vdl-res-empty">No release matches your filter. <button type="button" class="vdl-rf-link" data-vdl-rf-clear>Show all</button></div>';
@@ -890,6 +903,7 @@
         if (resultsEl._poll) { clearTimeout(resultsEl._poll); resultsEl._poll = null; }
         resultsEl._rows = null;   // drop any prior search's rows so Auto can't grab a stale hit
         resultsEl._grabbed = null;   // a new search's cards are new cards
+        resultsEl._otherTitles = 0;
         _setScanning(triggerRows, true);
         resultsEl.hidden = false;
         resultsEl.classList.remove('vdl-res-noanim');
@@ -910,6 +924,7 @@
             }
             if (!d || !d.id) {   // mock / immediate
                 _setScanning(triggerRows, false);
+                resultsEl._otherTitles = (d && d.other_titles) || 0;
                 renderResults(resultsEl, params, d ? d.results : [], !!(d && d.live), true);
                 if (onDone) onDone();
                 return;
@@ -942,6 +957,7 @@
                 if (!resultsEl.isConnected) { _setScanning(triggerRows, false); if (onDone) onDone(); return; }
                 var rows = (d && d.results) || [];
                 total = (d && d.total_files) || total;
+                resultsEl._otherTitles = (d && d.other_titles) || 0;
                 if (rows.length === lastN) { stable++; } else { stable = 0; lastN = rows.length; }
                 var elapsed = Date.now() - started;
                 // done = full timeout, OR plenty of results, OR results plateaued after ≥20s.
