@@ -19,7 +19,7 @@ import type {
 import type { GuideProgram } from './schedule';
 
 import { albumArtwork, libraryThumb, remoteImage, youtubeThumb } from './images';
-import { backdropUrl, bookCover, episodeKey, posterUrl } from './rails';
+import { backdropUrl, bookCover, episodeKey, posterUrl, youtubeVideoHref } from './rails';
 
 export function movieItem(
   m: Pick<CatalogMovie, 'id' | 'title'> & { year?: number | null },
@@ -159,9 +159,7 @@ export function youtubeItems(videos: readonly YtVideo[]): PlayItem[] {
       subtitle: v.channel_title ?? undefined,
       artwork: youtubeThumb(v.thumbnail, 'card', v.id),
       backdrop: youtubeThumb(v.thumbnail, 'hero', v.id),
-      href: v.channel_id
-        ? `/player/youtube/${encodeURIComponent(v.channel_id)}`
-        : '/player/youtube',
+      href: youtubeVideoHref(v.id, v.channel_id) ?? '/player/youtube',
       duration: v.duration_seconds ?? null,
       parentId: v.channel_id ?? undefined,
       parentTitle: v.channel_title ?? undefined,

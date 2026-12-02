@@ -20,7 +20,7 @@ import type {
 import type { GuideItem, ScheduleOptions } from './schedule';
 
 import { youtubeThumb } from './images';
-import { posterUrl } from './rails';
+import { posterUrl, youtubeVideoHref } from './rails';
 
 export type ChannelKind =
   | 'type'
@@ -137,9 +137,7 @@ export function youtubeItem(video: CatalogYoutube): GuideItem {
     seconds: video.duration_seconds ?? 0,
     art: youtubeThumb(video.thumbnail_url, 'card', video.id),
     kind: 'youtube',
-    href: video.channel_id
-      ? `/player/youtube/${encodeURIComponent(video.channel_id)}`
-      : '/player/youtube',
+    href: youtubeVideoHref(video.id, video.channel_id) ?? '/player/youtube',
   };
 }
 

@@ -293,6 +293,18 @@ def _title_link(item_type: str, item_id: str) -> str:
                 return f"/player/tv/{int(row[0])}/episode/{int(item_id)}"
         if item_type == "album":
             return f"/player/music/album/{int(item_id)}"
+        if item_type == "youtube":
+            # its channel, on that video. the youtube home was a dead end
+            from api.video import get_video_db
+            from core.player import youtube
+            conn = get_video_db()._get_connection()
+            try:
+                channel = youtube.channel_ids(conn, [item_id]).get(str(item_id))
+            finally:
+                conn.close()
+            href = youtube.video_href(str(item_id), channel)
+            if href:
+                return href
     except Exception as e:  # noqa: BLE001
         logger.debug("social: no title link for %s %s: %s", item_type, item_id, e)
     return "/player"

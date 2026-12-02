@@ -13,7 +13,8 @@ nothing here calls youtube. a video is "downloaded" when the ledger has it.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
+from urllib.parse import quote, unquote
 
 LATEST_MAX = 60
 DOWNLOADS_MAX = 120
@@ -272,3 +273,64 @@ def channel(conn, channel_id: str, profile_id: int) -> Optional[Dict[str, Any]]:
         },
         "videos": videos,
     }
+
+
+def video_href(video_id: str, channel_id: Optional[str]) -> Optional[str]:
+    """where a youtube video opens in the player: its channel, on that video.
+    there's no page for a video on its own, so no channel means no link."""
+    if not video_id or not channel_id:
+        return None
+    return f"/player/youtube/{quote(str(channel_id), safe='')}?video={quote(str(video_id), safe='')}"
+
+
+def channel_ids(conn, video_ids: Iterable[Any]) -> Dict[str, str]:
+    """youtube id -> its channel id, from the download ledger first, then
+    the follow cache's channel catalogs."""
+    ids = [str(v) for v in dict.fromkeys(video_ids) if v]
+    out: Dict[str, str] = {}
+    for start in range(0, len(ids), 500):
+        chunk = ids[start:start + 500]
+        marks = ",".join("?" for _ in chunk)
+        for r in conn.execute(
+                "SELECT media_id, channel_id FROM video_download_history WHERE source = 'youtube' "
+                "AND channel_id IS NOT NULL AND channel_id != '' AND media_id IN (%s) "
+                "ORDER BY completed_at" % marks, chunk):
+            out[r[0]] = r[1]
+        missing = [v for v in chunk if v not in out]
+        if not missing:
+            continue
+        marks = ",".join("?" for _ in missing)
+        for r in conn.execute(
+                "SELECT youtube_id, channel_id FROM youtube_channel_videos "
+                "WHERE youtube_id IN (%s)" % marks, missing):
+            out.setdefault(r[0], r[1])
+    return out
+
+
+def link_items(conn, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """point every youtube row's meta.href at its channel, on that video.
+    the app saves plain /player/youtube and older web saves had no video, so
+    this goes by what the server knows, not what the client sent. parent_id
+    gets the channel too, the app opens the channel off it. rows of other
+    types are left alone."""
+    yt = [it for it in items if isinstance(it, dict) and it.get("item_type") == "youtube" and it.get("item_id")]
+    if not yt:
+        return items
+    known = channel_ids(conn, [it["item_id"] for it in yt])
+    for it in yt:
+        meta = it.get("meta") if isinstance(it.get("meta"), dict) else {}
+        vid = str(it["item_id"])
+        channel = known.get(vid) or meta.get("parent_id") or _channel_in(meta.get("href"))
+        href = video_href(vid, channel)
+        if not href:
+            continue
+        it["meta"] = {**meta, "href": href, "parent_id": channel}
+    return items
+
+
+def _channel_in(href: Any) -> Optional[str]:
+    """the channel a saved /player/youtube/<channel> link names"""
+    if not isinstance(href, str) or not href.startswith("/player/youtube/"):
+        return None
+    rest = href[len("/player/youtube/"):].split("?", 1)[0].split("#", 1)[0].strip("/")
+    return unquote(rest) or None
