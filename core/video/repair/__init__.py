@@ -23,6 +23,7 @@ _JOB_MODULES = [
     "missing_subtitles",
     "media_info",
     "loudness_job",
+    "wrong_matches",
 ]
 
 
