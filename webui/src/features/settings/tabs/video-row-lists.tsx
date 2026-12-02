@@ -625,10 +625,10 @@ export function NotificationsCard() {
   const lines = useNotifyLines();
   const allOff = !!lines?.length && lines.every((l) => !l.enabled);
   return (
-    <div id="video-notifications" data-video-only="">
+    <div id="video-notifications">
       <Card
         title="Notifications"
-        hint="Get told when things happen: a Discord webhook, any webhook (raw JSON) or a Telegram bot. Each connection saves when you change it."
+        hint="Get told when something happens with your movies and shows: a Discord webhook, any webhook (raw JSON) or a Telegram bot. Each connection saves when you change it. Music sends its own from Automations, with a Notify step."
         actions={
           <Btn small icon="plus" data-vq-notify-add="" onClick={() => void addNotification()}>
             Add connection

@@ -1727,9 +1727,9 @@ A hearing-impaired track counts for a plain request. A forced track never does, 
             title: 'Notifications',
             lede: 'Get pinged when grabs land, imports finish, and upgrades arrive.',
             body: `
-Wire up event **notifications** — Discord, webhook, Telegram — for grabs, imports, and upgrades, and send a **test** to verify delivery before you rely on it.
+Wire up event **notifications** (Discord, webhook, Telegram) for grabs, imports, and upgrades, and send a **test** to verify delivery before you rely on it. They live on **Settings › Connections › Notifications**, on either side of the app. Music sends its own from **Automations** with a Notify step.
 
-![Notification settings live on the Notifications pill of the video side's Connections](vset-notify.jpg)
+![Notification settings live on the Notifications pill of Connections](vset-notify.jpg)
 
 > [!WARNING]
 > Notification config exposes webhook URLs and bot tokens, so it's **admin-only**.

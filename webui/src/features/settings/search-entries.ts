@@ -453,7 +453,6 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     file: 'connections-giveback.tsx',
     hint: 'send fingerprints, ISRCs and missing albums',
     keywords: 'give back contribute musicbrainz acoustid isrc fingerprint submit release add album',
-    side: 'music',
   },
   {
     label: 'TMDB',
@@ -512,7 +511,6 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     file: 'video-row-lists.tsx',
     hint: 'Discord, Telegram, ntfy and more',
     keywords: 'notify discord telegram pushbullet gotify ntfy webhook alerts',
-    side: 'video',
   },
 
   // ── Sources ──

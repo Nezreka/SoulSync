@@ -58,10 +58,12 @@ export const TABS: TabDef[] = [
     title: 'Connections',
     sub: 'Your media server, and the accounts and API keys SoulSync connects to',
     views: [
+      // every pill on both sides: which side you're standing on is no reason
+      // to lose a setting (#2403, #2406)
       { key: 'services', label: 'Servers and services' },
-      { key: 'metasync', label: 'MetaSync', side: 'music' },
-      { key: 'giveback', label: 'Give back', side: 'music' },
-      { key: 'notifications', label: 'Notifications', side: 'video' },
+      { key: 'metasync', label: 'MetaSync' },
+      { key: 'giveback', label: 'Give back' },
+      { key: 'notifications', label: 'Notifications' },
     ],
   },
   {
