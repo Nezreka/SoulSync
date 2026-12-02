@@ -5,6 +5,8 @@
  */
 
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { VdlDownload, VdlMeta } from '../-vdl.types';
@@ -250,11 +252,85 @@ describe('season groups', () => {
     expect(onCancelGroup).toHaveBeenCalledWith([1, 2]);
   });
 
+  it('a cancelled pack grabbed again shows the new one downloading (#2397)', () => {
+    // Thibs: the season header said "0 of 1 imported, 1 failed" and the only
+    // row was the cancelled pack, while the new pack downloaded unseen
+    const pack = (id: number, over: Partial<VdlDownload>) =>
+      dl({
+        id,
+        kind: 'show',
+        title: "Siren's Kiss",
+        media_id: 77,
+        is_pack: true,
+        search_ctx: JSON.stringify({ season: 1, scope: 'season' }),
+        ...over,
+      });
+    const { container } = list([
+      pack(20, { status: 'downloading', progress: 15, speed_bps: 15_800_000 }),
+      pack(11, { status: 'failed', error: 'Trying another release' }),
+    ]);
+    const sub = container.querySelector('.dlc-gsub')?.textContent || '';
+    expect(sub).toContain('Season pack downloading');
+    expect(sub).not.toContain('failed');
+    expect(sub).not.toContain('of 1 imported');
+    const rows = [...container.querySelectorAll('.dlc-group-rows .dlc-row')];
+    expect(rows.map((r) => r.getAttribute('data-dl-id'))).toEqual(['20', '11']);
+    expect(rows[0].querySelector('.dlc-live-pill')?.textContent).toBe('Downloading · 15%');
+  });
+
+  it('an episode cancelled and grabbed again counts once (#2397)', () => {
+    const { container } = list([
+      ep(5, 2, { status: 'downloading' }),
+      ep(1, 1, { status: 'completed' }),
+      ep(2, 2, { status: 'cancelled', error: 'Cancelled' }),
+    ]);
+    const sub = container.querySelector('.dlc-gsub')?.textContent || '';
+    expect(sub).toContain('1 of 2 imported');
+    expect(sub).toContain('1 downloading');
+    expect(container.querySelector('.dlc-gbad')).toBeNull();
+    // both attempts are still rows, the old one can be retried or removed
+    expect(container.querySelectorAll('.dlc-group-rows .dlc-row')).toHaveLength(3);
+  });
+
   it('standalone rows share one surface between groups', () => {
     const { container } = list([dl({ id: 7 }), dl({ id: 8, title: 'Oppenheimer' })]);
     const surfaces = container.querySelectorAll('[data-vdl-list] > .dlc-list');
     expect(surfaces).toHaveLength(1);
     expect(surfaces[0].querySelectorAll('.dlc-row')).toHaveLength(2);
+  });
+});
+
+describe('a failed row with a tick box on a phone (#2396)', () => {
+  // Thibs: on a phone a failed row drew Retry under the poster and the title
+  // past the buttons. the phone block pinned the actions to column 3, which in
+  // a row with a tick box is where the title goes
+  const CSS = readFileSync(resolve(process.cwd(), 'static/downloads-premier.css'), 'utf8');
+  const phone = (() => {
+    const at = CSS.indexOf('@media (max-width: 760px) {\n    .dlc-row {');
+    expect(at, 'the phone row block is gone').toBeGreaterThan(-1);
+    return CSS.slice(at, CSS.indexOf('\n}', at));
+  })();
+  const rule = (selector: string) => {
+    const at = phone.indexOf(`\n    ${selector} {`);
+    expect(at, `${selector} has no phone rule`).toBeGreaterThan(-1);
+    return phone.slice(at, phone.indexOf('}', at));
+  };
+
+  it('puts the actions in the last column, after the title', () => {
+    // tick box, poster, title, actions: four columns
+    expect(rule('.dlc-row.dlc-row-pick')).toMatch(
+      /grid-template-columns: 18px 40px minmax\(0, 1fr\) auto;/,
+    );
+    expect(rule('.dlc-row.dlc-row-pick .dlc-acts')).toContain('grid-column: 4;');
+    expect(rule('.dlc-row.dlc-row-pick .dlc-meta')).toContain('grid-column: 3 / 5;');
+  });
+
+  it('those rules reach the row React draws', () => {
+    const { container } = list([dl({ status: 'failed', error: 'stalled' })], {
+      cardActions: { ...actions(), onSelectFailed: vi.fn() },
+    });
+    expect(container.querySelector('.dlc-row.dlc-row-pick .dlc-acts')).not.toBeNull();
+    expect(container.querySelector('.dlc-row.dlc-row-pick .dlc-meta')).not.toBeNull();
   });
 });
 

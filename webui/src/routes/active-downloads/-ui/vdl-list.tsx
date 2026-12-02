@@ -41,7 +41,9 @@ import {
   vdlMatchesFilter,
   vdlPad2,
   vdlParseCtx,
+  vdlGroupRows,
   vdlSplitGroup,
+  vdlTallyEpisodes,
   vdlRowType,
   vdlStatusOf,
 } from '../-vdl.helpers';
@@ -697,10 +699,12 @@ function VdlGroup({
   onCancel: (ids: number[]) => void;
   renderCard: (d: VdlDownload, inGroup?: boolean) => React.ReactNode;
 }) {
-  const { pack, episodes } = vdlSplitGroup(members);
+  const { pack, episodes, otherPacks } = vdlSplitGroup(members);
+  const rows = vdlGroupRows(members);
   const first = pack || members[0];
   const c0 = vdlParseCtx(first);
-  const total = episodes.length;
+  const counted = vdlTallyEpisodes(episodes);
+  const total = counted.length;
   let done = 0;
   let act = 0;
   let fail = 0;
@@ -708,7 +712,7 @@ function VdlGroup({
   let speed = 0;
   let maxEta = 0;
   let remainingBytes = 0;
-  for (const d of episodes) {
+  for (const d of counted) {
     if (d.status === 'completed') {
       done++;
       pctSum += 100;
@@ -748,18 +752,20 @@ function VdlGroup({
         : 'Season pack downloading'
       : 'Season pack';
 
-  const visibleEps = episodes.filter((d) => vdlMatchesFilter(d.status, filter));
+  const visibleEps = rows.filter((d) => vdlMatchesFilter(d.status, filter));
   const headVisible = pack ? vdlMatchesFilter(pack.status, filter) : false;
 
   const onGroupCancel = () => {
-    const ids = episodes.filter((d) => vdlIsActive(d.status) && mayCancel(d)).map((d) => d.id);
+    const ids = [...episodes, ...otherPacks]
+      .filter((d) => vdlIsActive(d.status) && mayCancel(d))
+      .map((d) => d.id);
     // the pack is the head, not a card in the body. without this, cancelling
     // a batch whose episodes don't exist yet would cancel nothing at all.
     if (pack && packActive && mayCancel(pack) && !ids.includes(pack.id)) ids.push(pack.id);
     onCancel(ids);
   };
   const cancellable =
-    episodes.some((d) => vdlIsActive(d.status) && mayCancel(d)) ||
+    [...episodes, ...otherPacks].some((d) => vdlIsActive(d.status) && mayCancel(d)) ||
     Boolean(pack && packActive && mayCancel(pack));
   const target = openTarget(first);
   const menu = [
@@ -853,20 +859,11 @@ function VdlGroup({
       </div>
       {open ? (
         <div className="dlc-group-rows">
-          {episodes.length > 0 ? (
-            episodes.map((d) => (
-              <div key={d.id} style={{ display: vdlMatchesFilter(d.status, filter) ? '' : 'none' }}>
-                {renderCard(d, true)}
-              </div>
-            ))
-          ) : pack ? (
-            <div
-              key={pack.id}
-              style={{ display: vdlMatchesFilter(pack.status, filter) ? '' : 'none' }}
-            >
-              {renderCard(pack, true)}
+          {rows.map((d) => (
+            <div key={d.id} style={{ display: vdlMatchesFilter(d.status, filter) ? '' : 'none' }}>
+              {renderCard(d, true)}
             </div>
-          ) : null}
+          ))}
         </div>
       ) : null}
     </div>
@@ -1009,8 +1006,8 @@ export function VdlList({
       continue;
     }
     flush();
-    const { pack, episodes } = vdlSplitGroup(u.members);
-    const visN = episodes.filter((d) => vdlMatchesFilter(d.status, filter)).length;
+    const { pack } = vdlSplitGroup(u.members);
+    const visN = vdlGroupRows(u.members).filter((d) => vdlMatchesFilter(d.status, filter)).length;
     const headVis = pack ? vdlMatchesFilter(pack.status, filter) : false;
     if (visN || headVis) shown++;
     body.push(

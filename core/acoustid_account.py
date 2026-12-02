@@ -7,9 +7,9 @@ flow (request_link, then link_status until the person approves on
 acoustid.org) and the lookup call that sends both.
 
 the application key is soulsync's own, registered once by the maintainer, so
-nobody has to register an application of their own any more. until it is
-filled in, an ``ACOUSTID_APP_KEY`` env var or the old per-install
-"application API key" setting stands in, so nothing breaks today.
+nobody has to register an application of their own any more. an
+``ACOUSTID_APP_KEY`` env var or the install's own "application API key"
+setting still wins over it, as acoustid's rate limit is per application key.
 
 no network or config work happens at import.
 """
@@ -90,15 +90,29 @@ def has_builtin_app_key() -> bool:
 
 
 def app_key(cfg=None) -> str:
-    """the application key every call sends as ``client``: soulsync's own,
-    else the application key this install registered itself."""
-    own = builtin_app_key()
-    if own:
-        return own
+    """the application key every call sends as ``client``.
+
+    the env var first, then the application key this install registered
+    itself, then soulsync's own. acoustid rate limits each application key
+    across everyone using it, so an install's own key gets its own budget
+    instead of sharing soulsync's (#2390). a user key from one click linking
+    is bound to the application key that asked for it, so while that link
+    holds, lookups send that key."""
+    env = _str(os.environ.get(APP_KEY_ENV))
     try:
-        return _str(_cfg(cfg).get(APP_KEY_SETTING, ''))
-    except Exception:  # noqa: BLE001 - no config means no key
-        return ''
+        cfg = _cfg(cfg)
+        own = _str(cfg.get(APP_KEY_SETTING, ''))
+    except Exception:  # noqa: BLE001 - no config means no key of its own
+        cfg, own = None, ''
+    builtin = _str(SOULSYNC_ACOUSTID_APP_KEY)
+    if cfg is not None:
+        rec = _link(cfg)
+        user = user_key(cfg)
+        if user and rec.get('app_tag') and rec.get('key_tag') == key_tag(user):
+            for key in (env, own, builtin):
+                if key and key_tag(key) == rec['app_tag']:
+                    return key
+    return env or own or builtin
 
 
 def user_key(cfg=None) -> str:

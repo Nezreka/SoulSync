@@ -13,6 +13,7 @@ from core.settings import config_manager
 from core.downloads import decisions as _decisions
 from core.downloads.decisions import format_duration as _fmt_dur
 from core.downloads.soulseek_identity import match_track
+from core.matching_engine import _romanize_kana_only
 from core.imports.file_integrity import (
     _LONGER_VERSION_TOLERANCE_S,
     resolve_duration_tolerance,
@@ -328,15 +329,32 @@ def _never_clean_versions() -> bool:
 _ARTIST_FILLER_WORDS = frozenset({'the', 'and'})
 
 
+def _segment_words(segment) -> set:
+    """the words a path segment holds. a segment written only in kana also
+    holds its romaji, the way the scorer reads it (#2392): "ぬぬぬぬ" names
+    "nunununu"."""
+    words = set(matching_engine.normalize_string(segment).split())
+    romaji = _romanize_kana_only(segment)
+    if romaji:
+        words |= set(matching_engine.normalize_string(romaji).split())
+    return words
+
+
 def _artist_word_sets(artists, alias_words=()):
     """each artist name (and alias) as the set of words a path segment must
     hold to name them. filler words are not required, unless the name is
-    nothing else ("The The")."""
+    nothing else ("The The"). an artist written only in kana is also asked
+    for by its romaji, so a folder spelled "nunununu" names it (#2392)."""
     sets = []
     for artist_name in artists or ():
         words = set(matching_engine.normalize_string(artist_name).split())
         if words:
             sets.append((words - _ARTIST_FILLER_WORDS) or words)
+        romaji = _romanize_kana_only(str(artist_name or ''))
+        if romaji:
+            romaji_words = set(matching_engine.normalize_string(romaji).split())
+            if romaji_words:
+                sets.append((romaji_words - _ARTIST_FILLER_WORDS) or romaji_words)
     for words in alias_words or ():
         words = set(words)
         if words:
@@ -351,7 +369,7 @@ def _path_names_an_artist(filename, artist_word_sets) -> bool:
     for segment in re.split(r'[/\\]', filename or ''):
         if not segment:
             continue
-        seg_words = set(matching_engine.normalize_string(segment).split())
+        seg_words = _segment_words(segment)
         if seg_words and any(words.issubset(seg_words) for words in artist_word_sets):
             return True
     return False
@@ -1053,7 +1071,7 @@ def _artist_aliases(name):
 
 def _segments_name(filename, words) -> bool:
     for segment in re.split(r'[/\\]', str(filename or '')):
-        seg_words = set(matching_engine.normalize_string(segment).split()) if segment else set()
+        seg_words = _segment_words(segment) if segment else set()
         if seg_words and words.issubset(seg_words):
             return True
     return False

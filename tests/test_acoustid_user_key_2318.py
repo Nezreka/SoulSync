@@ -88,11 +88,14 @@ def _state(state):
 
 # ── the application key ──
 
-def test_app_key_prefers_soulsyncs_own_then_env_then_the_old_setting(monkeypatch):
+def test_app_key_prefers_the_env_then_the_installs_own_then_soulsyncs(monkeypatch):
+    """#2390: the install's own key wins over soulsync's shared one"""
+    monkeypatch.delenv(aa.APP_KEY_ENV, raising=False)
     cfg = FakeConfig({'acoustid.api_key': ' mine '})
     assert aa.app_key(cfg) == 'mine'
     monkeypatch.setattr(aa, 'SOULSYNC_ACOUSTID_APP_KEY', 'BUILTIN')
-    assert aa.app_key(cfg) == 'BUILTIN'
+    assert aa.app_key(cfg) == 'mine'
+    assert aa.app_key(FakeConfig({})) == 'BUILTIN'
     monkeypatch.setenv(aa.APP_KEY_ENV, 'FROMENV')
     assert aa.app_key(cfg) == 'FROMENV'
     assert aa.has_builtin_app_key()
@@ -104,6 +107,8 @@ def test_client_api_key_is_the_resolved_app_key(monkeypatch):
     c = AcoustIDClient()
     assert c.api_key == 'legacy' and c.user_key == 'U1'
     monkeypatch.setattr(aa, 'SOULSYNC_ACOUSTID_APP_KEY', 'BUILTIN')
+    assert c.api_key == 'legacy'
+    cfg['acoustid.api_key'] = ''
     assert c.api_key == 'BUILTIN'
 
 
@@ -466,3 +471,74 @@ def test_link_routes_round_trip_without_ever_sending_the_key(app, monkeypatch, h
     assert r.get_json()['has_user_key'] is False
     for resp_text in (str(body), r.get_data(as_text=True)):
         assert 'UzBdV3X80J' not in resp_text
+
+
+# ── #2390: the shared key's rate limit ──
+
+def test_a_one_click_link_keeps_the_app_key_it_was_made_with(monkeypatch, http, builtin):
+    """a linked user key only works with the application key that asked for
+    it, so an install key saved since doesn't take its place"""
+    monkeypatch.delenv(aa.APP_KEY_ENV, raising=False)
+    cfg = FakeConfig({})
+    http.answers['user/request_link'] = LINK_OK
+    assert aa.request_link(cfg)['ok']
+    cfg.data['acoustid.api_key'] = 'MINE'
+    assert aa.app_key(cfg) == 'APP'
+    # a key pasted by hand is not bound to any app: the install's own is used
+    cfg.data['acoustid.user_key'] = 'PASTED'
+    assert aa.app_key(cfg) == 'MINE'
+
+
+RATE_LIMITED = {"status": "error", "error": {
+    "code": 14, "message": "rate limit (10.000000 requests per second) exceeded, try again later"}}
+
+
+def test_a_rate_limited_lookup_tries_again(tmp_path, monkeypatch, http):
+    """#2390 (PfannkuchenWolf): 11 of 19 imports got code 14 and went in
+    unverified after one try, the log saying "will retry later"."""
+    f = tmp_path / "a.flac"
+    f.write_bytes(b"x")
+    _fake_acoustid(monkeypatch)
+    waits = []
+    monkeypatch.setattr(acc, '_rate_limit_pause', waits.append)
+    c = _client(monkeypatch, {'acoustid.api_key': 'APP', 'acoustid.user_key': 'U'})
+    http.answers['lookup'] = [RATE_LIMITED, RATE_LIMITED, OK_LOOKUP]
+    res = c.lookup_with_status(str(f))
+    assert res['status'] == 'ok' and res['recordings'][0]['mbid'] == 'mbid-1'
+    assert len(http.calls) == 3 and waits == [1.0, 2.0]
+
+
+def test_the_old_path_tries_again_too(tmp_path, monkeypatch, http):
+    f = tmp_path / "a.flac"
+    f.write_bytes(b"x")
+    fake = _fake_acoustid(monkeypatch, match=MagicMock(side_effect=[RATE_LIMITED, OK_LOOKUP]))
+    monkeypatch.setattr(acc, '_rate_limit_pause', lambda s: None)
+    c = _client(monkeypatch, {'acoustid.api_key': 'APP'})
+    assert c.lookup_with_status(str(f))['status'] == 'ok'
+    assert fake.match.call_count == 2
+
+
+def test_a_lookup_that_stays_rate_limited_gives_up(tmp_path, monkeypatch, http):
+    f = tmp_path / "a.flac"
+    f.write_bytes(b"x")
+    _fake_acoustid(monkeypatch)
+    waits = []
+    monkeypatch.setattr(acc, '_rate_limit_pause', waits.append)
+    c = _client(monkeypatch, {'acoustid.api_key': 'APP', 'acoustid.user_key': 'U'})
+    http.answers['lookup'] = RATE_LIMITED
+    res = c.lookup_with_status(str(f))
+    assert res['status'] == 'error' and res['rate_limited'] is True
+    assert res['invalid_key'] is False
+    assert waits == list(acc.RATE_LIMIT_RETRY_WAITS)
+    assert len(http.calls) == len(acc.RATE_LIMIT_RETRY_WAITS) + 1
+
+
+def test_other_errors_are_not_retried(tmp_path, monkeypatch, http):
+    f = tmp_path / "a.flac"
+    f.write_bytes(b"x")
+    _fake_acoustid(monkeypatch)
+    monkeypatch.setattr(acc, '_rate_limit_pause', lambda s: pytest.fail('no retry'))
+    c = _client(monkeypatch, {'acoustid.api_key': 'APP', 'acoustid.user_key': 'U'})
+    http.answers['lookup'] = {"status": "error", "error": {"code": 3, "message": "invalid fingerprint"}}
+    assert c.lookup_with_status(str(f))['status'] == 'error'
+    assert len(http.calls) == 1

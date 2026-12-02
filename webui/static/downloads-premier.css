@@ -1355,6 +1355,14 @@
         grid-row: 2;
     }
 
+    /* the actions go to the last column too. pinned to column 3 they sat where
+       the title belongs, the title got pushed past them and Retry spilled left
+       under the poster (#2396) */
+    .dlc-row.dlc-row-pick .dlc-acts {
+        grid-column: 4;
+        grid-row: 1;
+    }
+
     .dlc-row .dlc-meta {
         grid-column: 2 / 4;
         grid-row: 2;
