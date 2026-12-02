@@ -14,6 +14,8 @@ import type { PlayableTrack } from './-year.api';
 
 export interface SoundtrackTrack extends PlayableTrack {
   start_ms: number;
+  /** the tagged tempo, when the file has one */
+  bpm?: number | null;
   duration_ms: number;
   plays?: number;
 }

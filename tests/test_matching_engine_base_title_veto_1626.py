@@ -199,3 +199,29 @@ def test_flat_filename_wrong_song_still_vetoed(engine):
 
     assert confidence == 0.0
     assert version_type == 'rejected_base_title_mismatch'
+
+
+# ---------------------------------------------------------------------------
+# a file name with several " - " parts keeps the title in the last one. found
+# by the matching evaluation set (core/matching/eval_set.py): right files that
+# were imported scored 0.00 here.
+
+@pytest.mark.parametrize('wanted,artist,filename', [
+    ('tv off', 'Kendrick Lamar',
+     'Rap/Kendrick Lamar/GNX/07 Kendrick Lamar feat. Lefty GunPlay - tv off.flac'),
+    ('Drift', 'Bonobo',
+     'Bonobo/(2026 EP) Memory Signal + Vakata/Bonobo - Memory Signal + Vakata - 05 - Drift.flac'),
+])
+def test_the_title_in_the_last_part_of_a_long_name_is_not_vetoed(engine, wanted, artist, filename):
+    conf, version = _enhanced(engine, _track(wanted, [artist]), _result(filename))
+    assert version != 'rejected_base_title_mismatch'
+    assert conf > ACCEPT_THRESHOLD
+
+
+@pytest.mark.parametrize('filename', [
+    'Dark Sanctuary/Exaudi Nos/Dark Sanctuary - Exaudi Nos - 07 - Damnation Flame (Orchestral Version).flac',
+])
+def test_a_different_song_in_the_last_part_is_still_vetoed(engine, filename):
+    conf, version = _enhanced(engine, _track('Crystalline (Orchestral Version)', ['Dark Sanctuary']),
+                              _result(filename))
+    assert conf == 0.0 and version == 'rejected_base_title_mismatch'

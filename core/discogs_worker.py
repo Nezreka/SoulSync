@@ -17,9 +17,12 @@ from typing import Optional, Dict, Any
 from datetime import datetime, timedelta
 from core.text.title_match import numbers_conflict
 from utils.logging_config import get_logger
+from utils.log_context import item_ident, with_job
 from database.music_database import MusicDatabase
 from core.discogs_client import DiscogsClient, _discogs_album_kind, _tag_discogs_album_id
 from core.worker_utils import interruptible_sleep
+from core import outage
+from core.item_clock import ItemClock
 
 logger = get_logger("discogs_worker")
 
@@ -53,6 +56,9 @@ def count_discogs_real_tracks(tracklist) -> int:
 
 class DiscogsWorker:
     """Background worker for enriching library artists and albums with Discogs metadata."""
+
+    # timed, for the tasks view (core/item_clock.py)
+    current_item = ItemClock()
 
     def __init__(self, database: MusicDatabase):
         self.db = database
@@ -146,6 +152,13 @@ class DiscogsWorker:
             try:
                 if self.paused:
                     interruptible_sleep(self._stop_event, 1)
+                    continue
+
+                # discogs is paused for an outage: its calls fail at once and every
+                # item would read as not found. wait it out
+                if outage.blocked('discogs'):
+                    self.current_item = None
+                    interruptible_sleep(self._stop_event, 2)
                     continue
 
                 self.current_item = None
@@ -243,6 +256,7 @@ class DiscogsWorker:
         similarity = SequenceMatcher(None, norm_query, norm_result).ratio()
         return similarity >= self.name_similarity_threshold
 
+    @with_job("discogs", item_ident)
     def _process_item(self, item: Dict[str, Any]):
         """Process a single artist or album."""
         try:

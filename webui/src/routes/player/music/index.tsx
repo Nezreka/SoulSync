@@ -27,6 +27,7 @@ import {
   ViewToggle,
   styles as s,
 } from '../-ui/kit';
+import { ContinueElsewhere } from '../-ui/music/continue-elsewhere';
 import { DiscoverCard } from '../-ui/music/discover-card';
 import m from '../-ui/music/music.module.css';
 import { PlaylistCard } from '../-ui/music/playlist-card';
@@ -440,6 +441,7 @@ function MusicBrowse() {
   return (
     <>
       <PageTitle>Music</PageTitle>
+      {tab === 'foryou' && sections.music ? <ContinueElsewhere /> : null}
       <div className={s.toolbar}>
         <Tabs
           label="Browse music"

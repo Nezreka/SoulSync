@@ -401,6 +401,9 @@ function notifyBody(block: HTMLElement) {
     url: val('url'),
     token: val('token'),
     chat_id: val('chat_id'),
+    server: val('server'),
+    topic: val('topic'),
+    priority: val('priority'),
     enabled: val('enabled'),
     events: [...block.querySelectorAll<HTMLInputElement>('[data-vq-nt-ev]')]
       .filter((cb) => cb.checked)
@@ -415,9 +418,11 @@ function NotifyBlocks() {
     void (async () => {
       try {
         const r = await post(notifications.url, notifyBody(block));
-        const res = r.ok ? ((await r.json()) as (Row & { success?: boolean }) | null) : null;
-        if (!res || !res.success) {
-          toast('A connection needs a valid target: a URL, or a bot token and chat id', 'error');
+        const res = (await r.json().catch(() => null)) as
+          | (Row & { success?: boolean; error?: string })
+          | null;
+        if (!r.ok || !res || !res.success) {
+          toast(res?.error || 'A connection needs a valid target', 'error');
           return;
         }
         notifications.saved(res);
@@ -478,6 +483,8 @@ function NotifyBlocks() {
         drawn.map((c) => {
           // the target fields follow the type the row was drawn with
           const tg = c.type === 'telegram';
+          const wants = NOTIFY_TARGETS[str(c.type)] || NOTIFY_TARGETS.webhook;
+          const tokenLabel = TOKEN_LABEL[str(c.type)] || 'Token';
           const name = field(c.id, 'name').trim() || 'this connection';
           const ticked = (fields[c.id]?.events as string[] | undefined) || [];
           return (
@@ -523,7 +530,7 @@ function NotifyBlocks() {
                 />
               </div>
               <div className={s.ntTarget}>
-                <span className={s.grow} hidden={tg}>
+                <span className={s.grow} hidden={!wants.url}>
                   <TextField
                     full
                     mono
@@ -534,13 +541,37 @@ function NotifyBlocks() {
                     onChange={edit(c.id, 'url')}
                   />
                 </span>
-                <span className={s.grow} hidden={!tg}>
+                <span className={s.grow} hidden={!wants.server}>
+                  <TextField
+                    full
+                    mono
+                    data-vq-nt-f="server"
+                    aria-label="Server URL"
+                    placeholder={
+                      c.type === 'ntfy' ? 'https://ntfy.sh (or your own)' : 'http://your-nas:8080'
+                    }
+                    value={field(c.id, 'server')}
+                    onChange={edit(c.id, 'server')}
+                  />
+                </span>
+                <span className={s.grow} hidden={!wants.topic}>
+                  <TextField
+                    full
+                    mono
+                    data-vq-nt-f="topic"
+                    aria-label="Topic"
+                    placeholder="Topic"
+                    value={field(c.id, 'topic')}
+                    onChange={edit(c.id, 'topic')}
+                  />
+                </span>
+                <span className={s.grow} hidden={!wants.token}>
                   <TextField
                     full
                     mono
                     data-vq-nt-f="token"
-                    aria-label="Bot token"
-                    placeholder="Bot token"
+                    aria-label={tokenLabel}
+                    placeholder={tokenLabel}
                     value={field(c.id, 'token')}
                     onChange={edit(c.id, 'token')}
                   />
@@ -554,6 +585,16 @@ function NotifyBlocks() {
                     placeholder="Chat id"
                     value={field(c.id, 'chat_id')}
                     onChange={edit(c.id, 'chat_id')}
+                  />
+                </span>
+                <span hidden={!wants.priority}>
+                  <TextField
+                    mono
+                    data-vq-nt-f="priority"
+                    aria-label={c.type === 'ntfy' ? 'Priority, 1 to 5' : 'Priority, 0 to 10'}
+                    placeholder={c.type === 'ntfy' ? 'Priority 1-5' : 'Priority 0-10'}
+                    value={field(c.id, 'priority')}
+                    onChange={edit(c.id, 'priority')}
                   />
                 </span>
               </div>
@@ -590,7 +631,30 @@ const NOTIFY_TYPES = [
   { value: 'discord', label: 'Discord' },
   { value: 'webhook', label: 'Webhook' },
   { value: 'telegram', label: 'Telegram' },
+  { value: 'ntfy', label: 'ntfy' },
+  { value: 'gotify', label: 'Gotify' },
+  { value: 'pushbullet', label: 'Pushbullet' },
 ];
+
+/** which target fields each type asks for, the same rules the server checks */
+const NOTIFY_TARGETS: Record<
+  string,
+  { url?: boolean; server?: boolean; topic?: boolean; token?: boolean; priority?: boolean }
+> = {
+  discord: { url: true },
+  webhook: { url: true },
+  telegram: { token: true },
+  ntfy: { server: true, topic: true, token: true, priority: true },
+  gotify: { server: true, token: true, priority: true },
+  pushbullet: { token: true },
+};
+
+const TOKEN_LABEL: Record<string, string> = {
+  telegram: 'Bot token',
+  ntfy: 'Access token (optional)',
+  gotify: 'Application token',
+  pushbullet: 'Access token',
+};
 
 /** the connections as the hero reads them: null until they loaded */
 export function useNotifyLines() {
@@ -628,7 +692,7 @@ export function NotificationsCard() {
     <div id="video-notifications">
       <Card
         title="Notifications"
-        hint="Get told when something happens with your movies and shows: a Discord webhook, any webhook (raw JSON) or a Telegram bot. Each connection saves when you change it. Music sends its own from Automations, with a Notify step."
+        hint="Get told when something happens with your movies and shows: Discord, any webhook (raw JSON), Telegram, ntfy, Gotify or Pushbullet. A note that fails tries again a few times; Automations, Activity shows the ones that didn't go out. Each connection saves when you change it. Music sends its own from Automations, with a Notify step."
         actions={
           <Btn small icon="plus" data-vq-notify-add="" onClick={() => void addNotification()}>
             Add connection

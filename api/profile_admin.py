@@ -20,6 +20,7 @@ from core.connect.device_access import device_playback
 from core.permissions import may_manage_profile
 from core.profile_context import admin_only, admin_or_api_key, get_current_profile_id
 from core.security.rate_limit import TargetedLimiter
+from core.security.step_up import recent_auth
 from utils.logging_config import get_logger
 from core.permissions import own_or_admin, public, signed_in
 
@@ -194,6 +195,7 @@ def list_invites():
 
 @bp.route("/api/profiles/invites", methods=["POST"])
 @admin_or_api_key
+@recent_auth
 def create_invite():
     """{preset, note?, expires_hours?} -> {token, path}. the token is shown
     once; only its hash is stored."""

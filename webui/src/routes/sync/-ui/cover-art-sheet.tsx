@@ -14,6 +14,7 @@ import {
   applyCoverArt,
   CoverArtError,
   type CoverArtPreview,
+  type CoverArtStyle,
   discardCoverArtPreview,
   generateCoverArt,
   setCoverArtName,
@@ -48,6 +49,9 @@ export function CoverArtSheet({
   // current choice without being rebuilt (that would re-run the first generate)
   const [showName, setShowName] = useState(true);
   const showNameRef = useRef(true);
+  // made here from the album art (instant, no mark), or an ai image
+  const [style, setStyle] = useState<CoverArtStyle>('local');
+  const styleRef = useRef<CoverArtStyle>('local');
   const [renaming, setRenaming] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const attempt = useRef(0);
@@ -66,7 +70,12 @@ export function CoverArtSheet({
     setLoading(true);
     setError(null);
     try {
-      const result = await generateCoverArt(playlistId, attempt.current, showNameRef.current);
+      const result = await generateCoverArt(
+        playlistId,
+        attempt.current,
+        showNameRef.current,
+        styleRef.current,
+      );
       if (!alive.current) return;
       madePreview.current = true;
       attempt.current += 1;
@@ -74,7 +83,7 @@ export function CoverArtSheet({
       // keyed: no wait. free: the next one is 45s out, show that up front
       const at = Date.now();
       setNow(at);
-      setReadyAt(result.keyed ? null : at + 46_000);
+      setReadyAt(result.keyed || styleRef.current === 'local' ? null : at + 46_000);
     } catch (err) {
       if (!alive.current) return;
       const wait = err instanceof CoverArtError ? err.retryAfter : null;
@@ -148,7 +157,8 @@ export function CoverArtSheet({
     }
   };
 
-  const made = vibeLine(preview?.vibe);
+  const made =
+    preview?.style === 'local' ? "the playlist's own album art" : vibeLine(preview?.vibe);
   const busy = loading || applying || renaming;
 
   return createPortal(
@@ -204,6 +214,32 @@ export function CoverArtSheet({
           )}
         </p>
 
+        <div className="cover-art-styles" role="group" aria-label="Cover style">
+          {(
+            [
+              ['local', 'From the album art'],
+              ['ai', 'AI image'],
+            ] as const
+          ).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={style === value}
+              disabled={loading || applying}
+              onClick={() => {
+                if (style === value) return;
+                styleRef.current = value;
+                setStyle(value);
+                attempt.current = 0;
+                setReadyAt(null);
+                void generate();
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
         <label className="cover-art-name">
           <span>Show name on cover</span>
           <input
@@ -234,7 +270,7 @@ export function CoverArtSheet({
           </button>
         </div>
 
-        {preview && !preview.keyed ? (
+        {preview && !preview.keyed && preview.style === 'ai' ? (
           <p className="cover-art-note">
             Free images carry a small Pollinations mark and come one every 45 seconds. A key in
             Settings → Pollinations removes both.

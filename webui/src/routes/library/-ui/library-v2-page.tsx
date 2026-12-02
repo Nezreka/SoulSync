@@ -219,6 +219,7 @@ import { AppearsOnSection } from '../../artist-detail/-ui/appears-on-section';
 import { ArtistVideosSection } from '../../artist-detail/-ui/artist-videos-section';
 import { ConcertsSection } from '../../artist-detail/-ui/concerts-section';
 import { DiscographyModal } from '../../artist-detail/-ui/discography-modal';
+import { NewsSection } from '../../artist-detail/-ui/news-section';
 import { ReassignModal } from '../../artist-detail/-ui/reassign-modal';
 import { ReidentifyModal } from '../../artist-detail/-ui/reidentify-modal';
 import { SimilarArtistsSection } from '../../artist-detail/-ui/similar-artists-section';
@@ -8942,6 +8943,7 @@ function ProviderArtistView({
               artistName={artistName}
               mbid={String(info?.musicbrainz_id || (source === 'musicbrainz' ? providerId : ''))}
             />
+            <NewsSection artistName={artistName} />
           </>
         )}
       </div>
@@ -9936,6 +9938,7 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
               mbid={String(artist.provider_ids?.musicbrainz ?? '')}
             />
           ) : null}
+          {showSection('concerts') ? <NewsSection artistName={artist.name} /> : null}
           {modalAction && INTERACTIVE_RE.test(modalAction.action) ? (
             <InteractiveSearchModal
               initialQuery={buildSearchQuery(artist.name, modalAction.action, modalAction.entity)}

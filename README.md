@@ -125,7 +125,7 @@ SoulSync is one server with a few faces. Everything below talks to your own serv
 | **Playlist sources** | Spotify, Tidal, Qobuz, Deezer, YouTube, YouTube Music, Apple Music links, ListenBrainz, Last.fm, Beatport, SoulSync's own mixes, CSV / TSV / TXT / M3U files, and NewPipe backups |
 | **Video** | Movies, TV and YouTube channels with TMDB / TVDB, Prowlarr, qBittorrent / Transmission / Deluge / SABnzbd / NZBGet, Plex, Jellyfin, or **Standalone** (SoulSync scans your own folders, no server needed). Plex and Jellyfin can be linked as one library with watched kept in step |
 | **Audiobooks & podcasts** | Audible's catalogue with Soulseek / torrent / usenet fetching, RSS and Apple Podcasts with auto-download, both playable in the player |
-| **Automation** | Visual WHEN → DO → THEN builder, 60+ triggers and actions, Discord / Telegram / Pushbullet / webhook notifications |
+| **Automation** | Visual WHEN → DO → THEN builder, 60+ triggers and actions, Discord / Telegram / Pushbullet / ntfy / Gotify / webhook notifications that retry until they land |
 | **Network (optional)** | **MetaSync** companion: share anonymous weekly taste signals with other SoulSync installs and get **SoulSync Charts** back as ready-to-sync playlists |
 | **Runs on** | Docker (amd64 + arm64), Unraid, or plain Python 3.11 |
 
@@ -283,6 +283,7 @@ Every page is there: **Home, Movies, TV, Music, YouTube, Audiobooks, Podcasts, H
 ## Notifications
 
 - A bell in the player, browser notifications if you allow them, and system notifications in the app, fetched from your own server (nothing goes through Google).
+- Outgoing notes to your own services: the video side's **Connections** (Discord, a webhook, Telegram, ntfy, Gotify, Pushbullet) and any automation's Then steps, sent through the same outbox with retries (see [Automations](#automations)).
 - New episodes of shows you watch (one a day per show), well-reviewed films (never more than 3 a week), watchlist titles that arrived, finished requests, season premieres, watch party invites, things people sent you and replies to what you said or sent, and admin messages, plus new albums and home video memories if you like.
 - Every kind is a switch per profile, with quiet hours and a daily digest. Hidden libraries and rating limits apply.
 
@@ -338,7 +339,7 @@ The web player and the manager are ordinary web pages, so outside your home they
 
 <a id="music-apps-subsonic"></a>
 
-**Music apps** (Subsonic / OpenSubsonic API at `/rest`): **Set up a music app** in Settings > Devices gives one profile its own app password and API key (shown once, with a QR). Browsing, search, album lists, streaming with on-the-fly MP3 / Opus conversion, offline downloads, lyrics, cover art, stars (they are Liked Songs), ratings, playlists (yours editable, mirrored ones and Daily Mixes read-only, Daily Mixes can be switched off), the play queue, and plays recorded like the web player's. Each app sees only its own profile, hidden explicit music stays hidden, and files SoulSync can't read can be played through your media server if you turn that on.
+**Music apps** (Subsonic / OpenSubsonic API at `/rest`): **Set up a music app** in Settings > Devices gives one profile its own app password and API key (shown once, with a QR). Browsing, search, album lists, streaming with on-the-fly MP3, Opus or AAC conversion (and FLAC from ALAC, WAV or AIFF files), top songs ranked by your own plays, offline downloads, lyrics, cover art, stars (they are Liked Songs), ratings, playlists (yours editable, mirrored ones and Daily Mixes read-only, Daily Mixes can be switched off), the play queue, and plays recorded like the web player's. Each app sees only its own profile, hidden explicit music stays hidden, and files SoulSync can't read can be played through your media server if you turn that on.
 
 ## What a paired device can do
 
@@ -384,6 +385,8 @@ Bring a playlist in from anywhere, keep a mirror of it, and keep your media serv
 <br>
 
 - **Adopt a server playlist**: a playlist made on the server can be adopted into My Playlists to manage it here (smart playlists stay the server's).
+- **Shared playlists**: **Share** one of My Playlists with other profiles on the server as an *editor* (adds, removes and reorders songs) or a *viewer* (plays it). Each song shows who added it, the playlist shows the latest changes ("Sam added 3 songs"), members can leave or keep their own copy, and if the owner's profile is deleted the playlist goes to the editor who joined first. Only the owner renames, syncs or deletes it. Mirrored playlists follow their source, so they stay single-owner. A kids profile on a shared playlist doesn't see the owner's explicit songs, and a profile with its own library plays its own copies.
+- **Don't count plays from this playlist**: a switch in any playlist's Settings (yours or mirrored), for sleep or kids playlists. Songs played from it stay out of your listening history, stats, mixes and Last.fm / ListenBrainz scrobbles, the same way a private session does.
 - **Beatport**: Top 100, Hype 100, top 10 lists and releases, and a full genre browser.
 - **Organize by playlist**: optionally download a playlist into its own folder.
 - **Bootlegs, edits and unofficial remixes**: turn on *Find uncatalogued tracks* in a playlist's Settings and the tracks no catalog has are searched for by the playlist's own artist and title on every sync. A file is only taken when its name says it is that exact version, so the original never stands in for a remix of it, and it is tagged from the playlist.
@@ -470,6 +473,9 @@ A personal front page shaped by your library, your listening and your watchlist.
 
 - **Start Here**: a "next best move" card plus zones for *For You*, *New & Missing*, *Your Taste Map* and *Browse & Build*.
 - **Your Mixes**: *Fresh Tape* (new from artists you follow), *The Archives* (your Spotify Discover Weekly, refreshed weekly), *Hidden Gems*, *Popular Picks*, *Discovery Shuffle*, *Your Listening Mix*, and decade *Time Machine* mixes. Download or sync any of them to your server.
+- **Shows near you**: every concert within your radius by artists you watch, own, play or are recommended, each saying why, from one area search. Your area is a city or postal code you type, never your IP. Exports to your calendar.
+- **Further out**: artists one step past your recommendations, each saying which of them it comes via. The adventurousness dial sets how far it reaches.
+- **Build a mix**: describe a mix once (seed artists, genres, tags, genres it never has, years, deep cuts, and how much comes from your library, discovery, trending, new releases, your recent listening and your country's chart) and it renews itself daily, weekly on a set day and hour, or on any automation trigger. One-tap starters fill it in from your own listening.
 - **A full Discover from day one**: a new profile sees trending picks from Deezer's genre charts, SoulSync Charts and Beatport, each saying where it came from, plus a banner to connect ListenBrainz or Last.fm or **pick five artists you love**. Picks seed that profile's recommendations straight away instead of waiting for a scan.
 - **Adventurousness dial**: drag from "safe" to "deep cuts" and the recommendations re-rank live. Each profile has its own dial; one that never turned it follows the default set in Settings.
 - **Shelves**: Recommended artists, Because you listen to…, New releases for you, New in your genres, Albums you're missing, More from your labels, Deep cuts.
@@ -478,6 +484,7 @@ A personal front page shaped by your library, your listening and your watchlist.
 - **Secondary library**: holiday albums (or a genre or album title you choose) are filed in a folder of their own, decided per album so one is never split, with a preview-first move for the albums you already have. Your media server can show that folder as its own library, and SoulSync still counts it as owned when the server account loses access, with a warning after the scan.
 - **Stations**: endless artist radio, or a stable 40-track snapshot you can download or sync.
 - **Outside picks**: **Deezer Curated** editorial playlists (no key needed), **ListenBrainz** recommendations, and **Last.fm Radio**.
+- **Music news**: stories from 72 music sites (Pitchfork, NME, Stereogum, XXL, Metal Injection, Mixmag and more, in groups you can narrow to), with **For you** showing the ones about your artists: your Watchlist, the artists you play most, and your library, aliases included. One-word names like Tool or Low only count when the site tags them or the story clearly means the band. Stories about artists you watch or play land in your inbox. Headlines link out, and admins can turn feeds off or add their own.
 - **SoulSync Charts**: what the SoulSync network is wishlisting, keeping and playing this week, as playlists that open ready to sync (needs [MetaSync](#metasync--soulsync-charts), and the shelf hides itself without it).
 - **Build a playlist** from 1 to 5 seed artists.
 - **Artist Map & Artist Web**: full-screen graphs of your taste. Genres, communities, influence, and the shortest path between any two artists.
@@ -535,6 +542,9 @@ An inbox for everything in your staging folder, with a Picard-style matcher.
 - **Over 40 maintenance jobs**, each with its own schedule.
 - **Database updater** (incremental, full refresh or deep scan), manual library matching, a metadata cache browser, and **config export/import** (optionally with credentials).
 - **Backups** on one page under Settings > System: every database (music, video, player, audiobooks) with what each backup holds, back up now, restore and delete. Each backup is checked, the newest five are kept, a restore verifies first and keeps what was there, and the encryption key file can be downloaded. A damaged database is reported in the bell and can be **repaired** in place, or restored from the newest healthy backup.
+- **Everything in one file**: one zip with every database, profile pictures and playlist covers, and a manifest with a checksum for each file, streamed to your browser. The encryption key goes in only when you tick it. **Restore from a file** uploads it in pieces (a big library is fine), checks every file, each database and the key, shows what would change, and after you confirm swaps it in at the next start with what was there kept. Moving SoulSync to a new server is one download and one upload.
+- **Tasks** under Settings > System: every background worker on the music and video side in one list, running, idle, paused or failed, what it's on, its last run, and **stuck** when it has gone far longer than its own normal. Pause, resume, stop and clear stuck right there.
+- **Outage pauses**: a service that keeps failing (MusicBrainz, Deezer, ListenBrainz, Last.fm, Spotify, Apple Music, Discogs, AudioDB, the Cover Art Archive, fanart.tv, Ticketmaster, setlist.fm, Amazon Music) is paused for a while instead of every request waiting out its timeout, and the enrichment workers wait instead of marking your library "not found". One call checks when the pause ends; the API monitor and Tasks say until when, with a **Resume** button.
 - **Update file locations** after moving the music library folder: the library's records follow the files to the new folder (checked, grouped by folder, undoable; scans do it on their own once the old folder is gone).
 
 <details>
@@ -556,11 +566,11 @@ An inbox for everything in your staging folder, with a Picard-style matcher.
 ## Listening stats & scrobbling
 
 - **Listening stats**: plays, time, top artists / albums / tracks, genres, when you listen, streaks, and how much of what you own you actually play.
-- **Your Year**: a full-screen, Wrapped-style story of your year, with your streak, biggest day, top genre and a calendar of every day, played over your own top songs in full. Save it as a "Your <year>" playlist, export the card as an image or the whole story as a video, and from December 1 the dashboard tells you it's ready.
+- **Your Year**: a full-screen, Wrapped-style story of your year, with your streak, biggest day, top genre and a calendar of every day, played over your own top songs in full. Save it as a "Your <year>" playlist, export the card as an image or the whole story as a video cut on the beat of your soundtrack, and from December 1 the dashboard tells you it's ready.
 - **Scrobbling** to Last.fm and ListenBrainz from Plex, Jellyfin, Navidrome and the web player. ListenBrainz is the recommended one: from 1 December 2026 Last.fm API keys need a Last.fm Pro subscription. The web player also sends **now playing** when a song starts, and a play is sent the moment it counts (half the song or 4 minutes) instead of in the next batch. Self-hosted **Maloja** and **Koito** work through the ListenBrainz card, with one-click address buttons.
 - **Last.fm is optional**: without a key, or with one Last.fm no longer accepts, top tracks, similar artists, Radio and Your Artists fill in from ListenBrainz, Deezer and your own plays, the album flame ranks tracks on ListenBrainz listens (ListenBrainz top tracks need a connected ListenBrainz account), and earlier Last.fm answers stay cached.
 - **Per-profile**: a profile with its own Plex account, Jellyfin user, ListenBrainz or Last.fm gets its own stats and recommendations, and can scrobble its plays to its own account.
-- **History import** from Last.fm, ListenBrainz, Maloja and Koito, and **Spotify streaming history** from Spotify's privacy export (account data or extended history). The export is read in your browser and only music plays are sent; plays under 30 seconds, podcasts and private-session plays stay out. Plays already in your history from ListenBrainz or Last.fm aren't doubled, it can count in Stats and Your Year or feed only your mixes and recommendations, and **Remove this import** takes it back out.
+- **History import** from Last.fm, ListenBrainz, Maloja and Koito, and **Spotify streaming history** from Spotify's privacy export (account data or extended history). The export is read in your browser and only music plays are sent; plays under 30 seconds, podcasts and private-session plays stay out. Plays already in your history from ListenBrainz or Last.fm aren't doubled, it can count in Stats and Your Year or feed only your mixes and recommendations, and **Remove this import** takes it back out. **YouTube Music history** comes in the same way from a Google Takeout (watch-history.json): only YouTube Music plays, turned into song and artist, with its own stats switch.
 - **You and this artist**: on every artist page you've played, your plays, your rank for them, first and last listened, a year of plays per month, and the songs of theirs you play most.
 
 ## Sample Studio
@@ -742,9 +752,11 @@ A visual **WHEN → DO → THEN** builder shared by music and video.
 |---|---|
 | **When** | Schedules (interval, daily, weekly and monthly times, app start). Events (downloads, quarantines, new releases, watchlist changes, playlist syncs, imports, maintenance findings). External (webhooks and signals from other automations). |
 | **Do** | Process wishlist, scan watchlist, run a full **playlist pipeline**, update the database, import listening history, run maintenance, clean up, back up, search & download, or run your own scripts. |
-| **Then** | Discord, Telegram, Pushbullet, a webhook, a script, or a signal that chains into another automation, with per-step conditions and `{variables}`. |
+| **Then** | Discord, Telegram, Pushbullet, ntfy, Gotify, a webhook, a script, or a signal that chains into another automation, with per-step conditions and `{variables}` (download and import events carry the file's `{path}`, `{album_path}`, `{profile}` and its MusicBrainz and library ids). |
 
 - **One page to see it working**: the next 24 hours as a timeline, what needs attention (counted over the last day, not just the last run), the playlists that sync themselves, and an Activity view of what every automation did.
+- **Notes that land**: every outgoing note (automation steps and the video side's Connections) is written to an outbox first. One that fails because the other end is down or busy tries again (1, 2, 4, 8 and 16 minutes later); one that still fails, or can't work (a 404, a bad token), waits on Activity with the reason and a **Replay** button for admins. A run says when a note is queued to retry instead of calling it sent.
+- **Secrets kept secret**: webhook URLs, tokens, passwords and custom header values are encrypted at rest with the same key as every other saved credential, shown masked in the app and the API, and kept as they were when you save without retyping them. Existing configs are encrypted on start.
 - **Automation Hub**: install ready-made pipelines in one click, such as *Playlist Pipeline (All-in-One)*, *New Music Pipeline*, *Nightly Operations*, *Quality Assurance Pipeline* and *Full Hands-Free Pipeline*.
 
 ## Profiles & access
@@ -774,7 +786,10 @@ A visual **WHEN → DO → THEN** builder shared by music and video.
 - An admin PIN with brute-force limits, or full **username/password login** with recovery questions.
 - Each server has its own identity (`server_key` next to the database) and a **server fingerprint** under Settings > System > Security that paired apps show too. Database backups carry it, encrypted: keep backups private, and never run a restored copy next to the original.
 - Sign in with Plex or with your own OIDC provider, or **OIDC only**, which turns every other sign-in off. If the provider is ever down, `SOULSYNC_OIDC_ONLY_OVERRIDE=off` and a restart let the admin back in with their password. Setup and troubleshooting: [docs/guides/OIDC.md](docs/guides/OIDC.md).
-- Or trust a forward-auth header from Authelia, Authentik or oauth2-proxy.
+- OIDC works with a **public client** (no secret, PKCE S256), signs you out at the provider too (its `end_session_endpoint`), and can make people in an admin group admins when their profile is made, only if you turn that on.
+- Or trust a forward-auth header from Authelia, Authentik or oauth2-proxy, from your proxy's address only. Link a proxy username to a profile once (you, or the person with their password or PIN) and the proxy signs them straight in. New proxy users can get their own profile on the sign-up template or a template per group, admin only through an admin groups setting you fill in, and a sign-out address so signing out doesn't sign you straight back in.
+- **Confirm it's you**: API keys, invites, backup downloads and restores, deleting a profile, making someone an admin and security changes ask for your password, PIN or a fresh OIDC sign-in again (one confirm lasts 15 minutes by default).
+- **Your own API keys**: every profile can have keys that act as it and never as more (read, playback, requests, or admin for admins), shown once and revocable in My Account. Members get them when you turn that on. Admin keys from Settings keep working as before.
 - Reverse-proxy and sub-path aware.
 
 <details>
@@ -821,6 +836,9 @@ The MCP server and the Lidarr and Seerr compatible APIs are off until you turn t
 - **Ctrl K** anywhere searches help articles, settings, pages and actions in one list.
 - **Health** (admins) checks services, folders, disk, path mapping, workers, the video side and updates, with a fix beside each problem.
 - **Report a problem** builds a redacted diagnostics bundle you can read line by line, then opens a prefilled GitHub issue, copies a Discord message or saves a file. **Logs** downloads any log, or all of them as a zip, secrets removed.
+- **Problems** (admins) groups the log's warnings and errors: the same error is one problem with how often and when, the latest line and its stack, and a link to the Health check or the article that explains it. **Show lines** shows every line of it, and a line's request or job id shows everything that one web request, download, automation run, repair job or enrichment item wrote. **Mark reviewed** puts it away until it happens again. Errors in the browser (a page crashing, a failed promise) land in the same log and the same list, with the profile's name only.
+- **Copy prompt** in Problems gives an AI helper the version, the open problems and read-only links into the help pages. The links carry their own token, never your API key: it opens nothing but the help pages' reads, lasts an hour, and the next prompt or **Stop the links now** ends it.
+- Next to `app.log` SoulSync writes `app.jsonl`, the same log as one JSON line each with a request id, a job id and a fingerprint (10 MB x 2 backups, secrets removed). Every response carries its request id in `X-Request-ID`.
 
 ## Mobile, PWA & theming
 

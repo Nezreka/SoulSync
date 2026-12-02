@@ -37,12 +37,16 @@ import { skippedNoteText } from '../-sync.modal-core';
 import { AddSongsPanel } from '../../../features/playlists/add-songs-panel';
 import { AddToPlaylistButton } from '../../../features/playlists/add-to-playlist';
 import { restoreOriginalCover } from '../../../features/playlists/cover-art';
+import { Face, FaceStack } from '../../../features/playlists/faces';
 import { playPlaylist, type PlaylistPlayMode } from '../../../features/playlists/play-playlist';
 import {
   isLikedPlaylist,
   clearPlaylistCover,
   isUserPlaylist,
   movedOrder,
+  playlistRole,
+  removePlaylistMember,
+  type ProfileFace,
   setPlaylistCoverFromTrack,
   setPlaylistCoverUrl,
   setPlaylistDescription,
@@ -50,6 +54,8 @@ import {
 } from '../../../features/playlists/user-playlists';
 import { CoverArtSheet } from './cover-art-sheet';
 import { LikedArt } from './playlist-art';
+import { ShareSheet } from './share-sheet';
+import share from './share-sheet.module.css';
 import { useLibraryCheck } from './use-library-check';
 import { usePopoverDismiss } from './use-popover-dismiss';
 
@@ -98,6 +104,8 @@ export interface MirroredDetailModalProps {
   asPage?: boolean;
   /** opens the playlist's Settings sheet; the gear is hidden without it */
   onOpenSettings?: () => void;
+  /** you left a playlist someone shared with you: it's gone from your list */
+  onLeft?: () => void;
 }
 
 export type TrackSort = 'custom' | 'title' | 'artist' | 'album' | 'added' | 'duration' | 'shuffle';
@@ -313,8 +321,11 @@ function TrackRow({
   edit,
   onPlay,
   serverType,
+  addedBy,
 }: {
   track: MirroredTrack;
+  /** who put it there, on a shared playlist. null: someone no longer here */
+  addedBy?: ProfileFace | null;
   edit?: EditProps;
   /** play the playlist from this song on; the number turns into it on hover */
   onPlay?: () => void;
@@ -396,7 +407,18 @@ function TrackRow({
       <div className="mm-row-main">
         <span className="mm-row-title">{track.track_name}</span>
         <span className="mm-row-artist">
-          <span className="mm-row-artist-name">{track.artist_name}</span>
+          {addedBy !== undefined ? (
+            <span className={share.addedBy}>
+              <Face
+                face={addedBy ?? { id: 0, name: '?' }}
+                size={16}
+                title={addedBy?.name ? `Added by ${addedBy.name}` : 'Added by someone who left'}
+              />
+            </span>
+          ) : null}
+          <span className="mm-row-artist-name">
+            {track.hidden ? 'Explicit, hidden for this profile' : track.artist_name}
+          </span>
           {chip ? (
             <span className="mm-row-st" data-st={track.status} title={chip}>
               {chip}
@@ -412,17 +434,21 @@ function TrackRow({
       <span className="mm-row-album">{track.album_name || ''}</span>
       <span className="mm-row-dur">{mirroredRowDuration(track.duration_ms)}</span>
       {/* copy it onto one of your playlists, from any mirror or your own */}
-      <AddToPlaylistButton
-        track={{
-          track_name: track.track_name ?? '',
-          artist_name: track.artist_name ?? '',
-          album_name: track.album_name ?? '',
-          duration_ms: track.duration_ms ?? 0,
-          image_url: track.image_url ?? null,
-        }}
-        className="mm-row-add"
-        size={15}
-      />
+      {track.hidden ? (
+        <span />
+      ) : (
+        <AddToPlaylistButton
+          track={{
+            track_name: track.track_name ?? '',
+            artist_name: track.artist_name ?? '',
+            album_name: track.album_name ?? '',
+            duration_ms: track.duration_ms ?? 0,
+            image_url: track.image_url ?? null,
+          }}
+          className="mm-row-add"
+          size={15}
+        />
+      )}
       {edit ? (
         <button
           type="button"
@@ -485,14 +511,47 @@ export function MirroredDetailModal({
   onFindMatches,
   asPage,
   onOpenSettings,
+  onLeft,
 }: MirroredDetailModalProps) {
   const tracks = (data.tracks ?? []) as MirroredTrack[];
   const own = isUserPlaylist(data);
   const liked = isLikedPlaylist(data);
+  // shared playlists (core/playlists/collab.py): the owner runs everything,
+  // an editor changes the songs, a viewer plays it
+  const role = playlistRole(data);
+  const manage = role === 'owner';
+  const sharing = data.sharing;
+  const members = sharing?.members ?? [];
+  const shared = members.length > 0 || !manage;
+  const people = sharing ? [sharing.owner, ...members] : [];
+  const faceOf = (id: number | null | undefined): ProfileFace | null =>
+    people.find((p) => p.id === id) ?? null;
+  const [shareOpen, setShareOpen] = useState(false);
+  const leave = async () => {
+    const me = sharing?.me;
+    if (!me) return;
+    const ok = window.showConfirmDialog
+      ? await window.showConfirmDialog({
+          title: `Leave ${data.display_name || data.name || 'this playlist'}?`,
+          message: `It goes from your playlists. ${sharing?.owner.name ?? 'The owner'} can add you again.`,
+          confirmText: 'Leave',
+          destructive: true,
+        })
+      : window.confirm('Leave this playlist?');
+    if (!ok) return;
+    try {
+      await removePlaylistMember(playlistId, me);
+      window.showToast?.('You left the playlist', 'success');
+      onClose();
+      onLeft?.();
+    } catch (err) {
+      window.showToast?.(err instanceof Error ? err.message : 'Could not leave', 'error');
+    }
+  };
   const [sort, setSort] = useState<TrackSort>(liked ? 'added' : 'custom');
   const [seed, setSeed] = useState(() => Math.floor(Math.random() * 2 ** 31) + 1);
   // an empty playlist of yours opens straight onto finding songs for it
-  const [addOpen, setAddOpen] = useState(own && tracks.length === 0);
+  const [addOpen, setAddOpen] = useState(own && role !== 'viewer' && tracks.length === 0);
   const [playing, setPlaying] = useState<PlaylistPlayMode | null>(null);
   const [makingMine, setMakingMine] = useState(false);
   const [openingEditor, setOpeningEditor] = useState(false);
@@ -540,7 +599,7 @@ export function MirroredDetailModal({
         : t.status === statusFilter),
   );
   // dragging only means something in the playlist's own order, all of it
-  const editable = own && Boolean(onRemoveTrack && onReorder);
+  const editable = own && role !== 'viewer' && Boolean(onRemoveTrack && onReorder);
   const draggable = editable && sort === 'custom' && !statusFilter;
   const runPlay = async (mode: PlaylistPlayMode, from = 0) => {
     if (playing) return;
@@ -548,10 +607,13 @@ export function MirroredDetailModal({
     try {
       // what you see is what plays: a sorted view plays in that order, and a
       // row's play starts there and carries on down the list
+      // the playlist's id rides on every row: one set to "don't count plays"
+      // keeps them out of history and scrobbles
       await playPlaylist(
-        shownTracks.slice(from),
+        shownTracks.slice(from).filter((t) => !t.hidden),
         data.display_name || data.name || 'this playlist',
         mode,
+        playlistId,
       );
     } finally {
       setPlaying(null);
@@ -712,6 +774,7 @@ export function MirroredDetailModal({
               <button
                 type="button"
                 className="mm-cover-edit"
+                hidden={!manage}
                 disabled={coverBusy}
                 onClick={() => {
                   setCoverError(null);
@@ -820,10 +883,14 @@ export function MirroredDetailModal({
             <div className="mm-hero-info">
               <span className="mm-eyebrow">
                 {own ? null : <span className={`mm-source-pill ${source}`}>{srcLabel}</span>}
-                {own ? 'Your Playlist' : 'Mirrored Playlist'}
+                {own
+                  ? manage
+                    ? 'Your Playlist'
+                    : `Shared by ${sharing?.owner.name ?? 'someone'}`
+                  : 'Mirrored Playlist'}
               </span>
               <h2 className="mm-title">{data.name}</h2>
-              {own ? (
+              {own && manage ? (
                 descEditing ? (
                   <div className="mm-desc-edit">
                     <textarea
@@ -917,6 +984,26 @@ export function MirroredDetailModal({
                   </>
                 ) : null}
               </div>
+              {own && sharing && shared ? (
+                <button
+                  type="button"
+                  className={share.strip}
+                  onClick={() => setShareOpen(true)}
+                  title={manage ? 'Who has it' : 'Who else has it'}
+                >
+                  <FaceStack faces={people} size={22} />
+                  <span className={share.stripText}>
+                    {sharing.activity[0]?.text ??
+                      `${people.length} people${role === 'viewer' ? ' · you can play it' : role === 'editor' ? ' · you can edit it' : ''}`}
+                  </span>
+                </button>
+              ) : null}
+              {data.hidden_count ? (
+                <div className="mm-skipped-note">
+                  {data.hidden_count} explicit song{data.hidden_count === 1 ? '' : 's'} hidden for
+                  this profile
+                </div>
+              ) : null}
               {skippedNote ? <div className="mm-skipped-note">{skippedNote}</div> : null}
               {segments.length > 0 ? (
                 <div className="mm-status" role="group" aria-label="Where the tracks stand">
@@ -936,7 +1023,7 @@ export function MirroredDetailModal({
                       <b>{seg.count}</b> {seg.label}
                     </button>
                   ))}
-                  {onFindMatches && (data.status_counts?.needs_match ?? 0) > 0 ? (
+                  {manage && onFindMatches && (data.status_counts?.needs_match ?? 0) > 0 ? (
                     <button type="button" className="mm-status-fix" onClick={onFindMatches}>
                       Find matches
                     </button>
@@ -965,7 +1052,7 @@ export function MirroredDetailModal({
                       <b>{seg.count}</b> {seg.label}
                     </button>
                   ))}
-                  {placements.some((seg) => seg.placement === 'not_on_server') ? (
+                  {manage && placements.some((seg) => seg.placement === 'not_on_server') ? (
                     <button
                       type="button"
                       className="mm-status-fix"
@@ -1034,21 +1121,33 @@ export function MirroredDetailModal({
                     Add songs
                   </button>
                 ) : null}
+                {own && !liked && sharing ? (
+                  <button
+                    type="button"
+                    className="mm-pill mm-pill--quiet"
+                    title={manage ? 'Let other profiles here play or edit it' : 'Who has it'}
+                    onClick={() => setShareOpen(true)}
+                  >
+                    {manage ? 'Share' : 'People'}
+                  </button>
+                ) : null}
                 <span className="mm-play-gap" />
                 {/* runs the pipeline now; the header's Auto-Sync schedules it */}
-                <button
-                  type="button"
-                  className="mm-pill"
-                  title={
-                    own
-                      ? "Match, push to your server and download what's missing"
-                      : "Refresh from the source, match, push to your server and download what's missing"
-                  }
-                  onClick={onRunPipeline}
-                >
-                  Sync & download
-                </button>
-                {onSyncOnly ? (
+                {manage ? (
+                  <button
+                    type="button"
+                    className="mm-pill"
+                    title={
+                      own
+                        ? "Match, push to your server and download what's missing"
+                        : "Refresh from the source, match, push to your server and download what's missing"
+                    }
+                    onClick={onRunPipeline}
+                  >
+                    Sync & download
+                  </button>
+                ) : null}
+                {manage && onSyncOnly ? (
                   <button
                     type="button"
                     className="mm-pill mm-pill--quiet"
@@ -1073,10 +1172,12 @@ export function MirroredDetailModal({
                     {openingEditor ? 'Finding it…' : 'Open editor'}
                   </button>
                 ) : null}
-                <button type="button" className="mm-pill mm-pill--quiet" onClick={onDiscover}>
-                  {discoverLabel}
-                </button>
-                {onOpenSettings ? (
+                {manage ? (
+                  <button type="button" className="mm-pill mm-pill--quiet" onClick={onDiscover}>
+                    {discoverLabel}
+                  </button>
+                ) : null}
+                {manage && onOpenSettings ? (
                   <button
                     type="button"
                     className="mm-round"
@@ -1142,7 +1243,11 @@ export function MirroredDetailModal({
                       ...(own && onDuplicate
                         ? [
                             {
-                              label: dupBusy ? 'Duplicating…' : 'Duplicate',
+                              label: dupBusy
+                                ? 'Duplicating…'
+                                : manage
+                                  ? 'Duplicate'
+                                  : 'Copy to My Playlists',
                               hint: 'a copy with its tracks, cover and description',
                               busy: dupBusy,
                               onSelect: () => {
@@ -1163,7 +1268,9 @@ export function MirroredDetailModal({
                           ]
                         : []),
                       ...(!own ? [{ label: 'Edit source link', onSelect: onEditSource }] : []),
-                      ...(onExport ? [{ label: 'Export playlist', onSelect: onExport }] : []),
+                      ...(manage && onExport
+                        ? [{ label: 'Export playlist', onSelect: onExport }]
+                        : []),
                       // a live beatport list follows the chart, so last week's
                       // tracks drop out. a snapshot keeps today's as its own
                       // playlist that never refreshes
@@ -1177,13 +1284,17 @@ export function MirroredDetailModal({
                             },
                           ]
                         : []),
-                      {
-                        label: 'Generate cover art',
-                        hint: 'a new cover from its genres and mood',
-                        separated: true,
-                        onSelect: () => setCoverArtOpen(true),
-                      },
-                      ...(data.custom_cover
+                      ...(manage
+                        ? [
+                            {
+                              label: 'Generate cover art',
+                              hint: 'a new cover from its genres and mood',
+                              separated: true,
+                              onSelect: () => setCoverArtOpen(true),
+                            },
+                          ]
+                        : []),
+                      ...(manage && data.custom_cover
                         ? [
                             {
                               label: restoring
@@ -1201,17 +1312,24 @@ export function MirroredDetailModal({
                             },
                           ]
                         : []),
-                      {
-                        label: own ? 'Delete playlist' : 'Delete mirror',
-                        danger: true,
-                        separated: true,
-                        // 1148 closes first, then asks, so the confirm is not
-                        // behind the overlay
-                        onSelect: () => {
-                          onClose();
-                          onDelete();
-                        },
-                      },
+                      manage
+                        ? {
+                            label: own ? 'Delete playlist' : 'Delete mirror',
+                            danger: true,
+                            separated: true,
+                            // 1148 closes first, then asks, so the confirm is not
+                            // behind the overlay
+                            onSelect: () => {
+                              onClose();
+                              onDelete();
+                            },
+                          }
+                        : {
+                            label: 'Leave playlist',
+                            danger: true,
+                            separated: true,
+                            onSelect: () => void leave(),
+                          },
                     ]}
                   />
                 ) : null}
@@ -1222,6 +1340,21 @@ export function MirroredDetailModal({
             &times;
           </button>
         </div>
+        {shareOpen ? (
+          <ShareSheet
+            playlistId={playlistId}
+            name={data.display_name || data.name || 'this playlist'}
+            onClose={() => setShareOpen(false)}
+            onChanged={(left) => {
+              if (left) {
+                onClose();
+                onLeft?.();
+              } else {
+                onRefresh();
+              }
+            }}
+          />
+        ) : null}
         {coverArtOpen ? (
           <CoverArtSheet
             playlistId={playlistId}
@@ -1306,6 +1439,7 @@ export function MirroredDetailModal({
                 key={`${track.position ?? index}-${track.track_name ?? ''}`}
                 track={track}
                 serverType={data.server_type}
+                addedBy={own && shared ? faceOf(track.added_by_profile_id) : undefined}
                 onPlay={() => void runPlay('play', index)}
                 edit={
                   editable

@@ -263,6 +263,12 @@ def put_profile_permissions(profile_id):
     try:
         body = _body()
         prof = _profile_or_404(profile_id)
+        if body.get("is_admin") is True and not P.is_admin_row(prof):
+            # making someone an admin: confirm it's you (core/security/step_up.py)
+            from core.security import step_up
+            refused = step_up.request_refusal()
+            if refused is not None:
+                return refused
         out = store.change_profile(get_database(), prof, body)
         if out.get("admin_changed"):
             # the same words the profiles route logs (api/user_profiles.py)

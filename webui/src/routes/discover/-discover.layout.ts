@@ -39,6 +39,9 @@ export type DiscoverSectionId =
   | 'listenbrainz'
   | 'deezer-editorial'
   | 'sin-charts'
+  | 'top-charts'
+  | 'music-news'
+  | 'further-out'
   | 'build-a-playlist';
 
 /** One entry: a full-width section, or a pair that renders two-up when both have content. */
@@ -71,8 +74,11 @@ export const DISCOVER_LAYOUT: DiscoverLayoutEntry[] = [
   single('mood-mixes-section'), //                                    moods, from your own albums
   single('adv-wave'), //                                              the dial
   pair('listening-recs-section', 'recommended-artists-section'), //   its two targets
+  single('further-out'), //                                           a step past them, the dial's reach
   single('discover-bylt-sections'), //                                because you listen
   single('sin-charts'), //                                            the network's weekly charts
+  single('top-charts'), //                                            your country's most played today
+  single('music-news'), //                                            stories about your artists
   pair('recent-releases', 'cache-genre-releases'), //                 new
   pair('seasonal-albums-section', 'cache-undiscovered'), //           own the gaps
   pair('cache-label-explorer', 'your-albums-section'),
@@ -123,6 +129,9 @@ export const SECTION_EMPTY_POLICY: Partial<Record<DiscoverSectionId, EmptyPolicy
   'your-artists-section': HIDE,
   // no MetaSync connected, or nothing charted yet: nothing to offer
   'sin-charts': HIDE,
+  'top-charts': emptyState('No chart for this country yet'),
+  'music-news': emptyState('No stories yet'),
+  'further-out': emptyState('Nothing further out yet: it builds from your recommendations'),
 
   // hideWhenEmpty absent → the controller default (false): stay and explain.
   'recent-releases': emptyState('No recent releases found'),
@@ -230,8 +239,11 @@ export const DEFAULT_SECTION_ZONE: Record<DiscoverSectionId, DiscoverZoneId> = {
   'adv-wave': 'for-you',
   'listening-recs-section': 'for-you',
   'recommended-artists-section': 'for-you',
+  'further-out': 'for-you',
   'discover-bylt-sections': 'for-you',
   'sin-charts': 'new-missing',
+  'top-charts': 'new-missing',
+  'music-news': 'new-missing',
   'recent-releases': 'new-missing',
   'cache-genre-releases': 'new-missing',
   'seasonal-albums-section': 'new-missing',

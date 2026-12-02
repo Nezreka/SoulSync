@@ -64,8 +64,9 @@ def fanart_images(mbid: str, api_key: str) -> Dict[str, List[str]]:
     if not mbid or not api_key:
         return {'photos': [], 'backgrounds': []}
     try:
-        response = requests.get(FANART_URL.format(mbid=mbid), params={'api_key': api_key},
-                                timeout=TIMEOUT)
+        from core.outage import call as outage_call
+        response = outage_call('fanart', requests.get, FANART_URL.format(mbid=mbid),
+                               params={'api_key': api_key}, timeout=TIMEOUT)
         if response.status_code == 404:
             return {'photos': [], 'backgrounds': []}
         response.raise_for_status()

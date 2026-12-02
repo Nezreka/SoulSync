@@ -505,6 +505,23 @@
       "asked": "guard-secret",
       "click": ["Save"]
     },
+    "#dlchain-album-own": {
+      "sel": "#dlchain-album-own",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "settings": {
+          "download_source": {
+            "album_hybrid_order": ["soulseek", "youtube", "qobuz"]
+          }
+        }
+      },
+      "asked": true,
+      "shows": ["download_source.album_hybrid_order"]
+    },
     "#audiobook-marketplace": {
       "sel": "#audiobook-marketplace",
       "kind": "select",
@@ -862,7 +879,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"6\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"6\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -3224,7 +3241,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"off\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"off\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -3243,7 +3260,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":true}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":true}"
           }
         ]
       },
@@ -3660,7 +3677,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"21\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"21\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -5130,7 +5147,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"guard-probe\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"guard-probe\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -5149,7 +5166,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode-guard\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode-guard\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -5168,7 +5185,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"guard-probe\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"guard-probe\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -5187,7 +5204,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"delete\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"delete\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -5206,7 +5223,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"guard-probe\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"guard-probe\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -7002,7 +7019,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":false,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":false,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -7021,7 +7038,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":true,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":true,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -7040,7 +7057,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":false,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":false,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -7263,11 +7280,30 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"move\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"move\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
       "asked": "move",
+      "showsEndpoint": "/api/video/organization"
+    },
+    "#vo-hardlinks": {
+      "sel": "#vo-hardlinks",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": true,
+      "to": false,
+      "saves": {
+        "requests": [
+          {
+            "method": "POST",
+            "url": "/api/video/organization",
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":false,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+          }
+        ]
+      },
+      "asked": false,
       "showsEndpoint": "/api/video/organization"
     },
     "#vo-verify": {
@@ -7282,7 +7318,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":false,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":false,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -7301,7 +7337,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":false,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":false,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -7320,7 +7356,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":false,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":false,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -7339,7 +7375,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"15\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"15\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -7358,7 +7394,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"guard-probe\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"guard-probe\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -7377,7 +7413,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":false,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":false,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -7396,7 +7432,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,fr\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,fr\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -7415,7 +7451,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"off\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"off\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -7434,7 +7470,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":true,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":true,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -7453,7 +7489,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":false,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":false,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -7472,7 +7508,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":false,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":false,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -7491,7 +7527,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":true,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":true,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -7510,7 +7546,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":true,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":true,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -7529,7 +7565,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"tiny\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"tiny\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           },
           {
             "method": "POST",
@@ -7554,7 +7590,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":false,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":false,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -7573,7 +7609,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":25,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":25,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -7592,7 +7628,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":false,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":false,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -7611,7 +7647,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"cpu\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"cpu\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -7630,7 +7666,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":true,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":true,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -7649,7 +7685,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":31,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":31,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -7668,7 +7704,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":21,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":21,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -7687,7 +7723,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":16,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":16,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -7706,7 +7742,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":31,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":31,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -7725,7 +7761,7 @@
           {
             "method": "POST",
             "url": "/api/video/organization",
-            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":11,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+            "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":11,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
           }
         ]
       },
@@ -8642,6 +8678,23 @@
       "asked": "guard-probe",
       "shows": ["security.oidc_client_id"]
     },
+    "#security-oidc-public-client": {
+      "sel": "#security-oidc-public-client",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "settings": {
+          "security": {
+            "oidc_public_client": true
+          }
+        }
+      },
+      "asked": true,
+      "shows": ["security.oidc_public_client"]
+    },
     "#security-oidc-client-secret": {
       "sel": "#security-oidc-client-secret",
       "kind": "text",
@@ -8778,6 +8831,51 @@
       "asked": "guard-probe",
       "shows": ["security.oidc_redirect_uri"]
     },
+    "#security-oidc-admin-groups-enabled": {
+      "sel": "#security-oidc-admin-groups-enabled",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "settings": {
+          "security": {
+            "oidc_admin_groups_enabled": true
+          }
+        }
+      },
+      "asked": true,
+      "shows": ["security.oidc_admin_groups_enabled"]
+    },
+    "#security-oidc-admin-groups": {
+      "sel": "#security-oidc-admin-groups",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": null,
+      "saves": null,
+      "disabled": true,
+      "noSave": "the admin groups box is off until Admins by group is on: it saves once that switch is"
+    },
+    "#security-oidc-logout-at-provider": {
+      "sel": "#security-oidc-logout-at-provider",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": true,
+      "to": false,
+      "saves": {
+        "settings": {
+          "security": {
+            "oidc_logout_at_provider": false
+          }
+        }
+      },
+      "asked": false,
+      "shows": ["security.oidc_logout_at_provider"]
+    },
     "#security-oidc-only": {
       "sel": "#security-oidc-only",
       "kind": "checkbox",
@@ -8846,6 +8944,74 @@
       "asked": "guard-probe",
       "shows": ["security.auth_proxy_trusted"]
     },
+    "#security-auth-proxy-auto-create": {
+      "sel": "#security-auth-proxy-auto-create",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "settings": {
+          "security": {
+            "auth_proxy_auto_create": true
+          }
+        }
+      },
+      "asked": true,
+      "shows": ["security.auth_proxy_auto_create"]
+    },
+    "#security-auth-proxy-groups-header": {
+      "sel": "#security-auth-proxy-groups-header",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": "guard-probe",
+      "saves": {
+        "settings": {
+          "security": {
+            "auth_proxy_groups_header": "guard-probe"
+          }
+        }
+      },
+      "asked": "guard-probe",
+      "shows": ["security.auth_proxy_groups_header"]
+    },
+    "#security-auth-proxy-admin-groups": {
+      "sel": "#security-auth-proxy-admin-groups",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": "guard-probe",
+      "saves": {
+        "settings": {
+          "security": {
+            "auth_proxy_admin_groups": "guard-probe"
+          }
+        }
+      },
+      "asked": "guard-probe",
+      "shows": ["security.auth_proxy_admin_groups"]
+    },
+    "#security-auth-proxy-logout-url": {
+      "sel": "#security-auth-proxy-logout-url",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": "http://guard.example:4321",
+      "saves": {
+        "settings": {
+          "security": {
+            "auth_proxy_logout_url": "http://guard.example:4321"
+          }
+        }
+      },
+      "asked": "http://guard.example:4321",
+      "shows": ["security.auth_proxy_logout_url"]
+    },
     "#security-cors-origins": {
       "sel": "#security-cors-origins",
       "kind": "text",
@@ -8862,6 +9028,23 @@
       },
       "asked": "http://guard.example:4321",
       "shows": ["security.cors_origins"]
+    },
+    "#security-step-up-minutes": {
+      "sel": "#security-step-up-minutes",
+      "kind": "select",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "15",
+      "to": "5",
+      "saves": {
+        "settings": {
+          "security": {
+            "step_up_minutes": 5
+          }
+        }
+      },
+      "asked": "5",
+      "shows": ["security.step_up_minutes"]
     },
     "#api-key-label": {
       "sel": "#api-key-label",
@@ -8900,6 +9083,23 @@
       },
       "asked": "admin",
       "click": ["Generate key"]
+    },
+    "#security-profile-api-keys": {
+      "sel": "#security-profile-api-keys",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "settings": {
+          "security": {
+            "profile_api_keys": true
+          }
+        }
+      },
+      "asked": true,
+      "shows": ["security.profile_api_keys"]
     },
     "#mcp-enabled": {
       "sel": "#mcp-enabled",
@@ -9068,6 +9268,28 @@
         }
       },
       "asked": true
+    },
+    "#bundle-include-key": {
+      "sel": "#bundle-include-key",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": null,
+      "saves": null,
+      "disabled": true,
+      "noSave": "the key switch for the one-file backup download: read when Download is pressed, never saved"
+    },
+    "input[type=\"file\"][aria-label=\"Backup file\"]": {
+      "sel": "input[type=\"file\"][aria-label=\"Backup file\"]",
+      "weak": "context",
+      "kind": "file",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": null,
+      "saves": null,
+      "noSave": "the backup file picker: it uploads a file to restore and saves no setting"
     },
     "#sa-upload-mbps": {
       "sel": "#sa-upload-mbps",
@@ -10476,7 +10698,7 @@
           {
             "method": "POST",
             "url": "/api/video/notifications",
-            "body": "{\"id\":4,\"name\":\"Discord-guard\",\"type\":\"discord\",\"url\":\"https://d/hook\",\"token\":\"\",\"chat_id\":\"\",\"enabled\":true,\"events\":[\"video_download_completed\"]}"
+            "body": "{\"id\":4,\"name\":\"Discord-guard\",\"type\":\"discord\",\"url\":\"https://d/hook\",\"token\":\"\",\"chat_id\":\"\",\"server\":\"\",\"topic\":\"\",\"priority\":\"\",\"enabled\":true,\"events\":[\"video_download_completed\"]}"
           }
         ]
       },
@@ -10496,7 +10718,7 @@
           {
             "method": "POST",
             "url": "/api/video/notifications",
-            "body": "{\"id\":4,\"name\":\"Discord\",\"type\":\"webhook\",\"url\":\"https://d/hook\",\"token\":\"\",\"chat_id\":\"\",\"enabled\":true,\"events\":[\"video_download_completed\"]}"
+            "body": "{\"id\":4,\"name\":\"Discord\",\"type\":\"webhook\",\"url\":\"https://d/hook\",\"token\":\"\",\"chat_id\":\"\",\"server\":\"\",\"topic\":\"\",\"priority\":\"\",\"enabled\":true,\"events\":[\"video_download_completed\"]}"
           }
         ]
       },
@@ -10516,7 +10738,7 @@
           {
             "method": "POST",
             "url": "/api/video/notifications",
-            "body": "{\"id\":4,\"name\":\"Discord\",\"type\":\"discord\",\"url\":\"https://d/hook\",\"token\":\"\",\"chat_id\":\"\",\"enabled\":false,\"events\":[\"video_download_completed\"]}"
+            "body": "{\"id\":4,\"name\":\"Discord\",\"type\":\"discord\",\"url\":\"https://d/hook\",\"token\":\"\",\"chat_id\":\"\",\"server\":\"\",\"topic\":\"\",\"priority\":\"\",\"enabled\":false,\"events\":[\"video_download_completed\"]}"
           }
         ]
       },
@@ -10536,15 +10758,36 @@
           {
             "method": "POST",
             "url": "/api/video/notifications",
-            "body": "{\"id\":4,\"name\":\"Discord\",\"type\":\"discord\",\"url\":\"http://guard.example:4321\",\"token\":\"\",\"chat_id\":\"\",\"enabled\":true,\"events\":[\"video_download_completed\"]}"
+            "body": "{\"id\":4,\"name\":\"Discord\",\"type\":\"discord\",\"url\":\"http://guard.example:4321\",\"token\":\"\",\"chat_id\":\"\",\"server\":\"\",\"topic\":\"\",\"priority\":\"\",\"enabled\":true,\"events\":[\"video_download_completed\"]}"
           }
         ]
       },
       "asked": "http://guard.example:4321",
       "showsEndpoint": "/api/video/notifications"
     },
-    "[data-vq-notify=\"4\"] input[data-vq-nt-f=\"token\"]": {
-      "sel": "[data-vq-notify=\"4\"] input[data-vq-nt-f=\"token\"]",
+    "[data-vq-notify=\"4\"] input[data-vq-nt-f=\"server\"]": {
+      "sel": "[data-vq-notify=\"4\"] input[data-vq-nt-f=\"server\"]",
+      "weak": "row",
+      "kind": "text",
+      "only": "video",
+      "sides": ["video"],
+      "scenario": "video",
+      "from": "",
+      "to": "http://guard.example:4321",
+      "saves": {
+        "requests": [
+          {
+            "method": "POST",
+            "url": "/api/video/notifications",
+            "body": "{\"id\":4,\"name\":\"Discord\",\"type\":\"discord\",\"url\":\"https://d/hook\",\"token\":\"\",\"chat_id\":\"\",\"server\":\"http://guard.example:4321\",\"topic\":\"\",\"priority\":\"\",\"enabled\":true,\"events\":[\"video_download_completed\"]}"
+          }
+        ]
+      },
+      "asked": "http://guard.example:4321",
+      "showsEndpoint": "/api/video/notifications"
+    },
+    "[data-vq-notify=\"4\"] input[data-vq-nt-f=\"topic\"]": {
+      "sel": "[data-vq-notify=\"4\"] input[data-vq-nt-f=\"topic\"]",
       "weak": "row",
       "kind": "text",
       "sides": ["video"],
@@ -10556,7 +10799,28 @@
           {
             "method": "POST",
             "url": "/api/video/notifications",
-            "body": "{\"id\":4,\"name\":\"Discord\",\"type\":\"discord\",\"url\":\"https://d/hook\",\"token\":\"guard-probe\",\"chat_id\":\"\",\"enabled\":true,\"events\":[\"video_download_completed\"]}"
+            "body": "{\"id\":4,\"name\":\"Discord\",\"type\":\"discord\",\"url\":\"https://d/hook\",\"token\":\"\",\"chat_id\":\"\",\"server\":\"\",\"topic\":\"guard-probe\",\"priority\":\"\",\"enabled\":true,\"events\":[\"video_download_completed\"]}"
+          }
+        ]
+      },
+      "asked": "guard-probe",
+      "showsEndpoint": "/api/video/notifications"
+    },
+    "input[data-vq-nt-f=\"token\"][type=\"text\"][aria-label=\"Token\"][placeholder=\"Token\"]": {
+      "sel": "input[data-vq-nt-f=\"token\"][type=\"text\"][aria-label=\"Token\"][placeholder=\"Token\"]",
+      "weak": "context",
+      "kind": "text",
+      "only": "video",
+      "sides": ["video"],
+      "scenario": "video",
+      "from": "",
+      "to": "guard-probe",
+      "saves": {
+        "requests": [
+          {
+            "method": "POST",
+            "url": "/api/video/notifications",
+            "body": "{\"id\":4,\"name\":\"Discord\",\"type\":\"discord\",\"url\":\"https://d/hook\",\"token\":\"guard-probe\",\"chat_id\":\"\",\"server\":\"\",\"topic\":\"\",\"priority\":\"\",\"enabled\":true,\"events\":[\"video_download_completed\"]}"
           }
         ]
       },
@@ -10576,7 +10840,28 @@
           {
             "method": "POST",
             "url": "/api/video/notifications",
-            "body": "{\"id\":4,\"name\":\"Discord\",\"type\":\"discord\",\"url\":\"https://d/hook\",\"token\":\"\",\"chat_id\":\"guard-probe\",\"enabled\":true,\"events\":[\"video_download_completed\"]}"
+            "body": "{\"id\":4,\"name\":\"Discord\",\"type\":\"discord\",\"url\":\"https://d/hook\",\"token\":\"\",\"chat_id\":\"guard-probe\",\"server\":\"\",\"topic\":\"\",\"priority\":\"\",\"enabled\":true,\"events\":[\"video_download_completed\"]}"
+          }
+        ]
+      },
+      "asked": "guard-probe",
+      "showsEndpoint": "/api/video/notifications"
+    },
+    "[data-vq-notify=\"4\"] input[data-vq-nt-f=\"priority\"]": {
+      "sel": "[data-vq-notify=\"4\"] input[data-vq-nt-f=\"priority\"]",
+      "weak": "row",
+      "kind": "text",
+      "only": "video",
+      "sides": ["video"],
+      "scenario": "video",
+      "from": "",
+      "to": "guard-probe",
+      "saves": {
+        "requests": [
+          {
+            "method": "POST",
+            "url": "/api/video/notifications",
+            "body": "{\"id\":4,\"name\":\"Discord\",\"type\":\"discord\",\"url\":\"https://d/hook\",\"token\":\"\",\"chat_id\":\"\",\"server\":\"\",\"topic\":\"\",\"priority\":\"guard-probe\",\"enabled\":true,\"events\":[\"video_download_completed\"]}"
           }
         ]
       },
@@ -10596,7 +10881,7 @@
           {
             "method": "POST",
             "url": "/api/video/notifications",
-            "body": "{\"id\":4,\"name\":\"Discord\",\"type\":\"discord\",\"url\":\"https://d/hook\",\"token\":\"\",\"chat_id\":\"\",\"enabled\":true,\"events\":[]}"
+            "body": "{\"id\":4,\"name\":\"Discord\",\"type\":\"discord\",\"url\":\"https://d/hook\",\"token\":\"\",\"chat_id\":\"\",\"server\":\"\",\"topic\":\"\",\"priority\":\"\",\"enabled\":true,\"events\":[]}"
           }
         ]
       },
@@ -10616,7 +10901,7 @@
           {
             "method": "POST",
             "url": "/api/video/notifications",
-            "body": "{\"id\":4,\"name\":\"Discord\",\"type\":\"discord\",\"url\":\"https://d/hook\",\"token\":\"\",\"chat_id\":\"\",\"enabled\":true,\"events\":[\"video_download_completed\",\"video_upgrade_completed\"]}"
+            "body": "{\"id\":4,\"name\":\"Discord\",\"type\":\"discord\",\"url\":\"https://d/hook\",\"token\":\"\",\"chat_id\":\"\",\"server\":\"\",\"topic\":\"\",\"priority\":\"\",\"enabled\":true,\"events\":[\"video_download_completed\",\"video_upgrade_completed\"]}"
           }
         ]
       },
@@ -10636,7 +10921,7 @@
           {
             "method": "POST",
             "url": "/api/video/notifications",
-            "body": "{\"id\":4,\"name\":\"Discord\",\"type\":\"discord\",\"url\":\"https://d/hook\",\"token\":\"\",\"chat_id\":\"\",\"enabled\":true,\"events\":[\"video_download_completed\",\"video_download_failed\"]}"
+            "body": "{\"id\":4,\"name\":\"Discord\",\"type\":\"discord\",\"url\":\"https://d/hook\",\"token\":\"\",\"chat_id\":\"\",\"server\":\"\",\"topic\":\"\",\"priority\":\"\",\"enabled\":true,\"events\":[\"video_download_completed\",\"video_download_failed\"]}"
           }
         ]
       },
@@ -10656,7 +10941,7 @@
           {
             "method": "POST",
             "url": "/api/video/notifications",
-            "body": "{\"id\":4,\"name\":\"Discord\",\"type\":\"discord\",\"url\":\"https://d/hook\",\"token\":\"\",\"chat_id\":\"\",\"enabled\":true,\"events\":[\"video_download_completed\",\"video_watchlist_added\"]}"
+            "body": "{\"id\":4,\"name\":\"Discord\",\"type\":\"discord\",\"url\":\"https://d/hook\",\"token\":\"\",\"chat_id\":\"\",\"server\":\"\",\"topic\":\"\",\"priority\":\"\",\"enabled\":true,\"events\":[\"video_download_completed\",\"video_watchlist_added\"]}"
           }
         ]
       },
@@ -10676,7 +10961,7 @@
           {
             "method": "POST",
             "url": "/api/video/notifications",
-            "body": "{\"id\":5,\"name\":\"TG-guard\",\"type\":\"telegram\",\"url\":\"\",\"token\":\"tok\",\"chat_id\":\"42\",\"enabled\":false,\"events\":[]}"
+            "body": "{\"id\":5,\"name\":\"TG-guard\",\"type\":\"telegram\",\"url\":\"\",\"token\":\"tok\",\"chat_id\":\"42\",\"server\":\"\",\"topic\":\"\",\"priority\":\"\",\"enabled\":false,\"events\":[]}"
           }
         ]
       },
@@ -10696,7 +10981,7 @@
           {
             "method": "POST",
             "url": "/api/video/notifications",
-            "body": "{\"id\":5,\"name\":\"TG\",\"type\":\"discord\",\"url\":\"\",\"token\":\"tok\",\"chat_id\":\"42\",\"enabled\":false,\"events\":[]}"
+            "body": "{\"id\":5,\"name\":\"TG\",\"type\":\"discord\",\"url\":\"\",\"token\":\"tok\",\"chat_id\":\"42\",\"server\":\"\",\"topic\":\"\",\"priority\":\"\",\"enabled\":false,\"events\":[]}"
           }
         ]
       },
@@ -10716,7 +11001,7 @@
           {
             "method": "POST",
             "url": "/api/video/notifications",
-            "body": "{\"id\":5,\"name\":\"TG\",\"type\":\"telegram\",\"url\":\"\",\"token\":\"tok\",\"chat_id\":\"42\",\"enabled\":true,\"events\":[]}"
+            "body": "{\"id\":5,\"name\":\"TG\",\"type\":\"telegram\",\"url\":\"\",\"token\":\"tok\",\"chat_id\":\"42\",\"server\":\"\",\"topic\":\"\",\"priority\":\"\",\"enabled\":true,\"events\":[]}"
           }
         ]
       },
@@ -10736,17 +11021,59 @@
           {
             "method": "POST",
             "url": "/api/video/notifications",
-            "body": "{\"id\":5,\"name\":\"TG\",\"type\":\"telegram\",\"url\":\"guard-probe\",\"token\":\"tok\",\"chat_id\":\"42\",\"enabled\":false,\"events\":[]}"
+            "body": "{\"id\":5,\"name\":\"TG\",\"type\":\"telegram\",\"url\":\"guard-probe\",\"token\":\"tok\",\"chat_id\":\"42\",\"server\":\"\",\"topic\":\"\",\"priority\":\"\",\"enabled\":false,\"events\":[]}"
           }
         ]
       },
       "asked": "guard-probe",
       "showsEndpoint": "/api/video/notifications"
     },
-    "[data-vq-notify=\"5\"] input[data-vq-nt-f=\"token\"]": {
-      "sel": "[data-vq-notify=\"5\"] input[data-vq-nt-f=\"token\"]",
+    "[data-vq-notify=\"5\"] input[data-vq-nt-f=\"server\"]": {
+      "sel": "[data-vq-notify=\"5\"] input[data-vq-nt-f=\"server\"]",
       "weak": "row",
       "kind": "text",
+      "sides": ["video"],
+      "scenario": "video",
+      "from": "",
+      "to": "http://guard.example:4321",
+      "saves": {
+        "requests": [
+          {
+            "method": "POST",
+            "url": "/api/video/notifications",
+            "body": "{\"id\":5,\"name\":\"TG\",\"type\":\"telegram\",\"url\":\"\",\"token\":\"tok\",\"chat_id\":\"42\",\"server\":\"http://guard.example:4321\",\"topic\":\"\",\"priority\":\"\",\"enabled\":false,\"events\":[]}"
+          }
+        ]
+      },
+      "asked": "http://guard.example:4321",
+      "showsEndpoint": "/api/video/notifications"
+    },
+    "[data-vq-notify=\"5\"] input[data-vq-nt-f=\"topic\"]": {
+      "sel": "[data-vq-notify=\"5\"] input[data-vq-nt-f=\"topic\"]",
+      "weak": "row",
+      "kind": "text",
+      "only": "video",
+      "sides": ["video"],
+      "scenario": "video",
+      "from": "",
+      "to": "guard-probe",
+      "saves": {
+        "requests": [
+          {
+            "method": "POST",
+            "url": "/api/video/notifications",
+            "body": "{\"id\":5,\"name\":\"TG\",\"type\":\"telegram\",\"url\":\"\",\"token\":\"tok\",\"chat_id\":\"42\",\"server\":\"\",\"topic\":\"guard-probe\",\"priority\":\"\",\"enabled\":false,\"events\":[]}"
+          }
+        ]
+      },
+      "asked": "guard-probe",
+      "showsEndpoint": "/api/video/notifications"
+    },
+    "input[data-vq-nt-f=\"token\"][type=\"text\"][aria-label=\"Bot token\"][placeholder=\"Bot token\"]": {
+      "sel": "input[data-vq-nt-f=\"token\"][type=\"text\"][aria-label=\"Bot token\"][placeholder=\"Bot token\"]",
+      "weak": "context",
+      "kind": "text",
+      "only": "video",
       "sides": ["video"],
       "scenario": "video",
       "from": "tok",
@@ -10756,7 +11083,7 @@
           {
             "method": "POST",
             "url": "/api/video/notifications",
-            "body": "{\"id\":5,\"name\":\"TG\",\"type\":\"telegram\",\"url\":\"\",\"token\":\"tok-guard\",\"chat_id\":\"42\",\"enabled\":false,\"events\":[]}"
+            "body": "{\"id\":5,\"name\":\"TG\",\"type\":\"telegram\",\"url\":\"\",\"token\":\"tok-guard\",\"chat_id\":\"42\",\"server\":\"\",\"topic\":\"\",\"priority\":\"\",\"enabled\":false,\"events\":[]}"
           }
         ]
       },
@@ -10776,11 +11103,32 @@
           {
             "method": "POST",
             "url": "/api/video/notifications",
-            "body": "{\"id\":5,\"name\":\"TG\",\"type\":\"telegram\",\"url\":\"\",\"token\":\"tok\",\"chat_id\":\"43\",\"enabled\":false,\"events\":[]}"
+            "body": "{\"id\":5,\"name\":\"TG\",\"type\":\"telegram\",\"url\":\"\",\"token\":\"tok\",\"chat_id\":\"43\",\"server\":\"\",\"topic\":\"\",\"priority\":\"\",\"enabled\":false,\"events\":[]}"
           }
         ]
       },
       "asked": "43",
+      "showsEndpoint": "/api/video/notifications"
+    },
+    "[data-vq-notify=\"5\"] input[data-vq-nt-f=\"priority\"]": {
+      "sel": "[data-vq-notify=\"5\"] input[data-vq-nt-f=\"priority\"]",
+      "weak": "row",
+      "kind": "text",
+      "only": "video",
+      "sides": ["video"],
+      "scenario": "video",
+      "from": "",
+      "to": "guard-probe",
+      "saves": {
+        "requests": [
+          {
+            "method": "POST",
+            "url": "/api/video/notifications",
+            "body": "{\"id\":5,\"name\":\"TG\",\"type\":\"telegram\",\"url\":\"\",\"token\":\"tok\",\"chat_id\":\"42\",\"server\":\"\",\"topic\":\"\",\"priority\":\"guard-probe\",\"enabled\":false,\"events\":[]}"
+          }
+        ]
+      },
+      "asked": "guard-probe",
       "showsEndpoint": "/api/video/notifications"
     },
     "[data-vq-notify=\"5\"] input[data-vq-nt-ev=\"video_download_completed\"]": {
@@ -10796,7 +11144,7 @@
           {
             "method": "POST",
             "url": "/api/video/notifications",
-            "body": "{\"id\":5,\"name\":\"TG\",\"type\":\"telegram\",\"url\":\"\",\"token\":\"tok\",\"chat_id\":\"42\",\"enabled\":false,\"events\":[\"video_download_completed\"]}"
+            "body": "{\"id\":5,\"name\":\"TG\",\"type\":\"telegram\",\"url\":\"\",\"token\":\"tok\",\"chat_id\":\"42\",\"server\":\"\",\"topic\":\"\",\"priority\":\"\",\"enabled\":false,\"events\":[\"video_download_completed\"]}"
           }
         ]
       },
@@ -10816,7 +11164,7 @@
           {
             "method": "POST",
             "url": "/api/video/notifications",
-            "body": "{\"id\":5,\"name\":\"TG\",\"type\":\"telegram\",\"url\":\"\",\"token\":\"tok\",\"chat_id\":\"42\",\"enabled\":false,\"events\":[\"video_upgrade_completed\"]}"
+            "body": "{\"id\":5,\"name\":\"TG\",\"type\":\"telegram\",\"url\":\"\",\"token\":\"tok\",\"chat_id\":\"42\",\"server\":\"\",\"topic\":\"\",\"priority\":\"\",\"enabled\":false,\"events\":[\"video_upgrade_completed\"]}"
           }
         ]
       },
@@ -10836,7 +11184,7 @@
           {
             "method": "POST",
             "url": "/api/video/notifications",
-            "body": "{\"id\":5,\"name\":\"TG\",\"type\":\"telegram\",\"url\":\"\",\"token\":\"tok\",\"chat_id\":\"42\",\"enabled\":false,\"events\":[\"video_download_failed\"]}"
+            "body": "{\"id\":5,\"name\":\"TG\",\"type\":\"telegram\",\"url\":\"\",\"token\":\"tok\",\"chat_id\":\"42\",\"server\":\"\",\"topic\":\"\",\"priority\":\"\",\"enabled\":false,\"events\":[\"video_download_failed\"]}"
           }
         ]
       },
@@ -10856,7 +11204,7 @@
           {
             "method": "POST",
             "url": "/api/video/notifications",
-            "body": "{\"id\":5,\"name\":\"TG\",\"type\":\"telegram\",\"url\":\"\",\"token\":\"tok\",\"chat_id\":\"42\",\"enabled\":false,\"events\":[\"video_watchlist_added\"]}"
+            "body": "{\"id\":5,\"name\":\"TG\",\"type\":\"telegram\",\"url\":\"\",\"token\":\"tok\",\"chat_id\":\"42\",\"server\":\"\",\"topic\":\"\",\"priority\":\"\",\"enabled\":false,\"events\":[\"video_watchlist_added\"]}"
           }
         ]
       },
@@ -12082,7 +12430,7 @@
               {
                 "method": "POST",
                 "url": "/api/video/organization",
-                "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"opensubtitles\",\"subdl\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+                "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"opensubtitles\",\"subdl\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
               }
             ]
           }
@@ -12095,7 +12443,7 @@
               {
                 "method": "POST",
                 "url": "/api/video/organization",
-                "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+                "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
               }
             ]
           }
@@ -12108,7 +12456,7 @@
               {
                 "method": "POST",
                 "url": "/api/video/organization",
-                "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
+                "body": "{\"movie_template\":\"\",\"episode_template\":\"$series/Season $season/$series - S$seasonE$episode\",\"anime_episode_template\":\"\",\"youtube_template\":\"\",\"transfer_mode\":\"copy\",\"colon_replacement\":\"smart\",\"verify_with_ffprobe\":true,\"replace_existing\":true,\"carry_subtitles\":true,\"torrent_hardlinks\":true,\"save_artwork\":false,\"write_nfo\":true,\"download_subtitles\":true,\"subtitle_langs\":\"en,es\",\"subtitle_provider_order\":[\"subdl\",\"opensubtitles\"],\"subtitle_min_score\":30,\"subtitle_daily_quota\":20,\"subtitle_upgrade_min_delta\":15,\"subtitle_worker_interval_min\":30,\"subtitle_worker_batch\":10,\"subtitle_hi_forced\":\"prefer_hi\",\"subtitle_forced\":false,\"subtitle_use_embedded\":true,\"subtitle_ignore_pgs\":true,\"subtitle_ignore_vobsub\":false,\"subtitle_ignore_ass\":false,\"subtitle_autosync\":false,\"whisper_enabled\":true,\"whisper_model\":\"base\",\"whisper_device\":\"auto\",\"ai_subs_wait_hours\":24,\"ai_subs_pause_while_watching\":true,\"ai_subs_threads\":0,\"whisper_model_downloaded\":true,\"whisper_model_path\":\"/models/base\",\"whisper_model_size_bytes\":145000000,\"whisper_model_downloaded_at\":\"2026-11-01T10:00:00\",\"recycle_deletes\":true,\"recycle_keep_days\":\"14\",\"recycle_path\":\"\",\"min_free_disk_gb\":\"20\",\"youtube_follow_count\":\"5\",\"youtube_sponsorblock\":\"mark\",\"youtube_embed_subs\":false}"
               }
             ]
           }
@@ -12910,6 +13258,13 @@
       "anchor": "dlchain-panel",
       "count": 1,
       "sides": ["music"],
+      "scenario": "music"
+    },
+    "#stg-view-downloads-sources \"More about this setting\"": {
+      "label": "More about this setting",
+      "anchor": "stg-view-downloads-sources",
+      "count": 1,
+      "sides": ["music", "video"],
       "scenario": "music"
     },
     "#audiobook-download-options \"More about this setting\"": {
@@ -14185,6 +14540,12 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#lidarr-import-look": {
+      "id": "lidarr-import-look",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#secondary-library \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "secondary-library",
@@ -14833,7 +15194,7 @@
     "#stg-library-import-video \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-library-import-video",
-      "count": 3,
+      "count": 4,
       "sides": ["music", "video"],
       "scenario": "music"
     },
@@ -15184,21 +15545,21 @@
     "#security-oidc-provider \"Copy\"": {
       "label": "Copy",
       "anchor": "security-oidc-provider",
-      "count": 1,
-      "sides": ["music", "video"],
-      "scenario": "music"
-    },
-    "#security-oidc-provider \"More options· 5 · icon, required group, groups claim, scopes, callback override\"": {
-      "label": "More options· 5 · icon, required group, groups claim, scopes, callback override",
-      "anchor": "security-oidc-provider",
-      "count": 1,
+      "count": 2,
       "sides": ["music", "video"],
       "scenario": "music"
     },
     "#security-oidc-provider \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "security-oidc-provider",
-      "count": 3,
+      "count": 5,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#security-oidc-provider \"More options· 8 · icon, required group, groups claim, scopes, callback override,\"": {
+      "label": "More options· 8 · icon, required group, groups claim, scopes, callback override,",
+      "anchor": "security-oidc-provider",
+      "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
     },
@@ -15229,6 +15590,20 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#security-auth-proxy-profiles \"More about this setting\"": {
+      "label": "More about this setting",
+      "anchor": "security-auth-proxy-profiles",
+      "count": 5,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#security-auth-proxy-group-templates \"Add a group\"": {
+      "label": "Add a group",
+      "anchor": "security-auth-proxy-group-templates",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#api-keys-list \"Revoke Bot\"": {
       "label": "Revoke Bot",
       "anchor": "api-keys-list",
@@ -15246,7 +15621,7 @@
     "#stg-view-advanced-api \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-view-advanced-api",
-      "count": 5,
+      "count": 6,
       "sides": ["music", "video"],
       "scenario": "music"
     },
@@ -15335,6 +15710,27 @@
     },
     "#stg-view-advanced-backups \"Check now\"": {
       "label": "Check now",
+      "anchor": "stg-view-advanced-backups",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-view-advanced-backups \"More about this setting\"": {
+      "label": "More about this setting",
+      "anchor": "stg-view-advanced-backups",
+      "count": 3,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-view-advanced-backups \"Download\"": {
+      "label": "Download",
+      "anchor": "stg-view-advanced-backups",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-view-advanced-backups \"Choose a file\"": {
+      "label": "Choose a file",
       "anchor": "stg-view-advanced-backups",
       "count": 1,
       "sides": ["music", "video"],

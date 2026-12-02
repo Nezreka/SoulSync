@@ -30,6 +30,7 @@ from core.library2.duplicate_review import NEEDS_YOU_SQL as _NEEDS_YOU_SQL
 from core.repair_jobs import get_all_jobs
 from core.repair_jobs.base import JobContext, JobResult, RepairJob
 from utils.logging_config import get_logger
+from utils.log_context import with_job
 
 logger = get_logger("repair_worker")
 
@@ -1633,6 +1634,7 @@ class RepairWorker:
                 'job_id': self._current_job_id,
                 'display_name': self._current_job_name,
                 'progress': job_progress,
+                'started_at': getattr(self, '_current_job_started', None),
             }
             # Include per-job progress in the overall progress for tooltip display
             if job_progress.get('total', 0) > 0:
@@ -1710,6 +1712,7 @@ class RepairWorker:
 
         logger.info("Repair worker thread finished")
 
+    @with_job("repair", lambda self, job_id, *a, **k: job_id)
     def _run_job(self, job_id: str, forced: bool = False):
         """Execute a single job and record the run.
 
@@ -1725,6 +1728,8 @@ class RepairWorker:
 
         self._current_job_id = job_id
         self._current_job_name = job.display_name
+        # the tasks view reads how long this run has gone (core/tasks.py)
+        self._current_job_started = time.time()
         self._current_progress = {'scanned': 0, 'total': 0, 'percent': 0}
         self._cancel_current_job.clear()   # fresh per run — a prior stop must not leak here
 
@@ -1866,6 +1871,7 @@ class RepairWorker:
                 scanned, total, report=_report_progress),
             report_progress=_report_progress,
             report_change=_report_change,
+            outage_services=tuple(getattr(job, 'outage_services', ()) or ()),
         )
 
         start_time = time.time()
@@ -2242,6 +2248,14 @@ class RepairWorker:
                     ``findings_created`` on True, so the badge and scan log
                     report REAL new findings.
         """
+        # a file in a read-only library folder: a fix that changes it can never
+        # be applied (core/library/read_only.py), so it isn't raised
+        try:
+            from core.library.read_only import skips_finding
+            if skips_finding(finding_type, file_path):
+                return False
+        except Exception as e:  # noqa: BLE001 - the guard still refuses the write
+            logger.debug("read-only finding check failed: %s", e)
         conn = None
         try:
             conn = self.db._get_connection()

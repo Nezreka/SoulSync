@@ -43,7 +43,8 @@ describe('dial with its real persistence controller', () => {
     await act(() => vi.advanceTimersByTimeAsync(320));
     expect(fetch).toHaveBeenCalledOnce();
     expect(JSON.parse(fetch.mock.calls[0]![1].body)).toEqual({ value: 0.4 });
-    expect(refetch).toHaveBeenCalledTimes(2);
+    // listening recs, similar artists and further out
+    expect(refetch).toHaveBeenCalledTimes(3);
   });
 
   it('a rejected save restores the last acknowledged preference', async () => {

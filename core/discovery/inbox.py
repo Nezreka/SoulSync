@@ -10,7 +10,9 @@ Sources, each independent (one failing never blanks the rest):
 - concert: a watchlist artist playing soon, when Ticketmaster is set up.
 - artist_news: what a registered news provider said about a watchlist
   artist in the last 30 days. No provider registered means the source is
-  "off", not failed.
+  "off", not failed. music news (core/discovery/news.py) is one, and it
+  answers for the whole profile at once (for_profile): stories about the
+  watchlist and the artists played most.
 
 States per profile: unread, saved, dismissed, added. A refresh adds new items
 as unread and never resets a state someone chose. "Added" is observed, not
@@ -24,6 +26,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
@@ -134,7 +137,8 @@ def _visible(database, profile_id: int, rows: List[Dict[str, Any]]) -> List[Dict
     hidden = BlockedArtists.load(database, profile_id)
     if hidden.is_empty:
         return rows
-    return [r for r in rows if not hidden.blocks_work(
+    hidden.prime(r.get('artist_name') for r in rows)
+    return [r for r in rows if not hidden.hides(
         {'artist_name': r.get('artist_name'), 'name': r.get('title')})]
 
 
@@ -241,6 +245,10 @@ def collect_concerts(database, profile_id: int,
     ``country`` keeps it to one country (None reads the setting, '' means
     anywhere)."""
     from core import concerts_client
+    if lookup is None:
+        nearby = _collect_area_concerts(database, profile_id)
+        if nearby is not False:
+            return nearby
     if country is None:
         country = concerts_client.concert_country()
     if lookup is None:
@@ -279,12 +287,52 @@ def collect_concerts(database, profile_id: int,
     return added
 
 
+def _collect_area_concerts(database, profile_id: int):
+    """a profile with an area (shows near you) gets its concerts from that
+    one area search: every artist it watches, owns or plays, not just 25
+    watchlist artists. False when it has no area (the old way runs)"""
+    from core import concerts_client
+    from core.discovery import nearby_shows as N
+    area = N.get_area(database, profile_id)
+    if not area:
+        return False
+    key = concerts_client._cfg("concerts.ticketmaster_api_key")
+    if not key:
+        return None
+    cached = N.cached_events(database, area)
+    fresh_for = N.RETRY_AFTER_S if cached["error"] else N.FRESH_FOR_S
+    if not cached["fetched_at"] or time.time() - float(cached["fetched_at"]) >= fresh_for:
+        N.refresh(database, area, key)        # the inbox refresh is already off the request thread
+        cached = N.cached_events(database, area)
+    if cached["error"] and not cached["events"]:
+        raise SourceFailed(cached["error"])
+    shows = N.matches(cached["events"], N.your_artists(database, profile_id),
+                      include=("watchlist", "library", "listened"))
+    added = 0
+    for show in shows:
+        lead = show["artists"][0]["name"]
+        venue, city = show.get("venue") or "", show.get("city") or ""
+        title = ' · '.join(p for p in (venue, city) if p) or 'Live'
+        if upsert(database, profile_id, 'concert', item_key(lead, show["date"], venue),
+                  title=title, artist_name=lead, item_date=show["date"],
+                  payload={'url': show.get('url') or '', 'venue': venue, 'city': city,
+                           'country': show.get('country') or '', 'country_code': show.get('country_code') or '',
+                           'km': show.get('km'), 'reason': show.get('reason')}):
+            added += 1
+    return added
+
+
 # ---- artist news ---------------------------------------------------------------
 
 NewsProvider = Callable[[str, Dict[str, Any]], Optional[List[Dict[str, Any]]]]
 """A news provider answers ``provider(artist_name, context)`` with a list of
 dicts: ``title`` (required), ``url``, ``published_at`` (or ``date``),
-``image_url``, ``summary``. Anything malformed is skipped."""
+``image_url``, ``summary``. Anything malformed is skipped.
+
+A provider with a ``for_profile(database, profile_id)`` attribute is asked
+once for the whole profile instead, and each item also names its
+``artist_name`` (required), and may carry a stable ``key`` and a ``source``
+(the site, stored as payload ``site``). None from it means it's off."""
 
 _news_providers: Dict[str, NewsProvider] = {}
 _news_guard = threading.Lock()
@@ -317,7 +365,10 @@ def _news_item(item: Any) -> Optional[Dict[str, Any]]:
             'url': str(item.get('url') or '').strip(),
             'published': published,
             'image_url': str(item.get('image_url') or '').strip(),
-            'summary': str(item.get('summary') or '').strip()[:500]}
+            'summary': str(item.get('summary') or '').strip()[:500],
+            'artist_name': str(item.get('artist_name') or '').strip(),
+            'key': str(item.get('key') or '').strip(),
+            'source': str(item.get('source') or '').strip()}
 
 
 def collect_news(database, profile_id: int,
@@ -332,11 +383,29 @@ def collect_news(database, profile_id: int,
     if not providers:
         return None
     watched = _watchlist(database, profile_id)
-    if not watched:
-        return 0
-    added, asked, failed_providers, errors = 0, 0, 0, []
+    added, asked, failed_providers, errors, off = 0, 0, 0, [], 0
     for provider_name, provider in providers.items():
         try:
+            whole = getattr(provider, 'for_profile', None)
+            if whole is not None:
+                items = whole(database, profile_id)
+                if items is None:
+                    off += 1
+                    continue
+                for item in items:
+                    news = _news_item(item)
+                    if news is None or not news['artist_name']:
+                        continue
+                    artist = news['artist_name']
+                    key = item_key(artist, news['key'] or news['title'], '' if news['key'] else news['published'])
+                    if upsert(database, profile_id, 'artist_news', key,
+                              title=news['title'], artist_name=artist,
+                              image_url=news['image_url'], item_date=news['published'],
+                              payload={'url': news['url'], 'provider': provider_name,
+                                       'site': news['source'] or None,
+                                       'summary': news['summary'] or None}):
+                        added += 1
+                continue
             for key, artist in watched.items():
                 asked += 1
                 items = provider(artist.artist_name,
@@ -355,8 +424,10 @@ def collect_news(database, profile_id: int,
         except Exception as exc:  # noqa: BLE001 - one provider never blanks the rest
             failed_providers += 1
             errors.append(f"{provider_name}: {exc}")
-    if failed_providers and failed_providers == len(providers):
+    if failed_providers and failed_providers == len(providers) - off:
         raise SourceFailed(errors[0])
+    if off == len(providers):
+        return None
     return added
 
 

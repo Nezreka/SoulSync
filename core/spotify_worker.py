@@ -8,8 +8,11 @@ from typing import Optional, Dict, Any, List
 from datetime import datetime, date, timedelta
 from core.text.title_match import numbers_conflict
 from utils.logging_config import get_logger
+from utils.log_context import item_ident, with_job
 from database.music_database import MusicDatabase
 from core.spotify_client import SpotifyClient, SpotifyRateLimitError
+from core import outage
+from core.item_clock import ItemClock
 from core.worker_utils import (
     ARTIST_NAME_MATCH_THRESHOLD,
     interruptible_sleep,
@@ -36,6 +39,9 @@ class SpotifyWorker:
       3. get_album_tracks once per matched album -> match all DB tracks locally
       4. Fallback individual search for items whose parent wasn't matched
     """
+
+    # timed, for the tasks view (core/item_clock.py)
+    current_item = ItemClock()
 
     def __init__(self, database: MusicDatabase):
         self.db = database
@@ -218,6 +224,13 @@ class SpotifyWorker:
                     interruptible_sleep(self._stop_event, 1)
                     continue
 
+                # spotify is paused for an outage: its calls fail at once and every
+                # item would read as not found. wait it out
+                if outage.blocked('spotify'):
+                    self.current_item = None
+                    interruptible_sleep(self._stop_event, 2)
+                    continue
+
                 # Rate limit guard — if globally rate limited, sleep until ban
                 # expires. EXCEPT: when Spotify Free is available it bridges the
                 # ban (is_spotify_metadata_available() is True via the no-creds
@@ -387,6 +400,7 @@ class SpotifyWorker:
 
     # ── Dispatcher ─────────────────────────────────────────────────────
 
+    @with_job("spotify", item_ident)
     def _process_item(self, item: Dict[str, Any]):
         try:
             item_type = item['type']

@@ -1261,6 +1261,14 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     keywords: 'workers threads database',
   },
   {
+    label: 'Background tasks',
+    tab: 'advanced',
+    anchor: heading('Outside services'),
+    file: 'system/tasks-view.tsx',
+    hint: 'Tasks: every worker, stuck runs, paused services',
+    keywords: 'tasks workers jobs running stuck paused outage down resume services enrichment',
+  },
+  {
     // the id it had before settings-bic phase 6: recents remember it
     id: 'setting:advanced:database-maintenance',
     label: 'Database maintenance',

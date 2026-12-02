@@ -16,6 +16,7 @@ from core.connect.device_access import device_pick, device_playback
 from core.permissions import device_only, public
 from core.security.rate_limit import AttemptLimiter
 from core.profile_context import admin_only
+from core.security.step_up import recent_auth
 from utils.logging_config import get_logger
 
 logger = get_logger("api.devices")
@@ -327,6 +328,7 @@ def list_codes():
 
 @bp.route("/api/devices/codes", methods=["POST"])
 @admin_only
+@recent_auth
 def create_code():
     """{note?} -> the code, shown this once, with its pairing payload."""
     from core.connect import invite_codes as C
@@ -660,7 +662,7 @@ def music_apps_view():
                     "transcode_slots": X.clamp_jobs(config_manager.get("music_apps.transcode_slots",
                                                                        X.MAX_JOBS)),
                     "slots_range": [X.MIN_JOBS, X.MOST_JOBS],
-                    "formats": sorted(X.FORMATS), "ffmpeg": bool(X.ffmpeg()),
+                    "formats": list(X.DEFAULT_CHOICES), "ffmpeg": bool(X.ffmpeg()),
                     "on_the_fly_enabled": OTF.enabled(config_manager.get),
                     "on_the_fly_ttl_days": OTF.ttl_days(config_manager.get),
                     "on_the_fly_promote_wishlist": OTF.promote_wishlist(config_manager.get),
@@ -669,6 +671,7 @@ def music_apps_view():
 
 @bp.route("/api/devices/music-apps", methods=["POST"])
 @admin_only
+@recent_auth
 def set_up_music_app():
     """{profile_id, name?} -> a music app, paired to that profile at once:
     the server address, the username, an app password and an api key, all
@@ -724,8 +727,8 @@ def save_music_app_settings():
         config_manager.set(B.setting_key(source), bool(on))
     fmt = body.get("transcode_format")
     if fmt is not None:
-        if fmt not in X.FORMATS:
-            return jsonify({"success": False, "error": "Pick mp3 or opus"}), 400
+        if fmt not in X.DEFAULT_CHOICES:
+            return jsonify({"success": False, "error": "Pick mp3, opus or aac"}), 400
         config_manager.set("music_apps.transcode_format", fmt)
     slots = body.get("transcode_slots")
     if slots is not None:

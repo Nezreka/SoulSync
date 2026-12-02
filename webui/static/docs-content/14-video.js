@@ -920,6 +920,8 @@ The **Downloads** page is the mission-control view for video acquisition. Every 
 4. **Organize** — finished files are renamed and moved into your library according to your [organization settings](#vdl-organize), then your media server is told to scan.
 :::
 
+**Torrents keep seeding without taking the disk twice.** A torrent's file is never moved out from under your client. With **Hardlink torrents instead of copying** on (Settings > Library > Video organization, on by default), it goes into your library as a hardlink: the library and the torrent share one file, so a 40 GB film uses 40 GB, not 80. When the seeding rules later remove the torrent's data, the library keeps the film. A hardlink needs the download and library folders on the same drive (in Docker, one mount holding both); when they aren't, the file is copied like before.
+
 > [!NOTE]
 > Grabbing from the download modal's read-only lookups is open to any video-enabled profile. Actions that actually start a download require the profile's **download permission**; changing profiles, formats, and client config is admin-only.
 
@@ -1739,7 +1741,11 @@ A hearing-impaired track counts for a plain request. A forced track never does, 
             title: 'Notifications',
             lede: 'Get pinged when grabs land, imports finish, and upgrades arrive.',
             body: `
-Wire up event **notifications** (Discord, webhook, Telegram) for grabs, imports, and upgrades, and send a **test** to verify delivery before you rely on it. They live on **Settings › Connections › Notifications**, on either side of the app. Music sends its own from **Automations** with a Notify step.
+Wire up event **notifications** for grabs, imports, and upgrades: Discord, a webhook (it gets the raw event as JSON), Telegram, ntfy, Gotify or Pushbullet. Send a **test** to verify delivery before you rely on it. They live on **Settings › Connections › Notifications**, on either side of the app. Music sends its own from **Automations** with a Notify step.
+
+They go out the same way automation notes do: a note that fails because the other end is down or busy tries again a few times, and one that still fails waits on the video **Automations** page under **Activity**, with the reason and a **Replay** button.
+
+URLs and tokens are encrypted where they're saved and show masked here. Leave a masked field alone to keep it; **Test** uses the saved one.
 
 ![Notification settings live on the Notifications pill of Connections](vset-notify.jpg)
 

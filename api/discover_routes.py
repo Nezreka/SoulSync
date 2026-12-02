@@ -2472,6 +2472,468 @@ def reset_discovery_taste():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+# ── further out: artists two steps from your taste (core/discovery/further_out) ──
+
+@bp.route('/api/discover/further-out', methods=['GET'])
+@requires("music.discover")
+@_hide_blocked({'artists': ARTISTS, 'artists[].explanation.seeds': NAMES, 'artists[].via': NAMES})
+def discover_further_out():
+    """artists your recommendations are like, each "via" the ones that lead
+    there. the dial decides the reach. fetched again weekly in the background"""
+    try:
+        from core.discovery import further_out as F
+        from core.discovery.cold_start import owned_names
+        db = get_database()
+        pid = get_current_profile_id()
+        started = F.refresh_if_stale(db, pid, lambda: F.musicmap_fetcher(_spotify_client))
+        level = _profile_dial()
+        artists = F.read(db, pid, level, owned=lambda names: owned_names(db, names))
+        source = _get_active_discovery_source()
+        for a in artists:
+            a["artist_id"] = {
+                'spotify': a.get("spotify_artist_id"), 'deezer': a.get("deezer_artist_id"),
+                'musicbrainz': a.get("musicbrainz_artist_id"),
+            }.get(source) or a.get("itunes_artist_id")
+            a["source"] = source
+            a["explanation"] = _explanation('via', a["via"], _consensus_confidence(len(a["via"])))
+        return jsonify({"success": True, "artists": artists, "source": source, "count": len(artists),
+                        "refreshing": started or F.is_running(pid), "level": level})
+    except Exception as e:
+        logger.error(f"Error reading further out: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+# ── shows near you: one area search, every artist you care about (core/discovery/nearby_shows) ──
+
+def _ticketmaster_key():
+    from core import concerts_client
+    return concerts_client._cfg("concerts.ticketmaster_api_key") or None
+
+
+@bp.route('/api/discover/shows', methods=['GET'])
+@requires("music.discover")
+@_hide_blocked({'shows': ARTISTS, 'shows[].artists': NAMES})
+def discover_shows():
+    """shows in the profile's area by artists it watches, owns, plays or is
+    recommended, from the cached area search (refreshed in the background)"""
+    try:
+        from core.discovery import nearby_shows as N
+        out = N.for_profile(get_database(), get_current_profile_id(), _ticketmaster_key())
+        return jsonify({"success": True, **out})
+    except Exception as e:
+        logger.error(f"Error reading shows near you: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@bp.route('/api/discover/shows/places', methods=['GET'])
+@requires("music.discover")
+def discover_show_places():
+    """places matching a city or postal code. only the typed text leaves the server"""
+    try:
+        from core.discovery import nearby_shows as N
+        return jsonify({"success": True, "places": N.geocode(request.args.get('q', ''))})
+    except Exception as e:
+        logger.warning(f"place lookup failed: {e}")
+        return jsonify({"success": False, "error": "Couldn't look that place up"}), 502
+
+
+@bp.route('/api/discover/shows/area', methods=['PUT'])
+@requires("music.discover")
+def discover_set_show_area():
+    """this profile's area: {label, lat, lon, radius_km, country_code}, or {area: null} to clear"""
+    try:
+        from core.discovery import nearby_shows as N
+        body = request.get_json(silent=True) or {}
+        area = None if body.get('area', True) is None else body
+        saved = N.set_area(get_database(), get_current_profile_id(), area)
+        if saved and _ticketmaster_key():
+            N.refresh_if_stale(get_database(), saved, _ticketmaster_key())
+        return jsonify({"success": True, "area": saved})
+    except ValueError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
+    except Exception as e:
+        logger.error(f"Error saving the show area: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@bp.route('/api/discover/shows/refresh', methods=['POST'])
+@requires("music.discover")
+def discover_refresh_shows():
+    try:
+        from core.discovery import nearby_shows as N
+        area = N.get_area(get_database(), get_current_profile_id())
+        key = _ticketmaster_key()
+        if not area or not key:
+            return jsonify({"success": False, "error": "Set your area and a Ticketmaster key first"}), 400
+        return jsonify({"success": True, "started": N.refresh_if_stale(get_database(), area, key, force=True)})
+    except Exception as e:
+        logger.error(f"Error refreshing shows: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@bp.route('/api/discover/shows.ics', methods=['GET'])
+@requires("music.discover")
+@_hide_blocked({'shows': ARTISTS})
+def discover_shows_calendar():
+    """the shows as a calendar file. ?reason=watchlist,library limits them"""
+    try:
+        from flask import Response
+        from core.discovery import nearby_shows as N
+        from core.discovery.blocked import BlockedArtists
+        db = get_database()
+        pid = get_current_profile_id()
+        shows = N.for_profile(db, pid, _ticketmaster_key()).get("shows") or []
+        blocked = BlockedArtists.load(db, pid)
+        shows = [s for s in shows if not blocked.blocks_artist(s)]
+        wanted = {r for r in str(request.args.get('reason') or '').split(',') if r in N.REASONS}
+        if wanted:
+            shows = [s for s in shows if s.get('reason') in wanted]
+        return Response(N.ics(shows), mimetype='text/calendar',
+                        headers={"Content-Disposition": 'attachment; filename="shows-near-you.ics"'})
+    except Exception as e:
+        logger.error(f"Error building the shows calendar: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+# ── charts: the most played in a country, with movement (core/discovery/charts) ──
+
+@bp.route('/api/discover/charts', methods=['GET'])
+@requires("music.discover")
+@_hide_blocked({'rows': WORKS})
+def discover_charts():
+    """the latest snapshot of a chart (kind songs|albums) for the profile's
+    country (or ?region=), each row with its movement, peak, days at #1 and
+    whether you own it. a chart older than 5 h is fetched again in the
+    background; the answer says so (refreshing)"""
+    try:
+        from core.discovery import charts as C
+        db = get_database()
+        kind = request.args.get('kind', 'songs')
+        if kind not in C.KINDS:
+            return jsonify({"success": False, "error": "kind is songs or albums"}), 400
+        region = str(request.args.get('region') or C.profile_region(db, get_current_profile_id())).lower()
+        if region not in C.COUNTRIES:
+            return jsonify({"success": False, "error": "unknown region"}), 400
+        started = C.refresh_if_stale(db, region, kind)
+        with db._get_connection() as conn:
+            out = C.read(conn, region, kind)
+        out["country"] = C.COUNTRIES[region]
+        out["refreshing"] = started or C.is_running(region, kind)
+        out["can_save"] = kind == 'songs' and out.get("source") == 'deezer' and bool(out.get("playlist_id"))
+        return jsonify({"success": True, **out})
+    except Exception as e:
+        logger.error(f"Error reading charts: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@bp.route('/api/discover/charts/regions', methods=['GET'])
+@requires("music.discover")
+def discover_chart_regions():
+    try:
+        from core.discovery import charts as C
+        db = get_database()
+        return jsonify({"success": True, "regions": C.regions(),
+                        "region": C.profile_region(db, get_current_profile_id())})
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@bp.route('/api/discover/charts/region', methods=['PUT'])
+@requires("music.discover")
+def discover_chart_region_set():
+    from core.discovery import charts as C
+    region = str((request.get_json(silent=True) or {}).get('region') or '')
+    if not C.set_profile_region(get_database(), get_current_profile_id(), region):
+        return jsonify({"success": False, "error": "unknown region"}), 400
+    return jsonify({"success": True, "region": region.lower()})
+
+
+@bp.route('/api/discover/charts/save', methods=['POST'])
+@requires("music.discover")
+def discover_chart_save():
+    """keep a country's song chart as a mirrored playlist of this profile's,
+    refreshed like every Deezer mirror, ready to sync or to get the missing
+    songs from"""
+    try:
+        from core.discovery import charts as C
+        db = get_database()
+        region = str((request.get_json(silent=True) or {}).get('region') or
+                     C.profile_region(db, get_current_profile_id())).lower()
+        with db._get_connection() as conn:
+            chart = C.read(conn, region, 'songs')
+        if chart.get("source") != 'deezer' or not chart.get("playlist_id") or not chart["rows"]:
+            return jsonify({"success": False, "error": "This chart can't be kept as a playlist yet"}), 400
+        # blocked artists stay out of the playlist, as off every discover surface
+        from core.discovery.blocked import BlockedArtists
+        blocked = BlockedArtists.load(db, get_current_profile_id())
+        rows = [r for r in chart["rows"] if not blocked.hides({"artist_name": r["artist"], "name": r["title"]})]
+        tracks = [{"track_name": r["title"] or "", "artist_name": r["artist"] or "", "album_name": r["album"] or "",
+                   "source_track_id": r["deezer_id"] or "", "image_url": r["image"]} for r in rows]
+        pid = db.mirror_playlist(source='deezer', source_playlist_id=str(chart["playlist_id"]),
+                                 name=f"Top {C.COUNTRIES.get(region, region.upper())}", tracks=tracks,
+                                 profile_id=get_current_profile_id(), owner='Deezer Charts',
+                                 description="Deezer's chart for the country, kept up to date")
+        if pid is None:
+            return jsonify({"success": False, "error": "Couldn't keep it"}), 500
+        return jsonify({"success": True, "playlist_id": pid})
+    except Exception as e:
+        logger.error(f"Error saving a chart: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+# ── music news: stories from music sites, and the ones about your artists (core/discovery/news) ──
+
+def _news_hidden(db, pid):
+    """a story goes when one of its artists is blocked, or its title names a
+    blocked artist the profile doesn't have (top stories carry no matches)"""
+    from core.discovery import news as N
+    from core.discovery.blocked import BlockedArtists
+    blocked = BlockedArtists.load(db, pid)
+    if blocked.is_empty:
+        return None
+    by_name = N.Matcher([{"name": n, "names": [n]} for n in blocked.names], loose=True) if blocked.names else None
+    return lambda story: blocked.hides(story) or bool(
+        by_name and by_name.match(story["title"], story.get("summary") or "", []))
+
+
+def _news_saved_ids(db, pid):
+    """the stories this profile saved to its inbox"""
+    out = set()
+    try:
+        with db._get_connection() as conn:
+            for (key,) in conn.execute("SELECT entity_key FROM discovery_inbox WHERE profile_id = ? "
+                                       "AND kind = 'artist_news' AND state = 'saved' "
+                                       "AND entity_key LIKE '%news:%'", (pid,)).fetchall():
+                m = re.search(r"news:(\d+)", key or '')
+                if m:
+                    out.add(int(m.group(1)))
+    except Exception as exc:  # noqa: BLE001 - not knowing what's saved isn't an error
+        logger.debug("news saved lookup failed: %s", exc)
+    return out
+
+
+@bp.route('/api/discover/news', methods=['GET'])
+@requires("music.discover")
+@_hide_blocked({'stories': WORKS})
+def discover_news():
+    """music news, newest first. mode for-you (about this profile's artists)
+    or top (everything), an optional group. read from what the news worker
+    stored; this never fetches"""
+    try:
+        from core.discovery import news as N
+        from core.image_cache import cached_image_url
+        from core.profile_context import is_admin_request
+        db, pid = get_database(), get_current_profile_id()
+        mode = 'top' if request.args.get('mode') == 'top' else 'for-you'
+        group = str(request.args.get('group') or '')
+        if group and group not in N.GROUPS:
+            return jsonify({"success": False, "error": "unknown group"}), 400
+        try:
+            limit = int(request.args.get('limit') or 30)
+            offset = int(request.args.get('offset') or 0)
+        except ValueError:
+            return jsonify({"success": False, "error": "limit and offset are numbers"}), 400
+        out = N.read_stories(db, pid, mode=mode, group=group, limit=limit, offset=offset,
+                             hidden=_news_hidden(db, pid))
+        saved = _news_saved_ids(db, pid)
+        for story in out["stories"]:
+            story["image"] = cached_image_url(story["image"]) if story["image"] else None
+            story["saved"] = story["id"] in saved
+        return jsonify({"success": True, "mode": mode, "group": group, **out,
+                        "groups": N.groups(db), "failing": N.failing_feeds(db),
+                        "enabled": N.enabled(), "refreshing": N.is_running(),
+                        "last_run": N.status()["last_run"], "admin": is_admin_request()})
+    except Exception as e:
+        logger.error(f"Error reading music news: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@bp.route('/api/discover/news/notify', methods=['GET', 'PUT'])
+@requires("music.discover")
+def discover_news_notify():
+    """tell this profile when an artist on its watchlist is in the news. {on}"""
+    from core.discovery import news as N
+    db = get_database()
+    pid = get_current_profile_id()
+    if request.method == 'PUT':
+        N.set_notify(db, pid, bool((request.get_json(silent=True) or {}).get('on')))
+    return jsonify({"success": True, "on": N.notify_on(db, pid)})
+
+
+@bp.route('/api/discover/news/artist', methods=['GET'])
+@requires("music.access")
+@_hide_blocked({'stories': WORKS})
+def discover_news_for_artist():
+    """the newest stories about one artist, for its page (?name=, and
+    &alias= for each other name it goes by). empty while news is off"""
+    try:
+        from core.discovery import news as N
+        name = " ".join(str(request.args.get('name') or '').split())[:200]
+        if not name or not N.enabled():
+            return jsonify({"success": True, "stories": []})
+        aliases = [a for a in request.args.getlist('alias') if a][:10]
+        return jsonify({"success": True, "stories": N.artist_stories(get_database(), name, aliases)})
+    except Exception as e:
+        logger.error(f"Error reading artist news: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@bp.route('/api/discover/news/<int:story_id>/save', methods=['POST'])
+@requires("music.discover")
+def discover_news_save(story_id):
+    """keep a story in the inbox's saved list"""
+    try:
+        from core.discovery import inbox as _inbox
+        from core.discovery import news as N
+        db, pid = get_database(), get_current_profile_id()
+        story = N.story(db, pid, story_id)
+        if story is None:
+            return jsonify({"success": False, "error": "No such story"}), 404
+        artist = (story["artists"] or [{}])[0].get("name") or ''
+        item_id = _inbox.upsert(db, pid, 'artist_news', _inbox.item_key(artist, f"news:{story_id}", ''),
+                                title=story["title"], artist_name=artist, image_url=story["image"] or '',
+                                item_date=(story["published"] or '')[:10],
+                                payload={'url': story["link"], 'provider': 'music-news',
+                                         'site': story["source"]["name"], 'summary': story["summary"] or None},
+                                state='saved')
+        ok = bool(item_id) and _inbox.set_state(db, pid, item_id, 'saved')
+        return jsonify({"success": ok})
+    except Exception as e:
+        logger.error(f"Error saving a news story: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@bp.route('/api/discover/news/feeds', methods=['GET'])
+@admin_only
+def discover_news_feeds():
+    """every feed with its health, and the groups"""
+    from core.discovery import news as N
+    db = get_database()
+    feeds = N.feed_list(db)
+    groups = [{"id": g, "label": label,
+               "feeds": sum(1 for f in feeds if f["group"] == g),
+               "enabled": sum(1 for f in feeds if f["group"] == g and f["enabled"])}
+              for g, label in N.GROUPS.items()]
+    return jsonify({"success": True, "feeds": feeds, "groups": [g for g in groups if g["feeds"]],
+                    "all_groups": [{"id": g, "label": label} for g, label in N.GROUPS.items()],
+                    "enabled": N.enabled(), "refreshing": N.is_running(), "last_run": N.status()["last_run"]})
+
+
+@bp.route('/api/discover/news/feeds', methods=['POST'])
+@admin_only
+def discover_news_feed_add():
+    from core.discovery import news as N
+    body = request.get_json(silent=True) or {}
+    feed, error = N.add_feed(get_database(), body.get('url') or '', body.get('name') or '',
+                             body.get('group') or 'custom')
+    if feed is None:
+        return jsonify({"success": False, "error": error}), 400
+    return jsonify({"success": True, "feed": feed})
+
+
+@bp.route('/api/discover/news/feeds/<int:feed_id>', methods=['PUT'])
+@admin_only
+def discover_news_feed_set(feed_id):
+    from core.discovery import news as N
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body.get('enabled'), bool):
+        return jsonify({"success": False, "error": "enabled is true or false"}), 400
+    if not N.set_feed_enabled(get_database(), feed_id, body['enabled']):
+        return jsonify({"success": False, "error": "No such feed"}), 404
+    return jsonify({"success": True})
+
+
+@bp.route('/api/discover/news/feeds/<int:feed_id>', methods=['DELETE'])
+@admin_only
+def discover_news_feed_remove(feed_id):
+    from core.discovery import news as N
+    ok, error = N.remove_feed(get_database(), feed_id)
+    if not ok:
+        return jsonify({"success": False, "error": error}), 404 if error == "No such feed" else 400
+    return jsonify({"success": True})
+
+
+@bp.route('/api/discover/news/groups/<group>', methods=['PUT'])
+@admin_only
+def discover_news_group_set(group):
+    from core.discovery import news as N
+    body = request.get_json(silent=True) or {}
+    if group not in N.GROUPS or not isinstance(body.get('enabled'), bool):
+        return jsonify({"success": False, "error": "unknown group, or enabled isn't true or false"}), 400
+    return jsonify({"success": True, "changed": N.set_group_enabled(get_database(), group, body['enabled'])})
+
+
+@bp.route('/api/discover/news/settings', methods=['PUT'])
+@admin_only
+def discover_news_settings():
+    """music news on or off for the whole server: off, no feed is asked"""
+    from core.discovery import news as N
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body.get('enabled'), bool):
+        return jsonify({"success": False, "error": "enabled is true or false"}), 400
+    N.set_enabled(body['enabled'])
+    return jsonify({"success": True, "enabled": body['enabled']})
+
+
+@bp.route('/api/discover/news/refresh', methods=['POST'])
+@admin_only
+def discover_news_refresh():
+    """ask every enabled feed now, past its wait. the worker does it, not
+    this request"""
+    from core.discovery import news as N
+    if not N.enabled():
+        return jsonify({"success": False, "error": "Music news is off"}), 400
+    N.nudge(force=True)
+    return jsonify({"success": True, "started": True})
+
+
+# ── blocked genres: never recommended (core/discovery/genre_blocks) ──
+
+@bp.route('/api/discover/genre-blocks', methods=['GET'])
+@requires("music.discover")
+def list_genre_blocks():
+    """This profile's blocked genres, and (?suggest=1) the genres its
+    library and suggestions use most, to pick from."""
+    try:
+        from core.discovery import genre_blocks as _gb
+        db = get_database()
+        out = {"success": True, "genres": _gb.list_blocks(db, get_current_profile_id())}
+        if request.args.get('suggest'):
+            out["suggestions"] = _gb.common_genres(db)
+        return jsonify(out)
+    except Exception as e:
+        logger.error(f"Error listing blocked genres: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@bp.route('/api/discover/genre-blocks', methods=['POST'])
+@requires("music.discover")
+def add_genre_block():
+    try:
+        from core.discovery import genre_blocks as _gb
+        genre = str((request.get_json(silent=True) or {}).get('genre') or '')
+        if not _gb.add_block(get_database(), get_current_profile_id(), genre):
+            return jsonify({"success": False, "error": "give a genre"}), 400
+        return jsonify({"success": True, "genres": _gb.list_blocks(get_database(), get_current_profile_id())})
+    except Exception as e:
+        logger.error(f"Error blocking a genre: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@bp.route('/api/discover/genre-blocks', methods=['DELETE'])
+@requires("music.discover")
+def remove_genre_block():
+    try:
+        from core.discovery import genre_blocks as _gb
+        genre = str((request.get_json(silent=True) or {}).get('genre') or request.args.get('genre') or '')
+        removed = _gb.remove_block(get_database(), get_current_profile_id(), genre)
+        return jsonify({"success": True, "removed": removed,
+                        "genres": _gb.list_blocks(get_database(), get_current_profile_id())})
+    except Exception as e:
+        logger.error(f"Error unblocking a genre: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
 # ── the discovery inbox (plan 6) ──
 
 _INBOX_USER_STATES = ('unread', 'saved', 'dismissed')
@@ -2605,6 +3067,20 @@ def list_mix_recipes():
 def _recipe_from_request():
     from core.personalized.recipes import Recipe
     return Recipe.from_dict(request.get_json() or {})
+
+
+@bp.route('/api/discover/recipes/starters', methods=['GET'])
+@requires("music.discover")
+# a starter's seeds are your most played: a blocked one never seeds a mix
+@_hide_blocked({'starters[].recipe.seeds': NAMES})
+def mix_recipe_starters():
+    """one-tap recipes filled in from this profile's own listening"""
+    try:
+        from core.personalized import recipes as _recipes
+        return jsonify({"success": True, "starters": _recipes.starters(get_database(), get_current_profile_id())})
+    except Exception as e:
+        logger.error(f"Error building recipe starters: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
 
 
 @bp.route('/api/discover/recipes', methods=['POST'])

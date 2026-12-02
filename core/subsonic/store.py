@@ -50,6 +50,10 @@ def ensure_tables(cursor) -> None:
             PRIMARY KEY (profile_id, device_id)
         )
     """)
+    # which copy plays when a song is in the queue twice (indexBasedQueue)
+    cols = {r[1] for r in cursor.execute("PRAGMA table_info(subsonic_play_queues)").fetchall()}
+    if "current_index" not in cols:
+        cursor.execute("ALTER TABLE subsonic_play_queues ADD COLUMN current_index INTEGER")
     # stars on albums and artists (a starred song is a Liked Song) and
     # ratings on anything, per profile: SoulSync has neither of its own
     cursor.execute("""
@@ -123,8 +127,12 @@ def device_ids_with_passwords(db) -> List[int]:
 # ── play queues ──────────────────────────────────────────────────────────
 
 def save_queue(db, profile_id: int, device_id: int, track_ids: List[str], current: Optional[str],
-               position_ms: int, changed_by: str = "") -> None:
+               position_ms: int, changed_by: str = "", current_index: Optional[int] = None) -> None:
     ids = [str(t) for t in track_ids][:QUEUE_MAX]
+    if current_index is None and current in ids:
+        current_index = ids.index(current)
+    if current_index is not None and not 0 <= current_index < len(ids):
+        current_index = None
     with _conn(db) as conn:
         if not ids:
             conn.execute("DELETE FROM subsonic_play_queues WHERE profile_id = ? AND device_id = ?",
@@ -132,10 +140,10 @@ def save_queue(db, profile_id: int, device_id: int, track_ids: List[str], curren
         else:
             conn.execute(
                 "INSERT OR REPLACE INTO subsonic_play_queues "
-                "(profile_id, device_id, track_ids, current_id, position_ms, changed_at, changed_by) "
-                "VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?)",
+                "(profile_id, device_id, track_ids, current_id, position_ms, changed_at, changed_by, "
+                "current_index) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?, ?)",
                 (int(profile_id), int(device_id), json.dumps(ids), current, max(0, int(position_ms or 0)),
-                 (changed_by or "")[:80]))
+                 (changed_by or "")[:80], current_index))
         conn.commit()
 
 

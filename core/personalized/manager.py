@@ -228,7 +228,7 @@ class PersonalizedPlaylistManager:
 
         Returns a new list (never mutates input). When no filter
         applies, returns ``tracks`` unchanged."""
-        tracks = self._drop_blocked(tracks, profile_id)
+        tracks = self._drop_blocked(tracks, profile_id, kind)
         if config.exclude_recent_days <= 0 or not tracks:
             return tracks
 
@@ -251,7 +251,11 @@ class PersonalizedPlaylistManager:
         from core.holiday_music import filter_tracks
         return filter_tracks(tracks, database=self.database)
 
-    def _drop_blocked(self, tracks: List[Track], profile_id: int) -> List[Track]:
+    # kinds made from your own listening, or a genre you picked: a genre block
+    # (core/discovery/genre_blocks) shapes suggestions, so these keep theirs
+    _OWN_GENRE_KINDS = ('daily_mix', 'listening_mix', 'holiday_mix', 'genre_playlist')
+
+    def _drop_blocked(self, tracks: List[Track], profile_id: int, kind: str = '') -> List[Track]:
         if not tracks or not hasattr(self.database, 'get_blocklist'):
             return tracks
         try:
@@ -270,7 +274,10 @@ class PersonalizedPlaylistManager:
             base.update({'artist_name': t.artist_name, 'track_name': t.track_name,
                          'album_name': t.album_name})
             return base
-        return [t for t in tracks if not blocked.blocks_work(item(t))]
+        if kind in self._OWN_GENRE_KINDS or not blocked.genres:
+            return [t for t in tracks if not blocked.blocks_work(item(t))]
+        blocked.prime(t.artist_name for t in tracks)
+        return [t for t in tracks if not blocked.hides(item(t))]
 
     # ─── track read ──────────────────────────────────────────────────
 

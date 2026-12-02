@@ -233,3 +233,62 @@ def test_a_picked_artist_photo_reaches_jellyfin_through_its_server_id(seeded, mo
     out = _artist_detail.push_artist_art_outbound(ALBUM_ID['artist'], JPEG)
     assert fake.asked == ['art-9']
     assert out['server_updated'] is True and fake.pushed == ['art-9']
+
+
+# ── the original is kept, and can be put back ───────────────────────────────
+
+ORIGINAL = b"\xff\xd8\xff\xe0" + b"\x11" * 64
+SECOND = b"\xff\xd8\xff\xe0" + b"\x22" * 64
+
+
+def test_the_first_pick_keeps_the_original_and_revert_puts_it_back(client, seeded, tmp_path, monkeypatch):
+    from core.library import art_backup
+    fake = _JellyfinLike()
+    (tmp_path / 'cover.jpg').write_bytes(ORIGINAL)
+    monkeypatch.setattr(_artist_detail, '_derive_album_folder', lambda db, album_id: str(tmp_path))
+    monkeypatch.setattr(_artist_detail, 'media_server_engine', _Engine(fake))
+    monkeypatch.setattr(_artist_detail, 'config_manager', _Config())
+    album = ALBUM_ID['album']
+    assert client.get(f"/api/album/{album}/art/original").get_json()["kept"] is False
+
+    monkeypatch.setattr(_artist_detail, '_download_art', lambda url: JPEG)
+    assert client.post(f"/api/album/{album}/art", json={'url': CUSTOM}).status_code == 200
+    # a second pick never replaces the kept original
+    monkeypatch.setattr(_artist_detail, '_download_art', lambda url: SECOND)
+    assert client.post(f"/api/album/{album}/art", json={'url': CUSTOM + '?2'}).status_code == 200
+    assert (tmp_path / 'cover.jpg').read_bytes() == SECOND
+    assert client.get(f"/api/album/{album}/art/original").get_json()["kept"] is True
+    # nothing extra lands in the music folder
+    assert sorted(p.name for p in tmp_path.iterdir()) == ['cover.jpg']
+
+    r = client.post(f"/api/album/{album}/art/revert")
+    assert r.status_code == 200, r.get_json()
+    assert (tmp_path / 'cover.jpg').read_bytes() == ORIGINAL
+    row = _row(seeded, album)
+    assert row['thumb_url'] == 'http://server/cover.jpg' and row['art_locked'] == 0
+    assert fake.pushed[-1] == ('jf-guid-9', ORIGINAL), "the server gets the original back too"
+    assert art_backup.original(seeded, 'album', album) is None
+    assert client.post(f"/api/album/{album}/art/revert").status_code == 404
+
+
+def test_keeping_is_per_folder_and_once(tmp_path):
+    from core.library import art_backup
+
+    class _Db:
+        database_path = str(tmp_path / 'data' / 'm.db')
+    db = _Db()
+    d1, d2 = tmp_path / 'CD1', tmp_path / 'CD2'
+    d1.mkdir()
+    d2.mkdir()
+    (d1 / 'cover.jpg').write_bytes(b'one')
+    (d2 / 'cover.jpg').write_bytes(b'two')
+    assert art_backup.keep_original(db, 'album', 7, [str(d1), str(d2), None], 'cover.jpg', 'http://old') == 2
+    (d1 / 'cover.jpg').write_bytes(b'picked')
+    assert art_backup.keep_original(db, 'album', 7, [str(d1)], 'cover.jpg', 'http://newer') == 0
+    (d2 / 'cover.jpg').write_bytes(b'picked')
+    out = art_backup.restore(db, 'album', 7)
+    assert (d1 / 'cover.jpg').read_bytes() == b'one' and (d2 / 'cover.jpg').read_bytes() == b'two'
+    assert out['image_url'] == 'http://old' and len(out['restored']) == 2
+    assert art_backup.original(db, 'album', 7) is None
+    # the copies live beside the database, never in the music folders
+    assert not any('art_originals' in str(p) for p in tmp_path.rglob('*') if p.parent in (d1, d2))

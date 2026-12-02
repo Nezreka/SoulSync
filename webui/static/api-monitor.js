@@ -54,6 +54,62 @@ function _handleRateMonitorUpdate(data) {
     for (const svc of _visibleRateGaugeServices()) {
         if (data[svc]) _rateMonitorState[svc] = data[svc];
     }
+    // every outage breaker, gauge or not (core/outage.py)
+    if (Array.isArray(data.outages)) _rateOutages = data.outages;
+    if (_rateModalService) _renderRateOutage();
+}
+
+
+// ── Outage pauses ──
+// a service that kept failing (could not connect, timed out, server errors)
+// is paused: its calls fail at once until a probe gets through. the detail
+// modal says until when, and an admin can resume it by hand.
+
+let _rateOutages = [];
+
+function _rateOutageFor(serviceKey) {
+    const own = _rateMonitorState[serviceKey] && _rateMonitorState[serviceKey].outage;
+    return own || _rateOutages.find(o => o.service === serviceKey) || null;
+}
+
+function _rateOutageText(snap) {
+    if (!snap || !snap.paused) return '';
+    const name = snap.label || snap.service;
+    if (snap.state === 'probing') return `${name} is paused, checking if it's back (${snap.reason}).`;
+    const until = new Date(snap.paused_until * 1000)
+        .toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return `${name} is paused until ${until} after failing too many times in a row (${snap.reason}). Calls to it fail at once until then.`;
+}
+
+function _renderRateOutage() {
+    const box = document.getElementById('rate-modal-outage');
+    if (!box || !_rateModalService) return;
+    const snap = _rateOutageFor(_rateModalService);
+    const text = _rateOutageText(snap);
+    box.hidden = !text;
+    if (!text) { box.innerHTML = ''; return; }
+    const msg = box.querySelector('.rate-modal-outage-text');
+    if (msg) { msg.textContent = text; return; }
+    box.innerHTML = '<span class="rate-modal-outage-text"></span> '
+        + `<button class="em-btn em-btn--sm" onclick="_resumeRateOutage('${_rateModalService}')">Resume</button>`;
+    box.querySelector('.rate-modal-outage-text').textContent = text;
+}
+
+async function _resumeRateOutage(serviceKey) {
+    try {
+        const res = await fetch(`/api/rate-monitor/outages/${encodeURIComponent(serviceKey)}/resume`, { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.error || `HTTP ${res.status}`);
+        if (data.service) {
+            if (_rateMonitorState[serviceKey]) _rateMonitorState[serviceKey].outage = data.service;
+            _rateOutages = _rateOutages.map(o => (o.service === serviceKey ? data.service : o));
+        }
+        if (typeof showToast === 'function') showToast(`${(data.service && data.service.label) || serviceKey} resumed`, 'success');
+    } catch (e) {
+        if (typeof showToast === 'function') showToast(`Couldn't resume: ${e.message}`, 'error');
+    }
+    _renderRateOutage();
+    if (typeof _emUpdateHeaderLive === 'function') _emUpdateHeaderLive();
 }
 
 
@@ -99,6 +155,7 @@ function _openRateModal(serviceKey) {
                 <button class="watch-all-close" onclick="_closeRateModal()">&times;</button>
             </div>
             <div class="rate-modal-body">
+                <div id="rate-modal-outage" class="em-banner em-banner--warn" hidden></div>
                 <div class="rate-modal-section-title">24-Hour Call History</div>
                 <div class="rate-modal-chart-wrap">
                     <canvas id="rate-modal-chart" width="700" height="280"></canvas>
@@ -109,6 +166,7 @@ function _openRateModal(serviceKey) {
         </div>
     `;
     document.body.appendChild(overlay);
+    _renderRateOutage();
 
     // Fetch main history + per-endpoint histories for Spotify
     const historyPromises = [

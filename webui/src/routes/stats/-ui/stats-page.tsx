@@ -95,6 +95,7 @@ export function StatsPage() {
   const syncTimeoutRef = useRef<number | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [spotifyImportOpen, setSpotifyImportOpen] = useState(importParam === 'spotify');
+  const [youtubeImportOpen, setYoutubeImportOpen] = useState(importParam === 'youtube');
   const [listeningDetailFilter, setListeningDetailFilter] =
     useState<StatsListeningEventsFilter | null>(null);
 
@@ -366,12 +367,26 @@ export function StatsPage() {
                 Import Spotify history
               </button>
             </span>
+            <span className={styles.syncItem}>
+              <b>YouTube Music</b>
+              <button
+                type="button"
+                className={styles.linkButton}
+                onClick={() => setYoutubeImportOpen(true)}
+                title="Import your YouTube Music history from a Google Takeout"
+              >
+                Import YouTube Music history
+              </button>
+            </span>
           </div>
         </div>
 
         {story === 'year' ? <YearStory onClose={closeStory} /> : null}
         {spotifyImportOpen ? (
           <SpotifyHistoryImport onClose={() => setSpotifyImportOpen(false)} />
+        ) : null}
+        {youtubeImportOpen ? (
+          <SpotifyHistoryImport source="youtube" onClose={() => setYoutubeImportOpen(false)} />
         ) : null}
 
         {cachedStatsQuery.isPending ? (

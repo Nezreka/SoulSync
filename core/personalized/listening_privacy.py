@@ -12,6 +12,10 @@ private session: while it's on, the web player's plays aren't recorded at all,
 so they never reach taste, blends, mixes, stats or a scrobble. it turns itself
 off after PRIVATE_SESSION_HOURS so a forgotten switch doesn't eat a month of
 history.
+
+a playlist can do the same for itself ("don't count plays from this
+playlist", mirrored_playlists.private_plays): a play that says it came from
+one is kept out the same way (private_context).
 """
 
 from __future__ import annotations
@@ -134,6 +138,54 @@ def in_private_session(database, profile_id: Any, now: Optional[datetime] = None
         return bool(get_privacy(database, profile_id, now)["private_session"])
     except Exception as e:  # noqa: BLE001 - can't tell: record, as before this existed
         logger.debug("private session lookup failed for %s: %s", profile_id, e)
+        return False
+
+
+def playlist_of(context: Any) -> Optional[int]:
+    """the playlist a play says it came from: {"playlist_id": 12}, or the
+    {"type": "playlist", "id": 12} the player queues carry. None otherwise."""
+    if not isinstance(context, dict):
+        return None
+    raw = context.get("playlist_id")
+    if raw is None and str(context.get("type") or "") == "playlist":
+        raw = context.get("id")
+    if isinstance(raw, bool):
+        return None
+    pid = _pid(raw)
+    return pid if pid and pid > 0 else None
+
+
+def private_context(database, profile_id: Any, context: Any) -> bool:
+    """a play started from a playlist set to "don't count plays from this
+    playlist" (a sleep or a kids playlist): kept out like a private session.
+
+    only a playlist this profile can open counts (its own, or one shared with
+    it), so a made-up id can't be used to ask about someone else's. can't
+    tell: the play counts, as before the switch existed."""
+    playlist_id = playlist_of(context)
+    if playlist_id is None:
+        return False
+    try:
+        conn = database._get_connection()
+        try:
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(mirrored_playlists)").fetchall()}
+            if "private_plays" not in cols:
+                return False
+            row = conn.execute("SELECT private_plays, profile_id FROM mirrored_playlists WHERE id = ?",
+                               (playlist_id,)).fetchone()
+            if not row or not row[0]:
+                return False
+            me = _pid(profile_id) or 1
+            if (_pid(row[1]) or 1) == me:
+                return True
+            member = conn.execute(
+                "SELECT 1 FROM playlist_members WHERE playlist_id = ? AND profile_id = ?",
+                (playlist_id, me)).fetchone()
+            return bool(member)
+        finally:
+            conn.close()
+    except Exception as e:  # noqa: BLE001
+        logger.debug("playlist privacy lookup failed for %s: %s", playlist_id, e)
         return False
 
 

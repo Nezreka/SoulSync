@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import type { ArtApplyOutcome } from '../-library-v2.api';
+import type { ArtApplyOutcome, ArtKind } from '../-library-v2.api';
 import type { LibraryV2ArtCandidate } from '../-library-v2.types';
 
 import {
@@ -13,6 +13,7 @@ import {
   releaseLibraryV2AlbumArt,
   releaseLibraryV2ArtistArt,
 } from '../-library-v2.api';
+import { fetchArtOriginal, revertArtToOriginal } from '../-library-v2.api';
 import styles from './library-v2-page.module.css';
 import { LibraryToolDialog } from './tool-dialog';
 
@@ -84,6 +85,54 @@ function PasteImageUrl({
 /** Legacy "Change cover" parity (docs §49): candidate covers from Cover Art
  *  Archive + Deezer/iTunes/Spotify/AudioDB, click one to apply. The choice is
  *  pinned server-side so a later refresh won't revert it. */
+/** "Revert to original": the image the folder had before it was first
+ *  changed, shown only when one was kept */
+function RevertToOriginal({
+  kind,
+  id,
+  disabled,
+  onDone,
+  onError,
+}: {
+  kind: ArtKind;
+  id: number;
+  disabled: boolean;
+  onDone: () => void;
+  onError: (message: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const kept = useQuery({
+    queryKey: [...LIBRARY_V2_QUERY_KEY, 'art-original', kind, id],
+    queryFn: () => fetchArtOriginal(kind, id),
+    staleTime: 0,
+  });
+  const [busy, setBusy] = useState(false);
+  if (!kept.data?.kept) return null;
+  return (
+    <button
+      type="button"
+      className={styles.btnGhost}
+      disabled={disabled || busy}
+      title="Put back the image this had before it was first changed, on disk and on your media server"
+      onClick={() => {
+        setBusy(true);
+        revertArtToOriginal(kind, id)
+          .then(async () => {
+            await queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
+            window.showToast?.('Back to the original', 'success');
+            onDone();
+          })
+          .catch((e: unknown) => {
+            onError(e instanceof Error ? e.message : "Couldn't put the original back");
+            setBusy(false);
+          });
+      }}
+    >
+      {busy ? 'Reverting…' : 'Revert to original'}
+    </button>
+  );
+}
+
 export function AlbumArtPickerModal({
   albumId,
   albumTitle,
@@ -166,6 +215,13 @@ export function AlbumArtPickerModal({
           >
             {releasing ? 'Releasing…' : 'Use server art'}
           </button>
+          <RevertToOriginal
+            kind="album"
+            id={albumId}
+            disabled={busyUrl !== null || releasing}
+            onDone={onClose}
+            onError={setError}
+          />
           <button type="button" className={styles.btnGhost} onClick={onClose}>
             Cancel
           </button>
@@ -306,6 +362,13 @@ export function ArtistImagePickerModal({
           >
             {releasing ? 'Releasing…' : 'Use server art'}
           </button>
+          <RevertToOriginal
+            kind="artist"
+            id={artistId}
+            disabled={busyUrl !== null || releasing}
+            onDone={onClose}
+            onError={setError}
+          />
           <button type="button" className={styles.btnGhost} onClick={onClose}>
             Cancel
           </button>

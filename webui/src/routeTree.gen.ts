@@ -16,18 +16,22 @@ import { Route as WatchlistRouteRouteImport } from './routes/watchlist/route'
 import { Route as ToolsRouteRouteImport } from './routes/tools/route'
 import { Route as SyncRouteRouteImport } from './routes/sync/route'
 import { Route as StatsRouteRouteImport } from './routes/stats/route'
+import { Route as ShowsRouteRouteImport } from './routes/shows/route'
 import { Route as SettingsRouteRouteImport } from './routes/settings/route'
 import { Route as SearchRouteRouteImport } from './routes/search/route'
 import { Route as SampleStudioRouteRouteImport } from './routes/sample-studio/route'
 import { Route as RequestsRouteRouteImport } from './routes/requests/route'
+import { Route as ReleasesRouteRouteImport } from './routes/releases/route'
 import { Route as PodcastsRouteRouteImport } from './routes/podcasts/route'
 import { Route as PlaylistExplorerRouteRouteImport } from './routes/playlist-explorer/route'
 import { Route as PlayerRouteRouteImport } from './routes/player/route'
+import { Route as NewsRouteRouteImport } from './routes/news/route'
 import { Route as LibraryRouteRouteImport } from './routes/library/route'
 import { Route as IssuesRouteRouteImport } from './routes/issues/route'
 import { Route as ImportRouteRouteImport } from './routes/import/route'
 import { Route as DiscoverRouteRouteImport } from './routes/discover/route'
 import { Route as DashboardRouteRouteImport } from './routes/dashboard/route'
+import { Route as ChartsRouteRouteImport } from './routes/charts/route'
 import { Route as CalendarRouteRouteImport } from './routes/calendar/route'
 import { Route as AutomationsRouteRouteImport } from './routes/automations/route'
 import { Route as AudiobooksRouteRouteImport } from './routes/audiobooks/route'
@@ -121,6 +125,11 @@ const StatsRouteRoute = StatsRouteRouteImport.update({
   path: '/stats',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ShowsRouteRoute = ShowsRouteRouteImport.update({
+  id: '/shows',
+  path: '/shows',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SettingsRouteRoute = SettingsRouteRouteImport.update({
   id: '/settings',
   path: '/settings',
@@ -141,6 +150,11 @@ const RequestsRouteRoute = RequestsRouteRouteImport.update({
   path: '/requests',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ReleasesRouteRoute = ReleasesRouteRouteImport.update({
+  id: '/releases',
+  path: '/releases',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PodcastsRouteRoute = PodcastsRouteRouteImport.update({
   id: '/podcasts',
   path: '/podcasts',
@@ -154,6 +168,11 @@ const PlaylistExplorerRouteRoute = PlaylistExplorerRouteRouteImport.update({
 const PlayerRouteRoute = PlayerRouteRouteImport.update({
   id: '/player',
   path: '/player',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const NewsRouteRoute = NewsRouteRouteImport.update({
+  id: '/news',
+  path: '/news',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LibraryRouteRoute = LibraryRouteRouteImport.update({
@@ -179,6 +198,11 @@ const DiscoverRouteRoute = DiscoverRouteRouteImport.update({
 const DashboardRouteRoute = DashboardRouteRouteImport.update({
   id: '/dashboard',
   path: '/dashboard',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ChartsRouteRoute = ChartsRouteRouteImport.update({
+  id: '/charts',
+  path: '/charts',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CalendarRouteRoute = CalendarRouteRouteImport.update({
@@ -478,18 +502,22 @@ export interface FileRoutesByFullPath {
   '/audiobooks': typeof AudiobooksRouteRouteWithChildren
   '/automations': typeof AutomationsRouteRoute
   '/calendar': typeof CalendarRouteRoute
+  '/charts': typeof ChartsRouteRoute
   '/dashboard': typeof DashboardRouteRoute
   '/discover': typeof DiscoverRouteRoute
   '/import': typeof ImportRouteRouteWithChildren
   '/issues': typeof IssuesRouteRoute
   '/library': typeof LibraryRouteRoute
+  '/news': typeof NewsRouteRoute
   '/player': typeof PlayerRouteRouteWithChildren
   '/playlist-explorer': typeof PlaylistExplorerRouteRoute
   '/podcasts': typeof PodcastsRouteRouteWithChildren
+  '/releases': typeof ReleasesRouteRoute
   '/requests': typeof RequestsRouteRoute
   '/sample-studio': typeof SampleStudioRouteRoute
   '/search': typeof SearchRouteRoute
   '/settings': typeof SettingsRouteRoute
+  '/shows': typeof ShowsRouteRoute
   '/stats': typeof StatsRouteRoute
   '/sync': typeof SyncRouteRoute
   '/tools': typeof ToolsRouteRoute
@@ -555,15 +583,19 @@ export interface FileRoutesByTo {
   '/active-downloads': typeof ActiveDownloadsRouteRoute
   '/automations': typeof AutomationsRouteRoute
   '/calendar': typeof CalendarRouteRoute
+  '/charts': typeof ChartsRouteRoute
   '/dashboard': typeof DashboardRouteRoute
   '/discover': typeof DiscoverRouteRoute
   '/issues': typeof IssuesRouteRoute
   '/library': typeof LibraryRouteRoute
+  '/news': typeof NewsRouteRoute
   '/playlist-explorer': typeof PlaylistExplorerRouteRoute
+  '/releases': typeof ReleasesRouteRoute
   '/requests': typeof RequestsRouteRoute
   '/sample-studio': typeof SampleStudioRouteRoute
   '/search': typeof SearchRouteRoute
   '/settings': typeof SettingsRouteRoute
+  '/shows': typeof ShowsRouteRoute
   '/stats': typeof StatsRouteRoute
   '/sync': typeof SyncRouteRoute
   '/tools': typeof ToolsRouteRoute
@@ -631,18 +663,22 @@ export interface FileRoutesById {
   '/audiobooks': typeof AudiobooksRouteRouteWithChildren
   '/automations': typeof AutomationsRouteRoute
   '/calendar': typeof CalendarRouteRoute
+  '/charts': typeof ChartsRouteRoute
   '/dashboard': typeof DashboardRouteRoute
   '/discover': typeof DiscoverRouteRoute
   '/import': typeof ImportRouteRouteWithChildren
   '/issues': typeof IssuesRouteRoute
   '/library': typeof LibraryRouteRoute
+  '/news': typeof NewsRouteRoute
   '/player': typeof PlayerRouteRouteWithChildren
   '/playlist-explorer': typeof PlaylistExplorerRouteRoute
   '/podcasts': typeof PodcastsRouteRouteWithChildren
+  '/releases': typeof ReleasesRouteRoute
   '/requests': typeof RequestsRouteRoute
   '/sample-studio': typeof SampleStudioRouteRoute
   '/search': typeof SearchRouteRoute
   '/settings': typeof SettingsRouteRoute
+  '/shows': typeof ShowsRouteRoute
   '/stats': typeof StatsRouteRoute
   '/sync': typeof SyncRouteRoute
   '/tools': typeof ToolsRouteRoute
@@ -711,18 +747,22 @@ export interface FileRouteTypes {
     | '/audiobooks'
     | '/automations'
     | '/calendar'
+    | '/charts'
     | '/dashboard'
     | '/discover'
     | '/import'
     | '/issues'
     | '/library'
+    | '/news'
     | '/player'
     | '/playlist-explorer'
     | '/podcasts'
+    | '/releases'
     | '/requests'
     | '/sample-studio'
     | '/search'
     | '/settings'
+    | '/shows'
     | '/stats'
     | '/sync'
     | '/tools'
@@ -788,15 +828,19 @@ export interface FileRouteTypes {
     | '/active-downloads'
     | '/automations'
     | '/calendar'
+    | '/charts'
     | '/dashboard'
     | '/discover'
     | '/issues'
     | '/library'
+    | '/news'
     | '/playlist-explorer'
+    | '/releases'
     | '/requests'
     | '/sample-studio'
     | '/search'
     | '/settings'
+    | '/shows'
     | '/stats'
     | '/sync'
     | '/tools'
@@ -863,18 +907,22 @@ export interface FileRouteTypes {
     | '/audiobooks'
     | '/automations'
     | '/calendar'
+    | '/charts'
     | '/dashboard'
     | '/discover'
     | '/import'
     | '/issues'
     | '/library'
+    | '/news'
     | '/player'
     | '/playlist-explorer'
     | '/podcasts'
+    | '/releases'
     | '/requests'
     | '/sample-studio'
     | '/search'
     | '/settings'
+    | '/shows'
     | '/stats'
     | '/sync'
     | '/tools'
@@ -942,18 +990,22 @@ export interface RootRouteChildren {
   AudiobooksRouteRoute: typeof AudiobooksRouteRouteWithChildren
   AutomationsRouteRoute: typeof AutomationsRouteRoute
   CalendarRouteRoute: typeof CalendarRouteRoute
+  ChartsRouteRoute: typeof ChartsRouteRoute
   DashboardRouteRoute: typeof DashboardRouteRoute
   DiscoverRouteRoute: typeof DiscoverRouteRoute
   ImportRouteRoute: typeof ImportRouteRouteWithChildren
   IssuesRouteRoute: typeof IssuesRouteRoute
   LibraryRouteRoute: typeof LibraryRouteRoute
+  NewsRouteRoute: typeof NewsRouteRoute
   PlayerRouteRoute: typeof PlayerRouteRouteWithChildren
   PlaylistExplorerRouteRoute: typeof PlaylistExplorerRouteRoute
   PodcastsRouteRoute: typeof PodcastsRouteRouteWithChildren
+  ReleasesRouteRoute: typeof ReleasesRouteRoute
   RequestsRouteRoute: typeof RequestsRouteRoute
   SampleStudioRouteRoute: typeof SampleStudioRouteRoute
   SearchRouteRoute: typeof SearchRouteRoute
   SettingsRouteRoute: typeof SettingsRouteRoute
+  ShowsRouteRoute: typeof ShowsRouteRoute
   StatsRouteRoute: typeof StatsRouteRoute
   SyncRouteRoute: typeof SyncRouteRoute
   ToolsRouteRoute: typeof ToolsRouteRoute
@@ -1016,6 +1068,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof StatsRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/shows': {
+      id: '/shows'
+      path: '/shows'
+      fullPath: '/shows'
+      preLoaderRoute: typeof ShowsRouteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/settings': {
       id: '/settings'
       path: '/settings'
@@ -1044,6 +1103,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof RequestsRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/releases': {
+      id: '/releases'
+      path: '/releases'
+      fullPath: '/releases'
+      preLoaderRoute: typeof ReleasesRouteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/podcasts': {
       id: '/podcasts'
       path: '/podcasts'
@@ -1063,6 +1129,13 @@ declare module '@tanstack/react-router' {
       path: '/player'
       fullPath: '/player'
       preLoaderRoute: typeof PlayerRouteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/news': {
+      id: '/news'
+      path: '/news'
+      fullPath: '/news'
+      preLoaderRoute: typeof NewsRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/library': {
@@ -1098,6 +1171,13 @@ declare module '@tanstack/react-router' {
       path: '/dashboard'
       fullPath: '/dashboard'
       preLoaderRoute: typeof DashboardRouteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/charts': {
+      id: '/charts'
+      path: '/charts'
+      fullPath: '/charts'
+      preLoaderRoute: typeof ChartsRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/calendar': {
@@ -1649,18 +1729,22 @@ const rootRouteChildren: RootRouteChildren = {
   AudiobooksRouteRoute: AudiobooksRouteRouteWithChildren,
   AutomationsRouteRoute: AutomationsRouteRoute,
   CalendarRouteRoute: CalendarRouteRoute,
+  ChartsRouteRoute: ChartsRouteRoute,
   DashboardRouteRoute: DashboardRouteRoute,
   DiscoverRouteRoute: DiscoverRouteRoute,
   ImportRouteRoute: ImportRouteRouteWithChildren,
   IssuesRouteRoute: IssuesRouteRoute,
   LibraryRouteRoute: LibraryRouteRoute,
+  NewsRouteRoute: NewsRouteRoute,
   PlayerRouteRoute: PlayerRouteRouteWithChildren,
   PlaylistExplorerRouteRoute: PlaylistExplorerRouteRoute,
   PodcastsRouteRoute: PodcastsRouteRouteWithChildren,
+  ReleasesRouteRoute: ReleasesRouteRoute,
   RequestsRouteRoute: RequestsRouteRoute,
   SampleStudioRouteRoute: SampleStudioRouteRoute,
   SearchRouteRoute: SearchRouteRoute,
   SettingsRouteRoute: SettingsRouteRoute,
+  ShowsRouteRoute: ShowsRouteRoute,
   StatsRouteRoute: StatsRouteRoute,
   SyncRouteRoute: SyncRouteRoute,
   ToolsRouteRoute: ToolsRouteRoute,

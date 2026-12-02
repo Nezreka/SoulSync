@@ -142,6 +142,15 @@ interface Indexer {
   protocol?: string;
   privacy?: string;
   enable?: boolean;
+  /** unix seconds: it turned down a grab with a 429 and rests until then */
+  resting_until?: number | null;
+}
+
+/** "14:05", or "tomorrow 09:30" past midnight */
+export function restingClock(unixSeconds: number, now: Date = new Date()): string {
+  const when = new Date(unixSeconds * 1000);
+  const clock = when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return when.toDateString() === now.toDateString() ? clock : `tomorrow ${clock}`;
 }
 
 export function ProwlarrPanel({
@@ -203,6 +212,15 @@ export function ProwlarrPanel({
         <span className={itemClass.main}>{text(idx.name)}</span>
         {idx.privacy ? <span className={itemClass.dim}>{idx.privacy}</span> : null}
         <span className={itemClass.dim}>{idx.protocol === 'usenet' ? 'Usenet' : 'Torrent'}</span>
+        {idx.resting_until ? (
+          <span
+            className={itemClass.dim}
+            data-indexer-resting=""
+            title="It turned down a download (too many for now). SoulSync asks the other indexers until then."
+          >
+            resting until {restingClock(idx.resting_until)}
+          </span>
+        ) : null}
       </Item>
     ));
   }

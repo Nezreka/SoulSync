@@ -31,6 +31,7 @@ REASON_CODES = {
     'peer_queue': 'availability',
     'quarantined': 'policy',
     'too_large': 'policy',
+    'too_small': 'quality',
     'blacklisted': 'policy',
     'duplicate': 'decision',
     'unexplained': 'decision',

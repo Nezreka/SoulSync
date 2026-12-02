@@ -278,6 +278,9 @@ EXTENSIONS = [
     {"name": "formPost", "versions": [1]},
     {"name": "songLyrics", "versions": [1]},
     {"name": "transcodeOffset", "versions": [1]},
+    # getTopSongs takes an artist id as well as a name
+    {"name": "topSongsByArtistId", "versions": [1]},
+    {"name": "indexBasedQueue", "versions": [1]},
 ]
 
 
@@ -865,6 +868,13 @@ def get_now_playing(ctx):
 
 @method("getPlayQueue")
 def get_play_queue(ctx):
+    out = _load_play_queue(ctx)
+    if out:
+        out["playQueue"].pop("_index", None)
+    return out
+
+
+def _load_play_queue(ctx):
     from core.subsonic import store as S
     q = S.load_queue(ctx.db, ctx.profile_id, int(ctx.device.get("id") or 0))
     if not q:
@@ -875,9 +885,15 @@ def get_play_queue(ctx):
             ids.append(L.parse_id(raw, L.TRACK)[1])
         except R.SubsonicError:
             continue
-    return {"playQueue": {"current": q.get("current_id") or None, "position": int(q.get("position_ms") or 0),
-                          "username": ctx.profile_name, "changed": L._iso(q.get("changed_at")),
-                          "changedBy": q.get("changed_by") or "", "entry": ctx.lib.songs(ids)}}
+    # in order, a song that's in it twice included twice
+    by_id = {str(e.get("id")): e for e in ctx.lib.songs(list(dict.fromkeys(ids)))}
+    entries = [by_id[L.sid(L.TRACK, t)] for t in ids if L.sid(L.TRACK, t) in by_id]
+    out = {"playQueue": {"current": q.get("current_id") or None, "position": int(q.get("position_ms") or 0),
+                         "username": ctx.profile_name, "changed": L._iso(q.get("changed_at")),
+                         "changedBy": q.get("changed_by") or "", "entry": entries}}
+    if q.get("current_index") is not None:
+        out["playQueue"]["_index"] = int(q["current_index"])
+    return out
 
 
 @method("savePlayQueue")
@@ -892,6 +908,47 @@ def save_play_queue(ctx):
         current = L.sid(L.TRACK, L.parse_id(current, L.TRACK)[1])
     S.save_queue(ctx.db, ctx.profile_id, int(ctx.device.get("id") or 0), ids, current,
                  _int("position", 0), changed_by=_one("c") or ctx.device.get("name") or "")
+
+
+# the same queue by position in it (indexBasedQueue): a queue that holds one
+# song twice knows which of the two is playing
+
+@method("getPlayQueueByIndex")
+def get_play_queue_by_index(ctx):
+    out = _load_play_queue(ctx)
+    if not out:
+        return None
+    q = out["playQueue"]
+    entries = q.get("entry") or []
+    current = q.pop("current", None)
+    index = q.pop("_index", None)
+    if index is None or not 0 <= index < len(entries):
+        index = next((i for i, e in enumerate(entries) if str(e.get("id")) == str(current)), None)
+    if index is not None:
+        q["currentIndex"] = index
+    return {"playQueueByIndex": q}
+
+
+@method("savePlayQueueByIndex")
+def save_play_queue_by_index(ctx):
+    from core.subsonic import store as S
+    ids = []
+    for raw in _ids("id"):
+        _, tid = L.parse_id(raw, L.TRACK)
+        ids.append(L.sid(L.TRACK, tid))
+    index = _one("currentIndex")
+    current = None
+    if index not in (None, "") and ids:
+        try:
+            i = int(index)
+        except (TypeError, ValueError):
+            raise R.SubsonicError(R.MISSING_PARAM, "currentIndex must be a number") from None
+        if not 0 <= i < len(ids):
+            raise R.SubsonicError(R.MISSING_PARAM, "currentIndex is outside the queue")
+        current = ids[i]
+    S.save_queue(ctx.db, ctx.profile_id, int(ctx.device.get("id") or 0), ids, current,
+                 _int("position", 0), changed_by=_one("c") or ctx.device.get("name") or "",
+                 current_index=int(index) if current else None)
 
 
 # ── playlists ────────────────────────────────────────────────────────────
@@ -1347,23 +1404,41 @@ def get_similar_songs2(ctx):
 
 @method("getTopSongs")
 def get_top_songs(ctx):
+    """an artist's top songs, by name (``artist``) or by id (``id``, the
+    topSongsByArtistId extension): the songs this profile plays most first,
+    then the artist's most popular (last.fm / listenbrainz), then the rest"""
     from core.library2.song_search import fold
-    name = _required("artist")
+    from core.listening_scope import listening_owner, stats_owner_clause
     count = _int("count", 50, 1, MAX_LIST)
     snap = ctx.lib.snap()
-    aid = next((a for a, meta in snap.artists.items() if fold(meta.get("name") or "") == fold(name)), None)
+    by_id = _one("id", "")
+    if by_id:
+        _, aid = L.parse_id(by_id, L.ARTIST)
+        if aid not in snap.artists:
+            raise R.not_found("Artist")
+        name = snap.artists[aid].get("name") or ""
+    else:
+        name = _required("artist")
+        aid = next((a for a, meta in snap.artists.items() if fold(meta.get("name") or "") == fold(name)), None)
     if aid is None:
         return {"topSongs": {}}
     album_ids = ctx.lib.artist_album_ids(aid)
+    owner = listening_owner(ctx.db, ctx.profile_id)
     rows = ctx.conn.execute(
-        "SELECT t.id, t.title FROM lib2_tracks t WHERE t.album_id IN (SELECT value FROM json_each(?)) "
+        "SELECT t.id, t.title, (SELECT COUNT(*) FROM listening_history lh WHERE lh.lib2_track_id = t.id "
+        f"AND {stats_owner_clause(owner, 'lh')}) AS mine "
+        "FROM lib2_tracks t WHERE t.album_id IN (SELECT value FROM json_each(?)) "
         "ORDER BY COALESCE(t.play_count, 0) DESC, t.id", (json.dumps(album_ids),)).fetchall()
     by_title: Dict[str, int] = {}
     local = []
-    for tid, title in rows:
+    played = []
+    for tid, title, mine in rows:
         by_title.setdefault(fold(title or ""), int(tid))
         local.append(int(tid))
-    ordered: List[int] = []
+        if mine:
+            played.append((int(mine), int(tid)))
+    # yours first, most played first
+    ordered: List[int] = [tid for _n, tid in sorted(played, key=lambda x: -x[0])]
     try:
         from core.lastfm_fallback import artist_top_tracks
         top, _src = artist_top_tracks(name, limit=count)
@@ -1470,7 +1545,8 @@ def stream(ctx):
         if chunks is not None:
             headers = {"X-Content-Duration": str(max(0, L._secs(row.get("duration")) - offset)),
                        "Cache-Control": "no-cache"}
-            if _bool("estimateContentLength", False):
+            # flac's size can't be known ahead (no fixed bitrate): no estimate
+            if _bool("estimateContentLength", False) and plan.kbps:
                 headers["Content-Length"] = str(X.estimate_length(L._secs(row.get("duration")), plan.kbps, offset))
             return Response(chunks, mimetype=plan.mime, headers=headers, direct_passthrough=True)
     return _hooks["serve_file"](local)

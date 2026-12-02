@@ -37,6 +37,7 @@ SENTENCE_SOURCES = {
                               ('files_scanned', 'duplicates_found', 'files_deleted',
                                'space_freed_mb')),
     'refresh_mirrored': ('refresh_mirrored.py', ('refreshed', 'errors')),
+    'refresh_mix_recipes': ('refresh_recipes.py', ('renewed', 'failed')),
     'start_database_update': ('database_update.py', ('artists', 'albums', 'tracks')),
     'playlist_pipeline': ('../../playlists/pipeline.py', ('tracks_synced', 'wishlist_queued')),
     'personalized_pipeline': ('personalized_pipeline.py', ('tracks_synced', 'wishlist_queued')),

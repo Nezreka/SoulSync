@@ -74,6 +74,11 @@ beforeEach(() => {
     http.get('/api/listen/status', () =>
       HttpResponse.json({ success: true, available: false, reason: 'not in tests' }),
     ),
+    // a page that hits its error boundary reports it to the server's log
+    // (platform/error-reporting.ts); its own tests check what goes
+    http.post('*/api/help/client-errors', () =>
+      HttpResponse.json({ success: true, logged: true }, { status: 202 }),
+    ),
   );
 });
 

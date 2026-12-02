@@ -1,0 +1,156 @@
+"""your own api keys, and the auth proxy username on a profile.
+
+/api/profiles/me/api-keys: a profile's own keys (core/security/profile_keys.py).
+making one asks you to confirm it's you, and the scope can't be more than
+the profile may do. admins can see and revoke anyone's from the people editor.
+
+/api/profiles/<id>/proxy-user: the auth proxy username that signs in as a
+profile (core/security/proxy_signin.py), set by an admin.
+"""
+
+from __future__ import annotations
+
+from flask import Blueprint, g, jsonify, request
+
+from core.permissions import self_only
+from core.profile_context import admin_only, get_current_profile_id
+from core.security.step_up import recent_auth
+from utils.logging_config import get_logger
+
+logger = get_logger("api.profile_keys")
+
+bp = Blueprint("profile_keys", __name__)
+
+get_database = None
+config_manager = None
+
+
+def configure(*, get_database, config_manager):
+    globals()["get_database"] = get_database
+    globals()["config_manager"] = config_manager
+
+
+def create_blueprint():
+    return bp
+
+
+def _audit(action, target_id=None, target_name=None, detail=None):
+    from api.profile_admin import audit
+    audit(action, target_id, target_name, detail)
+
+
+def _me():
+    """the signed-in profile, or None. a key or a paired device is never
+    the person at the keyboard"""
+    if getattr(g, "profile_key", None) is not None or getattr(g, "device_auth", False):
+        return None
+    pid = get_current_profile_id()
+    if pid is None:
+        return None
+    return get_database().get_profile(int(pid))
+
+
+@bp.route("/api/profiles/me/api-keys", methods=["GET"])
+@self_only
+def my_keys():
+    """your keys (never the keys themselves), the scopes you may pick, and
+    whether you may make one"""
+    from core.security import profile_keys as PK
+    me = _me()
+    if not me:
+        return jsonify({"success": False, "error": "Sign in first."}), 401
+    db = get_database()
+    may, why = PK.may_make_keys(me, config_manager.get)
+    return jsonify({"success": True, "keys": PK.list_for(db, int(me["id"])),
+                    "scopes": PK.scopes_for(db, me) if may else [], "can_create": may,
+                    "reason": why or None})
+
+
+@bp.route("/api/profiles/me/api-keys", methods=["POST"])
+@self_only
+@recent_auth
+def make_my_key():
+    """{label, scope} -> the key, shown this once"""
+    from core.security import profile_keys as PK
+    me = _me()
+    if not me:
+        return jsonify({"success": False, "error": "Sign in first."}), 401
+    db = get_database()
+    may, why = PK.may_make_keys(me, config_manager.get)
+    if not may:
+        return jsonify({"success": False, "error": why}), 403
+    body = request.get_json(silent=True) or {}
+    scope = body.get("scope")
+    if scope not in PK.SCOPES:
+        return jsonify({"success": False, "error": "Pick a scope: " + ", ".join(PK.SCOPES)}), 400
+    if scope not in PK.scopes_for(db, me):
+        # never more than the profile may do
+        return jsonify({"success": False, "error": "This profile can't have a key that does that.",
+                        "code": "api_key_above_profile"}), 403
+    try:
+        raw, row = PK.create(db, int(me["id"]), str(body.get("label") or ""), scope)
+    except OverflowError as e:
+        return jsonify({"success": False, "error": str(e)}), 409
+    _audit("api_key_created", int(me["id"]), me.get("name"), f"{scope}: {row['label'] or row['key_prefix']}")
+    out = PK.public_view(row)
+    out["key"] = raw
+    return jsonify({"success": True, **out}), 201
+
+
+@bp.route("/api/profiles/me/api-keys/<key_id>", methods=["DELETE"])
+@self_only
+def revoke_my_key(key_id):
+    from core.security import profile_keys as PK
+    me = _me()
+    if not me:
+        return jsonify({"success": False, "error": "Sign in first."}), 401
+    if not PK.revoke(get_database(), int(me["id"]), key_id):
+        return jsonify({"success": False, "error": "Key not found"}), 404
+    _audit("api_key_revoked", int(me["id"]), me.get("name"))
+    return jsonify({"success": True})
+
+
+@bp.route("/api/profiles/<int:profile_id>/api-keys", methods=["GET"])
+@admin_only
+def profile_keys_admin(profile_id):
+    from core.security import profile_keys as PK
+    return jsonify({"success": True, "keys": PK.list_for(get_database(), profile_id)})
+
+
+@bp.route("/api/profiles/<int:profile_id>/api-keys/<key_id>", methods=["DELETE"])
+@admin_only
+def revoke_profile_key_admin(profile_id, key_id):
+    from core.security import profile_keys as PK
+    db = get_database()
+    if not PK.revoke(db, profile_id, key_id):
+        return jsonify({"success": False, "error": "Key not found"}), 404
+    _audit("api_key_revoked", profile_id, (db.get_profile(profile_id) or {}).get("name"))
+    return jsonify({"success": True})
+
+
+@bp.route("/api/profiles/<int:profile_id>/proxy-user", methods=["GET"])
+@admin_only
+def get_proxy_user(profile_id):
+    return jsonify({"success": True, "user": get_database().get_profile_proxy_user(profile_id)})
+
+
+@bp.route("/api/profiles/<int:profile_id>/proxy-user", methods=["PUT"])
+@admin_only
+@recent_auth
+def set_proxy_user(profile_id):
+    """{user}: the auth proxy username that signs in as this profile. empty
+    or null unlinks it"""
+    from core.security import proxy_signin
+    db = get_database()
+    body = request.get_json(silent=True) or {}
+    raw = body.get("user")
+    if raw in (None, ""):
+        result = proxy_signin.unlink(db, profile_id)
+        action = "proxy_user_unlinked"
+    else:
+        result = proxy_signin.link(db, profile_id, str(raw))
+        action = "proxy_user_linked"
+    if not result.ok:
+        return jsonify({"success": False, "error": result.error}), result.status
+    _audit(action, profile_id, (db.get_profile(profile_id) or {}).get("name"))
+    return jsonify({"success": True, "user": db.get_profile_proxy_user(profile_id)})

@@ -942,7 +942,9 @@ def generate_daily_mixes(database, profile_id: int = 1, *,
     pool = _discovery_tracks_for(
         database, sorted({n for names in flavour_names for n in names}), profile_id,
         owned=owned)
-    pool = {a: [t for t in rows if in_season(t, today) and not blocked.blocks_work(t)]
+    # discovery tracks also skip a blocked genre (your own tracks never do)
+    blocked.prime(t.get('artist_name') or a for a, rows in pool.items() for t in rows)
+    pool = {a: [t for t in rows if in_season(t, today) and not blocked.hides(t)]
             for a, rows in pool.items()}
 
     for i, cluster in enumerate(clusters, start=1):

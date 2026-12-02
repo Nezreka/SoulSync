@@ -8,8 +8,11 @@ from typing import Optional, Dict, Any, List
 from datetime import datetime, timedelta
 from core.text.title_match import numbers_conflict
 from utils.logging_config import get_logger
+from utils.log_context import item_ident, with_job
 from database.music_database import MusicDatabase
 from core.itunes_client import iTunesClient
+from core import outage
+from core.item_clock import ItemClock
 from core.worker_utils import (
     artist_name_matches,
     idle_backoff_seconds,
@@ -40,6 +43,9 @@ class iTunesWorker:
     iTunes _lookup() calls are NOT rate-limited, so batch operations are fast.
     Only _search() calls are rate-limited (~20/min, 3s between calls).
     """
+
+    # timed, for the tasks view (core/item_clock.py)
+    current_item = ItemClock()
 
     def __init__(self, database: MusicDatabase):
         self.db = database
@@ -141,6 +147,13 @@ class iTunesWorker:
                     interruptible_sleep(self._stop_event, 1)
                     continue
 
+                # itunes is paused for an outage: its calls fail at once and every
+                # item would read as not found. wait it out
+                if outage.blocked('itunes'):
+                    self.current_item = None
+                    interruptible_sleep(self._stop_event, 2)
+                    continue
+
                 # No auth check needed — iTunes API requires no authentication
 
                 self.current_item = None
@@ -213,6 +226,7 @@ class iTunesWorker:
 
     # ── Dispatcher ─────────────────────────────────────────────────────
 
+    @with_job("itunes", item_ident)
     def _process_item(self, item: Dict[str, Any]):
         try:
             item_type = item['type']

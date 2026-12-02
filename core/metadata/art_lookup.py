@@ -384,7 +384,8 @@ def _fetch_caa_release(mbid: str) -> Optional[dict]:
         f"{_COVER_ART_ARCHIVE}/release/{mbid}",
         headers={"User-Agent": "SoulSync/1.0 (cover-art picker)"},
     )
-    with urllib.request.urlopen(req, timeout=10) as resp:   # noqa: S310 (trusted host)
+    from core.outage import urlopen as outage_urlopen
+    with outage_urlopen("coverartarchive", req, timeout=10) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 

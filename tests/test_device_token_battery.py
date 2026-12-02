@@ -193,6 +193,9 @@ OPTED_IN = {
     "player_remote.remote_targets": A.PLAYBACK,
     "player_remote.remote_inbox": A.PLAYBACK,
     "player_remote.remote_command": A.PLAYBACK,
+    # one music queue across devices (api/player_queue.py): the app continues from here
+    "player_queue.save_queue": A.PLAYBACK,
+    "player_queue.queue_elsewhere": A.PLAYBACK,
     "player_social.social_home": A.PLAYBACK,
     "player_social.social_prefs": A.PLAYBACK,
     "player_social.social_moments": A.PLAYBACK,

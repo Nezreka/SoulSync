@@ -354,6 +354,7 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
         file_size: int = 0,
         *,
         quality_profile_id=None,
+        wanted_track=None,
     ) -> Optional[str]:
         if not self.is_configured():
             return None
@@ -412,7 +413,8 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
         thread = threading.Thread(
             target=self._download_thread,
             args=(download_id, download_url, candidate_metadata.get('release_title') or display_name, fallback_magnet,
-                  allowed_formats, candidate_metadata.get('categories')),
+                  allowed_formats, candidate_metadata.get('categories'),
+                  _song_picker(wanted_track, quality_profile_id)),
             daemon=True,
             name=f'torrent-dl-{download_id[:8]}',
         )
@@ -421,7 +423,7 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
 
     def _download_thread(self, download_id: str, download_url: str, display_name: str,
                          fallback_magnet: Optional[str] = None,
-                         allowed_formats=None, categories=None) -> None:
+                         allowed_formats=None, categories=None, pick_files=None) -> None:
         """Background worker: hand the URL to the active adapter,
         poll until done, then walk the resulting directory."""
         adapter = get_active_torrent_adapter()
@@ -448,9 +450,10 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
                     categories=categories,
                 )
 
+            selection: Dict[str, Any] = {}
             torrent_hash = run_async(add_torrent_smart(
                 adapter, download_url, fallback_magnet=fallback_magnet,
-                verify_files=_verify))
+                verify_files=_verify, pick_files=pick_files, selection=selection))
         except ReleaseRejected as rejected:
             logger.info("Torrent refused %r after reading its file list: %s",
                         display_name, rejected.reason)
@@ -471,6 +474,8 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
             if not cancelled:
                 row['torrent_hash'] = torrent_hash
                 row['state'] = 'InProgress, Downloading'
+                if selection.get('applied') and selection.get('keep'):
+                    row['picked_files'] = dict(selection.get('sizes') or {})
         if cancelled:
             # review 5 W2-WC-5: cancelled while the add was in flight, so the
             # cancel had no hash to remove. retire the late torrent here
@@ -647,6 +652,16 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
             suffix = f" (resolved: {local_path})" if local_path != save_path else ""
             self._mark_error(download_id, f"No audio files found in {save_path}{suffix}")
             return
+        with self._lock:
+            picked = dict((self.active_downloads.get(download_id) or {}).get('picked_files') or {})
+        if picked:
+            # only the song this grab picked. the skipped files can sit on disk
+            # half-written (clients write pieces that straddle a kept file), and
+            # a half file must never be imported.
+            audio_files = _only_picked(audio_files, picked)
+            if not audio_files:
+                self._mark_error(download_id, "The picked song didn't finish downloading")
+                return
         primary = audio_files[0]
         completed_hash = None
         with self._lock:
@@ -1060,6 +1075,44 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
 # ---------------------------------------------------------------------------
 # Module-level helpers (pure functions — easy to unit-test)
 # ---------------------------------------------------------------------------
+
+
+def _song_picker(wanted_track, quality_profile_id):
+    """The file pick for one requested song, or None to download it whole.
+
+    A profile that also imports the album's other tracks from the release
+    wants the whole torrent, so it never narrows."""
+    title = str((wanted_track or {}).get('title') or '').strip()
+    if not title:
+        return None
+    try:
+        from core.quality.selection import load_profile_by_id
+        profile = load_profile_by_id(quality_profile_id) or {}
+    except Exception:  # an unreadable profile: take no chances
+        return None
+    if profile.get('release_import_mode') == 'album_tracks':
+        return None
+    artist = str((wanted_track or {}).get('artist') or '')
+    from core.downloads.torrent_file_pick import pick_requested_files
+    return lambda files: pick_requested_files(files, title, artist)
+
+
+def _only_picked(audio_files: List[Path], picked: Dict[str, int]) -> List[Path]:
+    """The audio files a narrowed grab asked for, whole (size as the .torrent
+    says)."""
+    from core.downloads.torrent_file_pick import same_file
+    out = []
+    for path in audio_files:
+        for name, size in picked.items():
+            if same_file(str(path).replace('\\', '/'), name):
+                try:
+                    whole = size < 0 or path.stat().st_size == size
+                except OSError:
+                    whole = False
+                if whole:
+                    out.append(path)
+                break
+    return out
 
 
 def _audio_from_single_file(path: Path) -> List[Path]:

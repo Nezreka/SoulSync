@@ -11,6 +11,7 @@ import type { PlayItem } from '../../-engine/types';
 
 import { browserDeps } from '../../-engine/browser';
 import { PlayerEngine } from '../../-engine/engine';
+import { installQueueSync } from '../../-engine/queue-sync';
 import { MEDIA_KIND } from '../../-engine/types';
 import { fetchUpNext } from '../../-lib/video-playlists';
 
@@ -20,6 +21,8 @@ let engine: PlayerEngine | null = null;
 export function getEngine(): PlayerEngine {
   if (!engine) {
     engine = new PlayerEngine(browserDeps());
+    // one music queue across your devices, and one playing tab per browser
+    installQueueSync(engine);
     // the page going away or out of sight: save where we are now
     const save = () => engine?.saveNow();
     document.addEventListener('visibilitychange', () => document.hidden && save());

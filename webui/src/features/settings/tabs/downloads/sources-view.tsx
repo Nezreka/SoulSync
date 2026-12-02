@@ -46,6 +46,7 @@ import {
   chainUses,
   sourcesModel,
 } from '../sources-model';
+import { AlbumOrder } from './album-order';
 import { DownloadClients } from './download-clients';
 import {
   KIND_WORD,
@@ -454,6 +455,11 @@ export function SourcesView({
             menuBodyClass="stg-menu-open"
           />
         </div>
+      </div>
+
+      {/* whole albums can take the music sources in their own order */}
+      <div hidden={kind !== 'music'}>
+        <AlbumOrder store={store} music={state.music} />
       </div>
 
       {/* where books come from, besides the order (DESIGN 3.3: from Library) */}

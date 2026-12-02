@@ -2333,6 +2333,48 @@
     gap: 12px;
 }
 
+/* one-tap starters, filled in from your own listening */
+.recipe-starters {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 8px;
+}
+
+.recipe-starter {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 10px 12px;
+    border: 1px solid var(--white-a08);
+    border-radius: var(--radius-md);
+    background: var(--white-a05);
+    color: var(--white-a80);
+    font: inherit;
+    font-size: 0.78rem;
+    line-height: 1.35;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color var(--dur-fast) ease, background var(--dur-fast) ease;
+}
+
+.recipe-starter b {
+    color: var(--text-1);
+    font-size: 0.88rem;
+}
+
+.recipe-starter:hover {
+    border-color: rgba(var(--accent-rgb), 0.5);
+    background: var(--white-a08);
+}
+
+.recipe-check {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    color: var(--white-a80);
+    font-size: 0.85rem;
+}
+
 .recipe-shares {
     display: flex;
     flex-direction: column;
