@@ -61,7 +61,7 @@ def test_message_shaping():
 
 def test_handle_event_fans_out_only_to_subscribers(db, monkeypatch):
     sent = []
-    monkeypatch.setattr(nt, "_send", lambda c, e, d: sent.append((c["name"], e)) or True)
+    monkeypatch.setattr(nt, "_enqueue", lambda c, e, d: sent.append((c["name"], e)))
     # dispatch synchronously for the test
     class _T:
         def __init__(self, target=None, **kw):
@@ -82,27 +82,40 @@ def test_handle_event_fans_out_only_to_subscribers(db, monkeypatch):
 
 
 def test_send_transport_shapes(db, monkeypatch):
+    """the payloads every existing receiver relies on stay what they were:
+    discord posts as SoulSync, telegram is plain text, the webhook gets the
+    raw event. sent through the shared channels now, transport faked."""
     calls = []
 
     class _Resp:
         status_code = 204
+        text = ""
 
-    class _Req:
         @staticmethod
-        def post(url, json=None, timeout=None):
-            calls.append((url, json))
-            return _Resp()
-    import sys
-    monkeypatch.setitem(sys.modules, "requests", _Req)
+        def json():
+            return {"ok": True}
+
+    import core.notify.channels as channels
+
+    def fake_post(url, json=None, **kw):
+        calls.append((url, json, kw))
+        resp = _Resp()
+        if "telegram" in url:
+            resp.status_code = 200
+        return resp
+    monkeypatch.setattr(channels.requests, "post", fake_post)
     assert nt._send({"type": "discord", "url": "https://d/w", "name": "d"},
-                    "video_download_completed", {"title": "Heat"}) is True
-    assert calls[0][0] == "https://d/w" and "content" in calls[0][1]
+                    "video_download_completed", {"title": "Heat"}) == (True, "")
+    assert calls[0][0] == "https://d/w"
+    assert calls[0][1] == {"content": "✅ Imported: Heat", "username": "SoulSync"}
     assert nt._send({"type": "telegram", "token": "tok", "chat_id": "42", "name": "t"},
-                    "video_download_completed", {"title": "Heat"}) is True
-    assert "api.telegram.org/bottok" in calls[1][0] and calls[1][1]["chat_id"] == "42"
+                    "video_download_completed", {"title": "Heat"})[0] is True
+    assert "api.telegram.org/bottok" in calls[1][0]
+    assert calls[1][1] == {"chat_id": "42", "text": "✅ Imported: Heat"}   # no parse_mode
     assert nt._send({"type": "webhook", "url": "https://w/h", "name": "w"},
-                    "video_download_failed", {"title": "X"}) is True
-    assert calls[2][1]["event"] == "video_download_failed" and "data" in calls[2][1]
+                    "video_download_failed", {"title": "X"})[0] is True
+    assert calls[2][1] == {"event": "video_download_failed", "message": "❌ Download failed: X",
+                           "data": {"title": "X"}}
 
 
 def test_api_is_admin_only_and_crud(db, monkeypatch):
