@@ -13,6 +13,7 @@ from core.spotify_client import SpotifyClient, SpotifyRateLimitError
 from core.worker_utils import (
     ARTIST_NAME_MATCH_THRESHOLD,
     interruptible_sleep,
+    pick_album_match,
     pick_artist_by_catalog,
     release_titles,
 )
@@ -553,12 +554,8 @@ class SpotifyWorker:
         matched_count = 0
         for db_album in db_albums:
             db_id, db_title = db_album['id'], db_album['title']
-            best_match = None
-
-            for sp_album in spotify_albums:
-                if self._name_matches(db_title, sp_album.name):
-                    best_match = sp_album
-                    break
+            best_match = pick_album_match(
+                db_title, spotify_albums, self._name_similarity, self.name_similarity_threshold)
 
             if best_match:
                 self._update_album(db_id, best_match)

@@ -1152,6 +1152,16 @@ def template_keeps_discs_in_one_folder(template: str) -> bool:
             and not any(template_uses_disc_variable(p) for p in parts[:-1]))
 
 
+def looks_like_disc_folder(folder: str, disc_label: str = "Disc") -> bool:
+    """is this a per-disc folder ("Disc 1", "CD02", the user's own disc label)?"""
+    name = os.path.basename(os.path.normpath(folder or ""))
+    match = re.match(r"^(.*?)[\s._-]*\d+$", name)
+    if not match:
+        return False
+    labels = {"disc", "disk", "cd", (disc_label or "").strip().casefold()} - {""}
+    return match.group(1).strip().casefold() in labels
+
+
 _ALBUM_QUALITY_PINS: dict = {}
 _ALBUM_QUALITY_PINS_MAX = 2000
 _album_quality_lock = threading.Lock()
@@ -2079,6 +2089,13 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
             except Exception as _reuse_err:
                 logger.debug("[Existing Album Folder] lookup failed: %s", _reuse_err)
                 reuse_folder = None
+        # an album started under an old per-disc layout sits in "Disc 1" with
+        # only disc 1 downloaded. that one folder is not the album's folder,
+        # so a disc 2 track must not go into it.
+        if reuse_folder and _multi_disc_album and looks_like_disc_folder(reuse_folder, disc_label):
+            logger.info("[Existing Album Folder] %s is a disc folder, not reusing it for a "
+                        "one-folder multi-disc template", reuse_folder)
+            reuse_folder = None
         if reuse_folder and filename_base:
             final_path = os.path.join(reuse_folder, filename_base + file_ext)
             _ensure_dir(reuse_folder, exist_ok=True)

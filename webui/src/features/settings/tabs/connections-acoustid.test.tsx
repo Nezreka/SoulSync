@@ -133,11 +133,13 @@ describe('the AcoustID card links an account', () => {
     expect(el('acoustid-link-status').textContent).toBe('Not linked: lookups stop');
   });
 
-  it('the user key field saves acoustid.user_key, and the app key hides with a built-in one', async () => {
+  it('the user key field saves acoustid.user_key, and the app key stays offered with a built-in one', async () => {
     answers['/api/acoustid/account?check=1'] = [ok({})];
     card();
     await waitFor(() => expect(el('acoustid-link-status').textContent).toBe('Not linked'));
-    expect(el('acoustid-api-key')).toBeNull();
+    // #2390: acoustid rate limits per application key, so an install's own
+    // key is still worth having next to soulsync's shared one
+    expect(el('acoustid-api-key')).not.toBeNull();
     fireEvent.change(el('acoustid-user-key'), { target: { value: 'UK' } });
     expect(store.getState().settings.acoustid).toMatchObject({ user_key: 'UK' });
   });

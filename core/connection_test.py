@@ -306,10 +306,13 @@ def run_service_test(service, test_config):
             except Exception as e:
                 return False, f"ListenBrainz connection error: {str(e)}"
         elif service == "acoustid":
-            # #2318: soulsync's own application key when there is one, else
-            # the one this install registered (the setting under test)
+            # the key lookups send: the env var, then the one this install
+            # registered (the setting under test), then soulsync's own (#2390)
+            import os as _os
             from core import acoustid_account
-            api_key = acoustid_account.builtin_app_key() or (test_config.get('api_key', '') or '').strip()
+            api_key = ((_os.environ.get(acoustid_account.APP_KEY_ENV) or '').strip()
+                       or (test_config.get('api_key', '') or '').strip()
+                       or acoustid_account.builtin_app_key())
 
             if not api_key:
                 return False, "Missing AcoustID API key."

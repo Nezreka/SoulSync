@@ -708,7 +708,10 @@ def _process_musicbrainz_source(pp: dict, metadata: dict, cfg, runtime, track_ti
         if _rel_ac:
             _rel_parts = []
             for _c in _rel_ac:
-                _cname = (_c.get("artist") or {}).get("name") or _c.get("name") or ""
+                # the name the release is credited under, same as the leak
+                # check below. the artist's own name (铁痕电台-MSR) split the
+                # album from tracks tagged "Metal Scar Radio" (#2389)
+                _cname = _c.get("name") or (_c.get("artist") or {}).get("name") or ""
                 if _cname:
                     _rel_parts.append(_cname + (_c.get("joinphrase") or ""))
             _rel_artist = "".join(_rel_parts).strip()
@@ -720,8 +723,14 @@ def _process_musicbrainz_source(pp: dict, metadata: dict, cfg, runtime, track_ti
             # "Duquesa & Jovem Dex"), the primary source chose the release's
             # primary artist on purpose, and #1510's sort names follow it:
             # replacing it with the whole credit dropped ALBUMARTISTSORT.
-            _rel_names = {str((_c.get("artist") or {}).get("name") or _c.get("name") or "").casefold()
-                          for _c in _rel_ac}
+            # both the name the release is credited under and the artist's own
+            # name count. an artist filed under another script (铁痕电台-MSR,
+            # credited "Metal Scar Radio") read as a leak and lost the right
+            # album artist (#2389)
+            _rel_names = {str(_n).casefold()
+                          for _c in _rel_ac
+                          for _n in (_c.get("name"), (_c.get("artist") or {}).get("name"))
+                          if _n}
             if _rel_artist and _rel_artist.casefold() != "various artists":
                 _leaked = (_cur_tr and _cur_aa.casefold() == _cur_tr.casefold()
                            and _cur_tr.casefold() not in _rel_names
@@ -1807,17 +1816,51 @@ def _guests_missing_from_title(title, featured) -> list:
             if not re.search(r"(?<!\w)" + re.escape(g) + r"(?!\w)", bracketed, re.IGNORECASE)]
 
 
+def _names_cover(names, wanted) -> bool:
+    """every name in ``wanted`` is in ``names``, case and accents aside."""
+    from core.text.fold import fold_title
+    have = {fold_title(str(n), drop_brackets=False) for n in names if n}
+    need = {fold_title(str(n), drop_brackets=False) for n in wanted if n}
+    need.discard("")
+    return bool(need) and need <= have
+
+
+def _adds_featuring(title, base) -> bool:
+    """``title`` is ``base`` with a featuring credit on the end."""
+    title, base = str(title or ""), str(base or "").strip()
+    if not base or not title.casefold().startswith(base.casefold()):
+        return False
+    return _title_has_featuring(title[len(base):])
+
+
 def _apply_metadata_reference(metadata: dict, reference: dict) -> None:
     """a metadata reference (a release the person pointed this file at)
     overrides the names and numbers. an artist it replaces takes the list
     written beside it too: the per-artist list (TXXX:Artists, ARTISTS, an
     M4A's artist atom) went on naming the artists the reference had replaced."""
+    # the library row is made from the primary artist first, its guests show
+    # up later. when the import's own list already names every artist the
+    # reference does, the import's list is the fuller one, so it stays (#2388)
+    ref_artists = [a for a in (reference.get('artists_list') or []) if a] or (
+        [reference['track_artist']] if reference.get('track_artist') else [])
+    # an artist the user set by hand stays theirs: a re-download must not
+    # bring back a guest they took off
+    hand_set = set(reference.get('_manual_fields') or {}) & {'track_artist', 'artists_list'}
+    keep_import_artists = bool(ref_artists) and not hand_set and _names_cover(
+        metadata.get('_artists_list') or [], ref_artists)
     for key, ref_key in (('title', 'title'), ('artist', 'track_artist'), ('album', 'album_title'),
                          ('album_artist', 'artist_name')):
+        if key == 'artist' and keep_import_artists:
+            continue
+        if key == 'title' and keep_import_artists and _adds_featuring(
+                metadata.get('title'), reference.get('title')):
+            # feat in title moved those kept guests into the title
+            continue
         if reference.get(ref_key):
             metadata[key] = reference[ref_key]
-    if reference.get('track_artist'):
-        metadata['_artists_list'] = [reference['track_artist']]
+    if ref_artists and not keep_import_artists:
+        # one entry per artist, not the library's joined credit as one name
+        metadata['_artists_list'] = list(ref_artists)
     if reference.get('artist_name'):
         metadata['_album_artists_list'] = [reference['artist_name']]
     metadata.update(track_number=reference.get('track_number') or metadata['track_number'],

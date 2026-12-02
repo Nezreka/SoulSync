@@ -14,6 +14,7 @@ from core.worker_utils import (
     artist_name_matches,
     idle_backoff_seconds,
     interruptible_sleep,
+    pick_album_match,
     pick_artist_by_catalog,
     release_titles,
 )
@@ -359,12 +360,8 @@ class iTunesWorker:
         matched_count = 0
         for db_album in db_albums:
             db_id, db_title = db_album['id'], db_album['title']
-            best_match = None
-
-            for it_album in itunes_albums:
-                if self._name_matches(db_title, it_album.name):
-                    best_match = it_album
-                    break
+            best_match = pick_album_match(
+                db_title, itunes_albums, self._name_similarity, self.name_similarity_threshold)
 
             if best_match:
                 self._update_album(db_id, best_match)
@@ -793,11 +790,11 @@ class iTunesWorker:
         name = re.sub(r'\s+', ' ', name).strip()
         return name
 
-    def _name_matches(self, query_name: str, result_name: str) -> bool:
+    def _name_similarity(self, query_name: str, result_name: str) -> float:
         # names that differ by a number are other releases: 'Group Therapy 702'
         # scored 0.94 of 701 and its ids landed on 701's rows (#2134)
         if numbers_conflict(query_name or '', result_name or ''):
-            return False
+            return 0.0
         norm_query = self._normalize_name(query_name)
         norm_result = self._normalize_name(result_name)
         if not norm_query or not norm_result:
@@ -806,7 +803,10 @@ class iTunesWorker:
             # other such title — fall back to exact raw comparison instead.
             raw_q = (query_name or '').strip().lower()
             raw_r = (result_name or '').strip().lower()
-            return bool(raw_q) and raw_q == raw_r
+            return 1.0 if raw_q and raw_q == raw_r else 0.0
         similarity = SequenceMatcher(None, norm_query, norm_result).ratio()
         logger.debug(f"Name similarity: '{query_name}' vs '{result_name}' = {similarity:.2f}")
-        return similarity >= self.name_similarity_threshold
+        return similarity
+
+    def _name_matches(self, query_name: str, result_name: str) -> bool:
+        return self._name_similarity(query_name, result_name) >= self.name_similarity_threshold

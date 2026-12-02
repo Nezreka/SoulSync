@@ -332,7 +332,8 @@ function EpisodeExtraPanel({
 function DownloadState({ download, done }: { download?: EpisodeDownload; done: boolean }) {
   if (done) return <span className="vd-ep-dl-txt vd-ep-dl-txt--done">✓ Downloaded</span>;
   if (!download) return null;
-  const pct = Math.max(0, Math.min(100, download.progress || 0));
+  // whole percents: the client reports a float, 13.585403100876306% on the row (#2398)
+  const pct = Math.round(Math.max(0, Math.min(100, download.progress || 0)));
   const label =
     download.status === 'downloading'
       ? `${pct}%`

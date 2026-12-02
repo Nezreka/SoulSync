@@ -1206,9 +1206,11 @@ def _maybe_write_artist_nfo(context: dict, final_path: str, config_manager) -> N
     try:
         from core.library.artist_nfo import ensure_artist_nfo_for_track, schedule_artist_artwork
         # #2138: poster.jpg / background.jpg ride the same switch
+        # #2393: the library's ids stand in when the file has no MusicBrainz
+        # id (MusicBrainz slow or down), as the backfill job's always did
         _nfo_ok, _nfo_detail = ensure_artist_nfo_for_track(
             context.get('_final_processed_path', final_path), config_manager,
-            artwork=schedule_artist_artwork)
+            library_lookup=True, artwork=schedule_artist_artwork)
         if _nfo_ok:
             logger.info(f"artist.nfo written: {_nfo_detail}")
     except Exception as _nfo_err:  # noqa: BLE001 — best effort sidecar
