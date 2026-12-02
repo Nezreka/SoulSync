@@ -93,6 +93,64 @@ Keys are generated as `sk_` followed by a random token. Only the SHA-256 hash is
 | 401 | `AUTH_REQUIRED` | No API key provided |
 | 403 | `INVALID_KEY` | API key is wrong or revoked |
 
+### Your own API keys (per profile)
+
+Any profile can have keys that act as that profile and never as more. They start with `spk_`, are shown once, and only their SHA-256 hash is stored. Send them in a header (`X-API-Key: spk_...` or `Authorization: Bearer spk_...`). A `spk_` key in `?api_key=` is refused with `400 api_key_in_url`, because addresses end up in logs.
+
+| Scope | What it may do |
+|-------|----------------|
+| `read` | `GET` on the routes the paired apps use, as the profile |
+| `playback` | `read`, plus playing: progress, the queue, favorites, playlists |
+| `requests` | `playback`, plus asking for things (`POST /api/video/requests`, `POST /api/player/music/request-track`), with the profile's own request rights and limits |
+| `admin` | everything an admin session can, as that admin. Only an admin profile can have one |
+
+- A key can never be more than its profile: the scope has to be one the profile may hold when it is made and on every request. A member made a non-admin, a profile turned off or deleted, or one that lost "use the apps" stops its keys at once (`401 api_key_invalid` or `403 api_key_above_profile`).
+- A member key gets nothing under `/api/v1`, `/mcp`, `/lidarr`, Seerr, `/rest` or `/api/devices`, and never acts for another profile: an `X-Profile-Id` or `?profile_id` that isn't its own is `403`.
+- Members only make keys when the admin turns on **Let members make their own API keys** (`security.profile_api_keys`, off by default). Admins always can.
+- Keys from Settings > API keys (`sk_`) are unchanged.
+
+| Method | Path | Who | What |
+|--------|------|-----|------|
+| `GET` | `/api/profiles/me/api-keys` | signed in | `{keys, scopes, can_create, reason}`. Never the keys themselves |
+| `POST` | `/api/profiles/me/api-keys` | signed in, confirmed | `{label, scope}` -> `201 {key, id, label, key_prefix, scope, created_at}`. The key is shown this once. `403 api_key_above_profile` for a scope the profile can't hold |
+| `DELETE` | `/api/profiles/me/api-keys/<id>` | signed in | revoke one of your own |
+| `GET` | `/api/profiles/<id>/api-keys` | admin | someone's keys |
+| `DELETE` | `/api/profiles/<id>/api-keys/<key_id>` | admin | revoke someone's key |
+
+### Confirm it's you (step-up)
+
+Some actions ask the browser to prove again that it's you: making an API key (either kind), an invite, a pairing code or a music app, downloading or restoring a backup or the encryption key, deleting a profile, setting a PIN, password or recovery question, making someone an admin, linking a proxy username, connecting OIDC or Plex to your profile, and any change to `security.*` settings. Until the browser confirms, these answer:
+
+```json
+{"success": false, "error": "reauth_required", "message": "Confirm it's you to do this.",
+ "reauth": {"methods": ["password", "oidc"], "minutes": 15}}
+```
+
+| Method | Path | What |
+|--------|------|------|
+| `GET` | `/api/auth/reauth` | `{needed, fresh, methods, minutes, expires_in}` for this browser |
+| `POST` | `/api/auth/reauth` | `{password}` or `{pin}`. `401` when wrong, `429` after too many tries |
+| `GET` | `/api/auth/oidc/reauth/start` | a fresh sign-in at the provider (`prompt=login`, `max_age=0`), opened in a small window. The provider has to send `auth_time` |
+
+- A password beats a PIN: a profile with both can only confirm with the password. While sign-in is OIDC only, only OIDC counts.
+- A profile with no password, PIN or OIDC link isn't asked. A profile with one but no way to use it right now gets `403 reauth_unavailable`.
+- One confirm lasts `security.step_up_minutes` (15 by default, 1 to 60) for that profile in that browser. A sign-in or sign-out drops it.
+- A per-profile key always gets `403 reauth_unavailable` here. An admin key from Settings isn't asked.
+
+### Sign in through an auth proxy
+
+With **Auth proxy user header** set (and the request coming from a **Trusted proxy address**, never `X-Forwarded-For`):
+
+| Method | Path | What |
+|--------|------|------|
+| `GET` | `/api/auth/proxy` | `{active, user, linked, linked_to_you, can_link, proof}` for this browser |
+| `POST` | `/api/auth/proxy/link` | `{password}` or `{pin}`: link the proxy's username to the profile this browser is signed in as |
+| `GET` / `PUT` | `/api/profiles/<id>/proxy-user` | admin: read or set (`{user}`, empty unlinks) the proxy username that signs in as that profile. `PUT` asks you to confirm it's you |
+
+A linked username signs straight in as its profile. With `security.auth_proxy_auto_create` on, an unknown username gets a new profile on the sign-up template, or the template its first group maps to (`security.auth_proxy_group_templates`, from the `security.auth_proxy_groups_header` header). A group makes an admin only when it is in `security.auth_proxy_admin_groups`. A profile is never changed by a later header. A session the proxy signed in ends when the proxy stops sending the same username.
+
+`POST /api/auth/logout` answers `logout_url` when the browser should go on to sign out somewhere else: `security.auth_proxy_logout_url` for a proxy session, or the OIDC provider's `end_session_endpoint` (with `id_token_hint`, `client_id` and `post_logout_redirect_uri`) for an OIDC session while `security.oidc_logout_at_provider` is on (the default).
+
 ---
 
 ## Rate Limiting
