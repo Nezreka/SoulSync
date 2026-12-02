@@ -268,3 +268,103 @@ def test_status_counts_are_kept_a_little_while_for_the_live_strip(cfg, vdb, tmp_
     assert not opened, "it counted again"
     markers.status()
     assert opened
+
+
+# ── jellyfin's own set, and a drive that's gone ────────────────────────────
+
+class _Res:
+    def __init__(self, rc):
+        self.returncode, self.stderr = rc, b"boom"
+
+
+def _ok(cmd, timeout):
+    out = Path(cmd[-1]).parent
+    for i in range(2):
+        (out / f"{i}.jpg").write_bytes(b"new")
+    return _Res(0)
+
+
+def test_making_ours_never_touches_jellyfins_other_widths(tmp_path):
+    """the whole .trickplay folder was renamed away and deleted, taking
+    jellyfin's 480 - 10x10 with it"""
+    video = tmp_path / "Film.mkv"
+    video.write_bytes(b"x")
+    dest = tmp_path / "Film.trickplay"
+    (dest / "480 - 10x10").mkdir(parents=True)
+    (dest / "480 - 10x10" / "0.jpg").write_bytes(b"jellyfin")
+    (dest / "320 - 10x10").mkdir()
+    (dest / "320 - 10x10" / "7.jpg").write_bytes(b"stale")
+    PT.generate(str(video), dest, runner=_ok)
+    assert (dest / "480 - 10x10" / "0.jpg").read_bytes() == b"jellyfin"
+    assert sorted(p.name for p in (dest / "320 - 10x10").iterdir()) == ["0.jpg", "1.jpg"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["Film.mkv", "Film.trickplay"]
+
+
+def test_a_run_that_blows_up_leaves_no_part_folder_behind(tmp_path):
+    import subprocess
+    video = tmp_path / "Film.mkv"
+    video.write_bytes(b"x")
+
+    def timeout(cmd, t):
+        raise subprocess.TimeoutExpired(cmd, t)
+    with pytest.raises(subprocess.TimeoutExpired):
+        PT.generate(str(video), tmp_path / "Film.trickplay", runner=timeout)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["Film.mkv"]
+
+
+def test_a_video_jellyfin_already_did_is_counted_done_not_made_again(cfg, vdb, tmp_path, monkeypatch):
+    _disk(monkeypatch, {})
+    cfg[J.SINCE_KEY] = 0
+    path = _movie(vdb, tmp_path, "Film")
+    theirs = Path(path).with_suffix(".trickplay") / "480 - 10x10"
+    theirs.mkdir(parents=True)
+    from PIL import Image
+    Image.new("RGB", (4800, 2700)).save(theirs / "0.jpg", "JPEG")
+    job, made = _job(vdb)
+    while job.step():
+        pass
+    assert made == []
+    with store.connect(vdb) as conn:
+        row = conn.execute("SELECT status, location FROM video_preview_thumbs").fetchone()
+    assert tuple(row) == ("done", "beside")
+    assert (theirs / "0.jpg").exists()
+
+
+def test_a_file_that_cant_be_reached_isnt_a_failure_and_a_run_of_them_rests(cfg, vdb, tmp_path, monkeypatch):
+    """a nas that's off: each was a failed attempt, three passes and the whole
+    library was parked for good"""
+    _disk(monkeypatch, {})
+    cfg[J.SINCE_KEY] = 0
+    for i in range(5):
+        _movie(vdb, tmp_path, f"Film{i}")
+    job, made = _job(vdb)
+    job._resolve = lambda row: None
+    steps = 0
+    while job.step():
+        steps += 1
+    assert steps == J.UNREACHABLE_STREAK and "reachable" in job.waiting
+    with store.connect(vdb) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM video_preview_thumbs").fetchone()[0] == 0
+    # back again: they're made
+    job._resolve = lambda row: row["relative_path"]
+    job._rest_until = 0
+    job._unreachable.clear()
+    while job.step():
+        pass
+    assert len(made) == 5
+
+
+def test_a_run_of_failures_rests_the_job(cfg, vdb, tmp_path, monkeypatch):
+    _disk(monkeypatch, {})
+    cfg[J.SINCE_KEY] = 0
+    for i in range(J.FAIL_STREAK + 2):
+        _movie(vdb, tmp_path, f"Film{i}")
+    job, _ = _job(vdb)
+
+    def boom(local, dest, duration_s=None, hdr=False):
+        raise RuntimeError("bad")
+    job._make = boom
+    n = 0
+    while job.step():
+        n += 1
+    assert n == J.FAIL_STREAK and "in a row failed" in job.waiting

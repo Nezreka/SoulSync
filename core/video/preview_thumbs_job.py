@@ -13,7 +13,11 @@ it on never sweeps an existing library by surprise.
 
 it runs through the governor (core/background_work): a stream that needs the
 machine pauses it mid-video. a file that fails is tried three times, a day
-apart; a file with no room anywhere waits a day and is looked at again.
+apart; a file with no room anywhere waits a day and is looked at again. a
+video that already has thumbnails (jellyfin's, or ours from before) is
+counted done, never made again. a file that can't be reached (a nas that's
+off) isn't a failure: the next pass tries again, and a run of them, or of
+failures, rests the job a while.
 """
 
 from __future__ import annotations
@@ -36,6 +40,11 @@ ENABLED_KEY = "video_thumbs.enabled"
 MAX_ATTEMPTS = 3
 RETRY_AFTER_S = 24 * 3600
 BATCH = 300
+UNREACHABLE_RETRY_S = 3600
+UNREACHABLE_STREAK = 3
+FAIL_STREAK = 5
+REST_S = 600
+REST_MAX_S = 6 * 3600
 
 
 def _cfg(key: str, default: Any) -> Any:
@@ -85,6 +94,11 @@ class ThumbsJob:
         self._top = 0
         self.stats = {"made": 0, "failed": 0, "skipped": 0, "bytes": 0, "started": time.time()}
         self._counts: Optional[tuple] = None  # (when, counts, fallback bytes)
+        self._unreachable: Dict[tuple, float] = {}  # (name, size) -> when it couldn't be reached
+        self._miss_streak = 0
+        self._fail_streak = 0
+        self._rest_until = 0.0
+        self._rest_why: Optional[str] = None
 
     # ── settings ──
     def enabled(self) -> bool:
@@ -194,7 +208,11 @@ class ThumbsJob:
                              "WHERE status = 'done' AND location = 'data'").fetchone()
         return int(r[0] or 0)
 
-    def _due(self, state: Optional[Dict[str, Any]]) -> bool:
+    def _due(self, state: Optional[Dict[str, Any]], key: Optional[tuple] = None) -> bool:
+        if key is not None and key in self._unreachable:
+            if self._clock() - self._unreachable[key] < UNREACHABLE_RETRY_S:
+                return False
+            self._unreachable.pop(key, None)
         if not state:
             return True
         if state["status"] == "done":
@@ -262,7 +280,7 @@ class ThumbsJob:
                     continue
                 key = (os.path.basename(path).lower(), int(row["size_bytes"]))
                 if (self._wanted(row, self.mode_for(row, modes), since, played=True)
-                        and self._due(self._states([key]).get(key))):
+                        and self._due(self._states([key]).get(key), key)):
                     return row
             # 2-4. the library in its order; start over when something new arrived
             top = int(conn.execute("SELECT COALESCE(MAX(id), 0) FROM media_files").fetchone()[0])
@@ -276,7 +294,7 @@ class ThumbsJob:
                          int(r["size_bytes"])) for r in rows]
                 states = self._states(keys)
                 for r, k in zip(rows, keys, strict=True):
-                    if self._wanted(r, self.mode_for(r, modes), since, played=False) and self._due(states.get(k)):
+                    if self._wanted(r, self.mode_for(r, modes), since, played=False) and self._due(states.get(k), k):
                         return r
                 self._offset += BATCH
 
@@ -302,7 +320,23 @@ class ThumbsJob:
         except Exception:  # noqa: BLE001
             return None
 
+    def _rest(self, why: str, seconds: float) -> None:
+        self._rest_until = self._clock() + seconds
+        self._rest_why = why
+
+    def _unreachable_file(self, key: tuple) -> None:
+        """not reachable from here right now: not the file's fault"""
+        self._unreachable[key] = self._clock()
+        self.stats["unreachable"] = self.stats.get("unreachable", 0) + 1
+        self._miss_streak += 1
+        if self._miss_streak >= UNREACHABLE_STREAK:
+            self._miss_streak = 0
+            self._rest("the video files aren't reachable right now", REST_S)
+
     def step(self) -> bool:
+        if self._rest_until > self._clock():
+            self.waiting = self._rest_why
+            return False
         why = self.room()
         if why:
             self.waiting = why
@@ -316,8 +350,7 @@ class ThumbsJob:
         size = int(row["size_bytes"])
         local = self._local(row)
         if not local or not os.path.isfile(local):
-            self._record(name, size, "failed", error="the file isn't reachable from here")
-            self.stats["failed"] += 1
+            self._unreachable_file((name, size))
             return True
         self.current = {"file_id": row["id"], "movie_id": row.get("movie_id"),
                         "episode_id": row.get("episode_id"), "video_id": row.get("video_id"),
@@ -328,6 +361,10 @@ class ThumbsJob:
         except Exception:  # noqa: BLE001, S110 - the strip is best effort
             pass
         try:
+            have = PT.existing(local)
+            if have is not None:  # jellyfin's, or ours from before: never made twice
+                self._record(name, size, "done", location=have[1], nbytes=have[2])
+                return True
             dest, where = PT.destination(local, row.get("runtime_seconds"), fallback_used=self.fallback_used(),
                                          size=size)
             if dest is None:
@@ -339,10 +376,22 @@ class ThumbsJob:
             self._record(name, size, "done", location=where, nbytes=made.get("bytes", 0))
             self.stats["made"] += 1
             self.stats["bytes"] += int(made.get("bytes", 0))
+            self._miss_streak = self._fail_streak = 0
+        except InterruptedError:  # the server is stopping: not the file's fault
+            self._rest("the server is stopping", REST_S)
+            return False
         except Exception as exc:  # noqa: BLE001 - one bad file never stops the job
+            if not os.path.isfile(local):  # the drive went away mid video
+                self._unreachable_file((name, size))
+                return True
             logger.debug("preview thumbnails failed for %s: %s", local, exc)
             self._record(name, size, "failed", error=str(exc)[:300])
             self.stats["failed"] += 1
+            self._fail_streak += 1
+            if self._fail_streak % FAIL_STREAK == 0:
+                rounds = self._fail_streak // FAIL_STREAK
+                self._rest(f"{self._fail_streak} videos in a row failed, resting a while",
+                           min(REST_MAX_S, REST_S * 2 ** (rounds - 1)))
         finally:
             self.current = None
         return True

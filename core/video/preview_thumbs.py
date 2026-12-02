@@ -18,8 +18,11 @@ b-frames aren't decoded: on a 1h46 1080p film over the network that's 26 s
 against 17 minutes for every frame, with 1% of pictures repeating (keyframes
 alone took 30 s but repeated 34%: a 20 s keyframe gap shows a stale picture).
 a file that won't decode that way is tried keyframes only. the sheets are made
-in a temporary folder that replaces the old one only when complete. hdr
-is tone mapped so the pictures don't come out washed out.
+in a temporary folder and only our own ``320 - 10x10`` is swapped in when
+complete: anything else in the .trickplay folder (jellyfin's other widths)
+is never touched. a video that already has a usable set isn't made again
+(the job checks ``existing`` first). hdr is tone mapped so the pictures
+don't come out washed out.
 """
 
 from __future__ import annotations
@@ -94,6 +97,26 @@ def find_root(video_path: str) -> Optional[Path]:
         return beside
     fb = fallback_folder(video_path)
     return fb if fb is not None and fb.is_dir() else None
+
+
+def existing(video_path: str) -> Optional[Tuple[Path, str, int]]:
+    """a usable set this video already has (ours or jellyfin's, any width):
+    (its folder, 'beside' | 'data', bytes in the fallback folder), or None"""
+    try:
+        from core.video.trickplay import get_trickplay_manifest
+        found = get_trickplay_manifest(video_path)
+    except Exception:  # noqa: BLE001 - unreadable counts as none
+        return None
+    if not found:
+        return None
+    folder = Path(found["folder"])
+    if folder.parent == beside_root(video_path):
+        return folder, "beside", 0
+    try:
+        size = sum(f.stat().st_size for f in folder.iterdir() if f.is_file())
+    except OSError:
+        size = 0
+    return folder, "data", size
 
 
 def estimate_bytes(duration_s: Optional[float]) -> int:
@@ -179,36 +202,39 @@ def generate(video_path: str, dest: Path, *, duration_s: Optional[float] = None,
         except Exception:  # noqa: BLE001
             tonemap = False
     tmp = dest.with_name(dest.name + ".part")
+    name = f"{WIDTH} - {COLS}x{ROWS}"
+    sheet_dir = tmp / name
     shutil.rmtree(tmp, ignore_errors=True)
-    sheet_dir = tmp / f"{WIDTH} - {COLS}x{ROWS}"
-    sheet_dir.mkdir(parents=True, exist_ok=True)
-    try:
-        from core.video.markers.audio import low_priority
-        pre = low_priority()
-    except Exception:  # noqa: BLE001 - no nice here: run as is
-        pre = []
-    run = runner or _governed
-    # paused time doesn't count; a 3 hour 4k film on a slow box still finishes
-    timeout = max(1800.0, (duration_s or 3600) * 1.5)
-    for skip in ("bidir", "nokey"):
-        for old in sheet_dir.glob("*.jpg"):
-            old.unlink()
-        res = run(pre + command(ff, video_path, sheet_dir, hdr=hdr, tonemap=tonemap, skip=skip), timeout)
-        if res.returncode == 0 and any(sheet_dir.glob("*.jpg")):
-            break
-    sheets = sorted(sheet_dir.glob("*.jpg"))
-    if res.returncode != 0 or not sheets:
+    try:  # whatever happens, no .part folder is left beside the video
+        sheet_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            from core.video.markers.audio import low_priority
+            pre = low_priority()
+        except Exception:  # noqa: BLE001 - no nice here: run as is
+            pre = []
+        run = runner or _governed
+        # paused time doesn't count; a 3 hour 4k film on a slow box still finishes
+        timeout = max(1800.0, (duration_s or 3600) * 1.5)
+        for skip in ("bidir", "nokey"):
+            for old in sheet_dir.glob("*.jpg"):
+                old.unlink()
+            res = run(pre + command(ff, video_path, sheet_dir, hdr=hdr, tonemap=tonemap, skip=skip), timeout)
+            if res.returncode == 0 and any(sheet_dir.glob("*.jpg")):
+                break
+        sheets = sorted(sheet_dir.glob("*.jpg"))
+        if res.returncode != 0 or not sheets:
+            err = (res.stderr or b"").decode("utf-8", "replace")[-300:] if isinstance(res.stderr, bytes) else ""
+            raise RuntimeError(err or "no pictures came out")
+        size = sum(f.stat().st_size for f in sheets)
+        # only our own set is swapped in: jellyfin's other widths stay put
+        dest.mkdir(parents=True, exist_ok=True)
+        final = dest / name
+        if final.exists():
+            final.rename(tmp / "old")
+        sheet_dir.rename(final)
+        return {"bytes": size, "sheets": len(sheets)}
+    finally:
         shutil.rmtree(tmp, ignore_errors=True)
-        err = (res.stderr or b"").decode("utf-8", "replace")[-300:] if isinstance(res.stderr, bytes) else ""
-        raise RuntimeError(err or "no pictures came out")
-    size = sum(f.stat().st_size for f in sheets)
-    old = dest.with_name(dest.name + ".old")
-    if dest.exists():
-        shutil.rmtree(old, ignore_errors=True)
-        dest.rename(old)
-    tmp.rename(dest)
-    shutil.rmtree(old, ignore_errors=True)
-    return {"bytes": size, "sheets": len(sheets)}
 
 
 def _governed(cmd: list, timeout: float):
