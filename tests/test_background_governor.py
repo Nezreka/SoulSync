@@ -207,3 +207,87 @@ def test_a_heartbeat_that_says_buffering_pauses_heavy_work(monkeypatch):
     presence.beat(1, dict(beat, buffering=True))
     assert gov.gate("music", HEAVY) == "a player was buffering"
     presence.forget_profile(1)
+
+
+def _sleeper(seconds=30):
+    return subprocess.Popen([sys.executable, "-c", f"import time; time.sleep({seconds})"])
+
+
+def test_stopping_the_server_ends_a_frozen_job_and_it_isnt_a_failure():
+    """a suspended ffmpeg was left frozen on stop or reload (on windows it
+    keeps the video file open)"""
+    from core.background_work import proc
+
+    gov, box, _ = make(Pressure(cpu=5, cpu_transcodes=1))  # paused from the start
+    gov.refresh()
+    result = {}
+
+    def job():
+        try:
+            proc.run([sys.executable, "-c", "import time; time.sleep(30)"], job="t", cost=HEAVY,
+                     timeout=60, governor=gov)
+        except BaseException as exc:  # noqa: BLE001
+            result["exc"] = exc
+
+    t = threading.Thread(target=job, daemon=True)
+    t.start()
+    deadline = time.time() + 5
+    while not gov._suspended and time.time() < deadline:
+        time.sleep(0.02)
+    pid = next(iter(gov._suspended))
+    pr = psutil.Process(pid)
+    try:
+        gov.stop()
+        t.join(10)
+        assert not t.is_alive(), "the job is still waiting on a frozen process"
+        assert not pr.is_running() or pr.status() == psutil.STATUS_ZOMBIE
+        assert isinstance(result.get("exc"), proc.Stopped)
+        assert isinstance(result["exc"], InterruptedError), "jobs treat it as not the file's fault"
+    finally:
+        try:
+            pr.kill()
+        except Exception:  # noqa: BLE001, S110 - it's gone, as it should be
+            pass
+    # nothing new starts once it's stopped
+    with pytest.raises(proc.Stopped):
+        proc.run([sys.executable, "-c", "pass"], job="t", governor=gov)
+
+
+def test_the_server_shutdown_stops_the_governor():
+    """web_server's shutdown (and its atexit) has to call it, not just have it"""
+    import ast
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parents[1] / "web_server.py").read_text(encoding="utf-8")
+    fn = next(n for n in ast.walk(ast.parse(src))
+              if isinstance(n, ast.FunctionDef) and n.name == "_shutdown_runtime_components")
+    calls = {c.func.id for c in ast.walk(fn) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
+    assert "_governor_shutdown" in calls
+
+
+def test_shutdown_reaches_the_running_governor_and_never_makes_one():
+    from core.background_work import governor as G
+
+    G.set_governor(None)
+    G.shutdown()
+    assert G._governor is None
+    gov, _, _ = make(Pressure(cpu=5))
+    G.set_governor(gov)
+    G.shutdown()
+    assert gov.stopped
+
+
+def test_a_pid_that_unregistered_is_never_suspended():
+    """its process ended and the pid can belong to someone else now"""
+    gov, _, _ = make(Pressure(cpu=5))
+    p = _sleeper()
+    try:
+        gov.register("t", p.pid, HEAVY)
+        gov.unregister("t", p.pid)
+        gov._suspend([p.pid])  # a refresh that looked before the unregister
+        assert not gov.is_suspended(p.pid)
+        if sys.platform != "win32":
+            assert psutil.Process(p.pid).status() != psutil.STATUS_STOPPED
+    finally:
+        p.kill()
+        p.wait(5)

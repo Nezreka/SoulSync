@@ -95,11 +95,13 @@ def _default_sample(registered: Set[int], stalled_at: float) -> Pressure:
         cores = psutil.cpu_count() or 1
         used = 0.0
         for pid in list(registered):
+            pr = _PROCS.get(pid)
+            if pr is None:
+                continue
             try:
-                used += _proc(pid).cpu_percent(interval=None)
+                used += pr.cpu_percent(interval=None)
             except Exception:  # noqa: BLE001 - it ended between looks
                 registered.discard(pid)
-                _PROCS.pop(pid, None)
         p.background_cpu = min(p.cpu, used / cores)
     except Exception as exc:  # noqa: BLE001 - no psutil: streams and holds still count
         logger.debug("machine sample failed: %s", exc)
@@ -133,16 +135,20 @@ def _default_sample(registered: Set[int], stalled_at: float) -> Pressure:
     return p
 
 
+# the psutil handle for each registered pid, made when it registers. psutil
+# checks a handle against the process it was made for, so once ours ends a
+# new process that gets the same pid is never suspended or killed by mistake
 _PROCS: Dict[int, Any] = {}
 
 
-def _proc(pid: int):
-    import psutil
-    pr = _PROCS.get(pid)
-    if pr is None:
-        pr = _PROCS[pid] = psutil.Process(pid)
+def _track(pid: int) -> None:
+    try:
+        import psutil
+        pr = psutil.Process(pid)
         pr.cpu_percent(interval=None)  # the first reading is always 0
-    return pr
+        _PROCS[pid] = pr
+    except Exception as exc:  # noqa: BLE001 - no psutil, or it ended already
+        logger.debug("can't watch %s: %s", pid, exc)
 
 
 class Governor:
@@ -166,6 +172,7 @@ class Governor:
         self._jobs: Dict[str, Dict[str, Any]] = {}
         self._thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
+        self._stopped = False  # the server is going down: nothing new runs
 
     # ── settings ────────────────────────────────────────────────────────────
     def mode(self) -> str:
@@ -174,12 +181,16 @@ class Governor:
 
     # ── what the jobs tell it ───────────────────────────────────────────────
     def register(self, job: str, pid: int, cost: str) -> None:
+        _track(pid)
         with self._lock:
             self._registered.add(pid)
             self._by_job.setdefault(job, set()).add(pid)
             self._jobs.setdefault(job, {})["cost"] = cost
-            reason = self._reason_for(cost)
-        if reason:  # it started into a pause: stop it now
+            stopped = self._stopped
+            reason = None if stopped else self._reason_for(cost)
+        if stopped:  # it started as the server went down
+            self._kill([pid])
+        elif reason:  # it started into a pause: stop it now
             self._suspend([pid])
 
     def unregister(self, job: str, pid: int) -> None:
@@ -188,6 +199,10 @@ class Governor:
             self._by_job.get(job, set()).discard(pid)
             self._suspended.discard(pid)
             _PROCS.pop(pid, None)
+
+    @property
+    def stopped(self) -> bool:
+        return self._stopped
 
     def report_stall(self) -> None:
         """a player ran dry: heavy work steps aside for a while"""
@@ -274,20 +289,39 @@ class Governor:
 
     def _suspend(self, pids: List[int]) -> None:
         for pid in pids:
-            try:
-                _proc(pid).suspend()
-                with self._lock:
+            # under the lock: a pid that unregistered (its process ended) is
+            # never touched, and can't unregister half way through
+            with self._lock:
+                pr = _PROCS.get(pid)
+                if pid not in self._registered or pr is None or self._stopped:
+                    continue
+                try:
+                    pr.suspend()
                     self._suspended.add(pid)
-            except Exception as exc:  # noqa: BLE001 - ended already
-                logger.debug("couldn't suspend %s: %s", pid, exc)
+                except Exception as exc:  # noqa: BLE001 - ended already
+                    logger.debug("couldn't suspend %s: %s", pid, exc)
 
     def _resume(self, pids: List[int]) -> None:
         for pid in pids:
-            try:
-                _proc(pid).resume()
-            except Exception as exc:  # noqa: BLE001
-                logger.debug("couldn't resume %s: %s", pid, exc)
             with self._lock:
+                pr = _PROCS.get(pid)
+                if pr is not None and pid in self._registered:
+                    try:
+                        pr.resume()
+                    except Exception as exc:  # noqa: BLE001
+                        logger.debug("couldn't resume %s: %s", pid, exc)
+                self._suspended.discard(pid)
+
+    def _kill(self, pids: List[int]) -> None:
+        for pid in pids:
+            with self._lock:
+                pr = _PROCS.get(pid)
+                if pr is None or pid not in self._registered:
+                    continue
+                try:
+                    pr.kill()  # a suspended process dies to a kill too
+                except Exception as exc:  # noqa: BLE001 - ended already
+                    logger.debug("couldn't end %s: %s", pid, exc)
                 self._suspended.discard(pid)
 
     def is_suspended(self, pid: int) -> bool:
@@ -304,10 +338,14 @@ class Governor:
             self._thread.start()
 
     def stop(self) -> None:
+        """the server is going down: end every background ffmpeg, frozen or
+        not. a frozen one would outlive us, and on windows it keeps the video
+        file open. a job that half did a file starts it again next time"""
         self._stop.set()
         with self._lock:
-            pids = list(self._suspended)
-        self._resume(pids)
+            self._stopped = True
+            pids = list(self._registered)
+        self._kill(pids)
 
     def _run(self) -> None:
         while not self._stop.is_set():
@@ -342,7 +380,18 @@ def get_governor() -> Governor:
         if _governor is None:
             _governor = Governor()
             _governor.start()
+            import atexit
+            atexit.register(shutdown)  # web_server's shutdown calls it too
         return _governor
+
+
+def shutdown() -> None:
+    """stop the process's governor, if one ever started (server stop and
+    reload). never makes one"""
+    with _glock:
+        gov = _governor
+    if gov is not None:
+        gov.stop()
 
 
 def set_governor(gov: Optional[Governor]) -> None:

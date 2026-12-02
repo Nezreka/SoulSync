@@ -183,6 +183,8 @@ def measure_album(db: Any, album_id: int, *, extra_file_id: Optional[int] = None
             result = measure(local)
             integrated = float(result["integrated_lufs"])
             tp_db = float(result.get("true_peak_db") if result.get("true_peak_db") is not None else 0.0)
+        except InterruptedError:  # the server is stopping: not the file's fault
+            return stats
         except Exception as e:  # noqa: BLE001 - kept as a failure, tried again later
             with db._get_connection() as conn:
                 conn.execute(

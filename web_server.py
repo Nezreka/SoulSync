@@ -3344,6 +3344,14 @@ def _shutdown_runtime_components():
 
     cleanup_monitor()
 
+    # background ffmpeg runs (song analysis, previews, intros, loudness) end
+    # first: a paused one would be left frozen, holding its file open
+    try:
+        from core.background_work.governor import shutdown as _governor_shutdown
+        _governor_shutdown()
+    except Exception as e:
+        logger.error(f"Error stopping background work: {e}")
+
     _stop_component(web_scan_manager, "web scan manager")
     _stop_component(automation_engine, "automation engine")
     try:
