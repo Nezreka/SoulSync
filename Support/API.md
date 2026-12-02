@@ -226,6 +226,21 @@ Concerts in the profile's area by artists it watches, owns, plays (3+ plays in t
 
 With an area set, the inbox's `concert` items come from the area search (watchlist, library and listened artists), not the 25-artist lookup.
 
+### Music news (web UI routes)
+
+Stories from music sites' rss and atom feeds, and the ones about the profile's artists. A background worker asks each enabled feed about every 90 minutes (conditional GET; a feed that fails waits 3 h, doubling to 24 h), keeps the headline, a short plain summary, the picture and the link for 30 days, and matches them to each profile's Watchlist, most played artists and library artists (lib2, with aliases). These routes only read what it stored. Needs **Discover** (`music.discover`); the feed routes are admin only.
+
+- `GET /api/discover/news?mode=for-you|top&group=<group>&limit=30&offset=0`: `{stories: [{id, title, link, summary, image, published, source: {id, name, group}, artists: [{name, artist_id, reason: watchlist|played|library, spotify_artist_id?, deezer_artist_id?, itunes_artist_id?}], saved}], has_more, groups: [{id, label, feeds}], failing: [feed names], enabled, refreshing, last_run, admin}`. `for-you` is the stories about this profile's artists, `top` everything; both newest first. `failing` names the enabled feeds whose last check failed (their stories still show). Blocked artists are left out, matched or named in a title. Images go through the image cache.
+- `POST /api/discover/news/<id>/save`: keeps a story in the inbox's saved list.
+- `GET /api/discover/news/feeds` (admin): `{feeds: [{id, url, name, group, group_label, enabled, builtin, state: ok|failing|off|waiting, fails, error, checked_at, ok_at, stories}], groups: [{id, label, feeds, enabled}], all_groups, enabled, refreshing, last_run}`.
+- `POST /api/discover/news/feeds` `{url, name?, group?}` (admin): adds a feed, checked on the worker's next pass. 400 for a non-http(s) url or one already listed.
+- `PUT /api/discover/news/feeds/<id>` `{enabled}` (admin). `DELETE /api/discover/news/feeds/<id>` (admin): an added feed and its stories; a built-in one can only be turned off (400).
+- `PUT /api/discover/news/groups/<group>` `{enabled}` (admin): every feed in a group.
+- `PUT /api/discover/news/settings` `{enabled}` (admin): music news on or off for the server (`news.enabled`). Off, no feed is asked.
+- `POST /api/discover/news/refresh` (admin): asks every enabled feed now, past its wait (`{started}`).
+
+Stories about a profile's Watchlist and most played artists also land in its inbox (`GET /api/discover/inbox`) as `artist_news` items, `payload: {url, site, summary, provider: "music-news"}`.
+
 ### Further out (web UI routes)
 
 Artists two steps from the profile's taste: who its strongest recommendations are like. Needs **Discover** (`music.discover`).

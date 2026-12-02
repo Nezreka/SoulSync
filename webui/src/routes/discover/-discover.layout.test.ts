@@ -38,6 +38,7 @@ describe('the section order', () => {
       // first in New & Missing because they are this week's news.
       'sin-charts',
       'top-charts',
+      'music-news',
       'recent-releases',
       'cache-genre-releases',
       'seasonal-albums-section',

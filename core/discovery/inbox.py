@@ -10,7 +10,9 @@ Sources, each independent (one failing never blanks the rest):
 - concert: a watchlist artist playing soon, when Ticketmaster is set up.
 - artist_news: what a registered news provider said about a watchlist
   artist in the last 30 days. No provider registered means the source is
-  "off", not failed.
+  "off", not failed. music news (core/discovery/news.py) is one, and it
+  answers for the whole profile at once (for_profile): stories about the
+  watchlist and the artists played most.
 
 States per profile: unread, saved, dismissed, added. A refresh adds new items
 as unread and never resets a state someone chose. "Added" is observed, not
@@ -325,7 +327,12 @@ def _collect_area_concerts(database, profile_id: int):
 NewsProvider = Callable[[str, Dict[str, Any]], Optional[List[Dict[str, Any]]]]
 """A news provider answers ``provider(artist_name, context)`` with a list of
 dicts: ``title`` (required), ``url``, ``published_at`` (or ``date``),
-``image_url``, ``summary``. Anything malformed is skipped."""
+``image_url``, ``summary``. Anything malformed is skipped.
+
+A provider with a ``for_profile(database, profile_id)`` attribute is asked
+once for the whole profile instead, and each item also names its
+``artist_name`` (required), and may carry a stable ``key`` and a ``source``
+(the site, stored as payload ``site``). None from it means it's off."""
 
 _news_providers: Dict[str, NewsProvider] = {}
 _news_guard = threading.Lock()
@@ -358,7 +365,10 @@ def _news_item(item: Any) -> Optional[Dict[str, Any]]:
             'url': str(item.get('url') or '').strip(),
             'published': published,
             'image_url': str(item.get('image_url') or '').strip(),
-            'summary': str(item.get('summary') or '').strip()[:500]}
+            'summary': str(item.get('summary') or '').strip()[:500],
+            'artist_name': str(item.get('artist_name') or '').strip(),
+            'key': str(item.get('key') or '').strip(),
+            'source': str(item.get('source') or '').strip()}
 
 
 def collect_news(database, profile_id: int,
@@ -373,11 +383,29 @@ def collect_news(database, profile_id: int,
     if not providers:
         return None
     watched = _watchlist(database, profile_id)
-    if not watched:
-        return 0
-    added, asked, failed_providers, errors = 0, 0, 0, []
+    added, asked, failed_providers, errors, off = 0, 0, 0, [], 0
     for provider_name, provider in providers.items():
         try:
+            whole = getattr(provider, 'for_profile', None)
+            if whole is not None:
+                items = whole(database, profile_id)
+                if items is None:
+                    off += 1
+                    continue
+                for item in items:
+                    news = _news_item(item)
+                    if news is None or not news['artist_name']:
+                        continue
+                    artist = news['artist_name']
+                    key = item_key(artist, news['key'] or news['title'], '' if news['key'] else news['published'])
+                    if upsert(database, profile_id, 'artist_news', key,
+                              title=news['title'], artist_name=artist,
+                              image_url=news['image_url'], item_date=news['published'],
+                              payload={'url': news['url'], 'provider': provider_name,
+                                       'site': news['source'] or None,
+                                       'summary': news['summary'] or None}):
+                        added += 1
+                continue
             for key, artist in watched.items():
                 asked += 1
                 items = provider(artist.artist_name,
@@ -396,8 +424,10 @@ def collect_news(database, profile_id: int,
         except Exception as exc:  # noqa: BLE001 - one provider never blanks the rest
             failed_providers += 1
             errors.append(f"{provider_name}: {exc}")
-    if failed_providers and failed_providers == len(providers):
+    if failed_providers and failed_providers == len(providers) - off:
         raise SourceFailed(errors[0])
+    if off == len(providers):
+        return None
     return added
 
 
