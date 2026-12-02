@@ -424,6 +424,25 @@ Comments sit on a title's page, newest first. Each takes reactions (yours is lit
 The line above the comments says how many people reacted while watching, with what they reacted most.
 `
         },
+        {
+            id: 'psocial-reviews',
+            title: 'Ratings and Reviews',
+            lede: 'Half stars on anything you play, and what you thought.',
+            body: `
+**Your rating** is half stars, from \u00bd to 5, on films, shows, seasons, episodes, albums, songs, audiobooks, podcast episodes and YouTube videos. Set it on the title page under the scores (click the rating you gave to take it back), or on the small **Rate it?** card that shows in the corner when you finish something. Songs and albums share their stars with your music apps: rate an album in Symfonium and the player shows the same stars. A music app shows a half star rounded up.
+
+- **On your server** sits beside TMDB, IMDb and the rest: the average of everyone here who rated it. Click it to go to the reviews.
+- **Reviews on your server** is a section on the title page: the score, how the stars fall, your review on top, then everyone else's, **Newest**, **Most helpful** or **Friends first** (people you've sent something to, had something from, or watched a party with).
+- A review is your stars plus words if you like (up to 5000 characters). Tick **Has spoilers** and it stays blurred until someone taps it. Tick **Only me** and nobody else reads it (your stars still count in the server score). You can change it or delete it any time; an edit says so.
+- Reviews take reactions and replies like comments, and a **Helpful** tap from anyone but the author. You hear about replies, reactions and helpful taps, and when someone reviews something you sent them. Both are switches in Settings \u2192 Notifications.
+- **Your ratings** in the sidebar lists everything you rated, newest or by your stars, one kind at a time. Movies and TV sort by **My rating** or **Server rating** too.
+- Home has a quiet **Reviewed on your server** row with what people said lately. It isn't there when nobody reviewed anything.
+- The **Rate it?** card only shows when you played something through, once per title, never when you already rated it, and goes by itself. **Don't ask me** turns it off; Settings \u2192 Reactions and sharing turns it back on.
+- Your high ratings of songs and albums count toward your mixes and recommendations; low ones count against the artist.
+
+Only titles you can see show reviews, the same rules as comments. A kid's profile rates with stars only, unless an admin turns on words for kids. The guest reads reviews but can't rate or write. An admin can take down any shared review.
+`
+        },
     ]
 });
 
