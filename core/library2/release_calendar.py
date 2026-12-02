@@ -51,7 +51,7 @@ def _plain(text: Any) -> str:
 
 
 def _swept(conn, first: date, last: date, today: date, scope: str,
-           known: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+           known: List[Dict[str, Any]], yours: str = "1=1") -> List[Dict[str, Any]]:
     """The sweep's releases in the window that the catalogue doesn't have."""
     from core.library2.release_sweep import ensure_table
     from core.library2.sql_util import monitored_sql
@@ -65,7 +65,8 @@ def _swept(conn, first: date, last: date, today: date, scope: str,
         return []
     if not rows:
         return []
-    mbids = sorted({str(r[1]).lower() for r in rows})
+    # both spellings, so the plain column's index serves the lookup
+    mbids = sorted({v for r in rows for v in (str(r[1]).lower(), str(r[1]).upper())})
     artists: Dict[str, Dict[str, Any]] = {}
     for start in range(0, len(mbids), 500):
         chunk = mbids[start:start + 500]
@@ -73,18 +74,18 @@ def _swept(conn, first: date, last: date, today: date, scope: str,
         for a in conn.execute(
                 f"SELECT ar.id, ar.name, LOWER(ar.musicbrainz_id), "
                 f"CASE WHEN {monitored_sql('artist', 'ar')}=1 THEN 1 ELSE 0 END "
-                f"FROM lib2_artists ar WHERE LOWER(ar.musicbrainz_id) IN ({marks})", chunk):
+                f"FROM lib2_artists ar WHERE ar.musicbrainz_id IN ({marks}) AND {yours}", chunk):
             artists.setdefault(a[2], {"id": int(a[0]), "name": a[1], "watched": bool(a[3])})
     # what the catalogue already has, at any date (it and MusicBrainz can be a
     # day apart): by release group, and by artist + title
-    rgs = sorted({str(r[0]).lower() for r in rows})
+    rgs = sorted({v for r in rows for v in (str(r[0]).lower(), str(r[0]).upper())})
     groups = set()
     for start in range(0, len(rgs), 500):
         chunk = rgs[start:start + 500]
         marks = ",".join("?" for _ in chunk)
         groups |= {str(g[0]).lower() for g in conn.execute(
             f"SELECT musicbrainz_release_group_id FROM lib2_albums "
-            f"WHERE LOWER(musicbrainz_release_group_id) IN ({marks})", chunk)}
+            f"WHERE musicbrainz_release_group_id IN ({marks})", chunk)}
     artist_ids = sorted({a["id"] for a in artists.values()})
     titles = {(r["artist_id"], _plain(r["title"])) for r in known}
     for start in range(0, len(artist_ids), 500):
@@ -183,7 +184,9 @@ def read_window(conn, *, start: Any = None, days: Any = 7, scope: str = "all",
             "state": state,
         })
 
-    releases += _swept(conn, first, last, today, scope, releases)
+    # the sweep's releases follow the same rule: only artists that are yours
+    # in this library (an own-library profile never sees the admin's)
+    releases += _swept(conn, first, last, today, scope, releases, yours)
     releases.sort(key=lambda r: (r["date"], str(r["artist_name"] or "").lower(), str(r["title"] or "").lower()))
 
     counts: Dict[str, int] = {}

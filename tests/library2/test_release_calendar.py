@@ -100,6 +100,22 @@ def test_the_sweep_adds_what_the_catalogue_hasnt_seen(cal):
     assert [r["title"] for r in out["releases"]].count("Known Elsewhere") == 1
 
 
+def test_the_sweep_only_shows_artists_that_are_yours(cal):
+    # artist 2 is in the catalogue but you have nothing by them and don't
+    # watch them: their announced release is someone else's business (an own
+    # library profile must never see the admin's artists this way)
+    wiz = "66666666-6666-6666-6666-666666666666"
+    cal.execute("UPDATE lib2_artists SET musicbrainz_id=? WHERE id=1", (DRAKE_MBID,))
+    cal.execute("UPDATE lib2_artists SET musicbrainz_id=? WHERE id=2", (wiz,))
+    cal.commit()
+    _sweep_rows(cal, [
+        ("77777777-7777-7777-7777-777777777777", DRAKE_MBID, "Mine", "album", "2026-12-12"),
+        ("88888888-8888-8888-8888-888888888888", wiz, "Not Mine", "album", "2026-12-12"),
+    ])
+    titles = {r["title"] for r in read_window(cal, start="2026-12-01", days=30, today=TODAY)["releases"]}
+    assert "Mine" in titles and "Not Mine" not in titles
+
+
 # ── the sweep ────────────────────────────────────────────────────────────────
 
 class _Client:

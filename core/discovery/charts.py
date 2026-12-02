@@ -33,6 +33,7 @@ from utils.logging_config import get_logger
 logger = get_logger("discovery.charts")
 
 FRESH_FOR_S = 5 * 3600
+RETRY_AFTER_S = 15 * 60   # a failed fetch is tried again soon, not in 5 h
 KEEP_DAYS = 30
 DEEZER_CHARTS_USER = 637006841
 TIMEOUT = 20
@@ -146,7 +147,11 @@ def _apple(region: str, kind: str, http=requests) -> List[Dict[str, Any]]:
 def fetch(region: str, kind: str, http=requests) -> Tuple[str, List[Dict[str, Any]], Optional[str]]:
     """(source, rows, deezer playlist id)"""
     if kind == "songs":
-        rows, pid = _deezer_songs(region, http)
+        try:
+            rows, pid = _deezer_songs(region, http)
+        except Exception as exc:  # noqa: BLE001 - deezer down: apple has the country too
+            logger.info("deezer chart for %s unavailable, using apple: %s", region, exc)
+            rows, pid = [], None
         if rows:
             return "deezer", rows, pid
         return "apple", _apple(region, "songs", http), None
@@ -225,8 +230,8 @@ def refresh_if_stale(db, region: str, kind: str, *, force: bool = False) -> bool
     key = (region, kind)
     with db._get_connection() as conn:
         ensure_tables(conn)
-        row = conn.execute("SELECT fetched_at FROM chart_fetches WHERE region=? AND kind=?", key).fetchone()
-    if not force and row and time.time() - float(row[0] or 0) < FRESH_FOR_S:
+        row = conn.execute("SELECT fetched_at, error FROM chart_fetches WHERE region=? AND kind=?", key).fetchone()
+    if not force and row and time.time() - float(row[0] or 0) < (RETRY_AFTER_S if row[1] else FRESH_FOR_S):
         return False
     with _lock:
         if key in _running:
@@ -293,14 +298,34 @@ def read(conn, region: str, kind: str) -> Dict[str, Any]:
 
 
 def regions(http=requests) -> List[Dict[str, Any]]:
-    """the countries there are charts for: Deezer's song lists and Apple's"""
-    try:
-        deezer = deezer_chart_playlists(http)
-    except Exception:  # noqa: BLE001 - apple still covers every country here
-        deezer = {}
+    """the countries there are charts for: Deezer's song lists and Apple's.
+    answers from what's known (the page never waits on deezer); a stale or
+    missing deezer list is fetched in the background for next time"""
+    deezer = dict(_deezer_lists["by_code"] or {})
+    if time.time() - _deezer_lists["at"] >= 86400 or not deezer:
+        _warm_deezer_lists(http)
     out = [{"code": code, "name": name, "deezer": code in deezer} for code, name in COUNTRIES.items()]
     out.sort(key=lambda r: r["name"])
     return out
+
+
+_warming = threading.Lock()
+
+
+def _warm_deezer_lists(http=requests) -> None:
+    if not _warming.acquire(blocking=False):
+        return
+
+    def run():
+        try:
+            deezer_chart_playlists(http)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("deezer chart lists unavailable: %s", exc)
+            # a failure waits an hour before the next try, not every page open
+            _deezer_lists["at"] = time.time() - 86400 + 3600
+        finally:
+            _warming.release()
+    threading.Thread(target=run, name="chart-lists", daemon=True).start()
 
 
 def profile_region(database, profile_id: int) -> str:

@@ -53,6 +53,7 @@ RECENT_DAYS = 30
 MAX_EXCLUDE = 10
 # daily renews when the local day turns over, not on age: built at 11pm it was
 # still yesterday's mix at 6pm the next day
+EMPTY_RETRY = timedelta(hours=3)
 SCHEDULES = {'daily': timedelta(hours=20), 'weekly': timedelta(days=6, hours=20), 'manual': None}
 MIN_LENGTH, MAX_LENGTH = 10, 100
 RESERVE_SHARE = 0.25          # reserve size, as a share of the length
@@ -447,14 +448,21 @@ def _circle(database, recipe: Recipe, profile_id: int) -> Tuple[List[str], set]:
     return circle, owned
 
 
-def library_pool(database, recipe: Recipe, profile_id: int, circle: Sequence[str],
-                 rng: random.Random, avoid_titles: Optional[set] = None,
-                 only_artists: Optional[set] = None) -> List[Dict[str, Any]]:
-    """Owned tracks by the seeds' circle and/or in the genres, in the years;
-    most-played first per artist, artists shuffled for the day."""
+_LIBRARY_ROWS: Dict[Tuple[int, str, int], Tuple[float, List[Dict[str, Any]]]] = {}
+_LIBRARY_ROWS_FOR_S = 120
+
+
+def _library_rows(database, profile_id: int) -> List[Dict[str, Any]]:
+    """every owned track with its artist, album and this profile's plays.
+    a big library takes seconds to read, so one read serves every pool and
+    every recipe built in the next two minutes"""
+    import time as _time
+    key = (id(database), str(getattr(database, 'database_path', '')), int(profile_id))
+    hit = _LIBRARY_ROWS.get(key)
+    if hit and _time.monotonic() - hit[0] < _LIBRARY_ROWS_FOR_S:
+        return hit[1]
     from core.library2.sql_util import owned_sql
     from core.listening_scope import listening_owner, owner_clause
-    from core.metadata import normalize_image_url
     # your own plays only: another person's listening never orders your mix
     scope = owner_clause(listening_owner(database, profile_id), 'lh')
     with database._get_connection() as conn:
@@ -465,7 +473,7 @@ def library_pool(database, recipe: Recipe, profile_id: int, circle: Sequence[str
         cur.execute(
             "SELECT t.title, t.duration, COALESCE(credited.name, ar.name) AS artist, "
             "COALESCE(credited.genres, ar.genres) AS artist_genres, "
-            "al.title AS album, al.year, al.genres AS album_genres, "
+            "al.title AS album, al.year, al.release_date, al.genres AS album_genres, "
             "COALESCE(al.image_url, ar.image_url) AS cover, "
             f"(SELECT COUNT(*) FROM listening_history lh WHERE lh.lib2_track_id = t.id AND {scope}) AS plays "
             "FROM lib2_tracks t JOIN lib2_albums al ON al.id = t.album_id "
@@ -476,6 +484,19 @@ def library_pool(database, recipe: Recipe, profile_id: int, circle: Sequence[str
             " LIMIT 1) "
             f"WHERE {owned_sql('track', 't')}")
         rows = [dict(r) for r in cur.fetchall()]
+    if len(_LIBRARY_ROWS) > 16:
+        _LIBRARY_ROWS.clear()
+    _LIBRARY_ROWS[key] = (_time.monotonic(), rows)
+    return rows
+
+
+def library_pool(database, recipe: Recipe, profile_id: int, circle: Sequence[str],
+                 rng: random.Random, avoid_titles: Optional[set] = None,
+                 only_artists: Optional[set] = None) -> List[Dict[str, Any]]:
+    """Owned tracks by the seeds' circle and/or in the genres, in the years;
+    most-played first per artist, artists shuffled for the day."""
+    from core.metadata import normalize_image_url
+    rows = _library_rows(database, profile_id)
     in_circle = set(circle)
     has_seeds = bool(recipe.seeds or recipe.related_artists)
     by_artist: Dict[str, List[Dict[str, Any]]] = {}
@@ -610,16 +631,32 @@ def _fits_recipe(recipe: Recipe, artist: str, genres: Any, circle: Sequence[str]
 
 
 def new_releases_pool(recipe: Recipe, owned: set, rows: List[Dict[str, Any]], circle: Sequence[str],
-                      today: Optional[str] = None) -> List[Dict[str, Any]]:
-    """the pool's songs out in the last 60 days that fit the recipe, newest first"""
+                      today: Optional[str] = None,
+                      library: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
+    """songs out in the last 60 days that fit the recipe, newest first: the
+    discovery pool's, and the new albums of yours (your own artists' new
+    music is what a release radar is for)"""
     from datetime import date as _date
+    from core.metadata import normalize_image_url
     cutoff = ((_date.fromisoformat(today) if today else _local_day(_now()))
               - timedelta(days=NEW_RELEASE_DAYS)).isoformat()
-    fit = [r for r in rows if str(r.get('release_date') or '')[:10] >= cutoff
-           and _norm(r['artist_name']) not in owned
+    in_circle = set(circle)
+    # an owned artist counts when the recipe is about them (the circle); the
+    # pool's copy of something you own would only be a repeat otherwise
+    fit = [(str(r.get('release_date') or '')[:10], _pool_track(r)) for r in rows
+           if str(r.get('release_date') or '')[:10] >= cutoff
+           and (_norm(r['artist_name']) not in owned or _norm(r['artist_name']) in in_circle)
            and _fits_recipe(recipe, r['artist_name'], r['artist_genres'], circle)]
-    fit.sort(key=lambda r: str(r.get('release_date') or ''), reverse=True)
-    return [_pool_track(r) for r in fit]
+    for r in library or ():
+        day = str(r.get('release_date') or '')[:10]
+        if day < cutoff or not _fits_recipe(recipe, r['artist'], r['artist_genres'] or r['album_genres'], circle):
+            continue
+        cover = normalize_image_url(r['cover']) if r.get('cover') else None
+        fit.append((day, {'name': r['title'], 'artists': [{'name': r['artist']}],
+                          'album': {'name': r['album'] or '', 'images': [{'url': cover}] if cover else []},
+                          'duration_ms': int(r['duration'] or 0), 'owned': True}))
+    fit.sort(key=lambda x: x[0], reverse=True)
+    return [t for _d, t in fit]
 
 
 def recent_pool(database, recipe: Recipe, profile_id: int, circle: Sequence[str],
@@ -662,9 +699,16 @@ def charts_pool(database, recipe: Recipe, profile_id: int, circle: Sequence[str]
         from core.discovery import charts as C
         from core.discovery.genre_blocks import artist_genres
         region = C.profile_region(database, profile_id)
-        C.refresh_if_stale(database, region, 'songs')
         with database._get_connection() as conn:
             rows = C.read(conn, region, 'songs')['rows']
+        if rows:
+            C.refresh_if_stale(database, region, 'songs')
+        else:
+            # no snapshot yet (a fresh install): fetch it now, this is already
+            # a build, so the mix isn't stored empty for the day
+            C.refresh(database, region, 'songs')
+            with database._get_connection() as conn:
+                rows = C.read(conn, region, 'songs')['rows']
         if not rows:
             return []
         genres = artist_genres(database, [r['artist'] for r in rows]) \
@@ -723,7 +767,7 @@ _BROADENINGS = (
 
 def _build_variant(database, variant: Recipe, profile_id: int, circle: Sequence[str],
                    owned: set, rows: List[Dict[str, Any]], rng: random.Random,
-                   skip_artist) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+                   skip_artist, blocked=None) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """One generation attempt under one filter variant: pools in, mix and
     reserve out. The circle and the skip rules don't change between
     broadenings — only the filters do."""
@@ -734,7 +778,8 @@ def _build_variant(database, variant: Recipe, profile_id: int, circle: Sequence[
     }
     # the newer sources are read only when the recipe gives them a share
     if variant.mix.get('new_releases', 0) > 0:
-        pools['new_releases'] = new_releases_pool(variant, owned, rows, circle)
+        pools['new_releases'] = new_releases_pool(variant, owned, rows, circle,
+                                                  library=_library_rows(database, profile_id))
     if variant.mix.get('recent', 0) > 0:
         pools['recent'] = recent_pool(database, variant, profile_id, circle, rng)
     if variant.mix.get('charts', 0) > 0:
@@ -745,7 +790,19 @@ def _build_variant(database, variant: Recipe, profile_id: int, circle: Sequence[
     asked = [*(getattr(variant, 'genres', None) or []), *(getattr(variant, 'tags', None) or [])]
     if not genres_say_holiday(asked):
         pools = {k: filter_tracks(v, database=database) for k, v in pools.items()}
+    # blocked genres and snoozed songs leave every suggested pool before the
+    # mix is cut, so the reserve fills their place (your own library and
+    # recent listening are yours: a genre block never takes them)
+    if blocked is not None:
+        suggested = [k for k in pools if k not in _OWN_POOLS]
+        # the pools' artists' genres in one lookup, not one per track
+        blocked.prime({_artist_of(t) for k in suggested for t in pools[k] if _artist_of(t)})
+        pools = {k: (v if k in _OWN_POOLS else [t for t in v if not blocked.hides(t)])
+                 for k, v in pools.items()}
     return build_mix(pools, variant, skip_artist=skip_artist)
+
+
+_OWN_POOLS = ('library', 'recent')
 
 
 def generate(database, profile_id: int, recipe_id: int, recipe: Recipe,
@@ -774,7 +831,7 @@ def generate(database, profile_id: int, recipe_id: int, recipe: Recipe,
     broadened: List[str] = []
     variant = recipe
     tracks, reserve = _build_variant(
-        database, variant, profile_id, circle, owned, rows, rng, skip_artist)
+        database, variant, profile_id, circle, owned, rows, rng, skip_artist, blocked)
     best, best_reserve, best_broadened = tracks, reserve, []
     for stage, relax in _BROADENINGS:
         if best:
@@ -785,7 +842,7 @@ def generate(database, profile_id: int, recipe_id: int, recipe: Recipe,
         variant = relaxed
         broadened.append(stage)
         tracks, reserve = _build_variant(
-            database, variant, profile_id, circle, owned, rows, rng, skip_artist)
+            database, variant, profile_id, circle, owned, rows, rng, skip_artist, blocked)
         if len(tracks) > len(best):
             best, best_reserve, best_broadened = tracks, reserve, list(broadened)
     tracks, reserve, broadened = best, best_reserve, best_broadened
@@ -853,6 +910,8 @@ def is_stale(payload: Any, recipe_row: Dict[str, Any], fingerprints: Tuple[str, 
         age = (now or _now()) - built
     except (TypeError, ValueError):
         return True
+    if not payload.get('tracks') and age >= EMPTY_RETRY:
+        return True            # came out empty (no chart yet, a source down): try again soon
     due = last_due(now or _now(), shape.get('schedule'), shape.get('weekday'), shape.get('hour'))
     if due is not None:
         return built < due
@@ -864,17 +923,29 @@ def is_stale(payload: Any, recipe_row: Dict[str, Any], fingerprints: Tuple[str, 
 def last_due(now: datetime, schedule: Any, weekday: Any, hour: Any) -> Optional[datetime]:
     """the latest moment a set day/hour schedule renewed at, by the server's
     clock: daily at ``hour``, weekly on ``weekday`` (at ``hour``, else 6am).
-    None when the schedule sets neither (renewal works as it always did)"""
+    None when the schedule sets neither (renewal works as it always did).
+    worked out in plain local time, then given that date's own offset, so a
+    daylight saving change never moves it an hour"""
     if schedule == 'daily' and hour is not None:
-        local = now.astimezone()
+        local = now.astimezone().replace(tzinfo=None)
         at = local.replace(hour=int(hour), minute=0, second=0, microsecond=0)
-        return at if at <= local else at - timedelta(days=1)
+        if at > local:
+            at -= timedelta(days=1)
+        return _localise(at)
     if schedule == 'weekly' and weekday is not None:
-        local = now.astimezone()
+        local = now.astimezone().replace(tzinfo=None)
         at = local.replace(hour=int(hour) if hour is not None else 6, minute=0, second=0, microsecond=0)
         at -= timedelta(days=(local.weekday() - int(weekday)) % 7)
-        return at if at <= local else at - timedelta(days=7)
+        if at > local:
+            at -= timedelta(days=7)
+        return _localise(at)
     return None
+
+
+def _localise(naive: datetime) -> datetime:
+    """a plain local time as an aware one, with the offset in force that day"""
+    import time as _time
+    return datetime.fromtimestamp(_time.mktime(naive.timetuple())).astimezone()
 
 
 def get_or_build(database, profile_id: int, recipe_id: int, force: bool = False) -> Optional[Dict[str, Any]]:

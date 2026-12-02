@@ -141,6 +141,14 @@ def test_a_failing_track_is_swapped_in_place_for_a_reserve_track():
 # against a real database
 # ---------------------------------------------------------------------------
 
+@pytest.fixture(autouse=True)
+def _fresh_library_rows():
+    # the library read is shared for two minutes; every test starts clean
+    R._LIBRARY_ROWS.clear()
+    yield
+    R._LIBRARY_ROWS.clear()
+
+
 @pytest.fixture()
 def db(tmp_path):
     d = MusicDatabase(str(tmp_path / 'm.db'))
@@ -595,7 +603,9 @@ def test_starters_come_from_your_listening_and_each_is_a_recipe(db):
 
 
 def test_the_automation_renews_every_recipe_of_its_profile(db, monkeypatch):
+    from core.automation.handlers import refresh_recipes as H
     from core.automation.handlers.refresh_recipes import auto_refresh_mix_recipes
+    monkeypatch.setattr(H, 'get_background_profile', lambda: 1)
     a = _make(db, seeds=['Tool'])
     b = _make(db, genres=['pop'])
     calls = []
@@ -623,3 +633,103 @@ def test_a_blocked_artist_never_seeds_a_starter(client, db):
     starters = client.get('/api/discover/recipes/starters').get_json()['starters']
     seeds = {s for st in starters for s in st['recipe'].get('seeds', [])}
     assert 'Deftones' in seeds and 'Tool' not in seeds
+
+
+def test_a_blocked_genre_never_makes_the_mix_and_the_reserve_fills_in(db):
+    from core.discovery import genre_blocks
+    genre_blocks.add_block(db, 1, 'pop')
+    rid = _make(db, genres=['pop', 'progressive metal'], mix={'library': 0, 'discovery': 0, 'trending': 1})
+    names = _names(R.get_or_build(db, 1, rid)['tracks'])
+    assert 'Taylor Swift' not in names
+    assert names, "the mix still fills from what isn't blocked"
+
+
+def test_release_radar_has_your_own_artists_new_music(db):
+    with db._get_connection() as conn:
+        conn.execute("UPDATE lib2_albums SET release_date = '2026-11-20' WHERE id = 10")   # Tool LP
+        conn.execute("INSERT INTO discovery_pool (spotify_track_id, track_name, artist_name, album_name, popularity, "
+                     "release_date, artist_genres, profile_id, source, track_data_json) VALUES "
+                     "('dpd', 'Deftones new', 'Deftones', 'New', 50, '2026-11-25', '[\"alternative metal\"]', 1, "
+                     "'spotify', '{}')")
+        conn.commit()
+    r = Recipe.from_dict({'name': 'Radar', 'seeds': ['Tool', 'Deftones'], 'mix': {'new_releases': 1}})
+    got = R.new_releases_pool(r, {'tool', 'deftones'}, R._pool_rows(db, 1), ['tool', 'deftones'],
+                              today='2026-12-02', library=R._library_rows(db, 1))
+    names = [(t['artists'][0]['name'], t['name']) for t in got]
+    assert names[0] == ('Deftones', 'Deftones new'), "newest first, an owned artist the recipe is about"
+    assert ('Tool', 'Tool 0') in names, "your own new album counts"
+    # an owned artist the recipe isn't about stays out of the pool's side
+    other = Recipe.from_dict({'name': 'x', 'seeds': ['Tool'], 'mix': {'new_releases': 1}})
+    got = R.new_releases_pool(other, {'tool', 'deftones'}, R._pool_rows(db, 1), ['tool'], today='2026-12-02')
+    assert all(t['artists'][0]['name'] != 'Deftones' for t in got)
+
+
+def test_a_chart_recipe_on_a_fresh_install_fetches_the_chart_while_it_builds(db, monkeypatch):
+    from core.discovery import charts as C
+    fetched = []
+
+    def refresh(database, region, kind, http=None):
+        fetched.append((region, kind))
+        with database._get_connection() as conn:
+            C.store(conn, region, kind, 'deezer', [
+                {'rank': 1, 'title': 'Hit', 'artist': 'Taylor Swift', 'album': 'A', 'image': None, 'deezer_id': '1'}],
+                None)
+            conn.commit()
+        return True
+    monkeypatch.setattr(C, 'refresh', refresh)
+    monkeypatch.setattr(C, 'refresh_if_stale', lambda *a, **k: False)
+    r = Recipe.from_dict({'name': 'Top', 'mix': {'charts': 1}})
+    assert [t['name'] for t in R.charts_pool(db, r, 1, [])] == ['Hit']
+    assert len(fetched) == 1
+
+
+def test_an_empty_mix_tries_again_in_hours_not_tomorrow(db):
+    rid = _make(db, seeds=['Tool'], schedule='daily')
+    row = R.get_recipe(db, 1, rid)
+    fp = R._fingerprints(db, 1)
+    now = datetime(2026, 12, 2, 12, 0).astimezone()
+    empty = {'v': R.PAYLOAD_VERSION, 'blocked': fp[0], 'taste': fp[1], 'recipe': row['recipe'], 'tracks': [],
+             'generated_at': (now - timedelta(hours=4)).isoformat()}
+    assert R.is_stale(empty, row, fp, now=now)
+    assert not R.is_stale(dict(empty, tracks=[{'name': 'x'}]), row, fp, now=now)
+    assert not R.is_stale(dict(empty, generated_at=(now - timedelta(hours=1)).isoformat()), row, fp, now=now)
+
+
+def test_a_set_hour_keeps_its_wall_clock_across_daylight_saving():
+    import os
+    import time as _time
+    if not hasattr(_time, 'tzset'):
+        pytest.skip('needs tzset (posix)')
+    old = os.environ.get('TZ')
+    os.environ['TZ'] = 'America/New_York'
+    _time.tzset()
+    try:
+        # the sunday after the nov 1 2026 fall-back, asking for saturday 06:00
+        now = datetime(2026, 11, 2, 12, 0, tzinfo=timezone.utc)
+        due = R.last_due(now, 'weekly', 5, 6)
+        assert due.astimezone(timezone.utc).hour == 10, "saturday oct 31 was still EDT: 06:00 is 10:00 utc, not 11"
+        assert due.astimezone().hour == 6
+        summer = R.last_due(datetime(2026, 7, 6, 12, 0, tzinfo=timezone.utc), 'weekly', 5, 6)
+        assert summer.astimezone(timezone.utc).hour == 10 and summer.astimezone().hour == 6
+    finally:
+        if old is None:
+            os.environ.pop('TZ', None)
+        else:
+            os.environ['TZ'] = old
+        _time.tzset()
+
+
+def test_a_non_admin_automation_cannot_renew_another_profiles_recipes(db, monkeypatch):
+    from core.automation.handlers import refresh_recipes as H
+    calls = []
+    monkeypatch.setattr(R, 'list_recipes', lambda d, pid: calls.append(pid) or [])
+
+    class Deps:
+        def get_database(self):
+            return db
+    monkeypatch.setattr(H, 'get_background_profile', lambda: 2)
+    monkeypatch.setattr(H, 'is_admin_profile', lambda pid, database=None: False)
+    assert H.auto_refresh_mix_recipes({'profile_id': 1}, Deps())['profile_id'] == 2
+    monkeypatch.setattr(H, 'is_admin_profile', lambda pid, database=None: True)
+    assert H.auto_refresh_mix_recipes({'profile_id': 1}, Deps())['profile_id'] == 1
+    assert calls == [2, 1]

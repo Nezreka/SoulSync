@@ -322,6 +322,7 @@ export function RecipeEditor({
                       </option>
                     ))}
                   </select>
+                  <span className="recipe-hint">By the server’s clock.</span>
                 </label>
               ) : null}
             </div>

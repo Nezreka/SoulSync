@@ -159,11 +159,11 @@ describe('RecipeEditor', () => {
   it('a weekly hour is offered only once a day is picked, a manual mix has neither', () => {
     render(<RecipeEditor editing={EDITING} onClose={vi.fn()} onSaved={vi.fn()} />);
     expect(screen.getByLabelText('On')).toBeInTheDocument();
-    expect(screen.queryByLabelText('At')).toBeNull();
+    expect(screen.queryByLabelText(/^At/)).toBeNull();
     fireEvent.change(screen.getByLabelText('On'), { target: { value: '4' } });
-    expect(screen.getByLabelText('At')).toBeInTheDocument();
+    expect(screen.getByLabelText(/^At/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Renews'), { target: { value: 'manual' } });
     expect(screen.queryByLabelText('On')).toBeNull();
-    expect(screen.queryByLabelText('At')).toBeNull();
+    expect(screen.queryByLabelText(/^At/)).toBeNull();
   });
 });

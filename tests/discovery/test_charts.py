@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import sqlite3
 
+import time
+
 import pytest
 
 from core.discovery import charts as C
@@ -167,6 +169,8 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr('core.profile_context.get_current_profile_id', lambda: 1)
     monkeypatch.setattr(routes, 'get_current_profile_id', lambda: 1)
     monkeypatch.setattr(C, 'refresh_if_stale', lambda db, region, kind, force=False: False)
+    # hermetic: the region list never reaches deezer from a test
+    monkeypatch.setattr(C, '_warm_deezer_lists', lambda http=None: None)
     web_server.app.config['TESTING'] = True
     return web_server.app.test_client(), mdb
 
@@ -203,3 +207,43 @@ def test_the_region_routes(client):
     assert http.put('/api/discover/charts/region', json={"region": "zz"}).status_code == 400
     body = http.get('/api/discover/charts/regions').get_json()
     assert body["region"] == "de" and any(r["code"] == "de" for r in body["regions"])
+
+
+class DeezerDown(FakeHttp):
+    def get(self, url, timeout=None, headers=None):
+        if "deezer.com" in url:
+            self.urls.append(url)
+            raise ConnectionError("deezer is down")
+        return super().get(url, timeout, headers)
+
+
+def test_deezer_down_still_gives_the_song_chart_from_apple():
+    src, rows, pid = C.fetch("fr", "songs", DeezerDown())
+    assert src == "apple" and rows and rows[0]["title"] == "Big Album" and pid is None
+
+
+def test_a_failed_fetch_is_tried_again_in_minutes_not_hours(tmp_path, monkeypatch):
+    from database.music_database import MusicDatabase
+    db = MusicDatabase(str(tmp_path / "m.db"))
+    started = []
+    monkeypatch.setattr(C.threading, "Thread",
+                        lambda target, name, daemon: type("T", (), {"start": lambda self: started.append(name)})())
+    with db._get_connection() as conn:
+        C.ensure_tables(conn)
+        conn.execute("INSERT INTO chart_fetches (region, kind, fetched_at, error) VALUES ('fr', 'songs', ?, 'boom')",
+                     (time.time() - 20 * 60,))
+        conn.execute("INSERT INTO chart_fetches (region, kind, fetched_at, error) VALUES ('de', 'songs', ?, NULL)",
+                     (time.time() - 20 * 60,))
+        conn.commit()
+    assert C.refresh_if_stale(db, "fr", "songs") is True, "failed 20 min ago: try again"
+    assert C.refresh_if_stale(db, "de", "songs") is False, "fine 20 min ago: still fresh"
+
+
+def test_the_region_list_never_waits_on_deezer(monkeypatch):
+    warmed = []
+    monkeypatch.setattr(C, "_warm_deezer_lists", lambda http=None: warmed.append(1))
+    out = C.regions(http=None)   # any http call would blow up
+    assert any(r["code"] == "fr" for r in out) and not any(r["deezer"] for r in out)
+    assert warmed == [1], "a missing deezer list is fetched in the background"
+    C._deezer_lists.update(at=time.time(), by_code={"fr": "11"})
+    assert next(r for r in C.regions(http=None) if r["code"] == "fr")["deezer"] is True

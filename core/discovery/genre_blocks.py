@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Dict, Iterable, List, Set
+from typing import Any, Dict, Iterable, List, Set, Tuple
 
 from utils.logging_config import get_logger
 
@@ -154,7 +154,36 @@ def blocked_terms(database, profile_id: int) -> frozenset:
 
 # ── an artist's genres ───────────────────────────────────────────────────────
 
+_GENRES_OF: Dict[Tuple[str, str], Tuple[float, Set[str]]] = {}
+_GENRES_OF_TTL = 600
+
+
 def artist_genres(database, names: Iterable[str]) -> Dict[str, Set[str]]:
+    """the lookup below, with each artist's answer kept ten minutes: a
+    filtered page asks about the same few hundred artists on every view"""
+    import time
+    now = time.monotonic()
+    db_key = str(getattr(database, 'database_path', '') or id(database))
+    wanted = {str(n) for n in names if isinstance(n, str) and n.strip()}
+    out: Dict[str, Set[str]] = {}
+    todo = []
+    for n in wanted:
+        hit = _GENRES_OF.get((db_key, n.casefold()))
+        if hit and now - hit[0] < _GENRES_OF_TTL:
+            out[n.casefold()] = set(hit[1])
+        else:
+            todo.append(n)
+    if todo:
+        fresh = _artist_genres(database, todo)
+        if len(_GENRES_OF) > 50_000:
+            _GENRES_OF.clear()
+        for key, genres in fresh.items():
+            _GENRES_OF[(db_key, key)] = (now, set(genres))
+        out.update(fresh)
+    return out
+
+
+def _artist_genres(database, names: Iterable[str]) -> Dict[str, Set[str]]:
     """casefolded artist name -> its genres (normalized). The library's
     genres when it knows the artist (by its indexed name key); else the
     discovery pool's and the similar-artist cache's (each by an indexed
@@ -194,27 +223,29 @@ def artist_genres(database, names: Iterable[str]) -> Dict[str, Set[str]]:
             chunk = rest[start:start + 400]
             marks = ",".join("?" for _ in chunk)
             try:
-                for name, genres in conn.execute(
-                        "SELECT similar_artist_name, genres FROM similar_artists "
-                        f"WHERE similar_artist_name IN ({marks}) AND genres IS NOT NULL", chunk):
+                # one row per distinct spelling, with how many rows carry it
+                for name, genres, n in conn.execute(
+                        "SELECT similar_artist_name, genres, COUNT(*) FROM similar_artists "
+                        f"WHERE similar_artist_name IN ({marks}) AND genres IS NOT NULL GROUP BY 1, 2", chunk):
                     found = {normalize(g) for g in genre_list(genres)} - {""}
                     if found:
                         key = str(name).casefold()
-                        rows_with[key] += 1
-                        votes.setdefault(key, Counter()).update(found)
+                        rows_with[key] += n
+                        votes.setdefault(key, Counter()).update({g: n for g in found})
             except Exception as exc:  # noqa: BLE001
                 logger.debug("similar-artist genre lookup skipped: %s", exc)
             lowered = sorted({n.lower() for n in chunk})
             marks = ",".join("?" for _ in lowered)
             try:
-                for name, genres in conn.execute(
-                        "SELECT lower(artist_name), artist_genres FROM discovery_pool "
-                        f"WHERE lower(artist_name) IN ({marks}) AND artist_genres IS NOT NULL", lowered):
+                for name, genres, n in conn.execute(
+                        "SELECT lower(artist_name), artist_genres, COUNT(*) FROM discovery_pool "
+                        f"WHERE lower(artist_name) IN ({marks}) AND artist_genres IS NOT NULL GROUP BY 1, 2",
+                        lowered):
                     found = {normalize(g) for g in genre_list(genres)} - {""}
                     if found:
                         key = str(name).casefold()
-                        rows_with[key] += 1
-                        votes.setdefault(key, Counter()).update(found)
+                        rows_with[key] += n
+                        votes.setdefault(key, Counter()).update({g: n for g in found})
             except Exception as exc:  # noqa: BLE001
                 logger.debug("discovery-pool genre lookup skipped: %s", exc)
     finally:
