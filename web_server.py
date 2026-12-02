@@ -26686,6 +26686,13 @@ def start_runtime_services():
 
         logger.info("Starting SoulSync runtime services...")
 
+        # tags are never written into a fragmented mp4 as it is (core/mp4_guard.py)
+        try:
+            from core import mp4_guard
+            mp4_guard.install()
+        except Exception as e:  # noqa: BLE001
+            logger.warning("mp4 tag guard not installed: %s", e)
+
         # Dump SOULSYNC_* env vars for diagnostics (helps debug Docker/Unraid env issues)
         _soulsync_env = {k: v for k, v in os.environ.items() if k.startswith('SOULSYNC_')}
         if _soulsync_env:

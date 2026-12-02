@@ -20,6 +20,11 @@ from mutagen.oggvorbis import OggVorbis
 from mutagen.oggopus import OggOpus
 from mutagen.apev2 import APEv2, APENoHeaderError
 
+from core import mp4_guard as _mp4_guard
+
+# every writer, not just this one: never tags into a fragmented mp4 as it is
+_mp4_guard.install()
+
 logger = logging.getLogger("tag_writer")
 
 # Write support is deliberately narrower than read support.
