@@ -138,6 +138,29 @@ def _collapse_spaced_characters(title: str) -> Optional[str]:
     return None
 
 
+_KANA_RE = re.compile(r'[\u3040-\u30ff\uff66-\uff9f]')
+# Han ideographs (and radicals, extension A) and Hangul: unidecode turns these into
+# pinyin / Korean romanization, which is wrong for Japanese names.
+_NON_KANA_CJK_RE = re.compile(r'[\u2e80-\u2fdf\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]')
+
+
+def _romanize_kana_only(text: str) -> Optional[str]:
+    """Romanize a kana-only string for artist comparison (#2392).
+
+    Returns None unless the text has kana and nothing else that would go through
+    pinyin: a name with any kanji or hangul is left alone.
+    """
+    if not text:
+        return None
+    text = unicodedata.normalize('NFKC', text)
+    if not _KANA_RE.search(text) or _NON_KANA_CJK_RE.search(text):
+        return None
+    romaji = unidecode(text).lower()
+    romaji = re.sub(r'[._/\\&:\-]', ' ', romaji)
+    romaji = re.sub(r'[^a-z0-9\s$]', '', romaji)
+    return re.sub(r'\s+', ' ', romaji).strip() or None
+
+
 def _raw_short_title(title: str) -> str:
     """Shorten a title (drop trailing ' - ...', '(...)', '[...]', 'feat. ...') while preserving its
     original non-Latin script (#2248)."""
@@ -1344,6 +1367,16 @@ class MusicMatchingEngine:
         if is_youtube and getattr(slskd_track, 'artist', None):
             _artist_segments.append(slskd_track.artist)
         _artist_segments_norm = [self.normalize_string(s) for s in _artist_segments if s.strip()]
+        # #2392: a folder filed under the kana spelling ('ぬぬぬぬ') never matches the
+        # romanized metadata artist ('nunununu'). Add a romanized copy of each kana-only
+        # segment, and do the same for a kana-only metadata artist. Anything with kanji
+        # is skipped so it can't turn into pinyin.
+        _artist_segments_norm += [
+            r for r in (_romanize_kana_only(s) for s in _artist_segments if s.strip()) if r
+        ]
+        spotify_artists_norm = spotify_artists_norm + [
+            r for r in (_romanize_kana_only(a) for a in spotify_track.artists) if r
+        ]
 
         for artist in spotify_artists_norm:
             if not artist:
