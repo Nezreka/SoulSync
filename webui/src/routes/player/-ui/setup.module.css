@@ -1275,3 +1275,146 @@
   color: var(--white-a45);
   font-size: 1.2em;
 }
+
+/* Extras: what SoulSync prepares in the background (setup-extras.tsx) */
+.extrasSection {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.6);
+  margin-top: calc(var(--u) * 1.2);
+}
+
+.extrasHead {
+  margin: 0;
+  color: var(--pl-text);
+  font-size: calc(var(--u) * 1.05);
+  font-weight: 700;
+}
+
+.extrasRows {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--white-a08);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.extrasRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(var(--u) * 1);
+  padding: calc(var(--u) * 0.75) calc(var(--u) * 0.9);
+  background: var(--pl-panel);
+}
+
+.extrasRow + .extrasRow {
+  border-top: 1px solid var(--white-a08);
+}
+
+.extrasText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.extrasText b {
+  color: var(--pl-text);
+}
+
+.extrasSeg {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--white-a08);
+  border-radius: var(--radius-pill);
+  background: var(--pl-bg);
+}
+
+.extrasSeg button {
+  padding: calc(var(--u) * 0.4) calc(var(--u) * 0.8);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--pl-text-3);
+  font: inherit;
+  font-size: calc(var(--u) * 0.8);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) ease,
+    color var(--dur-fast) ease;
+}
+
+.extrasSeg button:hover {
+  color: var(--pl-text);
+}
+
+.extrasSeg button[aria-checked='true'] {
+  background: var(--pl-text);
+  color: var(--pl-bg);
+}
+
+.extrasChoices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(calc(var(--u) * 14), 1fr));
+  gap: calc(var(--u) * 0.6);
+}
+
+.extrasChoice {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: calc(var(--u) * 0.8) calc(var(--u) * 0.9);
+  border: 1px solid var(--white-a08);
+  border-radius: var(--radius-lg);
+  background: var(--pl-panel);
+  color: var(--pl-text-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) ease;
+}
+
+.extrasChoice b {
+  color: var(--pl-text);
+}
+
+.extrasChoice span {
+  font-size: calc(var(--u) * 0.82);
+  line-height: 1.4;
+}
+
+.extrasChoice[aria-checked='true'] {
+  border-color: var(--accent-light);
+  box-shadow: inset 0 0 0 1px var(--accent-light);
+}
+
+.extrasFolder {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.extrasFolder input {
+  padding: calc(var(--u) * 0.55) calc(var(--u) * 0.75);
+  border: 1px solid var(--white-a08);
+  border-radius: var(--radius-md);
+  background: var(--pl-panel);
+  color: var(--pl-text);
+  font: inherit;
+}
+
+@media (max-width: 720px) {
+  .extrasRow {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .extrasSeg {
+    overflow-x: auto;
+  }
+}

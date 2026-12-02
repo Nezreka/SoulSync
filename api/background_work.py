@@ -9,6 +9,7 @@ POST /api/background-work/<lane>/pause|resume   music or video (enrichment
 
 from __future__ import annotations
 
+import os
 from typing import Any, Dict, List, Optional
 
 from flask import Blueprint, jsonify
@@ -225,3 +226,125 @@ def control(lane: str, action: str):
             getattr(job, action)()
             done += 1
     return jsonify({"success": True, "jobs": done, "paused": action == "pause"})
+
+
+# ── settings: the player setup's Extras step, and Settings ──────────────────
+
+_MODES = ("smart", "idle", "night", "always")
+
+
+def _cfg(key: str, default: Any) -> Any:
+    try:
+        from core.settings import config_manager
+        v = config_manager.get(key, default)
+        return default if v in (None, "") else v
+    except Exception:  # noqa: BLE001
+        return default
+
+
+def _library_estimates() -> List[Dict[str, Any]]:
+    """each video library: how many videos, what its previews would take,
+    how many have them, and the room on its drive"""
+    import shutil
+
+    from api.video import get_video_db
+    from core.video import preview_thumbs as PT
+    from core.video.libraries import list_libraries
+    db = get_video_db()
+    libs = list_libraries(db)
+    main = {}
+    for lib in libs:
+        if lib.get("builtin") == "main":
+            main[lib["kind"]] = lib["id"]
+    per: Dict[int, Dict[str, Any]] = {int(lib["id"]): {"videos": 0, "est_bytes": 0} for lib in libs}
+    youtube = {"videos": 0, "est_bytes": 0}
+    with db._get_connection() as conn:
+        for r in conn.execute(
+                """SELECT f.video_id, f.movie_id, f.runtime_seconds,
+                          COALESCE(m.video_library_id, s.video_library_id) AS lib
+                     FROM media_files f
+                     LEFT JOIN movies m ON m.id = f.movie_id
+                     LEFT JOIN episodes e ON e.id = f.episode_id
+                     LEFT JOIN shows s ON s.id = e.show_id"""):
+            est = PT.estimate_bytes(r["runtime_seconds"])
+            if r["video_id"]:
+                youtube["videos"] += 1
+                youtube["est_bytes"] += est
+                continue
+            lib = r["lib"] if r["lib"] is not None else main.get("movie" if r["movie_id"] else "show")
+            if lib is not None and int(lib) in per:
+                per[int(lib)]["videos"] += 1
+                per[int(lib)]["est_bytes"] += est
+    out = []
+    for lib in libs:
+        free = None
+        try:
+            if lib.get("path"):
+                free = shutil.disk_usage(lib["path"]).free
+        except OSError:
+            free = None
+        out.append({"id": lib["id"], "name": lib["name"], "kind": lib["kind"],
+                    "mode": (lib.get("options") or {}).get("preview_thumbs", "new"),
+                    "free_bytes": free, **per.get(int(lib["id"]), {"videos": 0, "est_bytes": 0})})
+    return [{**youtube, "id": None, "name": "YouTube", "kind": "youtube",
+             "mode": str(_cfg("video_thumbs.youtube", "new")), "free_bytes": None}] + out if youtube["videos"] \
+        else out
+
+
+@bp.route("/api/background-work/settings", methods=["GET"])
+@admin_only
+def settings_get():
+    from core.video import preview_thumbs as PT
+    try:
+        libraries = _library_estimates()
+    except Exception:  # noqa: BLE001 - the rest still shows
+        logger.exception("library estimates failed")
+        libraries = []
+    return jsonify({
+        "success": True,
+        "mode": str(_cfg("background_work.mode", "smart")),
+        "thumbs": {"location": PT.location(), "folder": str(_cfg(PT.FOLDER_KEY, "")),
+                   "fallback_path": str(PT.fallback_root()),
+                   "reserve_pct": float(_cfg(PT.RESERVE_PCT_KEY, 5)), "reserve_gb": float(_cfg(PT.RESERVE_GB_KEY, 20)),
+                   "cap_gb": float(_cfg(PT.CAP_GB_KEY, 10))},
+        "music": {"enabled": str(_cfg("music_analysis.enabled", True)).lower() not in ("0", "false", "off"),
+                  "write_tags": str(_cfg("music_analysis.write_tags", "new"))},
+        "libraries": libraries,
+    })
+
+
+@bp.route("/api/background-work/settings", methods=["PUT"])
+@admin_only
+def settings_put():
+    from flask import request
+
+    from core.settings import config_manager
+    from core.video import preview_thumbs as PT
+    body = request.get_json(silent=True) or {}
+    changes: Dict[str, Any] = {}
+    if "mode" in body:
+        if body["mode"] not in _MODES:
+            return jsonify({"success": False, "error": "mode is smart, idle, night or always"}), 400
+        changes["background_work.mode"] = body["mode"]
+    if "location" in body:
+        if body["location"] not in ("beside", "data"):
+            return jsonify({"success": False, "error": "location is beside or data"}), 400
+        changes[PT.LOCATION_KEY] = body["location"]
+    if "folder" in body:
+        folder = str(body.get("folder") or "").strip()
+        if folder and not os.path.isabs(folder):
+            return jsonify({"success": False, "error": "give a full folder path"}), 400
+        changes[PT.FOLDER_KEY] = folder
+    if "youtube" in body:
+        if body["youtube"] not in ("off", "new", "played", "all"):
+            return jsonify({"success": False, "error": "youtube is off, new, played or all"}), 400
+        changes["video_thumbs.youtube"] = body["youtube"]
+    if "music_enabled" in body:
+        changes["music_analysis.enabled"] = bool(body["music_enabled"])
+    if "music_write_tags" in body:
+        if body["music_write_tags"] not in ("off", "new", "all"):
+            return jsonify({"success": False, "error": "write_tags is off, new or all"}), 400
+        changes["music_analysis.write_tags"] = body["music_write_tags"]
+    for key, value in changes.items():
+        config_manager.set(key, value)
+    return jsonify({"success": True, "changed": sorted(changes)})

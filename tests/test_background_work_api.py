@@ -96,3 +96,19 @@ def test_only_an_admin_sees_it(monkeypatch):
         g.is_admin = False
     res = app.test_client().get("/api/background-work/live")
     assert res.status_code in (401, 403)
+
+
+def test_settings_put_takes_good_values_and_refuses_the_rest(client, monkeypatch):
+    import core.settings as cs
+    saved = {}
+    monkeypatch.setattr(cs.config_manager, "set", lambda k, v: saved.__setitem__(k, v))
+    assert client.put("/api/background-work/settings", json={"mode": "turbo"}).status_code == 400
+    assert client.put("/api/background-work/settings", json={"location": "cloud"}).status_code == 400
+    assert client.put("/api/background-work/settings", json={"folder": "relative/path"}).status_code == 400
+    assert client.put("/api/background-work/settings", json={"youtube": "sometimes"}).status_code == 400
+    assert not saved, "a refused change saves nothing"
+    body = client.put("/api/background-work/settings", json={
+        "mode": "night", "location": "data", "youtube": "all", "music_write_tags": "off"}).get_json()
+    assert body["success"]
+    assert saved == {"background_work.mode": "night", "video_thumbs.location": "data",
+                     "video_thumbs.youtube": "all", "music_analysis.write_tags": "off"}
