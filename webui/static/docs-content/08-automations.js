@@ -26,7 +26,7 @@ The page has four places, as pills under the title:
 
 - **Overview** opens on the next 24 hours: each dot is a run, in lanes for the pipeline, your own automations and housekeeping. Under it: what runs next, what needs attention, the playlists that sync on a timer (with their covers), and what ran last
 - **All automations** lists every one as a row, in sections: Operations, your groups, My Automations, Maintenance. A row shows what it does in words (*Every day → Scan Watchlist*), what the last run did, and when it runs next, with a switch and **Run now**. Click a row to open it: its When, Do and Then, what the last run counted, its last runs, and **Edit**, **Run history**, **Duplicate**, **Move to group** and **Delete**. The chips across the top narrow the list: Needs attention, Scheduled, Event-driven, Switched off
-- **Activity** shows the last 24 hours by automation, trouble first, over a week of runs by day. A row opens that automation's run history
+- **Activity** shows the last 24 hours by automation, trouble first, over a week of runs by day. A row opens that automation's run history. Under it, **Notes that didn't go out** lists every note still waiting to retry and every one that gave up, with why, and admins can **Replay** one
 - **Guides** holds the Automation Hub
 
 **Needs attention** counts the last day, not only the last run. An automation that failed most of its runs and then worked once still shows there, with what went wrong.
@@ -240,12 +240,34 @@ After the DO action completes, up to **5 THEN actions** run:
 - **Discord Webhook** — post a message to a Discord channel
 - **Pushbullet** — push notification to phone or desktop
 - **Telegram** — send a message via a Telegram bot
+- **ntfy** and **Gotify** — your own push server
 - **Webhook** — POST to any URL (feed a dashboard, bot, or your own scripts)
 - **Fire Signal** — emit a custom named signal that other automations can listen for via the **Signal Received** trigger
 
+## When a note doesn't go out
+
+Every note is written down before it's sent. If the other end is down, slow or busy (no connection, a timeout, a 5xx, a rate limit) it tries again 1, 2, 4, 8 and 16 minutes later. If it still fails, or it never could work (a 404, a wrong token, a missing URL), it stops and waits on **Activity** under **Notes that didn't go out**, with the reason. Fix the step, then press **Replay** (admins) to send it again.
+
+The run says so too: a note that's waiting to retry shows as *Discord queued, will retry* in the run's result, never as sent.
+
+A member's own automations still send only to public addresses, checked again on every retry.
+
+## Secrets
+
+Webhook URLs, tokens, passwords and custom header values are encrypted where they're saved and show masked in the builder: \`https://discord.com/••••a1b2\`. Leave a masked field alone and the saved value is kept; type over it to change it. **Test** on a saved step uses the saved value.
+
 ## Message variables
 
-All notification messages support **variable substitution**: \`{name}\`, \`{status}\`, \`{time}\`, \`{run_count}\`, plus context-specific variables from the action result (e.g. \`{title}\`, \`{artist}\` on download events).
+All notification messages support **variable substitution**: \`{name}\`, \`{status}\`, \`{time}\`, \`{run_count}\`, \`{profile}\` (whose event it was), plus the trigger's own variables (e.g. \`{title}\`, \`{artist}\` on download events). Hover a variable chip, or open **What these mean** under them, for what each one holds. Music and video share one list.
+
+Download and import events also tell you where things landed and what they are:
+
+| Variable | What it holds |
+|---|---|
+| \`{path}\` | The file in your library (the album folder for an album import, the video file on the video side) |
+| \`{album_path}\` | The album folder it landed in |
+| \`{lib2_track_id}\`, \`{lib2_album_id}\`, \`{lib2_artist_id}\`, \`{lib2_file_id}\` | Its ids in your library |
+| \`{musicbrainz_track_id}\`, \`{musicbrainz_album_id}\`, \`{musicbrainz_artist_id}\`, \`{isrc}\` | Its MusicBrainz ids and ISRC, when known |
 
 **Test Notifications**: use the test button next to any notification THEN step to send a test message before saving — it verifies your webhook URL, API key, or bot token actually works.
 

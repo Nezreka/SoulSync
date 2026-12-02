@@ -125,7 +125,7 @@ SoulSync is one server with a few faces. Everything below talks to your own serv
 | **Playlist sources** | Spotify, Tidal, Qobuz, Deezer, YouTube, YouTube Music, Apple Music links, ListenBrainz, Last.fm, Beatport, SoulSync's own mixes, CSV / TSV / TXT / M3U files, and NewPipe backups |
 | **Video** | Movies, TV and YouTube channels with TMDB / TVDB, Prowlarr, qBittorrent / Transmission / Deluge / SABnzbd / NZBGet, Plex, Jellyfin, or **Standalone** (SoulSync scans your own folders, no server needed). Plex and Jellyfin can be linked as one library with watched kept in step |
 | **Audiobooks & podcasts** | Audible's catalogue with Soulseek / torrent / usenet fetching, RSS and Apple Podcasts with auto-download, both playable in the player |
-| **Automation** | Visual WHEN → DO → THEN builder, 60+ triggers and actions, Discord / Telegram / Pushbullet / webhook notifications |
+| **Automation** | Visual WHEN → DO → THEN builder, 60+ triggers and actions, Discord / Telegram / Pushbullet / ntfy / Gotify / webhook notifications that retry until they land |
 | **Network (optional)** | **MetaSync** companion: share anonymous weekly taste signals with other SoulSync installs and get **SoulSync Charts** back as ready-to-sync playlists |
 | **Runs on** | Docker (amd64 + arm64), Unraid, or plain Python 3.11 |
 
@@ -283,6 +283,7 @@ Every page is there: **Home, Movies, TV, Music, YouTube, Audiobooks, Podcasts, H
 ## Notifications
 
 - A bell in the player, browser notifications if you allow them, and system notifications in the app, fetched from your own server (nothing goes through Google).
+- Outgoing notes to your own services: the video side's **Connections** (Discord, a webhook, Telegram, ntfy, Gotify, Pushbullet) and any automation's Then steps, sent through the same outbox with retries (see [Automations](#automations)).
 - New episodes of shows you watch (one a day per show), well-reviewed films (never more than 3 a week), watchlist titles that arrived, finished requests, season premieres, watch party invites, things people sent you and replies to what you said or sent, and admin messages, plus new albums and home video memories if you like.
 - Every kind is a switch per profile, with quiet hours and a daily digest. Hidden libraries and rating limits apply.
 
@@ -747,9 +748,11 @@ A visual **WHEN → DO → THEN** builder shared by music and video.
 |---|---|
 | **When** | Schedules (interval, daily, weekly and monthly times, app start). Events (downloads, quarantines, new releases, watchlist changes, playlist syncs, imports, maintenance findings). External (webhooks and signals from other automations). |
 | **Do** | Process wishlist, scan watchlist, run a full **playlist pipeline**, update the database, import listening history, run maintenance, clean up, back up, search & download, or run your own scripts. |
-| **Then** | Discord, Telegram, Pushbullet, a webhook, a script, or a signal that chains into another automation, with per-step conditions and `{variables}`. |
+| **Then** | Discord, Telegram, Pushbullet, ntfy, Gotify, a webhook, a script, or a signal that chains into another automation, with per-step conditions and `{variables}` (download and import events carry the file's `{path}`, `{album_path}`, `{profile}` and its MusicBrainz and library ids). |
 
 - **One page to see it working**: the next 24 hours as a timeline, what needs attention (counted over the last day, not just the last run), the playlists that sync themselves, and an Activity view of what every automation did.
+- **Notes that land**: every outgoing note (automation steps and the video side's Connections) is written to an outbox first. One that fails because the other end is down or busy tries again (1, 2, 4, 8 and 16 minutes later); one that still fails, or can't work (a 404, a bad token), waits on Activity with the reason and a **Replay** button for admins. A run says when a note is queued to retry instead of calling it sent.
+- **Secrets kept secret**: webhook URLs, tokens, passwords and custom header values are encrypted at rest with the same key as every other saved credential, shown masked in the app and the API, and kept as they were when you save without retyping them. Existing configs are encrypted on start.
 - **Automation Hub**: install ready-made pipelines in one click, such as *Playlist Pipeline (All-in-One)*, *New Music Pipeline*, *Nightly Operations*, *Quality Assurance Pipeline* and *Full Hands-Free Pipeline*.
 
 ## Profiles & access

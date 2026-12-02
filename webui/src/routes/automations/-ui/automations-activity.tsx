@@ -3,9 +3,11 @@ import type {
   AutomationActivity,
   AutomationActivityDay,
   AutomationActivityRow,
+  OutboxNote,
+  OutboxProblems,
 } from '../-automations.types';
 
-import { displayName, timeAgo } from '../-automations.format';
+import { displayName, timeAgo, timeUntil } from '../-automations.format';
 
 interface Props {
   activity: AutomationActivity | undefined;
@@ -13,6 +15,13 @@ interface Props {
   automations: Automation[];
   /** Open one automation's full run history. */
   onShowHistory: (a: Automation) => void;
+  /** the notes that didn't go out */
+  outbox?: OutboxProblems;
+  /** admins may send a note again */
+  canReplay?: boolean;
+  /** the note being replayed right now */
+  replaying?: number | null;
+  onReplay?: (id: number) => void;
 }
 
 const BAR_PX = 116;
@@ -81,6 +90,104 @@ function DayBars({ days }: { days: AutomationActivityDay[] }) {
   );
 }
 
+/** where a note came from: its automation, or the video connection */
+function noteFrom(note: OutboxNote, byId: Map<number, Automation>): string {
+  if (note.source === 'automation') {
+    const a = byId.get(Number(note.source_id));
+    if (a) return displayName(a);
+  }
+  if (note.source === 'video') return `${note.source_name || 'Connection'} (connection)`;
+  return note.source_name || 'A note';
+}
+
+function noteState(note: OutboxNote, now: number): string {
+  if (note.status === 'dead') return `Gave up after ${note.attempts} tries`;
+  const next = note.next_attempt_at ? timeUntil(note.next_attempt_at, now) : '';
+  return `Try ${note.attempts} of ${note.max_attempts} failed${next ? `, next ${next}` : ''}`;
+}
+
+/**
+ * Notes that didn't go out: the ones waiting to retry and the dead letters,
+ * with the reason. A dead note can be sent again by an admin.
+ */
+export function OutboxSection({
+  outbox,
+  byId,
+  canReplay,
+  replaying,
+  onReplay,
+  now,
+}: {
+  outbox: OutboxProblems;
+  byId: Map<number, Automation>;
+  canReplay: boolean;
+  replaying: number | null;
+  onReplay?: (id: number) => void;
+  now: number;
+}) {
+  const notes = outbox.notes ?? [];
+  const sent = outbox.sent_24h ?? 0;
+  return (
+    <section className="automx-card" aria-label="Notes that didn't go out">
+      <div className="automx-card-head">
+        <h2>Notes that didn’t go out</h2>
+        <span>
+          {sent.toLocaleString()} sent in the last 24 hours. A failed note tries again a few times,
+          then waits here.
+        </span>
+      </div>
+      {notes.length === 0 ? (
+        <div className="automx-none">Every note went out.</div>
+      ) : (
+        <div className="automx-table-scroll">
+          <div className="automx-table automx-notes" role="table">
+            <div className="automx-tr automx-th" role="row">
+              <span role="columnheader">From</span>
+              <span role="columnheader">Sends to</span>
+              <span role="columnheader">State</span>
+              <span role="columnheader">Why</span>
+              <span role="columnheader">When</span>
+              <span role="columnheader" aria-label="Replay" />
+            </div>
+            {notes.map((note) => (
+              <div key={note.id} role="row" className="automx-tr" data-note={note.id}>
+                <span role="cell" className="automx-td-name">
+                  {noteFrom(note, byId)}
+                </span>
+                <span role="cell">{note.channel_label}</span>
+                <span role="cell" className="automx-td-chips">
+                  <span className={`automx-chip ${note.status === 'dead' ? 'bad' : ''}`}>
+                    {noteState(note, now)}
+                  </span>
+                </span>
+                <span role="cell" className="automx-td-what" title={note.reason}>
+                  {note.reason}
+                </span>
+                <span role="cell" className="automx-td-num">
+                  {note.updated_at ? timeAgo(note.updated_at, now) : ''}
+                </span>
+                <span role="cell">
+                  {canReplay && note.replayable && onReplay ? (
+                    <button
+                      type="button"
+                      className="automx-replay"
+                      disabled={replaying === note.id}
+                      onClick={() => onReplay(note.id)}
+                      aria-label={`Send the ${note.channel_label} note again`}
+                    >
+                      {replaying === note.id ? 'Sending…' : 'Replay'}
+                    </button>
+                  ) : null}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 /**
  * What the automations did: the last 24 hours by automation, trouble first,
  * over a week of runs by day.
@@ -90,7 +197,16 @@ function DayBars({ days }: { days: AutomationActivityDay[] }) {
  * Downloads, completed". One line per automation says the same and leaves
  * room for the one that failed twenty three times.
  */
-export function AutomationsActivity({ activity, loading, automations, onShowHistory }: Props) {
+export function AutomationsActivity({
+  activity,
+  loading,
+  automations,
+  onShowHistory,
+  outbox,
+  canReplay = false,
+  replaying = null,
+  onReplay,
+}: Props) {
   const rows = activity?.recent ?? [];
   const days = activity?.days ?? [];
   const totals = activity?.totals ?? { runs: 0, failed: 0, skipped: 0 };
@@ -185,6 +301,17 @@ export function AutomationsActivity({ activity, loading, automations, onShowHist
           </div>
         )}
       </section>
+
+      {outbox && !outbox.error ? (
+        <OutboxSection
+          outbox={outbox}
+          byId={byId}
+          canReplay={canReplay}
+          replaying={replaying}
+          onReplay={onReplay}
+          now={now}
+        />
+      ) : null}
     </div>
   );
 }
