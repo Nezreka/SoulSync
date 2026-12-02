@@ -96,6 +96,7 @@ import {
   ARTISTS_DEFAULT_SOURCES,
   savedArtistSourcesSubtitle,
 } from '../-discover.your-artists-actions';
+import { TopChartsShelf } from '../../charts/-ui/top-charts-shelf';
 import { AdventurousnessDial } from './adventurousness-dial';
 import { RecentReleasesShelf, SeasonalAlbumsShelf } from './album-shelves';
 import { ArtistInfoModal } from './artist-info-modal';
@@ -1020,6 +1021,7 @@ export function DiscoverPage() {
       if (id === 'listenbrainz') return true; // renders its own load/error states
       if (id === 'deezer-editorial') return true; // fetches and empties itself
       if (id === 'sin-charts') return sinCharts.length > 0;
+      if (id === 'top-charts') return true; // fetches and says its own state
       if (id === 'build-a-playlist') return true; // a control, like adv-wave
       // always: 'Build a mix' lives in its header, so it must be reachable
       // before there is a single mix
@@ -1268,6 +1270,8 @@ export function DiscoverPage() {
         );
       case 'deezer-editorial':
         return <DeezerEditorialShelf onToast={(m) => toast(m, 'error')} />;
+      case 'top-charts':
+        return <TopChartsShelf />;
       case 'sin-charts':
         return (
           <SinChartsShelf

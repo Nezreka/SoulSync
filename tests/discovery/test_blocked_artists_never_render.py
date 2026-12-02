@@ -304,6 +304,8 @@ NOT_A_SURFACE = {
     '/api/discover/decades/available',
     '/api/discover/genres/available',
     '/api/discover/genre-blocks',           # this profile's blocked genre names
+    '/api/discover/charts/regions',         # country names
+    '/api/discover/charts/save',            # mirrors the chart, blocked artists left out (test_charts)
     '/api/discover_downloads/hydrate',       # the user's own download bubbles
     # playlist / genre cards; their tracks come from a filtered route
     '/api/discover/listenbrainz/created-for',

@@ -29,6 +29,7 @@ import { Route as IssuesRouteRouteImport } from './routes/issues/route'
 import { Route as ImportRouteRouteImport } from './routes/import/route'
 import { Route as DiscoverRouteRouteImport } from './routes/discover/route'
 import { Route as DashboardRouteRouteImport } from './routes/dashboard/route'
+import { Route as ChartsRouteRouteImport } from './routes/charts/route'
 import { Route as CalendarRouteRouteImport } from './routes/calendar/route'
 import { Route as AutomationsRouteRouteImport } from './routes/automations/route'
 import { Route as AudiobooksRouteRouteImport } from './routes/audiobooks/route'
@@ -185,6 +186,11 @@ const DiscoverRouteRoute = DiscoverRouteRouteImport.update({
 const DashboardRouteRoute = DashboardRouteRouteImport.update({
   id: '/dashboard',
   path: '/dashboard',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ChartsRouteRoute = ChartsRouteRouteImport.update({
+  id: '/charts',
+  path: '/charts',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CalendarRouteRoute = CalendarRouteRouteImport.update({
@@ -484,6 +490,7 @@ export interface FileRoutesByFullPath {
   '/audiobooks': typeof AudiobooksRouteRouteWithChildren
   '/automations': typeof AutomationsRouteRoute
   '/calendar': typeof CalendarRouteRoute
+  '/charts': typeof ChartsRouteRoute
   '/dashboard': typeof DashboardRouteRoute
   '/discover': typeof DiscoverRouteRoute
   '/import': typeof ImportRouteRouteWithChildren
@@ -562,6 +569,7 @@ export interface FileRoutesByTo {
   '/active-downloads': typeof ActiveDownloadsRouteRoute
   '/automations': typeof AutomationsRouteRoute
   '/calendar': typeof CalendarRouteRoute
+  '/charts': typeof ChartsRouteRoute
   '/dashboard': typeof DashboardRouteRoute
   '/discover': typeof DiscoverRouteRoute
   '/issues': typeof IssuesRouteRoute
@@ -639,6 +647,7 @@ export interface FileRoutesById {
   '/audiobooks': typeof AudiobooksRouteRouteWithChildren
   '/automations': typeof AutomationsRouteRoute
   '/calendar': typeof CalendarRouteRoute
+  '/charts': typeof ChartsRouteRoute
   '/dashboard': typeof DashboardRouteRoute
   '/discover': typeof DiscoverRouteRoute
   '/import': typeof ImportRouteRouteWithChildren
@@ -720,6 +729,7 @@ export interface FileRouteTypes {
     | '/audiobooks'
     | '/automations'
     | '/calendar'
+    | '/charts'
     | '/dashboard'
     | '/discover'
     | '/import'
@@ -798,6 +808,7 @@ export interface FileRouteTypes {
     | '/active-downloads'
     | '/automations'
     | '/calendar'
+    | '/charts'
     | '/dashboard'
     | '/discover'
     | '/issues'
@@ -874,6 +885,7 @@ export interface FileRouteTypes {
     | '/audiobooks'
     | '/automations'
     | '/calendar'
+    | '/charts'
     | '/dashboard'
     | '/discover'
     | '/import'
@@ -954,6 +966,7 @@ export interface RootRouteChildren {
   AudiobooksRouteRoute: typeof AudiobooksRouteRouteWithChildren
   AutomationsRouteRoute: typeof AutomationsRouteRoute
   CalendarRouteRoute: typeof CalendarRouteRoute
+  ChartsRouteRoute: typeof ChartsRouteRoute
   DashboardRouteRoute: typeof DashboardRouteRoute
   DiscoverRouteRoute: typeof DiscoverRouteRoute
   ImportRouteRoute: typeof ImportRouteRouteWithChildren
@@ -1118,6 +1131,13 @@ declare module '@tanstack/react-router' {
       path: '/dashboard'
       fullPath: '/dashboard'
       preLoaderRoute: typeof DashboardRouteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/charts': {
+      id: '/charts'
+      path: '/charts'
+      fullPath: '/charts'
+      preLoaderRoute: typeof ChartsRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/calendar': {
@@ -1669,6 +1689,7 @@ const rootRouteChildren: RootRouteChildren = {
   AudiobooksRouteRoute: AudiobooksRouteRouteWithChildren,
   AutomationsRouteRoute: AutomationsRouteRoute,
   CalendarRouteRoute: CalendarRouteRoute,
+  ChartsRouteRoute: ChartsRouteRoute,
   DashboardRouteRoute: DashboardRouteRoute,
   DiscoverRouteRoute: DiscoverRouteRoute,
   ImportRouteRoute: ImportRouteRouteWithChildren,

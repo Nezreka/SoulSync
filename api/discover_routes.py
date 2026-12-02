@@ -2472,6 +2472,92 @@ def reset_discovery_taste():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+# ── charts: the most played in a country, with movement (core/discovery/charts) ──
+
+@bp.route('/api/discover/charts', methods=['GET'])
+@requires("music.discover")
+@_hide_blocked({'rows': WORKS})
+def discover_charts():
+    """the latest snapshot of a chart (kind songs|albums) for the profile's
+    country (or ?region=), each row with its movement, peak, days at #1 and
+    whether you own it. a chart older than 5 h is fetched again in the
+    background; the answer says so (refreshing)"""
+    try:
+        from core.discovery import charts as C
+        db = get_database()
+        kind = request.args.get('kind', 'songs')
+        if kind not in C.KINDS:
+            return jsonify({"success": False, "error": "kind is songs or albums"}), 400
+        region = str(request.args.get('region') or C.profile_region(db, get_current_profile_id())).lower()
+        if region not in C.COUNTRIES:
+            return jsonify({"success": False, "error": "unknown region"}), 400
+        started = C.refresh_if_stale(db, region, kind)
+        with db._get_connection() as conn:
+            out = C.read(conn, region, kind)
+        out["country"] = C.COUNTRIES[region]
+        out["refreshing"] = started or C.is_running(region, kind)
+        out["can_save"] = kind == 'songs' and out.get("source") == 'deezer' and bool(out.get("playlist_id"))
+        return jsonify({"success": True, **out})
+    except Exception as e:
+        logger.error(f"Error reading charts: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@bp.route('/api/discover/charts/regions', methods=['GET'])
+@requires("music.discover")
+def discover_chart_regions():
+    try:
+        from core.discovery import charts as C
+        db = get_database()
+        return jsonify({"success": True, "regions": C.regions(),
+                        "region": C.profile_region(db, get_current_profile_id())})
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@bp.route('/api/discover/charts/region', methods=['PUT'])
+@requires("music.discover")
+def discover_chart_region_set():
+    from core.discovery import charts as C
+    region = str((request.get_json(silent=True) or {}).get('region') or '')
+    if not C.set_profile_region(get_database(), get_current_profile_id(), region):
+        return jsonify({"success": False, "error": "unknown region"}), 400
+    return jsonify({"success": True, "region": region.lower()})
+
+
+@bp.route('/api/discover/charts/save', methods=['POST'])
+@requires("music.discover")
+def discover_chart_save():
+    """keep a country's song chart as a mirrored playlist of this profile's,
+    refreshed like every Deezer mirror, ready to sync or to get the missing
+    songs from"""
+    try:
+        from core.discovery import charts as C
+        db = get_database()
+        region = str((request.get_json(silent=True) or {}).get('region') or
+                     C.profile_region(db, get_current_profile_id())).lower()
+        with db._get_connection() as conn:
+            chart = C.read(conn, region, 'songs')
+        if chart.get("source") != 'deezer' or not chart.get("playlist_id") or not chart["rows"]:
+            return jsonify({"success": False, "error": "This chart can't be kept as a playlist yet"}), 400
+        # blocked artists stay out of the playlist, as off every discover surface
+        from core.discovery.blocked import BlockedArtists
+        blocked = BlockedArtists.load(db, get_current_profile_id())
+        rows = [r for r in chart["rows"] if not blocked.hides({"artist_name": r["artist"], "name": r["title"]})]
+        tracks = [{"track_name": r["title"] or "", "artist_name": r["artist"] or "", "album_name": r["album"] or "",
+                   "source_track_id": r["deezer_id"] or "", "image_url": r["image"]} for r in rows]
+        pid = db.mirror_playlist(source='deezer', source_playlist_id=str(chart["playlist_id"]),
+                                 name=f"Top {C.COUNTRIES.get(region, region.upper())}", tracks=tracks,
+                                 profile_id=get_current_profile_id(), owner='Deezer Charts',
+                                 description="Deezer's chart for the country, kept up to date")
+        if pid is None:
+            return jsonify({"success": False, "error": "Couldn't keep it"}), 500
+        return jsonify({"success": True, "playlist_id": pid})
+    except Exception as e:
+        logger.error(f"Error saving a chart: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
 # ── blocked genres: never recommended (core/discovery/genre_blocks) ──
 
 @bp.route('/api/discover/genre-blocks', methods=['GET'])

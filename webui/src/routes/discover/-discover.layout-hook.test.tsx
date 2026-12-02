@@ -34,9 +34,9 @@ function makeWrapper() {
 }
 
 describe('defaultDiscoverLayout', () => {
-  it('is the current page order: 21 sections, all enabled', () => {
+  it('is the current page order: 22 sections, all enabled', () => {
     const entries = defaultDiscoverLayout();
-    expect(entries).toHaveLength(21);
+    expect(entries).toHaveLength(22);
     expect(entries.every((e) => e.enabled)).toBe(true);
     expect(entries.map((e) => e.id)).toEqual([
       'your-mixes-section',
@@ -46,6 +46,7 @@ describe('defaultDiscoverLayout', () => {
       'recommended-artists-section',
       'discover-bylt-sections',
       'sin-charts',
+      'top-charts',
       'recent-releases',
       'cache-genre-releases',
       'seasonal-albums-section',
@@ -77,6 +78,7 @@ describe('layoutSectionsByZone', () => {
     ]);
     expect(byZone['new-missing']).toEqual([
       'sin-charts',
+      'top-charts',
       'recent-releases',
       'cache-genre-releases',
       'seasonal-albums-section',

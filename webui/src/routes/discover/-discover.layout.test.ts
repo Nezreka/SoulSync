@@ -35,6 +35,7 @@ describe('the section order', () => {
       // NEW since the port: the SoulSync network's weekly charts (MetaSync),
       // first in New & Missing because they are this week's news.
       'sin-charts',
+      'top-charts',
       'recent-releases',
       'cache-genre-releases',
       'seasonal-albums-section',

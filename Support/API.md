@@ -204,6 +204,15 @@ Your artists' releases around today: every artist with something in your library
 - `POST /api/library/v2/release-calendar/refresh`: ask MusicBrainz about your artists now (releases 90 days either side of today, only artist MusicBrainz ids are sent). `{started}`, false when a check is already running.
 - To want a release: `POST /api/library/v2/albums/<id>/monitor` `{monitored: true}`.
 
+### Charts (web UI routes)
+
+A country's most played songs (Deezer's own country charts, Apple Music's where Deezer has none) and albums (Apple Music). Needs **Discover** (`music.discover`).
+
+- `GET /api/discover/charts?kind=songs|albums&region=<iso>`: `{region, country, kind, day, source: deezer|apple, fetched_at, refreshing, can_save, error, rows: [{rank, title, artist, album, image, deezer_id, apple_id, owned, move, peak, days_on_chart, days_at_1}]}`. `move` is places up (positive) or down since the day before, `"new"`, `"back"` or null on the first day. `days_at_1` counts the last 14 days. `region` defaults to the profile's. A chart older than 5 hours is fetched again in the background (`refreshing`). Blocked artists are left out.
+- `GET /api/discover/charts/regions`: `{regions: [{code, name, deezer}], region}`.
+- `PUT /api/discover/charts/region` `{region}`: the profile's chart country.
+- `POST /api/discover/charts/save` `{region}`: keeps the song chart as a mirrored Deezer playlist of this profile's (`{playlist_id}`), blocked artists left out.
+
 ### Blocked genres (web UI routes)
 
 Genres a profile never wants recommended. Discover's shelves, mixes, recipes, stations and generated playlists skip music of a blocked genre or its sub-genres (whole words: `metal` takes `black metal`, never `metalcore`). Music you own is never hidden, and playlists made from your own listening keep theirs. An artist's genres come from the library, else from the discovery pool and the similar-artist cache. Needs **Discover** (`music.discover`).

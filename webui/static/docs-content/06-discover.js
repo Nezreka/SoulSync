@@ -100,6 +100,14 @@ Under the hero, **Your week in music** shows your plays over the last 7 days (an
 
 Further down, a **spotlight** puts one new release from the artist you've played most this week across the full width of the page.
 
+## Charts
+
+**Top in <your country>** on Discover shows the top ten of the country's most played songs today, and **Full chart** opens all 100 (or \`/charts\`). Songs come from Deezer's own chart for the country (Apple Music's when Deezer has none), albums from Apple Music's most played.
+
+Every row says how it moved since the day before (up, down, **New**, or **Back** for a song returning), its peak, how many of the last 14 days it spent at #1, and whether it's **in your library** or **missing**. The chart is fetched again every 5 hours and kept for 30 days, which is where the movement comes from.
+
+Pick your country on the chart page; it's kept for your profile only. **Keep as playlist** keeps a song chart as one of your playlists, kept up to date like any Deezer playlist. **Get the missing** keeps it and opens it, where you can download only what you don't have. Blocked artists are left out, as everywhere on Discover.
+
 ## Blocked genres
 
 The Blocked Artists window (the Blocked artists button at the top of Discover) also holds **Blocked genres**: type one, or pick from the genres your library uses most. A blocked genre is never recommended: shelves, mixes, recipes, stations and generated playlists skip it, and its sub-genres too (blocking metal takes black metal and heavy metal, not metalcore). Music you already own stays everywhere, and playlists made from your own listening (Daily Mixes, your genre playlists) keep theirs. An artist with no genre information isn't caught.
