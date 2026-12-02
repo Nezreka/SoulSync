@@ -431,7 +431,9 @@ def analyze_track_file(
     if not os.path.isfile(audio_path):
         raise FileNotFoundError(f"Audio file not found: {audio_path}")
     from core.analysis import features, worker
-    result = features.analyze(audio_path)
+    # someone is waiting on this one: it runs now, not when the governor
+    # would let background work run (that can be hours during a movie)
+    result = features.analyze(audio_path, runner=features._plain)
     tag_bpm, tag_key = read_bpm_key_tags(audio_path)
     tags = {k: v for k, v in (("bpm", tag_bpm), ("initialkey", tag_key)) if v}
     provider = None
