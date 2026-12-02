@@ -31,7 +31,7 @@ import {
 import { albumArtwork, libraryThumb, remoteImage, youtubeThumb } from '../-lib/images';
 import { fetchLiveChannels } from '../-lib/live';
 import { youtubeItems } from '../-lib/play-items';
-import { bookCover, posterUrl } from '../-lib/rails';
+import { bookCover, posterUrl, youtubeVideoHref } from '../-lib/rails';
 import { parseQuery, rank, scoreHit, type Query } from '../-lib/search';
 import { genresOf } from '../-lib/video';
 import { fetchVideoPlaylists } from '../-lib/video-playlists';
@@ -452,9 +452,7 @@ export function Search() {
             title: v.title,
             sub: [v.channel_title, v.downloaded ? 'Downloaded' : null].filter(Boolean).join(' · '),
             art: youtubeThumb(v.thumbnail, 'card', v.id),
-            href: v.channel_id
-              ? `/player/youtube/${encodeURIComponent(v.channel_id)}`
-              : '/player/youtube',
+            href: youtubeVideoHref(v.id, v.channel_id) ?? '/player/youtube',
             type: 'Video',
             // a downloaded video plays here; the rest open their channel
             playNow: youtubeItems([v])[0],

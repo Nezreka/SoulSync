@@ -91,18 +91,34 @@ export function fraction(
   return Math.min(1, Math.max(0, position / duration));
 }
 
+/**
+ * a youtube video's link: its channel, opened on that video, the way an
+ * episode opens its show. there's no page for a video on its own, so no
+ * channel means no link.
+ */
+export function youtubeVideoHref(
+  videoId: string,
+  channelId: string | null | undefined,
+): string | undefined {
+  return channelId
+    ? `/player/youtube/${encodeURIComponent(channelId)}?video=${encodeURIComponent(videoId)}`
+    : undefined;
+}
+
 export function continueCard(row: ProgressRow): RailCard {
   const meta = row.meta ?? {};
-  const art =
-    row.item_type === 'youtube'
-      ? youtubeThumb(meta.artwork ?? meta.backdrop, 'card', row.item_id)
-      : remoteImage(meta.artwork ?? meta.backdrop);
+  const youtube = row.item_type === 'youtube';
+  const art = youtube
+    ? youtubeThumb(meta.artwork ?? meta.backdrop, 'card', row.item_id)
+    : remoteImage(meta.artwork ?? meta.backdrop);
   return {
     key: `${row.item_type}:${row.item_id}`,
     title: meta.title || 'Untitled',
     subtitle: meta.subtitle,
     art,
-    href: meta.href,
+    // a youtube row saved a bare /player/youtube (the app, older web saves).
+    // its channel rides in parent_id, so open that, on this video
+    href: (youtube && youtubeVideoHref(row.item_id, meta.parent_id)) || meta.href,
     shape: SHAPE_BY_TYPE[row.item_type] ?? 'square',
     progress: fraction(row.position_seconds, row.duration_seconds),
     source: { itemType: row.item_type, itemId: row.item_id },
@@ -335,9 +351,7 @@ export function recentYoutubeCards(videos: readonly CatalogYoutube[], limit = 20
     art: v.season_poster ? appURL(v.season_poster) : youtubeThumb(v.thumbnail_url, 'card', v.id),
     // its channel, opened on this video: browse first, one more click plays
     // it, the way an episode opens its season (the tv and phone do the same)
-    href: v.channel_id
-      ? `/player/youtube/${encodeURIComponent(v.channel_id)}?video=${encodeURIComponent(v.id)}`
-      : '/player/youtube',
+    href: youtubeVideoHref(v.id, v.channel_id) ?? '/player/youtube',
     shape: (v.season_poster ? 'poster' : 'wide') as 'poster' | 'wide',
     badge: v.duration_seconds ? clockDurationShort(v.duration_seconds) : undefined,
   }));
@@ -386,7 +400,8 @@ export function ytVideoCard(v: YtVideo, showChannel = true): RailCard {
     title: v.title,
     subtitle: bits.join(' · '),
     art: youtubeThumb(v.thumbnail, 'card', v.id),
-    href: v.channel_id ? `/player/youtube/${encodeURIComponent(v.channel_id)}` : undefined,
+    // its channel on this video: what a new tab or a saved watchlist entry opens
+    href: youtubeVideoHref(v.id, v.channel_id),
     shape: 'wide',
     badge: v.duration_seconds ? clockDurationShort(v.duration_seconds) : undefined,
     have: v.downloaded ? 'Downloaded: plays from your library' : undefined,

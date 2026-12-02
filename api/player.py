@@ -68,6 +68,8 @@ def get_progress():
     try:
         row = progress.get(player_db(), pid, request.args.get("item_type"),
                            request.args.get("item_id"))
+        if row:
+            row = _link_youtube([row])[0]
     except progress.ProgressError as e:
         return _bad(e)
     except Exception:  # noqa: BLE001
@@ -290,6 +292,7 @@ def continue_rail():
             items, get_video_db(), current_watcher().rows, types, request.args.get("limit"),
             finished_here=progress.finished_at(player_db(), pid),
         )
+        items = _link_youtube(items)
     except progress.ProgressError as e:
         return _bad(e)
     except Exception:  # noqa: BLE001
@@ -300,6 +303,24 @@ def continue_rail():
 def get_video_db():
     from api.video import get_video_db as _get
     return _get()
+
+
+def _link_youtube(items):
+    """youtube rows link to their channel, on that video. the app saves a bare
+    /player/youtube, so the server fills it from what it knows. a miss leaves
+    the rows as they were, never fails the list."""
+    if not any(isinstance(i, dict) and i.get("item_type") == "youtube" for i in items):
+        return items
+    from core.player import youtube
+    try:
+        conn = get_video_db()._get_connection()
+        try:
+            return youtube.link_items(conn, items)
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001
+        logger.debug("youtube links skipped", exc_info=True)
+        return items
 
 
 def _video_view():
@@ -965,7 +986,7 @@ def get_watchlist():
     if pid is None:
         return _signed_out()
     try:
-        return jsonify({"success": True, "items": watchlist.list_items(player_db(), pid)})
+        return jsonify({"success": True, "items": _link_youtube(watchlist.list_items(player_db(), pid))})
     except Exception:  # noqa: BLE001
         return _failed("watchlist read")
 
@@ -1806,6 +1827,7 @@ def presence_list():
     if pid is None:
         return _signed_out()
     rows = presence.visible_to(pid, presence.everyone(), shares=_shares, may_see=_viewer_may_see)
+    rows = _link_youtube(rows)
     who = _profiles_by_id()
     for r in rows:
         r["profile"] = who.get(r["profile_id"], {"name": "Someone"})
