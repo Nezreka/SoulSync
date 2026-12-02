@@ -229,11 +229,11 @@ class Governor:
             if p.stalled_at and p.at - p.stalled_at < STALL_HOLD:
                 return "a player was buffering"
             if p.cpu_transcodes:
-                return "a stream is being converted on the cpu"
+                return "a stream is being converted on the CPU"
             if p.free_memory < MIN_FREE_MEMORY:
                 return "the server is low on memory"
         if p.foreground_cpu >= PAUSE_AT[cost]:
-            return "the server is busy" if not p.playing else "streams need the cpu"
+            return "the server is busy" if not p.playing else "streams need the CPU"
         return None
 
     def refresh(self) -> Pressure:

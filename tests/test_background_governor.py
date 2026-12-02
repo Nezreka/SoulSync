@@ -46,7 +46,7 @@ def test_a_quiet_machine_runs_everything():
 def test_a_cpu_conversion_pauses_heavy_work_but_not_the_rest():
     gov, box, _ = make(Pressure(cpu=30, playing=1, transcodes=1, cpu_transcodes=1))
     gov.refresh()
-    assert gov.gate("music", HEAVY) == "a stream is being converted on the cpu"
+    assert gov.gate("music", HEAVY) == "a stream is being converted on the CPU"
     assert gov.gate("loud", MEDIUM) is None
     assert gov.gate("enrich", NETWORK) is None
 
@@ -67,7 +67,7 @@ def test_one_song_playing_doesnt_stop_anything():
 def test_busy_cpu_pauses_and_resumes_only_after_room_for_a_while():
     gov, box, clock = make(Pressure(cpu=70, playing=2))
     gov.refresh()
-    assert gov.gate("music", HEAVY) == "streams need the cpu"
+    assert gov.gate("music", HEAVY) == "streams need the CPU"
     box["p"] = Pressure(cpu=20, playing=2)
     gov.refresh()
     assert gov.gate("music", HEAVY), "it came straight back: it would flap"

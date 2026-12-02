@@ -25185,6 +25185,9 @@ from api.download_clients import bp as _bp_download_clients
 app.register_blueprint(_bp_download_clients)
 from api.media_analysis import bp as _bp_media_analysis
 app.register_blueprint(_bp_media_analysis)
+# the notification pane's live strip: the background work right now
+from api.background_work import bp as _bp_background_work
+app.register_blueprint(_bp_background_work)
 from api.subtitle_tools import bp as _bp_subtitle_tools
 app.register_blueprint(_bp_subtitle_tools)
 from api.hls_vod import bp as _bp_hls_vod

@@ -150,9 +150,9 @@ def test_no_room_waits_and_says_why(db):
         seed.track(conn, "A", "X", "s")
         conn.commit()
     w = worker.MusicAnalysisWorker(db, Settings(), analyze=lambda p: _result(), resolve=lambda p: p,
-                                   gate=lambda: "a stream is being converted on the cpu")
+                                   gate=lambda: "a stream is being converted on the CPU")
     assert not w.step()
-    assert w.waiting == "a stream is being converted on the cpu"
+    assert w.waiting == "a stream is being converted on the CPU"
 
 
 # ── writing into files ──────────────────────────────────────────────────────
