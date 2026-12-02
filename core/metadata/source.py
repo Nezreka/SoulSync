@@ -1813,17 +1813,48 @@ def _guests_missing_from_title(title, featured) -> list:
             if not re.search(r"(?<!\w)" + re.escape(g) + r"(?!\w)", bracketed, re.IGNORECASE)]
 
 
+def _names_cover(names, wanted) -> bool:
+    """every name in ``wanted`` is in ``names``, case and accents aside."""
+    from core.text.fold import fold_title
+    have = {fold_title(str(n), drop_brackets=False) for n in names if n}
+    need = {fold_title(str(n), drop_brackets=False) for n in wanted if n}
+    need.discard("")
+    return bool(need) and need <= have
+
+
+def _adds_featuring(title, base) -> bool:
+    """``title`` is ``base`` with a featuring credit on the end."""
+    title, base = str(title or ""), str(base or "").strip()
+    if not base or not title.casefold().startswith(base.casefold()):
+        return False
+    return _title_has_featuring(title[len(base):])
+
+
 def _apply_metadata_reference(metadata: dict, reference: dict) -> None:
     """a metadata reference (a release the person pointed this file at)
     overrides the names and numbers. an artist it replaces takes the list
     written beside it too: the per-artist list (TXXX:Artists, ARTISTS, an
     M4A's artist atom) went on naming the artists the reference had replaced."""
+    # the library row is made from the primary artist first, its guests show
+    # up later. when the import's own list already names every artist the
+    # reference does, the import's list is the fuller one, so it stays (#2388)
+    ref_artists = [a for a in (reference.get('artists_list') or []) if a] or (
+        [reference['track_artist']] if reference.get('track_artist') else [])
+    keep_import_artists = bool(ref_artists) and _names_cover(
+        metadata.get('_artists_list') or [], ref_artists)
     for key, ref_key in (('title', 'title'), ('artist', 'track_artist'), ('album', 'album_title'),
                          ('album_artist', 'artist_name')):
+        if key == 'artist' and keep_import_artists:
+            continue
+        if key == 'title' and keep_import_artists and _adds_featuring(
+                metadata.get('title'), reference.get('title')):
+            # feat in title moved those kept guests into the title
+            continue
         if reference.get(ref_key):
             metadata[key] = reference[ref_key]
-    if reference.get('track_artist'):
-        metadata['_artists_list'] = [reference['track_artist']]
+    if ref_artists and not keep_import_artists:
+        # one entry per artist, not the library's joined credit as one name
+        metadata['_artists_list'] = list(ref_artists)
     if reference.get('artist_name'):
         metadata['_album_artists_list'] = [reference['artist_name']]
     metadata.update(track_number=reference.get('track_number') or metadata['track_number'],
