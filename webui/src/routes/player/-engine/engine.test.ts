@@ -541,6 +541,40 @@ describe('louder than full, and audio sync', () => {
     await t.flush();
     expect(asked.at(-1)).toBe(0);
   });
+
+  it('audio sync is kept per file: another copy of the same movie starts at 0', async () => {
+    const asked: { part?: string; delay?: number }[] = [];
+    const t = setup({
+      playable: (i, _q, pick) => (
+        asked.push({ part: i.part, delay: pick?.delay }),
+        { url: '/s', duration: 100, file_id: i.part ? Number(i.part) : 10 }
+      ),
+    });
+    // the default copy (file 10, picked by the server)
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    t.media.video!.tick(30);
+    t.engine.setAudioDelay(-200);
+    await t.flush();
+    expect(asked.at(-1)).toEqual({ part: undefined, delay: -200 });
+    // the 4k copy (file 11) of the same movie: its own sync, none yet
+    t.engine.playItems([{ ...movie('1'), part: '11' }]);
+    await t.flush();
+    expect(asked.at(-1)).toEqual({ part: '11', delay: 0 });
+    t.engine.setAudioDelay(300);
+    await t.flush();
+    // back to the default copy: its -200 comes back, asked once more once the server names the file
+    asked.length = 0;
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    expect(asked.at(-1)).toEqual({ part: undefined, delay: -200 });
+    expect(t.engine.getState().audioDelay).toBe(-200);
+    // and the 4k copy picked by name keeps its 300 from the first ask
+    asked.length = 0;
+    t.engine.playItems([{ ...movie('1'), part: '11' }]);
+    await t.flush();
+    expect(asked).toEqual([{ part: '11', delay: 300 }]);
+  });
 });
 
 describe('watched', () => {
