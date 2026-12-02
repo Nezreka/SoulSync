@@ -27326,6 +27326,18 @@ def start_runtime_services():
         if os.environ.get('SOULSYNC_NO_DISCOVER_WARMUP', '0') != '1':
             _start_discover_warmer()
 
+        # the player's collections shelf: resolve what's never been resolved (or
+        # went stale while the server was off) behind everything else, so the
+        # first home after a restart already has every collection
+        try:
+            from core.player import collections as _player_collections
+            from api.video import get_video_db as _get_video_db
+            _coll_warm = threading.Timer(60.0, lambda: _player_collections.refresh_in_background(_get_video_db()))
+            _coll_warm.daemon = True
+            _coll_warm.start()
+        except Exception as _coll_err:
+            logger.error("Player collections warm-up not started: %s", _coll_err)
+
         # the built-in Guest profile (core/guest.py), made once: on unless
         # signing in is required
         try:

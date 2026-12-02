@@ -91,7 +91,7 @@ def _yt_skip_reason(state) -> str | None:
     return "%d failed attempt%s — will try again on the next run" % (
         attempts, "" if attempts == 1 else "s")
 
-SCHEMA_VERSION = 83   # v83: video_downloads.client_id + routing_key (the download client instance a grab went to, and the library routing its completed path is read by, #2336); v82: video_title_names (the names a title is known by, for the display title, #2367); v81: subtitle_ai_jobs (the ai subtitle queue) + subtitle_delays (a profile's delay per subtitle file); v80: video_file_loudness (each file's measured loudness, for the player's video levelling); v79: skip markers (video_segments, suppressions, audio fingerprints, analysis state, written .edl sidecars; existing libraries don't write .edl until switched on); v78: seerr_request_links (seerr in front, soulsync behind it in place of radarr and sonarr, #2324); v77: home_videos (a player library of clips from a camera or phone, never looked up); v76: video_requests.acquisition + video_wishlist.awaiting_selection (an approved request held for a release pick, #2199); v75: video_request_log.kind (music, movies and TV each have their own request limit); v74: quality_profiles.media_type (movie | tv | NULL = both, #2168); v73: video_request_log (the request limit counts asks, not surviving rows) + video_downloads/video_download_history.profile_id (who started a grab); v72: idx_episodes_summary (the library manager sums a show up from the index alone); v71: video_title_freshness (when each source was last asked about a title, for the detail page refresh); v70: video_file_changes (file history and undo) + movies/shows.hands_off (the padlock: automation leaves the title and its files alone); v69: episode_scene_numbers (a lumped anime season the server numbers TMDB's way is searched by its split numbers) + re-sync those shows; v68: re-sync anime whose split the anime map's stale or early entries held back (Dandadan, Apothecary Diaries, Tokyo Revengers); v67: video_wishlist.filed_library_id (the library a wish files into, for the wanted list's library filter, #2029); v66: second copies in another library (video_title_copies, video_library_id on wishlist / downloads / movies / shows, the movie wishlist unique per library, #2029); v65: video_libraries + video_title_libraries (#2029, the main and 4K folders become libraries); v64: re-sync anime TMDB lumped that AniList splits; v63: video_title_profiles (a quality profile picked for a title before it lands); v62: video_watch_state (per-profile watch state, #1941); v61: anime layer (anime_id_map, video_anime, anilist by id, on for everyone once); v60: media_files audio/subtitle languages (#Thibs language tags); v59: re-sync shows left with day-apart lumped-season rows; v58: video_airing_offers (airing auto-wishlist receipts); v57: video_repair_findings.last_error + video_repair_job_runs.error_text (findings parity); v56: re-sync shows TMDB lumped into one season (tvdb regroup); v54: shows.library_name + show_type_hints (anime by library); v53: tvdb_episode_cache (scene numbering); v52: subtitle_overrides ("Replace Bazarr" Phase 3); v51: subtitle_fetch_history + subtitle_quota ("Replace Bazarr" Phase 2); v50: subtitle_wanted ("Replace Bazarr" subtitle wanted queue); v49: per-profile video_watchlist/video_wishlist isolation; v48: video_manual_matches ("I have this" manual library links); v47: video_extto_cache (Fresh Releases match cache); v46: media_files format facts (channels/HDR/Atmos badges); v45: per-episode watch state + resume offsets (Continue Watching); v44: video_wishlist.search_attempts/last_search_at
+SCHEMA_VERSION = 84   # v84: collection_members (each collection's library members, resolved ahead for the player); v83: video_downloads.client_id + routing_key (the download client instance a grab went to, and the library routing its completed path is read by, #2336); v82: video_title_names (the names a title is known by, for the display title, #2367); v81: subtitle_ai_jobs (the ai subtitle queue) + subtitle_delays (a profile's delay per subtitle file); v80: video_file_loudness (each file's measured loudness, for the player's video levelling); v79: skip markers (video_segments, suppressions, audio fingerprints, analysis state, written .edl sidecars; existing libraries don't write .edl until switched on); v78: seerr_request_links (seerr in front, soulsync behind it in place of radarr and sonarr, #2324); v77: home_videos (a player library of clips from a camera or phone, never looked up); v76: video_requests.acquisition + video_wishlist.awaiting_selection (an approved request held for a release pick, #2199); v75: video_request_log.kind (music, movies and TV each have their own request limit); v74: quality_profiles.media_type (movie | tv | NULL = both, #2168); v73: video_request_log (the request limit counts asks, not surviving rows) + video_downloads/video_download_history.profile_id (who started a grab); v72: idx_episodes_summary (the library manager sums a show up from the index alone); v71: video_title_freshness (when each source was last asked about a title, for the detail page refresh); v70: video_file_changes (file history and undo) + movies/shows.hands_off (the padlock: automation leaves the title and its files alone); v69: episode_scene_numbers (a lumped anime season the server numbers TMDB's way is searched by its split numbers) + re-sync those shows; v68: re-sync anime whose split the anime map's stale or early entries held back (Dandadan, Apothecary Diaries, Tokyo Revengers); v67: video_wishlist.filed_library_id (the library a wish files into, for the wanted list's library filter, #2029); v66: second copies in another library (video_title_copies, video_library_id on wishlist / downloads / movies / shows, the movie wishlist unique per library, #2029); v65: video_libraries + video_title_libraries (#2029, the main and 4K folders become libraries); v64: re-sync anime TMDB lumped that AniList splits; v63: video_title_profiles (a quality profile picked for a title before it lands); v62: video_watch_state (per-profile watch state, #1941); v61: anime layer (anime_id_map, video_anime, anilist by id, on for everyone once); v60: media_files audio/subtitle languages (#Thibs language tags); v59: re-sync shows left with day-apart lumped-season rows; v58: video_airing_offers (airing auto-wishlist receipts); v57: video_repair_findings.last_error + video_repair_job_runs.error_text (findings parity); v56: re-sync shows TMDB lumped into one season (tvdb regroup); v54: shows.library_name + show_type_hints (anime by library); v53: tvdb_episode_cache (scene numbering); v52: subtitle_overrides ("Replace Bazarr" Phase 3); v51: subtitle_fetch_history + subtitle_quota ("Replace Bazarr" Phase 2); v50: subtitle_wanted ("Replace Bazarr" subtitle wanted queue); v49: per-profile video_watchlist/video_wishlist isolation; v48: video_manual_matches ("I have this" manual library links); v47: video_extto_cache (Fresh Releases match cache); v46: media_files format facts (channels/HDR/Atmos badges); v45: per-episode watch state + resume offsets (Continue Watching); v44: video_wishlist.search_attempts/last_search_at
 
 _DEFAULT_DB_PATH = "database/video_library.db"
 
@@ -8071,6 +8071,93 @@ class VideoDatabase:
             conn.commit()
         except sqlite3.Error:
             logger.exception("delete_collection_sync failed for %s", definition_id)
+        finally:
+            conn.close()
+
+    # ── what each collection holds, resolved ahead for the player ─────────────
+    def record_collection_members(self, definition_id: int, *, media_type, member_ids,
+                                  missing=0, def_updated_at=None, library_sig=None,
+                                  error=None) -> bool:
+        """save a resolve. an error keeps the last good members (a chart that
+        failed to fetch tonight still has last night's titles) and only notes it."""
+        conn = self._get_connection()
+        try:
+            if error:
+                cur = conn.execute(
+                    "UPDATE collection_members SET error=?, def_updated_at=?, library_sig=?, "
+                    "resolved_at=datetime('now') WHERE definition_id=?",
+                    (str(error)[:500], def_updated_at, library_sig, int(definition_id)))
+                if cur.rowcount == 0:
+                    conn.execute(
+                        "INSERT INTO collection_members (definition_id, media_type, member_ids, "
+                        "missing, def_updated_at, library_sig, error) VALUES (?,?,'[]',0,?,?,?)",
+                        (int(definition_id), media_type, def_updated_at, library_sig,
+                         str(error)[:500]))
+            else:
+                ids = [int(i) for i in (member_ids or []) if i is not None]
+                conn.execute(
+                    "INSERT INTO collection_members (definition_id, media_type, member_ids, "
+                    "missing, def_updated_at, library_sig, error, resolved_at) "
+                    "VALUES (?,?,?,?,?,?,NULL, datetime('now')) "
+                    "ON CONFLICT(definition_id) DO UPDATE SET media_type=excluded.media_type, "
+                    "member_ids=excluded.member_ids, missing=excluded.missing, "
+                    "def_updated_at=excluded.def_updated_at, library_sig=excluded.library_sig, "
+                    "error=NULL, resolved_at=excluded.resolved_at",
+                    (int(definition_id), media_type, json.dumps(ids), int(missing or 0),
+                     def_updated_at, library_sig))
+            conn.commit()
+            return True
+        except sqlite3.Error:
+            logger.exception("record_collection_members failed for %s", definition_id)
+            return False
+        finally:
+            conn.close()
+
+    def collection_shelves(self) -> list:
+        """every collection definition with what it last resolved to, in one
+        read: the player's collections answer never resolves anything itself.
+        members is None for one that was never resolved."""
+        conn = self._get_connection()
+        try:
+            rows = conn.execute(
+                "SELECT d.id, d.name, d.kind, d.media_type, d.definition, d.poster_url, "
+                "d.summary, d.pinned, d.enabled, d.window_start, d.window_end, d.updated_at, "
+                "m.member_ids, m.missing, m.def_updated_at, m.library_sig, m.error, "
+                "m.resolved_at "
+                "FROM collection_definitions d "
+                "LEFT JOIN collection_members m ON m.definition_id = d.id "
+                "ORDER BY d.id").fetchall()
+        finally:
+            conn.close()
+        out = []
+        for r in rows:
+            d = dict(r)
+            try:
+                d["definition"] = json.loads(d.get("definition") or "{}")
+            except (TypeError, ValueError):
+                d["definition"] = {}
+            raw = d.pop("member_ids")
+            try:
+                d["members"] = json.loads(raw) if raw is not None else None
+            except (TypeError, ValueError):
+                d["members"] = None
+            out.append(d)
+        return out
+
+    def library_signature(self) -> str:
+        """a cheap fingerprint of what's on the server: changes when a title
+        lands, leaves or gets its server id. smart collections redo on it."""
+        conn = self._get_connection()
+        try:
+            parts = []
+            for table in ("movies", "shows"):
+                n, top = conn.execute(
+                    f"SELECT COUNT(*), MAX(id) FROM {table} "
+                    f"WHERE server_id IS NOT NULL AND TRIM(server_id) != ''").fetchone()
+                parts.append(f"{n}:{top or 0}")
+            return "|".join(parts)
+        except sqlite3.Error:
+            return ""
         finally:
             conn.close()
 
