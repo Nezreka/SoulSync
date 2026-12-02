@@ -378,6 +378,7 @@ ACTIONS: list[dict] = [
          {"key": "match_batch_size", "type": "number", "label": "Books to match per run", "default": 25, "min": 1, "max": 100},
      ]},
     {"type": "metasync_refresh_charts", "label": "Refresh MetaSync Charts", "icon": "bar-chart", "description": "Fetch the SoulSync network's weekly charts from MetaSync and match them, ready to open. Never syncs or downloads.", "available": True},
+    {"type": "refresh_mix_recipes", "label": "Renew Mix Recipes", "icon": "refresh", "description": "Build your mix recipes again now, so any trigger can renew them (a weekday, after a scan, after a sync). Their own schedules keep working too.", "available": True},
     {"type": "scan_library", "label": "Scan Library", "icon": "refresh", "description": "Trigger media server library scan", "available": True},
     {"type": "refresh_mirrored", "label": "Refresh Mirrored Playlist", "icon": "copy", "description": "Re-fetch playlist from source and update mirror", "available": True,
      "config_fields": [
@@ -734,7 +735,7 @@ _CATEGORY_RULES: list[tuple[str, tuple[str, ...]]] = [
                      "recycle", "extto_fresh")),
     ("Wishlist", ("wishlist",)),
     ("Watchlist", ("watchlist", "author", "new_release")),
-    ("Playlists", ("playlist", "mirrored", "discover", "collections", "personalized",
+    ("Playlists", ("playlist", "mirrored", "discover", "collections", "personalized", "mix_recipes",
                    # MetaSync's SIN charts arrive as playlists
                    "metasync")),
     ("Downloads", ("download", "grab", "batch", "import", "rss", "seeding", "deezer_signin", "soulseek_logged",

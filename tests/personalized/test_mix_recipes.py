@@ -440,3 +440,173 @@ def test_a_new_block_takes_its_tracks_out_of_a_listed_mix(client, db):
     db.add_blocklist_entry(1, 'artist', 'Soen')
     mix = client.get('/api/discover/recipes').get_json()['mixes'][0]
     assert _names(mix['tracks']) == ['Tool']
+
+
+# ── the upgrades: exclude, deep cuts, new sources, starters, day and hour ──
+
+def test_excluded_genres_never_appear_and_take_their_sub_genres(db):
+    rid = _make(db, genres=['metal'], exclude_tags=['progressive metal'],
+                mix={'library': 0.5, 'discovery': 0.5, 'trending': 0})
+    names = set(_names(R.get_or_build(db, 1, rid)['tracks']))
+    assert names == {'Deftones'}, "Tool, Soen and Karnivool are progressive metal"
+    rid = _make(db, genres=['metal', 'pop'], exclude_tags=['metal'],
+                mix={'library': 1, 'discovery': 0, 'trending': 0})
+    assert set(_names(R.get_or_build(db, 1, rid)['tracks'])) == {'Adele'}, "metal takes alternative metal"
+
+
+def test_an_exclusion_is_never_relaxed_to_fill_a_mix(db):
+    rid = _make(db, genres=['metal'], exclude_tags=['metal'], year_from=2050, year_to=2060,
+                mix={'library': 1, 'discovery': 0, 'trending': 0})
+    payload = R.get_or_build(db, 1, rid)
+    assert not any(n in ('Tool', 'Deftones') for n in _names(payload['tracks']))
+
+
+def test_deep_cuts_skip_the_song_you_always_play(db):
+    with db._get_connection() as conn:
+        tids = {t: conn.execute("SELECT id FROM lib2_tracks WHERE title = ?", (t,)).fetchone()[0]
+                for t in ('Tool 0', 'Tool 1', 'Tool 2')}
+        for title, times in (('Tool 0', 9), ('Tool 1', 4), ('Tool 2', 1)):
+            for n in range(times):
+                conn.execute("INSERT INTO listening_history (track_id, title, artist, played_at, lib2_track_id, "
+                             "profile_id) VALUES (?, ?, 'Tool', ?, ?, 1)",
+                             (f'{title}{n}', title, f'2026-01-0{n % 9 + 1} 00:00:00', tids[title]))
+        conn.commit()
+    plain = Recipe.from_dict({'name': 'x', 'seeds': ['Tool']})
+    deep = Recipe.from_dict({'name': 'x', 'seeds': ['Tool'], 'deep_cuts': True})
+    assert [t['name'] for t in R.library_pool(db, plain, 1, ['tool'], random.Random(0))] == ['Tool 0']
+    assert [t['name'] for t in R.library_pool(db, deep, 1, ['tool'], random.Random(0))] == ['Tool 2']
+
+
+def test_deep_cuts_prefer_the_less_popular_from_discovery(db):
+    rows = R._pool_rows(db, 1)
+    deep = Recipe.from_dict({'name': 'x', 'genres': ['progressive metal'], 'deep_cuts': True})
+    plain = Recipe.from_dict({'name': 'x', 'genres': ['progressive metal']})
+    got = [t['artists'][0]['name'] for t in R.discovery_pool(db, deep, 1, [], set(), rows, random.Random(0))]
+    assert got == ['Soen', 'Karnivool']   # popularity 40 before 90
+    assert len(R.discovery_pool(db, plain, 1, [], set(), rows, random.Random(0))) == 2
+
+
+def test_new_releases_are_the_last_sixty_days_newest_first(db):
+    rows = R._pool_rows(db, 1)
+    r = Recipe.from_dict({'name': 'x', 'genres': ['progressive metal', 'pop'], 'mix': {'new_releases': 1}})
+    got = R.new_releases_pool(r, set(), rows, [], today='2022-02-15')
+    assert [t['artists'][0]['name'] for t in got] == ['Taylor Swift']   # 2022-01-01 only
+    assert R.new_releases_pool(r, set(), rows, [], today='2030-01-01') == []
+
+
+def test_recent_listening_brings_artists_you_play_but_not_the_songs(db):
+    now = R._now().strftime('%Y-%m-%d %H:%M:%S')
+    with db._get_connection() as conn:
+        tid = conn.execute("SELECT id FROM lib2_tracks WHERE title = 'Adele 0'").fetchone()[0]
+        conn.execute("INSERT INTO listening_history (track_id, title, artist, played_at, lib2_track_id, profile_id) "
+                     "VALUES ('a0', 'Adele 0', 'Adele', ?, ?, 1)", (now, tid))
+        conn.commit()
+    r = Recipe.from_dict({'name': 'Recent', 'mix': {'recent': 1}})
+    got = R.recent_pool(db, r, 1, [], random.Random(0))
+    assert [t['artists'][0]['name'] for t in got] == ['Adele']
+    assert got[0]['name'] != 'Adele 0', "not the song you just played"
+
+
+def test_charts_feed_a_recipe_that_fits(db, monkeypatch):
+    from core.discovery import charts as C
+    monkeypatch.setattr(C, 'refresh_if_stale', lambda *a, **k: False)
+    with db._get_connection() as conn:
+        C.store(conn, 'us', 'songs', 'deezer', [
+            {'rank': 1, 'title': 'Hit', 'artist': 'Taylor Swift', 'album': 'A', 'image': None, 'deezer_id': '1'},
+            {'rank': 2, 'title': 'Riff', 'artist': 'Karnivool', 'album': 'B', 'image': None, 'deezer_id': '2'}],
+            None, day='2026-12-01')
+        conn.commit()
+    anything = Recipe.from_dict({'name': 'Top', 'mix': {'charts': 1}})
+    assert [t['name'] for t in R.charts_pool(db, anything, 1, [])] == ['Hit', 'Riff']
+    prog = Recipe.from_dict({'name': 'x', 'genres': ['progressive metal'], 'mix': {'charts': 1}})
+    assert [t['name'] for t in R.charts_pool(db, prog, 1, [])] == ['Riff']
+
+
+def test_recent_or_charts_alone_make_a_recipe_but_nothing_doesnt():
+    assert Recipe.from_dict({'name': 'x', 'mix': {'charts': 1}}).mix['charts'] == 1.0
+    assert Recipe.from_dict({'name': 'x', 'mix': {'recent': 1}}).mix['recent'] == 1.0
+    with pytest.raises(ValueError):
+        Recipe.from_dict({'name': 'x', 'mix': {'library': 1}})
+
+
+def test_weekday_and_hour_are_kept_only_where_they_mean_something():
+    r = Recipe.from_dict({'name': 'x', 'seeds': ['A'], 'schedule': 'weekly', 'weekday': 4, 'hour': 9})
+    assert (r.weekday, r.hour) == (4, 9)
+    r = Recipe.from_dict({'name': 'x', 'seeds': ['A'], 'schedule': 'daily', 'weekday': 4, 'hour': 7})
+    assert (r.weekday, r.hour) == (None, 7)
+    r = Recipe.from_dict({'name': 'x', 'seeds': ['A'], 'schedule': 'manual', 'hour': 7})
+    assert r.hour is None
+    assert Recipe.from_dict({'name': 'x', 'seeds': ['A'], 'weekday': 9, 'hour': 30}).weekday is None
+
+
+def test_a_daily_hour_renews_once_that_hour_passes():
+    local = datetime(2026, 12, 2, 10, 0).astimezone()
+    due = R.last_due(local, 'daily', None, 7)
+    assert (due.hour, due.day) == (7, 2)
+    due = R.last_due(datetime(2026, 12, 2, 5, 0).astimezone(), 'daily', None, 7)
+    assert (due.hour, due.day) == (7, 1)
+
+
+def test_a_weekday_renews_on_that_day():
+    wed = datetime(2026, 12, 2, 12, 0).astimezone()   # a wednesday
+    due = R.last_due(wed, 'weekly', 4, 9)               # friday 9:00
+    assert due.weekday() == 4 and due < wed and (wed - due).days == 5
+    assert R.last_due(wed, 'weekly', None, 9) is None
+
+
+def test_a_set_day_drives_staleness(db):
+    rid = _make(db, seeds=['Tool'], schedule='weekly', weekday=0, hour=6)
+    row = R.get_recipe(db, 1, rid)
+    fp = R._fingerprints(db, 1)
+    monday_7 = datetime(2026, 11, 30, 7, 0).astimezone()
+    built_sunday = {'v': R.PAYLOAD_VERSION, 'blocked': fp[0], 'taste': fp[1], 'recipe': row['recipe'],
+                    'generated_at': datetime(2026, 11, 29, 20, 0).astimezone().isoformat()}
+    assert R.is_stale(built_sunday, row, fp, now=monday_7)
+    built_monday = dict(built_sunday, generated_at=datetime(2026, 11, 30, 6, 30).astimezone().isoformat())
+    assert not R.is_stale(built_monday, row, fp, now=monday_7)
+
+
+def test_a_recipe_saved_before_the_upgrades_is_not_treated_as_edited(db):
+    rid = _make(db, seeds=['Tool'])
+    payload = R.get_or_build(db, 1, rid)
+    old_shape = {k: v for k, v in payload['recipe'].items()
+                 if k not in ('exclude_tags', 'deep_cuts', 'weekday', 'hour')}
+    old_shape['mix'] = {k: v for k, v in old_shape['mix'].items() if k in ('library', 'discovery', 'trending')}
+    payload = dict(payload, recipe=old_shape)
+    assert not R.is_stale(payload, R.get_recipe(db, 1, rid), R._fingerprints(db, 1))
+
+
+def test_starters_come_from_your_listening_and_each_is_a_recipe(db):
+    plain = R.starters(db, 1)
+    assert [s['key'] for s in plain] == ['top-charts'], "nothing listened yet: only the chart starter"
+    now = R._now().strftime('%Y-%m-%d %H:%M:%S')
+    with db._get_connection() as conn:
+        for n, artist in enumerate(['Tool', 'Tool', 'Deftones']):
+            conn.execute("INSERT INTO listening_history (track_id, title, artist, played_at, profile_id) "
+                         "VALUES (?, 'x', ?, ?, 1)", (f's{n}', artist, now))
+        conn.commit()
+    got = R.starters(db, 1)
+    keys = [s['key'] for s in got]
+    assert {'discover-weekly', 'release-radar', 'deep-cuts', 'recent-favourites', 'library-blend', 'top-charts'} <= set(keys)
+    weekly = next(s for s in got if s['key'] == 'discover-weekly')['recipe']
+    assert weekly['seeds'][0] == 'Tool' and weekly['weekday'] == 0
+    for s in got:
+        R.Recipe.from_dict(s['recipe'])
+
+
+def test_the_automation_renews_every_recipe_of_its_profile(db, monkeypatch):
+    from core.automation.handlers.refresh_recipes import auto_refresh_mix_recipes
+    a = _make(db, seeds=['Tool'])
+    b = _make(db, genres=['pop'])
+    calls = []
+    monkeypatch.setattr(R, 'get_or_build', lambda d, pid, rid, force=False: calls.append((pid, rid, force)) or {'ok': 1})
+
+    class Deps:
+        def get_database(self):
+            return db
+    out = auto_refresh_mix_recipes({'profile_id': 1}, Deps())
+    assert out == {'status': 'completed', 'renewed': 2, 'failed': 0, 'profile_id': 1}
+    assert calls == [(1, a, True), (1, b, True)]
+    calls.clear()
+    auto_refresh_mix_recipes({'profile_id': 1, 'recipe_id': b}, Deps())
+    assert calls == [(1, b, True)]

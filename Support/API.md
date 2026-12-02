@@ -213,6 +213,27 @@ A country's most played songs (Deezer's own country charts, Apple Music's where 
 - `PUT /api/discover/charts/region` `{region}`: the profile's chart country.
 - `POST /api/discover/charts/save` `{region}`: keeps the song chart as a mirrored Deezer playlist of this profile's (`{playlist_id}`), blocked artists left out.
 
+### Mix recipes (web UI routes)
+
+Renewable mixes a profile describes once. Needs **Discover** (`music.discover`). A recipe is `{name, seeds, genres, tags, related_artists, exclude_tags, deep_cuts, year_from, year_to, mix, length, schedule, weekday, hour}`:
+
+- `mix`: shares of `library`, `discovery`, `trending`, `new_releases`, `recent`, `charts` (any scale, normalised). The first three are always kept; a newer source only when its share is above 0.
+- `exclude_tags`: genres never in the mix, whole words (`metal` takes `black metal`), never loosened to fill it.
+- `deep_cuts`: skip the artist's most played song (library), prefer the less popular (discovery).
+- `schedule`: `daily`, `weekly` or `manual`. `hour` (0-23) applies to daily, and to weekly when `weekday` (0 Monday to 6 Sunday) is set; weekly on a day defaults to 06:00. Server clock.
+- A recipe needs at least one of seeds, genres, tags or related artists, or a `recent` or `charts` share.
+
+Routes:
+
+- `GET /api/discover/recipes`: `{mixes: [{key, recipe_id, name, recipe, explanation, tracks, counts, replaced, broadened, generated_at}]}`, each renewed when due.
+- `GET /api/discover/recipes/starters`: `{starters: [{key, line, recipe}]}`, ready-made recipes from the profile's own listening (`discover-weekly`, `release-radar`, `deep-cuts`, `recent-favourites`, `library-blend` once there's listening; `top-charts` always).
+- `POST /api/discover/recipes` / `PUT /api/discover/recipes/<id>` (recipe body): save it; `400` with the reason when it isn't a recipe.
+- `DELETE /api/discover/recipes/<id>`.
+- `POST /api/discover/recipes/<id>/refresh`: build it again now.
+- `POST /api/discover/recipes/<id>/keep`: save the current mix as a normal playlist (`{playlist_id}`).
+
+Automation action `refresh_mix_recipes` (`{profile_id?, recipe_id?}`) renews every recipe of the profile it runs as, or one; result `{renewed, failed}`.
+
 ### Blocked genres (web UI routes)
 
 Genres a profile never wants recommended. Discover's shelves, mixes, recipes, stations and generated playlists skip music of a blocked genre or its sub-genres (whole words: `metal` takes `black metal`, never `metalcore`). Music you own is never hidden, and playlists made from your own listening keep theirs. An artist's genres come from the library, else from the discovery pool and the similar-artist cache. Needs **Discover** (`music.discover`).

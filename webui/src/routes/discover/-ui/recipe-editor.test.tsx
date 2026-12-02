@@ -1,10 +1,18 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { server } from '@/test/msw';
 
 import { RecipeEditor } from './recipe-editor';
+
+beforeEach(() => {
+  server.use(
+    http.get('*/api/discover/recipes/starters', () =>
+      HttpResponse.json({ success: true, starters: [] }),
+    ),
+  );
+});
 
 afterEach(() => {
   cleanup();
@@ -106,5 +114,56 @@ describe('RecipeEditor', () => {
     render(<RecipeEditor onClose={onClose} onSaved={vi.fn()} />);
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('a starter fills the form in one tap, and a new mix only offers them', async () => {
+    server.use(
+      http.get('*/api/discover/recipes/starters', () =>
+        HttpResponse.json({
+          success: true,
+          starters: [
+            {
+              key: 'deep-cuts',
+              line: 'The songs your favourites aren’t known for',
+              recipe: {
+                name: 'Deep cuts',
+                seeds: ['Tool', 'Soen'],
+                mix: { library: 0.6, discovery: 0.4, trending: 0 },
+                length: 30,
+                schedule: 'weekly',
+                deep_cuts: true,
+                weekday: 0,
+                hour: null,
+              },
+            },
+          ],
+        }),
+      ),
+    );
+    render(<RecipeEditor onClose={vi.fn()} onSaved={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Deep cuts/ }));
+    expect((screen.getByPlaceholderText('Late night prog') as HTMLInputElement).value).toBe(
+      'Deep cuts',
+    );
+    expect((screen.getByPlaceholderText('Tool, Deftones') as HTMLInputElement).value).toBe(
+      'Tool, Soen',
+    );
+    expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText('On') as HTMLSelectElement).value).toBe('0');
+    cleanup();
+    render(<RecipeEditor editing={EDITING} onClose={vi.fn()} onSaved={vi.fn()} />);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.queryByRole('group', { name: 'Start from' })).toBeNull();
+  });
+
+  it('a weekly hour is offered only once a day is picked, a manual mix has neither', () => {
+    render(<RecipeEditor editing={EDITING} onClose={vi.fn()} onSaved={vi.fn()} />);
+    expect(screen.getByLabelText('On')).toBeInTheDocument();
+    expect(screen.queryByLabelText('At')).toBeNull();
+    fireEvent.change(screen.getByLabelText('On'), { target: { value: '4' } });
+    expect(screen.getByLabelText('At')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Renews'), { target: { value: 'manual' } });
+    expect(screen.queryByLabelText('On')).toBeNull();
+    expect(screen.queryByLabelText('At')).toBeNull();
   });
 });

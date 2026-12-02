@@ -24,9 +24,35 @@ export interface Recipe {
   related_artists: string[];
   year_from: number | null;
   year_to: number | null;
-  mix: { library: number; discovery: number; trending: number };
+  mix: {
+    library: number;
+    discovery: number;
+    trending: number;
+    new_releases?: number;
+    recent?: number;
+    charts?: number;
+  };
   length: number;
   schedule: RecipeSchedule;
+  /** never these genres (whole words: metal takes black metal) */
+  exclude_tags?: string[];
+  /** the songs an artist isn't known for */
+  deep_cuts?: boolean;
+  /** weekly: 0 monday .. 6 sunday */
+  weekday?: number | null;
+  /** daily or weekly: the hour it renews at (the server's clock) */
+  hour?: number | null;
+}
+
+/** a one-tap recipe filled in from the profile's own listening */
+export interface RecipeStarter {
+  key: string;
+  line: string;
+  recipe: Recipe;
+}
+
+export function fetchStarters(): Promise<Result & { starters?: RecipeStarter[] }> {
+  return readJson(apiClient.get('discover/recipes/starters'));
 }
 
 export interface RecipeMixCard {
@@ -123,8 +149,16 @@ export interface RecipeForm {
   library: number;
   discovery: number;
   trending: number;
+  newReleases: number;
+  recent: number;
+  charts: number;
   length: number;
   schedule: RecipeSchedule;
+  excludeTags: string;
+  deepCuts: boolean;
+  /** '' for no set day/hour */
+  weekday: string;
+  hour: string;
 }
 
 export const RECIPE_FORM_DEFAULTS: RecipeForm = {
@@ -138,9 +172,26 @@ export const RECIPE_FORM_DEFAULTS: RecipeForm = {
   library: 60,
   discovery: 30,
   trending: 10,
+  newReleases: 0,
+  recent: 0,
+  charts: 0,
   length: 40,
   schedule: 'weekly',
+  excludeTags: '',
+  deepCuts: false,
+  weekday: '',
+  hour: '',
 };
+
+export const WEEKDAYS = [
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+  'Sunday',
+];
 
 export const RECIPE_SCHEDULES: { value: RecipeSchedule; label: string }[] = [
   { value: 'daily', label: 'Every day' },
@@ -168,11 +219,16 @@ export function recipeFormProblem(form: RecipeForm): string {
     !parseNames(form.seeds).length &&
     !parseNames(form.genres).length &&
     !parseNames(form.tags).length &&
-    !parseNames(form.relatedArtists).length
+    !parseNames(form.relatedArtists).length &&
+    form.recent <= 0 &&
+    form.charts <= 0
   )
-    return 'Add at least one artist, genre, tag or related artist to build from.';
-  if (form.library + form.discovery + form.trending <= 0)
-    return 'Turn up at least one of library, discovery or trending.';
+    return 'Add at least one artist, genre, tag or related artist, or use recent listening or the charts.';
+  if (
+    form.library + form.discovery + form.trending + form.newReleases + form.recent + form.charts <=
+    0
+  )
+    return 'Turn up at least one source.';
   return '';
 }
 
@@ -185,9 +241,26 @@ export function recipeFromForm(form: RecipeForm): Recipe {
     related_artists: parseNames(form.relatedArtists),
     year_from: parseYear(form.yearFrom),
     year_to: parseYear(form.yearTo),
-    mix: { library: form.library, discovery: form.discovery, trending: form.trending },
+    // the newer sources only when they have a share, as the server keeps them
+    mix: {
+      library: form.library,
+      discovery: form.discovery,
+      trending: form.trending,
+      ...(form.newReleases > 0 ? { new_releases: form.newReleases } : {}),
+      ...(form.recent > 0 ? { recent: form.recent } : {}),
+      ...(form.charts > 0 ? { charts: form.charts } : {}),
+    },
     length: form.length,
     schedule: form.schedule,
+    exclude_tags: parseNames(form.excludeTags),
+    deep_cuts: form.deepCuts,
+    weekday: form.schedule === 'weekly' && form.weekday !== '' ? Number(form.weekday) : null,
+    // a weekly hour only means something on a set day
+    hour:
+      form.hour !== '' &&
+      (form.schedule === 'daily' || (form.schedule === 'weekly' && form.weekday !== ''))
+        ? Number(form.hour)
+        : null,
   };
 }
 
@@ -204,7 +277,14 @@ export function formFromRecipe(recipe: Recipe): RecipeForm {
     library: pct(recipe.mix.library),
     discovery: pct(recipe.mix.discovery),
     trending: pct(recipe.mix.trending),
-    length: recipe.length,
-    schedule: recipe.schedule,
+    newReleases: pct(recipe.mix.new_releases ?? 0),
+    recent: pct(recipe.mix.recent ?? 0),
+    charts: pct(recipe.mix.charts ?? 0),
+    length: recipe.length ?? 40,
+    schedule: recipe.schedule ?? 'weekly',
+    excludeTags: (recipe.exclude_tags ?? []).join(', '),
+    deepCuts: !!recipe.deep_cuts,
+    weekday: recipe.weekday != null ? String(recipe.weekday) : '',
+    hour: recipe.hour != null ? String(recipe.hour) : '',
   };
 }

@@ -148,15 +148,36 @@ If ListenBrainz is configured, the Discover page also shows personalized playlis
         },
         {
             id: 'disc-build',
-            title: 'Build Custom Playlist',
-            lede: 'Pick 1–5 seed artists and generate a 50-track playlist from albums by similar artists.',
+            title: 'Build a Mix (recipes)',
+            lede: 'A mix you describe once, that renews on its own schedule.',
             body: `
-Search for 1–5 seed artists, select them, and click **Generate**. SoulSync finds similar artists, pulls their albums, and assembles a 50-track playlist mixing your picks with new discoveries. You can then download the generated playlist or sync it to your media server.
+**Build a mix** on Discover opens the recipe editor. A recipe says what the mix is made of; SoulSync builds it, and builds it again when it's due. One song per artist, a source that comes up short hands its share to the others, and spare tracks stand in for any that won't download.
 
 ![The Build a mix modal with seed artists, genres, tags and mix sliders](disc-build-playlist.jpg)
 
+**Start from** cards at the top fill the form in from your own listening: Discover weekly, Release radar, Deep cuts, Recent favourites, Library blend and Top in your country. Change anything before you build it.
+
+What a recipe can hold:
+
+- **Seed artists, genres, tags, related artists**: what it draws on. Tags only let in tracks tagged that way.
+- **Never these**: genres the mix never has. A genre takes its sub-genres too (metal takes black metal, not metalcore). This is never loosened to fill a short mix.
+- **Years**: narrows every source. A mix that can't fill widens the years first, then tags, then genres, and says so on the card.
+- **Deep cuts**: the songs an artist isn't known for. From your library it skips the song of theirs you play most; from discovery it prefers the less popular.
+- **What it's made of**: shares of six sources.
+  - *Your library*: tracks you have.
+  - *Discovery*: new tracks by artists like your seeds.
+  - *Trending*: the most popular new tracks that fit.
+  - *New releases*: out in the last 60 days.
+  - *Recent listening*: artists you've played in the last 30 days, a song of theirs you haven't played lately.
+  - *Charts*: your country's most played today (the chart country is set on the Charts page).
+- **Length and Renews**: every day, every week, or only when you ask. A daily mix can renew at a set hour; a weekly one on a set day (at 06:00 unless you pick an hour). Times are the server's clock.
+
+A recipe built from recent listening or the charts alone needs no seeds.
+
+On a mix card: **New tracks** builds it again now, **Keep this one** saves it as a normal playlist, **Edit mix** reopens the recipe.
+
 > [!TIP]
-> Mixing artists from adjacent genres is a great way to build party or workout playlists that stay coherent but varied.
+> To renew mixes on something other than a clock, use the **Renew Mix Recipes** automation action: after a library scan, after a playlist sync, or any trigger you like.
 `
         },
         {

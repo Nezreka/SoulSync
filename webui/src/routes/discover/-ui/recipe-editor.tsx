@@ -1,15 +1,17 @@
 import { useEffect, useId, useState } from 'react';
 
-import type { RecipeForm, RecipeMixCard } from '../-discover.recipes';
+import type { RecipeForm, RecipeMixCard, RecipeStarter } from '../-discover.recipes';
 
 import {
   deleteRecipe,
+  fetchStarters,
   formFromRecipe,
   RECIPE_FORM_DEFAULTS,
   RECIPE_SCHEDULES,
   recipeFormProblem,
   recipeFromForm,
   saveRecipe,
+  WEEKDAYS,
 } from '../-discover.recipes';
 
 /**
@@ -35,6 +37,22 @@ export function RecipeEditor({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // one-tap starters, filled in from your own listening (a new mix only)
+  const [starters, setStarters] = useState<RecipeStarter[]>([]);
+  useEffect(() => {
+    if (editing) return;
+    let live = true;
+    fetchStarters()
+      .then((res) => {
+        if (live && res.starters) setStarters(res.starters);
+      })
+      .catch(() => {
+        /* no starters: the form still works */
+      });
+    return () => {
+      live = false;
+    };
+  }, [editing]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -80,7 +98,11 @@ export function RecipeEditor({
       .finally(() => setBusy(false));
   };
 
-  const share = (key: 'library' | 'discovery' | 'trending', label: string, hint: string) => (
+  const share = (
+    key: 'library' | 'discovery' | 'trending' | 'newReleases' | 'recent' | 'charts',
+    label: string,
+    hint: string,
+  ) => (
     <label className="recipe-share">
       <span className="recipe-share-label">
         {label} <span className="recipe-share-value">{form[key]}%</span>
@@ -116,6 +138,21 @@ export function RecipeEditor({
           </button>
         </div>
         <div className="recipe-modal-body">
+          {starters.length ? (
+            <div className="recipe-starters" role="group" aria-label="Start from">
+              {starters.map((st) => (
+                <button
+                  key={st.key}
+                  type="button"
+                  className="recipe-starter"
+                  onClick={() => setForm(formFromRecipe(st.recipe))}
+                >
+                  <b>{st.recipe.name}</b>
+                  <span>{st.line}</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
           <label className="recipe-field">
             <span>Name</span>
             <input
@@ -160,6 +197,29 @@ export function RecipeEditor({
             </span>
           </label>
           <label className="recipe-field">
+            <span>Never these</span>
+            <input
+              type="text"
+              value={form.excludeTags}
+              placeholder="christmas, metalcore"
+              onChange={(e) => set('excludeTags', e.target.value)}
+            />
+            <span className="recipe-hint">
+              Comma-separated genres the mix never has. A genre takes its sub-genres too (metal
+              takes black metal).
+            </span>
+          </label>
+          <label className="recipe-check">
+            <input
+              type="checkbox"
+              checked={form.deepCuts}
+              onChange={(e) => set('deepCuts', e.target.checked)}
+            />
+            <span>
+              Deep cuts <span className="recipe-hint">the songs an artist isn’t known for</span>
+            </span>
+          </label>
+          <label className="recipe-field">
             <span>Related artists</span>
             <input
               type="text"
@@ -198,6 +258,13 @@ export function RecipeEditor({
             {share('library', 'Your library', 'Tracks you already have.')}
             {share('discovery', 'Discovery', 'New tracks by artists like your seeds.')}
             {share('trending', 'Trending', 'The most popular new tracks in the mix.')}
+            {share('newReleases', 'New releases', 'Out in the last 60 days.')}
+            {share(
+              'recent',
+              'Recent listening',
+              'Artists you’ve played lately, songs you haven’t.',
+            )}
+            {share('charts', 'Charts', 'Your country’s most played today.')}
             <span className="recipe-hint">
               A source that comes up short hands its share to the others.
             </span>
@@ -227,6 +294,38 @@ export function RecipeEditor({
               </select>
             </label>
           </div>
+          {form.schedule !== 'manual' ? (
+            <div className="recipe-row">
+              {form.schedule === 'weekly' ? (
+                <label className="recipe-field">
+                  <span>On</span>
+                  <select value={form.weekday} onChange={(e) => set('weekday', e.target.value)}>
+                    <option value="">A week after the last</option>
+                    {WEEKDAYS.map((d, i) => (
+                      <option key={d} value={String(i)}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+              {form.schedule === 'daily' || form.weekday !== '' ? (
+                <label className="recipe-field">
+                  <span>At</span>
+                  <select value={form.hour} onChange={(e) => set('hour', e.target.value)}>
+                    <option value="">
+                      {form.schedule === 'daily' ? 'When the day turns' : 'Morning (06:00)'}
+                    </option>
+                    {Array.from({ length: 24 }, (_, h) => (
+                      <option key={h} value={String(h)}>
+                        {`${String(h).padStart(2, '0')}:00`}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+            </div>
+          ) : null}
           {error ? (
             <p className="recipe-error" role="alert">
               {error}

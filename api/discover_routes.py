@@ -2740,6 +2740,18 @@ def _recipe_from_request():
     return Recipe.from_dict(request.get_json() or {})
 
 
+@bp.route('/api/discover/recipes/starters', methods=['GET'])
+@requires("music.discover")
+def mix_recipe_starters():
+    """one-tap recipes filled in from this profile's own listening"""
+    try:
+        from core.personalized import recipes as _recipes
+        return jsonify({"success": True, "starters": _recipes.starters(get_database(), get_current_profile_id())})
+    except Exception as e:
+        logger.error(f"Error building recipe starters: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
 @bp.route('/api/discover/recipes', methods=['POST'])
 @requires("music.discover")
 def create_mix_recipe():

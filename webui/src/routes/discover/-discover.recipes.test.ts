@@ -50,13 +50,55 @@ describe('the form', () => {
       library: 60,
       discovery: 30,
       trending: 10,
+      newReleases: 0,
+      recent: 0,
+      charts: 0,
       length: 40,
       schedule: 'weekly',
+      excludeTags: '',
+      deepCuts: false,
+      weekday: '',
+      hour: '',
     });
     expect(recipeFromForm(form)).toEqual({
       ...RECIPE,
       mix: { library: 60, discovery: 30, trending: 10 },
+      exclude_tags: [],
+      deep_cuts: false,
+      weekday: null,
+      hour: null,
     });
+  });
+
+  it('round-trips the newer fields, and a newer source only with a share', () => {
+    const r = {
+      ...RECIPE,
+      mix: { library: 0.2, discovery: 0, trending: 0, new_releases: 0.8 },
+      exclude_tags: ['christmas'],
+      deep_cuts: true,
+      weekday: 4,
+      hour: 9,
+    };
+    const form = formFromRecipe(r);
+    expect([
+      form.newReleases,
+      form.recent,
+      form.excludeTags,
+      form.deepCuts,
+      form.weekday,
+      form.hour,
+    ]).toEqual([80, 0, 'christmas', true, '4', '9']);
+    const back = recipeFromForm(form);
+    expect(back.mix).toEqual({ library: 20, discovery: 0, trending: 0, new_releases: 80 });
+    expect([back.exclude_tags, back.deep_cuts, back.weekday, back.hour]).toEqual([
+      ['christmas'],
+      true,
+      4,
+      9,
+    ]);
+    // a daily recipe has no weekday, a manual one no hour
+    expect(recipeFromForm({ ...form, schedule: 'daily' }).weekday).toBeNull();
+    expect(recipeFromForm({ ...form, schedule: 'manual' }).hour).toBeNull();
   });
 
   it('reads a legacy recipe that predates tags', () => {
@@ -71,8 +113,10 @@ describe('the form', () => {
   it('says what stops it being saved', () => {
     expect(recipeFormProblem(RECIPE_FORM_DEFAULTS)).toBe('Give the mix a name.');
     expect(recipeFormProblem({ ...RECIPE_FORM_DEFAULTS, name: 'x' })).toBe(
-      'Add at least one artist, genre, tag or related artist to build from.',
+      'Add at least one artist, genre, tag or related artist, or use recent listening or the charts.',
     );
+    // recent listening or the charts are a recipe on their own
+    expect(recipeFormProblem({ ...RECIPE_FORM_DEFAULTS, name: 'x', charts: 100 })).toBe('');
     expect(recipeFormProblem({ ...RECIPE_FORM_DEFAULTS, name: 'x', tags: 'metal' })).toBe('');
     expect(recipeFormProblem({ ...RECIPE_FORM_DEFAULTS, name: 'x', relatedArtists: 'Soen' })).toBe(
       '',
@@ -86,7 +130,7 @@ describe('the form', () => {
         discovery: 0,
         trending: 0,
       }),
-    ).toBe('Turn up at least one of library, discovery or trending.');
+    ).toBe('Turn up at least one source.');
     expect(recipeFormProblem({ ...RECIPE_FORM_DEFAULTS, name: 'x', genres: 'metal' })).toBe('');
   });
 
