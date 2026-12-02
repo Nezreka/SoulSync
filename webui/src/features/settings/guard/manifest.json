@@ -6861,6 +6861,23 @@
       "asked": "update",
       "shows": ["metadata_enhancement.fill_empty_tags"]
     },
+    "#loudness-measure-missing": {
+      "sel": "#loudness-measure-missing",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": true,
+      "to": false,
+      "saves": {
+        "settings": {
+          "loudness": {
+            "measure_missing": false
+          }
+        }
+      },
+      "asked": false,
+      "shows": ["loudness.measure_missing"]
+    },
     "#genre-whitelist-enabled": {
       "sel": "#genre-whitelist-enabled",
       "kind": "checkbox",
@@ -15062,7 +15079,7 @@
     "#stg-library-tags-music \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-library-tags-music",
-      "count": 4,
+      "count": 5,
       "sides": ["music", "video"],
       "scenario": "music"
     },

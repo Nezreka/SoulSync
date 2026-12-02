@@ -439,10 +439,15 @@ def _simple_workers(now: float) -> List[Dict[str, Any]]:
     if loud is not None:
         paused = bool(getattr(loud, 'paused', False))
         album = getattr(loud, 'current', None)
+        try:
+            off = not loud._enabled()
+        except Exception:   # noqa: BLE001
+            off = False
         rows.append(_row(
             id='loudness', label='Loudness', side='music', group='Library',
             state='paused' if paused else ('running' if album else 'idle'),
-            detail='paused' if paused else (_item_text(album) or 'nothing to do')))
+            detail='paused' if paused else (_item_text(album) or (
+                'turned off in Settings' if off else 'nothing to do'))))
     auto = _get('auto_import_worker')
     if auto is not None:
         try:

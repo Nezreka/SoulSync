@@ -6697,12 +6697,21 @@ class RepairWorker:
         try:
             from core.replaygain import (analyze_track, write_replaygain_tags,
                                          is_ffmpeg_available, get_target_lufs)
-            if not is_ffmpeg_available():
-                return {'success': False, 'error': 'ffmpeg not available — cannot analyze ReplayGain'}
-            lufs, peak_dbfs = analyze_track(resolved)
-            # same formula as the import pipeline; target honours #1060's setting
-            gain_db = get_target_lufs(self._config_manager) - lufs
-            ok = write_replaygain_tags(resolved, gain_db, peak_dbfs)
+            target = get_target_lufs(self._config_manager)
+            # #2408: the background loudness check may have measured this file
+            # already. use that, ffmpeg on the whole file again buys nothing
+            stored = self._stored_loudness(details, raw_path, resolved, target)
+            if stored:
+                gain_db = stored['track_gain']
+                ok = write_replaygain_tags(resolved, gain_db, stored['track_peak_db'],
+                                           stored['album_gain'], stored['album_peak_db'])
+            else:
+                if not is_ffmpeg_available():
+                    return {'success': False, 'error': 'ffmpeg not available — cannot analyze ReplayGain'}
+                lufs, peak_dbfs = analyze_track(resolved)
+                # same formula as the import pipeline; target honours #1060's setting
+                gain_db = target - lufs
+                ok = write_replaygain_tags(resolved, gain_db, peak_dbfs)
         except Exception as e:
             logger.error("ReplayGain fix failed for %s: %s", os.path.basename(raw_path), e)
             return {'success': False, 'error': str(e)}
@@ -6712,6 +6721,27 @@ class RepairWorker:
             self._refresh_lib2_tag_cache(details, resolved)
         return {'success': True, 'action': 'applied_replaygain',
                 'message': f'Wrote ReplayGain ({gain_db:+.2f} dB)'}
+
+    def _stored_loudness(self, details, raw_path, resolved, target):
+        """what the loudness worker measured for this file, at ``target``, or
+        None. the row goes when the file changes, so it's this file's"""
+        file_id = (details.get('library_v2') or {}).get('file_id')
+        try:
+            from core.library2.loudness_worker import stored_measurement
+            conn = self.db._get_connection()
+            try:
+                if not file_id:
+                    row = conn.execute(
+                        "SELECT id FROM lib2_track_files WHERE path IN (?, ?) "
+                        "AND COALESCE(file_state, 'active') = 'active' LIMIT 1",
+                        (raw_path, resolved)).fetchone()
+                    file_id = row[0] if row else None
+                return stored_measurement(conn, int(file_id), target) if file_id else None
+            finally:
+                conn.close()
+        except Exception as e:  # noqa: BLE001 - nothing stored: measure it
+            logger.debug("stored loudness lookup failed for %s: %s", os.path.basename(raw_path), e)
+            return None
 
     def _fix_zero_length_mp4(self, entity_type, entity_id, file_path, details):
         """Remux an AAC file that reads no length into a plain MP4 and put its

@@ -955,6 +955,12 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
     changes = stats.setdefault('changes', []) if record_changes else None
     selected = set(file_ids) if file_ids is not None else None
     covers = {}
+    # #2408: with "Apply ReplayGain tags" on, a file the loudness check
+    # measured gets that ReplayGain too. never over what the file has
+    from core.library2 import loudness_worker as loud
+    from core.metadata.common import get_config_manager
+    fill_replaygain = loud.writes_on(get_config_manager())
+    rg_keys = None
     from core.library2 import locks
     with closing(database._get_connection()) as conn:
         rows = track_contexts(conn, track_ids, lyrics=policy['lyrics'] == 'fetch')
@@ -996,6 +1002,13 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                         if is_hand_tagged_path(file['path'], keys) or is_hand_tagged_path(path, keys):
                             stats['skipped'] += 1
                             continue
+                    rg_written = False
+                    if fill_replaygain:
+                        if rg_keys is None:
+                            rg_keys = hand_tagged_path_keys(database)
+                        rg_written = loud.write_stored(database, file['id'], row['id'], file['path'],
+                                                       local=path, keys=rg_keys)
+                        stats['replaygain'] = stats.get('replaygain', 0) + int(rg_written)
                     tags = read_tag_snapshot(path)
                     if tags.get('error') and not legacy:
                         raise ValueError(tags['error'])
@@ -1021,7 +1034,7 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                     if legacy:
                         if not legacy_changed and not cover and index == 0:
                             _persist_file_tags(database, file['id'], tags)
-                            stats['skipped'] += 1
+                            stats['written' if rg_written else 'skipped'] += 1
                             continue
                         result = write_tags_to_file(path, data, embed_cover=bool(cover), cover_data=cover)
                         if result.get('success'):
@@ -1056,7 +1069,7 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                         fields['artists'] = data['artists_list']
                     if not fields and not cover:
                         _persist_file_tags(database, file['id'], tags)
-                        stats['skipped'] += 1
+                        stats['written' if rg_written else 'skipped'] += 1
                         continue
                     result = write_tag_fields(path, fields, cover_data=cover)
                     if not result.get('success'):
