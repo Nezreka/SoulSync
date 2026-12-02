@@ -187,6 +187,10 @@
   ],
   "noSave": [
     {
+      "match": "^#security-oidc-admin-groups$",
+      "why": "the admin groups box is off until Admins by group is on: it saves once that switch is"
+    },
+    {
       "match": "^#video-library-title$",
       "why": "Titles shown as (#2367): a video library preference saved through the video library's own request, not /api/settings; disabled until the library list loads"
     },

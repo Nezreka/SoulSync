@@ -155,6 +155,13 @@ def is_admin_request() -> bool:
         # the request to a GET under /api/help/, so admin here means that
         if g.get('help_link_auth'):
             return True
+        # a per-profile api key has no session: its gate (web_server.
+        # _profile_key_gate) already said whether it acts as an admin
+        try:
+            if getattr(g, 'profile_key', None) is not None:
+                return bool(getattr(g, 'is_admin', False))
+        except RuntimeError:
+            pass
         try:
             from core.settings import config_manager
             req_login = bool(config_manager.get('security.require_login', False)) if config_manager else False

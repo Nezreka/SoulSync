@@ -16,6 +16,7 @@ from core.connect.device_access import device_pick, device_playback
 from core.permissions import device_only, public
 from core.security.rate_limit import AttemptLimiter
 from core.profile_context import admin_only
+from core.security.step_up import recent_auth
 from utils.logging_config import get_logger
 
 logger = get_logger("api.devices")
@@ -327,6 +328,7 @@ def list_codes():
 
 @bp.route("/api/devices/codes", methods=["POST"])
 @admin_only
+@recent_auth
 def create_code():
     """{note?} -> the code, shown this once, with its pairing payload."""
     from core.connect import invite_codes as C
@@ -669,6 +671,7 @@ def music_apps_view():
 
 @bp.route("/api/devices/music-apps", methods=["POST"])
 @admin_only
+@recent_auth
 def set_up_music_app():
     """{profile_id, name?} -> a music app, paired to that profile at once:
     the server address, the username, an app password and an api key, all

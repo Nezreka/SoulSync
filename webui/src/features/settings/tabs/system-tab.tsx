@@ -491,6 +491,24 @@ export function ApiView({ store }: { store: SettingsStore }) {
         <ApiKeysCards api={api} />
 
         <Card
+          title="Keys people make for themselves"
+          hint="Anyone can have keys that act as their own profile, from My Account. Admins always can."
+        >
+          <Row
+            label="Let members make their own API keys"
+            htmlFor="security-profile-api-keys"
+            help="A member's key acts as them and never does more than their profile can."
+            more="Off by default. A key keeps working after someone signs out, until it or the profile is turned off, so only turn this on if your members should have one."
+          >
+            <Switch
+              id="security-profile-api-keys"
+              checked={loads ? (settings['security'] || {}).profile_api_keys === true : false}
+              onChange={(event) => store.set('security', 'profile_api_keys', event.target.checked)}
+            />
+          </Row>
+        </Card>
+
+        <Card
           title="Request endpoint"
           hint="Start a music download from another tool (a Discord bot, Home Assistant, curl) with any key above."
         >

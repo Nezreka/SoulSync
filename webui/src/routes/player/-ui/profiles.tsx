@@ -317,12 +317,19 @@ export function ProfileChip({
   }, [open]);
 
   const signOut = async () => {
+    let next: string | null = null;
     try {
-      await fetch(appURL('/api/auth/logout'), { method: 'POST' });
+      const res = await fetch(appURL('/api/auth/logout'), { method: 'POST' });
+      const body = (await res.json().catch(() => ({}))) as { logout_url?: unknown };
+      // sign out at the auth proxy or the oidc provider too
+      if (typeof body.logout_url === 'string' && /^(https?:\/\/|\/(?!\/))/i.test(body.logout_url)) {
+        next = body.logout_url;
+      }
     } catch {
       /* reload anyway */
     }
-    window.location.reload();
+    if (next) window.location.assign(next);
+    else window.location.reload();
   };
 
   return (

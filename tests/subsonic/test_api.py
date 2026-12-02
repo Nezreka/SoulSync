@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import time
 import xml.etree.ElementTree as ET
 from uuid import uuid4
 
@@ -35,6 +36,8 @@ def _client(pid=None):
         s.clear()
         if pid is not None:
             s["profile_id"] = pid
+            # a browser that just confirmed it's them (core/security/step_up.py)
+            s["reauth_at"], s["reauth_pid"] = time.time(), pid
     return c
 
 

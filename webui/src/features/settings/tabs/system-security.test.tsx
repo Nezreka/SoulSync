@@ -72,13 +72,14 @@ async function loaded(settings: SettingsPayload = { security: {} }) {
 }
 
 describe('the cards', () => {
-  it('four cards, every control in its own, named without a colon, no emoji or step numbers', () => {
+  it('five cards, every control in its own, named without a colon, no emoji or step numbers', () => {
     const { container } = section();
     const cards = [...container.querySelectorAll<HTMLElement>('[data-card]')];
     expect(cards.map((c) => c.dataset.card)).toEqual([
       'Lock with a PIN',
       'Sign-in',
       'Reverse proxy',
+      "Confirm it's you",
       'Server identity',
     ]);
     const home: Record<string, string[]> = {
@@ -93,14 +94,20 @@ describe('the cards', () => {
         'security-oidc-issuer',
         'security-oidc-client-secret',
         'security-oidc-scopes',
+        'security-oidc-public-client',
+        'security-oidc-admin-groups-enabled',
+        'security-oidc-logout-at-provider',
         'security-oidc-only',
         'security-signup-template-open',
       ],
       'Reverse proxy': [
         'security-trust-proxy',
         'security-auth-proxy-header',
+        'security-auth-proxy-auto-create',
+        'security-auth-proxy-logout-url',
         'security-cors-origins',
       ],
+      "Confirm it's you": ['security-step-up-minutes'],
       'Server identity': ['security-server-fingerprint'],
     };
     for (const card of cards)
@@ -331,5 +338,51 @@ describe('OIDC and the rest', () => {
     vi.useRealTimers();
     await act(() => store.flush());
     expect(saved().security).toEqual({ cors_origins: 'https://ok.example\nbad.example/' });
+  });
+});
+
+describe('the auth upgrades', () => {
+  it('a public client saves its switch', async () => {
+    section();
+    await loaded({ security: { oidc_signin: true } });
+    fireEvent.click(el('security-oidc-public-client'));
+    await act(() => store.flush());
+    expect(saved().security).toMatchObject({ oidc_public_client: true });
+  });
+
+  it('admin groups stay off until their own switch is on', async () => {
+    section();
+    await loaded({ security: { oidc_signin: true } });
+    expect(el('security-oidc-admin-groups').disabled).toBe(true);
+    fireEvent.click(el('security-oidc-admin-groups-enabled'));
+    await waitFor(() => expect(el('security-oidc-admin-groups').disabled).toBe(false));
+    await act(() => store.flush());
+    expect(saved().security).toMatchObject({ oidc_admin_groups_enabled: true });
+  });
+
+  it('signing out at the provider is on until turned off', async () => {
+    section();
+    await loaded({ security: { oidc_signin: true } });
+    expect(el('security-oidc-logout-at-provider').checked).toBe(true);
+  });
+
+  it('the proxy profile rows only show once the header is set', async () => {
+    section();
+    await loaded({ security: {} });
+    const box = document.getElementById('security-auth-proxy-profiles')!;
+    expect(box.hidden).toBe(true);
+    act(() => store.hydrate({ security: { auth_proxy_header: 'Remote-User' } }));
+    await waitFor(() => expect(box.hidden).toBe(false));
+    expect(el('security-auth-proxy-auto-create').checked).toBe(false);
+  });
+
+  it('one confirm lasts 15 minutes by default and saves a whole number', async () => {
+    section();
+    await loaded({ security: {} });
+    const pick = document.getElementById('security-step-up-minutes') as HTMLSelectElement;
+    expect(pick.value).toBe('15');
+    fireEvent.change(pick, { target: { value: '30' } });
+    await act(() => store.flush());
+    expect(saved().security).toMatchObject({ step_up_minutes: 30 });
   });
 });

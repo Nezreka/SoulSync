@@ -814,8 +814,18 @@ async function submitLogin() {
 }
 
 async function soulsyncLogout() {
-    try { await fetch('/api/auth/logout', { method: 'POST' }); } catch (e) { /* reload anyway */ }
-    window.location.reload();
+    let next = null;
+    try {
+        const res = await fetch('/api/auth/logout', { method: 'POST' });
+        const data = await res.json().catch(() => ({}));
+        // signing out at the auth proxy or the oidc provider too, so it
+        // doesn't sign this browser straight back in
+        if (data && typeof data.logout_url === 'string' && /^(https?:\/\/|\/(?!\/))/i.test(data.logout_url)) {
+            next = data.logout_url;
+        }
+    } catch (e) { /* reload anyway */ }
+    if (next) window.location.assign(next);
+    else window.location.reload();
 }
 
 function showLoginRecovery() {

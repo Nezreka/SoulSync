@@ -40,6 +40,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { confirmThenFollow } from '@/platform/step-up';
+
 import type { BackupEntry, BackupListResponse, MetadataUpdateState } from '../-tools.types';
 
 import {
@@ -605,6 +607,7 @@ export function BackupManagerCard() {
                   className="backup-dl-btn"
                   href={backupDownloadUrl(backup.filename)}
                   download={backup.filename}
+                  onClick={confirmThenFollow}
                   title="Download this backup"
                 >
                   Download

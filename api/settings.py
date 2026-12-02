@@ -7,6 +7,7 @@ from . import key_store
 from .auth import SCOPE_ADMIN, VALID_SCOPES, require_api_key
 from .helpers import api_success, api_error
 from core.profile_context import admin_only
+from core.security.step_up import recent_auth
 
 # Keys that must NEVER be exposed via the API
 _SENSITIVE_KEYS = {
@@ -105,6 +106,7 @@ def register_routes(bp):
 
     @bp.route("/api-keys", methods=["POST"])
     @require_api_key
+    @recent_auth
     def create_api_key():
         """Generate a new API key.
 

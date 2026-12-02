@@ -5,6 +5,7 @@ Profile management endpoints — list, create, update, delete profiles.
 from flask import request
 from database.music_database import get_database
 from .auth import require_api_key
+from core.security.step_up import recent_auth
 from .helpers import api_success, api_error
 
 
@@ -146,6 +147,7 @@ def register_routes(bp):
 
     @bp.route("/profiles/<int:profile_id>", methods=["DELETE"])
     @require_api_key
+    @recent_auth
     def delete_profile(profile_id):
         """Delete a profile and all its data. Cannot delete profile 1 (admin)."""
         if profile_id == 1:
