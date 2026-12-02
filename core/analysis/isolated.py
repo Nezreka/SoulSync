@@ -81,7 +81,8 @@ class _Child:
             extra["creationflags"] = getattr(subprocess, "IDLE_PRIORITY_CLASS", 0)
         self.proc = subprocess.Popen(  # noqa: S603 - our own interpreter and module
             _child_cmd(), cwd=_ROOT, env=env,
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1, **extra)
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=1, **extra,
+            text=True, encoding="utf-8", errors="replace")
         self.replies: "queue.Queue[Optional[str]]" = queue.Queue()
         threading.Thread(target=self._read, name="song-analysis-reader", daemon=True).start()
 
