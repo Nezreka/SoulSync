@@ -20,6 +20,7 @@ import { Route as SettingsRouteRouteImport } from './routes/settings/route'
 import { Route as SearchRouteRouteImport } from './routes/search/route'
 import { Route as SampleStudioRouteRouteImport } from './routes/sample-studio/route'
 import { Route as RequestsRouteRouteImport } from './routes/requests/route'
+import { Route as ReleasesRouteRouteImport } from './routes/releases/route'
 import { Route as PodcastsRouteRouteImport } from './routes/podcasts/route'
 import { Route as PlaylistExplorerRouteRouteImport } from './routes/playlist-explorer/route'
 import { Route as PlayerRouteRouteImport } from './routes/player/route'
@@ -139,6 +140,11 @@ const SampleStudioRouteRoute = SampleStudioRouteRouteImport.update({
 const RequestsRouteRoute = RequestsRouteRouteImport.update({
   id: '/requests',
   path: '/requests',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ReleasesRouteRoute = ReleasesRouteRouteImport.update({
+  id: '/releases',
+  path: '/releases',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PodcastsRouteRoute = PodcastsRouteRouteImport.update({
@@ -486,6 +492,7 @@ export interface FileRoutesByFullPath {
   '/player': typeof PlayerRouteRouteWithChildren
   '/playlist-explorer': typeof PlaylistExplorerRouteRoute
   '/podcasts': typeof PodcastsRouteRouteWithChildren
+  '/releases': typeof ReleasesRouteRoute
   '/requests': typeof RequestsRouteRoute
   '/sample-studio': typeof SampleStudioRouteRoute
   '/search': typeof SearchRouteRoute
@@ -560,6 +567,7 @@ export interface FileRoutesByTo {
   '/issues': typeof IssuesRouteRoute
   '/library': typeof LibraryRouteRoute
   '/playlist-explorer': typeof PlaylistExplorerRouteRoute
+  '/releases': typeof ReleasesRouteRoute
   '/requests': typeof RequestsRouteRoute
   '/sample-studio': typeof SampleStudioRouteRoute
   '/search': typeof SearchRouteRoute
@@ -639,6 +647,7 @@ export interface FileRoutesById {
   '/player': typeof PlayerRouteRouteWithChildren
   '/playlist-explorer': typeof PlaylistExplorerRouteRoute
   '/podcasts': typeof PodcastsRouteRouteWithChildren
+  '/releases': typeof ReleasesRouteRoute
   '/requests': typeof RequestsRouteRoute
   '/sample-studio': typeof SampleStudioRouteRoute
   '/search': typeof SearchRouteRoute
@@ -719,6 +728,7 @@ export interface FileRouteTypes {
     | '/player'
     | '/playlist-explorer'
     | '/podcasts'
+    | '/releases'
     | '/requests'
     | '/sample-studio'
     | '/search'
@@ -793,6 +803,7 @@ export interface FileRouteTypes {
     | '/issues'
     | '/library'
     | '/playlist-explorer'
+    | '/releases'
     | '/requests'
     | '/sample-studio'
     | '/search'
@@ -871,6 +882,7 @@ export interface FileRouteTypes {
     | '/player'
     | '/playlist-explorer'
     | '/podcasts'
+    | '/releases'
     | '/requests'
     | '/sample-studio'
     | '/search'
@@ -950,6 +962,7 @@ export interface RootRouteChildren {
   PlayerRouteRoute: typeof PlayerRouteRouteWithChildren
   PlaylistExplorerRouteRoute: typeof PlaylistExplorerRouteRoute
   PodcastsRouteRoute: typeof PodcastsRouteRouteWithChildren
+  ReleasesRouteRoute: typeof ReleasesRouteRoute
   RequestsRouteRoute: typeof RequestsRouteRoute
   SampleStudioRouteRoute: typeof SampleStudioRouteRoute
   SearchRouteRoute: typeof SearchRouteRoute
@@ -1042,6 +1055,13 @@ declare module '@tanstack/react-router' {
       path: '/requests'
       fullPath: '/requests'
       preLoaderRoute: typeof RequestsRouteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/releases': {
+      id: '/releases'
+      path: '/releases'
+      fullPath: '/releases'
+      preLoaderRoute: typeof ReleasesRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/podcasts': {
@@ -1657,6 +1677,7 @@ const rootRouteChildren: RootRouteChildren = {
   PlayerRouteRoute: PlayerRouteRouteWithChildren,
   PlaylistExplorerRouteRoute: PlaylistExplorerRouteRoute,
   PodcastsRouteRoute: PodcastsRouteRouteWithChildren,
+  ReleasesRouteRoute: ReleasesRouteRoute,
   RequestsRouteRoute: RequestsRouteRoute,
   SampleStudioRouteRoute: SampleStudioRouteRoute,
   SearchRouteRoute: SearchRouteRoute,

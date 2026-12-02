@@ -100,6 +100,14 @@ Under the hero, **Your week in music** shows your plays over the last 7 days (an
 
 Further down, a **spotlight** puts one new release from the artist you've played most this week across the full width of the page.
 
+## Release calendar
+
+**Release calendar** (on the New Releases For You shelf, or \`/releases\`) puts every release of your artists, out lately and coming, on a month, week or agenda: the same views as the video calendar. **My artists** is every artist you have something by plus your watchlist; **Watchlist** only the ones you watch.
+
+Each release says where it stands: **Owned**, **Wanted** (it's monitored, so the wishlist gets it, on release day for one that isn't out yet), **Upcoming** or **Missing** (out, and you don't have it). Open one for its cover, date and artist; **Get it when it's out** (or **Want it** for one already out) wants it from there, and **Don't want it** takes that back.
+
+The releases come from your library's catalogue (every library artist's discography) and from MusicBrainz, which is asked once a day about your artists for anything announced or just out, 90 days either way. Opening the calendar starts that day's check when the last one is a day old, and **Check now** asks straight away. Only your artists' MusicBrainz ids are sent. A release only MusicBrainz knows so far links to MusicBrainz; your library adds it when the artist's discography refreshes, and it can be wanted from there.
+
 ## Genre Explorer
 
 A row of genre pills in the **Explore & Build** zone near the bottom of the Discover page. Each pill shows an artist count and whether the genre has been explored — click one to open a **Genre Deep Dive** of that genre's artists.

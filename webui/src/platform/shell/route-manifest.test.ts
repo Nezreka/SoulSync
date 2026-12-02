@@ -89,6 +89,7 @@ describe('shellRouteManifest', () => {
       'audiobooks',
       'sample-studio',
       'calendar',
+      'releases',
       'player',
     ]);
     // Sync was the 13th and last big music page; Settings went React last
