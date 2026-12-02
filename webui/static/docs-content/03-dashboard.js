@@ -441,7 +441,7 @@ No data yet? You'll see 📊 **"No Listening Data Yet"** — enable Listening St
 
 **Save your year as a playlist.** On the last slide, pick **Top 50** or **Top 100** and **Save as playlist**. It makes a playlist called **Your 2026** (the year of the story) under your playlists. Saving again updates the same playlist instead of making another one, and a renamed one keeps your name.
 
-**Save video.** Next to Save image, **Save video** records the story as a short video ending on your card, in the card's size and theme. It records in real time (about half a minute), as mp4 where your browser can and webm otherwise, with your soundtrack in it when it's playing.
+**Save video.** Next to Save image, **Save video** records the story as a short video ending on your card, in the card's size and theme. It records in real time (about half a minute), as mp4 where your browser can and webm otherwise, with your soundtrack in it when it's playing. With the soundtrack on, the scenes cut on its beat: the song's tempo comes from its BPM tag when it has one (else it's worked out in your browser), each scene lasts whole bars, and cuts land on bar lines. A song with no clear beat keeps the regular cuts.
 
 **December.** From 1 December to 15 January the dashboard shows **Your 2026 is ready** with a button into the story, and you get one note in your notifications. Hide the banner with **×**; it stays hidden until next year. Each profile has its own.
 
