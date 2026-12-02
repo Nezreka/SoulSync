@@ -112,3 +112,41 @@ def test_settings_put_takes_good_values_and_refuses_the_rest(client, monkeypatch
     assert body["success"]
     assert saved == {"background_work.mode": "night", "video_thumbs.location": "data",
                      "video_thumbs.youtube": "all", "music_analysis.write_tags": "off"}
+
+
+def test_the_live_strip_takes_counts_a_little_old_from_every_job(monkeypatch):
+    """it polls every 3 s: each job's status walks whole tables when asked fresh"""
+    import core.analysis.worker as aw
+    import core.library2.loudness_worker as lw
+    import core.video.markers.job as mj
+    from core.video import preview_thumbs_job as tj
+
+    asked = {}
+
+    class Job(FakeJob):
+        def __init__(self, name):
+            super().__init__({"enabled": True})
+            self.name = name
+
+        def status(self, max_age=0):
+            asked[self.name] = max_age
+            return dict(self._status)
+    monkeypatch.setattr(aw, "get_worker", lambda: Job("music"))
+    monkeypatch.setattr(lw, "get_worker", lambda: None)
+    monkeypatch.setattr(mj, "peek_job", lambda: Job("markers"))
+    monkeypatch.setattr(tj, "_job", Job("thumbs"))
+    bw.music_lane()
+    bw.video_lane()
+    assert asked == {"music": bw.LIVE_COUNTS_MAX_AGE, "markers": bw.LIVE_COUNTS_MAX_AGE,
+                     "thumbs": bw.LIVE_COUNTS_MAX_AGE}
+    assert bw.LIVE_COUNTS_MAX_AGE >= 30
+
+
+def test_music_enabled_false_as_text_switches_it_off(client, monkeypatch):
+    import core.settings as cs
+    saved = {}
+    monkeypatch.setattr(cs.config_manager, "set", lambda k, v: saved.__setitem__(k, v))
+    client.put("/api/background-work/settings", json={"music_enabled": "false"})
+    assert saved == {"music_analysis.enabled": False}
+    client.put("/api/background-work/settings", json={"music_enabled": True})
+    assert saved == {"music_analysis.enabled": True}

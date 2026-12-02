@@ -21,6 +21,10 @@ logger = get_logger("api.background_work")
 
 bp = Blueprint("background_work_api", __name__)
 
+# the strip polls every few seconds; the jobs' counts walk whole tables
+# (300k songs), so counts this old will do
+LIVE_COUNTS_MAX_AGE = 45
+
 
 def _eta(left: Optional[int], per_hour: Optional[float]) -> Optional[int]:
     if not left or not per_hour or per_hour <= 0:
@@ -68,7 +72,7 @@ def music_lane() -> Dict[str, Any]:
         from core.analysis.worker import get_worker
         w = get_worker()
         if w is not None:
-            st = w.status()
+            st = w.status(max_age=LIVE_COUNTS_MAX_AGE)
             cur = st.get("current") or {}
             jobs.append({"key": "music-analysis", "label": "Song analysis", "state": _job_state(st),
                          "why": st.get("waiting"), "done": st.get("done"), "total": st.get("total"),
@@ -124,7 +128,7 @@ def video_lane() -> Dict[str, Any]:
         from core.video.markers.job import peek_job
         mj = peek_job()
         if mj is not None:
-            st = mj.status()
+            st = mj.status(max_age=LIVE_COUNTS_MAX_AGE)
             cur = st.get("current") or {}
             item = {}
             if cur:
@@ -140,7 +144,7 @@ def video_lane() -> Dict[str, Any]:
         from core.video import preview_thumbs_job
         tj = preview_thumbs_job._job
         if tj is not None:
-            st = tj.status()
+            st = tj.status(max_age=LIVE_COUNTS_MAX_AGE)
             jobs.append({"key": "video-thumbnails", "label": "Preview thumbnails", "state": _job_state(st),
                          "why": st.get("waiting"), "done": st.get("done"), "total": None,
                          "bytes": st.get("bytes"), "verb": "Making previews",
@@ -340,7 +344,8 @@ def settings_put():
             return jsonify({"success": False, "error": "youtube is off, new, played or all"}), 400
         changes["video_thumbs.youtube"] = body["youtube"]
     if "music_enabled" in body:
-        changes["music_analysis.enabled"] = bool(body["music_enabled"])
+        from core.analysis.worker import _on
+        changes["music_analysis.enabled"] = _on(body["music_enabled"])
     if "music_write_tags" in body:
         if body["music_write_tags"] not in ("off", "new", "all"):
             return jsonify({"success": False, "error": "write_tags is off, new or all"}), 400
