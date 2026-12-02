@@ -191,7 +191,8 @@
   font-size: 13px;
 }
 
-.btn {
+.btn,
+.btnPrimary {
   padding: 8px 16px;
   border: 0;
   border-radius: var(--radius-pill);
@@ -208,7 +209,6 @@
 }
 
 .btnPrimary {
-  composes: btn;
   background: rgb(var(--accent-rgb));
   color: var(--bg-primary);
 }
