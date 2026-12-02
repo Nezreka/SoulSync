@@ -456,7 +456,7 @@ def test_a_bad_image_from_pollinations_saves_nothing(mdb, tmp_path):
     pid = _mirror(mdb)
     junk = _Resp(200, body=b"\xff\xd8" + b"x" * 5000, ctype="image/jpeg")
     with pytest.raises(ca.CoverArtError):
-        ca.make_preview(mdb, mdb.get_mirrored_playlist(pid), base_dir=str(tmp_path),
+        ca.make_preview(mdb, mdb.get_mirrored_playlist(pid), base_dir=str(tmp_path), style="ai",
                         api_key="k", http_get=_Http(junk))
     assert not os.path.exists(ca.preview_path(pid, str(tmp_path), mkdir=False))
 
@@ -509,7 +509,7 @@ def test_generate_preview_apply_serve_restore(mdb, monkeypatch, tmp_path, http):
     # nothing generated yet: the shared cover route doesn't serve a mirror
     assert c.get(f"/api/user-playlists/{pid}/cover").status_code == 404
 
-    r = c.post(f"/api/mirrored-playlists/{pid}/cover-art", json={"attempt": 2})
+    r = c.post(f"/api/mirrored-playlists/{pid}/cover-art", json={"attempt": 2, "style": "ai"})
     assert r.status_code == 200, r.data
     body = r.get_json()
     assert body["prompt"].startswith(ca.MEDIUMS[2])
@@ -530,7 +530,7 @@ def test_generate_preview_apply_serve_restore(mdb, monkeypatch, tmp_path, http):
 def test_the_key_in_settings_is_used(mdb, monkeypatch, tmp_path, http):
     pid = _mirror(mdb)
     c = _client(mdb, monkeypatch, tmp_path, api_key="sk_live")
-    r = c.post(f"/api/mirrored-playlists/{pid}/cover-art", json={})
+    r = c.post(f"/api/mirrored-playlists/{pid}/cover-art", json={"style": "ai"})
     assert r.status_code == 200, r.data
     assert r.get_json()["keyed"] is True
     assert http.calls[0]["headers"]["Authorization"] == "Bearer sk_live"
@@ -539,8 +539,8 @@ def test_the_key_in_settings_is_used(mdb, monkeypatch, tmp_path, http):
 def test_throttled_generate_answers_429_with_the_wait(mdb, monkeypatch, tmp_path, http):
     pid = _mirror(mdb)
     c = _client(mdb, monkeypatch, tmp_path)
-    assert c.post(f"/api/mirrored-playlists/{pid}/cover-art", json={}).status_code == 200
-    r = c.post(f"/api/mirrored-playlists/{pid}/cover-art", json={})
+    assert c.post(f"/api/mirrored-playlists/{pid}/cover-art", json={"style": "ai"}).status_code == 200
+    r = c.post(f"/api/mirrored-playlists/{pid}/cover-art", json={"style": "ai"})
     assert r.status_code == 429
     assert r.get_json()["retry_after"] > 0
     assert len(http.calls) == 1
