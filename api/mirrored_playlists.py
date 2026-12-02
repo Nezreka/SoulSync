@@ -706,6 +706,7 @@ def generate_mirrored_cover_art(playlist_id):
         result = cover_art.make_preview(
             database, playlist, api_key=api_key, attempt=max(0, attempt),
             show_name=data.get('show_name') is not False, base_dir=_cover_base_dir(),
+            style='ai' if data.get('style') == 'ai' else 'local',
         )
         return jsonify({"success": True, **result})
     except cover_art.CoverArtError as e:

@@ -265,7 +265,7 @@ To put your own cover on any playlist (mirrored, yours, or a request list), open
 - **Restore original cover** (in the same menu, the **⋯** menu, or the playlist's **Settings**) puts the source's artwork back, and the next sync sends it to your server. A playlist with no source artwork goes back to its collage
 - A request list made from a playlist keeps that playlist's cover and its original
 
-Pick **Generate cover art** from a playlist card's **⋯** menu, or the **⋯** inside an open playlist. SoulSync reads the playlist's genres, mood and era from your library (and the playlist's name) and asks [Pollinations](https://pollinations.ai) for an image.
+Pick **Generate cover art** from a playlist card's **⋯** menu, or the **⋯** inside an open playlist. Two styles: **From the album art** (the default) is made right here from the playlist's own album covers, the four it uses most in a grid washed in their colour, at once, offline and with no mark. **AI image** reads the playlist's genres, mood and era from your library (and the playlist's name) and asks [Pollinations](https://pollinations.ai) for an image.
 
 - It opens as a preview. **Try another** paints it again in a different style; **Use this cover** keeps it
 - The playlist's name and where it's from ("Tidal playlist") go across the top. **Show name on cover** in the preview takes them off or puts them back without making a new image
