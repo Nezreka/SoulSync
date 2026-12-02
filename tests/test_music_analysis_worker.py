@@ -228,3 +228,126 @@ def test_similar_songs_are_diverse_and_skip_other_copies(db):
     assert set(others) <= set(got)
     only_others = sonic.similar_tracks(db, seed_id, limit=5, other_artists_only=True)
     assert not {r["track_id"] for r in only_others} & set(same_artist + [copy])
+
+
+# ── a drive that's gone, a run of failures ──────────────────────────────────
+
+def _attempts(db):
+    with db._get_connection() as conn:
+        return {r[0]: r[1] for r in conn.execute("SELECT track_id, attempts FROM lib2_music_analysis")}
+
+
+def test_a_file_that_cant_be_reached_isnt_a_failure_and_a_run_of_them_rests(db):
+    """a nas that's off: every song failed in a tight loop, three passes
+    later the whole library was parked for good"""
+    with db._get_connection() as conn:
+        tracks = [seed.track(conn, "A", "X", f"s{i}") for i in range(6)]
+        conn.commit()
+    w, seen = make(db)
+    w._resolve = lambda p: None
+    steps = 0
+    while w.step():
+        steps += 1
+    assert steps == worker.UNREACHABLE_STREAK, "it rests after a few, not the whole library"
+    assert not seen and not _attempts(db), "nothing was tried or counted against a file"
+    assert "reachable" in w.waiting
+    # the drive comes back: after the rest, the ones it skipped are looked at
+    w._resolve = lambda p: p
+    w._rest_until = 0
+    w._unreachable.clear()
+    for _ in range(2):  # the rest of this pass, then the next one from the top
+        while w.step():
+            pass
+    assert {int(p.rsplit("/", 1)[1].split(".")[0]) for p in seen} == set(tracks)
+
+
+def test_a_drive_that_goes_away_mid_song_isnt_a_failure(db):
+    with db._get_connection() as conn:
+        seed.track(conn, "A", "X", "s")
+        conn.commit()
+    gone = []
+
+    def boom(path):
+        gone.append(True)
+        raise RuntimeError("ffmpeg: no such file")
+    w, _ = make(db, analyze=boom)
+    w._resolve = lambda p: None if gone else p
+    assert w.step()
+    assert not _attempts(db) and w.stats["unreachable"] == 1
+
+
+def test_a_run_of_failures_rests_longer_each_time(db, monkeypatch):
+    with db._get_connection() as conn:
+        for i in range(worker.FAIL_STREAK * 2 + 1):
+            seed.track(conn, "A", "X", f"s{i}")
+        conn.commit()
+
+    def boom(path):
+        raise RuntimeError("bad")
+    w, _ = make(db, analyze=boom)
+    now = [time.time()]
+    monkeypatch.setattr(worker.time, "time", lambda: now[0])
+    n = 0
+    while w.step():
+        n += 1
+    assert n == worker.FAIL_STREAK and "in a row failed" in w.waiting
+    first = w._rest_until - now[0]
+    now[0] = w._rest_until + 1
+    while w.step():
+        n += 1
+    assert n == worker.FAIL_STREAK * 2
+    assert w._rest_until - now[0] == pytest.approx(first * 2)
+
+
+def test_the_backlog_starts_over_from_the_top_once_it_reaches_the_bottom(db, monkeypatch):
+    """the cursor never went back up in a session: a failure due another go
+    waited for a restart"""
+    with db._get_connection() as conn:
+        t = seed.track(conn, "A", "X", "s")
+        conn.commit()
+    tries = []
+
+    def flaky(path):
+        tries.append(path)
+        if len(tries) == 1:
+            raise RuntimeError("bad")
+        return _result()
+    w, _ = make(db, analyze=flaky)
+    assert w.step() and not w.step()
+    later = time.time() + worker.RETRY_AFTER_S + 5
+    monkeypatch.setattr(worker.time, "time", lambda: later)
+    assert w.step(), "a day later the same session gives it another go"
+    assert len(tries) == 2 and _attempts(db)[t] == 0
+
+
+def test_switched_off_means_off_even_as_text():
+    w = worker.MusicAnalysisWorker(None, Settings(**{worker.ENABLED_KEY: "false"}))
+    assert not w.enabled()
+    w = worker.MusicAnalysisWorker(None, Settings(**{worker.ENABLED_KEY: True}))
+    assert w.enabled()
+
+
+# ── the live strip asks every few seconds ───────────────────────────────────
+
+def test_status_counts_are_kept_a_little_while(db):
+    """three COUNT(*)s over 300k rows every 3 s, per open pane"""
+    with db._get_connection() as conn:
+        seed.track(conn, "A", "X", "s")
+        conn.commit()
+    w, _ = make(db)
+    opened = []
+    real = db._get_connection
+
+    def counting():
+        opened.append(1)
+        return real()
+    w.status(max_age=45)
+    db._get_connection = counting
+    try:
+        st = w.status(max_age=45)
+        assert not opened, "it counted again"
+        assert st["total"] == 1
+        w.status()  # asked for fresh numbers: it counts
+        assert opened
+    finally:
+        del db._get_connection

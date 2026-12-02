@@ -20,12 +20,16 @@ missing bpm or key into files added since the setting started, "all" into
 every file, "off" none. only a missing tag is ever written, never a hand
 tagged file or album.
 
-a song that fails is tried three times, a day apart.
+a song that fails is tried three times, a day apart. a file that can't be
+reached (a nas that's off) isn't a failure: it's left for the next pass, and
+a run of them, or of failures, rests the job a while instead of burning
+through the library.
 """
 
 from __future__ import annotations
 
 import collections
+import json
 import threading
 import time
 from typing import Any, Callable, Dict, Optional
@@ -41,6 +45,19 @@ WRITE_SINCE_KEY = "music_analysis.write_tags_since"
 MAX_ATTEMPTS = 3
 RETRY_AFTER_S = 24 * 3600
 IDLE_SLEEP_S = 30 * 60
+COUNTS_MAX_AGE_S = 45        # the live strip asks every few seconds: counting 300k rows isn't free
+UNREACHABLE_RETRY_S = 3600   # a file that couldn't be reached is looked at again after this
+UNREACHABLE_STREAK = 3       # this many unreachable in a row: the drive is gone, rest
+FAIL_STREAK = 5              # this many failures in a row: something's wrong, rest
+REST_S = 600
+REST_MAX_S = 6 * 3600
+
+
+def _on(v: Any) -> bool:
+    """a setting's switch: "false" and "off" are off"""
+    if isinstance(v, str):
+        return v.strip().lower() not in ("0", "false", "off", "no", "")
+    return bool(v)
 
 
 def _version() -> int:
@@ -61,9 +78,10 @@ def _needs_sql(a: str = "a") -> str:
 
 
 def next_file(conn, *, above: Optional[int] = None, below: Optional[int] = None,
-              now: Optional[float] = None) -> Optional[Dict[str, Any]]:
+              now: Optional[float] = None, skip: Any = None) -> Optional[Dict[str, Any]]:
     """the newest file needing analysis: past ``above`` (new arrivals) or
-    under ``below`` (the backlog). walks the primary key downward"""
+    under ``below`` (the backlog), leaving out ``skip`` (file ids). walks the
+    primary key downward"""
     where = []
     params: Dict[str, Any] = {"version": _version(),
                               "retry_before": (now or time.time()) - RETRY_AFTER_S}
@@ -73,6 +91,9 @@ def next_file(conn, *, above: Optional[int] = None, below: Optional[int] = None,
     if below is not None:
         where.append("f.id < :below")
         params["below"] = int(below)
+    if skip:
+        where.append("f.id NOT IN (SELECT value FROM json_each(:skip))")
+        params["skip"] = json.dumps(sorted(int(x) for x in skip))
     row = conn.execute(
         f"""SELECT f.id, f.track_id, f.path, f.tags_json, f.added_at FROM lib2_track_files f
               LEFT JOIN lib2_music_analysis a ON a.track_id = f.track_id
@@ -82,7 +103,6 @@ def next_file(conn, *, above: Optional[int] = None, below: Optional[int] = None,
 
 
 def _tags(tags_json: Any) -> Dict[str, Any]:
-    import json
     if isinstance(tags_json, dict):
         return tags_json
     try:
@@ -128,8 +148,6 @@ def choose(result: Dict[str, Any], tags: Dict[str, Any], provider_bpm: Optional[
 
 def save(conn, track_id: int, file_id: int, result: Dict[str, Any], chosen: Dict[str, Any],
          tags_written: bool = False) -> None:
-    import json
-
     import numpy as np
     now = time.time()
     conn.execute(
@@ -197,7 +215,14 @@ class MusicAnalysisWorker:
         self._priority: "collections.OrderedDict[int, int]" = collections.OrderedDict()
         self._seen_up_to: Optional[int] = None   # new arrivals are past this
         self._cursor: Optional[int] = None       # the backlog walks down from here
-        self.stats = {"analyzed": 0, "failed": 0, "tags_written": 0, "started": time.time()}
+        self.stats = {"analyzed": 0, "failed": 0, "tags_written": 0, "unreachable": 0,
+                      "started": time.time()}
+        self._unreachable: Dict[int, float] = {}  # file id -> when it couldn't be reached
+        self._miss_streak = 0
+        self._fail_streak = 0
+        self._rest_until = 0.0
+        self._rest_why: Optional[str] = None
+        self._counts: Optional[tuple] = None  # (when, done, failed, total)
 
     # ── settings ──
     def _get(self, key: str, default: Any) -> Any:
@@ -207,7 +232,7 @@ class MusicAnalysisWorker:
             return default
 
     def enabled(self) -> bool:
-        return bool(self._get(ENABLED_KEY, True))
+        return _on(self._get(ENABLED_KEY, True))
 
     def write_mode(self) -> str:
         v = str(self._get(WRITE_KEY, "new") or "new")
@@ -267,7 +292,16 @@ class MusicAnalysisWorker:
         except Exception:  # noqa: BLE001
             return None
 
+    def _skip(self) -> list:
+        """files that couldn't be reached lately"""
+        now = time.time()
+        for fid, at in list(self._unreachable.items()):
+            if now - at >= UNREACHABLE_RETRY_S:
+                self._unreachable.pop(fid, None)
+        return list(self._unreachable)
+
     def _pick(self, conn) -> Optional[Dict[str, Any]]:
+        skip = self._skip()
         with self._lock:
             while self._priority:
                 fid, _tid = self._priority.popitem(last=False)
@@ -283,18 +317,39 @@ class MusicAnalysisWorker:
             top = conn.execute("SELECT MAX(id) FROM lib2_track_files").fetchone()[0] or 0
             self._seen_up_to = int(top)
             self._cursor = int(top) + 1
-        fresh = next_file(conn, above=self._seen_up_to)
+        fresh = next_file(conn, above=self._seen_up_to, skip=skip)
         if fresh:
             return fresh
         top = conn.execute("SELECT MAX(id) FROM lib2_track_files").fetchone()[0] or 0
         self._seen_up_to = max(self._seen_up_to, int(top))
-        row = next_file(conn, below=self._cursor)
+        row = next_file(conn, below=self._cursor, skip=skip)
         if row:
             self._cursor = int(row["id"])
+        else:
+            # the bottom: next pass walks from the top again, for a failure
+            # that's due another go or a file that came back
+            self._cursor = self._seen_up_to + 1
         return row
+
+    def _rest(self, why: str, seconds: float) -> None:
+        self._rest_until = time.time() + seconds
+        self._rest_why = why
+
+    def _unreachable_file(self, row: Dict[str, Any]) -> None:
+        """not reachable from here right now: not the file's fault, the next
+        pass tries again"""
+        self._unreachable[int(row["id"])] = time.time()
+        self.stats["unreachable"] += 1
+        self._miss_streak += 1
+        if self._miss_streak >= UNREACHABLE_STREAK:
+            self._miss_streak = 0
+            self._rest("the music files aren't reachable right now", REST_S)
 
     def step(self) -> bool:
         """analyze one song. False when there was nothing to do or no room"""
+        if self._rest_until > time.time():
+            self.waiting = self._rest_why
+            return False
         why = self.room()
         if why:
             self.waiting = why
@@ -316,7 +371,11 @@ class MusicAnalysisWorker:
         except Exception:  # noqa: BLE001, S110 - the strip is best effort
             pass
         resolve = self._resolve or _default_resolve
-        local = resolve(row["path"]) or row["path"]
+        local = resolve(row["path"])
+        if not local:
+            self._unreachable_file(row)
+            self.current = None
+            return True
         try:
             from core.library_scope import library_scope
             with library_scope(None):
@@ -330,13 +389,26 @@ class MusicAnalysisWorker:
             self.stats["analyzed"] += 1
             if written:
                 self.stats["tags_written"] += 1
+            self._miss_streak = self._fail_streak = 0
             _invalidate_index()
+        except InterruptedError:  # the server is stopping: not the song's fault
+            self._rest("the server is stopping", REST_S)
+            return False
         except Exception as exc:  # noqa: BLE001 - one bad song never stops the job
+            if not resolve(row["path"]):  # the drive went away mid song
+                self._unreachable_file(row)
+                return True
             logger.debug("music analysis failed for track %s: %s", row["track_id"], exc)
             with self.db._get_connection() as conn:
                 save_failure(conn, row["track_id"], row["id"], f"{type(exc).__name__}: {exc}")
                 conn.commit()
             self.stats["failed"] += 1
+            self._fail_streak += 1
+            if self._fail_streak % FAIL_STREAK == 0:
+                # every song failing: ffmpeg gone, a broken drive. rest longer each time
+                rounds = self._fail_streak // FAIL_STREAK
+                self._rest(f"{self._fail_streak} songs in a row failed, resting a while",
+                           min(REST_MAX_S, REST_S * 2 ** (rounds - 1)))
         finally:
             self.current = None
         return True
@@ -407,7 +479,12 @@ class MusicAnalysisWorker:
                 self._sleep(60)
         self.running = False
 
-    def status(self) -> Dict[str, Any]:
+    def _count(self, max_age: float) -> tuple:
+        """(done, failed, total): full counts over the library, so kept a
+        little while (the live strip asks every few seconds)"""
+        c = self._counts
+        if c is not None and max_age > 0 and time.time() - c[0] < max_age:
+            return c[1:]
         from core.analysis.music_analysis import ensure_tables
         ensure_tables(self.db)
         with self.db._get_connection() as conn:
@@ -417,6 +494,12 @@ class MusicAnalysisWorker:
                                   f"AND attempts >= {MAX_ATTEMPTS}").fetchone()[0]
             total = conn.execute(f"SELECT COUNT(*) FROM lib2_track_files f WHERE {_live_file_sql('f')}"
                                  ).fetchone()[0]
+        self._counts = (time.time(), int(done), int(failed), int(total))
+        return self._counts[1:]
+
+    def status(self, max_age: float = 0) -> Dict[str, Any]:
+        """``max_age``: counts this many seconds old will do"""
+        done, failed, total = self._count(max_age)
         elapsed = max(1.0, time.time() - self.stats["started"])
         rate = self.stats["analyzed"] / elapsed * 3600  # songs an hour this session
         left = max(0, int(total) - int(done) - int(failed))
