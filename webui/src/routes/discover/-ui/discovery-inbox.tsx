@@ -125,6 +125,10 @@ export function DiscoveryInbox({
             Dismiss all
           </button>
         ) : null}
+        {/* every show in your area by your artists, not just the inbox's */}
+        <a className="discover-inbox-clear" href="/shows" data-shows-link="">
+          Shows near you
+        </a>
       </div>
       {note ? (
         <p className="discover-inbox-note" role="status">

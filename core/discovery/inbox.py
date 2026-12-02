@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
@@ -242,6 +243,10 @@ def collect_concerts(database, profile_id: int,
     ``country`` keeps it to one country (None reads the setting, '' means
     anywhere)."""
     from core import concerts_client
+    if lookup is None:
+        nearby = _collect_area_concerts(database, profile_id)
+        if nearby is not False:
+            return nearby
     if country is None:
         country = concerts_client.concert_country()
     if lookup is None:
@@ -277,6 +282,41 @@ def collect_concerts(database, profile_id: int,
                 added += 1
     if asked and len(errors) == asked:
         raise SourceFailed(errors[0])
+    return added
+
+
+def _collect_area_concerts(database, profile_id: int):
+    """a profile with an area (shows near you) gets its concerts from that
+    one area search: every artist it watches, owns or plays, not just 25
+    watchlist artists. False when it has no area (the old way runs)"""
+    from core import concerts_client
+    from core.discovery import nearby_shows as N
+    area = N.get_area(database, profile_id)
+    if not area:
+        return False
+    key = concerts_client._cfg("concerts.ticketmaster_api_key")
+    if not key:
+        return None
+    cached = N.cached_events(database, area)
+    fresh_for = N.RETRY_AFTER_S if cached["error"] else N.FRESH_FOR_S
+    if not cached["fetched_at"] or time.time() - float(cached["fetched_at"]) >= fresh_for:
+        N.refresh(database, area, key)        # the inbox refresh is already off the request thread
+        cached = N.cached_events(database, area)
+    if cached["error"] and not cached["events"]:
+        raise SourceFailed(cached["error"])
+    shows = N.matches(cached["events"], N.your_artists(database, profile_id),
+                      include=("watchlist", "library", "listened"))
+    added = 0
+    for show in shows:
+        lead = show["artists"][0]["name"]
+        venue, city = show.get("venue") or "", show.get("city") or ""
+        title = ' · '.join(p for p in (venue, city) if p) or 'Live'
+        if upsert(database, profile_id, 'concert', item_key(lead, show["date"], venue),
+                  title=title, artist_name=lead, item_date=show["date"],
+                  payload={'url': show.get('url') or '', 'venue': venue, 'city': city,
+                           'country': show.get('country') or '', 'country_code': show.get('country_code') or '',
+                           'km': show.get('km'), 'reason': show.get('reason')}):
+            added += 1
     return added
 
 

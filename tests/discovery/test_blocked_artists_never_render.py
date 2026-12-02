@@ -288,6 +288,9 @@ def test_library_radio_route(client, db, monkeypatch):
 
 # Discover GET/POST routes that return no artist, album or track rows to render.
 NOT_A_SURFACE = {
+    '/api/discover/shows/places',            # place names from the geocoder
+    '/api/discover/shows/area',              # the profile's area
+    '/api/discover/shows/refresh',           # starts a search, returns no artists
     '/api/discover/adventurousness',
     '/api/discover/popularity-backfill/status',
     '/api/discover/genre-explorer',          # genre names + counts

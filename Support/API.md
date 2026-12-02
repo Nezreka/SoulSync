@@ -213,6 +213,18 @@ A country's most played songs (Deezer's own country charts, Apple Music's where 
 - `PUT /api/discover/charts/region` `{region}`: the profile's chart country.
 - `POST /api/discover/charts/save` `{region}`: keeps the song chart as a mirrored Deezer playlist of this profile's (`{playlist_id}`), blocked artists left out.
 
+### Shows near you (web UI routes)
+
+Concerts in the profile's area by artists it watches, owns, plays (3+ plays in the last year) or is recommended. One Ticketmaster area search (geoPoint + radius, 12 months ahead) per area every 12 h in the background (30 min after a failure, keeping the last good result). Needs **Discover** (`music.discover`) and a Ticketmaster key.
+
+- `GET /api/discover/shows`: `{area: {label, lat, lon, radius_km, country_code} | null, configured, shows: [{id, date, datetime, title, venue, city, region, km, url, image, artist_name, reason, artists: [{name, reason}]}], fetched_at, error, refreshing, events_in_area}`. `reason` is `watchlist`, `library`, `listened` or `recommended` (the closest wins). Blocked artists are left out.
+- `GET /api/discover/shows/places?q=<city or postal code>`: `{places: [{label, lat, lon, country_code}]}`. Only `q` is sent to the geocoder (Open-Meteo).
+- `PUT /api/discover/shows/area` `{label, lat, lon, radius_km, country_code}` (radius 10 to 400 km), or `{area: null}` to clear. `400` for a point off the map.
+- `POST /api/discover/shows/refresh`: search again now.
+- `GET /api/discover/shows.ics?reason=watchlist,library`: the shows as a calendar file.
+
+With an area set, the inbox's `concert` items come from the area search (watchlist, library and listened artists), not the 25-artist lookup.
+
 ### Further out (web UI routes)
 
 Artists two steps from the profile's taste: who its strongest recommendations are like. Needs **Discover** (`music.discover`).

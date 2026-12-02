@@ -30,6 +30,8 @@ export const shellPageIds = [
   'releases',
   // a country's most played songs and albums (/charts)
   'charts',
+  // concerts near you by artists you care about (/shows)
+  'shows',
   // the player app (/player): its own full-screen shell over the manager
   'player',
 ] as const;
@@ -71,6 +73,7 @@ export const shellRouteManifest: readonly ShellRouteDefinition[] = [
   { pageId: 'calendar', path: '/calendar', kind: 'react' },
   { pageId: 'releases', path: '/releases', kind: 'react' },
   { pageId: 'charts', path: '/charts', kind: 'react' },
+  { pageId: 'shows', path: '/shows', kind: 'react' },
   { pageId: 'player', path: '/player', kind: 'react' },
 ] as const;
 

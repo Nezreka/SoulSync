@@ -2503,6 +2503,98 @@ def discover_further_out():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+# ── shows near you: one area search, every artist you care about (core/discovery/nearby_shows) ──
+
+def _ticketmaster_key():
+    from core import concerts_client
+    return concerts_client._cfg("concerts.ticketmaster_api_key") or None
+
+
+@bp.route('/api/discover/shows', methods=['GET'])
+@requires("music.discover")
+@_hide_blocked({'shows': ARTISTS, 'shows[].artists': NAMES})
+def discover_shows():
+    """shows in the profile's area by artists it watches, owns, plays or is
+    recommended, from the cached area search (refreshed in the background)"""
+    try:
+        from core.discovery import nearby_shows as N
+        out = N.for_profile(get_database(), get_current_profile_id(), _ticketmaster_key())
+        return jsonify({"success": True, **out})
+    except Exception as e:
+        logger.error(f"Error reading shows near you: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@bp.route('/api/discover/shows/places', methods=['GET'])
+@requires("music.discover")
+def discover_show_places():
+    """places matching a city or postal code. only the typed text leaves the server"""
+    try:
+        from core.discovery import nearby_shows as N
+        return jsonify({"success": True, "places": N.geocode(request.args.get('q', ''))})
+    except Exception as e:
+        logger.warning(f"place lookup failed: {e}")
+        return jsonify({"success": False, "error": "Couldn't look that place up"}), 502
+
+
+@bp.route('/api/discover/shows/area', methods=['PUT'])
+@requires("music.discover")
+def discover_set_show_area():
+    """this profile's area: {label, lat, lon, radius_km, country_code}, or {area: null} to clear"""
+    try:
+        from core.discovery import nearby_shows as N
+        body = request.get_json(silent=True) or {}
+        area = None if body.get('area', True) is None else body
+        saved = N.set_area(get_database(), get_current_profile_id(), area)
+        if saved and _ticketmaster_key():
+            N.refresh_if_stale(get_database(), saved, _ticketmaster_key())
+        return jsonify({"success": True, "area": saved})
+    except ValueError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
+    except Exception as e:
+        logger.error(f"Error saving the show area: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@bp.route('/api/discover/shows/refresh', methods=['POST'])
+@requires("music.discover")
+def discover_refresh_shows():
+    try:
+        from core.discovery import nearby_shows as N
+        area = N.get_area(get_database(), get_current_profile_id())
+        key = _ticketmaster_key()
+        if not area or not key:
+            return jsonify({"success": False, "error": "Set your area and a Ticketmaster key first"}), 400
+        return jsonify({"success": True, "started": N.refresh_if_stale(get_database(), area, key, force=True)})
+    except Exception as e:
+        logger.error(f"Error refreshing shows: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@bp.route('/api/discover/shows.ics', methods=['GET'])
+@requires("music.discover")
+@_hide_blocked({'shows': ARTISTS})
+def discover_shows_calendar():
+    """the shows as a calendar file. ?reason=watchlist,library limits them"""
+    try:
+        from flask import Response
+        from core.discovery import nearby_shows as N
+        from core.discovery.blocked import BlockedArtists
+        db = get_database()
+        pid = get_current_profile_id()
+        shows = N.for_profile(db, pid, _ticketmaster_key()).get("shows") or []
+        blocked = BlockedArtists.load(db, pid)
+        shows = [s for s in shows if not blocked.blocks_artist(s)]
+        wanted = {r for r in str(request.args.get('reason') or '').split(',') if r in N.REASONS}
+        if wanted:
+            shows = [s for s in shows if s.get('reason') in wanted]
+        return Response(N.ics(shows), mimetype='text/calendar',
+                        headers={"Content-Disposition": 'attachment; filename="shows-near-you.ics"'})
+    except Exception as e:
+        logger.error(f"Error building the shows calendar: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
 # ── charts: the most played in a country, with movement (core/discovery/charts) ──
 
 @bp.route('/api/discover/charts', methods=['GET'])

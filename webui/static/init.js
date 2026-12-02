@@ -609,6 +609,8 @@ function isPageAllowed(pageId) {
     if (normalizedPageId === 'releases') return isPageAllowed('library');
     // the charts page goes with discover (its shelf lives there)
     if (normalizedPageId === 'charts') return isPageAllowed('discover');
+    // shows near you go with discover too (concerts are discovery)
+    if (normalizedPageId === 'shows') return isPageAllowed('discover');
     if (normalizedPageId === 'label-detail') {
         const ap = normalizeProfilePageList(currentProfile.allowed_pages);
         if (!ap) return true;

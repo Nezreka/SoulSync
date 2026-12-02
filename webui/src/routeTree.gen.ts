@@ -16,6 +16,7 @@ import { Route as WatchlistRouteRouteImport } from './routes/watchlist/route'
 import { Route as ToolsRouteRouteImport } from './routes/tools/route'
 import { Route as SyncRouteRouteImport } from './routes/sync/route'
 import { Route as StatsRouteRouteImport } from './routes/stats/route'
+import { Route as ShowsRouteRouteImport } from './routes/shows/route'
 import { Route as SettingsRouteRouteImport } from './routes/settings/route'
 import { Route as SearchRouteRouteImport } from './routes/search/route'
 import { Route as SampleStudioRouteRouteImport } from './routes/sample-studio/route'
@@ -121,6 +122,11 @@ const SyncRouteRoute = SyncRouteRouteImport.update({
 const StatsRouteRoute = StatsRouteRouteImport.update({
   id: '/stats',
   path: '/stats',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ShowsRouteRoute = ShowsRouteRouteImport.update({
+  id: '/shows',
+  path: '/shows',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SettingsRouteRoute = SettingsRouteRouteImport.update({
@@ -504,6 +510,7 @@ export interface FileRoutesByFullPath {
   '/sample-studio': typeof SampleStudioRouteRoute
   '/search': typeof SearchRouteRoute
   '/settings': typeof SettingsRouteRoute
+  '/shows': typeof ShowsRouteRoute
   '/stats': typeof StatsRouteRoute
   '/sync': typeof SyncRouteRoute
   '/tools': typeof ToolsRouteRoute
@@ -580,6 +587,7 @@ export interface FileRoutesByTo {
   '/sample-studio': typeof SampleStudioRouteRoute
   '/search': typeof SearchRouteRoute
   '/settings': typeof SettingsRouteRoute
+  '/shows': typeof ShowsRouteRoute
   '/stats': typeof StatsRouteRoute
   '/sync': typeof SyncRouteRoute
   '/tools': typeof ToolsRouteRoute
@@ -661,6 +669,7 @@ export interface FileRoutesById {
   '/sample-studio': typeof SampleStudioRouteRoute
   '/search': typeof SearchRouteRoute
   '/settings': typeof SettingsRouteRoute
+  '/shows': typeof ShowsRouteRoute
   '/stats': typeof StatsRouteRoute
   '/sync': typeof SyncRouteRoute
   '/tools': typeof ToolsRouteRoute
@@ -743,6 +752,7 @@ export interface FileRouteTypes {
     | '/sample-studio'
     | '/search'
     | '/settings'
+    | '/shows'
     | '/stats'
     | '/sync'
     | '/tools'
@@ -819,6 +829,7 @@ export interface FileRouteTypes {
     | '/sample-studio'
     | '/search'
     | '/settings'
+    | '/shows'
     | '/stats'
     | '/sync'
     | '/tools'
@@ -899,6 +910,7 @@ export interface FileRouteTypes {
     | '/sample-studio'
     | '/search'
     | '/settings'
+    | '/shows'
     | '/stats'
     | '/sync'
     | '/tools'
@@ -980,6 +992,7 @@ export interface RootRouteChildren {
   SampleStudioRouteRoute: typeof SampleStudioRouteRoute
   SearchRouteRoute: typeof SearchRouteRoute
   SettingsRouteRoute: typeof SettingsRouteRoute
+  ShowsRouteRoute: typeof ShowsRouteRoute
   StatsRouteRoute: typeof StatsRouteRoute
   SyncRouteRoute: typeof SyncRouteRoute
   ToolsRouteRoute: typeof ToolsRouteRoute
@@ -1040,6 +1053,13 @@ declare module '@tanstack/react-router' {
       path: '/stats'
       fullPath: '/stats'
       preLoaderRoute: typeof StatsRouteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/shows': {
+      id: '/shows'
+      path: '/shows'
+      fullPath: '/shows'
+      preLoaderRoute: typeof ShowsRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings': {
@@ -1703,6 +1723,7 @@ const rootRouteChildren: RootRouteChildren = {
   SampleStudioRouteRoute: SampleStudioRouteRoute,
   SearchRouteRoute: SearchRouteRoute,
   SettingsRouteRoute: SettingsRouteRoute,
+  ShowsRouteRoute: ShowsRouteRoute,
   StatsRouteRoute: StatsRouteRoute,
   SyncRouteRoute: SyncRouteRoute,
   ToolsRouteRoute: ToolsRouteRoute,

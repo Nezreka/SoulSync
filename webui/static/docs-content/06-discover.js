@@ -143,6 +143,14 @@ Stations turn an artist into endless radio. **Library Radio**, the first card, d
 
 New & Missing opens with your inbox: new releases from artists you watch, what's coming out, and concerts. Concerts need a Ticketmaster key; set **Concerts near you** in Settings, Connections (the Concerts service) (two letters, like US) to keep them to your country.
 
+## Shows near you
+
+**Shows near you** (the link in the inbox header, or /shows) lists every concert in your area by an artist you care about: the ones you watch, own, play, and are recommended. Each show says why it's there, how far it is, and links to tickets. Filter by reason, and **Add to calendar** downloads the list as a calendar file.
+
+Set your area once: type a city or postal code, pick the place, and choose how far you'll go (25 to 400 km). Only what you type is looked up (by the Open-Meteo geocoder), never your location or IP address. The area is yours alone on a shared server.
+
+SoulSync makes one Ticketmaster search for the whole area (a point and a radius) every 12 hours, in the background, instead of one search per artist, so every artist counts. A show only counts when the artist is on its bill, so tribute nights and festivals that merely mention them stay out. Once you set an area, the inbox's concerts come from it too: shows by artists you watch, own or play. Needs a Ticketmaster key (Settings, Connections, the Concerts service).
+
 ## ListenBrainz Playlists
 
 If ListenBrainz is configured, the Discover page also shows personalized playlists generated from your listening history: Created For You, Your Playlists, and Collaborative playlists.
