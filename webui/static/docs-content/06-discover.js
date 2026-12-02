@@ -19,6 +19,8 @@ The hero showcases **recommended artists** based on your library. Each slide say
 ![Featured artist hero slider](disc-hero.jpg)
 
 **Adventurousness dial**: drag it from safe to deep cuts and the recommended artists re-rank live. The dial is yours alone: on a shared server, turning it changes your Discover and nobody else's. A profile that never touched it follows the default an admin sets in Settings, Discovery.
+
+**Further out**: artists one step past your recommendations, each labelled with the recommendations that lead there ("Via Soen, Karnivool"). On the safe end of the dial it only shows artists two or more of your recommendations point to; turned up, it reaches into the long tail, least popular first, and shows more. Artists you own, watch or are already recommended never show, and neither do blocked artists or genres. It builds in the background from your strongest recommendations, using the same lookup as the Similar Artists worker (and pauses with it), and refreshes weekly.
 `
         },
         {

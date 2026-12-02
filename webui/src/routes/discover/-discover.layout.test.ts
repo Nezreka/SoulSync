@@ -31,6 +31,8 @@ describe('the section order', () => {
       'adv-wave',
       'listening-recs-section',
       'recommended-artists-section',
+      // NEW: the second hop, right under the two shelves it starts from
+      'further-out',
       'discover-bylt-sections',
       // NEW since the port: the SoulSync network's weekly charts (MetaSync),
       // first in New & Missing because they are this week's news.

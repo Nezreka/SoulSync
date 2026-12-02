@@ -35,6 +35,7 @@ const SECTION_LABELS: Record<DiscoverSectionId, string> = {
   'deezer-editorial': 'Deezer Editorial',
   'sin-charts': 'SoulSync Charts',
   'top-charts': 'Top in your country',
+  'further-out': 'Further out',
   'build-a-playlist': 'Build a Playlist',
 };
 

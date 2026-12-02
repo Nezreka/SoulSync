@@ -33,6 +33,7 @@ SECTION_IDS = (
     'adv-wave',
     'listening-recs-section',
     'recommended-artists-section',
+    'further-out',
     'discover-bylt-sections',
     # new-missing: the network's charts, fresh releases and collection gaps
     'sin-charts',
@@ -63,6 +64,7 @@ DEFAULT_ZONE = {
     'adv-wave': 'for-you',
     'listening-recs-section': 'for-you',
     'recommended-artists-section': 'for-you',
+    'further-out': 'for-you',
     'discover-bylt-sections': 'for-you',
     'sin-charts': 'new-missing',
     'top-charts': 'new-missing',

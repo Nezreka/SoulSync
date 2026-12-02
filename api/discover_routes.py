@@ -2472,6 +2472,37 @@ def reset_discovery_taste():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+# ── further out: artists two steps from your taste (core/discovery/further_out) ──
+
+@bp.route('/api/discover/further-out', methods=['GET'])
+@requires("music.discover")
+@_hide_blocked({'artists': ARTISTS, 'artists[].explanation.seeds': NAMES, 'artists[].via': NAMES})
+def discover_further_out():
+    """artists your recommendations are like, each "via" the ones that lead
+    there. the dial decides the reach. fetched again weekly in the background"""
+    try:
+        from core.discovery import further_out as F
+        from core.discovery.cold_start import owned_names
+        db = get_database()
+        pid = get_current_profile_id()
+        started = F.refresh_if_stale(db, pid, lambda: F.musicmap_fetcher(_spotify_client))
+        level = _profile_dial()
+        artists = F.read(db, pid, level, owned=lambda names: owned_names(db, names))
+        source = _get_active_discovery_source()
+        for a in artists:
+            a["artist_id"] = {
+                'spotify': a.get("spotify_artist_id"), 'deezer': a.get("deezer_artist_id"),
+                'musicbrainz': a.get("musicbrainz_artist_id"),
+            }.get(source) or a.get("itunes_artist_id")
+            a["source"] = source
+            a["explanation"] = _explanation('via', a["via"], _consensus_confidence(len(a["via"])))
+        return jsonify({"success": True, "artists": artists, "source": source, "count": len(artists),
+                        "refreshing": started or F.is_running(pid), "level": level})
+    except Exception as e:
+        logger.error(f"Error reading further out: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
 # ── charts: the most played in a country, with movement (core/discovery/charts) ──
 
 @bp.route('/api/discover/charts', methods=['GET'])

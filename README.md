@@ -470,6 +470,7 @@ A personal front page shaped by your library, your listening and your watchlist.
 
 - **Start Here**: a "next best move" card plus zones for *For You*, *New & Missing*, *Your Taste Map* and *Browse & Build*.
 - **Your Mixes**: *Fresh Tape* (new from artists you follow), *The Archives* (your Spotify Discover Weekly, refreshed weekly), *Hidden Gems*, *Popular Picks*, *Discovery Shuffle*, *Your Listening Mix*, and decade *Time Machine* mixes. Download or sync any of them to your server.
+- **Further out**: artists one step past your recommendations, each saying which of them it comes via. The adventurousness dial sets how far it reaches.
 - **Build a mix**: describe a mix once (seed artists, genres, tags, genres it never has, years, deep cuts, and how much comes from your library, discovery, trending, new releases, your recent listening and your country's chart) and it renews itself daily, weekly on a set day and hour, or on any automation trigger. One-tap starters fill it in from your own listening.
 - **A full Discover from day one**: a new profile sees trending picks from Deezer's genre charts, SoulSync Charts and Beatport, each saying where it came from, plus a banner to connect ListenBrainz or Last.fm or **pick five artists you love**. Picks seed that profile's recommendations straight away instead of waiting for a scan.
 - **Adventurousness dial**: drag from "safe" to "deep cuts" and the recommendations re-rank live. Each profile has its own dial; one that never turned it follows the default set in Settings.

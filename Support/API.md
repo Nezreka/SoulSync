@@ -213,6 +213,12 @@ A country's most played songs (Deezer's own country charts, Apple Music's where 
 - `PUT /api/discover/charts/region` `{region}`: the profile's chart country.
 - `POST /api/discover/charts/save` `{region}`: keeps the song chart as a mirrored Deezer playlist of this profile's (`{playlist_id}`), blocked artists left out.
 
+### Further out (web UI routes)
+
+Artists two steps from the profile's taste: who its strongest recommendations are like. Needs **Discover** (`music.discover`).
+
+- `GET /api/discover/further-out`: `{artists: [{artist_name, artist_id, spotify_artist_id, deezer_artist_id, itunes_artist_id, musicbrainz_artist_id, image_url, genres, popularity, via: [names], occurrence_count, explanation: {kind: "via", seeds}}], source, refreshing, level}`. The adventurousness dial (`level`) sets the reach: below 0.35 only artists two or more recommendations point to (unless none are), more artists and the less popular first as it rises (8 to 24). Owned, watched, already recommended and blocked artists are left out. Fetched again weekly in the background (`refreshing`), paused while the Similar Artists worker is.
+
 ### Mix recipes (web UI routes)
 
 Renewable mixes a profile describes once. Needs **Discover** (`music.discover`). A recipe is `{name, seeds, genres, tags, related_artists, exclude_tags, deep_cuts, year_from, year_to, mix, length, schedule, weekday, hour}`:
