@@ -624,7 +624,7 @@ class ListeningStatsWorker:
     def _unscrobbled(self, flag, scope, since, limit):
         conn = self.db._get_connection()
         try:
-            sql = (f"SELECT id, title, artist, album, played_at FROM listening_history "
+            sql = (f"SELECT id, title, artist, album, played_at, lib2_track_id FROM listening_history "
                    f"WHERE {flag} = 0 AND scrobble_eligible = 1 AND {scope}")
             params = []
             if since:
@@ -648,14 +648,91 @@ class ListeningStatsWorker:
             conn.close()
 
     @staticmethod
-    def _as_listens(rows):
-        return [{
-            'artist': r[2] or '',
-            'track': r[1] or '',
-            'album': r[3] or '',
-            # stored utc; the clients read a bare time as local
-            'timestamp': _play_epoch(r[4]),
-        } for r in rows if _play_epoch(r[4])]
+    def _as_listens(rows, extras=None):
+        extras = extras or {}
+        out = []
+        for r in rows:
+            if not _play_epoch(r[4]):
+                continue
+            listen = {
+                'artist': r[2] or '',
+                'track': r[1] or '',
+                'album': r[3] or '',
+                # stored utc; the clients read a bare time as local
+                'timestamp': _play_epoch(r[4]),
+            }
+            if extras.get(r[0]):
+                listen['additional_info'] = extras[r[0]]
+            out.append(listen)
+        return out
+
+    def _listen_ids(self, rows):
+        """{history id: additional_info} for listenbrainz: the musicbrainz ids,
+        isrc, length and track number of the library track each play is
+        linked to. only when the play really is that track (its title and an
+        artist agree): a wrong id would file the play under another song in
+        the person's listenbrainz stats"""
+        from core.library2.importer import normalize_name
+        from core.library2.title_match import title_fold
+        linked = {r[0]: r for r in rows if len(r) > 5 and r[5]}
+        if not linked:
+            return {}
+        ids = sorted({int(r[5]) for r in linked.values()})
+        meta = {}
+        conn = self.db._get_connection()
+        try:
+            for i in range(0, len(ids), 400):
+                chunk = ids[i:i + 400]
+                marks = ','.join('?' * len(chunk))
+                for row in conn.execute(
+                        f"SELECT t.id, t.title, t.track_number, t.duration, t.isrc, t.musicbrainz_id, "
+                        f"al.musicbrainz_id, al.musicbrainz_release_group_id, ar.name, ar.musicbrainz_id "
+                        f"FROM lib2_tracks t JOIN lib2_albums al ON al.id = t.album_id "
+                        f"JOIN lib2_artists ar ON ar.id = al.primary_artist_id WHERE t.id IN ({marks})",
+                        chunk).fetchall():
+                    meta[int(row[0])] = {'title': row[1], 'number': row[2], 'duration': row[3], 'isrc': row[4],
+                                         'recording': row[5], 'release': row[6], 'group': row[7],
+                                         'artists': [(row[8], row[9])]}
+                for tid, name, mbid in conn.execute(
+                        f"SELECT ta.track_id, a.name, a.musicbrainz_id FROM lib2_track_artists ta "
+                        f"JOIN lib2_artists a ON a.id = ta.artist_id WHERE ta.track_id IN ({marks}) "
+                        f"ORDER BY ta.track_id, CASE ta.role WHEN 'primary' THEN 0 ELSE 1 END, ta.position",
+                        chunk).fetchall():
+                    m = meta.get(int(tid))
+                    if m is not None and (name, mbid) not in m['artists']:
+                        m['artists'].append((name, mbid))
+        except Exception as e:  # noqa: BLE001 - no ids is a plain listen, never a lost one
+            logger.debug("listen ids lookup failed: %s", e)
+            return {}
+        finally:
+            conn.close()
+        out = {}
+        for hid, r in linked.items():
+            m = meta.get(int(r[5]))
+            if not m or title_fold(m['title'] or '') != title_fold(r[1] or ''):
+                continue
+            played_by = normalize_name(r[2] or '')
+            if not any(n and normalize_name(n) and normalize_name(n) in played_by for n, _ in m['artists']):
+                continue
+            info = {}
+            if m['recording']:
+                info['recording_mbid'] = str(m['recording'])
+            if m['release']:
+                info['release_mbid'] = str(m['release'])
+            if m['group']:
+                info['release_group_mbid'] = str(m['group'])
+            artist_mbids = [str(mb) for _, mb in m['artists'] if mb]
+            if artist_mbids:
+                info['artist_mbids'] = artist_mbids
+            if m['isrc']:
+                info['isrc'] = str(m['isrc'])
+            if m['duration']:
+                info['duration_ms'] = int(m['duration'])
+            if m['number']:
+                info['tracknumber'] = int(m['number'])
+            if info:
+                out[hid] = info
+        return out
 
     def _scrobble_pile(self, scope, *, lb_token=None, lb_base_url=None, lb_since=None,
                        lastfm_session=None, lastfm_since=None, label=''):
@@ -668,7 +745,8 @@ class ListeningStatsWorker:
                     # a profile on its own listenbrainz server names it; the admin's comes from config
                     lb_client = (ListenBrainzClient(token=lb_token, base_url=lb_base_url) if lb_base_url
                                  else ListenBrainzClient(token=lb_token))
-                    if lb_client.is_authenticated() and lb_client.submit_listens(self._as_listens(rows)):
+                    listens = self._as_listens(rows, self._listen_ids(rows))
+                    if lb_client.is_authenticated() and lb_client.submit_listens(listens):
                         self._mark_scrobbled('scrobbled_listenbrainz', [r[0] for r in rows])
                         logger.info(f"Scrobbled {len(rows)} events to ListenBrainz ({label})")
                 except Exception as e:

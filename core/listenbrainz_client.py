@@ -138,6 +138,11 @@ class ListenBrainzClient:
             }
             if listen.get('album'):
                 track_metadata['release_name'] = listen['album']
+            # who sent it, and the ids that pin it to one recording when the
+            # caller knows them for sure
+            info = {k: v for k, v in (listen.get('additional_info') or {}).items() if v not in (None, '', [])}
+            info['submission_client'] = 'SoulSync'
+            track_metadata['additional_info'] = info
 
             payload_listens.append({
                 'listened_at': ts,

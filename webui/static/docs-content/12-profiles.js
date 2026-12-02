@@ -385,7 +385,7 @@ Your own plays can scrobble to your own accounts, from the moment you turn it on
 - **ListenBrainz**: once your token is connected, flip **Scrobble your plays to ListenBrainz**
 - **Last.fm**: **Sign in** under the Last.fm row. Writing scrobbles needs you to sign in to Last.fm once (reading them only needed your username). This needs the admin to have added a Last.fm API key and secret in Settings.
 
-Your plays never go to the admin's accounts, and the admin's never go to yours.
+Your plays never go to the admin's accounts, and the admin's never go to yours. A play sent to ListenBrainz carries the song's MusicBrainz ids (recording, release, release group and artists), its ISRC, length and track number from your library, so ListenBrainz files it under exactly that recording. They're only sent when the play really is the library song it's linked to (its title and an artist agree); otherwise it goes as a plain listen.
 
 When the web player starts a song, your accounts show it as **now playing**. A play is sent as soon as it counts as a scrobble (half the song or 4 minutes, whichever comes first) rather than in the next 5-minute batch; if a service is down, the batch tries again later.
 `
