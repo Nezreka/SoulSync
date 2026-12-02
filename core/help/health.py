@@ -884,6 +884,12 @@ def run_health(fresh: bool = False) -> dict:
         return result
 
 
+def last_findings() -> List[dict]:
+    """the findings of the last run, never a new one (Problems links to them)"""
+    cached = _cache.get("result")
+    return list(cached.get("findings") or []) if cached else []
+
+
 _bg_running = threading.Event()
 
 

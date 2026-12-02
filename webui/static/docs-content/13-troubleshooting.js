@@ -125,6 +125,7 @@ Logs live in the \`logs/\` directory (in Docker: \`/app/logs/\`):
 | \`post_processing.log\` | Download post-processing activity |
 | \`acoustid.log\` | AcoustID fingerprinting activity |
 | \`source_reuse.log\` | Source reuse / download source decisions |
+| \`app.jsonl\` | The app log again, one JSON line each, with a request id, a job id and a fingerprint. What **Problems** reads |
 
 **Settings → System → Logs** streams live logs with real-time operational diagnostics, so you can watch activity as it happens without SSHing into the box.
 
@@ -136,6 +137,18 @@ Logs live in the \`logs/\` directory (in Docker: \`/app/logs/\`):
 Admins can download every log from the **Logs** tile in the Help panel, or with the **Download** button on Settings › System › Logs. The list shows each log with its older copies (\`app.log.1\`, \`.2\`, \`.3\`), how big each one is and when it was last written. Download one file, one log with all its older copies, or everything as one zip with a README that says what is inside.
 
 **Remove secrets** is on by default: every line has its keys and tokens removed as it downloads. Turning it off asks you once first, because raw logs can contain API keys and tokens.
+
+## Problems
+
+**Problems** in the Help panel (admins, under **Get help**) reads the log for you. The same warning or error is one problem however often it happens, with how many times, when it first and last happened, and the latest line. When a Health check or an article explains it, the problem says why and links there.
+
+- **Show lines** lists every line of that problem with its stack. A line's **req** chip shows everything that one web request wrote, its **job** chip everything that one download, automation run, repair job or enrichment item wrote, so you can see what led up to it.
+- **Mark reviewed** moves it to **Reviewed**. If it happens again after that, it's back in **Open**, marked **Back after review**.
+- Errors in the browser, a page that crashed or a promise nobody caught, are sent to the server and show up here too, with the profile's name and the page, never the address bar's query. They also go out with **Report a problem**.
+
+## Copy prompt
+
+**Copy prompt** puts a ready-made prompt for an AI helper on your clipboard: your version, the open problems, and links into the help pages it can read. The links carry their own token, never your API key. It only reads the help pages (problems, health, diagnostics, log lines with secrets removed), it can't change anything, and it stops working after an hour, when you make a new prompt, or when you press **Stop the links now**.
 `
         },
         {
@@ -186,6 +199,8 @@ Every line is a switch, and the preview under it is exactly the text that gets s
 | Folder paths | yes | turn it off if your paths show your name |
 | Last 200 log lines | yes | from \`app.log\`, secrets removed |
 | Recent errors only | no | the errors from the last 24 hours, secrets removed |
+| Problems | yes | the open problems from **Problems**: how often, when, the latest line |
+| Browser errors | yes | errors pages hit in the browser in the last 24 hours, with the profile's name |
 | Attach full logs (zip) | no | every log as a zip, downloaded beside the bundle |
 
 Secrets show as \`***\` so you can see the redaction happened. API keys, tokens, passwords and logins inside URLs are removed from settings, from every log line and from the whole text at the end.

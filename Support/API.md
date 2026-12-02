@@ -131,7 +131,7 @@ What the server is doing is the admin's. A member's session is refused (`403`) t
 - `GET /api/system/stats` (downloads across the server, speed, uptime, memory) and its push, `dashboard:stats`, which only the admins' sockets get
 - `GET /api/repair/progress`, `GET /api/video/health`, `GET /api/video/bulk/status`
 - the enrichment workers, music and video: every `/api/enrichment/*` and `/api/video/enrichment/*` route (status, breakdown, unmatched, priority, pause, resume, retry), `GET /api/soulid/status`, `GET /api/hydrabase-worker/status`, and the `enrichment:<worker>` pushes, which only the admins' sockets get (`enrichment:repair` stays everyone's, the Tools page reads it)
-- the diagnostics: `GET /api/debug-info`, `GET /api/logs/tail`, `/api/settings/log-level`, `/api/help/health`, `/api/help/bundle`, `/api/help/logs*`
+- the diagnostics: `GET /api/debug-info`, `GET /api/logs/tail`, `/api/settings/log-level`, `/api/help/health`, `/api/help/bundle`, `/api/help/logs*`, `/api/help/problems*`, `/api/help/events`, `/api/help/triage`
 - the spotify ban and the api rates: `GET /api/spotify/rate-limit-status`, `GET /api/rate-monitor/history/<service>`, and the `rate-monitor:update` push, which only the admins' sockets get
 - the background tasks and the outage pauses: `GET /api/system/tasks`, `POST /api/system/tasks/clear-stuck`, `GET /api/rate-monitor/outages`, `POST /api/rate-monitor/outages/<service>/resume`
 
@@ -369,6 +369,18 @@ Every write is a JSON `POST` or a `PUT`; a form post answers `415`.
 - `POST /api/database/bundle/upload/<id>/check` `{}`: check it in the background. Every file is unpacked and checked against its size and sha256 in the manifest, the zip may hold nothing the manifest doesn't list, each database runs `PRAGMA quick_check` and is refused when its schema is newer than this install's, and the key is tried on the saved logins (a key in the zip that doesn't open them is refused). A refused upload is deleted. `plan` says what would change: `kind` (`bundle`, or `single` for one database file), `created`, `app_version`, `databases` (`name`, `label`, `incoming` and `current` sizes and schema versions), `artwork` (file counts), `key` (`status`: `included`, `matches`, `missing`, `none`, `no_music`, with `message`) and `video_restore_pending`.
 - `POST /api/database/bundle/upload/<id>/apply` `{confirm: true}`: a full backup is staged beside the music database and swapped in at the next start, before anything opens a database. What is there is kept as `<file>.pre-restore_<stamp>` (databases with their `-wal` and `-shm`, artwork folders, the key file when the backup has one; the newest three kept). All or nothing: a move that fails puts everything back. A music database on its own takes the restore that already exists (hot, `restored_from`, `safety_backup`); a video one is staged the video way. Restart SoulSync to finish: `restart_needed`.
 - `DELETE /api/database/bundle/upload/<id>`: drop an upload. `DELETE /api/database/bundle/staged`: cancel a staged restore.
+
+### Problems, structured logs and help links (web UI routes, admins only)
+
+Next to `app.log` SoulSync writes `app.jsonl` (10 MB x 2 backups): one JSON object a line, `{ts, level, logger, msg, req, job, fp, err?, src?}`, redacted like `app.log`. `req` is the request id (also sent back as the `X-Request-ID` header; a sane `X-Request-ID` from a proxy is kept), `job` names the work it came from (`auto-<id>-…`, `dl-<task>`, `repair-<job>-…`, `<worker>-<type>.<id>-…`, `video-enrich-<service>-…`), `fp` is 12 hex chars of sha1 over the logger and the message with numbers, ids, quoted text, paths and urls taken out, `err` is the stack cut to 15 frames, `src` is `browser` for a browser error.
+
+- `GET /api/help/problems`: warnings and errors grouped by `fp`, open first then newest. `{problems: [{fp, level, logger, src, count, first, last, msg, err, req, job, profile?, state: "open"|"back"|"reviewed", reviewed_at, hint: {id, why, doc?, health?: {id, title, severity}} | null}], open, reviewed, total, structured}`. `back` means it happened again after it was marked reviewed.
+- `POST /api/help/problems/<fp>/review` marks one reviewed, `DELETE` takes the mark off. The marks live in `.problems-reviewed.json` in the log folder.
+- `GET /api/help/events` `?fp= &req= &job= &level= (the lowest) &src=browser|server &q= &limit= (1000 at most)`: the matching lines, newest first.
+- `POST /api/help/client-errors` (any signed-in profile) `{kind: "error"|"rejection"|"react", message, stack?, page, source?}`: a browser error into the log at ERROR with `src: "browser"` and the profile's name. Query strings and fragments are dropped, 20 a client and 120 in all every 5 minutes (`429` past that), the same error inside a minute is counted, not logged again (`202 {logged: false}`).
+- `POST /api/help/triage`: a new help link token (the last one stops working) and `{text, expires_at, open}`, the prompt Copy prompt puts on the clipboard. `GET` says whether one is live, `DELETE` ends it now.
+
+A help link's token rides as `?help_token=` (or `X-Help-Token`). It opens only `GET`/`HEAD` under `/api/help/`, never `/api/help/triage` or `/api/help/client-errors`, never `raw=1`, and never with an API key, a device token or an `Authorization` header (`400`). Anywhere else it gets `403 help_token_scope`; expired or replaced, `401 help_token_expired`. It lasts an hour, only its hash is kept in memory (a restart ends it), and the log redaction blanks it.
 
 ### AcoustID account linking (web UI routes, admins only)
 

@@ -343,6 +343,44 @@ app.config['SEND_FILE_MAX_AGE_DEFAULT'] = 0 if DEV_STATIC_NO_CACHE else 31536000
 from core.http_compression import install as _install_compression
 _install_compression(app)
 
+
+# --- request ids + help links (the first before_request hooks) ---
+# every log line written while a request runs carries its id
+# (utils/log_context, the structured log in app.jsonl), and the response
+# says it in X-Request-ID, so "it failed at 10:02" finds its lines.
+from utils import log_context as _log_context
+
+
+@app.before_request
+def _start_request_log_id():
+    rid = _log_context.clean_request_id(request.headers.get('X-Request-ID')) or _log_context.new_id()
+    g.request_id = rid
+    g._log_req_token = _log_context.set_request_id(rid)
+
+
+@app.after_request
+def _send_request_log_id(response):
+    rid = g.get('request_id')
+    if rid:
+        response.headers.setdefault('X-Request-ID', rid)
+    return response
+
+
+@app.teardown_request
+def _end_request_log_id(_exc=None):
+    token = g.pop('_log_req_token', None)
+    if token is not None:
+        _log_context.reset_request_id(token)
+
+
+# a help link's token (core/help/triage.py) opens GET /api/help/* and
+# nothing else. checked here, ahead of every other gate, so a token on any
+# other route is refused before anything looks at it.
+@app.before_request
+def _help_link_gate():
+    from core.help.triage import gate
+    return gate()
+
 _MIGRATION_BLOCKED_ENDPOINTS = frozenset({
     'start_download', 'start_matched_download', 'process_wishlist_api',
     'enriched_start', 'manual_start',
@@ -957,7 +995,7 @@ def _connect_port_gate():
     from core.connect.rendezvous import CONNECT_ENVIRON_KEY
     if not request.environ.get(CONNECT_ENVIRON_KEY):
         return None
-    if g.get('device_auth') or request.method == 'OPTIONS':
+    if g.get('device_auth') or g.get('help_link_auth') or request.method == 'OPTIONS':
         return None
     if request.path.startswith(_CONNECT_OPEN_PREFIXES):
         return None
@@ -1002,8 +1040,8 @@ def _enforce_login():
     reach the page shell + the login flow + the key-authed public API."""
     if not _require_login_enabled():
         return
-    if g.get('device_auth'):
-        return  # a paired device, answered by _device_token_gate
+    if g.get('device_auth') or g.get('help_link_auth'):
+        return  # a paired device or a help link, answered by their own gates
     # API keys are admin-minted: a valid key gets the same trust as the
     # /api/v1/* path exemption, so key-authed callers without cookie sessions
     # (e.g. the Companion extension's <img> tags on /api/image-proxy) pass.
@@ -1042,8 +1080,8 @@ def _enforce_launch_pin():
     # owns the gate and this no-ops.
     if _require_login_enabled():
         return
-    if g.get('device_auth'):
-        return  # a paired device, answered by _device_token_gate
+    if g.get('device_auth') or g.get('help_link_auth'):
+        return  # a paired device or a help link, answered by their own gates
     try:
         require_pin = bool(config_manager.get('security.require_pin_on_launch', False)) if config_manager else False
     except Exception:
@@ -1111,8 +1149,8 @@ app.config[_PERM_GATE_FLAG] = True
 @app.before_request
 def _set_profile_context():
     """Set g.profile_id from session for every request"""
-    if g.get('device_auth'):
-        return  # a paired device, answered by _device_token_gate
+    if g.get('device_auth') or g.get('help_link_auth'):
+        return  # a paired device or a help link, answered by their own gates
     g.request_start_monotonic = time.perf_counter()
     g.request_start_cpu = time.thread_time()
 

@@ -7,6 +7,7 @@ from typing import Optional, Dict, Any
 from datetime import datetime, timedelta
 from core.text.title_match import numbers_conflict
 from utils.logging_config import get_logger
+from utils.log_context import item_ident, with_job
 from database.music_database import MusicDatabase
 from core.qobuz_client import _qobuz_is_rate_limited
 from core.worker_utils import idle_backoff_seconds, interruptible_sleep
@@ -329,6 +330,7 @@ class QobuzWorker:
             if conn:
                 conn.close()
 
+    @with_job("qobuz", item_ident)
     def _process_item(self, item: Dict[str, Any]):
         """Process a single item (artist, album, or track)"""
         try:

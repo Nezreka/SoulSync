@@ -305,6 +305,107 @@ export function allLogsURL(raw = false): string {
   return appURL(`/api/help/logs/download-all${raw ? '?raw=1' : ''}`);
 }
 
+// ── problems (admin; core/help/problems.py) ─────────────────────────────
+
+export type ProblemLevel = 'WARNING' | 'ERROR' | 'CRITICAL';
+/** open: never reviewed. back: it happened again after the mark */
+export type ProblemState = 'open' | 'back' | 'reviewed';
+
+export interface ProblemHint {
+  id: string;
+  /** one plain sentence: what it usually means */
+  why: string;
+  /** a docs article id */
+  doc?: string;
+  /** the Health finding that explains it, when Health has one right now */
+  health?: { id: string; title: string; severity: Severity };
+}
+
+export interface Problem {
+  /** 12 hex chars: sha1 of the logger and the message with ids, numbers, paths and quotes taken out */
+  fp: string;
+  level: ProblemLevel;
+  logger: string;
+  src: 'server' | 'browser';
+  count: number;
+  first: string;
+  last: string;
+  /** the latest line */
+  msg: string;
+  err?: string | null;
+  req?: string | null;
+  job?: string | null;
+  profile?: string;
+  state: ProblemState;
+  reviewed_at?: string | null;
+  hint?: ProblemHint | null;
+}
+
+export interface ProblemsList {
+  problems: Problem[];
+  open: number;
+  reviewed: number;
+  total: number;
+  /** false until SoulSync has written app.jsonl */
+  structured: boolean;
+}
+
+export interface LogLine {
+  ts: string;
+  level: string;
+  logger: string;
+  msg: string;
+  req?: string;
+  job?: string;
+  fp?: string;
+  err?: string;
+  src?: string;
+  profile?: string;
+  page?: string;
+}
+
+export interface LineFilter {
+  fp?: string;
+  req?: string;
+  job?: string;
+  level?: string;
+  q?: string;
+  limit?: number;
+}
+
+export function getProblems(signal?: AbortSignal): Promise<Result<ProblemsList>> {
+  return request<ProblemsList>('/api/help/problems', { signal });
+}
+
+export function reviewProblem(
+  fp: string,
+  reviewed: boolean,
+): Promise<Result<{ fp: string; reviewed_at: string | null }>> {
+  return request(`/api/help/problems/${encodeURIComponent(fp)}/review`, {
+    method: reviewed ? 'POST' : 'DELETE',
+  });
+}
+
+export function getLogLines(
+  filter: LineFilter,
+  signal?: AbortSignal,
+): Promise<Result<{ lines: LogLine[]; count: number }>> {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(filter)) if (v !== undefined && v !== '') q.set(k, String(v));
+  return request(`/api/help/events?${q}`, { signal });
+}
+
+/** a new help link token (the last one stops working) and the prompt text */
+export function makeTriagePrompt(): Promise<
+  Result<{ text: string; expires_at: string; open: number }>
+> {
+  return request('/api/help/triage', { method: 'POST' });
+}
+
+export function revokeTriage(): Promise<Result<{ success: boolean }>> {
+  return request('/api/help/triage', { method: 'DELETE' });
+}
+
 // ── saving files ────────────────────────────────────────────────────────
 
 /** a download the server streams: the browser saves it, the page stays */

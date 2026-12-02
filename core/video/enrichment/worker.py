@@ -14,6 +14,7 @@ import time
 
 from utils.logging_config import get_logger
 from core.item_clock import ItemClock
+from utils.log_context import with_job
 
 logger = get_logger("video_enrichment.worker")
 
@@ -114,6 +115,7 @@ class VideoEnrichmentWorker:
                 self.current_item = None
                 self._stop.wait(10.0)                # nothing to do — back off
 
+    @with_job("video-enrich", lambda self, *a, **k: getattr(self, "service", ""))
     def process_one(self) -> bool:
         """Process a single item. Returns True if one was processed."""
         if self.is_ratings:

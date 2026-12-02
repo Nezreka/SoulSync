@@ -151,6 +151,10 @@ def is_admin_request() -> bool:
     from flask import g, has_request_context, session
 
     if has_request_context():
+        # a help link's token (core/help/triage.py): its gate already held
+        # the request to a GET under /api/help/, so admin here means that
+        if g.get('help_link_auth'):
+            return True
         try:
             from core.settings import config_manager
             req_login = bool(config_manager.get('security.require_login', False)) if config_manager else False

@@ -30,6 +30,7 @@ from core.library2.duplicate_review import NEEDS_YOU_SQL as _NEEDS_YOU_SQL
 from core.repair_jobs import get_all_jobs
 from core.repair_jobs.base import JobContext, JobResult, RepairJob
 from utils.logging_config import get_logger
+from utils.log_context import with_job
 
 logger = get_logger("repair_worker")
 
@@ -1711,6 +1712,7 @@ class RepairWorker:
 
         logger.info("Repair worker thread finished")
 
+    @with_job("repair", lambda self, job_id, *a, **k: job_id)
     def _run_job(self, job_id: str, forced: bool = False):
         """Execute a single job and record the run.
 

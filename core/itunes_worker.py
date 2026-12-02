@@ -8,6 +8,7 @@ from typing import Optional, Dict, Any, List
 from datetime import datetime, timedelta
 from core.text.title_match import numbers_conflict
 from utils.logging_config import get_logger
+from utils.log_context import item_ident, with_job
 from database.music_database import MusicDatabase
 from core.itunes_client import iTunesClient
 from core import outage
@@ -225,6 +226,7 @@ class iTunesWorker:
 
     # ── Dispatcher ─────────────────────────────────────────────────────
 
+    @with_job("itunes", item_ident)
     def _process_item(self, item: Dict[str, Any]):
         try:
             item_type = item['type']

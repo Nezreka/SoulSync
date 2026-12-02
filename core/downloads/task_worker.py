@@ -27,6 +27,7 @@ from core.runtime_state import download_batches, download_tasks, tasks_lock
 from core.spotify_client import Track as SpotifyTrack
 from core.download_plugins.types import track_candidates
 from utils.logging_config import get_logger
+from utils.log_context import with_job
 
 # Must live under the soulsync.* namespace — handlers only attach there. The
 # old bare getLogger(__name__) ("core.downloads.task_worker") had no handler,
@@ -698,6 +699,7 @@ def _wait_for_soulseek_login(task_id: str, deps: Any, exclude: list) -> str:
         _time.sleep(LOGIN_WAIT_POLL_SECONDS)
 
 
+@with_job("dl", lambda task_id, *a, **k: task_id, unique=False)
 def download_track_worker(task_id: str, batch_id: Optional[str], deps: TaskWorkerDeps) -> None:
     """Run one task under the library its batch fills (#1199).
 

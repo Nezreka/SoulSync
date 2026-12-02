@@ -7,6 +7,7 @@ from typing import Optional, Dict, Any
 from datetime import datetime, timedelta
 from core.text.title_match import numbers_conflict
 from utils.logging_config import get_logger
+from utils.log_context import item_ident, with_job
 from database.music_database import MusicDatabase
 from core.genius_client import GeniusClient
 from core.settings import config_manager
@@ -233,6 +234,7 @@ class GeniusWorker:
         )
         return similarity >= self.name_similarity_threshold
 
+    @with_job("genius", item_ident)
     def _process_item(self, item: Dict[str, Any]):
         """Process a single item (artist or track)"""
         try:
