@@ -25404,6 +25404,8 @@ from api.lidarr_import import create_blueprint as _bp_lidarr_import
 app.register_blueprint(_bp_lidarr_import())
 from api.player_social import create_blueprint as _bp_player_social
 app.register_blueprint(_bp_player_social())
+from api.player_reviews import create_blueprint as _bp_player_reviews
+app.register_blueprint(_bp_player_reviews())
 # ...and its downloads: devices, what's on them, copies made for them
 from api.player_offline import create_blueprint as _bp_player_offline
 app.register_blueprint(_bp_player_offline())

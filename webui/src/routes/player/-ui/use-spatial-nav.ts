@@ -26,6 +26,19 @@ function isTyping(el: Element | null): boolean {
   );
 }
 
+/**
+ * the focused thing keeps this arrow for itself: a field moves its caret
+ * left and right (one that lists results, up and down too), and a slider
+ * (the star rating) moves its value left and right. up and down still
+ * leave a slider, so a remote never gets stuck on one
+ */
+export function ownsArrow(active: Element | null, dir: string): boolean {
+  if (!active) return false;
+  const sideways = dir === 'left' || dir === 'right';
+  if (isTyping(active)) return sideways || !!active.closest('[data-own-arrows]');
+  return sideways && active.getAttribute('role') === 'slider';
+}
+
 function visible(el: HTMLElement): boolean {
   if (el.closest('[aria-hidden="true"], [inert]')) return false;
   const rect = el.getBoundingClientRect();
@@ -81,14 +94,7 @@ export function useSpatialNav(rootRef: RefObject<HTMLElement | null>) {
 
       const dir = directionForKey(event.key);
       if (!dir) return;
-      // left/right inside a text field moves the caret
-      // a field moves its own caret left and right; one that lists results
-      // (the search box) moves through them up and down too
-      if (
-        isTyping(active) &&
-        (dir === 'left' || dir === 'right' || active?.closest('[data-own-arrows]'))
-      )
-        return;
+      if (ownsArrow(active, dir)) return;
 
       const list = candidates(root);
       if (!list.length) return;

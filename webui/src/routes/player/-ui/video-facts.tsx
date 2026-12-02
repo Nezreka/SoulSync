@@ -6,7 +6,8 @@ import type { VideoDetailBase, VideoFile } from '../-player.types';
 
 import { styles as s } from './kit';
 
-export function Ratings({ d }: { d: VideoDetailBase }) {
+/** the outside scores, and ``extra`` beside them (the server's own, ratings/title-rating.tsx) */
+export function Ratings({ d, extra }: { d: VideoDetailBase; extra?: ReactNode }) {
   const items: { label: string; value: string; hint: string }[] = [];
   if (d.rating)
     items.push({
@@ -34,9 +35,10 @@ export function Ratings({ d }: { d: VideoDetailBase }) {
       value: `${Math.round(d.trakt_rating * 10)}%`,
       hint: 'Trakt community',
     });
-  if (!items.length) return null;
+  if (!items.length && !extra) return null;
   return (
     <div className={s.ratings} aria-label="Ratings">
+      {extra}
       {items.map((r) => (
         <span key={r.label} className={s.rating} title={r.hint}>
           <span className={s.ratingValue}>{r.value}</span>

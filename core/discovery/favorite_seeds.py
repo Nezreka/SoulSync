@@ -6,6 +6,9 @@ three signals, per profile:
 - server favourites: stars and high ratings the media servers reported for
   this profile's account (curation_signals, read by core.library.curation_sync)
 - the Watchlist: artists the profile follows, a recent add counting more
+- your ratings: songs and albums rated in the player or a music app
+  (subsonic_ratings). 4 stars and up is a like, an album more than a song;
+  2 stars and under takes units away (never below nothing)
 
 each gives an artist some units. a unit is sized to the profile's own play
 seeds (their median weight), so a liked artist lands among your regular
@@ -38,6 +41,12 @@ RECENT_FOLLOW_DAYS = 90
 ARTIST_CAP = 6.0          # most units all favourites give one artist
 # a high rating, on the 0-5 scale the servers' readers use
 HIGH_RATING = 4.0
+# your own ratings, in half stars (1-10): 8 is 4 stars, 4 is 2 stars
+RATED_HIGH = 8
+RATED_LOW = 4
+RATED_TRACK_UNITS = 1.0
+RATED_ALBUM_UNITS = 2.0
+RATED_CAP = 4.0
 
 # a play seed's weight is lifetime plays plus recent plays; a unit is the
 # median of the top ones, never below this so a light listener's likes count
@@ -187,6 +196,37 @@ def server_favorite_artists(conn, profile_id: int, *, admin_navidrome: Optional[
     return out
 
 
+def rated_artists(conn, profile_id: int) -> Dict[str, Tuple[str, float]]:
+    """{artist key: (name, units)} from the profile's own song and album
+    ratings. a low one gives negative units"""
+    out: Dict[str, Tuple[str, float]] = {}
+    try:
+        rows = conn.execute("""
+            SELECT ar.name, r.kind, COALESCE(r.rating10, r.rating * 2) FROM subsonic_ratings r
+            JOIN lib2_albums al ON al.id = CASE WHEN r.kind = 'al' THEN r.item_id
+                 ELSE (SELECT t.album_id FROM lib2_tracks t WHERE t.id = r.item_id) END
+            JOIN lib2_artists ar ON ar.id = al.primary_artist_id
+            WHERE r.profile_id = ? AND r.kind IN ('al', 'tr')
+        """, (int(profile_id),)).fetchall()
+    except Exception as e:  # noqa: BLE001 - no ratings table yet: nothing rated
+        logger.debug("ratings read failed: %s", e)
+        return out
+    for name, kind, half in rows:
+        try:
+            h = int(half)
+        except (TypeError, ValueError):
+            continue
+        units = RATED_ALBUM_UNITS if kind == "al" else RATED_TRACK_UNITS
+        if h >= RATED_HIGH:
+            _add(out, name, units, RATED_CAP)
+        elif h <= RATED_LOW:
+            key = _norm(name).casefold()
+            if key:
+                shown, have = out.get(key, (_norm(name), 0.0))
+                out[key] = (shown, max(-RATED_CAP, have - units))
+    return out
+
+
 def favorite_artist_units(database, profile_id: Any, *, admin_navidrome: Optional[str] = None,
                           now: Optional[datetime] = None) -> Dict[str, float]:
     """{artist name: units} from every favourite signal of this profile.
@@ -207,10 +247,11 @@ def favorite_artist_units(database, profile_id: Any, *, admin_navidrome: Optiona
         conn = database._get_connection()
         for part in (liked_song_artists(conn, pid),
                      server_favorite_artists(conn, pid, admin_navidrome=admin_navidrome),
-                     watchlist_artists(conn, pid, now=now)):
+                     watchlist_artists(conn, pid, now=now),
+                     rated_artists(conn, pid)):
             for key, (name, units) in part.items():
                 shown, have = merged.get(key, (name, 0.0))
-                merged[key] = (shown, min(ARTIST_CAP, have + units))
+                merged[key] = (shown, max(0.0, min(ARTIST_CAP, have + units)))
     except Exception as e:  # noqa: BLE001 - favourites only ever add to taste
         logger.debug("favourite seeds failed for profile %s: %s", pid, e)
         return {}
@@ -240,6 +281,6 @@ def seed_unit(weights: Iterable[float]) -> float:
 
 
 __all__ = [
-    "favorite_artist_units", "liked_song_artists", "seed_unit", "server_favorite_artists",
+    "favorite_artist_units", "liked_song_artists", "rated_artists", "seed_unit", "server_favorite_artists",
     "server_user_keys", "watchlist_artists", "clear_cache",
 ]

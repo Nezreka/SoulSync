@@ -75,6 +75,7 @@ def ensure_tables(cursor) -> None:
             PRIMARY KEY (profile_id, kind, item_id)
         )
     """)
+    ensure_half_stars(cursor)
     from core.subsonic import on_the_fly as OTF
     OTF.ensure_table(cursor)
 
@@ -191,6 +192,17 @@ def stars(db, profile_id: int) -> List[Dict[str, Any]]:
             "ORDER BY starred_at DESC, rowid DESC", (int(profile_id),)).fetchall()]
 
 
+def ensure_half_stars(cursor) -> None:
+    """the player rates in half stars (core/player/ratings.py) and keeps them
+    here too, so a song has one rating whichever app set it. ``rating`` stays
+    the whole stars music apps read; ``rating10`` is the half stars (1-10)"""
+    cols = {r[1] for r in cursor.execute("PRAGMA table_info(subsonic_ratings)").fetchall()}
+    if cols and "rating10" not in cols:
+        cursor.execute("ALTER TABLE subsonic_ratings ADD COLUMN rating10 INTEGER")
+    if cols:
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_subsonic_ratings_item ON subsonic_ratings (kind, item_id)")
+
+
 def set_rating(db, profile_id: int, kind: str, item_id: int, rating: int) -> None:
     """1-5 sets it, 0 clears it."""
     with _conn(db) as conn:
@@ -198,8 +210,10 @@ def set_rating(db, profile_id: int, kind: str, item_id: int, rating: int) -> Non
             conn.execute("DELETE FROM subsonic_ratings WHERE profile_id = ? AND kind = ? AND item_id = ?",
                          (int(profile_id), kind, int(item_id)))
         else:
-            conn.execute("INSERT OR REPLACE INTO subsonic_ratings (profile_id, kind, item_id, rating) "
-                         "VALUES (?, ?, ?, ?)", (int(profile_id), kind, int(item_id), min(5, int(rating))))
+            ensure_half_stars(conn)
+            stars = min(5, int(rating))
+            conn.execute("INSERT OR REPLACE INTO subsonic_ratings (profile_id, kind, item_id, rating, rating10) "
+                         "VALUES (?, ?, ?, ?, ?)", (int(profile_id), kind, int(item_id), stars, stars * 2))
         conn.commit()
 
 
