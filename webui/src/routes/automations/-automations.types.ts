@@ -215,6 +215,35 @@ export interface AutomationActivity {
   error?: string;
 }
 
+/** A note that didn't go out, from GET /api/automations/outbox. */
+export interface OutboxNote {
+  id: number;
+  channel: string;
+  channel_label: string;
+  source: string | null;
+  source_id: string | null;
+  source_name: string | null;
+  /** 'retrying' waits for its next try, 'dead' gave up. */
+  status: 'retrying' | 'dead';
+  attempts: number;
+  max_attempts: number;
+  next_attempt_at: string | null;
+  reason: string;
+  created_at: string | null;
+  updated_at: string | null;
+  /** false once a note was sent (its config is wiped) */
+  replayable: boolean;
+  profile_id: number;
+}
+
+export interface OutboxProblems {
+  notes?: OutboxNote[];
+  sent_24h?: number;
+  dead?: number;
+  retrying?: number;
+  error?: string;
+}
+
 /** One stored run, from GET /api/automations/<id>/history. */
 export interface AutomationHistoryRun {
   id: number;

@@ -41,6 +41,8 @@ let showVideoBuilder = vi.fn();
 
 /** what /api/automations/activity answers; a test sets it before rendering */
 let activity: AutomationActivity = {};
+/** what /api/automations/outbox answers */
+let outbox: Record<string, unknown> = { notes: [], sent_24h: 0 };
 
 function stubFetch(
   rows: Automation[],
@@ -77,6 +79,8 @@ function stubFetch(
 
       if (url.includes('/api/automations/master')) return json(master);
       if (url.includes('/api/automations/activity')) return json(activity);
+      if (url.match(/\/api\/automations\/outbox\/\d+\/replay/)) return json({ success: true });
+      if (url.includes('/api/automations/outbox')) return json(outbox);
       if (url.match(/\/api\/automations\/\d+\/history/)) return json({ history: [], total: 0 });
       if (url.match(/\/api\/automations\/\d+/) || url.includes('bulk-toggle'))
         return json({ success: true, updated: 2 });
@@ -121,6 +125,7 @@ beforeEach(() => {
   window.showAutomationBuilder = showBuilder;
   window.showVideoAutomationBuilder = showVideoBuilder;
   activity = {};
+  outbox = { notes: [], sent_24h: 0 };
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -456,6 +461,37 @@ describe('AutomationsPage overview', () => {
 });
 
 describe('AutomationsPage activity', () => {
+  it('lists the notes that did not go out, and replays one', async () => {
+    outbox = {
+      sent_24h: 12,
+      notes: [
+        {
+          id: 9,
+          channel: 'webhook',
+          channel_label: 'Webhook',
+          source: 'automation',
+          source_id: '2',
+          source_name: 'Sync',
+          status: 'dead',
+          attempts: 6,
+          max_attempts: 6,
+          next_attempt_at: null,
+          reason: 'Webhook returned 410: gone',
+          created_at: null,
+          updated_at: null,
+          replayable: true,
+          profile_id: 1,
+        },
+      ],
+    };
+    renderPage([auto({ id: 2, name: 'Sync' })], undefined, '/automations?view=activity');
+    await screen.findByText('Webhook returned 410: gone');
+    expect(screen.getByText(/12 sent in the last 24 hours/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Send the Webhook note again' }));
+    await waitFor(() => expect(sent('/api/automations/outbox/9/replay')).toHaveLength(1));
+    expect(sent('/api/automations/outbox', 'GET').length).toBeGreaterThan(0);
+  });
+
   it('shows the last day by automation, trouble first, and opens its history', async () => {
     window.showAutomationHistory = vi.fn();
     activity = {
