@@ -1,0 +1,43 @@
+/* settings > system > tasks: two lines per row, the name over what it is doing */
+
+.list {
+  margin-bottom: 0;
+}
+
+.main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  white-space: normal;
+}
+
+.main > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.name {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--text-1);
+  font-weight: 500;
+}
+
+.side {
+  padding: 1px 7px;
+  border: 1px solid var(--white-a10);
+  border-radius: var(--radius-pill);
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.stuck {
+  border-color: var(--danger);
+}
+
+.filter {
+  display: flex;
+  justify-content: flex-start;
+}
