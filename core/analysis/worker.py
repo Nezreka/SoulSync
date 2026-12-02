@@ -529,8 +529,10 @@ def _default_resolve(stored: str) -> Optional[str]:
 
 
 def _default_analyze(path: str) -> Dict[str, Any]:
-    from core.analysis.features import analyze
-    return analyze(path)
+    # in its own process: a crash, a hang or runaway memory fails only this
+    # song, and the governor pauses it like any ffmpeg (core/analysis/isolated.py)
+    from core.analysis import isolated
+    return isolated.analyze(path)
 
 
 def _invalidate_index() -> None:

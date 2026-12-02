@@ -3351,6 +3351,12 @@ def _shutdown_runtime_components():
         _governor_shutdown()
     except Exception as e:
         logger.error(f"Error stopping background work: {e}")
+    # and the song analysis process: never left behind
+    try:
+        from core.analysis import isolated as _song_analysis
+        _song_analysis.shutdown()
+    except Exception as e:
+        logger.error(f"Error stopping song analysis: {e}")
 
     _stop_component(web_scan_manager, "web scan manager")
     _stop_component(automation_engine, "automation engine")

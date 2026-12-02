@@ -433,7 +433,10 @@ def analyze_track_file(
     from core.analysis import features, worker
     # someone is waiting on this one: it runs now, not when the governor
     # would let background work run (that can be hours during a movie)
-    result = features.analyze(audio_path, runner=features._plain)
+    # in its own process (a crash never takes the server down), not governed:
+    # an admin asked for this one now
+    from core.analysis import isolated
+    result = isolated.analyze(audio_path, governed=False)
     tag_bpm, tag_key = read_bpm_key_tags(audio_path)
     tags = {k: v for k, v in (("bpm", tag_bpm), ("initialkey", tag_key)) if v}
     provider = None
