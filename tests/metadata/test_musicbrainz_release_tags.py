@@ -407,3 +407,17 @@ def test_a_real_track_artist_leak_is_still_replaced(runtime):
                 "artist": {"id": "p12", "name": "12th Planet", "sort-name": "12th Planet"}}]
     metadata = _metadata_after(runtime, credits, "DJ Evol", "DJ Evol")
     assert metadata["album_artist"] == "12th Planet"
+
+
+def test_a_replaced_album_artist_takes_the_credited_name(runtime):
+    """#2389: when a real leak is replaced, the album artist written is the
+    name the release is credited under, not the artist's own name. 铁痕电台-MSR
+    split the album from its tracks tagged "Metal Scar Radio"."""
+    credits = [{"name": "Metal Scar Radio", "joinphrase": "",
+                "artist": {"id": "7361605f", "name": "铁痕电台-MSR",
+                           "sort-name": "Metal Scar Radio"}}]
+    metadata = _metadata_after(runtime, credits, "DJ Evol", "DJ Evol")
+    assert metadata["album_artist"] == "Metal Scar Radio"
+    # no album artist at all fills from the credit the same way
+    metadata = _metadata_after(runtime, credits, "Metal Scar Radio", "")
+    assert metadata["album_artist"] == "Metal Scar Radio"

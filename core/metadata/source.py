@@ -708,7 +708,10 @@ def _process_musicbrainz_source(pp: dict, metadata: dict, cfg, runtime, track_ti
         if _rel_ac:
             _rel_parts = []
             for _c in _rel_ac:
-                _cname = (_c.get("artist") or {}).get("name") or _c.get("name") or ""
+                # the name the release is credited under, same as the leak
+                # check below. the artist's own name (铁痕电台-MSR) split the
+                # album from tracks tagged "Metal Scar Radio" (#2389)
+                _cname = _c.get("name") or (_c.get("artist") or {}).get("name") or ""
                 if _cname:
                     _rel_parts.append(_cname + (_c.get("joinphrase") or ""))
             _rel_artist = "".join(_rel_parts).strip()
