@@ -829,6 +829,8 @@ Empty state: "No blocked sources. Sources can be blacklisted from the Source Inf
             body: `
 The **Metadata Cache** card ("Cached API responses from Spotify & iTunes") shows stats for **Artists** / **Albums** / **Tracks** / **Hits** — summed over first-party sources only (Spotify + iTunes + Deezer + Beatport). Discogs and MusicBrainz are deliberately excluded here and appear only in Cache Health.
 
+Expired Deezer and iTunes artists, albums and songs are served from the cache at once and renewed in the background (one at a time, gently), so a page never waits on the provider for something it already knows. Far past its time (four times its lifetime) an entry is fetched fresh as before, and Cache Maintenance keeps renewable entries that long. Spotify entries are never renewed in the background.
+
 ![Metadata Cache browser with cached artists, albums, and tracks by source](dash-metadata-cache.jpg)
 
 ## Browse Cache
