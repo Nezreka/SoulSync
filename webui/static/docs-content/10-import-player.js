@@ -203,6 +203,8 @@ The other choices: **When nobody is playing** (waits until every screen has stop
 
 Every job takes what matters first: something someone just played, then what was added lately, then what people watch, then the rest, newest first.
 
+A file it can't reach (a NAS that's switched off) isn't counted as failed: it's looked at again on a later pass, and a run of them rests the job for ten minutes rather than racing through the library. A run of real failures rests it too, longer each time. Stopping or restarting SoulSync ends any work that was paused; a half done file starts over next time.
+
 **See it live:** admins get a **Working in the background** strip at the top of the web UI's notification pane: music, video and enrichment, each with what it is on right now, how far along, how long is left, and why it is waiting when it is. Music and video have a pause button.
 `
         },
@@ -218,7 +220,9 @@ Every job takes what matters first: something someone just played, then what was
 
 The speed is measured with a 2 MB download from the server, at most every ten minutes, so it covers your server's upload as well as the device's download. If playback keeps stalling, Auto steps down a rung at the same spot (1080p, 720p, then 480p) and stays there for ten minutes. It converts the file that was playing rather than switching to another copy, so a copy on a sleeping drive never makes you wait half a minute.
 
-**Converting 4K**: when the only way to play something is converting a 4K file, the player asks first: convert it, play the original (when the device might manage it), or ask for a smaller copy in another movie library so next time nothing needs converting. Tick **Remember for this device** to stop being asked. Admins choose Ask first, Just convert or Never in Settings, Server, Converting.
+**Converting 4K**: when the only way to play something is converting a 4K file, the player asks first: convert it, play the original (when the device might manage it), or ask for a smaller copy in another movie library so next time nothing needs converting. Tick **Remember for this device** to stop being asked. Admins choose Ask first, Just convert or Never in Settings, Server, Converting. Never means never: a fixed 1080p, 720p or 480p on a 4K file is refused too.
+
+The answer holds for the whole movie: a step-down after stalling never asks again. After **Play the original**, a step-down converts it at the lower rung instead, or stops stepping when the server doesn't convert 4K. A 4K file's first step down is 1080p.
 
 Pick **Original** or a fixed quality in the player's quality menu to turn Auto off on that device.
 `
@@ -233,6 +237,8 @@ A small picture every 10 seconds of a video, shown above the seek bar as you dra
 Only B-frames are skipped while decoding, so a two-hour film takes under a minute and a few MB, and the pictures are accurate to the second. HDR is tone mapped.
 
 **Where they go:** beside the video, in a folder named like the video with .trickplay on the end (the same layout Jellyfin uses, so each reads the other's). They move with the video when SoulSync renames it. A drive with less than 5% (at least 20 GB) free, or a read-only folder, sends them to SoulSync's own folder instead, which keeps to 10 GB. You can also keep them all in SoulSync's folder, or point that folder at another drive. With no room anywhere a video is skipped, said why in the notification pane, and looked at again a day later.
+
+A video that already has thumbnails (Jellyfin's, at any size) is counted done and not made again, and SoulSync only ever replaces its own 320 set: Jellyfin's other sizes in the same folder are never touched.
 `
         },
         {
@@ -245,6 +251,8 @@ Every song is analysed in the background (on by default; it only adds a few KB a
 A tempo or key already tagged in the file wins: on a test of 400 songs the tags agreed with the music services 98% of the time, the analysis 67% (87% allowing half and double tempo). The services' tempo comes next, and the analysis fills the rest. Both answers are kept with where each came from.
 
 **Writing tags:** a confident tempo or key can be written into a file that is missing it. By default only files added from now on are written; you can include your whole library or switch it off. A hand-tagged file or album is never touched, and a tag already there is never replaced.
+
+**Analyse now** on a song runs straight away, even while the background work is paused for a stream.
 `
         },
         {
