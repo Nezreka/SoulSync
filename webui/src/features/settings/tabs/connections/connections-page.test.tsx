@@ -153,5 +153,8 @@ describe('Notifications', () => {
     );
     // no folded section left on the pill
     expect(panel.querySelector('.settings-section-header, .form-group')).toBeNull();
+    // and nothing on it is hidden on the music side (#2406): video-side.css
+    // hides every [data-video-only] there
+    expect(panel.querySelector('[data-video-only]')).toBeNull();
   });
 });

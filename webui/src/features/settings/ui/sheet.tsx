@@ -11,7 +11,7 @@
 
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 
-import { helpFirstLine } from '../tabs/parts';
+import { helpFirstLine, helpRest } from '../tabs/parts';
 import { Btn, FieldNote } from './parts';
 import s from './settings.module.css';
 
@@ -200,9 +200,8 @@ export function SheetField({
   let line: ReactNode = help;
   let rest: ReactNode = more;
   if (typeof help === 'string' && !more) {
-    const split = helpFirstLine(help);
-    line = split.line;
-    rest = split.rest ? help : null;
+    line = helpFirstLine(help).line;
+    rest = helpRest(help);
   }
   return (
     <div className={s.sfield} id={id} hidden={hidden} data-field="">

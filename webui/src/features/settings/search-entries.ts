@@ -453,7 +453,6 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     file: 'connections-giveback.tsx',
     hint: 'send fingerprints, ISRCs and missing albums',
     keywords: 'give back contribute musicbrainz acoustid isrc fingerprint submit release add album',
-    side: 'music',
   },
   {
     label: 'TMDB',
@@ -512,7 +511,6 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     file: 'video-row-lists.tsx',
     hint: 'Discord, Telegram, ntfy and more',
     keywords: 'notify discord telegram pushbullet gotify ntfy webhook alerts',
-    side: 'video',
   },
 
   // ── Sources ──
@@ -1002,6 +1000,14 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     file: 'library-organization.tsx',
     hint: 'albums by two artists',
     keywords: 'collab collaboration album artist',
+  },
+  {
+    label: 'Titles shown as',
+    tab: 'library',
+    anchor: id('video-library-title'),
+    file: 'library-video-prefs.tsx',
+    hint: 'original or localized movie and show titles',
+    keywords: 'title language original localized translated french country name display',
   },
   {
     label: 'Movie naming template',
