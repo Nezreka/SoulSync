@@ -27,6 +27,9 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core.player.progress import clean_meta
+from utils.logging_config import get_logger
+
+logger = get_logger("player.presence")
 
 # a screen that hasn't said anything for this long has stopped
 STALE_SECONDS = 75
@@ -202,6 +205,14 @@ def beat(profile_id: int, body: Any, *, now: Optional[float] = None, shared: boo
         # still over (many fresh session ids at once): the longest quiet go
         while len(_sessions) > MAX_SESSIONS:
             _sessions.pop(min(_sessions, key=lambda k: _sessions[k].seen), None)
+    # a player that ran dry since its last beat (not a seek): heavy background
+    # work steps aside for a while (core/background_work)
+    if body.get("buffering") is True and s.playing:
+        try:
+            from core.background_work import get_governor
+            get_governor().report_stall()
+        except Exception:  # noqa: BLE001 - the beat matters more
+            logger.debug("couldn't report a stall", exc_info=True)
     return s
 
 

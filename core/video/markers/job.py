@@ -2,14 +2,15 @@
 
 one file at a time, under nice/ionice with one ffmpeg thread. it waits
 while a library scan runs or anything holds the background pause (a sync,
-a music scan), and by default while anyone is playing something, so it is
-never in the way. "When it runs" (``video_markers_when``):
+a music scan), and steps aside when a stream needs the machine (the
+governor, core/background_work: a conversion on the cpu, a buffering player,
+a busy cpu), paused mid-file on the spot. "When it runs" (``video_markers_when``):
 
-  idle    (default) whenever nobody is watching
+  idle    (default) whenever the streams leave room
   night   the backlog only from 01:00 to 07:00; a "Find intros now", a
           first play or a file added in the last two days goes any time
-          nobody is watching
-  always  even during a play (a big box)
+          there's room
+  always  even when a stream is converting (a big box)
 
 the queue, best first: "Find intros now" and first plays, files added in
 the last two weeks, shows and movies someone watches, then the newest.
@@ -165,6 +166,19 @@ class MarkerJob:
         except Exception:  # noqa: BLE001
             return True
 
+    def room(self) -> Optional[str]:
+        """why the machine has no room for this now, or None. the governor
+        (core/background_work) watches the streams: one song or a direct play
+        no longer stops a season's intros, a conversion on the cpu or a
+        buffering player does. a test hands its own idle check instead"""
+        if self._idle_check is not None:
+            return None if self._idle_check() else "someone is watching"
+        try:
+            from core.background_work import HEAVY, get_governor
+            return get_governor().gate("markers", HEAVY)
+        except Exception:  # noqa: BLE001 - no governor: the old rule
+            return None if self.idle() else "someone is watching"
+
     def _night(self) -> bool:
         h = self._clock().hour
         return 1 <= h < 7
@@ -222,9 +236,11 @@ class MarkerJob:
             self.waiting = why
             return False
         mode = self.when()
-        if mode != "always" and not self.idle():
-            self.waiting = "someone is watching"
-            return False
+        if mode != "always":
+            why = self.room()
+            if why:
+                self.waiting = why
+                return False
         urgent_only = mode == "night" and not self._night()
         ffmpeg = self.ffmpeg()
         if not ffmpeg:

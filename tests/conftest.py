@@ -146,6 +146,18 @@ from flask_socketio import SocketIO, join_room, leave_room
 import core.settings  # noqa: E402,F401
 
 
+@pytest.fixture(autouse=True)
+def _background_work_never_pauses():
+    """background jobs run through the governor (core/background_work); under a
+    busy test run the real one would pause their ffmpeg on the machine's load.
+    a test that wants the real thing builds its own Governor."""
+    from core.background_work import governor as _gov
+    before = _gov._governor
+    _gov.set_governor(_gov.never_pauses())
+    yield
+    _gov.set_governor(before)
+
+
 def symlinks_supported() -> bool:
     """True when the host can create symlinks (often false on Windows without Developer Mode)."""
     try:

@@ -343,3 +343,16 @@ def get_governor() -> Governor:
             _governor = Governor()
             _governor.start()
         return _governor
+
+
+def set_governor(gov: Optional[Governor]) -> None:
+    """swap the process's governor (tests: one that never pauses)"""
+    global _governor
+    with _glock:
+        _governor = gov
+
+
+def never_pauses() -> Governor:
+    """a governor that lets everything run and samples nothing"""
+    return Governor(sample=lambda registered, stalled: Pressure(at=time.time()),
+                    setting=lambda key, default: "always")

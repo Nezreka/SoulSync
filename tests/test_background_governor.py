@@ -192,3 +192,18 @@ def test_a_job_that_runs_too_long_is_ended():
     with pytest.raises(subprocess.TimeoutExpired):
         proc.run([sys.executable, "-c", "import time; time.sleep(5)"], job="t", timeout=0.5, governor=gov)
     assert not gov._registered
+
+
+def test_a_heartbeat_that_says_buffering_pauses_heavy_work(monkeypatch):
+    from core.background_work import governor as G
+    from core.player import presence
+
+    gov, _, _ = make(Pressure(cpu=5, playing=1))
+    gov.refresh()
+    G.set_governor(gov)
+    beat = {"session": "s1", "item_type": "movie", "item_id": "7", "playing": True, "position": 10}
+    presence.beat(1, dict(beat))
+    assert gov.gate("music", HEAVY) is None
+    presence.beat(1, dict(beat, buffering=True))
+    assert gov.gate("music", HEAVY) == "a player was buffering"
+    presence.forget_profile(1)

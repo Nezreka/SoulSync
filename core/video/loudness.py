@@ -116,7 +116,8 @@ def measure(path: str, *, runtime_s: Optional[float] = None) -> Dict[str, Any]:
     a long film gets time in proportion to its length"""
     from core.replaygain import measure_loudness
     timeout = max(600.0, (runtime_s or 0) * 1.5)
-    return measure_loudness(path, audio_stream=0, timeout=timeout, low_priority=True)
+    return measure_loudness(path, audio_stream=0, timeout=timeout, low_priority=True,
+                            job='video-loudness')
 
 
 __all__ = ["TABLE", "file_name", "for_source", "lookup", "measure", "record", "unmeasured",

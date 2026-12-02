@@ -318,6 +318,8 @@ class LoudnessWorker:
         self._priority: "collections.OrderedDict[int, Optional[int]]" = collections.OrderedDict()
         self._cursor = 0
         self.current: Optional[int] = None
+        # why it isn't measuring right now (said in the live strip), or None
+        self.waiting: Optional[str] = None
         self.stats = {"measured": 0, "from_tags": 0, "failed": 0, "albums": 0, "written": 0}
 
     # ── lifecycle ──
@@ -356,7 +358,17 @@ class LoudnessWorker:
 
     def status(self) -> Dict[str, Any]:
         return {"running": self.running, "paused": self.paused, "enabled": self._enabled(),
-                "current_album": self.current, "cursor": self._cursor, **self.stats}
+                "current_album": self.current, "cursor": self._cursor, "waiting": self.waiting,
+                **self.stats}
+
+    def _room(self) -> Optional[str]:
+        """the governor's word (core/background_work): a busy cpu or a scan
+        waits it; a song playing doesn't"""
+        try:
+            from core.background_work import MEDIUM, get_governor
+            return get_governor().gate("loudness", MEDIUM)
+        except Exception:  # noqa: BLE001 - no governor: background_pause still holds it
+            return None
 
     # ── the loop ──
     def _enabled(self) -> bool:
@@ -400,8 +412,15 @@ class LoudnessWorker:
         while not self._stop.is_set():
             try:
                 if self.paused or not self._enabled():
+                    self.waiting = "paused" if self.paused else "switched off"
                     self._sleep(30)
                     continue
+                why = self._room()
+                if why:
+                    self.waiting = why
+                    self._sleep(15)
+                    continue
+                self.waiting = None
                 if ffmpeg_checked is None:
                     ffmpeg_checked = self._have_ffmpeg()
                 if not ffmpeg_checked:
