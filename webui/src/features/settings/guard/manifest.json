@@ -8667,6 +8667,23 @@
       "asked": "guard-probe",
       "shows": ["security.oidc_client_id"]
     },
+    "#security-oidc-public-client": {
+      "sel": "#security-oidc-public-client",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "settings": {
+          "security": {
+            "oidc_public_client": true
+          }
+        }
+      },
+      "asked": true,
+      "shows": ["security.oidc_public_client"]
+    },
     "#security-oidc-client-secret": {
       "sel": "#security-oidc-client-secret",
       "kind": "text",
@@ -8803,6 +8820,51 @@
       "asked": "guard-probe",
       "shows": ["security.oidc_redirect_uri"]
     },
+    "#security-oidc-admin-groups-enabled": {
+      "sel": "#security-oidc-admin-groups-enabled",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "settings": {
+          "security": {
+            "oidc_admin_groups_enabled": true
+          }
+        }
+      },
+      "asked": true,
+      "shows": ["security.oidc_admin_groups_enabled"]
+    },
+    "#security-oidc-admin-groups": {
+      "sel": "#security-oidc-admin-groups",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": null,
+      "saves": null,
+      "disabled": true,
+      "noSave": "the admin groups box is off until Admins by group is on: it saves once that switch is"
+    },
+    "#security-oidc-logout-at-provider": {
+      "sel": "#security-oidc-logout-at-provider",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": true,
+      "to": false,
+      "saves": {
+        "settings": {
+          "security": {
+            "oidc_logout_at_provider": false
+          }
+        }
+      },
+      "asked": false,
+      "shows": ["security.oidc_logout_at_provider"]
+    },
     "#security-oidc-only": {
       "sel": "#security-oidc-only",
       "kind": "checkbox",
@@ -8871,6 +8933,74 @@
       "asked": "guard-probe",
       "shows": ["security.auth_proxy_trusted"]
     },
+    "#security-auth-proxy-auto-create": {
+      "sel": "#security-auth-proxy-auto-create",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "settings": {
+          "security": {
+            "auth_proxy_auto_create": true
+          }
+        }
+      },
+      "asked": true,
+      "shows": ["security.auth_proxy_auto_create"]
+    },
+    "#security-auth-proxy-groups-header": {
+      "sel": "#security-auth-proxy-groups-header",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": "guard-probe",
+      "saves": {
+        "settings": {
+          "security": {
+            "auth_proxy_groups_header": "guard-probe"
+          }
+        }
+      },
+      "asked": "guard-probe",
+      "shows": ["security.auth_proxy_groups_header"]
+    },
+    "#security-auth-proxy-admin-groups": {
+      "sel": "#security-auth-proxy-admin-groups",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": "guard-probe",
+      "saves": {
+        "settings": {
+          "security": {
+            "auth_proxy_admin_groups": "guard-probe"
+          }
+        }
+      },
+      "asked": "guard-probe",
+      "shows": ["security.auth_proxy_admin_groups"]
+    },
+    "#security-auth-proxy-logout-url": {
+      "sel": "#security-auth-proxy-logout-url",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": "http://guard.example:4321",
+      "saves": {
+        "settings": {
+          "security": {
+            "auth_proxy_logout_url": "http://guard.example:4321"
+          }
+        }
+      },
+      "asked": "http://guard.example:4321",
+      "shows": ["security.auth_proxy_logout_url"]
+    },
     "#security-cors-origins": {
       "sel": "#security-cors-origins",
       "kind": "text",
@@ -8887,6 +9017,23 @@
       },
       "asked": "http://guard.example:4321",
       "shows": ["security.cors_origins"]
+    },
+    "#security-step-up-minutes": {
+      "sel": "#security-step-up-minutes",
+      "kind": "select",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "15",
+      "to": "5",
+      "saves": {
+        "settings": {
+          "security": {
+            "step_up_minutes": 5
+          }
+        }
+      },
+      "asked": "5",
+      "shows": ["security.step_up_minutes"]
     },
     "#api-key-label": {
       "sel": "#api-key-label",
@@ -8925,6 +9072,23 @@
       },
       "asked": "admin",
       "click": ["Generate key"]
+    },
+    "#security-profile-api-keys": {
+      "sel": "#security-profile-api-keys",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "settings": {
+          "security": {
+            "profile_api_keys": true
+          }
+        }
+      },
+      "asked": true,
+      "shows": ["security.profile_api_keys"]
     },
     "#mcp-enabled": {
       "sel": "#mcp-enabled",
@@ -12991,6 +13155,118 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#download-clients \"More about this setting\"": {
+      "label": "More about this setting",
+      "anchor": "download-clients",
+      "count": 2,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#download-client-list \"Test\"": {
+      "label": "Test",
+      "anchor": "download-client-list",
+      "count": 3,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#download-client-list \"Settings\"": {
+      "label": "Settings",
+      "anchor": "download-client-list",
+      "count": 2,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#download-client-list \"Edit\"": {
+      "label": "Edit",
+      "anchor": "download-client-list",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#download-client-list \"Remove 4K Deluge\"": {
+      "label": "Remove 4K Deluge",
+      "anchor": "download-client-list",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#download-clients \"Torrent client\"": {
+      "label": "Torrent client",
+      "anchor": "download-clients",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#download-clients \"Usenet client\"": {
+      "label": "Usenet client",
+      "anchor": "download-clients",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#download-routing-list \"Change where Music downloads\"": {
+      "label": "Change where Music downloads",
+      "anchor": "download-routing-list",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#download-routing-list \"Change where Audiobooks downloads\"": {
+      "label": "Change where Audiobooks downloads",
+      "anchor": "download-routing-list",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#download-routing-list \"Change where Movies 4K downloads\"": {
+      "label": "Change where Movies 4K downloads",
+      "anchor": "download-routing-list",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#download-client-sheet \"Close\"": {
+      "label": "Close",
+      "anchor": "download-client-sheet",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#download-client-sheet \"Cancel\"": {
+      "label": "Cancel",
+      "anchor": "download-client-sheet",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#download-client-sheet \"Save\"": {
+      "label": "Save",
+      "anchor": "download-client-sheet",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#download-routing-sheet \"Close\"": {
+      "label": "Close",
+      "anchor": "download-routing-sheet",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#download-routing-sheet \"Use the defaults\"": {
+      "label": "Use the defaults",
+      "anchor": "download-routing-sheet",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#download-routing-sheet \"Save\"": {
+      "label": "Save",
+      "anchor": "download-routing-sheet",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#stg-behaviour-kind \"Music\"": {
       "label": "Music",
       "anchor": "stg-behaviour-kind",
@@ -15129,21 +15405,21 @@
     "#security-oidc-provider \"Copy\"": {
       "label": "Copy",
       "anchor": "security-oidc-provider",
-      "count": 1,
-      "sides": ["music", "video"],
-      "scenario": "music"
-    },
-    "#security-oidc-provider \"More options· 5 · icon, required group, groups claim, scopes, callback override\"": {
-      "label": "More options· 5 · icon, required group, groups claim, scopes, callback override",
-      "anchor": "security-oidc-provider",
-      "count": 1,
+      "count": 2,
       "sides": ["music", "video"],
       "scenario": "music"
     },
     "#security-oidc-provider \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "security-oidc-provider",
-      "count": 3,
+      "count": 5,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#security-oidc-provider \"More options· 8 · icon, required group, groups claim, scopes, callback override,\"": {
+      "label": "More options· 8 · icon, required group, groups claim, scopes, callback override,",
+      "anchor": "security-oidc-provider",
+      "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
     },
@@ -15174,6 +15450,20 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#security-auth-proxy-profiles \"More about this setting\"": {
+      "label": "More about this setting",
+      "anchor": "security-auth-proxy-profiles",
+      "count": 5,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#security-auth-proxy-group-templates \"Add a group\"": {
+      "label": "Add a group",
+      "anchor": "security-auth-proxy-group-templates",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#api-keys-list \"Revoke Bot\"": {
       "label": "Revoke Bot",
       "anchor": "api-keys-list",
@@ -15191,7 +15481,7 @@
     "#stg-view-advanced-api \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-view-advanced-api",
-      "count": 5,
+      "count": 6,
       "sides": ["music", "video"],
       "scenario": "music"
     },

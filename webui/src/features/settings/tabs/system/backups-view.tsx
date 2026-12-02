@@ -14,6 +14,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 import type { BackupListResponse } from '@/routes/tools/-tools.types';
 
+import { confirmThenFollow } from '@/platform/step-up';
 import {
   backupDownloadUrl,
   createBackup,
@@ -374,7 +375,11 @@ export function BackupsView({ shown, opened }: { shown: boolean; opened: number 
               label={stampOf(b.filename)}
               help={`${b.size_mb} MB${b.version ? ` · v${b.version.split('+')[0]}` : ''}`}
             >
-              <a className={`${s.btn} ${s.btnSm}`} href={backupDownloadUrl(b.filename)}>
+              <a
+                className={`${s.btn} ${s.btnSm}`}
+                href={backupDownloadUrl(b.filename)}
+                onClick={confirmThenFollow}
+              >
                 Download
               </a>
               <Btn
@@ -445,7 +450,11 @@ export function BackupsView({ shown, opened }: { shown: boolean; opened: number 
         {video?.backups.length ? (
           video.backups.map((b) => (
             <Row key={b.name} label={stampOf(b.name)} help={sizeOf(b.size_bytes)}>
-              <a className={`${s.btn} ${s.btnSm}`} href={videoBackupDownloadUrl(b.name)}>
+              <a
+                className={`${s.btn} ${s.btnSm}`}
+                href={videoBackupDownloadUrl(b.name)}
+                onClick={confirmThenFollow}
+              >
                 Download
               </a>
               <Btn
@@ -471,7 +480,11 @@ export function BackupsView({ shown, opened }: { shown: boolean; opened: number 
             label="Keep a copy with your backups"
             help="A copy is also kept beside the database with every music backup."
           >
-            <a className={`${s.btn} ${s.btnSm}`} href="/api/database/encryption-key/download">
+            <a
+              className={`${s.btn} ${s.btnSm}`}
+              href="/api/database/encryption-key/download"
+              onClick={confirmThenFollow}
+            >
               Download the key
             </a>
           </Row>
