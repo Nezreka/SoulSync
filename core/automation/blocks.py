@@ -23,6 +23,8 @@ from __future__ import annotations
 
 import logging
 
+from core.notify.variables import BASE_VARIABLES, CATALOGUE
+
 logger = logging.getLogger(__name__)
 
 # a pipeline's own sync mode (#1704), '' = the global setting. the builder
@@ -79,11 +81,13 @@ TRIGGERS: list[dict] = [
     {"type": "track_downloaded", "label": "Track Downloaded", "icon": "download", "description": "When a track finishes downloading", "available": True,
      "has_conditions": True,
      "condition_fields": ["artist", "title", "album", "quality"],
-     "variables": ["artist", "title", "album", "quality"]},
+     "variables": ["artist", "title", "album", "quality",
+                   "path", "album_path", "lib2_track_id", "lib2_album_id", "lib2_artist_id", "lib2_file_id", "musicbrainz_track_id", "musicbrainz_album_id", "musicbrainz_artist_id", "isrc"]},
     {"type": "batch_complete", "label": "Batch Complete", "icon": "check-circle", "description": "When an album/playlist download finishes", "available": True,
      "has_conditions": True,
      "condition_fields": ["playlist_name"],
-     "variables": ["playlist_name", "artist", "title", "album", "total_tracks", "completed_tracks", "failed_tracks"]},
+     "variables": ["playlist_name", "artist", "title", "album", "total_tracks", "completed_tracks", "failed_tracks",
+                   "path", "album_path", "lib2_album_id", "lib2_artist_id", "musicbrainz_album_id", "musicbrainz_artist_id"]},
     {"type": "watchlist_new_release", "label": "New Release Found", "icon": "bell", "description": "When watchlist detects new music", "available": True,
      "has_conditions": True,
      "condition_fields": ["artist"],
@@ -152,12 +156,12 @@ TRIGGERS: list[dict] = [
     {"type": "import_completed", "label": "Import Complete", "icon": "upload",
      "description": "When album/track import finishes", "available": True,
      "has_conditions": True, "condition_fields": ["artist", "album_name"],
-     "variables": ["track_count", "album_name", "artist"]},
+     "variables": ["track_count", "album_name", "artist", "path", "album_path", "lib2_album_id", "lib2_artist_id", "musicbrainz_album_id", "musicbrainz_artist_id"]},
     {"type": "import_needs_attention", "label": "Import Needs Attention", "icon": "upload",
      "description": "When auto-import cannot finish a folder on its own (needs review, could not identify, or failed)",
      "available": True,
      "has_conditions": True, "condition_fields": ["status", "artist", "album_name"],
-     "variables": ["folder_name", "status", "reason", "album_name", "artist", "confidence", "track_count"]},
+     "variables": ["folder_name", "path", "status", "reason", "album_name", "artist", "confidence", "track_count"]},
     # Audiobooks — twins of the music triggers above. Separate types rather than
     # reused ones, so a music automation never fires for a book (and a
     # "Track Downloaded" alert never reads as a book). A finished audiobook
@@ -310,7 +314,7 @@ TRIGGERS: list[dict] = [
      "description": "When one movie, episode or YouTube video finishes downloading and lands in the library", "available": True,
      "has_conditions": True,
      "condition_fields": ["title", "kind", "channel", "quality"],
-     "variables": ["kind", "title", "year", "season", "episode", "channel", "quality", "source", "dest_path"]},
+     "variables": ["kind", "title", "year", "season", "episode", "channel", "quality", "source", "dest_path", "path"]},
     {"type": "video_download_failed", "label": "Video Download Failed", "icon": "alert-triangle", "scope": "video",
      "description": "When a download gives up for good (after retries) — the item goes back on the wishlist", "available": True,
      "has_conditions": True,
@@ -320,12 +324,12 @@ TRIGGERS: list[dict] = [
      "description": "When a file downloads fine but can't be placed (sample, wrong episode, not an upgrade) and needs manual import", "available": True,
      "has_conditions": True,
      "condition_fields": ["title", "kind", "error"],
-     "variables": ["kind", "title", "error", "dest_path"]},
+     "variables": ["kind", "title", "error", "dest_path", "path"]},
     {"type": "video_upgrade_completed", "label": "Quality Upgrade Landed", "icon": "bar-chart", "scope": "video",
      "description": "When a download REPLACED an existing library copy with a better one", "available": True,
      "has_conditions": True,
      "condition_fields": ["title", "kind"],
-     "variables": ["kind", "title", "quality", "dest_path"]},
+     "variables": ["kind", "title", "quality", "dest_path", "path"]},
     # Library maintenance (Tools page repair jobs).
     {"type": "video_repair_finding_created", "label": "Maintenance Finding Raised", "icon": "tool", "scope": "video",
      "description": "When a Library Maintenance job raises a NEW finding (missing episodes, broken file, ghost, ...) — condition on severity 'critical' for outage alerts", "available": True,
@@ -677,17 +681,17 @@ ACTIONS: list[dict] = [
 
 NOTIFICATIONS: list[dict] = [
     {"type": "discord_webhook", "label": "Discord Webhook", "icon": "message", "scope": "both", "description": "Send a Discord notification", "available": True,
-     "variables": ["time", "name", "run_count", "status"]},
+     "variables": list(BASE_VARIABLES)},
     {"type": "pushbullet", "label": "Pushbullet", "icon": "push", "scope": "both", "description": "Push notification to phone/desktop", "available": True,
-     "variables": ["time", "name", "run_count", "status"]},
+     "variables": list(BASE_VARIABLES)},
     {"type": "telegram", "label": "Telegram", "icon": "message", "scope": "both", "description": "Send a Telegram message", "available": True,
-     "variables": ["time", "name", "run_count", "status"]},
+     "variables": list(BASE_VARIABLES)},
     {"type": "ntfy", "label": "ntfy", "icon": "push", "scope": "both", "description": "Publish to an ntfy topic", "available": True,
-     "variables": ["time", "name", "run_count", "status"]},
+     "variables": list(BASE_VARIABLES)},
     {"type": "gotify", "label": "Gotify", "icon": "push", "scope": "both", "description": "Send a message to your Gotify server", "available": True,
-     "variables": ["time", "name", "run_count", "status"]},
+     "variables": list(BASE_VARIABLES)},
     {"type": "webhook", "label": "Webhook (POST)", "icon": "globe", "scope": "both", "description": "Send a POST request to any URL", "available": True,
-     "variables": ["time", "name", "run_count", "status"]},
+     "variables": list(BASE_VARIABLES)},
     # Signal fire action
     {"type": "fire_signal", "label": "Fire Signal", "icon": "zap", "scope": "both",
      "description": "Fire a signal that other automations can listen for", "available": True,
@@ -801,9 +805,18 @@ def blocks_for_scope(scope: str = "music") -> dict:
         return [{**_with_live_options(b), "category": block_category(b.get("type", ""))}
                 for b in blocks if _in_scope(b, scope)]
 
+    triggers, actions, notifications = _tagged(TRIGGERS), _tagged(ACTIONS), _tagged(NOTIFICATIONS)
+    # what each {variable} means, one catalogue for both sides
+    # (core/notify/variables.py), for the builder's variable help
+    names = list(BASE_VARIABLES)
+    for b in triggers + actions + notifications:
+        for v in b.get("variables") or []:
+            if v not in names:
+                names.append(v)
     return {
-        "triggers": _tagged(TRIGGERS),
-        "actions": _tagged(ACTIONS),
-        "notifications": _tagged(NOTIFICATIONS),
+        "triggers": triggers,
+        "actions": actions,
+        "notifications": notifications,
         "category_order": CATEGORY_ORDER,
+        "variable_help": {n: CATALOGUE.get(n, "") for n in names},
     }
