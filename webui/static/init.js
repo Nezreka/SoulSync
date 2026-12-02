@@ -604,13 +604,9 @@ function isPageAllowed(pageId) {
         if (!ap) return true;
         return ap.includes('library') || ap.includes('search');
     }
-    // the music release calendar: anyone who can open discover, the
-    // watchlist or the library (it shows their artists' releases)
-    if (normalizedPageId === 'releases') {
-        const ap = normalizeProfilePageList(currentProfile.allowed_pages);
-        if (!ap) return true;
-        return ap.includes('discover') || ap.includes('watchlist') || ap.includes('library');
-    }
+    // the music release calendar reads the library's catalogue and opens its
+    // pages, so it goes with the library
+    if (normalizedPageId === 'releases') return isPageAllowed('library');
     if (normalizedPageId === 'label-detail') {
         const ap = normalizeProfilePageList(currentProfile.allowed_pages);
         if (!ap) return true;
