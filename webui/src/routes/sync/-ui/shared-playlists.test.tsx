@@ -139,7 +139,7 @@ describe('a shared playlist in the detail', () => {
     renderDetail('viewer', 4);
     fireEvent.click(screen.getByLabelText('Play Road trip'));
     await waitFor(() => expect(playPlaylist).toHaveBeenCalled());
-    expect(playPlaylist.mock.calls[0][3]).toBe(9);
+    expect((playPlaylist.mock.calls[0] as unknown[])[3]).toBe(9);
   });
 
   it('leaving asks first, then takes you off', async () => {
