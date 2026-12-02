@@ -11345,8 +11345,11 @@ def library_log_play():
         # the listener's pile (#1293), never during a private session (checked
         # here, not trusted to the page): the path music apps use too
         from core.playback.record_play import record_play
+        # where it was started from: a playlist set to "don't count plays"
+        # keeps it out like a private session does
+        context = data.get('context') if isinstance(data.get('context'), dict) else None
         out = record_play(get_database(), get_current_profile_id(), track if isinstance(track, dict) else {},
-                          played_at=played_at, duration_ms=data.get('duration_ms', 0))
+                          played_at=played_at, duration_ms=data.get('duration_ms', 0), context=context)
         if out["private"]:
             return jsonify({"success": True, "skipped": True, "private": True}), 200
         if out["skipped"]:
@@ -11404,13 +11407,17 @@ def library_now_playing():
             duration_seconds = int(data.get('duration_ms') or 0) / 1000.0
         except (TypeError, ValueError):
             duration_seconds = 0
-        from core.playback.now_playing import queue_now_playing
-        queued = queue_now_playing(get_database(), config_manager, get_current_profile_id(), {
+        # through record_play's gate: a private session, or a playlist that
+        # doesn't count plays, says nothing to last.fm / listenbrainz either.
+        # this called queue_now_playing straight and skipped the private check
+        from core.playback.record_play import now_playing
+        context = data.get('context') if isinstance(data.get('context'), dict) else None
+        queued = now_playing(get_database(), config_manager, get_current_profile_id(), {
             'title': str(track.get('title') or ''),
             'artist': str(track.get('artist') or ''),
             'album': str(track.get('album') or ''),
             'duration_seconds': duration_seconds,
-        })
+        }, context=context)
         return jsonify({"success": True, "queued": queued})
     except Exception as e:
         logger.debug(f"now-playing failed (non-fatal): {e}")

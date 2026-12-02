@@ -1,7 +1,8 @@
 """record one play by a profile: the one path the web player and paired
 music apps share.
 
-a private session keeps the play out of everything. the play goes into the
+a private session keeps the play out of everything, and so does a playlist
+set to "don't count plays" when the play says it came from it (``context``). the play goes into the
 profile's listening pile (#1293). ``eligible`` marks it for scrobbling at
 once (a music app reports a play only when it has counted, the web player
 marks it later at the half-way point); ``flush`` then sends it now instead
@@ -19,16 +20,17 @@ logger = get_logger("playback.record_play")
 
 def record_play(db: Any, profile_id: Optional[int], track: Dict[str, Any], *, played_at: str,
                 duration_ms: int = 0, eligible: bool = False,
-                flush: Optional[Callable[[], Any]] = None) -> Dict[str, Any]:
+                flush: Optional[Callable[[], Any]] = None,
+                context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """{"play_id": id|None, "private": bool, "skipped": bool}."""
     from core.listening_scope import listening_owner
-    from core.personalized.listening_privacy import in_private_session
+    from core.personalized.listening_privacy import in_private_session, private_context
     from core.playback.play_log import build_play_event
 
     event = build_play_event(track, played_at, duration_ms)
     if not event:
         return {"play_id": None, "private": False, "skipped": True}
-    if in_private_session(db, profile_id):
+    if in_private_session(db, profile_id) or private_context(db, profile_id, context):
         return {"play_id": None, "private": True, "skipped": True}
     owner = listening_owner(db, profile_id)
     event["profile_id"] = owner
@@ -42,12 +44,14 @@ def record_play(db: Any, profile_id: Optional[int], track: Dict[str, Any], *, pl
     return {"play_id": play_id, "private": False, "skipped": False}
 
 
-def now_playing(db: Any, config_manager: Any, profile_id: Optional[int], track: Dict[str, Any]) -> int:
+def now_playing(db: Any, config_manager: Any, profile_id: Optional[int], track: Dict[str, Any],
+                context: Optional[Dict[str, Any]] = None) -> int:
     """tell this profile's scrobble accounts what started. never during a
-    private session. how many account sets were queued."""
-    from core.personalized.listening_privacy import in_private_session
+    private session, or from a playlist that doesn't count plays. how many
+    account sets were queued."""
+    from core.personalized.listening_privacy import in_private_session, private_context
     from core.playback.now_playing import queue_now_playing
-    if in_private_session(db, profile_id):
+    if in_private_session(db, profile_id) or private_context(db, profile_id, context):
         return 0
     return queue_now_playing(db, config_manager, profile_id, track)
 

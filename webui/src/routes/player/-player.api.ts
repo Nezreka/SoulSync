@@ -256,6 +256,10 @@ export interface PlaylistSummary {
   image_url: string | null;
   cover_tiles: string[];
   updated_at: string | null;
+  /** yours, or shared with you by someone else: what you may do on it */
+  role?: 'owner' | 'editor' | 'viewer';
+  /** shared with you: whose it is */
+  shared_by?: string | null;
 }
 
 export interface PlaylistSong {

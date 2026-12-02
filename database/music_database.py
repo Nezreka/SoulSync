@@ -1943,6 +1943,10 @@ class MusicDatabase:
             self._add_mirrored_playlist_track_added_at_column(cursor)
             self._add_mirrored_playlist_request_list_columns(cursor)
             self._add_mirrored_playlist_custom_cover_columns(cursor)
+            # shared playlists: members, who added what, the activity line,
+            # and the don't-count-plays switch (core/playlists/collab.py)
+            from core.playlists.collab import ensure_schema as _ensure_playlist_collab
+            _ensure_playlist_collab(cursor)
 
             # Add notification columns to automations (migration)
             self._add_automation_notify_columns(cursor)
@@ -10530,6 +10534,15 @@ class MusicDatabase:
                         logger.info("delete_profile: kept %d open issue(s) for the admin", kept)
                 except Exception as e:  # noqa: BLE001
                     logger.debug("keeping open issues on profile delete failed: %s", e)
+                # a shared playlist goes to its longest-standing editor
+                # before the sweep below takes the owner's playlists
+                try:
+                    from core.playlists.collab import hand_over_on_profile_delete
+                    handed = hand_over_on_profile_delete(cursor, profile_id)
+                    if handed:
+                        logger.info("delete_profile: handed %d shared playlist(s) to an editor", handed)
+                except Exception as e:  # noqa: BLE001
+                    logger.warning("handing shared playlists over on profile delete failed: %s", e)
                 tables = [r[0] for r in cursor.execute(
                     "SELECT name FROM sqlite_master WHERE type='table' "
                     "AND name NOT LIKE 'sqlite_%'").fetchall()]
@@ -27304,6 +27317,19 @@ class MusicDatabase:
                         old_added_map.setdefault(row['source_track_id'], row['added_at'])
                 except Exception as e:
                     logger.debug("Failed to preserve mirrored playlist added_at: %s", e)
+                # and who put each one there (a shared playlist shows it)
+                old_by_map = {}
+                try:
+                    cursor.execute("""
+                        SELECT source_track_id, added_by_profile_id FROM mirrored_playlist_tracks
+                        WHERE playlist_id = ? AND source_track_id IS NOT NULL
+                          AND added_by_profile_id IS NOT NULL
+                        ORDER BY position
+                    """, (playlist_id,))
+                    for row in cursor.fetchall():
+                        old_by_map.setdefault(row['source_track_id'], row['added_by_profile_id'])
+                except Exception as e:
+                    logger.debug("Failed to preserve mirrored playlist added_by: %s", e)
                 now_utc = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')
 
                 # Replace all tracks
@@ -27322,15 +27348,16 @@ class MusicDatabase:
                     if not extra and sid and sid in old_extra_map:
                         extra = old_extra_map[sid]
                     added_at = t.get('added_at') or (old_added_map.get(sid) if sid else None) or now_utc
+                    added_by = t.get('added_by_profile_id') or (old_by_map.get(sid) if sid else None)
                     cursor.execute("""
                         INSERT INTO mirrored_playlist_tracks
-                            (playlist_id, position, track_name, artist_name, album_name, duration_ms, image_url, source_track_id, extra_data, added_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            (playlist_id, position, track_name, artist_name, album_name, duration_ms, image_url, source_track_id, extra_data, added_at, added_by_profile_id)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, (
                         playlist_id, i + 1,
                         t.get('track_name', ''), t.get('artist_name', ''),
                         t.get('album_name', ''), t.get('duration_ms', 0),
-                        t.get('image_url'), sid or None, extra, added_at
+                        t.get('image_url'), sid or None, extra, added_at, added_by
                     ))
                 conn.commit()
                 logger.info(f"Mirrored playlist '{name}' ({source}) with {len(tracks)} tracks")
@@ -27673,6 +27700,7 @@ class MusicDatabase:
         pl['is_request_list'] = bool(pl.get('is_request_list', 0))
         pl['auto_remove_fulfilled'] = bool(pl.get('auto_remove_fulfilled', 0))
         pl['custom_cover'] = bool(pl.get('custom_cover', 0))
+        pl['private_plays'] = bool(pl.get('private_plays', 0))
         pl['upstream_playlist_id'] = pl.get('upstream_playlist_id') or None
         try:
             pl['source_skipped'] = json.loads(pl['source_skipped']) if pl.get('source_skipped') else None
@@ -27998,6 +28026,7 @@ class MusicDatabase:
         sync_mode: Optional[str] = None,
         rotating: Optional[bool] = None,
         allow_uncatalogued: Optional[bool] = None,
+        private_plays: Optional[bool] = None,
     ) -> str:
         """Atomically update the per-playlist download preferences.
 
@@ -28044,6 +28073,10 @@ class MusicDatabase:
                 if allow_uncatalogued is not None:
                     assignments.append("allow_uncatalogued=?")
                     params.append(1 if allow_uncatalogued else 0)
+
+                if private_plays is not None:
+                    assignments.append("private_plays=?")
+                    params.append(1 if private_plays else 0)
 
                 if not assignments:
                     return 'ok'
