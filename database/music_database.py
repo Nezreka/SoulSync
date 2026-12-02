@@ -1905,6 +1905,10 @@ class MusicDatabase:
             # the automations page's Activity view reads a window of days
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_arh_started_at ON automation_run_history(started_at)")
 
+            # every outgoing note, kept until it lands (core/notify/outbox.py)
+            from core.notify.outbox import ensure_schema as _ensure_outbox_schema
+            _ensure_outbox_schema(cursor)
+
             # Playlist pipeline run history table
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS playlist_pipeline_run_history (

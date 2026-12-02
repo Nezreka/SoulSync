@@ -22,6 +22,7 @@ from core.automation import blocks as _auto_blocks
 from core.automation import signals as _auto_signals
 from core.automation import progress as _auto_progress
 from core.automation import access as _auto_access
+from core.notify import vault as _vault
 from core.profile_context import admin_only, get_current_profile_id, is_admin_request
 from core.permissions import can, enforcing, refusal, requires_any
 from utils.logging_config import get_logger
@@ -458,10 +459,53 @@ def test_automation_notify():
         sender = senders.get(ntype)
         if sender is None:
             return jsonify({'success': False, 'error': f'Cannot test {ntype or "this step"}'}), 400
+        # a saved step comes back masked: test with the secret it stands for
+        if isinstance(config, dict) and any(_vault.is_masked(v) for v in config.values()):
+            stored = []
+            try:
+                aid = int(data.get('automation_id') or 0)
+            except (TypeError, ValueError):
+                aid = 0
+            if aid:
+                stored = _auto_api._stored_steps(get_database().get_automation(aid))
+            try:
+                config = _vault.restore_steps([{'type': ntype, 'config': config}], stored)[0]['config']
+            except _vault.MaskedSecretLost as e:
+                return jsonify({'success': False, 'error': str(e)}), 200
         sender(config, variables)
         return jsonify({'success': True})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 200
+
+
+@bp.route('/api/automations/outbox', methods=['GET'])
+@requires_any(*_ROUTE_PERMS)
+def get_notification_outbox():
+    """the notes that didn't go out on one side: waiting to retry and dead,
+    with the reason. an admin sees everyone's, a member their own."""
+    try:
+        from core.notify.outbox import get_outbox
+        side = 'video' if request.args.get('side') == 'video' else 'music'
+        who = None if is_admin_request() else get_current_profile_id()
+        return jsonify(get_outbox().problems(side, profile_id=who))
+    except Exception as e:
+        logger.error(f"Error reading the notification outbox: {e}")
+        return jsonify({"error": str(e)}), 500
+
+
+@bp.route('/api/automations/outbox/<int:note_id>/replay', methods=['POST'])
+@admin_only
+def replay_notification(note_id):
+    """send a dead (or waiting) note again, with fresh tries"""
+    try:
+        from core.notify.outbox import get_outbox
+        if not get_outbox().replay(note_id):
+            return jsonify({"success": False,
+                            "error": "That note can't be replayed (already sent, or gone)."}), 404
+        return jsonify({"success": True})
+    except Exception as e:
+        logger.error(f"Error replaying note {note_id}: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
 
 
 def create_blueprint() -> Blueprint:

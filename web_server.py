@@ -26993,6 +26993,26 @@ def start_runtime_services():
         threading.Thread(target=_growth_triggered_gc, daemon=True, name='gc-sweeper').start()
         logger.info("GC sweeper started (collect + malloc_trim on +200MB growth, backstop 120s)")
 
+        # the notification outbox: every outgoing note (automation steps,
+        # video connections) is sent and retried from here. its own start,
+        # so video connections work with automations off
+        def _start_notify_outbox():
+            try:
+                from core.notify.outbox import get_outbox
+                get_outbox().start()
+            except Exception as e:
+                logger.error(f"Notification outbox failed to start: {e}")
+            try:
+                from core.video.notifications import migrate_connections
+                from api.video import get_video_db
+                migrate_connections(get_video_db())
+            except Exception as e:
+                logger.warning(f"Could not encrypt video connection secrets: {e}")
+        try:
+            defer_or_call(_start_notify_outbox, get_database(), "notification outbox")
+        except Exception as e:
+            logger.error(f"Notification outbox failed to start: {e}")
+
         # Register action handlers; the engine itself starts only after the
         # exclusive Library-v2 upgrade barrier has cleared.
         _register_automation_handlers()
