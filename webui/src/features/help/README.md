@@ -1,6 +1,6 @@
 # Help sheet
 
-What the ? button opens. Plan: `scrap/help/PLAN.md`. Look: `scrap/help/mockup.html`. Backend: `core/help/` and `api/help.py` (`/api/help/status`, `/health`, `/bundle`, `/logs`).
+What the ? button opens. Plan: `scrap/help/PLAN.md`. Look: `scrap/help/mockup.html`. Backend: `core/help/` and `api/help.py` (`/api/help/status`, `/health`, `/bundle`, `/logs`, `/problems`, `/events`, `/client-errors`, `/triage`).
 
 ## How it mounts
 
@@ -66,6 +66,7 @@ Owner is the phase that built it; anyone may change it now, keep its tests green
 | `fixes.ts`                                                                                      | P4     | the one fix runner (`runFix`) and openers (`openSettings`, `openPage`), used by Health and the page answers                                                                                                       |
 | `report.tsx`                                                                                    | P4     | Report a problem: what happened, the switchable parts with their exact text, GitHub, Discord, file                                                                                                                |
 | `logs.tsx`                                                                                      | P4     | Logs: every log and its backups, one file, one log or all as a zip, Remove secrets                                                                                                                                |
+| `problems.tsx`, `problems.module.css`                                                           | logs   | Problems: the log grouped by fingerprint, Show lines, req/job chips, Mark reviewed, Copy prompt (`/api/help/problems`, `/events`, `/triage`)                                                                      |
 | `format.ts`                                                                                     | P4     | sizes and times in plain words                                                                                                                                                                                    |
 | `glyphs.tsx`                                                                                    | P4     | the extra icons the admin views use                                                                                                                                                                               |
 | `switch.tsx`                                                                                    | P4     | the on/off switch Report and Logs use                                                                                                                                                                             |

@@ -1,7 +1,9 @@
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { createRouter, type RouterHistory } from '@tanstack/react-router';
 import { RouterProvider } from '@tanstack/react-router';
+import { useEffect } from 'react';
 
+import { reportBrowserError } from '@/platform/error-reporting';
 import { getShellBridge } from '@/platform/shell/bridge';
 import { noteNavigation, resetNavigationHistory } from '@/platform/shell/last-navigation';
 import { LibrarySearchHost } from '@/routes/library/-ui/interactive-search-host';
@@ -104,6 +106,10 @@ declare module '@tanstack/react-router' {
  */
 export function DefaultErrorComponent({ error }: { error?: unknown }) {
   const detail = errorReport(error);
+  // the server's log gets it too, so the admin's Problems list shows it
+  useEffect(() => {
+    if (error != null) reportBrowserError('react', error);
+  }, [error]);
   return (
     <div role="alert" className="app-error-boundary">
       <h2>Something went wrong</h2>
