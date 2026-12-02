@@ -7,6 +7,7 @@ from typing import Optional, Dict, Any
 from datetime import datetime, timedelta
 from core.text.title_match import numbers_conflict
 from utils.logging_config import get_logger
+from utils.log_context import item_ident, with_job
 from database.music_database import MusicDatabase
 from core.audiodb_client import AudioDBClient
 from core.library2.worker_support import accept_artist_match, parent_artist_id, provider_id_conflict
@@ -321,6 +322,7 @@ class AudioDBWorker:
             if conn:
                 conn.close()
 
+    @with_job("audiodb", item_ident)
     def _process_item(self, item: Dict[str, Any]):
         """Process a single item (artist, album, or track).
         If the entity already has an audiodb_id (e.g. from manual match),

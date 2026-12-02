@@ -6,6 +6,7 @@ from typing import Optional, Dict, Any
 from datetime import datetime, timedelta
 from core.text.title_match import numbers_conflict
 from utils.logging_config import get_logger
+from utils.log_context import item_ident, with_job
 from database.music_database import MusicDatabase
 from core.bandcamp_client import BandcampClient, search_blocked
 from core.worker_utils import interruptible_sleep
@@ -256,6 +257,7 @@ class BandcampWorker:
             if conn:
                 conn.close()
 
+    @with_job("bandcamp", item_ident)
     def _process_item(self, item: Dict[str, Any]):
         """Process a single item (album or track)"""
         try:

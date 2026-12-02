@@ -20,6 +20,7 @@ import requests
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 from utils.logging_config import get_logger
+from utils.log_context import with_job
 
 from core.automation.schedule import next_run_at
 
@@ -1554,6 +1555,7 @@ class AutomationEngine:
 
     # --- Schedule Execution (timer-based) ---
 
+    @with_job("auto", lambda self, automation_id, *a, **k: automation_id)
     def run_automation(self, automation_id, skip_delay=False, profile_id=None):
         """Execute: check guard → run action → send notification → update stats → reschedule."""
         if not self._running:
