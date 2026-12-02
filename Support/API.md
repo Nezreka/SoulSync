@@ -241,6 +241,13 @@ Stories from music sites' rss and atom feeds, and the ones about the profile's a
 
 Stories about a profile's Watchlist and most played artists also land in its inbox (`GET /api/discover/inbox`) as `artist_news` items, `payload: {url, site, summary, provider: "music-news"}`.
 
+### Original covers (web UI routes)
+
+Before a picked cover or artist photo first replaces `cover.jpg` (each folder of the album) or `artist.jpg`, the file is copied into `art_originals/` beside the music database, once. Later picks never replace it.
+
+- `GET /api/album/<id>/art/original` and `/api/artist/<id>/art/original`: `{kept, kept_at, had_file}`.
+- `POST /api/album/<id>/art/revert` and `/api/artist/<id>/art/revert` (admin): put the originals back in their folders, push them to the media server, restore the library's earlier image address, and drop both locks (the art picker's and the library override). `{restored, failed: [{folder, error}], server_updated, image_url}`; `404` when nothing is kept.
+
 ### Further out (web UI routes)
 
 Artists two steps from the profile's taste: who its strongest recommendations are like. Needs **Discover** (`music.discover`).
