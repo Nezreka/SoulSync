@@ -307,3 +307,38 @@ def test_music_reads_settings_from_where_they_live(tmp_path):
     song = tmp_path / "here.flac"
     song.write_bytes(b"x")
     assert music._on_disk(str(song)) == str(song)
+
+
+def test_auto_plays_the_copy_that_fits_through_its_own_row(client, monkeypatch, tmp_path):
+    """auto quality (core/player/auto_quality): a 4k hevc copy and a 1080p
+    h264 one of the same film; a 1080p browser gets the 1080p file as it is,
+    its links built on the row it plays through"""
+    import api.player_info as PI
+    seen = []
+    f = tmp_path / "film.mp4"
+    f.write_bytes(b"x" * 64)
+    hd = Source("file", "video/mp4", path=str(f), duration=7200.0,
+                private={"video_codec": "h264", "audio_codec": "aac"})
+
+    def fake(item_type, item_id, part=None):
+        seen.append((item_id, part))
+        return hd
+    monkeypatch.setattr(P, "resolve", fake)
+    monkeypatch.setattr(PI, "visible_versions", lambda kind, item_id: [
+        {"file_id": 11, "item_id": 5, "height": 2160, "video_codec": "hevc", "size_bytes": 6e10,
+         "runtime_seconds": 7200},
+        {"file_id": 12, "item_id": 6, "height": 1080, "video_codec": "h264", "size_bytes": 8e9,
+         "runtime_seconds": 7200}])
+    body = client.get("/api/player/playable/movie/5?q=auto&max_h=1080").get_json()
+    assert seen == [("6", "12")]
+    assert body["url"] == "/api/player/stream/movie/6?part=12"
+    assert body["auto"]["file_id"] == 12 and body["auto"]["converts"] is False
+
+
+def test_the_speed_test_is_random_bytes_of_the_size_asked_capped(client):
+    res = client.get("/api/player/speedtest?bytes=100000")
+    assert res.status_code == 200 and len(res.data) == 100000
+    assert res.headers["Cache-Control"] == "no-store"
+    assert res.data != client.get("/api/player/speedtest?bytes=100000").data
+    big = client.get("/api/player/speedtest?bytes=999999999")
+    assert len(big.data) == 8 * 1024 * 1024

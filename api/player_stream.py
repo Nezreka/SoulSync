@@ -152,15 +152,34 @@ def playable(item_type, item_id):
     if stopped:
         return stopped
     part = request.args.get("part")
+    quality = request.args.get("q") or "original"
     started = time.monotonic()
+    # auto: the copy and the quality for this screen and connection
+    # (core/player/auto_quality). it may be another library's copy of the
+    # same title, so the links below use the row it plays through
+    choice = None
+    play_id = item_id
     try:
-        source = resolve(item_type, item_id, part)
+        if quality == "auto" and item_type in VIDEO_TYPES:
+            choice, asked = _auto_choice(item_type, item_id, part)
+            if asked is not None:
+                return jsonify({"success": True, "needs_choice": asked})
+            quality = choice.quality if choice else "original"
+            if choice and choice.version and part in (None, "") and item_type in ("movie", "episode"):
+                play_id = str(choice.version.get("item_id") or item_id)
+                part = str(choice.version["file_id"]) if choice.version.get("file_id") else part
+        elif quality == "auto":
+            quality = "original"
+        source = resolve(item_type, play_id, part)
     except Refused as e:
         return _refused(e)
     except Exception:  # noqa: BLE001
         logger.exception("playable failed for %s %s", item_type, item_id)
         return jsonify({"success": False, "error": "failed", "message": "Couldn't get that ready to play."}), 500
+    item_id = play_id
     out = source.public()
+    if choice is not None:
+        out["auto"] = choice.public()
     # how long finding the bytes took (a sleeping drive spinning up shows here),
     # and where they come from: this box's disk, or the media server
     out["took_ms"] = round((time.monotonic() - started) * 1000)
@@ -168,7 +187,7 @@ def playable(item_type, item_id):
     if out["mode"] == "stream":
         out["url"] = _stream_url(item_type, item_id, part if part is not None else source.extra.get("part"))
     if item_type in VIDEO_TYPES:
-        _offer_transcode(out, source, item_type, item_id, part, request.args.get("q") or "original",
+        _offer_transcode(out, source, item_type, item_id, part, quality,
                          _int_arg("audio") or 0, _int_arg("burn"), _int_arg("delay") or 0)
     # how loud it is, so the player can level it (null: not known yet)
     if item_type == "track":
@@ -190,6 +209,116 @@ def playable(item_type, item_id):
             except Exception:  # noqa: BLE001 - it plays regardless
                 logger.debug("thumbnail bump failed", exc_info=True)
     return jsonify({"success": True, **out})
+
+
+SPEEDTEST_MAX = 8 * 1024 * 1024
+
+
+@bp.route("/api/player/speedtest", methods=["GET"])
+@requires_any(*SECTIONS)
+@device_playback
+def speedtest():
+    """random bytes (so nothing compresses them) the player times to learn
+    its speed to this server: this server's upload and its download together,
+    what auto quality is about. at most 8 MB"""
+    import os
+
+    from flask import Response
+    try:
+        size = max(64 * 1024, min(SPEEDTEST_MAX, int(request.args.get("bytes") or 2 * 1024 * 1024)))
+    except ValueError:
+        size = 2 * 1024 * 1024
+
+    def chunks():
+        left = size
+        while left > 0:
+            n = min(256 * 1024, left)
+            yield os.urandom(n)
+            left -= n
+    resp = Response(chunks(), mimetype="application/octet-stream")
+    resp.headers["Content-Length"] = str(size)
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["Content-Encoding"] = "identity"
+    return resp
+
+
+def _auto_choice(item_type, item_id, part):
+    """(the choice, None), or (None, the question) when converting a 4k file
+    needs the person's word first (player.transcode_4k: ask) or isn't allowed"""
+    from core.player import auto_quality as AQ
+    from core.player.playable import resolve
+    caps = AQ.Caps.from_args(request.args)
+    versions = []
+    if item_type in ("movie", "episode") and part in (None, ""):
+        try:
+            from api.player_info import visible_versions
+            versions = visible_versions(item_type, int(item_id))
+        except (TypeError, ValueError):
+            versions = []
+    if not versions:
+        # one file (or one picked): judge that file
+        src = resolve(item_type, item_id, part)
+        f = (src.extra or {}).get("file") or {}
+        versions = [{"file_id": src.extra.get("file_id"), "item_id": item_id,
+                     "height": src.private.get("height") or _height_of(f.get("resolution")),
+                     "video_codec": src.private.get("video_codec"),
+                     "dynamic_range": src.private.get("dynamic_range"),
+                     "size_bytes": f.get("size_bytes"),
+                     "runtime_seconds": f.get("runtime_seconds") or src.duration}]
+    choice = AQ.choose(versions, caps)
+    if not (choice.converts and choice.big_conversion):
+        return choice, None
+    rule = AQ.policy()
+    said = request.args.get("confirm4k")
+    if rule == "allow" or said == "convert":
+        return choice, None
+    can_try = AQ._norm(choice.version.get("video_codec")) in caps.codecs
+    if said == "original" and can_try:
+        return AQ.Choice(choice.version, "original", False, "played as it is, as asked"), None
+    options = [] if rule == "never" else ["convert"]
+    if can_try:
+        options.append("original")
+    copy = _copy_offer(item_type, choice.version)
+    if copy:
+        options.append("get_copy")
+    return None, {
+        "reason": choice.why, "quality": choice.quality, "height": choice.version.get("height"),
+        "options": options, "copy": copy, "never": rule == "never",
+        "message": ("This server doesn't convert 4K video." if rule == "never" else
+                    f"This is a 4K file and {choice.why}. Converting it to {choice.quality} works the "
+                    "server hard while you watch."),
+    }
+
+
+def _height_of(resolution):
+    from core.player.versions import _height
+    return _height(resolution)
+
+
+def _copy_offer(item_type, version):
+    """a movie in a 4k library can ask for a smaller copy in another movie
+    library (#2029), for someone who may download"""
+    if item_type != "movie" or not version:
+        return None
+    try:
+        from api.video import get_video_db
+        from core.video.libraries import list_libraries
+        db = get_video_db()
+        # the video library this movie row files into (not the player's
+        # browsing group the version list names)
+        with db._get_connection() as conn:
+            r = conn.execute("SELECT video_library_id FROM movies WHERE id = ?",
+                             (int(version.get("item_id") or 0),)).fetchone()
+        own = r[0] if r else None
+        libs = [lib for lib in list_libraries(db) if lib["kind"] == "movie" and lib["id"] != own]
+        if own is None:  # in the main library: only another one counts
+            libs = [lib for lib in libs if lib.get("builtin") != "main"]
+        if not libs:
+            return None
+        main = next((lib for lib in libs if lib.get("builtin") == "main"), libs[0])
+        return {"library_id": main["id"], "library": main["name"]}
+    except Exception:  # noqa: BLE001 - no offer, the rest still asks
+        return None
 
 
 def _track_loudness(source, bump=False):

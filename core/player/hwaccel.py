@@ -227,9 +227,13 @@ def gpu_scale(enc: Enc, max_h: int) -> Optional[str]:
 
 # ── settings ────────────────────────────────────────────────────────────
 
+FOUR_K_RULES = ("ask", "allow", "never")
+
+
 def settings() -> Dict[str, Any]:
-    """the admin's transcoding settings: slots, gpu mode, VA-API device"""
-    out = {"slots": SLOTS_DEFAULT, "gpu": "auto", "device": "auto"}
+    """the admin's transcoding settings: slots, gpu mode, VA-API device, and
+    converting a 4k file for a screen that can't play it (ask, allow, never)"""
+    out = {"slots": SLOTS_DEFAULT, "gpu": "auto", "device": "auto", "four_k": "ask"}
     try:
         from core.settings import config_manager
         raw = config_manager.get("player.transcode", {}) or {}
@@ -244,6 +248,8 @@ def settings() -> Dict[str, Any]:
             out["gpu"] = raw["gpu"]
         dev = str(raw.get("device") or "auto")
         out["device"] = dev if dev == "auto" or dev.startswith("/dev/dri/") else "auto"
+        if raw.get("four_k") in FOUR_K_RULES:
+            out["four_k"] = raw["four_k"]
     return out
 
 
@@ -267,6 +273,10 @@ def save_settings(changes: Dict[str, Any]) -> Dict[str, Any]:
         if dev != "auto" and not (dev.startswith("/dev/dri/render") and ".." not in dev):
             raise ValueError("device is auto or a /dev/dri/renderD path")
         now["device"] = dev
+    if "four_k" in changes:
+        if changes["four_k"] not in FOUR_K_RULES:
+            raise ValueError("four_k is ask, allow or never")
+        now["four_k"] = changes["four_k"]
     from core.settings import config_manager
     config_manager.set("player.transcode", now)
     forget()
