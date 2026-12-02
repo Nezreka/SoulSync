@@ -147,7 +147,7 @@ def _stream_url(item_type: str, item_id: str, part) -> str:
 def playable(item_type, item_id):
     import time
 
-    from core.player.playable import Refused, resolve
+    from core.player.playable import Refused, admit, resolve
     stopped = _admin_stopped(item_type, item_id)
     if stopped:
         return stopped
@@ -161,6 +161,11 @@ def playable(item_type, item_id):
     play_id = item_id
     try:
         if quality == "auto" and item_type in VIDEO_TYPES:
+            # may this profile play it at all, first: nothing about a title
+            # (the 4k question included) goes to someone who can't. admit
+            # doesn't look for the file, so a copy auto won't pick on a
+            # sleeping drive stays asleep
+            admit(item_type, item_id)
             choice, asked = _auto_choice(item_type, item_id, part)
             if asked is not None:
                 return jsonify({"success": True, "needs_choice": asked})
@@ -177,6 +182,11 @@ def playable(item_type, item_id):
         logger.exception("playable failed for %s %s", item_type, item_id)
         return jsonify({"success": False, "error": "failed", "message": "Couldn't get that ready to play."}), 500
     item_id = play_id
+    if item_type in VIDEO_TYPES:
+        refused = _four_k_refused(source, quality, _int_arg("audio") or 0, _int_arg("burn"),
+                                  _int_arg("delay") or 0)
+        if refused is not None:
+            return refused
     out = source.public()
     if choice is not None:
         out["auto"] = choice.public()
@@ -242,6 +252,19 @@ def speedtest():
     return resp
 
 
+def _four_k_refused(source, quality, audio=0, burn=None, delay_ms=0):
+    """the admin's "never" rule: a 4k picture is never converted, whether
+    auto or a quality picked by hand asked for it. the refusal to send, or None"""
+    from core.player import auto_quality as AQ
+    if (source.private.get("height") or 0) < AQ.FOURK or AQ.policy() != "never":
+        return None
+    if _plan_for(source, quality, audio, burn, delay_ms).copy_video:
+        return None  # the picture is copied as it is: only the sound changes
+    return jsonify({"success": False, "error": "no_4k_conversion",
+                    "message": "This server doesn't convert 4K video. Play the original, "
+                               "or pick another copy."}), 403
+
+
 def _auto_choice(item_type, item_id, part):
     """(the choice, None), or (None, the question) when converting a 4k file
     needs the person's word first (player.transcode_4k: ask) or isn't allowed"""
@@ -253,7 +276,8 @@ def _auto_choice(item_type, item_id, part):
         try:
             from api.player_info import visible_versions
             versions = visible_versions(item_type, int(item_id))
-        except (TypeError, ValueError):
+        except Exception:  # noqa: BLE001 - no list: judge the copy that was clicked
+            logger.debug("versions for %s %s failed", item_type, item_id, exc_info=True)
             versions = []
     if not versions:
         # one file (or one picked): judge that file
@@ -270,7 +294,8 @@ def _auto_choice(item_type, item_id, part):
         return choice, None
     rule = AQ.policy()
     said = request.args.get("confirm4k")
-    if rule == "allow" or said == "convert":
+    # never is never: the person's yes doesn't override the admin
+    if rule == "allow" or (said == "convert" and rule != "never"):
         return choice, None
     can_try = AQ._norm(choice.version.get("video_codec")) in caps.codecs
     if said == "original" and can_try:
@@ -808,6 +833,10 @@ def transcode(item_type, item_id):
     if not ffmpeg:
         return jsonify({"success": False, "error": "no_ffmpeg",
                         "message": "SoulSync can't find ffmpeg, so it can't convert this file."}), 503
+    refused = _four_k_refused(source, request.args.get("q") or "original", _int_arg("audio") or 0,
+                              _int_arg("burn"), _int_arg("delay") or 0)
+    if refused is not None:
+        return refused
     p = _plan_for(source, request.args.get("q") or "original", _int_arg("audio") or 0, _int_arg("burn"),
                   _int_arg("delay") or 0)
     origin = source.path if source.mode == "file" else source.url

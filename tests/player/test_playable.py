@@ -162,6 +162,32 @@ def test_over_the_cap_is_refused_before_its_files_are_read(vdb, monkeypatch):
     assert (e.value.status, e.value.code) == (403, "restricted")
 
 
+def test_admit_checks_the_title_without_finding_its_file(vdb, monkeypatch):
+    """auto quality asks admit before the 4k question: same answer as locate
+    for the title, and no file looked for (a sleeping drive stays asleep)"""
+    import core.video.path_resolver as pr
+    from api.video.kids import VideoCap
+    from core.player.sources import video
+
+    def no(*a, **k):
+        raise AssertionError("it went looking for the file")
+    monkeypatch.setattr(pr, "resolve_video_file_path", no)
+    video.admit("movie", "1")
+    with pytest.raises(Refused) as e:
+        video.admit("movie", "2")
+    assert e.value.status == 404
+    monkeypatch.setattr(vdb, "video_cap", lambda: VideoCap(movie=13))
+    with pytest.raises(Refused) as e:
+        video.admit("movie", "1")
+    assert (e.value.status, e.value.code) == (403, "restricted")
+    # and the profile's own permission comes first
+    monkeypatch.setattr(P, "check", lambda item_type: (_ for _ in ()).throw(
+        Refused(403, "not_allowed", "That isn't part of your profile.")))
+    with pytest.raises(Refused) as e:
+        P.admit("movie", "1")
+    assert e.value.code == "not_allowed"
+
+
 # ── routes ───────────────────────────────────────────────────────────────
 
 @pytest.fixture
@@ -324,6 +350,7 @@ def test_auto_plays_the_copy_that_fits_through_its_own_row(client, monkeypatch, 
         seen.append((item_id, part))
         return hd
     monkeypatch.setattr(P, "resolve", fake)
+    monkeypatch.setattr(P, "admit", lambda item_type, item_id: None)
     monkeypatch.setattr(PI, "visible_versions", lambda kind, item_id: [
         {"file_id": 11, "item_id": 5, "height": 2160, "video_codec": "hevc", "size_bytes": 6e10,
          "runtime_seconds": 7200},

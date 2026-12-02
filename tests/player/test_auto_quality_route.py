@@ -70,6 +70,89 @@ def test_never_offers_no_conversion_even_when_asked(ctx):
     state["rule"] = "never"
     _, asked = call("q=auto&max_h=1080")
     assert asked["never"] and "convert" not in asked["options"]
+    # a player that says yes anyway (an old answer remembered) still gets no
+    choice, asked = call("q=auto&max_h=1080&confirm4k=convert")
+    assert choice is None and asked["never"]
     state["copy"] = None
     _, asked = call("q=auto&max_h=1080")
     assert asked["options"] == []
+
+
+# ── the route: access first, and never means never ──────────────────────────
+
+@pytest.fixture()
+def route(monkeypatch, tmp_path):
+    import api.player_info as PI
+    import core.player.playable as P
+    from core.player import transcode as T
+    from core.player.playable import Refused, Source
+    state = {"rule": "never", "versions": [FOURK], "refuse": False}
+    four_k = Source("file", "video/x-matroska", path=str(tmp_path / "uhd.mkv"), duration=7200.0,
+                    verdict={"verdict": "no", "reasons": ["hevc"]}, extra={"file_id": 11},
+                    private={"video_codec": "hevc", "audio_codec": "aac", "height": 2160})
+    hd = Source("file", "video/mp4", path=str(tmp_path / "hd.mp4"), duration=7200.0,
+                verdict={"verdict": "yes"}, extra={"file_id": 12},
+                private={"video_codec": "h264", "audio_codec": "aac", "height": 1080})
+
+    def resolve(item_type, item_id, part=None):
+        if state["refuse"]:
+            raise Refused(403, "forbidden", "Not yours to play.")
+        return hd if str(part) == "12" or str(item_id) == "6" else four_k
+    monkeypatch.setattr(P, "resolve", resolve)
+
+    def check(item_type):
+        if state["refuse"]:
+            raise Refused(403, "not_allowed", "That isn't part of your profile.")
+    import core.player.sources.video as SV
+    monkeypatch.setattr(P, "check", check)  # admit's own: the real admit runs
+    monkeypatch.setattr(SV, "admit", lambda kind, item_id: None)
+    monkeypatch.setattr(PI, "visible_versions", lambda kind, item_id: list(state["versions"]))
+    monkeypatch.setattr(AQ, "policy", lambda: state["rule"])
+    monkeypatch.setattr(PS, "_copy_offer", lambda item_type, version: None)
+    monkeypatch.setattr(T, "ffmpeg_path", lambda: "ffmpeg")
+    monkeypatch.setattr(T, "encoder", lambda ff: ("libx264", "CPU", [], ""))
+    monkeypatch.setattr(T, "has_filter", lambda ff, name: True)
+    monkeypatch.setattr(T, "stream", lambda job, owner=None: iter([b"mp4"]))
+    app = Flask(__name__)
+    app.register_blueprint(PS.create_blueprint())
+    return app.test_client(), state
+
+
+def test_never_refuses_a_4k_file_picked_at_a_lower_quality_by_hand(route):
+    client, state = route
+    for q in ("1080p", "720p", "480p"):
+        res = client.get(f"/api/player/playable/movie/5?q={q}")
+        assert res.status_code == 403 and res.get_json()["error"] == "no_4k_conversion", q
+        assert client.get(f"/api/player/transcode/movie/5?q={q}").status_code == 403, "nor straight at the converter"
+    state["rule"] = "ask"
+    body = client.get("/api/player/playable/movie/5?q=1080p").get_json()
+    assert body["success"] and "q=1080p" in body["url"]
+    assert client.get("/api/player/transcode/movie/5?q=1080p").status_code == 200
+
+
+def test_never_still_plays_a_1080p_copy_converted_down(route):
+    client, state = route
+    body = client.get("/api/player/playable/movie/6?q=480p").get_json()
+    assert body["success"] and "q=480p" in body["url"]
+
+
+def test_someone_who_cant_play_it_gets_no_4k_question(route):
+    """the question named the file's height and item before resolve checked access"""
+    client, state = route
+    state["rule"] = "ask"
+    state["refuse"] = True
+    res = client.get("/api/player/playable/movie/5?q=auto&max_h=1080")
+    body = res.get_json()
+    assert res.status_code == 403 and "needs_choice" not in body
+
+
+def test_a_version_list_that_breaks_judges_the_clicked_copy(route, monkeypatch):
+    import api.player_info as PI
+    client, state = route
+    state["rule"] = "ask"
+
+    def broken(kind, item_id):
+        raise RuntimeError("db went away")
+    monkeypatch.setattr(PI, "visible_versions", broken)
+    res = client.get("/api/player/playable/movie/5?q=auto&max_h=1080")
+    assert res.status_code == 200 and res.get_json()["needs_choice"]["height"] == 2160
