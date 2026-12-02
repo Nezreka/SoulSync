@@ -43,6 +43,11 @@ from mutagen.flac import FLAC
 from mutagen.mp4 import MP4
 from mutagen.oggvorbis import OggVorbis
 
+# a full restore uploaded on the Backups page is swapped in here, before
+# the settings open the music database (core/backup_bundle_boot.py)
+from core.backup_bundle_boot import apply_staged_bundle as _apply_staged_bundle
+_apply_staged_bundle()
+
 # --- Core Application Imports ---
 # Import the same core clients and config manager used by the GUI app
 from core.settings import config_manager
@@ -25415,6 +25420,11 @@ _cfg_dba(
     _tidal_enrichment_worker=lambda: tidal_enrichment_worker,
 )
 app.register_blueprint(_bp_dba())
+
+# everything in one file: the download and the upload restore
+from api.database_bundle import configure as _cfg_dbb, create_blueprint as _bp_dbb
+_cfg_dbb(SOULSYNC_VERSION=SOULSYNC_VERSION)
+app.register_blueprint(_bp_dbb())
 
 # wishlist endpoints
 from api.wishlist_routes import configure as _cfg_wl, create_blueprint as _bp_wl
