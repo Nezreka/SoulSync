@@ -429,8 +429,9 @@ The line above the comments says how many people reacted while watching, with wh
             title: 'Ratings and Reviews',
             lede: 'Half stars on anything you play, and what you thought.',
             body: `
-**Your rating** is half stars, from \u00bd to 5, on films, shows, seasons, episodes, albums, songs, audiobooks, podcast episodes and YouTube videos. Set it on the title page under the scores (click the rating you gave to take it back), or on the small **Rate it?** card that shows in the corner when you finish something. Songs and albums share their stars with your music apps: rate an album in Symfonium and the player shows the same stars. A music app shows a half star rounded up.
+**Your rating** is half stars, from \u00bd to 5, on films, shows, seasons, episodes, albums, songs, audiobooks, podcast episodes and YouTube videos. Set it on the title page under the scores (click the rating you gave to take it back; arrow keys move it half a star), with **Rate\u2026** in a song's or album's menu, or on the small **Rate it?** card that shows in the corner when you finish something. Songs and albums share their stars with your music apps: rate an album in Symfonium and the player shows the same stars. A music app shows a half star rounded up.
 
+- Point at a bar under the score (or tap it) to read it: \u201c12 people gave 4\u2605\u201d.
 - **On your server** sits beside TMDB, IMDb and the rest: the average of everyone here who rated it. Click it to go to the reviews.
 - **Reviews on your server** is a section on the title page: the score, how the stars fall, your review on top, then everyone else's, **Newest**, **Most helpful** or **Friends first** (people you've sent something to, had something from, or watched a party with).
 - A review is your stars plus words if you like (up to 5000 characters). Tick **Has spoilers** and it stays blurred until someone taps it. Tick **Only me** and nobody else reads it (your stars still count in the server score). You can change it or delete it any time; an edit says so.
