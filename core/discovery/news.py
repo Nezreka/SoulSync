@@ -1121,10 +1121,11 @@ def match_profile(database, profile_id: int, *, full: bool = False,
         if rematch:
             conn.execute("DELETE FROM news_matches WHERE profile_id = ?", (profile_id,))
         top = conn.execute("SELECT COALESCE(MAX(id), 0) FROM news_articles").fetchone()[0]
-        rows = conn.execute("SELECT id, title, summary, categories FROM news_articles WHERE id > ?",
+        rows = conn.execute("SELECT id, title, summary, categories, link, published FROM news_articles WHERE id > ?",
                             (since,)).fetchall() if matcher else []
         batch = []
-        for aid, title, summary, cats in rows:
+        tell = []
+        for aid, title, summary, cats, link, published in rows:
             try:
                 categories = json.loads(cats or "[]")
             except (TypeError, ValueError):
@@ -1135,11 +1136,44 @@ def match_profile(database, profile_id: int, *, full: bool = False,
             for a in hit:
                 batch.append((profile_id, aid, a["key"], a["name"], a.get("artist_id"), a["reason"],
                               json.dumps(a.get("ids") or {})))
+            watched = [a for a in hit if a.get("reason") == "watchlist"]
+            if watched and not rematch and (published or 0) >= time.time() - NOTIFY_WITHIN_S:
+                tell.append((watched[0]["name"], title, link))
         conn.executemany("INSERT OR REPLACE INTO news_matches (profile_id, article_id, artist_key, artist_name, "
                          "artist_id, reason, ids) VALUES (?, ?, ?, ?, ?, ?, ?)", batch)
     database.set_metadata(_MATCH_STATE.format(profile_id),
                           json.dumps({"fp": fp, "last_id": int(top), "at": time.time()}))
+    if tell and notify_on(database, profile_id):
+        _tell(profile_id, tell)
     return found
+
+
+# ── tell me when a watched artist is in the news ──────────────────────────────
+
+NOTIFY_WITHIN_S = 2 * 86400     # a story older than this isn't news to be told about
+NOTIFY_PER_RUN = 3
+_NOTIFY_KEY = "news.notify.{}"
+
+
+def notify_on(database, profile_id: int) -> bool:
+    """this profile wants a notification when a watched artist is in the news (off by default)"""
+    try:
+        return (database.get_metadata(_NOTIFY_KEY.format(int(profile_id))) or "") == "1"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def set_notify(database, profile_id: int, on: bool) -> None:
+    database.set_metadata(_NOTIFY_KEY.format(int(profile_id)), "1" if on else "0")
+
+
+def _tell(profile_id: int, stories: List[Tuple[str, str, str]]) -> None:
+    from core.profile_notify import notify_profile
+    for artist, title, link in stories[:NOTIFY_PER_RUN]:
+        notify_profile(profile_id, f"{artist} is in the news: {title}", kind="news", link=link or None)
+    if len(stories) > NOTIFY_PER_RUN:
+        notify_profile(profile_id, f"{len(stories) - NOTIFY_PER_RUN} more stories about artists you watch",
+                       kind="news", link="/news")
 
 
 # ── reading ─────────────────────────────────────────────────────────────────
@@ -1234,6 +1268,42 @@ def read_stories(database, profile_id: int, *, mode: str = "for-you", group: str
             if more or len(rows) < chunk:
                 break
     return {"stories": stories, "has_more": more}
+
+
+ARTIST_PAGE_DAYS = 30
+ARTIST_PAGE_SCAN = 3000
+
+
+def artist_stories(database, name: str, aliases: Iterable[str] = (), *, limit: int = 5,
+                   now: Optional[float] = None) -> List[Dict[str, Any]]:
+    """the newest stories about one artist (an artist page asks), matched now
+    with the same rules as everything else (a one-word or common-word name
+    needs the feed's categories or the summary to agree). any artist, not
+    just the ones a profile follows"""
+    names = [n for n in [name, *aliases] if n and str(n).strip()]
+    if not names:
+        return []
+    matcher = Matcher([{"name": name, "names": names}])
+    if not matcher:
+        return []
+    since = (now or time.time()) - ARTIST_PAGE_DAYS * 86400
+    out: List[Dict[str, Any]] = []
+    with _conn(database) as conn:
+        rows = conn.execute(
+            f"SELECT {_STORY_COLS}, a.categories FROM news_articles a JOIN news_feeds f ON f.id = a.feed_id "
+            "WHERE f.enabled = 1 AND a.published >= ? ORDER BY a.published DESC LIMIT ?",
+            (since, ARTIST_PAGE_SCAN)).fetchall()
+    for row in rows:
+        row = tuple(row)
+        try:
+            cats = json.loads(row[-1] or "[]")
+        except ValueError:
+            cats = []
+        if matcher.match(row[1], row[3] or "", cats):
+            out.append(_story(row[:-1], [{"name": name}]))
+            if len(out) >= limit:
+                break
+    return out
 
 
 def story(database, profile_id: int, story_id: int) -> Optional[Dict[str, Any]]:

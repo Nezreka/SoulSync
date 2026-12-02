@@ -214,6 +214,11 @@ A country's most played songs (Deezer's own country charts, Apple Music's where 
 - `PUT /api/discover/charts/region` `{region}`: the profile's chart country.
 - `POST /api/discover/charts/save` `{region}`: keeps the song chart as a mirrored Deezer playlist of this profile's (`{playlist_id}`), blocked artists left out.
 
+### Music news extras (web UI routes)
+
+- `GET /api/discover/news/artist?name=<artist>&alias=<other name>`: `{stories: [{id, title, link, summary, image, published, source}]}`, the newest five about one artist from the last 30 days, any artist (an artist page asks). Empty while news is off. Needs **Use music** (`music.access`); blocked artists are left out.
+- `GET` / `PUT /api/discover/news/notify` `{on}`: a notification when a new story is about an artist on this profile's watchlist (stories from the last two days, three per run at most, then one "N more"). Off by default.
+
 ### Shows near you (web UI routes)
 
 Concerts in the profile's area by artists it watches, owns, plays (3+ plays in the last year) or is recommended. One Ticketmaster area search (geoPoint + radius, 12 months ahead) per area every 12 h in the background (30 min after a failure, keeping the last good result). Needs **Discover** (`music.discover`) and a Ticketmaster key.

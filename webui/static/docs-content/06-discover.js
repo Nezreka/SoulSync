@@ -114,6 +114,8 @@ Pick your country on the chart page; it's kept for your profile only. **Keep as 
 
 **Music news** on Discover shows the newest stories about your artists, and **All news** opens the full page (or \`/news\`). The stories come from 72 music sites' feeds, in groups: Major, Indie, Hip-hop & R&B, Pop, Electronic, Rock & punk, Metal, Country & roots, Jazz, Classical, Latin, Live and Industry.
 
+Every artist page has an **In the news** list with that artist's newest stories (any artist, not only yours), matched with the same rules. **Tell me about artists I watch** on the News page sends you a notification when a new story is about an artist on your watchlist: only stories from the last two days, at most three at a time, off until you turn it on.
+
 **For you** is the stories that name an artist on your Watchlist, one you play a lot, or one in your library (their other names count too). **Top stories** is everything, newest first. Pick a group to see one kind of site. A name that's one word or a common phrase (Tool, Low, The National) only counts when the site tagged the story with it, or the summary clearly means the band, so a story about "the best tool for the job" stays out.
 
 Each story shows its picture, the site, when, the headline, a line of summary and which of your artists it's about. The headline opens the story on the site; SoulSync never copies the article. The bookmark saves it to your inbox. Stories about artists you watch or play a lot land in your inbox on their own, with the site's name. Stories are kept 30 days. Blocked artists never show.

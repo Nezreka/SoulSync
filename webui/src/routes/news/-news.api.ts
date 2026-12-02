@@ -174,3 +174,18 @@ export function failingLine(names: string[]): string {
         : `${names.length} feeds`;
   return `${who} didn't answer last time. Showing cached stories.`;
 }
+
+/** tell this profile when an artist on its watchlist is in the news */
+export function fetchNewsNotify(): Promise<{ on: boolean }> {
+  return readJson<{ on?: boolean }>(apiClient.get('discover/news/notify')).then((r) => ({
+    on: Boolean(r.on),
+  }));
+}
+
+export function setNewsNotify(on: boolean): Promise<{ on: boolean }> {
+  return readJson<{ on?: boolean }>(apiClient.put('discover/news/notify', { json: { on } })).then(
+    (r) => ({
+      on: Boolean(r.on),
+    }),
+  );
+}

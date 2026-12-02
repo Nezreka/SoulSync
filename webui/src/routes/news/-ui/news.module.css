@@ -557,3 +557,13 @@ a.chip:hover {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* a notification when a story is about an artist you watch */
+.notify {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--text-2);
+  font-size: 13px;
+  cursor: pointer;
+}

@@ -18,6 +18,8 @@ import {
   newsQuery,
   saveStory,
   setNewsEnabled,
+  fetchNewsNotify,
+  setNewsNotify,
 } from '../-news.api';
 import { FeedsPanel } from './feeds-panel';
 import s from './news.module.css';
@@ -50,6 +52,13 @@ export function NewsPage() {
     onError: () => window.showToast?.("Couldn't turn music news on", 'error'),
   });
 
+  const notify = useQuery({ queryKey: [...NEWS_KEY, 'notify'], queryFn: fetchNewsNotify });
+  const setNotify = useMutation({
+    mutationFn: (on: boolean) => setNewsNotify(on),
+    onSuccess: (res) => qc.setQueryData([...NEWS_KEY, 'notify'], res),
+    onError: () => window.showToast?.("Couldn't save that", 'error'),
+  });
+
   const pick = (next: NewsMode) => {
     setMode(next);
     setLimit(NEWS_PAGE);
@@ -79,6 +88,19 @@ export function NewsPage() {
               </button>
             ))}
           </div>
+          <label
+            className={s.notify}
+            title="A notification when a story is about an artist on your watchlist"
+          >
+            <input
+              type="checkbox"
+              role="switch"
+              checked={Boolean(notify.data?.on)}
+              disabled={!notify.data || setNotify.isPending}
+              onChange={(e) => setNotify.mutate(e.target.checked)}
+            />
+            <span>Tell me about artists I watch</span>
+          </label>
           {data?.admin ? (
             <button type="button" className={s.btn} onClick={() => setFeedsOpen(true)}>
               Feeds

@@ -775,3 +775,43 @@ def test_the_worker_starts_at_runtime_and_waits_out_an_upgrade():
     assert "_defer_news(" in src
     loop = inspect.getsource(N.start_worker)
     assert "local_migration_active()" in loop and "register_inbox_provider()" in loop
+
+
+# ── an artist's page, and telling you about artists you watch ───────────────
+
+def test_an_artist_page_gets_its_stories_with_the_same_rules(tmp_path):
+    d = _profile_db(tmp_path)
+    _stories(d, _item("Mdou Moctar announce a tour", link="https://s.test/1"),
+             _item("Air conditioning tips for summer", link="https://s.test/2"),
+             _item("Air return with a new album", link="https://s.test/3", desc="The French duo Air share a single."),
+             _item("Starboy Wizkid shares a new video", link="https://s.test/4"))
+    assert [s["title"] for s in N.artist_stories(d, "Mdou Moctar")] == ["Mdou Moctar announce a tour"]
+    assert [s["title"] for s in N.artist_stories(d, "Air")] == ["Air return with a new album"], \
+        "a one-word name still needs the summary to agree"
+    assert [s["title"] for s in N.artist_stories(d, "Wizkid", ["Starboy Wizkid"])] == \
+        ["Starboy Wizkid shares a new video"], "its other names count too"
+    assert N.artist_stories(d, "") == []
+
+
+def test_watched_artists_in_the_news_notify_only_when_asked_and_only_new(tmp_path, monkeypatch):
+    import core.profile_notify as PN
+    sent = []
+    monkeypatch.setattr(PN, "notify_profile", lambda pid, msg, kind="info", link=None: sent.append((pid, msg, link)))
+    d = _profile_db(tmp_path)
+    d.add_artist_to_watchlist("sp-ts", "Taylor Swift", profile_id=1, source="spotify")
+    _stories(d, _item("Taylor Swift breaks a record", link="https://s.test/1", date=_ago(0.2)))
+    N.match_profile(d, 1)
+    assert sent == [], "off by default"
+    N.set_notify(d, 1, True)
+    assert N.notify_on(d, 1)
+    # the next new story about a watched artist is told; an old one isn't
+    _feed(d, url="https://late.test/feed", name="Late")
+    body = _rss(_item("Taylor Swift adds tour dates", link="https://s.test/2", date=_ago(0.05))
+                + _item("Taylor Swift looks back", link="https://s.test/3", date=_ago(5)))
+    N.refresh_feeds(d, FakeHttp({"https://late.test/feed": Resp(200, body)}), now=time.time(), check=OPEN)
+    N.match_profile(d, 1)
+    assert [m for _p, m, _l in sent] == ["Taylor Swift is in the news: Taylor Swift adds tour dates"]
+    # a full re-match (the artists changed) never tells again
+    sent.clear()
+    N.match_profile(d, 1, full=True)
+    assert sent == []

@@ -2748,6 +2748,36 @@ def discover_news():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+@bp.route('/api/discover/news/notify', methods=['GET', 'PUT'])
+@requires("music.discover")
+def discover_news_notify():
+    """tell this profile when an artist on its watchlist is in the news. {on}"""
+    from core.discovery import news as N
+    db = get_database()
+    pid = get_current_profile_id()
+    if request.method == 'PUT':
+        N.set_notify(db, pid, bool((request.get_json(silent=True) or {}).get('on')))
+    return jsonify({"success": True, "on": N.notify_on(db, pid)})
+
+
+@bp.route('/api/discover/news/artist', methods=['GET'])
+@requires("music.access")
+@_hide_blocked({'stories': WORKS})
+def discover_news_for_artist():
+    """the newest stories about one artist, for its page (?name=, and
+    &alias= for each other name it goes by). empty while news is off"""
+    try:
+        from core.discovery import news as N
+        name = " ".join(str(request.args.get('name') or '').split())[:200]
+        if not name or not N.enabled():
+            return jsonify({"success": True, "stories": []})
+        aliases = [a for a in request.args.getlist('alias') if a][:10]
+        return jsonify({"success": True, "stories": N.artist_stories(get_database(), name, aliases)})
+    except Exception as e:
+        logger.error(f"Error reading artist news: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
 @bp.route('/api/discover/news/<int:story_id>/save', methods=['POST'])
 @requires("music.discover")
 def discover_news_save(story_id):
