@@ -127,3 +127,53 @@ def test_bad_reports_are_refused(db, monkeypatch, relayed):
     member = _client(db, monkeypatch, admin=False)
     assert member.post("/api/player/issues", json={"item_type": "nope", "item_id": "1"}).status_code == 400
     assert member.post("/api/player/issues", json={"item_type": "movie"}).status_code == 400
+
+# ── a report from a title page, not from playback ──
+
+@pytest.fixture
+def copies(monkeypatch):
+    """two copies of one movie: no part is the main one, part 9 the 4k one"""
+    seen = []
+
+    def resolve(item_type, item_id, part):
+        seen.append((item_type, item_id, part))
+        if item_type not in ("movie", "episode"):
+            raise playable.Refused(400, "bad_type", "nothing to play")
+        path = "/movies/Heat (1995)/Heat 2160p.mkv" if part == "9" else "/movies/Heat (1995)/Heat 1080p.mkv"
+        return playable.Source(mode="file", path=path)
+    monkeypatch.setattr(playable, "resolve", resolve)
+    return seen
+
+
+def test_a_page_report_names_the_copy_it_picked(db, monkeypatch, copies):
+    member = _client(db, monkeypatch, admin=False)
+    r = member.post("/api/player/issues", json={
+        "item_type": "movie", "item_id": "5", "title": "Heat", "category": "quality", "part": "9",
+    })
+    assert r.status_code == 201, r.data
+    assert copies[-1] == ("movie", "5", "9")
+    admin = _client(db, monkeypatch, admin=True)
+    issue = admin.get("/api/player/issues").get_json()["issues"][0]
+    assert issue["title"] == "Heat"
+    assert issue["file_path"].endswith("Heat 2160p.mkv")
+
+
+def test_no_copy_picked_is_the_main_one(db, monkeypatch, copies):
+    member = _client(db, monkeypatch, admin=False)
+    assert _report(member, "5").status_code == 201
+    assert copies[-1] == ("movie", "5", None)
+
+
+def test_a_show_or_season_page_can_report(db, monkeypatch, copies):
+    member = _client(db, monkeypatch, admin=False)
+    for kind, ident, title in (("show", "3", "Severance"), ("season", "3:2", "Severance · Season 2")):
+        r = member.post("/api/player/issues", json={
+            "item_type": kind, "item_id": ident, "title": title, "category": "other",
+        })
+        assert r.status_code == 201, r.data
+        assert r.get_json()["issue"]["title"] == title
+    admin = _client(db, monkeypatch, admin=True)
+    stored = admin.get("/api/player/issues").get_json()["issues"]
+    assert {(i["item_type"], i["item_id"]) for i in stored} == {("show", "3"), ("season", "3:2")}
+    # nothing to play, so no file: still filed
+    assert all(i["file_path"] == "" for i in stored)

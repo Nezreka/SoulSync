@@ -412,6 +412,8 @@ export function ContextMenuHost() {
         title={sheet.title}
         subtitle={sheet.subtitle}
         positionSec={sheet.positionSec}
+        part={sheet.part}
+        copies={sheet.copies}
         onClose={() => setSheet(null)}
       />
     )

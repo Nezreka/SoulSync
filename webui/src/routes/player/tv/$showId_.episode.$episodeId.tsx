@@ -18,6 +18,7 @@ import { playItems } from '../-ui/playback/use-player';
 import { RateButton } from '../-ui/ratings/rate-sheet';
 import { ServerReviews } from '../-ui/ratings/reviews-section';
 import { HeroRating } from '../-ui/ratings/title-rating';
+import { titleReport } from '../-ui/report-issue';
 import { useSections } from '../-ui/sections';
 import { Facts } from '../-ui/video-facts';
 import { CastRow, VersionPicker } from '../-ui/video-parts';
@@ -218,11 +219,13 @@ function EpisodePage() {
                 owned,
                 download: owned ? { type: 'episode', id: String(ep.id) } : null,
                 info: owned ? { type: 'episode', id: String(ep.id) } : null,
-                report: {
-                  entityType: 'episode',
-                  entityId: ep.id,
-                  title: `${show.title} · ${ep.title ?? 'Episode'}`,
-                },
+                report: titleReport(
+                  'episode',
+                  ep.id,
+                  `${show.title} · ${ep.title ?? 'Episode'}`,
+                  epFiles,
+                  activeFile?.id,
+                ),
               })}
             />
           </>

@@ -283,6 +283,7 @@ function FullPlayer({ state, onLeave }: { state: PlayerState; onLeave: () => voi
           title={item.title}
           subtitle={item.subtitle}
           positionSec={state.position}
+          part={item.part}
           iconOnly
           className={s.ctl}
         />
