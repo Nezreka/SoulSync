@@ -598,7 +598,11 @@ def generate(database, profile_id: int, recipe_id: int, recipe: Recipe,
     blocked = BlockedArtists.load(database, profile_id)
     taste = Taste.load(database, profile_id)
     circle, owned = _circle(database, recipe, profile_id)
-    circle = [a for a in circle if not blocked.blocks_name(a)]
+    # a similar artist of a blocked genre stays out of the circle; a seed you
+    # picked and an artist you own stay in (a genre block shapes suggestions)
+    picked = {_norm(s) for s in recipe.seeds}
+    circle = [a for a in circle if not blocked.blocks_name(a) and (
+        a in picked or a in owned or not blocked.blocks_genre({'artist_name': a}))]
     rows = _pool_rows(database, profile_id)
     skip_artist = lambda a: blocked.blocks_name(a) or taste.artist_factor(a) < 1.0  # noqa: E731
 

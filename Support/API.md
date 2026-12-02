@@ -196,6 +196,22 @@ A profile with fewer than five taste seeds (artists played at least twice, watch
 - `POST /api/discover/starter/picks` `{artists: [{name, deezer_id, image_url}]}`: keep them as this profile's picked artists and fetch their similar artists in the background (`build` reports progress). An empty list is a `400`.
 - While a profile is new and has no recommendations, `GET /api/discover/similar-artists` answers chart picks with `starter: true`, each with `explanation: {kind: "trending", seeds: [{name: "Deezer's Rock chart"}]}`, and the hero does the same. Recommendations from picked artists carry `explanation.kind: "picked"`.
 
+### Release calendar (web UI routes)
+
+Your artists' releases around today: every artist with something in your library, plus your watchlist. Needs **Library** (`music.library`).
+
+- `GET /api/library/v2/release-calendar?start=YYYY-MM-DD&days=7&scope=all|watchlist`: `{today, start, end, days, scope, total, counts: {owned, wanted, upcoming, missing}, releases: [{id, title, type, date, image_url, artist_id, artist_name, on_watchlist, state, musicbrainz_release_group_id?}], sweep: {swept_at, running, last_error}}`. `days` is 1 to 400. `type` is `album`, `ep` or `single`. `state`: `owned`, `wanted` (monitored: the wishlist gets it, on release day when it isn't out), `upcoming` or `missing` (out, not owned). A release only MusicBrainz knows so far has an id like `mb-<release group id>`. Opening the calendar starts the day's MusicBrainz check when the last one is a day old.
+- `POST /api/library/v2/release-calendar/refresh`: ask MusicBrainz about your artists now (releases 90 days either side of today, only artist MusicBrainz ids are sent). `{started}`, false when a check is already running.
+- To want a release: `POST /api/library/v2/albums/<id>/monitor` `{monitored: true}`.
+
+### Blocked genres (web UI routes)
+
+Genres a profile never wants recommended. Discover's shelves, mixes, recipes, stations and generated playlists skip music of a blocked genre or its sub-genres (whole words: `metal` takes `black metal`, never `metalcore`). Music you own is never hidden, and playlists made from your own listening keep theirs. An artist's genres come from the library, else from the discovery pool and the similar-artist cache. Needs **Discover** (`music.discover`).
+
+- `GET /api/discover/genre-blocks?suggest=1`: `{genres: [...], suggestions: [...]}`. `suggestions` (with `suggest`) are the genres your library uses most.
+- `POST /api/discover/genre-blocks` `{genre}`: block it (case doesn't matter, a repeat is a no-op). `{genres}`. `400` without a genre.
+- `DELETE /api/discover/genre-blocks?genre=<name>`: unblock it. `{removed, genres}`.
+
 ### Your Year extras (web UI routes)
 
 Everything reads the same twelve-month window and listening pile as `GET /api/stats/year`.

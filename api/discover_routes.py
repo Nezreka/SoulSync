@@ -2472,6 +2472,53 @@ def reset_discovery_taste():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+# ── blocked genres: never recommended (core/discovery/genre_blocks) ──
+
+@bp.route('/api/discover/genre-blocks', methods=['GET'])
+@requires("music.discover")
+def list_genre_blocks():
+    """This profile's blocked genres, and (?suggest=1) the genres its
+    library and suggestions use most, to pick from."""
+    try:
+        from core.discovery import genre_blocks as _gb
+        db = get_database()
+        out = {"success": True, "genres": _gb.list_blocks(db, get_current_profile_id())}
+        if request.args.get('suggest'):
+            out["suggestions"] = _gb.common_genres(db)
+        return jsonify(out)
+    except Exception as e:
+        logger.error(f"Error listing blocked genres: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@bp.route('/api/discover/genre-blocks', methods=['POST'])
+@requires("music.discover")
+def add_genre_block():
+    try:
+        from core.discovery import genre_blocks as _gb
+        genre = str((request.get_json(silent=True) or {}).get('genre') or '')
+        if not _gb.add_block(get_database(), get_current_profile_id(), genre):
+            return jsonify({"success": False, "error": "give a genre"}), 400
+        return jsonify({"success": True, "genres": _gb.list_blocks(get_database(), get_current_profile_id())})
+    except Exception as e:
+        logger.error(f"Error blocking a genre: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@bp.route('/api/discover/genre-blocks', methods=['DELETE'])
+@requires("music.discover")
+def remove_genre_block():
+    try:
+        from core.discovery import genre_blocks as _gb
+        genre = str((request.get_json(silent=True) or {}).get('genre') or request.args.get('genre') or '')
+        removed = _gb.remove_block(get_database(), get_current_profile_id(), genre)
+        return jsonify({"success": True, "removed": removed,
+                        "genres": _gb.list_blocks(get_database(), get_current_profile_id())})
+    except Exception as e:
+        logger.error(f"Error unblocking a genre: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
 # ── the discovery inbox (plan 6) ──
 
 _INBOX_USER_STATES = ('unread', 'saved', 'dismissed')

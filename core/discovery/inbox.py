@@ -134,7 +134,8 @@ def _visible(database, profile_id: int, rows: List[Dict[str, Any]]) -> List[Dict
     hidden = BlockedArtists.load(database, profile_id)
     if hidden.is_empty:
         return rows
-    return [r for r in rows if not hidden.blocks_work(
+    hidden.prime(r.get('artist_name') for r in rows)
+    return [r for r in rows if not hidden.hides(
         {'artist_name': r.get('artist_name'), 'name': r.get('title')})]
 
 

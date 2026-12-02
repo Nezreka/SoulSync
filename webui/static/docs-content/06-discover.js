@@ -100,9 +100,13 @@ Under the hero, **Your week in music** shows your plays over the last 7 days (an
 
 Further down, a **spotlight** puts one new release from the artist you've played most this week across the full width of the page.
 
+## Blocked genres
+
+The Blocked Artists window (the Blocked artists button at the top of Discover) also holds **Blocked genres**: type one, or pick from the genres your library uses most. A blocked genre is never recommended: shelves, mixes, recipes, stations and generated playlists skip it, and its sub-genres too (blocking metal takes black metal and heavy metal, not metalcore). Music you already own stays everywhere, and playlists made from your own listening (Daily Mixes, your genre playlists) keep theirs. An artist with no genre information isn't caught.
+
 ## Release calendar
 
-**Release calendar** (on the New Releases For You shelf, or \`/releases\`) puts every release of your artists, out lately and coming, on a month, week or agenda: the same views as the video calendar. **My artists** is every artist you have something by plus your watchlist; **Watchlist** only the ones you watch.
+**Release calendar** (on the New Releases For You shelf, or \`/releases\`, for a profile with the Library) puts every release of your artists, out lately and coming, on a month, week or agenda: the same views as the video calendar. **My artists** is every artist you have something by plus your watchlist; **Watchlist** only the ones you watch.
 
 Each release says where it stands: **Owned**, **Wanted** (it's monitored, so the wishlist gets it, on release day for one that isn't out yet), **Upcoming** or **Missing** (out, and you don't have it). Open one for its cover, date and artist; **Get it when it's out** (or **Want it** for one already out) wants it from there, and **Don't want it** takes that back.
 
