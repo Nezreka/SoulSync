@@ -935,6 +935,70 @@ def _device_token_gate():
     return None
 
 
+# --- Per-profile API keys (before_request hook) ---
+# a spk_ key acts as the profile that made it, held to its scope and never
+# above that profile's rights right now (core/security/profile_keys.py).
+# answered here, ahead of the session gates, which step aside for it
+# (g.profile_key). sk_ admin keys from settings never reach this.
+@app.before_request
+def _profile_key_gate():
+    if g.get('device_auth'):
+        return None
+    from core.security import profile_keys as PK
+    if PK.query_key(request.args):
+        return _device_refusal(400, "api_key_in_url",
+                               "Send this API key in the X-API-Key header, never in the address.")
+    raw = PK.request_key(request.headers)
+    if not raw:
+        return None
+    g.request_start_monotonic = time.perf_counter()
+    g.request_start_cpu = time.thread_time()
+    database = get_database()
+    try:
+        row = PK.find(database, raw)
+        profile = database.get_profile(int(row['profile_id']), raise_errors=True) if row else None
+        allowed = PK.scopes_for(database, profile) if profile else []
+    except Exception as e:
+        logger.warning("profile api key check failed: %s", e)
+        return _device_refusal(503, "api_key_check_failed", "Couldn't check this API key. Try again in a moment.")
+    view = app.view_functions.get(request.endpoint) if request.endpoint else None
+    from core.connect.device_access import device_access
+    rule = request.url_rule.rule if request.url_rule is not None else ''
+    status, code, words = PK.decide(row, profile, allowed, device_access(view) if view else None,
+                                    request.method, request.path, rule)
+    if status != PK.OK:
+        return _device_refusal(status, code, words)
+    pid = int(profile['id'])
+    from core.permissions import is_admin_row, page_denied
+    admin = is_admin_row(profile) and row.get('scope') == PK.ADMIN
+    if not admin and PK.names_another_profile(request.headers, request.args, pid):
+        return _device_refusal(403, "api_key_scope", "This API key only acts as its own profile.")
+    if not admin and page_denied(request.path, profile.get('allowed_pages'), False):
+        return _device_refusal(403, "page_not_allowed", "This profile can't open that.")
+    try:
+        from core.permission_store import effective_for as _perm_effective_for
+        from core.permissions import admin_map as _perm_admin_map
+        if admin:
+            g.perms, g.perms_source = _perm_admin_map(), 'admin'
+        else:
+            g.perms, g.perms_source = _perm_effective_for(database, profile)
+    except Exception as e:
+        logger.warning("profile api key %s: permissions unreadable: %s", row.get('id'), e)
+        return _device_refusal(503, "api_key_check_failed", "Couldn't check this API key. Try again in a moment.")
+    g.profile_key = {k: row.get(k) for k in ('id', 'profile_id', 'scope', 'label')}
+    g.profile_id = pid
+    g.profile_name = profile.get('name') or ("Profile %s" % pid)
+    # an admin key from an admin profile is that admin. anything else is the
+    # member, and read/playback keys never download
+    g.is_admin = admin
+    g.can_download = admin or (row.get('scope') == PK.REQUESTS and bool(profile.get('can_download')))
+    g.allowed_sides = 'both' if admin else (profile.get('allowed_sides') or 'music')
+    g.request_limit = int(profile.get('request_limit') or 0)
+    g.request_limit_days = int(profile.get('request_limit_days') or 7)
+    PK.touch(database, row['id'])
+    return None
+
+
 # --- Remote access port (before_request hook) ---
 # the Connect https port (core/connect/rendezvous.py) is the one a router opens
 # to the internet. paired apps bring a device token; a browser with none would
@@ -952,7 +1016,7 @@ def _connect_port_gate():
     from core.connect.rendezvous import CONNECT_ENVIRON_KEY
     if not request.environ.get(CONNECT_ENVIRON_KEY):
         return None
-    if g.get('device_auth') or request.method == 'OPTIONS':
+    if g.get('device_auth') or g.get('profile_key') or request.method == 'OPTIONS':
         return None
     if request.path.startswith(_CONNECT_OPEN_PREFIXES):
         return None
@@ -989,6 +1053,55 @@ def _enforce_api_key_scope():
     return enforce_read_key_scope()
 
 
+# --- Auth proxy sign-in (before_request hook) ---
+# the trusted proxy's user header signs the browser in as its linked profile
+# (core/security/proxy_signin.py). a no-op unless a profile is linked or
+# auto-create is on; runs ahead of the login and launch-pin gates so a
+# linked person goes straight in.
+def _end_proxy_session():
+    try:
+        if session.get('device_id') and session.get('profile_id'):
+            get_database().revoke_profile_device(session['profile_id'], session['device_id'])
+            from core.security.devices import forget as _forget_device
+            _forget_device(session['device_id'])
+    except Exception as e:
+        logger.debug("ending a proxy session's device failed: %s", e)
+    for _k in ('profile_id', 'profile_epoch', 'device_id', 'device_owner', 'login_authenticated',
+               'launch_pin_verified', 'proxy_user'):
+        session.pop(_k, None)
+    from core.security import step_up
+    step_up.forget(session)
+
+
+@app.before_request
+def _proxy_profile_sign_in():
+    if g.get('device_auth') or g.get('profile_key'):
+        return None
+    try:
+        _header_on = bool(config_manager and (config_manager.get('security.auth_proxy_header', '') or ''))
+    except Exception as e:
+        # unreadable settings: sign nobody in or out, the gates after this
+        # fail closed on their own
+        logger.debug("auth proxy sign-in skipped, settings unreadable: %s", e)
+        return None
+    if not _header_on:
+        if session.get('proxy_user'):
+            _end_proxy_session()   # the header setting went away
+        return None
+    from api.login import _complete_sign_in
+    from core.security import proxy_signin
+    try:
+        proxy_signin.apply(request, session, get_database(), config_manager,
+                           sign_in=lambda pid: _complete_sign_in(get_database(), pid),
+                           sign_out=_end_proxy_session)
+    except Exception as e:
+        # a sign-in that broke halfway signs nobody in: the gates after this
+        # see no session and refuse like they would anyway
+        logger.warning("auth proxy sign-in failed: %s", e)
+        _end_proxy_session()
+    return None
+
+
 # --- Login gate (opt-in username/password mode; replaces the launch PIN) ---
 @app.before_request
 def _enforce_login():
@@ -999,6 +1112,8 @@ def _enforce_login():
         return
     if g.get('device_auth'):
         return  # a paired device, answered by _device_token_gate
+    if g.get('profile_key'):
+        return  # a per-profile api key, answered by _profile_key_gate
     # API keys are admin-minted: a valid key gets the same trust as the
     # /api/v1/* path exemption, so key-authed callers without cookie sessions
     # (e.g. the Companion extension's <img> tags on /api/image-proxy) pass.
@@ -1039,6 +1154,8 @@ def _enforce_launch_pin():
         return
     if g.get('device_auth'):
         return  # a paired device, answered by _device_token_gate
+    if g.get('profile_key'):
+        return  # a per-profile api key, answered by _profile_key_gate
     try:
         require_pin = bool(config_manager.get('security.require_pin_on_launch', False)) if config_manager else False
     except Exception:
@@ -1108,6 +1225,8 @@ def _set_profile_context():
     """Set g.profile_id from session for every request"""
     if g.get('device_auth'):
         return  # a paired device, answered by _device_token_gate
+    if g.get('profile_key'):
+        return  # a per-profile api key, answered by _profile_key_gate
     g.request_start_monotonic = time.perf_counter()
     g.request_start_cpu = time.thread_time()
 
@@ -1475,6 +1594,7 @@ from api.mirrored_playlists import _owned_mirrored_playlist  # noqa: E402  (wiri
 # api/* blueprint modules need them at import time, and importing web_server
 # from there is circular. Same objects, one home.
 from core.profile_context import admin_only, get_current_profile_id, is_admin_request  # noqa: E402
+from core.security.step_up import recent_auth  # noqa: E402
 from core.permissions import public, requires, signed_in  # noqa: E402
 
 
@@ -4699,6 +4819,7 @@ def list_api_keys_internal():
 
 @app.route('/api/v1/api-keys-internal/generate', methods=['POST'])
 @admin_only
+@recent_auth
 def generate_api_key_internal():
     """Generate API key from settings page (no auth required)."""
     from api import key_store
@@ -4767,6 +4888,18 @@ def handle_settings():
             # Anti-lockout: refuse to turn ON login mode until the admin account
             # has a password — otherwise enabling it would lock everyone out.
             _sec_in = new_settings.get('security') or {}
+            # a security change asks you to confirm it's you first
+            # (core/security/step_up.py). only keys that really change count
+            from core.security import step_up as _step_up
+            if _step_up.changed_security_keys(_sec_in, config_manager):
+                _step_refusal = _step_up.request_refusal()
+                if _step_refusal is not None:
+                    return _step_refusal
+            if isinstance(_sec_in, dict):
+                from core.security.auth_settings import check_auth_settings
+                _auth_err = check_auth_settings(_sec_in)
+                if _auth_err:
+                    return jsonify({"success": False, "error": _auth_err}), 400
             if _sec_in.get('require_login') and not config_manager.get('security.require_login', False):
                 if not get_database().profile_has_password(1):
                     return jsonify({"success": False,
@@ -25358,6 +25491,11 @@ from api.profile_admin import configure as _cfg_pa, create_blueprint as _bp_pa
 _cfg_pa(get_database=get_database, config_manager=config_manager,
         require_login_enabled=_require_login_enabled)
 app.register_blueprint(_bp_pa())
+
+# your own api keys, and the auth proxy username on a profile
+from api.profile_keys import configure as _cfg_pk, create_blueprint as _bp_pk  # noqa: E402
+_cfg_pk(get_database=get_database, config_manager=config_manager)
+app.register_blueprint(_bp_pk())
 
 # people and permissions (#2166): catalogue, policy, templates, per-profile
 # permissions and the member's own map. contract: scrap/permissions/API.md

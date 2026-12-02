@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import time
 
 import pytest
 
@@ -155,6 +156,8 @@ def _client(pid):
     c = web_server.app.test_client()
     with c.session_transaction() as s:
         s['profile_id'] = pid
+        # a browser that just confirmed it's them (core/security/step_up.py)
+        s['reauth_at'], s['reauth_pid'] = time.time(), pid
     return c
 
 
