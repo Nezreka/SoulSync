@@ -369,3 +369,41 @@ def test_process_source_keeps_whole_credit_when_primary_has_no_list(runtime):
     ms._process_musicbrainz_source(state, metadata, Config(), runtime, "Hung Up", "Duquesa")
     assert state["id_tags"]["ARTISTSORT"] == "Duquesa & Dex, Jovem"
     assert state["id_tags"]["ALBUMARTISTSORT"] == "Duquesa & Dex, Jovem"
+
+
+# ── #2389: the leak check knows the name a release is credited under ──
+
+def _metadata_after(runtime, credits, artist, album_artist):
+    rel = release("chosen")
+    rel["artist-credit"] = credits
+    client = runtime.mb_worker.mb_service.mb_client
+    client.get_release.side_effect = None
+    client.get_release.return_value = rel
+    client.get_recording.return_value = {"isrcs": [], "artist-credit": credits}
+    metadata = {"musicbrainz_release_id": "chosen", "title": "Hung Up", "album": "Y",
+                "artist": artist, "album_artist": album_artist,
+                "_artists_list": [artist], "date": "2005-01-01",
+                "track_number": 1, "disc_number": 1}
+    ms._process_musicbrainz_source(
+        ms._blank_post_process_state(), metadata, Config(), runtime, "Hung Up", artist)
+    return metadata
+
+
+def test_a_credited_name_in_another_script_is_not_a_leak(runtime):
+    """#2389 (PfannkuchenWolf): Yi by Metal Scar Radio. the release credits
+    "Metal Scar Radio", the artist entity is named 铁痕电台-MSR. the check only
+    knew the entity name, called the right album artist a leak and swapped
+    in 铁痕电台-MSR, so one album ended up with two album artists."""
+    credits = [{"name": "Metal Scar Radio", "joinphrase": "",
+                "artist": {"id": "7361605f", "name": "铁痕电台-MSR",
+                           "sort-name": "Metal Scar Radio"}}]
+    metadata = _metadata_after(runtime, credits, "Metal Scar Radio", "Metal Scar Radio")
+    assert metadata["album_artist"] == "Metal Scar Radio"
+
+
+def test_a_real_track_artist_leak_is_still_replaced(runtime):
+    """#2259 stays fixed: DJ Evol's track on 12th Planet's EP."""
+    credits = [{"name": "12th Planet", "joinphrase": "",
+                "artist": {"id": "p12", "name": "12th Planet", "sort-name": "12th Planet"}}]
+    metadata = _metadata_after(runtime, credits, "DJ Evol", "DJ Evol")
+    assert metadata["album_artist"] == "12th Planet"

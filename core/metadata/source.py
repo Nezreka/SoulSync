@@ -720,8 +720,14 @@ def _process_musicbrainz_source(pp: dict, metadata: dict, cfg, runtime, track_ti
             # "Duquesa & Jovem Dex"), the primary source chose the release's
             # primary artist on purpose, and #1510's sort names follow it:
             # replacing it with the whole credit dropped ALBUMARTISTSORT.
-            _rel_names = {str((_c.get("artist") or {}).get("name") or _c.get("name") or "").casefold()
-                          for _c in _rel_ac}
+            # both the name the release is credited under and the artist's own
+            # name count. an artist filed under another script (铁痕电台-MSR,
+            # credited "Metal Scar Radio") read as a leak and lost the right
+            # album artist (#2389)
+            _rel_names = {str(_n).casefold()
+                          for _c in _rel_ac
+                          for _n in (_c.get("name"), (_c.get("artist") or {}).get("name"))
+                          if _n}
             if _rel_artist and _rel_artist.casefold() != "various artists":
                 _leaked = (_cur_tr and _cur_aa.casefold() == _cur_tr.casefold()
                            and _cur_tr.casefold() not in _rel_names
