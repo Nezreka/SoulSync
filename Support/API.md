@@ -131,7 +131,7 @@ What the server is doing is the admin's. A member's session is refused (`403`) t
 - `GET /api/system/stats` (downloads across the server, speed, uptime, memory) and its push, `dashboard:stats`, which only the admins' sockets get
 - `GET /api/repair/progress`, `GET /api/video/health`, `GET /api/video/bulk/status`
 - the enrichment workers, music and video: every `/api/enrichment/*` and `/api/video/enrichment/*` route (status, breakdown, unmatched, priority, pause, resume, retry), `GET /api/soulid/status`, `GET /api/hydrabase-worker/status`, and the `enrichment:<worker>` pushes, which only the admins' sockets get (`enrichment:repair` stays everyone's, the Tools page reads it)
-- the diagnostics: `GET /api/debug-info`, `GET /api/logs/tail`, `/api/settings/log-level`, `/api/help/health`, `/api/help/bundle`, `/api/help/logs*`
+- the diagnostics: `GET /api/debug-info`, `GET /api/logs/tail`, `/api/settings/log-level`, `/api/help/health`, `/api/help/bundle`, `/api/help/logs*`, `/api/help/problems*`, `/api/help/events`, `/api/help/triage`
 - the spotify ban and the api rates: `GET /api/spotify/rate-limit-status`, `GET /api/rate-monitor/history/<service>`, and the `rate-monitor:update` push, which only the admins' sockets get
 
 Some answer a member with less instead of a `403`:
@@ -348,6 +348,18 @@ How much of the media server's music SoulSync can read directly, folder by folde
 - `POST /api/library/path-mappings/<id>/verify`: samples the files under it and stores `verify` and `verified_at`.
 
 An override renames a folder: "the server's `/data/music` is `/music` here". It never gives SoulSync access to a drive. Every server path SoulSync turns into its own asks the overrides first (the longest matching server folder wins, Windows paths compare without case), then the mounts it learned itself, then the trailing-folder match against its library folders. An override whose folder is missing is skipped, so it never hides a file.
+
+### Problems, structured logs and help links (web UI routes, admins only)
+
+Next to `app.log` SoulSync writes `app.jsonl` (10 MB x 2 backups): one JSON object a line, `{ts, level, logger, msg, req, job, fp, err?, src?}`, redacted like `app.log`. `req` is the request id (also sent back as the `X-Request-ID` header; a sane `X-Request-ID` from a proxy is kept), `job` names the work it came from (`auto-<id>-…`, `dl-<task>`, `repair-<job>-…`, `<worker>-<type>.<id>-…`, `video-enrich-<service>-…`), `fp` is 12 hex chars of sha1 over the logger and the message with numbers, ids, quoted text, paths and urls taken out, `err` is the stack cut to 15 frames, `src` is `browser` for a browser error.
+
+- `GET /api/help/problems`: warnings and errors grouped by `fp`, open first then newest. `{problems: [{fp, level, logger, src, count, first, last, msg, err, req, job, profile?, state: "open"|"back"|"reviewed", reviewed_at, hint: {id, why, doc?, health?: {id, title, severity}} | null}], open, reviewed, total, structured}`. `back` means it happened again after it was marked reviewed.
+- `POST /api/help/problems/<fp>/review` marks one reviewed, `DELETE` takes the mark off. The marks live in `.problems-reviewed.json` in the log folder.
+- `GET /api/help/events` `?fp= &req= &job= &level= (the lowest) &src=browser|server &q= &limit= (1000 at most)`: the matching lines, newest first.
+- `POST /api/help/client-errors` (any signed-in profile) `{kind: "error"|"rejection"|"react", message, stack?, page, source?}`: a browser error into the log at ERROR with `src: "browser"` and the profile's name. Query strings and fragments are dropped, 20 a client and 120 in all every 5 minutes (`429` past that), the same error inside a minute is counted, not logged again (`202 {logged: false}`).
+- `POST /api/help/triage`: a new help link token (the last one stops working) and `{text, expires_at, open}`, the prompt Copy prompt puts on the clipboard. `GET` says whether one is live, `DELETE` ends it now.
+
+A help link's token rides as `?help_token=` (or `X-Help-Token`). It opens only `GET`/`HEAD` under `/api/help/`, never `/api/help/triage` or `/api/help/client-errors`, never `raw=1`, and never with an API key, a device token or an `Authorization` header (`400`). Anywhere else it gets `403 help_token_scope`; expired or replaced, `401 help_token_expired`. It lasts an hour, only its hash is kept in memory (a restart ends it), and the log redaction blanks it.
 
 ### AcoustID account linking (web UI routes, admins only)
 

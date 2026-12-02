@@ -826,6 +826,9 @@ The MCP server and the Lidarr and Seerr compatible APIs are off until you turn t
 - **Ctrl K** anywhere searches help articles, settings, pages and actions in one list.
 - **Health** (admins) checks services, folders, disk, path mapping, workers, the video side and updates, with a fix beside each problem.
 - **Report a problem** builds a redacted diagnostics bundle you can read line by line, then opens a prefilled GitHub issue, copies a Discord message or saves a file. **Logs** downloads any log, or all of them as a zip, secrets removed.
+- **Problems** (admins) groups the log's warnings and errors: the same error is one problem with how often and when, the latest line and its stack, and a link to the Health check or the article that explains it. **Show lines** shows every line of it, and a line's request or job id shows everything that one web request, download, automation run, repair job or enrichment item wrote. **Mark reviewed** puts it away until it happens again. Errors in the browser (a page crashing, a failed promise) land in the same log and the same list, with the profile's name only.
+- **Copy prompt** in Problems gives an AI helper the version, the open problems and read-only links into the help pages. The links carry their own token, never your API key: it opens nothing but the help pages' reads, lasts an hour, and the next prompt or **Stop the links now** ends it.
+- Next to `app.log` SoulSync writes `app.jsonl`, the same log as one JSON line each with a request id, a job id and a fingerprint (10 MB x 2 backups, secrets removed). Every response carries its request id in `X-Request-ID`.
 
 ## Mobile, PWA & theming
 
