@@ -1514,7 +1514,9 @@
         var source = owned ? 'library' : 'tmdb';
         var id = owned ? it.library_id : it.tmdb_id;
         var href = '/video-detail/' + source + '/' + it.kind + '/' + id;
-        var sub = [it.year, it.kind === 'movie' ? 'Movie' : 'TV'].filter(Boolean).join(' · ');
+        // a show the anime rule puts on the anime side (marked by the server, only
+        // while an anime library is usable) says Anime
+        var sub = [it.year, it.kind === 'movie' ? 'Movie' : it.anime ? 'Anime' : 'TV'].filter(Boolean).join(' · ');
         var cb = window.VideoGet ? VideoGet.cardButton({ kind: it.kind, tmdbId: it.tmdb_id,
             libraryId: it.library_id, title: it.title, poster: it.poster, status: it.status, source: source }) : '';
         // Play in soulsync's own player (#2525): owned and playable here only
@@ -1561,7 +1563,7 @@
             esc(it.title) + '</span><span class="vsr-sub">' + esc(sub) + '</span></div></a>';
     }
     // ── progressive, per-group rendering (Netflix-style) ─────────────────────
-    // Order: Movies → TV Shows → YouTube channels → People → Studios. Each group is
+    // Order: Movies → TV Shows → Anime → YouTube channels → People → Studios. Each group is
     // its OWN section that fills in when its source resolves — the fast multi-search
     // (movies/shows/people) paints instantly while YouTube + Studios (slower, parallel
     // fetches) stream in after. A group's DOM is only touched when ITS data lands, so
@@ -1569,6 +1571,9 @@
     var _ORDER = [
         { kind: 'movie', label: 'Movies', icon: '🎬' },
         { kind: 'show', label: 'TV Shows', icon: '📺' },
+        // anime shows (still shows underneath), only when a result is anime: no
+        // skeleton for it, so an install with no anime library never sees it
+        { kind: 'anime', label: 'Anime', icon: '🌸' },
         { kind: 'youtube', label: 'YouTube channels', icon: '▶' },
         { kind: 'person', label: 'People', icon: '👤' },
         { kind: 'studio', label: 'Studios', icon: '🎞️' },
@@ -1611,15 +1616,26 @@
         }
         var html = slotHTML(_META[kind], inner, count, false);
         if (node) node.outerHTML = html;
-        else host.insertAdjacentHTML('beforeend', html);
+        else {
+            // a group with no skeleton (anime) takes its place in _ORDER
+            var at = _ORDER.map(function (g) { return g.kind; }).indexOf(kind), next = null;
+            for (var i = at + 1; i < _ORDER.length && !next; i++)
+                next = host.querySelector('[data-group="' + _ORDER[i].kind + '"]');
+            if (next) next.insertAdjacentHTML('beforebegin', html);
+            else host.insertAdjacentHTML('beforeend', html);
+        }
         var fresh = host.querySelector('[data-group="' + kind + '"]');
         if (fresh && window.VideoWatchlist) VideoWatchlist.hydrate(fresh);
         if (fresh && window.VideoPlay) VideoPlay.hydrate(fresh);
         checkEmpty();
     }
     function fillMulti(results) {
-        ['movie', 'show', 'person'].forEach(function (kind) {
-            var items = (results || []).filter(function (r) { return r.kind === kind; });
+        ['movie', 'show', 'anime', 'person'].forEach(function (kind) {
+            var items = (results || []).filter(function (r) {
+                if (kind === 'anime') return r.kind === 'show' && r.anime === true;
+                if (kind === 'show') return r.kind === 'show' && r.anime !== true;
+                return r.kind === kind;
+            });
             var fn = kind === 'person' ? personCard : titleCard;
             fillGroup(kind, items.length ? items.map(fn).join('') : null, items.length);
         });
@@ -1709,7 +1725,7 @@
         // Instant ordered skeletons, so the page reacts the moment you type.
         var host = $('[data-video-search-results]');
         if (host) host.innerHTML = _ORDER
-            .filter(function (g) { return g.kind !== 'youtube' || doYt; })
+            .filter(function (g) { return g.kind !== 'anime' && (g.kind !== 'youtube' || doYt); })
             .map(function (g) { return slotHTML(g, skelCards(g.kind), null, true); }).join('');
 
         // Fast multi-search (movies / shows / people) — paints first.

@@ -54,6 +54,19 @@ def tmdb_suggests_anime(raw: Any) -> bool:
     return animation and str(raw.get("original_language") or "").strip().lower() == "ja"
 
 
+def tmdb_list_item_suggests_anime(raw: Any) -> bool:
+    """True when a row of a TMDB list (search, discover, trending) suggests
+    anime. A list row carries ``genre_ids`` and ``original_language`` but no
+    keywords, so only the Animation + Japanese half of the rule applies. Pure;
+    anything unexpected reads as False."""
+    if not isinstance(raw, dict):
+        return False
+    ids = raw.get("genre_ids") or []
+    if not isinstance(ids, list) or TMDB_ANIMATION_GENRE_ID not in ids:
+        return False
+    return str(raw.get("original_language") or "").strip().lower() == "ja"
+
+
 def default_suggest(tmdb_id: int) -> Optional[bool]:
     """Ask TMDB through the enrichment engine's client. None when TMDB isn't
     configured or the call fails -- the caller then stores nothing, so the next

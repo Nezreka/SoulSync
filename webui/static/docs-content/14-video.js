@@ -331,6 +331,8 @@ Search across **movies**, **TV shows**, **people**, and **studios** from one bar
 - Open a person or studio to browse their catalog
 
 Search draws on TMDB and friends for metadata, matched against your local library so owned titles are flagged inline — no more adding something you already have.
+
+While an anime folder is set, anime shows get a group of their own, **Anime**, right after **TV Shows**, and their cards say Anime. A show in your library goes by the side the Library page puts it on; one that isn't goes by its stored type, and one SoulSync knows nothing about by TMDB (Animation in Japanese).
 `
         },
         {
@@ -415,6 +417,8 @@ Discover opens on a full-bleed **billboard** that rotates through standout title
 ![Video Discover before a TMDB key is connected — the page asks for TMDB setup first](vdisc-hero.jpg)
 
 Below the hero, content is organized into rails — personalized picks, recommendations, and browsable grids — so you can lean back and browse or drill straight into something specific.
+
+While an anime folder is set, **Top 10 today** has an **Anime** row after Movies and TV Shows (the anime among today's trending TV, topped up with popular anime when fewer than ten are trending), and anime cards anywhere on the page say Anime instead of TV.
 `
         },
         {

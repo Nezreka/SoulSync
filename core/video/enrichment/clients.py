@@ -947,12 +947,15 @@ class TMDBClient:
                             "overview": it.get("overview"), "rating": it.get("vote_average") or None,
                             "poster": (self.POSTER_W + it["poster_path"]) if it.get("poster_path") else None})
             elif mt == "tv":
+                from core.video.anime_hint import tmdb_list_item_suggests_anime
                 out.append({"kind": "show", "tmdb_id": tid, "title": it.get("name"),
                             "year": (it.get("first_air_date") or "")[:4] or None,
                             "date": it.get("first_air_date") or None,
                             "backdrop": (self.BACKDROP_W + it["backdrop_path"]) if it.get("backdrop_path") else None,
                             "overview": it.get("overview"), "rating": it.get("vote_average") or None,
-                            "poster": (self.POSTER_W + it["poster_path"]) if it.get("poster_path") else None})
+                            "poster": (self.POSTER_W + it["poster_path"]) if it.get("poster_path") else None,
+                            # what TMDB's row says about anime (the engine decides)
+                            "tmdb_anime": tmdb_list_item_suggests_anime(it)})
             elif mt == "person":
                 known = [k.get("title") or k.get("name") for k in (it.get("known_for") or [])]
                 out.append({"kind": "person", "tmdb_id": tid, "title": it.get("name"),
@@ -1049,6 +1052,7 @@ class TMDBClient:
         type for single-type endpoints; pass None to auto-detect each row's
         media_type (mixed lists like trending). Carries backdrop + overview so the
         Discover hero can render a rich slide."""
+        from core.video.anime_hint import tmdb_list_item_suggests_anime
         out = []
         for it in results or []:
             tid = it.get("id")
@@ -1074,6 +1078,8 @@ class TMDBClient:
                 "poster": (self.POSTER_W + it["poster_path"]) if it.get("poster_path") else None,
                 "backdrop": (self.BACKDROP_W + it["backdrop_path"]) if it.get("backdrop_path") else None,
             })
+            if not is_movie:   # what TMDB's row says about anime (the engine decides)
+                out[-1]["tmdb_anime"] = tmdb_list_item_suggests_anime(it)
         return out
 
     # canned TMDB lists → (path, forced kind)

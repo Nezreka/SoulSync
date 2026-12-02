@@ -5,6 +5,7 @@ GET /api/video/discover/genres        → {movie:[{id,name}], show:[{id,name}]}
 GET /api/video/discover/list?...      → one shelf/grid of items, e.g.
       ?key=trending                   → trending movies + shows
       ?key=<curated>&page=            → a canned list (popular_movies, top_shows…)
+      ?key=trending_anime_today       → anime trending today, popular anime to fill (empty: no anime library)
       ?kind=movie|show&genre=&year=&decade=&sort=&page=   → a filtered browse
 
 Items are annotated with ``library_id`` when already owned (so the card links to
@@ -370,6 +371,8 @@ def register_routes(bp):
                 return eng.trending(window="day", kind="movie")   # split 'Top 10 Movies Today'
             if key == "trending_tv_today":
                 return eng.trending(window="day", kind="show")    # split 'Top 10 TV Shows Today'
+            if key == "trending_anime_today":
+                return eng.anime_trending_today()                 # 'Top 10 today' Anime (empty: no anime library)
             if key:
                 return eng.discover_curated(key, page=p)
             return eng.discover_filter(

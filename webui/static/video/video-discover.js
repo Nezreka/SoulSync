@@ -75,6 +75,9 @@
     // (Titles are terse because the group header already says "Top 10 today".)
     var TOP10_MOVIES = { title: 'Movies', q: 'key=trending_movies_today&lang=any', ranked: true };
     var TOP10_TV = { title: 'TV Shows', q: 'key=trending_tv_today&lang=any', ranked: true };
+    // anime right after TV: what's trending today that is anime, popular anime to
+    // fill; the list comes back empty (and the row goes) while no anime library is usable
+    var TOP10_ANIME = { title: 'Anime', q: 'key=trending_anime_today&lang=any', ranked: true };
     var CURATED = [
         { title: 'Trending This Week', q: 'key=trending' },
         { title: 'Popular Movies', q: 'key=popular_movies' },
@@ -195,7 +198,7 @@
         // keep those group ids. Order of this array IS the on-screen order.
         return [
             { id: 'foryou', label: 'For you', rails: foryou },
-            { id: 'topten', label: 'Top 10 today', rails: [TOP10_MOVIES, TOP10_TV] },
+            { id: 'topten', label: 'Top 10 today', rails: [TOP10_MOVIES, TOP10_TV, TOP10_ANIME] },
             { id: 'new', label: 'New & noteworthy', rails: NEW_RAILS },
             { id: 'collection', label: 'Finish your collection', rails: [] },
             { id: 'taste', label: 'More of what you like', rails: taste },
@@ -226,7 +229,7 @@
         var source = owned ? 'library' : 'tmdb';
         var id = owned ? it.library_id : it.tmdb_id;
         var href = '/video-detail/' + source + '/' + it.kind + '/' + id;
-        var sub = [it.year, it.kind === 'movie' ? 'Movie' : 'TV'].filter(Boolean).join(' · ');
+        var sub = [it.year, kindWord(it)].filter(Boolean).join(' · ');
         var cb = window.VideoGet ? VideoGet.cardButton({ kind: it.kind, tmdbId: it.tmdb_id,
             libraryId: it.library_id, title: it.title, poster: it.poster, status: it.status, source: source }) : '';
         // Play in soulsync's own player (#2525): owned and playable here only
@@ -247,6 +250,9 @@
             '<div class="vsr-info"><span class="vsr-name" title="' + esc(it.title) + '">' + esc(it.title) +
             '</span><span class="vsr-sub">' + esc(sub) + '</span></div></a>';
     }
+    // what a card calls its title: a show the anime rule puts on the anime side
+    // (the server marks it, only while an anime library is usable) says Anime
+    function kindWord(it) { return it.kind === 'movie' ? 'Movie' : it.anime ? 'Anime' : 'TV'; }
     // A ranked card (Top 10): a big outlined rank numeral beside the normal poster.
     function rankedCard(it, rank) {
         return '<div class="vsr-ranked"><span class="vsr-rank" aria-hidden="true">' + rank + '</span>' + card(it) + '</div>';
@@ -552,7 +558,7 @@
         var owned = it.library_id != null;
         var source = owned ? 'library' : 'tmdb';
         var id = owned ? it.library_id : it.tmdb_id;
-        var meta = [it.kind === 'movie' ? 'Movie' : 'TV Series', it.year,
+        var meta = [it.kind === 'movie' ? 'Movie' : it.anime ? 'Anime series' : 'TV Series', it.year,
             it.rating ? '★ ' + (Math.round(it.rating * 10) / 10) : null,
             owned ? 'In your library' : null].filter(Boolean);
         var hue = hueOf(it.title);
@@ -961,7 +967,7 @@
                 '<span class="vdsc-trailer-body">' +
                 '<span class="vdsc-trailer-eyebrow">Picked for you</span>' +
                 '<span class="vdsc-trailer-title">' + esc(it.title || '') + '</span>' +
-                '<span class="vdsc-trailer-meta">' + (it.kind === 'movie' ? 'Movie' : 'TV') +
+                '<span class="vdsc-trailer-meta">' + kindWord(it) +
                 (it.year ? ' · ' + it.year : '') + '</span>' +
                 '</span></a>';
         }).join('');

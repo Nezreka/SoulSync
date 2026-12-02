@@ -3988,6 +3988,28 @@ class VideoDatabase:
         finally:
             conn.close()
 
+    def show_types_known(self, tmdb_ids) -> set:
+        """The TMDB ids whose type SoulSync already knows: a library row on
+        any server, or a stored type (show_type_hints). For the rest only
+        TMDB's own row can say. Never raises."""
+        tmdbs = sorted({int(t) for t in tmdb_ids if str(t).isdigit()})
+        if not tmdbs:
+            return set()
+        conn = self._get_connection()
+        try:
+            out = set()
+            for i in range(0, len(tmdbs), 500):
+                chunk = json.dumps(tmdbs[i:i + 500])
+                out |= {int(r[0]) for r in conn.execute(
+                    "SELECT j.value FROM json_each(?) j WHERE EXISTS (SELECT 1 FROM shows s "
+                    "WHERE s.tmdb_id = j.value) OR EXISTS (SELECT 1 FROM show_type_hints h "
+                    "WHERE h.tmdb_id = j.value)", (chunk,))}
+            return out
+        except sqlite3.Error:
+            return set()
+        finally:
+            conn.close()
+
     def anime_side_on(self) -> bool:
         """An anime library is usable (the anime folder is set), so the
         library page has an Anime tab and its counts split shows from anime
