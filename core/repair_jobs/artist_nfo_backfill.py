@@ -16,7 +16,7 @@ the user may have corrected it by hand (same guarantee as the import path).
 import os
 from contextlib import closing
 
-from core.library.artist_nfo import ensure_artist_nfo_for_track
+from core.library.artist_nfo import spotify_photo_url, ensure_artist_nfo_for_track
 from core.library.path_resolver import resolve_library_file_path
 from core.repair_jobs import register_job
 from core.repair_jobs.base import JobContext, JobResult, RepairJob
@@ -25,15 +25,27 @@ from utils.logging_config import get_logger
 logger = get_logger("repair_job.artist_nfo_backfill")
 
 
-def _write_artwork(folder: str, name: str, mbid: str) -> None:
+def _write_artwork(folder: str, name: str, mbid: str, *, deezer_id: str = "",
+                   fallback_photo: str = "") -> None:
     """#2138: poster.jpg / background.jpg beside the nfo, when the folder has none."""
     from core.library.artist_image import write_artist_artwork
 
-    for kind, (ok, detail) in write_artist_artwork(folder, name, mbid).items():
+    for kind, (ok, detail) in write_artist_artwork(
+            folder, name, mbid, deezer_id=deezer_id, fallback_photo=fallback_photo).items():
         if ok:
             logger.info("Artist NFO backfill: wrote %s %s", kind, detail)
         else:
             logger.debug("Artist NFO backfill: %s skipped for %s: %s", kind, folder, detail)
+
+
+def _deezer_id(external_ids) -> str:
+    import json
+    try:
+        ids = json.loads(external_ids or "{}")
+    except (TypeError, ValueError):
+        return ""
+    value = str((ids if isinstance(ids, dict) else {}).get("deezer") or "").strip()
+    return value if value.isdigit() else ""
 
 
 @register_job
@@ -75,7 +87,7 @@ class ArtistNfoBackfillJob(RepairJob):
         if context.update_progress:
             context.update_progress(0, total)
 
-        for i, (artist_id, artist_name, mbid, file_path) in enumerate(rows):
+        for i, (artist_id, artist_name, mbid, file_path, external_ids, image_url) in enumerate(rows):
             if context.check_stop():
                 logger.debug("Artist NFO backfill stopped by user request")
                 return result
@@ -110,9 +122,13 @@ class ArtistNfoBackfillJob(RepairJob):
                 # musicbrainz_id (already queried) covers them, but only
                 # when the DB artist name matches the file's ALBUMARTIST.
                 # <name> still comes from the file's own ALBUMARTIST tag.
+                # #2393: deezer's photo and a spotify one too, for artists
+                # fanart.tv and TheAudioDB have nothing for
                 ok, detail = ensure_artist_nfo_for_track(
                     resolved, context.config_manager, force=True,
                     fallback_mbid=mbid, fallback_name=artist_name,
+                    fallback_deezer_id=_deezer_id(external_ids),
+                    fallback_photo=spotify_photo_url(image_url),
                     artwork=_write_artwork)
                 if ok:
                     result.auto_fixed += 1
@@ -147,8 +163,8 @@ class ArtistNfoBackfillJob(RepairJob):
                 # alias's name is what its folder carries, the mbid comes
                 # from the canonical artist when the alias has none
                 return conn.execute(f"""
-                    SELECT a.id, a.name, mbid, MIN(f.path)
-                    FROM (SELECT a.id, a.name,
+                    SELECT a.id, a.name, mbid, MIN(f.path), a.external_ids, a.image_url
+                    FROM (SELECT a.id, a.name, a.external_ids, a.image_url,
                                  COALESCE(NULLIF(TRIM(a.musicbrainz_id), ''),
                                           NULLIF(TRIM(c.musicbrainz_id), '')) AS mbid
                             FROM lib2_artists a
@@ -160,7 +176,7 @@ class ArtistNfoBackfillJob(RepairJob):
                       AND f.path IS NOT NULL AND TRIM(f.path) != ''
                       AND COALESCE(f.file_state, 'active') = 'active'
                       {owner_clause(column="f.owner_profile_id")}
-                    GROUP BY a.id, a.name, a.mbid
+                    GROUP BY a.id, a.name, a.mbid, a.external_ids, a.image_url
                 """).fetchall()
         except Exception as exc:  # noqa: BLE001 — old schema etc.
             logger.debug("Artist NFO backfill candidates unavailable: %s", exc)
