@@ -218,7 +218,10 @@ function Serving({ info, onSaved }: { info: MusicApps; onSaved: () => void }) {
           id="music-app-format"
           value={info.transcode_format}
           onChange={(e) => void save({ transcode_format: e.target.value })}
-          options={info.formats.map((f) => ({ value: f, label: f === 'opus' ? 'Opus' : 'MP3' }))}
+          options={info.formats.map((f) => ({
+            value: f,
+            label: f === 'opus' ? 'Opus' : f === 'aac' ? 'AAC (best for iPhone apps)' : 'MP3',
+          }))}
         />
       </Row>
       <Row

@@ -338,7 +338,7 @@ The web player and the manager are ordinary web pages, so outside your home they
 
 <a id="music-apps-subsonic"></a>
 
-**Music apps** (Subsonic / OpenSubsonic API at `/rest`): **Set up a music app** in Settings > Devices gives one profile its own app password and API key (shown once, with a QR). Browsing, search, album lists, streaming with on-the-fly MP3 / Opus conversion, offline downloads, lyrics, cover art, stars (they are Liked Songs), ratings, playlists (yours editable, mirrored ones and Daily Mixes read-only, Daily Mixes can be switched off), the play queue, and plays recorded like the web player's. Each app sees only its own profile, hidden explicit music stays hidden, and files SoulSync can't read can be played through your media server if you turn that on.
+**Music apps** (Subsonic / OpenSubsonic API at `/rest`): **Set up a music app** in Settings > Devices gives one profile its own app password and API key (shown once, with a QR). Browsing, search, album lists, streaming with on-the-fly MP3, Opus or AAC conversion (and FLAC from ALAC, WAV or AIFF files), top songs ranked by your own plays, offline downloads, lyrics, cover art, stars (they are Liked Songs), ratings, playlists (yours editable, mirrored ones and Daily Mixes read-only, Daily Mixes can be switched off), the play queue, and plays recorded like the web player's. Each app sees only its own profile, hidden explicit music stays hidden, and files SoulSync can't read can be played through your media server if you turn that on.
 
 ## What a paired device can do
 

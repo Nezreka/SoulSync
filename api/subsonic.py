@@ -278,6 +278,8 @@ EXTENSIONS = [
     {"name": "formPost", "versions": [1]},
     {"name": "songLyrics", "versions": [1]},
     {"name": "transcodeOffset", "versions": [1]},
+    # getTopSongs takes an artist id as well as a name
+    {"name": "topSongsByArtistId", "versions": [1]},
 ]
 
 
@@ -445,7 +447,7 @@ def _ranked_albums(ctx, kind: str) -> Optional[List[int]]:
         order = "COUNT(*) DESC" if kind == "frequent" else "MAX(lh.played_at) DESC"
         rows = ctx.conn.execute(
             "SELECT t.album_id FROM listening_history lh JOIN lib2_tracks t ON t.id = lh.lib2_track_id "
-            f"WHERE lh.lib2_track_id IS NOT NULL{stats_owner_clause(owner, 'lh')} "
+            f"WHERE lh.lib2_track_id IS NOT NULL AND {stats_owner_clause(owner, 'lh')} "
             f"GROUP BY t.album_id ORDER BY {order} LIMIT 2000").fetchall()
         return [int(r[0]) for r in rows]
     return None
@@ -1347,23 +1349,41 @@ def get_similar_songs2(ctx):
 
 @method("getTopSongs")
 def get_top_songs(ctx):
+    """an artist's top songs, by name (``artist``) or by id (``id``, the
+    topSongsByArtistId extension): the songs this profile plays most first,
+    then the artist's most popular (last.fm / listenbrainz), then the rest"""
     from core.library2.song_search import fold
-    name = _required("artist")
+    from core.listening_scope import listening_owner, stats_owner_clause
     count = _int("count", 50, 1, MAX_LIST)
     snap = ctx.lib.snap()
-    aid = next((a for a, meta in snap.artists.items() if fold(meta.get("name") or "") == fold(name)), None)
+    by_id = _one("id", "")
+    if by_id:
+        _, aid = L.parse_id(by_id, L.ARTIST)
+        if aid not in snap.artists:
+            raise R.not_found("Artist")
+        name = snap.artists[aid].get("name") or ""
+    else:
+        name = _required("artist")
+        aid = next((a for a, meta in snap.artists.items() if fold(meta.get("name") or "") == fold(name)), None)
     if aid is None:
         return {"topSongs": {}}
     album_ids = ctx.lib.artist_album_ids(aid)
+    owner = listening_owner(ctx.db, ctx.profile_id)
     rows = ctx.conn.execute(
-        "SELECT t.id, t.title FROM lib2_tracks t WHERE t.album_id IN (SELECT value FROM json_each(?)) "
+        "SELECT t.id, t.title, (SELECT COUNT(*) FROM listening_history lh WHERE lh.lib2_track_id = t.id "
+        f"AND {stats_owner_clause(owner, 'lh')}) AS mine "
+        "FROM lib2_tracks t WHERE t.album_id IN (SELECT value FROM json_each(?)) "
         "ORDER BY COALESCE(t.play_count, 0) DESC, t.id", (json.dumps(album_ids),)).fetchall()
     by_title: Dict[str, int] = {}
     local = []
-    for tid, title in rows:
+    played = []
+    for tid, title, mine in rows:
         by_title.setdefault(fold(title or ""), int(tid))
         local.append(int(tid))
-    ordered: List[int] = []
+        if mine:
+            played.append((int(mine), int(tid)))
+    # yours first, most played first
+    ordered: List[int] = [tid for _n, tid in sorted(played, key=lambda x: -x[0])]
     try:
         from core.lastfm_fallback import artist_top_tracks
         top, _src = artist_top_tracks(name, limit=count)
@@ -1470,7 +1490,8 @@ def stream(ctx):
         if chunks is not None:
             headers = {"X-Content-Duration": str(max(0, L._secs(row.get("duration")) - offset)),
                        "Cache-Control": "no-cache"}
-            if _bool("estimateContentLength", False):
+            # flac's size can't be known ahead (no fixed bitrate): no estimate
+            if _bool("estimateContentLength", False) and plan.kbps:
                 headers["Content-Length"] = str(X.estimate_length(L._secs(row.get("duration")), plan.kbps, offset))
             return Response(chunks, mimetype=plan.mime, headers=headers, direct_passthrough=True)
     return _hooks["serve_file"](local)
