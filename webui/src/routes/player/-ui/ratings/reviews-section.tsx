@@ -31,24 +31,83 @@ const SORTS: { value: ReviewSort; label: string }[] = [
   { value: 'friends', label: 'Friends first' },
 ];
 
-/** how the stars fall: ten slim bars, half a star each */
+export const HALVES = ['0.5', '1', '1.5', '2', '2.5', '3', '3.5', '4', '4.5', '5'] as const;
+
+/** "½★", "4★", "4½★" */
+export function halfStars(k: string): string {
+  const v = Number(k);
+  const whole = Math.floor(v);
+  return `${whole || ''}${v % 1 ? '½' : ''}★`;
+}
+
+/** "12 people gave 4★" */
+export function gaveWords(n: number, k: string): string {
+  const who = n === 0 ? 'Nobody' : n === 1 ? '1 person' : `${n} people`;
+  return `${who} gave ${halfStars(k)}`;
+}
+
+/** each half star's bar, as a share of the biggest one (0: nobody) */
+export function barHeights(dist: Record<string, number>): number[] {
+  const counts = HALVES.map((k) => dist[k] ?? 0);
+  const most = Math.max(0, ...counts);
+  return counts.map((n) => (most ? Math.round((n / most) * 100) : 0));
+}
+
+/**
+ * what the chart says before you point at it: the one rating, the most
+ * common one, or (a tie) where they range. never a "most" that isn't
+ */
+export function restingWords(counts: readonly number[]): string {
+  const total = counts.reduce((a, b) => a + b, 0);
+  if (!total) return '';
+  const most = Math.max(...counts);
+  const tops = counts.flatMap((n, i) => (n === most ? [i] : []));
+  if (total === 1) return gaveWords(1, HALVES[tops[0]]);
+  if (tops.length === 1) return `Most gave ${halfStars(HALVES[tops[0]])}`;
+  const used = counts.flatMap((n, i) => (n ? [i] : []));
+  return `From ${halfStars(HALVES[used[0]])} to ${halfStars(HALVES[used[used.length - 1]])}`;
+}
+
+/**
+ * how the stars fall, letterboxd style: ten columns from ½ to 5, each bar
+ * sized against the biggest. point at one (or tap it) to read it
+ */
 export function Distribution({ server }: { server: ServerScore }) {
-  const keys = ['0.5', '1', '1.5', '2', '2.5', '3', '3.5', '4', '4.5', '5'];
-  const most = Math.max(1, ...keys.map((k) => server.distribution[k] ?? 0));
+  const [active, setActive] = useState<string | null>(null);
+  const heights = barHeights(server.distribution);
+  const counts = HALVES.map((k) => server.distribution[k] ?? 0);
+  const caption = active
+    ? gaveWords(server.distribution[active] ?? 0, active)
+    : restingWords(counts);
   return (
-    <div className={r.dist} role="img" aria-label="How people here rated it">
-      {keys.map((k) => {
-        const n = server.distribution[k] ?? 0;
-        return (
-          <span
+    <div className={r.distWrap}>
+      <div className={r.dist} role="group" aria-label="How people here rated it">
+        {HALVES.map((k, i) => (
+          <button
             key={k}
-            className={r.distBar}
-            style={{ height: `${Math.max(6, (n / most) * 100)}%` }}
-            data-empty={n ? undefined : 'true'}
-            title={`${n} gave it ${k} star${k === '1' ? '' : 's'}`}
-          />
-        );
-      })}
+            type="button"
+            className={r.distCol}
+            aria-label={gaveWords(counts[i], k)}
+            aria-pressed={active === k}
+            data-empty={counts[i] ? undefined : 'true'}
+            onPointerEnter={(e) => e.pointerType !== 'touch' && setActive(k)}
+            onPointerLeave={(e) => e.pointerType !== 'touch' && setActive(null)}
+            onFocus={() => setActive(k)}
+            onBlur={() => setActive(null)}
+            // a tap selects (hover already may have): tapping away clears it
+            onClick={() => setActive(k)}
+          >
+            <span className={r.distBar} style={{ height: `${heights[i]}%` }} />
+          </button>
+        ))}
+      </div>
+      <div className={r.distScale} aria-hidden="true">
+        <span>½★</span>
+        <span>5★</span>
+      </div>
+      <p className={r.distCaption} aria-live="polite">
+        {caption}
+      </p>
     </div>
   );
 }

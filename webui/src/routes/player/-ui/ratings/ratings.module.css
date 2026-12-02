@@ -123,7 +123,7 @@
 
 .summary {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   gap: calc(var(--u) * 1.6);
   padding: calc(var(--u) * 0.9) calc(var(--u) * 1.1);
   border: 1px solid var(--white-a08);
@@ -150,24 +150,66 @@
   font-size: calc(var(--u) * 0.78);
 }
 
-.dist {
+.distWrap {
   display: flex;
   flex: 1 1 auto;
-  align-items: flex-end;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.25);
+  max-width: calc(var(--u) * 16);
+}
+
+.dist {
+  display: flex;
+  align-items: stretch;
   gap: 3px;
-  max-width: calc(var(--u) * 14);
-  height: calc(var(--u) * 3.2);
+  height: calc(var(--u) * 3.4);
+}
+
+.distCol {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  align-items: flex-end;
+  min-width: 6px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: var(--white-a04);
+  cursor: pointer;
+}
+
+.distCol:focus-visible {
+  outline: 2px solid rgba(var(--accent-rgb), 0.7);
+  outline-offset: 1px;
 }
 
 .distBar {
-  flex: 1 1 0;
-  min-width: 4px;
+  display: block;
+  width: 100%;
   border-radius: var(--radius-xs);
   background: rgba(var(--gold-rgb), 0.55);
+  transition: background 120ms ease;
 }
 
-.distBar[data-empty='true'] {
-  background: var(--white-a08);
+.distCol[aria-pressed='true'] .distBar,
+.distCol:hover .distBar {
+  background: var(--gold);
+}
+
+.distScale {
+  display: flex;
+  justify-content: space-between;
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.7);
+  font-weight: 600;
+}
+
+.distCaption {
+  min-height: 1.4em;
+  margin: 0;
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.76);
+  text-align: center;
 }
 
 .writeBtn {
@@ -431,8 +473,21 @@
   gap: calc(var(--u) * 0.2);
 }
 
+.promptKicker {
+  overflow: hidden;
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.7);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
 .promptTitle {
   overflow: hidden;
+  color: inherit;
+  text-decoration: none;
   font-size: calc(var(--u) * 0.85);
   font-weight: 650;
   text-overflow: ellipsis;
@@ -612,9 +667,12 @@
     align-items: stretch;
   }
 
-  .dist {
+  .distWrap {
     max-width: none;
-    height: calc(var(--u) * 2.4);
+  }
+
+  .dist {
+    height: calc(var(--u) * 2.6);
   }
 
   .prompt {
@@ -623,4 +681,15 @@
     bottom: calc(var(--u) * 5);
     max-width: none;
   }
+}
+
+/* ── the Rate sheet ────────────────────────────────────────────────── */
+
+.sheetBody {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(var(--u) * 0.6);
+  padding: calc(var(--u) * 0.6) 0 calc(var(--u) * 0.4);
+  text-align: center;
 }

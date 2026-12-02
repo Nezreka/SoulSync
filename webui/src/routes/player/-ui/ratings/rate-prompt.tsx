@@ -165,9 +165,20 @@ export function RatePromptHost() {
     >
       <Thumb className={r.promptArt} src={art} />
       <div className={r.promptText}>
-        <span className={r.promptTitle}>
-          {rated ? `You gave ${asked.title} ${starsText(rated)}` : `Rate ${asked.title}?`}
+        {/* always what just finished, by name and with its page: never read as the page you're on */}
+        <span className={r.promptKicker}>
+          {rated ? 'Thanks' : 'You just finished'}
+          {asked.subtitle ? ` · ${asked.subtitle}` : ''}
         </span>
+        {asked.href ? (
+          <PlayerLink href={asked.href} className={r.promptTitle} onClick={close} data-nav>
+            {rated ? `You gave ${asked.title} ${starsText(rated)}` : `Rate ${asked.title}?`}
+          </PlayerLink>
+        ) : (
+          <span className={r.promptTitle}>
+            {rated ? `You gave ${asked.title} ${starsText(rated)}` : `Rate ${asked.title}?`}
+          </span>
+        )}
         <StarPicker value={rated} onChange={rate} size={22} label={`Rate ${asked.title}`} />
         <span className={r.promptLinks}>
           {rated && asked.href ? (
