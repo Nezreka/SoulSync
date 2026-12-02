@@ -610,3 +610,16 @@ def test_the_automation_renews_every_recipe_of_its_profile(db, monkeypatch):
     calls.clear()
     auto_refresh_mix_recipes({'profile_id': 1, 'recipe_id': b}, Deps())
     assert calls == [(1, b, True)]
+
+
+def test_a_blocked_artist_never_seeds_a_starter(client, db):
+    now = R._now().strftime('%Y-%m-%d %H:%M:%S')
+    with db._get_connection() as conn:
+        for n, artist in enumerate(['Tool', 'Tool', 'Deftones']):
+            conn.execute("INSERT INTO listening_history (track_id, title, artist, played_at, profile_id) "
+                         "VALUES (?, 'x', ?, ?, 1)", (f'b{n}', artist, now))
+        conn.commit()
+    db.add_blocklist_entry(1, 'artist', 'Tool')
+    starters = client.get('/api/discover/recipes/starters').get_json()['starters']
+    seeds = {s for st in starters for s in st['recipe'].get('seeds', [])}
+    assert 'Deftones' in seeds and 'Tool' not in seeds

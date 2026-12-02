@@ -2742,6 +2742,8 @@ def _recipe_from_request():
 
 @bp.route('/api/discover/recipes/starters', methods=['GET'])
 @requires("music.discover")
+# a starter's seeds are your most played: a blocked one never seeds a mix
+@_hide_blocked({'starters[].recipe.seeds': NAMES})
 def mix_recipe_starters():
     """one-tap recipes filled in from this profile's own listening"""
     try:
