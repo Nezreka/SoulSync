@@ -5211,6 +5211,8 @@ body[data-side="video"] #gsearch-aura {
 .vdl-pack .vdl-r-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vdl-pack-meta { font-size: 12px; font-weight: 600; color: var(--white-a55); white-space: nowrap; flex: 0 0 auto; }
 .vdl-pack-get { flex: 0 0 auto; }
+/* the spec line under a pack's name, lined up with its episode list (#2395) */
+.vdl-pack .vdl-pack-spec { padding: 0 12px 10px 30px; margin-top: -4px; }
 /* on a phone the name keeps its own line; what it covers and GET PACK wrap under it */
 @media (max-width: 620px) {
     .vdl-pack .vdl-pack-head { flex-wrap: wrap; row-gap: 8px; }

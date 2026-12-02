@@ -1130,6 +1130,7 @@
         // a torrent or usenet pack lists no files before it downloads: its size
         // and the episodes the library knows for its season say what it is
         var nEps = files.length || (r.cover && r.cover.total) || r.file_count || 0;
+        var inferred = _inferReleaseMeta(r);
         var what = r.is_series_pack ? 'Complete series' : (r.season != null ? 'Season ' + r.season : '');
         var getBtn = r.username
             ? '<button class="vdl-res-grab vdl-pack-get' + (r.accepted ? '' : ' vdl-res-grab--override') + '" type="button" data-vdl-grab-pack="' + i +
@@ -1138,13 +1139,16 @@
         return '<div class="vdl-res vdl-pack' + (r.accepted ? ' vdl-res--ok' : ' vdl-res--rejected') + '" data-vdl-card="' + i + '">' +
             '<div class="vdl-pack-head" data-vdl-pack-toggle="' + i + '">' +
                 '<span class="vdl-pack-caret" aria-hidden="true">▸</span>' +
-                '<span class="vdl-r-q vdl-r-q--' + resKind(r.resolution) + '">' + esc(RES_LABEL[r.resolution] || r.resolution || '?') + '</span>' +
+                '<span class="vdl-r-q vdl-r-q--' + resKind(inferred.resolution) + '">' + esc(RES_LABEL[inferred.resolution] || inferred.resolution || '?') + '</span>' +
                 '<span class="vdl-r-title" title="' + esc(r.title) + '">' + esc(r.title) + '</span>' +
                 '<span class="vdl-pack-meta">' + esc([what, nEps ? nEps + ' ep' + (nEps === 1 ? '' : 's') : '',
                     _gb(r.folder_size_bytes || r.size_bytes)].filter(Boolean).join(' · ')) + '</span>' +
                 _coverChipHTML(r) +
                 getBtn +
             '</div>' +
+            // codec, audio, tracker and the rest, like a single release's card.
+            // a pack showed only its resolution and size (#2395)
+            '<div class="vdl-r-l2 vdl-pack-spec">' + esc(_specLine(r, inferred, true)) + '</div>' +
             '<div class="vdl-pack-list">' + rankWhyHTML(r) + rows + '</div>' +
         '</div>';
     }
@@ -1254,6 +1258,23 @@
         return { resolution: res || '', codec: codec || '', audio: audio || '', hdr: hdr || '', indexer: indexer };
     }
 
+    // the uppercase spec line: source, codec, audio, hdr, tracker or peer,
+    // group, size. a single release and a season pack say the same things (#2395).
+    // a pack's head already says its size
+    function _specLine(r, inferred, noSize) {
+        inferred = inferred || _inferReleaseMeta(r);
+        var meta = [SRC_LABEL[r.source] || r.source || ''];
+        if (inferred.codec) meta.push(String(inferred.codec).toUpperCase());
+        if (inferred.audio) meta.push(String(inferred.audio).toUpperCase().replace('-', ' '));
+        if (inferred.hdr) meta.push(String(inferred.hdr).toUpperCase());
+        if (r.repack) meta.push('REPACK');
+        if (inferred.indexer && !r.username) meta.push(inferred.indexer);
+        meta.push(r.username ? r.username + (r.peers > 1 ? ' (' + r.peers + ')' : '') : (r.seeders || 0) + ' SEED');
+        if (r.group) meta.push(r.group);
+        if (!noSize) meta.push(r.size_gb + ' GB');
+        return meta.filter(Boolean).join('  ·  ');
+    }
+
     function resultCardHTML(r, i, scope) {
         // a pack by its name, or by the server's reading of it in a pack
         // search: 'Show.Complete.Series' names no season to spot (#2233)
@@ -1264,15 +1285,6 @@
         // [ GET ] button. Monospace, sharp, no chrome. .vdl-res stays a column so the
         // live download tracker docks under it on grab.
         var inferred = _inferReleaseMeta(r);
-        var meta = [SRC_LABEL[r.source] || r.source || ''];
-        if (inferred.codec) meta.push(String(inferred.codec).toUpperCase());
-        if (inferred.audio) meta.push(String(inferred.audio).toUpperCase().replace('-', ' '));
-        if (inferred.hdr) meta.push(String(inferred.hdr).toUpperCase());
-        if (r.repack) meta.push('REPACK');
-        if (inferred.indexer && !r.username) meta.push(inferred.indexer);
-        meta.push(r.username ? r.username + (r.peers > 1 ? ' (' + r.peers + ')' : '') : (r.seeders || 0) + ' SEED');
-        if (r.group) meta.push(r.group);
-        meta.push(r.size_gb + ' GB');
         var formatNames = Array.isArray(r.formats) ? r.formats.filter(Boolean) : [];
         var formatNote = formatNames.length
             ? '<div class="vdl-r-formats" title="' + esc(formatNames.join(', ')) + '">' +
@@ -1309,7 +1321,7 @@
                             (r.episode_end != null && r.episode_end > r.episode ? '–E' + _pk2(r.episode_end) : '') + '</span>' : '') +
                     _coverChipHTML(r) +
                 '</div>' +
-                '<div class="vdl-r-l2">' + esc(meta.filter(Boolean).join('  ·  ')) + '</div>' +
+                '<div class="vdl-r-l2">' + esc(_specLine(r, inferred)) + '</div>' +
                 formatNote +
                 '<div class="vdl-r-l3">' + verdict + grab + '</div>' +
                 note +
