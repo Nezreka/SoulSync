@@ -389,6 +389,17 @@ On the Stats page click **Import Spotify history**, then drop the zip Spotify se
 
 The admin's import goes into the shared listening history. Anyone else's goes into their own: importing makes your listening history yours, like connecting your own ListenBrainz does, so your stats and mixes read it and nobody else's do. Who can see it follows **Share my listening** like the rest of your history. Importing needs **Listening stats** in the profile's permissions.
 
+## Import your YouTube Music history
+
+At [takeout.google.com](https://takeout.google.com), deselect everything, pick **YouTube and YouTube Music**, open its options and keep only **history**, and set the history format to **JSON**. Google emails a zip.
+
+On the Stats page click **Import YouTube Music history**, then drop the zip (or the \`watch-history.json\` inside it, quicker for a big export) and click **Import**.
+
+- The file is read in your browser. Only YouTube Music plays are sent (time, title, channel). Plain YouTube videos, searches and videos since removed stay on your device.
+- Titles become a plain song and artist before matching: "Watched Schism" from "Tool - Topic" is Schism by Tool, and "Deftones - Change (Official Music Video)" on the band's own channel is Change by Deftones.
+- Takeout doesn't record how long you listened, so every entry counts as a play.
+- It works like the Spotify import otherwise: its own source in your own history, plays ListenBrainz or Last.fm already have are linked not doubled, the same **Count these plays in Stats and Your Year** switch (each import keeps its own), and **Remove this import** takes it back out without touching the Spotify import.
+
 ## Listening tab
 
 Every section below follows the range picker:
