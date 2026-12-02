@@ -91,7 +91,7 @@ def _yt_skip_reason(state) -> str | None:
     return "%d failed attempt%s — will try again on the next run" % (
         attempts, "" if attempts == 1 else "s")
 
-SCHEMA_VERSION = 82   # v82: video_title_names (the names a title is known by, for the display title, #2367); v81: subtitle_ai_jobs (the ai subtitle queue) + subtitle_delays (a profile's delay per subtitle file); v80: video_file_loudness (each file's measured loudness, for the player's video levelling); v79: skip markers (video_segments, suppressions, audio fingerprints, analysis state, written .edl sidecars; existing libraries don't write .edl until switched on); v78: seerr_request_links (seerr in front, soulsync behind it in place of radarr and sonarr, #2324); v77: home_videos (a player library of clips from a camera or phone, never looked up); v76: video_requests.acquisition + video_wishlist.awaiting_selection (an approved request held for a release pick, #2199); v75: video_request_log.kind (music, movies and TV each have their own request limit); v74: quality_profiles.media_type (movie | tv | NULL = both, #2168); v73: video_request_log (the request limit counts asks, not surviving rows) + video_downloads/video_download_history.profile_id (who started a grab); v72: idx_episodes_summary (the library manager sums a show up from the index alone); v71: video_title_freshness (when each source was last asked about a title, for the detail page refresh); v70: video_file_changes (file history and undo) + movies/shows.hands_off (the padlock: automation leaves the title and its files alone); v69: episode_scene_numbers (a lumped anime season the server numbers TMDB's way is searched by its split numbers) + re-sync those shows; v68: re-sync anime whose split the anime map's stale or early entries held back (Dandadan, Apothecary Diaries, Tokyo Revengers); v67: video_wishlist.filed_library_id (the library a wish files into, for the wanted list's library filter, #2029); v66: second copies in another library (video_title_copies, video_library_id on wishlist / downloads / movies / shows, the movie wishlist unique per library, #2029); v65: video_libraries + video_title_libraries (#2029, the main and 4K folders become libraries); v64: re-sync anime TMDB lumped that AniList splits; v63: video_title_profiles (a quality profile picked for a title before it lands); v62: video_watch_state (per-profile watch state, #1941); v61: anime layer (anime_id_map, video_anime, anilist by id, on for everyone once); v60: media_files audio/subtitle languages (#Thibs language tags); v59: re-sync shows left with day-apart lumped-season rows; v58: video_airing_offers (airing auto-wishlist receipts); v57: video_repair_findings.last_error + video_repair_job_runs.error_text (findings parity); v56: re-sync shows TMDB lumped into one season (tvdb regroup); v54: shows.library_name + show_type_hints (anime by library); v53: tvdb_episode_cache (scene numbering); v52: subtitle_overrides ("Replace Bazarr" Phase 3); v51: subtitle_fetch_history + subtitle_quota ("Replace Bazarr" Phase 2); v50: subtitle_wanted ("Replace Bazarr" subtitle wanted queue); v49: per-profile video_watchlist/video_wishlist isolation; v48: video_manual_matches ("I have this" manual library links); v47: video_extto_cache (Fresh Releases match cache); v46: media_files format facts (channels/HDR/Atmos badges); v45: per-episode watch state + resume offsets (Continue Watching); v44: video_wishlist.search_attempts/last_search_at
+SCHEMA_VERSION = 83   # v83: video_downloads.client_id + routing_key (the download client instance a grab went to, and the library routing its completed path is read by, #2336); v82: video_title_names (the names a title is known by, for the display title, #2367); v81: subtitle_ai_jobs (the ai subtitle queue) + subtitle_delays (a profile's delay per subtitle file); v80: video_file_loudness (each file's measured loudness, for the player's video levelling); v79: skip markers (video_segments, suppressions, audio fingerprints, analysis state, written .edl sidecars; existing libraries don't write .edl until switched on); v78: seerr_request_links (seerr in front, soulsync behind it in place of radarr and sonarr, #2324); v77: home_videos (a player library of clips from a camera or phone, never looked up); v76: video_requests.acquisition + video_wishlist.awaiting_selection (an approved request held for a release pick, #2199); v75: video_request_log.kind (music, movies and TV each have their own request limit); v74: quality_profiles.media_type (movie | tv | NULL = both, #2168); v73: video_request_log (the request limit counts asks, not surviving rows) + video_downloads/video_download_history.profile_id (who started a grab); v72: idx_episodes_summary (the library manager sums a show up from the index alone); v71: video_title_freshness (when each source was last asked about a title, for the detail page refresh); v70: video_file_changes (file history and undo) + movies/shows.hands_off (the padlock: automation leaves the title and its files alone); v69: episode_scene_numbers (a lumped anime season the server numbers TMDB's way is searched by its split numbers) + re-sync those shows; v68: re-sync anime whose split the anime map's stale or early entries held back (Dandadan, Apothecary Diaries, Tokyo Revengers); v67: video_wishlist.filed_library_id (the library a wish files into, for the wanted list's library filter, #2029); v66: second copies in another library (video_title_copies, video_library_id on wishlist / downloads / movies / shows, the movie wishlist unique per library, #2029); v65: video_libraries + video_title_libraries (#2029, the main and 4K folders become libraries); v64: re-sync anime TMDB lumped that AniList splits; v63: video_title_profiles (a quality profile picked for a title before it lands); v62: video_watch_state (per-profile watch state, #1941); v61: anime layer (anime_id_map, video_anime, anilist by id, on for everyone once); v60: media_files audio/subtitle languages (#Thibs language tags); v59: re-sync shows left with day-apart lumped-season rows; v58: video_airing_offers (airing auto-wishlist receipts); v57: video_repair_findings.last_error + video_repair_job_runs.error_text (findings parity); v56: re-sync shows TMDB lumped into one season (tvdb regroup); v54: shows.library_name + show_type_hints (anime by library); v53: tvdb_episode_cache (scene numbering); v52: subtitle_overrides ("Replace Bazarr" Phase 3); v51: subtitle_fetch_history + subtitle_quota ("Replace Bazarr" Phase 2); v50: subtitle_wanted ("Replace Bazarr" subtitle wanted queue); v49: per-profile video_watchlist/video_wishlist isolation; v48: video_manual_matches ("I have this" manual library links); v47: video_extto_cache (Fresh Releases match cache); v46: media_files format facts (channels/HDR/Atmos badges); v45: per-episode watch state + resume offsets (Continue Watching); v44: video_wishlist.search_attempts/last_search_at
 
 _DEFAULT_DB_PATH = "database/video_library.db"
 
@@ -315,6 +315,11 @@ _COLUMN_MIGRATIONS = [
     # search (or a library pick) worked it out: the wanted list's filter
     ("video_wishlist", "filed_library_id", "INTEGER"),
     ("video_downloads", "video_library_id", "INTEGER"),
+    # v83 (#2336): the client instance a torrent / usenet grab went to (NULL =
+    # the default client) and the library routing key its completed path is
+    # read by, so status, import, removal and seeding all ask that client
+    ("video_downloads", "client_id", "TEXT"),
+    ("video_downloads", "routing_key", "TEXT"),
     ("movies", "video_library_id", "INTEGER"),
     ("shows", "video_library_id", "INTEGER"),
     # video_downloads — media identity for the Downloads page cards (poster + open).
@@ -3660,6 +3665,8 @@ class VideoDatabase:
                   "indexer_id",   # prowlarr indexer that served it (per indexer seed goals)
                   "quality_profile_id",   # the profile the grab was judged under (P2)
                   "video_library_id",     # a second copy's library (#2029)
+                  "client_id",            # the client instance it went to (#2336)
+                  "routing_key",          # the library routing its paths are read by
                   "profile_id")           # who started it by hand (None = automatic)
 
     def add_video_download(self, rec: dict) -> int:
@@ -14649,8 +14656,15 @@ class VideoDatabase:
 
     def cache_video_dates(self, pairs) -> int:
         """Persist learned YouTube upload dates ([{youtube_id, published_at}, …]).
-        Idempotent; only stores non-empty dates. Returns rows written."""
-        rows = [(p.get("youtube_id"), p.get("published_at")) for p in (pairs or [])
+        Idempotent; only stores non-empty dates. Returns rows written.
+
+        the earlier date wins. a date read off youtube's "2 months ago" is a
+        guess that is never earlier than the real upload (youtube rounds the
+        age down: 59 days reads "1 month ago"), and the next scan guessed
+        again and wrote over the real date the rss feed or yt-dlp had given.
+        keeping the earlier one lets a real date stick and a guess only get
+        better."""
+        rows = [(p.get("youtube_id"), str(p.get("published_at"))[:10]) for p in (pairs or [])
                 if p.get("youtube_id") and p.get("published_at")]
         if not rows:
             return 0
@@ -14658,7 +14672,10 @@ class VideoDatabase:
         try:
             conn.executemany(
                 "INSERT INTO youtube_video_dates (youtube_id, published_at) VALUES (?, ?) "
-                "ON CONFLICT(youtube_id) DO UPDATE SET published_at=excluded.published_at", rows)
+                "ON CONFLICT(youtube_id) DO UPDATE SET published_at = CASE "
+                "WHEN youtube_video_dates.published_at IS NULL "
+                "  OR substr(excluded.published_at, 1, 10) < substr(youtube_video_dates.published_at, 1, 10) "
+                "THEN excluded.published_at ELSE youtube_video_dates.published_at END", rows)
             conn.commit()
             return len(rows)
         finally:

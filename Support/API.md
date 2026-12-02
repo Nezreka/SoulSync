@@ -168,6 +168,11 @@ Each kind (music, movies, TV, audiobooks) can be set to have an admin pick the r
 - Download automatically instead: `POST /api/requests/music/awaiting/auto` `{profile_id, key}`, `POST /api/requests/media/<id>/auto`, `POST /api/video/requests/<id>/auto` (a show joins the watchlist then).
 - The requester's list says it too: music and book rows in status `awaiting_selection`, video rows with `awaiting_selection: true` (nothing picked yet) or `picking: true` (a picked release is downloading).
 
+### One YouTube video, from the app's channel page
+
+- `GET /api/player/youtube/channel/<channel_id>` lists every video the channel cache knows. `downloaded: false` is a missing video, like a show's missing episode. A missing video carries `wanted`: `"downloading"`, its wishlist status (any profile's), `"requested"` (waiting on approval), or `null` when nobody asked for it.
+- `POST /api/video/requests` `{kind: "youtube", youtube_id, title, channel: {youtube_id, title}, get: true}` asks for one video. A profile that downloads right away (`modes.youtube` is `download` in `GET /api/video/requests/options`) gets `{success, got: true}` and the video goes on its YouTube wishlist now. Anyone else files a request (`{success, asked: true}`), the same as without `get`.
+
 ### Listening history and your plays (web UI routes)
 
 Each works on the caller's own listening history: the admin's is the shared one, a member's is their own.

@@ -693,6 +693,59 @@ def client_category(db, target_dir: Any, source: Any) -> Optional[str]:
     return ((lib or {}).get("options") or {}).get(key) or None
 
 
+_TRANSPORT = {"torrent": "torrent", "extto": "torrent", "usenet": "usenet"}
+
+
+def client_routing(db, target_dir: Any, kind: Any, source: Any) -> Dict[str, Any]:
+    """Where a torrent / usenet grab filed in ``target_dir`` goes (#2336):
+    ``{client_id, save_path, category, routing_key}``, each None for the
+    client's own setting.
+
+    Each field is read from the routing set for the library the folder is in
+    (Settings > Downloads, per library), else the routing for the kind's
+    built-in library (Movies / TV Shows), else the client's own. The category
+    a video library sets on its own card still wins. ``routing_key`` is the
+    one whose completed path the import maps the client's path through."""
+    from core.downloads.routing import get_library_overrides
+    side = _TRANSPORT.get(str(source or "").lower())
+    out: Dict[str, Any] = {"client_id": None, "save_path": None, "category": None, "routing_key": None}
+    if not side:
+        return out
+    lib = library_of_folder(db, target_dir)
+    keys = []
+    if lib and lib.get("id") is not None:
+        keys.append(f"video_library:{lib['id']}")
+    keys.append("movies" if kind_of(kind) == "movie" else "tv")
+    try:
+        overrides = [(k, get_library_overrides(k) or {}) for k in keys]
+    except Exception:   # noqa: BLE001 - unreadable routing: the client's own settings
+        overrides = []
+
+    def pick(field):
+        for _key, ov in overrides:
+            value = ov.get(field)
+            if value not in (None, "", []):
+                return value
+        return None
+
+    client = pick(f"{side}_client_id")
+    if not client:
+        # the older per-library assignment map (Settings > the client card)
+        try:
+            from core.settings import config_manager
+            assigned = config_manager.get(f"{side}_client.library_assignments", {}) or {}
+            client = next((assigned.get(k) for k in keys if isinstance(assigned, dict) and assigned.get(k)), None)
+        except Exception:   # noqa: BLE001
+            client = None
+    out["client_id"] = str(client).strip() if client and str(client).strip() != "default" else None
+    out["category"] = client_category(db, target_dir, source) or pick(f"{side}_category")
+    if side == "torrent":
+        out["save_path"] = pick("torrent_save_path")
+    with_paths = [k for k, ov in overrides if ov.get("completed_path") or ov.get("torrent_save_path")]
+    out["routing_key"] = with_paths[0] if with_paths else (keys[0] if out["client_id"] else None)
+    return out
+
+
 def source_chain(lib: Optional[Dict[str, Any]], chain: List[str]) -> List[str]:
     """The download sources a library's automatic searches try, in order:
     its own order, else ``chain`` (the global one)."""
