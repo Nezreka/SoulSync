@@ -173,6 +173,12 @@ def playable(item_type, item_id):
     # how loud it is, so the player can level it (null: not known yet)
     if item_type == "track":
         out["loudness"] = _track_loudness(source, bump=True)
+        # a played song not analysed yet is next for the analysis job
+        try:
+            from core.analysis.worker import bump as _analysis_bump
+            _analysis_bump(source.private.get("track_id"), source.private.get("file_id"))
+        except Exception:  # noqa: BLE001 - the song plays regardless
+            logger.debug("analysis bump failed", exc_info=True)
     elif item_type in VIDEO_TYPES:
         out["loudness"] = _video_loudness(source)
     return jsonify({"success": True, **out})

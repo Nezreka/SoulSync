@@ -75,6 +75,27 @@ def ensure_tables(db: Any) -> None:
                 updated_at REAL NOT NULL
             )
         """)
+        # v3 (core/analysis/features.py + worker.py): where bpm and key came
+        # from and how sure, the analysis's own answers beside the chosen
+        # ones, retries, and the fingerprint as float32 bytes
+        for table, col, decl in (
+            ("lib2_music_analysis", "file_id", "INTEGER"),
+            ("lib2_music_analysis", "bpm_source", "TEXT"),
+            ("lib2_music_analysis", "bpm_confidence", "REAL"),
+            ("lib2_music_analysis", "key_source", "TEXT"),
+            ("lib2_music_analysis", "key_confidence", "REAL"),
+            ("lib2_music_analysis", "analysis_bpm", "REAL"),
+            ("lib2_music_analysis", "analysis_key", "TEXT"),
+            ("lib2_music_analysis", "feature_version", "INTEGER NOT NULL DEFAULT 1"),
+            ("lib2_music_analysis", "attempts", "INTEGER NOT NULL DEFAULT 0"),
+            ("lib2_music_analysis", "error", "TEXT"),
+            ("lib2_music_analysis", "tags_written", "INTEGER NOT NULL DEFAULT 0"),
+            ("sonic_embeddings", "vector_blob", "BLOB"),
+            ("sonic_embeddings", "feature_version", "INTEGER NOT NULL DEFAULT 1"),
+        ):
+            have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+            if col not in have:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
         conn.commit()
     _ready_dbs.add(key)
 
@@ -404,75 +425,44 @@ def analyze_track_file(
     *,
     write_tags: bool = False,
 ) -> Dict[str, Any]:
-    """Run the single-decode music analysis pass for ``track_id`` and persist results."""
+    """analyze one song now (an admin's "analyze"): the same pass the
+    background job runs (core/analysis/features.py), saved the same way"""
     ensure_tables(db)
     if not os.path.isfile(audio_path):
         raise FileNotFoundError(f"Audio file not found: {audio_path}")
-
+    from core.analysis import features, worker
+    result = features.analyze(audio_path)
     tag_bpm, tag_key = read_bpm_key_tags(audio_path)
-    samples, sr = _decode_pcm_mono(audio_path)
-    env = _compute_waveform_and_transitions(samples, sr)
-    frame_rms = env.pop("_frame_rms", [])
-
-    est_bpm = tag_bpm if tag_bpm is not None else _estimate_bpm(frame_rms)
-    est_key, camelot, chroma = _estimate_key_and_chroma(samples, sr)
-    if tag_key:
-        est_key = tag_key
-        camelot = CAMELOT_MAP.get(tag_key, camelot)
-
-    embedding = _build_sonic_embedding(samples, sr, chroma, frame_rms, est_bpm)
-    now = time.time()
-
-    with db._get_connection() as conn:
-        conn.execute(
-            """
-            INSERT OR REPLACE INTO lib2_music_analysis
-                (track_id, duration_s, bpm, musical_key, camelot, peak_db,
-                 leading_silence_s, trailing_silence_s, mix_in_s, mix_out_s,
-                 waveform_json, analyzed_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                int(track_id),
-                env["duration_s"],
-                est_bpm,
-                est_key,
-                camelot,
-                env["peak_db"],
-                env["leading_silence_s"],
-                env["trailing_silence_s"],
-                env["mix_in_s"],
-                env["mix_out_s"],
-                json.dumps(env["waveform"]),
-                now,
-            ),
-        )
-        conn.execute(
-            """
-            INSERT OR REPLACE INTO sonic_embeddings
-                (track_id, vector_json, bpm, camelot, updated_at)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (int(track_id), json.dumps(embedding), est_bpm, camelot, now),
-        )
-        conn.commit()
-
+    tags = {k: v for k, v in (("bpm", tag_bpm), ("initialkey", tag_key)) if v}
+    provider = None
+    try:
+        with db._get_connection() as conn:
+            row = conn.execute("SELECT bpm FROM lib2_tracks WHERE id = ?", (int(track_id),)).fetchone()
+            provider = row[0] if row else None
+    except Exception:  # noqa: BLE001 - no catalogue row: the file and the analysis
+        provider = None
+    chosen = worker.choose(result, tags, provider)
     tags_written = False
     if write_tags:
-        tags_written = write_bpm_key_tags(audio_path, est_bpm, est_key)
-
+        tags_written = write_bpm_key_tags(audio_path, chosen["bpm"], chosen["key"])
+    with db._get_connection() as conn:
+        worker.save(conn, int(track_id), 0, result, chosen, tags_written)
+        conn.commit()
+    worker._invalidate_index()
     return {
         "track_id": int(track_id),
-        "duration_s": env["duration_s"],
-        "bpm": est_bpm,
-        "musical_key": est_key,
-        "camelot": camelot,
-        "peak_db": env["peak_db"],
-        "leading_silence_s": env["leading_silence_s"],
-        "trailing_silence_s": env["trailing_silence_s"],
-        "mix_in_s": env["mix_in_s"],
-        "mix_out_s": env["mix_out_s"],
-        "waveform": env["waveform"],
+        "duration_s": result["duration_s"],
+        "bpm": chosen["bpm"],
+        "bpm_source": chosen["bpm_source"],
+        "musical_key": chosen["key"],
+        "key_source": chosen["key_source"],
+        "camelot": chosen["camelot"],
+        "peak_db": result["peak_db"],
+        "leading_silence_s": result["leading_silence_s"],
+        "trailing_silence_s": result["trailing_silence_s"],
+        "mix_in_s": result["mix_in_s"],
+        "mix_out_s": result["mix_out_s"],
+        "waveform": result["waveform"],
         "tags_written": tags_written,
     }
 

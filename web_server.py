@@ -23642,6 +23642,15 @@ try:
 except Exception as e:
     logger.error(f"Loudness worker initialization failed: {e}")
 
+# every song's bpm, key, waveform and sonic fingerprint, in the background,
+# stepping aside for streams (core/analysis/worker.py, core/background_work)
+try:
+    from database.music_database import MusicDatabase
+    from core.analysis.worker import start_worker as _start_analysis_worker
+    _start_analysis_worker(MusicDatabase(), config_manager)
+except Exception as e:
+    logger.error(f"Music analysis worker initialization failed: {e}")
+
 # Deezer sign-in events ('Deezer Sign-in Failed' / 'Restored' triggers): the
 # download client sends them itself once it knows where to.
 if automation_engine is not None and download_orchestrator is not None:
