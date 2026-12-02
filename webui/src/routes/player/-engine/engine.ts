@@ -64,8 +64,12 @@ export interface TranscodeInfo {
   encoder?: string | null;
 }
 
-export type Quality = 'original' | '1080p' | '720p' | '480p';
-export const QUALITIES: Quality[] = ['original', '1080p', '720p', '480p'];
+export type Quality = 'auto' | 'original' | '1080p' | '720p' | '480p';
+/** auto: the server picks the copy and the quality for this screen and
+ *  connection (core/player/auto_quality.py), the default */
+export const QUALITIES: Quality[] = ['auto', 'original', '1080p', '720p', '480p'];
+/** the converter's rungs, tallest first: auto steps down them after stalling */
+export const RUNGS = ['1080p', '720p', '480p'] as const;
 
 export interface Playable {
   url: string;
@@ -89,6 +93,14 @@ export interface Playable {
   verdict?: Verdict | null;
   /** how loud it is, for volume levelling: a song's gains, or a video's measurement */
   loudness?: Loudness | VideoLoudness | null;
+  /** auto quality: what the server picked and why */
+  auto?: {
+    file_id?: number;
+    height?: number;
+    quality: string;
+    converts: boolean;
+    why: string;
+  } | null;
 }
 
 export interface SavedPosition {
@@ -216,6 +228,8 @@ export interface TrackPick {
   burn: number | null;
   /** audio sync: the sound moved this many ms (later +, earlier -) */
   delay?: number;
+  /** auto quality, after stalling: no taller than this rung */
+  cap?: string;
 }
 
 /** how loud it can go: past 1, the sound is amplified (a gain node) */
@@ -276,6 +290,9 @@ export class PlayerEngine {
   private streamOffset = 0;
   /** what the converter is asked for (another audio track, a subtitle drawn in) */
   private pick: TrackPick = { audio: 0, burn: null };
+  /** auto quality: real stalls lately, and the rung it stepped down to */
+  private stalls: number[] = [];
+  private autoCap: { rung: string; until: number } | null = null;
   /** the item the tracks above were read for */
   private tracksFor: string | null = null;
 
@@ -303,7 +320,7 @@ export class PlayerEngine {
       transcode: null,
       quality: (QUALITIES as string[]).includes(deps.store.get('quality') ?? '')
         ? (deps.store.get('quality') as Quality)
-        : 'original',
+        : 'auto',
       tracks: null,
       audioTrack: 0,
       subtitle: null,
@@ -705,6 +722,36 @@ export class PlayerEngine {
     }
   }
 
+  /** the pick, with auto's stall cap while it lasts (10 minutes) */
+  private capped(): TrackPick {
+    const cap =
+      this.autoCap && this.autoCap.until > this.deps.now() ? this.autoCap.rung : undefined;
+    return cap && this.state.quality === 'auto' ? { ...this.pick, cap } : this.pick;
+  }
+
+  /** auto quality: a second real stall within a minute steps one rung down
+   *  and carries on at the same spot. the cap lasts ten minutes, so the
+   *  next video starts there too */
+  private stalled() {
+    if (this.state.quality !== 'auto' || this.state.kind !== 'video' || !this.state.item) return;
+    const now = this.deps.now();
+    this.stalls = [...this.stalls.filter((t) => now - t < 60_000), now];
+    if (this.stalls.length < 2) return;
+    const auto = this.playable?.auto;
+    const playingRung =
+      this.autoCap && this.autoCap.until > now
+        ? this.autoCap.rung
+        : auto && auto.quality !== 'original'
+          ? auto.quality
+          : (RUNGS.find((r) => parseInt(r, 10) <= (auto?.height ?? 1080) + 40) ?? '1080p');
+    const at = RUNGS.indexOf(playingRung as (typeof RUNGS)[number]);
+    const lower = RUNGS[Math.min(RUNGS.length - 1, (at < 0 ? 0 : at) + 1)];
+    if (lower === playingRung) return;
+    this.stalls = [];
+    this.autoCap = { rung: lower, until: now + 600_000 };
+    void this.load({ startAt: this.state.position, live: this.state.live, keepTracks: true });
+  }
+
   /** the video quality: kept on this device, applied now at the same spot */
   setQuality(quality: Quality) {
     if (quality === this.state.quality) return;
@@ -861,7 +908,7 @@ export class PlayerEngine {
     let saved: SavedPosition | null = null;
     try {
       [playable, saved] = await Promise.all([
-        this.deps.playable(item, this.state.quality, this.pick),
+        this.deps.playable(item, this.state.quality, this.capped()),
         options.startAt !== undefined || options.live || !this.isLongForm(item)
           ? Promise.resolve(null)
           : this.deps.progress(item).catch(() => null),
@@ -1035,8 +1082,10 @@ export class PlayerEngine {
         this.state.phase !== 'seeking' &&
         this.state.phase !== 'resuming' &&
         this.state.phase !== 'opening'
-      )
+      ) {
         this.setPhase('buffering');
+        this.stalled();
+      }
     });
     el.addEventListener('seeked', () => {
       if (mine() && this.state.phase === 'seeking' && !el.paused) this.setPhase(null);

@@ -408,9 +408,67 @@ describe('converted video', () => {
     t.media.video!.tick(100);
     t.engine.setQuality('720p');
     await t.flush();
-    expect(asked).toEqual(['original', '720p']);
+    expect(asked).toEqual(['auto', '720p']);
     expect(t.media.video!.src).toBe('/t/movie/1?q=720p&t=100.30');
     expect(t.store.get('quality')).toBe('720p');
+  });
+});
+
+describe('auto quality', () => {
+  const stall = (t: ReturnType<typeof setup>) => {
+    t.media.video!.emit('waiting');
+    t.media.video!.emit('playing');
+  };
+
+  it('two real stalls within a minute step one rung down at the same spot', async () => {
+    const caps: (string | undefined)[] = [];
+    const t = setup({
+      playable: (_item, _q, pick) => {
+        caps.push(pick?.cap);
+        return {
+          url: '/s/movie/1',
+          duration: 6000,
+          auto: { quality: 'original', height: 1080, converts: false, why: 'plays as it is' },
+        };
+      },
+    });
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    t.media.video!.tick(300);
+    stall(t);
+    expect(caps).toEqual([undefined]);
+    t.advance(20_000);
+    stall(t);
+    await t.flush();
+    expect(caps).toEqual([undefined, '720p']);
+    // a stall a long while later doesn't count with the old ones
+    t.advance(120_000);
+    stall(t);
+    await t.flush();
+    expect(caps).toEqual([undefined, '720p']);
+    t.advance(10_000);
+    stall(t);
+    await t.flush();
+    expect(caps).toEqual([undefined, '720p', '480p']);
+  });
+
+  it('a quality picked by hand never moves', async () => {
+    const caps: (string | undefined)[] = [];
+    const t = setup({
+      playable: (_item, _q, pick) => {
+        caps.push(pick?.cap);
+        return { url: '/s/movie/1', duration: 6000 };
+      },
+    });
+    t.engine.setQuality('1080p');
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    t.media.video!.tick(300);
+    stall(t);
+    t.advance(5_000);
+    stall(t);
+    await t.flush();
+    expect(caps).toEqual([undefined]);
   });
 });
 

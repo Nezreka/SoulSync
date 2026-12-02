@@ -8,12 +8,15 @@
 import { apiClient } from '@/app/api-client';
 import { appURL } from '@/platform/url-base';
 
+import type { FourKQuestion } from '../-ui/playback/fourk-ask';
 import type { EngineDeps, Playable, Quality, SavedPosition, TrackPick } from './engine';
 import type { Loudness } from './loudness';
 import type { Tracks } from './tracks';
 import type { MediaKind, PlayItem } from './types';
 
 import { progressPayload } from '../-lib/progress';
+import { askFourK } from '../-ui/playback/fourk-ask';
+import { deviceCaps, measuredKbps, rememberedFourK } from './auto-caps';
 import { getCachedTrackBlobUrl, getCachedTrackLoudness } from './crossfade';
 
 const STORE_PREFIX = 'ss-player:';
@@ -69,22 +72,47 @@ async function playable(item: PlayItem, quality: Quality, pick: TrackPick): Prom
       duration: item.duration ?? null,
     };
   }
-  const res = await apiClient.get(`player/playable/${item.type}/${encodeURIComponent(item.id)}`, {
-    searchParams: {
-      ...(item.part ? { part: item.part } : {}),
-      ...(quality !== 'original' ? { q: quality } : {}),
-      ...(pick.audio ? { audio: pick.audio } : {}),
-      ...(pick.burn !== null ? { burn: pick.burn } : {}),
-      ...(pick.delay ? { delay: pick.delay } : {}),
-    },
-    throwHttpErrors: false,
-    // finding the file can mean a sleeping drive spinning up (half a minute is normal)
-    timeout: PLAYABLE_TIMEOUT_MS,
-  });
-  const body = (await res.json().catch(() => ({}))) as Partial<Playable> & {
-    success?: boolean;
-    message?: string;
+  // auto quality: what this screen can do and the speed to the server
+  // (videos only; a song plays as it is)
+  const video = item.type !== 'track' && item.type !== 'audiobook';
+  const auto: Record<string, string | number> = {};
+  if (quality === 'auto' && video) {
+    const caps = deviceCaps();
+    const kbps = await measuredKbps();
+    Object.assign(auto, caps, kbps ? { kbps } : {}, pick.cap ? { cap: pick.cap } : {});
+    const said = rememberedFourK();
+    if (said) auto.confirm4k = said;
+  }
+  const ask = async (extra: Record<string, string | number>) => {
+    const res = await apiClient.get(`player/playable/${item.type}/${encodeURIComponent(item.id)}`, {
+      searchParams: {
+        ...(item.part ? { part: item.part } : {}),
+        ...(quality !== 'original' ? { q: video ? quality : 'original' } : {}),
+        ...(pick.audio ? { audio: pick.audio } : {}),
+        ...(pick.burn !== null ? { burn: pick.burn } : {}),
+        ...(pick.delay ? { delay: pick.delay } : {}),
+        ...extra,
+      },
+      throwHttpErrors: false,
+      // finding the file can mean a sleeping drive spinning up (half a minute is normal)
+      timeout: PLAYABLE_TIMEOUT_MS,
+    });
+    return [
+      res,
+      (await res.json().catch(() => ({}))) as Partial<Playable> & {
+        success?: boolean;
+        message?: string;
+        needs_choice?: FourKQuestion;
+      },
+    ] as const;
   };
+  let [res, body] = await ask(auto);
+  if (body.needs_choice) {
+    // converting a 4K file: the person's word first
+    const answer = await askFourK(body.needs_choice);
+    if (!answer) throw new Error('Not played: converting this 4K video was declined.');
+    [res, body] = await ask({ ...auto, confirm4k: answer });
+  }
   if (!res.ok || !body.success || !body.url) {
     throw new Error(body.message || "This can't be played right now.");
   }

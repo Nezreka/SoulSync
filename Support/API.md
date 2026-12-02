@@ -206,6 +206,9 @@ What SoulSync works out in the background (song analysis, loudness, intros and c
 - `PUT /api/background-work/settings` with any of `{mode: smart|idle|night|always, location: beside|data, folder: <full path or "">, youtube: off|new|played|all, music_enabled, music_write_tags: off|new|all}`. A bad value is refused (`400`) before anything is saved.
 - A video library's previews: `PUT /api/video/libraries/folders/<id>` `{options: {preview_thumbs: off|new|played|all}}`.
 - A player heartbeat (`POST /api/player/presence`) may carry `buffering: true` when the player ran dry (not on a seek): heavy work pauses for two minutes.
+- Auto quality: `GET /api/player/playable/<type>/<id>?q=auto` with what the player can do: `max_h` (screen height in real pixels), `codecs` (comma list: h264, hevc, av1, vp9), `hdr` (1/0), `dec_h` (the tallest it decodes, a 1080p TV: 1080), `kbps` (measured speed to the server) and `cap` (`1080p`/`720p`/`480p` after stalling). The answer carries `auto: {file_id, item_id, height, quality, converts, why}` and plays the copy picked (possibly another library's row). When converting a 4K file would be needed and the admin's rule is ask (or never), the answer is `{success: true, needs_choice: {message, reason, quality, height, item_id, options: [convert, original, get_copy], copy: {library_id, library}, never}}` with no url; ask again with `confirm4k=convert` or `confirm4k=original`.
+- `GET /api/player/speedtest?bytes=<n>`: `n` random bytes (at most 8 MB, never cached) for the player to time.
+- The admin's 4K rule: `PUT /api/player/converting/settings` `{four_k: ask|allow|never}` (in its `GET` too).
 - `GET /api/analysis/track/<id>` now also carries `bpm_source` and `key_source` (`tag`, `metadata` or `analysis`), `bpm_confidence`, `key_confidence`, and the analysis's own `analysis_bpm` / `analysis_key`.
 
 ### Your Year extras (web UI routes)

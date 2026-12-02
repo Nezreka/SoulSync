@@ -283,6 +283,7 @@ def _auto_choice(item_type, item_id, part):
         options.append("get_copy")
     return None, {
         "reason": choice.why, "quality": choice.quality, "height": choice.version.get("height"),
+        "item_id": choice.version.get("item_id"),
         "options": options, "copy": copy, "never": rule == "never",
         "message": ("This server doesn't convert 4K video." if rule == "never" else
                     f"This is a 4K file and {choice.why}. Converting it to {choice.quality} works the "
@@ -889,7 +890,7 @@ def converting_settings_put():
     if not isinstance(body, dict) or not body:
         return jsonify({"success": False, "error": "bad_settings", "message": "expected one or more settings"}), 400
     try:
-        hwaccel.save_settings({k: body[k] for k in ("slots", "gpu", "device") if k in body})
+        hwaccel.save_settings({k: body[k] for k in ("slots", "gpu", "device", "four_k") if k in body})
     except ValueError as e:
         return jsonify({"success": False, "error": "bad_settings", "message": str(e)}), 400
     return _converting_status()

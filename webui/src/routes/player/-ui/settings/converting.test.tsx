@@ -104,6 +104,15 @@ describe('Converting settings', () => {
     await waitFor(() => expect(api.saved).toEqual([{ gpu: 'off' }, { slots: 6 }]));
   });
 
+  it('the 4K rule defaults to ask and saves what is picked', async () => {
+    api.status = base();
+    mount();
+    const ask = await screen.findByRole('radio', { name: 'Ask first' });
+    expect(ask).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(screen.getByRole('radio', { name: 'Never' }));
+    await waitFor(() => expect(api.saved).toEqual([{ four_k: 'never' }]));
+  });
+
   it('the test button runs the real pipeline and says how it went', async () => {
     api.status = base();
     mount();
