@@ -494,14 +494,19 @@ def test_the_real_app_registers_every_help_route_admin_only(monkeypatch):
     import web_server
     rules = {r.rule for r in web_server.app.url_map.iter_rules() if r.rule.startswith("/api/help/")}
     assert rules == {"/api/help/status", "/api/help/health", "/api/help/bundle", "/api/help/logs",
-                     "/api/help/logs/download", "/api/help/logs/download-all"}
+                     "/api/help/logs/download", "/api/help/logs/download-all", "/api/help/problems",
+                     "/api/help/problems/<fp>/review", "/api/help/events", "/api/help/client-errors",
+                     "/api/help/triage"}
     import core.profile_context as profile_context
     monkeypatch.setattr(profile_context, "is_admin_request", lambda: False)
     client = web_server.app.test_client()
     for url in ("/api/help/health", "/api/help/bundle", "/api/help/logs",
-                "/api/help/logs/download?name=app.log", "/api/help/logs/download-all"):
+                "/api/help/logs/download?name=app.log", "/api/help/logs/download-all",
+                "/api/help/problems", "/api/help/events", "/api/help/triage"):
         assert client.get(url).status_code == 403, url
     assert client.post("/api/help/bundle", json={}).status_code == 403
+    assert client.post("/api/help/triage").status_code == 403
+    assert client.post("/api/help/problems/0123456789ab/review").status_code == 403
     assert client.get("/api/help/status").get_json() == {}
     # /api/debug-info still answers its existing callers
     monkeypatch.setattr(profile_context, "is_admin_request", lambda: True)
