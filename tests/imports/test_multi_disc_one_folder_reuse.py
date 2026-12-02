@@ -14,7 +14,11 @@ import os
 from types import SimpleNamespace
 
 import core.imports.paths as import_paths
-from core.imports.paths import build_final_path_for_track, template_keeps_discs_in_one_folder
+from core.imports.paths import (
+    build_final_path_for_track,
+    looks_like_disc_folder,
+    template_keeps_discs_in_one_folder,
+)
 
 ONE_FOLDER = "$albumartist/$albumartist - ($year) $album/$album - $cdnum - $track - $title"
 DISC_FOLDER = "$albumartist/$albumartist - ($year) $album/Disc $disc/$track - $title"
@@ -110,3 +114,29 @@ def test_disc_folder_templates_keep_the_1009_skip(monkeypatch, tmp_path):
 def test_auto_disc_folder_templates_keep_the_1009_skip(monkeypatch, tmp_path):
     _setup(monkeypatch, tmp_path, AUTO_DISC_FOLDER)
     assert _path(tmp_path)[:3] == ["Artist", "Artist - (2012) Album", "Disc 2"]
+
+
+def test_disc_folder_names():
+    assert looks_like_disc_folder("/music/Artist/Album/Disc 1")
+    assert looks_like_disc_folder("/music/Artist/Album/CD02")
+    assert looks_like_disc_folder("/music/Artist/Album/disk-3")
+    assert looks_like_disc_folder("/music/Artist/Album/Side 1", disc_label="Side")
+    assert not looks_like_disc_folder("/music/Artist/Artist - (1995) Album")
+    assert not looks_like_disc_folder("/music/Artist/Album 2")
+    assert not looks_like_disc_folder("/music/Artist/1999")
+
+
+def test_an_album_started_in_disc_folders_never_files_disc_2_in_disc_1(monkeypatch, tmp_path):
+    """the album was started under an old per-disc layout, so its one folder
+    on disk is "Disc 1". the template now keeps discs in one folder, and a
+    disc 2 track used to be reused straight into "Disc 1"."""
+    _setup(monkeypatch, tmp_path, ONE_FOLDER)
+    disc_one = tmp_path / "Artist" / "Artist - (1995) Album" / "Disc 1"
+    disc_one.mkdir()
+    files = []
+    for name in ("01 - First.flac", "02 - Second.flac"):
+        (disc_one / name).write_text("x")
+        files.append(str(disc_one / name))
+    import database.music_database as music_database
+    monkeypatch.setattr(music_database, "get_database", lambda: _FakeDb(files))
+    assert _path(tmp_path) == ["Artist", "Artist - (2012) Album", "Album - CD02 - 05 - Missing.flac"]
