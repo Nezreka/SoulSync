@@ -97,6 +97,7 @@ def deezer_chart_playlists(http=requests) -> Dict[str, str]:
         return _deezer_lists["by_code"]
     by_name: Dict[str, str] = {}
     url = f"https://api.deezer.com/user/{DEEZER_CHARTS_USER}/playlists?limit=300"
+    _deezer_slot()
     data = http.get(url, timeout=TIMEOUT, headers=UA).json()
     for p in data.get("data") or []:
         m = re.fullmatch(r"Top ([A-Za-z .'-]+)", str(p.get("title") or "").strip())
@@ -115,10 +116,21 @@ def deezer_chart_playlists(http=requests) -> Dict[str, str]:
     return by_code
 
 
+def _deezer_slot() -> None:
+    """every deezer call shares the app's deezer budget (core/deezer_throttle)"""
+    from core.deezer_throttle import wait_for_slot
+    if not wait_for_slot(max_wait_seconds=30):
+        raise RuntimeError("deezer is busy, try again shortly")
+
+
 def _deezer_songs(region: str, http=requests) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+    # deezer_chart_playlists takes its own slot from the shared budget
     pid = deezer_chart_playlists(http).get(region)
     if not pid:
         return [], None
+    from core.deezer_throttle import wait_for_slot
+    if not wait_for_slot(max_wait_seconds=30):
+        raise RuntimeError("deezer is busy, try again shortly")
     data = http.get(f"https://api.deezer.com/playlist/{pid}/tracks?limit=100", timeout=TIMEOUT, headers=UA).json()
     rows = []
     for i, t in enumerate(data.get("data") or [], start=1):
