@@ -133,6 +133,7 @@ What the server is doing is the admin's. A member's session is refused (`403`) t
 - the enrichment workers, music and video: every `/api/enrichment/*` and `/api/video/enrichment/*` route (status, breakdown, unmatched, priority, pause, resume, retry), `GET /api/soulid/status`, `GET /api/hydrabase-worker/status`, and the `enrichment:<worker>` pushes, which only the admins' sockets get (`enrichment:repair` stays everyone's, the Tools page reads it)
 - the diagnostics: `GET /api/debug-info`, `GET /api/logs/tail`, `/api/settings/log-level`, `/api/help/health`, `/api/help/bundle`, `/api/help/logs*`
 - the spotify ban and the api rates: `GET /api/spotify/rate-limit-status`, `GET /api/rate-monitor/history/<service>`, and the `rate-monitor:update` push, which only the admins' sockets get
+- the background tasks and the outage pauses: `GET /api/system/tasks`, `POST /api/system/tasks/clear-stuck`, `GET /api/rate-monitor/outages`, `POST /api/rate-monitor/outages/<service>/resume`
 
 Some answer a member with less instead of a `403`:
 
@@ -366,6 +367,19 @@ Settings, Connections, Give back (#2335). Three switches, all off by default: `g
 What is sent: AcoustID `POST /v2/submit` (gzipped; `client`, `clientversion`, `duration.N`, `fingerprint.N`, `mbid.N`, `fileformat.N`; the user key in the `Acoustid-User-Key` header), at most 20 per request. MusicBrainz `GET /ws/2/recording/<mbid>?inc=isrcs` then `POST /ws/2/recording/?client=soulsync-<version>` with the `mmd-2.0` `<recording-list>` / `<isrc-list>` XML and a Bearer token, one request a second, User-Agent `SoulSync/<version> ( https://github.com/Nezreka/SoulSync )`. Every outcome is kept in `giveback_submissions` (unique on kind, subject, recording), so nothing is sent twice.
 
 A MusicBrainz application can be supplied with the `MUSICBRAINZ_OAUTH_CLIENT_ID` / `MUSICBRAINZ_OAUTH_CLIENT_SECRET` env vars or the `giveback.musicbrainz_client_id` / `giveback.musicbrainz_client_secret` settings until SoulSync ships its own.
+
+### Background tasks and outage pauses (web UI routes, admins only)
+
+Settings > System > Tasks reads every background worker from one route, and the API monitor's outage pauses can be lifted by hand.
+
+- `GET /api/system/tasks`: `{success, now, tasks, services, held_for}`. Each task is `{id, label, side (music|video), group, state (running|idle|paused|failed), detail, started_at, running_for, last_run, normal_seconds, stuck, stuck_why, waiting_on, controls, memory_bytes}`. `controls` are the worker's own endpoints, `{label, method, url}` (pause, resume, stop, clear stuck). `waiting_on` is the paused service a worker waits for. `held_for` names what has the background workers paused right now (a scan, a sync). Times are epoch seconds.
+- `POST /api/system/tasks/clear-stuck`: resets a wishlist or watchlist flag that has shown no sign of life for 15 minutes. `{success, cleared}`.
+- `GET /api/rate-monitor/outages`: `{services: [...]}`, one per outside service: `{service, label, state (ok|paused|probing), paused, paused_until, seconds_left, reason, failures_in_a_row, threshold, pauses, last_failure_at, last_ok_at}`.
+- `POST /api/rate-monitor/outages/<service>/resume`: unpauses it now. `{success, resumed, service}`; an unknown service is `404`.
+
+The `rate-monitor:update` push carries the same: an `outage` on each gauge's entry and `outages`, the whole list.
+
+A service is paused after five failures in a row (can't connect, timed out, or a 5xx without `Retry-After`) spread over at least ten seconds. A 4xx, a 429 or a 5xx with `Retry-After` never counts, and MusicBrainz's and the Cover Art Archive's 503 ("slow down") neither. While paused, calls to it fail at once. The pause starts at 30 seconds, doubles each time the check call fails, and stops at 15 minutes (Amazon Music 30).
 
 ### Paired devices: listen anywhere (web UI and app routes)
 
