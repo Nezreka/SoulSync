@@ -1,6 +1,7 @@
 import requests
 from typing import Dict, List, Optional, Any
 from utils.logging_config import get_logger
+from core.outage import call as outage_call, guard_session
 from core.settings import config_manager
 import time
 from urllib.parse import quote
@@ -35,6 +36,7 @@ class ListenBrainzClient:
         self.session.headers.update({
             'User-Agent': 'SoulSync/1.0'
         })
+        guard_session(self.session, 'listenbrainz')
 
         if self.token:
             # Validate token and get username
@@ -536,7 +538,7 @@ class ListenBrainzClient:
             if self.token:
                 headers['Authorization'] = f'Token {self.token}'
 
-            response = requests.get(url, headers=headers, params=params, timeout=10)
+            response = outage_call('listenbrainz', requests.get, url, headers=headers, params=params, timeout=10)
 
             if response.status_code == 200:
                 data = response.json()

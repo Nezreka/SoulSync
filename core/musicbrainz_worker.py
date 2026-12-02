@@ -7,7 +7,9 @@ from utils.logging_config import get_logger
 from database.music_database import MusicDatabase
 from core.musicbrainz_service import MusicBrainzService
 from core.worker_utils import interruptible_sleep
+from core import outage
 from core.library2.worker_support import owned_album_titles, provider_id_conflict
+from core.item_clock import ItemClock
 
 logger = get_logger("musicbrainz_worker")
 
@@ -82,6 +84,9 @@ def _album_titles_of_wishlist(conn, album: str, artist: str) -> list:
 
 class MusicBrainzWorker:
     """Background worker for enriching library with MusicBrainz IDs"""
+
+    # timed, for the tasks view (core/item_clock.py)
+    current_item = ItemClock()
 
     def __init__(self, database: MusicDatabase, app_name: str = "SoulSync", app_version: str = "1.0", contact_email: str = ""):
         self.db = database
@@ -192,6 +197,13 @@ class MusicBrainzWorker:
                 # Check if paused
                 if self.paused:
                     interruptible_sleep(self._stop_event, 1)
+                    continue
+
+                # musicbrainz is paused for an outage: its calls fail at once and every
+                # item would read as not found. wait it out
+                if outage.blocked('musicbrainz'):
+                    self.current_item = None
+                    interruptible_sleep(self._stop_event, 2)
                     continue
 
                 # Clear previous item before getting next

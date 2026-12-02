@@ -1089,7 +1089,9 @@ def _caa_front_answer(scope: str, mbid: str) -> bool:
         req = urllib.request.Request(
             f"https://coverartarchive.org/{scope}/{mbid}",
             headers={"User-Agent": "SoulSync/1.0 (artwork lookup)"})
-        with urllib.request.urlopen(req, timeout=10) as resp:  # noqa: S310 (trusted host)
+        # a paused archive lands in the "no answer" branch below, link kept
+        from core.outage import urlopen as outage_urlopen
+        with outage_urlopen("coverartarchive", req, timeout=10) as resp:
             index = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         logger.debug("CAA index %s/%s: HTTP %s", scope, mbid, exc.code)

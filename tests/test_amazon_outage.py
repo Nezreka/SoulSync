@@ -1,4 +1,5 @@
-"""Tests for Amazon enrichment outage detection + back-off (core/amazon_outage.py).
+"""Tests for Amazon enrichment outage detection + back-off, now on the outage
+breaker (core/outage.py; it was core/amazon_outage.py).
 
 Pins the contract behind issue #759: when the public T2Tunes proxy is down
 (503 "Amazon Music API is not initialized", 5xx, or unreachable) the worker must
@@ -9,7 +10,8 @@ grind/flood the whole library.
 from __future__ import annotations
 
 from core.amazon_client import AmazonClientError
-from core.amazon_outage import is_source_outage, next_poll_delay_seconds
+from core import outage
+from core.outage import is_source_outage
 
 
 # --- is_source_outage: the reported case + the surfaces it can arrive in -----
@@ -63,24 +65,101 @@ def test_generic_error_is_not_outage():
     assert is_source_outage(ValueError("something unrelated")) is False
 
 
-# --- next_poll_delay_seconds: normal cadence vs escalating back-off ----------
+# --- the back-off: amazon's breaker keeps the old 30s, 60s, ... 30 min ----
 
 
-def test_healthy_uses_normal_cadence():
-    assert next_poll_delay_seconds(0) == 2
-    assert next_poll_delay_seconds(-1) == 2
+class _Clock:
+    def __init__(self):
+        self.t = 5_000_000.0
+
+    def __call__(self):
+        return self.t
 
 
-def test_backoff_escalates_then_caps():
-    assert next_poll_delay_seconds(1) == 30
-    assert next_poll_delay_seconds(2) == 60
-    assert next_poll_delay_seconds(3) == 120
-    assert next_poll_delay_seconds(4) == 240
-    # Escalation is capped at 30 minutes so it never grows unbounded.
-    assert next_poll_delay_seconds(50) == 1800
+def test_backoff_escalates_then_caps(monkeypatch):
+    clock = _Clock()
+    monkeypatch.setattr(outage, "_now", clock)
+    b = outage.get("amazon")
+    b.trip("not answering")
+    pauses = [b.seconds_left()]
+    for _ in range(8):
+        clock.t += b.seconds_left() + 1
+        b.trip("not answering")   # the next item after the pause failed too
+        pauses.append(b.seconds_left())
+    assert pauses == [30, 60, 120, 240, 480, 960, 1800, 1800, 1800]
 
 
-def test_backoff_is_monotonic_nondecreasing():
-    delays = [next_poll_delay_seconds(s) for s in range(1, 20)]
-    assert delays == sorted(delays)
-    assert max(delays) == 1800
+def test_a_paused_amazon_is_not_a_new_outage():
+    exc = outage.ServicePausedError("amazon", "Amazon Music", 0, "could not connect")
+    assert is_source_outage(exc) is False
+
+
+# --- the worker: an outage leaves the item alone and pauses amazon --------
+
+def _worker():
+    from core.amazon_worker import AmazonWorker
+    w = AmazonWorker.__new__(AmazonWorker)
+    w.stats = {'matched': 0, 'not_found': 0, 'pending': 0, 'errors': 0}
+    w.marked = []
+    w._mark_status = lambda kind, item_id, status: w.marked.append((kind, item_id, status))
+    return w
+
+
+def test_outage_item_is_left_untouched_and_trips_the_breaker():
+    w = _worker()
+
+    def down(*a, **k):
+        raise AmazonClientError("HTTP 503 for x — body: 'not initialized'", status_code=503)
+
+    w._process_artist = down
+    w._process_item({'type': 'artist', 'id': 7, 'name': 'X'})
+    assert w.marked == []
+    assert w.stats['errors'] == 0
+    assert outage.get("amazon").snapshot()["paused"] is True
+
+
+def test_paused_item_is_left_untouched_without_escalating():
+    w = _worker()
+
+    def paused(*a, **k):
+        try:
+            raise outage.ServicePausedError("amazon", "Amazon Music", 0, "could not connect")
+        except outage.ServicePausedError as e:
+            raise AmazonClientError("Request failed for x: paused") from e
+
+    w._process_artist = paused
+    w._process_item({'type': 'artist', 'id': 7, 'name': 'X'})
+    assert w.marked == []
+    assert outage.get("amazon").snapshot()["paused"] is False
+
+
+def test_a_real_per_item_error_is_still_an_error():
+    w = _worker()
+
+    def miss(*a, **k):
+        raise AmazonClientError("HTTP 404 for x", status_code=404)
+
+    w._process_artist = miss
+    w._process_item({'type': 'artist', 'id': 7, 'name': 'X'})
+    assert w.marked == [('artist', 7, 'error')]
+    assert outage.get("amazon").snapshot()["paused"] is False
+
+
+def test_loop_waits_while_amazon_is_paused(monkeypatch):
+    from core import amazon_worker
+    w = _worker()
+    w.paused = False
+    w.should_stop = False
+    w._stop_event = None
+    fetched, sleeps = [], []
+    w._get_next_item = lambda: fetched.append(1)
+    outage.get("amazon").trip("not answering")
+
+    def sleep(_event, seconds):
+        sleeps.append(seconds)
+        w.should_stop = True
+
+    monkeypatch.setattr(amazon_worker, "interruptible_sleep", sleep)
+    w._run()
+    assert fetched == []        # no item taken while paused
+    assert sleeps == [2]        # short waits, so a resume by hand starts at once

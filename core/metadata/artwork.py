@@ -599,6 +599,17 @@ def _media_server_art_bytes(reference: str):
         return None, None
 
 
+def _art_urlopen(url: str, req, *, original: bool = False):
+    """urlopen, through the cover art archive's outage breaker when the url
+    is the archive's. not for the bare /front original: archive.org refuses
+    that one often while the 1200px copy works, it has its own cooldown above,
+    and counting it would pause the copy that works."""
+    if "coverartarchive.org" in url and not original:
+        from core.outage import urlopen as outage_urlopen
+        return outage_urlopen('coverartarchive', req, timeout=10)
+    return urllib.request.urlopen(req, timeout=10)
+
+
 def _fetch_art_bytes(art_url: str):
     """Fetch artwork bytes at the highest resolution the source serves.
 
@@ -645,7 +656,7 @@ def _fetch_art_bytes(art_url: str):
         try:
             # a named client: Discogs' image host refuses "Python-urllib" (#2079)
             req = urllib.request.Request(candidate, headers=_IMAGE_FETCH_HEADERS)
-            with urllib.request.urlopen(req, timeout=10) as response:
+            with _art_urlopen(candidate, req, original=is_caa_original and candidate == upgraded) as response:
                 return response.read(), (response.info().get_content_type() or "image/jpeg")
         except Exception as fetch_err:
             last_err = fetch_err
@@ -746,7 +757,7 @@ def embed_album_art_metadata(audio_file, metadata: dict):
                 # 1200px CDN thumbnail, not the flaky bare /front original.
                 caa_url = f"https://coverartarchive.org/release/{release_mbid}/front-1200"
                 req = urllib.request.Request(caa_url, headers=_IMAGE_FETCH_HEADERS)
-                with urllib.request.urlopen(req, timeout=10) as response:
+                with _art_urlopen(caa_url, req) as response:
                     image_data = response.read()
                     mime_type = response.info().get_content_type() or "image/jpeg"
                 if not image_data or len(image_data) <= 1000:
@@ -926,7 +937,7 @@ def download_cover_art(album_info: dict, target_dir: str, context: dict = None, 
                 # 1200px CDN thumbnail, not the flaky bare /front original.
                 caa_url = f"https://coverartarchive.org/release/{release_mbid}/front-1200"
                 req = urllib.request.Request(caa_url, headers=_IMAGE_FETCH_HEADERS)
-                with urllib.request.urlopen(req, timeout=10) as response:
+                with _art_urlopen(caa_url, req) as response:
                     image_data = response.read()
                 if not image_data or len(image_data) <= 1000:
                     image_data = None

@@ -33,6 +33,7 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
+from core.outage import call as outage_call
 from utils.logging_config import get_logger
 
 logger = get_logger("concerts")
@@ -138,7 +139,8 @@ def setlistfm_recent(artist_name: str, *, mbid: str = "", limit: int = 5,
     else:
         params["artistName"] = artist_name
     try:
-        resp = requests.get(
+        resp = outage_call(
+            "setlistfm", requests.get,
             f"{SETLISTFM_API}/search/setlists",
             params=params,
             headers={"x-api-key": key, "Accept": "application/json",
@@ -250,7 +252,8 @@ def ticketmaster_upcoming(artist_name: str, *, limit: int = 10,
         return hit
 
     try:
-        resp = requests.get(
+        resp = outage_call(
+            "ticketmaster", requests.get,
             f"{TICKETMASTER_API}/events.json",
             params={
                 "apikey": key,

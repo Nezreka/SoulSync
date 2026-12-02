@@ -914,7 +914,13 @@ function _emUpdateHeaderLive() {
     const banner = document.getElementById('em-banner');
     if (banner) {
         let html = '', cls = 'em-banner';
-        if (status && status.enabled === false) {
+        // an outage pause (core/outage.py), read from the api monitor's feed
+        const outage = (typeof _rateOutageFor === 'function') ? _rateOutageFor(id) : null;
+        const outageText = (typeof _rateOutageText === 'function') ? _rateOutageText(outage) : '';
+        if (outageText) {
+            cls += ' em-banner--warn';
+            html = `${_emEscape(outageText)} <button class="em-btn em-btn--sm" onclick="_resumeRateOutage('${_emEscape(id)}')">Resume</button>`;
+        } else if (status && status.enabled === false) {
             cls += ' em-banner--warn';
             html = '⚙️ This source isn’t configured — add its credentials in Settings. '
                  + 'Browsing works, but matches and retries won’t run until it’s set up.';

@@ -558,6 +558,10 @@ Clicking a gauge opens the **rate detail modal**:
 - **24-Hour Call History** — minute-bucketed canvas chart with a red limit line (data from the API rate-monitor history endpoint; 24h of history persists to \`database/api_call_history.json\`).
 - **Per-Endpoint Breakdown** (Spotify only) — refreshed every second.
 
+## When a service is down
+
+A service that keeps failing (can't be reached, times out, or answers with server errors, five times in a row) is **paused** for a while, so nothing waits on it. The rate detail modal and the worker in **Manage Workers** then say "paused until ..." and why, with a **Resume** button. One call goes through when the pause ends, and the service unpauses when that works; otherwise the pause doubles, up to 15 minutes. 4xx answers and rate limits never count. Every service's state, gauge or not, is under [Settings → System → Tasks](#set-tasks).
+
 ## The limits
 
 These are **self-imposed throttle ceilings** derived from each client's minimum API interval — not the providers' official published quotas:

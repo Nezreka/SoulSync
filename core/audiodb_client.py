@@ -4,6 +4,7 @@ import threading
 from typing import Dict, Optional, Any
 from functools import wraps
 from core.http_error_status import http_error_status
+from core.outage import blocked as outage_blocked, guard_session
 from utils.logging_config import get_logger
 
 logger = get_logger("audiodb_client")
@@ -18,6 +19,9 @@ def rate_limited(func):
     @wraps(func)
     def wrapper(*args, **kwargs):
         global _last_api_call_time
+        # paused: no slot to wait for, the request inside fails at once
+        if outage_blocked('audiodb'):
+            return func(*args, **kwargs)
 
         with _api_call_lock:
             current_time = time.time()
@@ -59,6 +63,7 @@ class AudioDBClient:
             'User-Agent': 'SoulSync/1.0',
             'Accept': 'application/json'
         })
+        guard_session(self.session, 'audiodb')
         logger.info("AudioDB client initialized")
 
     @rate_limited

@@ -11,6 +11,7 @@ from database.music_database import MusicDatabase
 from core.genius_client import GeniusClient
 from core.settings import config_manager
 from core.worker_utils import interruptible_sleep
+from core.item_clock import ItemClock
 
 logger = get_logger("genius_worker")
 
@@ -23,6 +24,9 @@ class GeniusWorker:
       - Tracks: Genius ID, lyrics, description, song art URL
     Note: Genius is song/artist-focused — album enrichment is minimal (ID only from song data).
     """
+
+    # timed, for the tasks view (core/item_clock.py)
+    current_item = ItemClock()
 
     def __init__(self, database: MusicDatabase):
         self.db = database

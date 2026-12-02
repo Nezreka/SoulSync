@@ -5065,7 +5065,7 @@ Every emit below is server → client, pushed from a background thread — none 
 | \`logs:live\` | S→C | \`{lines, source}\` | Live log lines — admin only, subscribe with \`logs:subscribe\` first. |
 | \`lastfm:import-progress\` | S→C | import state | Last.fm history import progress (per profile). |
 | \`listenbrainz:import-progress\` | S→C | import state | ListenBrainz import progress (per profile). |
-| \`rate-monitor:update\` | S→C | per-service rate limits | Admins only. API rate-monitor tick. |
+| \`rate-monitor:update\` | S→C | per-service rate limits | Admins only. API rate-monitor tick. Each gauge's entry carries its \`outage\` pause, and \`outages\` lists every service's (\`GET /api/rate-monitor/outages\`, resume one with \`POST /api/rate-monitor/outages/<service>/resume\`). The Tasks view reads \`GET /api/system/tasks\`. |
 | \`chat:room_message\` | S→C | \`{room, messages}\` | New Soulseek chat messages (last 20 decoded). |
 | \`chat:room_protocol\` | S→C | \`{room, events}\` | Soulseek chat protocol events (last 40). |
 | \`chat:unread\` | S→C | \`{pms, users, grew}\` | PM unread count changed. |

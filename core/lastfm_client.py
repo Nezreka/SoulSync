@@ -4,6 +4,7 @@ import threading
 from typing import Dict, Optional, Any, List
 from functools import wraps
 from core.http_error_status import http_error_status
+from core.outage import blocked as outage_blocked, guard_session
 from utils.logging_config import get_logger
 
 logger = get_logger("lastfm_client")
@@ -149,6 +150,9 @@ def rate_limited(func):
         owner = args[0] if args else None
         if isinstance(owner, LastFMClient) and key_rejection(owner.api_key):
             return func(*args, **kwargs)
+        # paused: no slot to wait for, the request inside fails at once
+        if outage_blocked('lastfm'):
+            return func(*args, **kwargs)
 
         with _api_call_lock:
             current_time = time.time()
@@ -194,6 +198,7 @@ class LastFMClient:
             'User-Agent': 'SoulSync/1.0',
             'Accept': 'application/json'
         })
+        guard_session(self.session, 'lastfm')
         logger.info("Last.fm client initialized")
 
     def _sign_request(self, params: dict) -> str:

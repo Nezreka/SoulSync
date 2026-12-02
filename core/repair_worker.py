@@ -1633,6 +1633,7 @@ class RepairWorker:
                 'job_id': self._current_job_id,
                 'display_name': self._current_job_name,
                 'progress': job_progress,
+                'started_at': getattr(self, '_current_job_started', None),
             }
             # Include per-job progress in the overall progress for tooltip display
             if job_progress.get('total', 0) > 0:
@@ -1725,6 +1726,8 @@ class RepairWorker:
 
         self._current_job_id = job_id
         self._current_job_name = job.display_name
+        # the tasks view reads how long this run has gone (core/tasks.py)
+        self._current_job_started = time.time()
         self._current_progress = {'scanned': 0, 'total': 0, 'percent': 0}
         self._cancel_current_job.clear()   # fresh per run — a prior stop must not leak here
 
@@ -1866,6 +1869,7 @@ class RepairWorker:
                 scanned, total, report=_report_progress),
             report_progress=_report_progress,
             report_change=_report_change,
+            outage_services=tuple(getattr(job, 'outage_services', ()) or ()),
         )
 
         start_time = time.time()

@@ -133,6 +133,7 @@ What the server is doing is the admin's. A member's session is refused (`403`) t
 - the enrichment workers, music and video: every `/api/enrichment/*` and `/api/video/enrichment/*` route (status, breakdown, unmatched, priority, pause, resume, retry), `GET /api/soulid/status`, `GET /api/hydrabase-worker/status`, and the `enrichment:<worker>` pushes, which only the admins' sockets get (`enrichment:repair` stays everyone's, the Tools page reads it)
 - the diagnostics: `GET /api/debug-info`, `GET /api/logs/tail`, `/api/settings/log-level`, `/api/help/health`, `/api/help/bundle`, `/api/help/logs*`
 - the spotify ban and the api rates: `GET /api/spotify/rate-limit-status`, `GET /api/rate-monitor/history/<service>`, and the `rate-monitor:update` push, which only the admins' sockets get
+- the background tasks and the outage pauses: `GET /api/system/tasks`, `POST /api/system/tasks/clear-stuck`, `GET /api/rate-monitor/outages`, `POST /api/rate-monitor/outages/<service>/resume`
 
 Some answer a member with less instead of a `403`:
 
@@ -410,6 +411,19 @@ Secrets in note configs (Discord `webhook_url`, Pushbullet `access_token`, Teleg
 `GET /api/automations/blocks` and `GET /api/video/automations/blocks` carry `variable_help`, one `{variable: what it means}` catalogue for both sides. Every run has `{time}`, `{name}`, `{run_count}`, `{status}`, `{profile}` and `{profile_id}`. **Track Downloaded** adds `{path}`, `{album_path}`, `{lib2_track_id}`, `{lib2_album_id}`, `{lib2_artist_id}`, `{lib2_file_id}`, `{musicbrainz_track_id}`, `{musicbrainz_album_id}`, `{musicbrainz_artist_id}` and `{isrc}`; **Import Complete** and an import's **Batch Complete** add `{path}` and `{album_path}` (the album folder) and the album's and artist's ids; **Import Needs Attention** adds `{path}`; the video download events add `{path}`.
 
 Video Connections (`/api/video/notifications`) take `type` `discord`, `webhook`, `telegram`, `ntfy` (`topic`, optional `server`, `token`, `priority` 1-5), `gotify` (`server`, `token`, `priority` 0-10) or `pushbullet` (`token`). `GET` also lists the `types`.
+
+### Background tasks and outage pauses (web UI routes, admins only)
+
+Settings > System > Tasks reads every background worker from one route, and the API monitor's outage pauses can be lifted by hand.
+
+- `GET /api/system/tasks`: `{success, now, tasks, services, held_for}`. Each task is `{id, label, side (music|video), group, state (running|idle|paused|failed), detail, started_at, running_for, last_run, normal_seconds, stuck, stuck_why, waiting_on, controls, memory_bytes}`. `controls` are the worker's own endpoints, `{label, method, url}` (pause, resume, stop, clear stuck). `waiting_on` is the paused service a worker waits for. `held_for` names what has the background workers paused right now (a scan, a sync). Times are epoch seconds.
+- `POST /api/system/tasks/clear-stuck`: resets a wishlist or watchlist flag that has shown no sign of life for 15 minutes. `{success, cleared}`.
+- `GET /api/rate-monitor/outages`: `{services: [...]}`, one per outside service: `{service, label, state (ok|paused|probing), paused, paused_until, seconds_left, reason, failures_in_a_row, threshold, pauses, last_failure_at, last_ok_at}`.
+- `POST /api/rate-monitor/outages/<service>/resume`: unpauses it now. `{success, resumed, service}`; an unknown service is `404`.
+
+The `rate-monitor:update` push carries the same: an `outage` on each gauge's entry and `outages`, the whole list.
+
+A service is paused after five failures in a row (can't connect, timed out, or a 5xx without `Retry-After`) spread over at least ten seconds. A 4xx, a 429 or a 5xx with `Retry-After` never counts, and MusicBrainz's and the Cover Art Archive's 503 ("slow down") neither. While paused, calls to it fail at once. The pause starts at 30 seconds, doubles each time the check call fails, and stops at 15 minutes (Amazon Music 30).
 
 ### Paired devices: listen anywhere (web UI and app routes)
 

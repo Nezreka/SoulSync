@@ -1199,6 +1199,16 @@ def _fresh_soulseek_session_and_koito_probe():
 
 
 @pytest.fixture(autouse=True)
+def _fresh_outage_breakers():
+    """the outage breakers (core/outage.py) live per process. a test that
+    fails some calls must not leave a service paused for the next test."""
+    from core import outage
+    outage.reset_all()
+    yield
+    outage.reset_all()
+
+
+@pytest.fixture(autouse=True)
 def _fresh_reconciler_name_misses():
     """the reconciler believes a file-name miss for a few minutes; each test
     starts without one from another test"""

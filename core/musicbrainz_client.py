@@ -10,6 +10,7 @@ from email.utils import parsedate_to_datetime
 from typing import Dict, List, Optional, Any
 from urllib.parse import urljoin, urlsplit, urlunsplit
 from core.http_error_status import http_error_status
+from core.outage import get as outage_breaker, guard_session, is_paused_error
 from utils.logging_config import get_logger
 
 _UUID_RE = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
@@ -135,6 +136,9 @@ def _int_setting(env_name: str, config_key: str, default: int) -> int:
 
 
 def _is_transient_musicbrainz_error(exc: Exception) -> bool:
+    # a paused musicbrainz fails at once. retrying it is the wait the pause saves
+    if is_paused_error(exc):
+        return False
     if isinstance(exc, MusicBrainzBusyError):
         return True
     if isinstance(exc, (requests.exceptions.ReadTimeout, requests.exceptions.Timeout, requests.exceptions.ConnectionError)):
@@ -297,6 +301,7 @@ class MusicBrainzClient:
             'User-Agent': self.user_agent,
             'Accept': 'application/json'
         })
+        guard_session(self.session, 'musicbrainz')
 
         self.read_timeout = _float_setting('SOULSYNC_MUSICBRAINZ_READ_TIMEOUT', 'musicbrainz.read_timeout', DEFAULT_READ_TIMEOUT)
         self.connect_timeout = _float_setting('SOULSYNC_MUSICBRAINZ_CONNECT_TIMEOUT', 'musicbrainz.connect_timeout', DEFAULT_CONNECT_TIMEOUT)
@@ -319,6 +324,8 @@ class MusicBrainzClient:
                 request_url = url
                 request_params = params
                 for redirect_count in range(MAX_REDIRECTS + 1):
+                    # a paused musicbrainz fails here, before the queue for a slot
+                    outage_breaker('musicbrainz').check()
                     with _adaptive_inflight if interval == 0 else nullcontext():
                         _wait_for_musicbrainz_slot(interval, base_url)
                         started = time.monotonic()

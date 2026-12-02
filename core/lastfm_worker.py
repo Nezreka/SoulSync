@@ -11,6 +11,8 @@ from database.music_database import MusicDatabase
 from core.lastfm_client import LastFMClient
 from core.settings import config_manager
 from core.worker_utils import interruptible_sleep
+from core import outage
+from core.item_clock import ItemClock
 
 logger = get_logger("lastfm_worker")
 
@@ -23,6 +25,9 @@ class LastFMWorker:
       - Albums: listeners, playcount, tags, wiki/summary, images
       - Tracks: listeners, playcount, tags, duration
     """
+
+    # timed, for the tasks view (core/item_clock.py)
+    current_item = ItemClock()
 
     def __init__(self, database: MusicDatabase):
         self.db = database
@@ -137,6 +142,13 @@ class LastFMWorker:
             try:
                 if self.paused:
                     interruptible_sleep(self._stop_event, 1)
+                    continue
+
+                # lastfm is paused for an outage: its calls fail at once and every
+                # item would read as not found. wait it out
+                if outage.blocked('lastfm'):
+                    self.current_item = None
+                    interruptible_sleep(self._stop_event, 2)
                     continue
 
                 # Check if API key is configured

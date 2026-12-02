@@ -9,6 +9,8 @@ from core.text.title_match import numbers_conflict
 from utils.logging_config import get_logger
 from database.music_database import MusicDatabase
 from core.deezer_client import DeezerClient
+from core import outage
+from core.item_clock import ItemClock
 from core.worker_utils import (
     artist_name_matches,
     idle_backoff_seconds,
@@ -30,6 +32,9 @@ logger = get_logger("deezer_worker")
 
 class DeezerWorker:
     """Background worker for enriching library artists, albums, and tracks with Deezer metadata"""
+
+    # timed, for the tasks view (core/item_clock.py)
+    current_item = ItemClock()
 
     def __init__(self, database: MusicDatabase):
         self.db = database
@@ -138,6 +143,13 @@ class DeezerWorker:
             try:
                 if self.paused:
                     interruptible_sleep(self._stop_event, 1)
+                    continue
+
+                # deezer is paused for an outage: its calls fail at once and every
+                # item would read as not found. wait it out
+                if outage.blocked('deezer'):
+                    self.current_item = None
+                    interruptible_sleep(self._stop_event, 2)
                     continue
 
                 self.current_item = None

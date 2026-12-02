@@ -10,13 +10,21 @@ from database.music_database import MusicDatabase
 from core.amazon_client import AmazonClient
 from core.worker_utils import idle_backoff_seconds, interruptible_sleep
 from core.library2.worker_support import MATCHED, honor_stored_match
-from core.amazon_outage import is_source_outage, next_poll_delay_seconds
+from core import outage
+from core.outage import is_paused_error, is_source_outage
+from core.item_clock import ItemClock
+
+# seconds between items while amazon answers
+_ITEM_GAP = 2
 
 logger = get_logger("amazon_worker")
 
 
 class AmazonWorker:
     """Background worker for enriching library artists, albums, and tracks with Amazon Music metadata."""
+
+    # timed, for the tasks view (core/item_clock.py)
+    current_item = ItemClock()
 
     def __init__(self, database: MusicDatabase):
         self.db = database
@@ -43,10 +51,8 @@ class AmazonWorker:
         self.retry_days = 30
         self.name_similarity_threshold = 0.80
 
-        # Source-outage circuit breaker: counts consecutive whole-source
-        # failures (proxy down / "not initialized" / unreachable) so the loop
-        # backs off instead of grinding the whole library item-by-item.
-        self._outage_streak = 0
+        # a down source pauses amazon's outage breaker (core/outage.py), and
+        # the loop waits that out instead of grinding the library item by item
 
         logger.info("Amazon background worker initialized")
 
@@ -113,6 +119,13 @@ class AmazonWorker:
                     interruptible_sleep(self._stop_event, 1)
                     continue
 
+                # amazon is paused for an outage: wait it out a little at a
+                # time, so a resume by hand starts the next item right away
+                if outage.blocked('amazon'):
+                    self.current_item = None
+                    interruptible_sleep(self._stop_event, _ITEM_GAP)
+                    continue
+
                 self.current_item = None
                 item = self._get_next_item()
 
@@ -130,9 +143,7 @@ class AmazonWorker:
                     continue
 
                 self._process_item(item)
-                # Normal 2s cadence when healthy; escalating back-off (up to
-                # 30 min) while the source is in an outage streak.
-                interruptible_sleep(self._stop_event, next_poll_delay_seconds(self._outage_streak))
+                interruptible_sleep(self._stop_event, _ITEM_GAP)
 
             except Exception as e:
                 logger.error(f"Error in worker loop: {e}")
@@ -206,32 +217,22 @@ class AmazonWorker:
             elif item_type == 'track':
                 self._process_track(item_id, item_name, item.get('artist', ''), item)
 
-            # The source answered (match or not_found) — clear any outage streak.
-            if self._outage_streak:
-                logger.info("Amazon source recovered after %d outage(s), resuming",
-                            self._outage_streak)
-                self._outage_streak = 0
-
         except Exception as e:
-            if is_source_outage(e):
-                # The whole source is down (proxy 5xx / "not initialized" /
-                # unreachable). Do NOT mark the item 'error' — that would burn
-                # the entire library to a state the retry tiers never re-attempt
-                # for a transient outage. Leave it untouched so it's retried once
-                # the instance recovers, and let the loop back off. Log once per
-                # streak to avoid flooding.
-                self._outage_streak += 1
-                if self._outage_streak == 1:
-                    logger.warning("Amazon source unavailable — pausing enrichment "
-                                   "until it recovers: %s", e)
-                else:
-                    logger.debug("Amazon source still unavailable (streak=%d): %s",
-                                 self._outage_streak, e)
+            if is_paused_error(e):
+                # amazon got paused while this item ran. leave it for later
+                logger.debug("Amazon paused, leaving %s #%s for later", item.get('type'), item.get('id'))
                 return
-            # A non-outage error means the source actually answered (e.g. a
-            # 404/parse error on a real response), so the outage is over —
-            # clear the streak and handle this as a normal per-item error.
-            self._outage_streak = 0
+            if is_source_outage(e):
+                # the whole source is down (proxy 5xx / "not initialized" /
+                # unreachable). never mark the item 'error': the retry tiers
+                # never come back to those, so a transient outage would burn the
+                # whole library. leave it untouched and pause amazon, the
+                # breaker logs it once and backs off 30s, 60s, ... up to 30 min
+                outage.get('amazon').trip('not answering')
+                logger.debug("Amazon source unavailable: %s", e)
+                return
+            # a real answer that went wrong (a 404, a parse error) is a
+            # normal per-item error
             logger.error(f"Error processing {item['type']} #{item['id']}: {e}")
             self.stats['errors'] += 1
             try:

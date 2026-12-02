@@ -886,6 +886,7 @@ def release_group_is_compilation(mb_client: Any, rg_mbid: Optional[str],
 @register_job
 class AlbumReleaseYearRepairJob(RepairJob):
     job_id = 'album_release_year_repair'
+    outage_services = ('musicbrainz',)
     display_name = 'Album Release Year Alignment'
     description = 'Aligns album and track release years to canonical release dates and corrects folder years'
     help_text = (
@@ -981,7 +982,7 @@ class AlbumReleaseYearRepairJob(RepairJob):
             for idx, al in enumerate(albums):
                 if context.check_stop():
                     break
-                if idx % 10 == 0 and context.wait_if_paused():
+                if (idx % 10 == 0 or context.waiting_on_outage()) and context.wait_if_paused():
                     break
 
                 result.scanned += 1

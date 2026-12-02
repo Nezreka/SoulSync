@@ -258,7 +258,7 @@ from core.tidal_worker import TidalWorker
 from core.qobuz_worker import QobuzWorker
 from core.hydrabase_worker import HydrabaseWorker
 from core.amazon_worker import AmazonWorker
-from core.amazon_outage import amazon_enrichment_should_run as _amazon_enrichment_should_run, amazon_host_configured as _amazon_host_configured
+from core.amazon_client import amazon_enrichment_should_run as _amazon_enrichment_should_run, amazon_host_configured as _amazon_host_configured
 from core.hydrabase_client import HydrabaseClient
 from core.automation_engine import AutomationEngine
 
@@ -24893,6 +24893,31 @@ _configure_repair_api(worker_getter=lambda: repair_worker,
                       metadata_cache=get_metadata_cache)
 app.register_blueprint(_create_repair_blueprint())
 
+# Settings > System > Tasks and the outage breakers' resume (api/system_tasks.py).
+# getters: every one of these can be None when its boot failed, and the
+# auto-import worker is defined further down
+from api.system_tasks import configure as _configure_tasks_api, create_blueprint as _create_tasks_blueprint
+_configure_tasks_api(
+    recover_stuck=lambda: check_and_recover_stuck_flags(),
+    database=get_database,
+    repair_worker=lambda: repair_worker,
+    soulid_worker=lambda: soulid_worker,
+    hydrabase_worker=lambda: hydrabase_worker,
+    listening_stats_worker=lambda: listening_stats_worker,
+    auto_import_worker=lambda: _get_auto_import_worker(),
+    db_update_state=lambda: db_update_state,
+    metadata_update_state=lambda: metadata_update_state,
+    flags=lambda: {
+        'wishlist': {'active': bool(_rt_state.wishlist_auto_processing),
+                     'since': _rt_state.wishlist_auto_processing_timestamp or None},
+        'watchlist': {'active': bool(watchlist_auto_scanning),
+                      'since': watchlist_auto_scanning_timestamp or None,
+                      'alive_at': max(watchlist_auto_scanning_timestamp,
+                                      watchlist_auto_scanning_heartbeat) or None},
+    },
+)
+app.register_blueprint(_create_tasks_blueprint())
+
 # Artist-watchlist endpoints - lifted to api/artist_watchlist.py. Getters for
 # the two boot objects that can be rebound (Spotify client, automation engine).
 from api.artist_watchlist import configure as _configure_watchlist_api, create_blueprint as _create_watchlist_blueprint
@@ -26045,6 +26070,18 @@ def _emit_rate_monitor_loop():
                     payload['spotify']['rl_endpoint'] = rl_info.get('endpoint', '')
             except Exception as e:
                 logger.debug("spotify rate-limit status read failed: %s", e)
+
+            # outage pauses (core/outage.py): each gauge's own, and every
+            # breaker in one list for the services that have no gauge
+            try:
+                from core import outage as _outage
+                _outages = _outage.snapshot_all()
+                for _snap in _outages:
+                    if _snap['service'] in payload:
+                        payload[_snap['service']]['outage'] = _snap
+                payload['outages'] = _outages
+            except Exception as e:
+                logger.debug("outage snapshot failed: %s", e)
 
             # api call rates, worker states and the spotify ban: the
             # admins' Manage Workers reads it, nobody else (#2208)

@@ -326,5 +326,29 @@ The **Metadata Cache Browser** on the Tools page shows the cached API responses 
 > Most of this runs itself via the [system automations](#auto-system) — backups, search-history cleanup, and full cleanup on a schedule. Come here when you want to run something now or change the cadence.
 `
         },
+        {
+            id: 'set-tasks',
+            title: 'Background Tasks',
+            lede: 'Everything SoulSync runs in the background on one page, and the outside services it calls.',
+            body: `
+**Settings → System → Tasks** (admins only) lists every background worker on the music and video side: the enrichment workers, library and video maintenance, running automations, the wishlist and watchlist runs, the database and metadata updates, auto import, loudness, skip markers, the video scan, AI subtitles, and the audio analysis process (with its memory use). **Everything / Music / Video** narrows the list.
+
+Each row says:
+
+- **Running**, **Idle**, **Paused**, **Waiting** (its outside service is paused, see below) or **Failed** (it never started, or its thread stopped).
+- What it is on right now, how long it has been at it, and how long it usually takes. A worker that has finished something says when.
+- **Stuck** in red when it has been on one item, or one run, far longer than its own normal: an item 20 times longer than its average (at least 10 minutes), a run 3 times longer than its last one (at least 30 minutes), or 6 hours when there is nothing to compare with. The database update counts as stuck after 15 minutes with no progress.
+
+The buttons are the ones each worker already has: **Pause** and **Resume**, **Stop** for a running maintenance job, the database update, the metadata update or the video scan (it asks first), and **Clear stuck** for a wishlist or watchlist run whose flag outlived it. A worker with no control of its own gets none here.
+
+## Outside services
+
+At the top, **Outside services** says whether every service SoulSync calls (MusicBrainz, Deezer, ListenBrainz, Last.fm, Spotify, Apple Music, Discogs, AudioDB, Ticketmaster, setlist.fm, the Cover Art Archive, fanart.tv, Amazon Music) is answering.
+
+When one keeps failing (it can't be reached, it times out, or it answers with server errors, five times in a row over at least ten seconds) SoulSync **pauses** it: calls to it fail at once with "paused until ..." instead of each one waiting out a timeout, and the enrichment workers that need it wait instead of marking your library "not found". The pause starts at 30 seconds. When it runs out one call goes through to check; if that works the service is back, if not the pause doubles, up to 15 minutes (30 for Amazon Music). **Resume** unpauses it at once.
+
+A service saying "no such thing" (a 404) or "slow down" (a 429, or anything that asks to retry later) never counts: those are answers, and each service's own rate limiting already handles them. Spotify's rate-limit ban works as before.
+`
+        },
     ]
 });
