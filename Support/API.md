@@ -2323,6 +2323,21 @@ Session route, the signed-in profile's own (an admin can't answer for anyone els
 
 Both are off for every profile until that profile turns them on. A blend only exists when both sides' listening is shared, and the shared history (owner 1) only counts as shared when every profile playing into it has `share_listening` on. During a private session `POST /api/library/log-play` answers `{"success": true, "skipped": true, "private": true}` and records nothing, so there is no play to scrobble.
 
+#### Plays from a playlist: `context` on `POST /api/library/log-play` and `/api/library/now-playing`
+
+Both take an optional `"context": {"type": "playlist", "id": <playlist id>}` (or `{"playlist_id": <id>}`): the playlist the song was started from. When that playlist has **Don't count plays from this playlist** on (`private_plays`, set with `PATCH /api/mirrored-playlists/<id>/preferences` and `{"private_plays": true}`), the play is kept out like a private session: log-play answers `{"success": true, "skipped": true, "private": true}` and records nothing, and now-playing queues nothing. Only a playlist the profile owns or is a member of counts; any other id is ignored. Works on user and mirrored playlists. The web player and the /player page send it for every song played from a playlist. Music apps (Subsonic `scrobble`) and the phone and TV app's progress reports carry no playlist, so their plays always count.
+
+#### Shared playlists: `/api/user-playlists/<id>/members`
+
+One of My Playlists can be shared with other profiles on the server. Roles: `owner` (the profile that made it: everything), `editor` (add, remove and reorder songs) and `viewer` (play it, copy it). Mirrored playlists, Liked Songs and request lists can't be shared (`400`).
+
+- `GET /api/user-playlists/<id>/members`: anyone on it. Returns `me`, `role` (yours), `refusal` (why it can't be shared, or null), `private_plays`, `owner` and `members` (each `{id, name, avatar_color, avatar_url, role, joined_at}`) and `activity` (the latest few changes, each with `text` like "Sam added 3 songs", `actor`, `action`, `count`, `at`). The owner also gets `candidates` (profiles with music not on it yet) and `lists_profiles`: `false` when login is required and you're not an admin, where the profile list is private and people are added by name.
+- `POST /api/user-playlists/<id>/members` with `{"profile_id": 5, "role": "editor"}` (or `{"name": "sam", ...}` where the list is private): owner only. Answers with the same object as `GET`.
+- `PATCH /api/user-playlists/<id>/members/<profile_id>` with `{"role": "viewer"}`: owner only.
+- `DELETE /api/user-playlists/<id>/members/<profile_id>`: the owner takes someone off; your own id leaves (`{"success": true, "left": true}`). The owner can't leave.
+
+Every by-id user playlist route checks the role: tracks (`POST /tracks`, `POST /tracks/remove`, `DELETE /tracks/<pos>`, `PUT /order`) need editor, `PATCH` (description) and the cover routes need the owner, `POST /duplicate` works for anyone on it and the copy is yours. A profile not on the playlist gets `404`, a member without the role `403`. `GET /api/mirrored-playlists/<id>` opens for members with `my_role` and a `sharing` block, and every track carries `added_by_profile_id`. `GET /api/mirrored-playlists?include_shared=1` adds the playlists shared with you (with `my_role`, `owner_profile` and `my_profile_id`), and your own user playlists carry `member_count`. `GET /api/user-playlists` (the add-to-playlist picker) lists the shared ones you can edit with `shared` and `owner_name`. `/api/player/playlists` lists shared playlists among `yours` with `role` and `shared_by`. Rename, settings, sync, identify and delete stay on the owner's mirrored routes. When the owner's profile is deleted the playlist goes to the editor who joined first; with no editor it goes with the owner.
+
 #### What a profile shows: `GET` / `POST /api/profiles/me/features`
 
 Session routes (the signed-in browser, not an API key) behind **Customize** in the sidebar. Each profile hides the parts of SoulSync it doesn't use. This is a preference, not access: hidden pages still open from a link and their background jobs keep running. Page access stays with `allowed_pages`.

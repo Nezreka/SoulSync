@@ -237,6 +237,24 @@ On Plex, an admin also gets **Tag in Plex**: it adds a mood (the playlist's name
 - Smart playlists, and any playlist the server won't let you edit, are never offered for adoption. The server builds those, so they stay as they are
 - On Jellyfin, a playlist SoulSync makes is private to the account it syncs as. To share one with everyone, open it in Jellyfin and turn on public there: later syncs update it in place and leave that alone. Playlists older versions made are public; change them the same way if you want them private
 
+## Shared playlists
+
+One of **My Playlists** can be shared with other profiles on this server. Open it and press **Share**, pick a profile and what they can do:
+
+- **Can edit**: they add, remove and reorder songs. The playlist shows up in their **My Playlists** and in the add-to-playlist picker
+- **Can play**: they play it, shuffle it and can keep a copy of their own (**Copy to My Playlists**)
+- Only you (the owner) rename it, change its cover, description and settings, sync it to your server or delete it. You can change anyone's role or take them off in **Share**
+- Each song shows a small face for who added it, and the line under the title says what changed last (**Sam added 3 songs**). Open it to see who's on it and the last few changes
+- Someone it was shared with can **Leave playlist** from its ⋯ menu or its card. Songs they added stay
+- If your profile is deleted, the playlist goes to the editor who joined first. With no editor, it goes with your profile
+- Mirrored playlists follow their source, so they can't be shared; copy one to My Playlists first. Liked Songs and request lists can't be shared either
+- A kids profile on a shared playlist doesn't see your explicit songs, and a profile with its own library plays its own copies, never yours
+- When login is required, a member can't see who else is on the server, so they add people by typing the profile name
+
+## Don't count plays from this playlist
+
+A switch in any playlist's **Settings** (yours or mirrored). Songs you play from that playlist in SoulSync's player stay out of your listening history, so they never reach your stats, Daily Mixes, recommendations, blends or Last.fm and ListenBrainz scrobbles. Good for a sleep playlist or the kids' songs. It works like a **Private session**, only for the one playlist, and it counts for everyone the playlist is shared with. Plays from a music app or the phone and TV app still count, because those don't say which playlist they came from
+
 ## Cover art
 
 A playlist uses its source's own artwork when the source has one (Spotify, Tidal, Deezer, Qobuz, YouTube, YouTube Music, iTunes and Beatport do), and keeps it current when the playlist refreshes. Without one, the card shows a collage of the playlist's album covers.
