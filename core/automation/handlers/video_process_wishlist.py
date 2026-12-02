@@ -745,6 +745,7 @@ def build_download_record(item: Dict[str, Any], best: Dict[str, Any], candidates
             # stable key to look up that tracker's own seed goal.
             "indexer_id": best.get("indexer_id"),
             "filename": best.get("title") or best.get("filename"), "client_ref": best.get("_client_ref"),
+            "client_id": best.get("_client_id"), "routing_key": best.get("_routing_key"),
             "candidates": json.dumps([]), "tried_queries": json.dumps([]), "tried_files": json.dumps([])}
 
 
@@ -1290,15 +1291,17 @@ def _default_enqueue(item: Dict[str, Any], best: Dict[str, Any], candidates: Lis
                         or "EXT.to would not hand over a magnet for this release."}
             best = {**best, "download_url": resolved["magnet"], "magnet_uri": resolved["magnet"]}
         from core.video.client_grab import grab
-        from core.video.libraries import client_category
-        # the category / label of the library it files into (#2029)
-        cat = client_category(get_video_db(), target_dir, transport_source)
-        res = grab(transport_source, best.get("download_url"),
-                   fallback_magnet=best.get("magnet_uri"), **({"category": cat} if cat else {}))
+        from core.video.libraries import client_routing
+        # the client instance, save path and category of the library it files
+        # into (#2029, #2336)
+        route = client_routing(get_video_db(), target_dir, media_type, transport_source)
+        res = grab(transport_source, best.get("download_url"), fallback_magnet=best.get("magnet_uri"),
+                   **{k: route[k] for k in ("category", "save_path", "client_id") if route.get(k)})
         if not res.get("ok"):
             logger.warning("video hybrid: %s grab refused for %s: %s", source, name, res.get("error"))
             return {"ok": False, "error": res.get("error") or "the download client refused it"}
-        best = {**best, "_client_ref": res["ref"]}
+        best = {**best, "_client_ref": res["ref"], "_client_id": route.get("client_id"),
+                "_routing_key": route.get("routing_key")}
     ctx = search_context(item, media_type)
     query = build_query(ctx["scope"], ctx["title"], year=ctx.get("year"),
                         season=ctx.get("season"), episode=ctx.get("episode"))

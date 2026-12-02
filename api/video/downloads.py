@@ -2118,14 +2118,15 @@ def register_routes(bp):
             # torrent / usenet — hand the magnet/NZB to the SHARED download client; the monitor
             # tracks progress + completion by client_ref. No Soulseek-style alternate requery.
             from core.video.client_grab import grab
-            from core.video.libraries import client_category
-            # the category / label of the library it files into (#2029)
-            cat = client_category(db, target, source)
-            res = grab(source, body.get("download_url"),
-                       fallback_magnet=body.get("magnet_uri"), **({"category": cat} if cat else {}))
+            from core.video.libraries import client_routing
+            # the client instance, save path and category of the library it
+            # files into (#2029, #2336)
+            route = client_routing(db, target, body.get("kind"), source)
+            res = grab(source, body.get("download_url"), fallback_magnet=body.get("magnet_uri"),
+                       **{k: route[k] for k in ("category", "save_path", "client_id") if route.get(k)})
             if not res.get("ok"):
                 return jsonify({"ok": False, "error": res.get("error") or "The download client refused it."}), 502
-            dl_id = _add_client_row(db, common, body, source, res["ref"])
+            dl_id = _add_client_row(db, common, body, source, res["ref"], route)
         _grab_started(common, ctx, source)
         ensure_started(get_video_db)
         return jsonify({"ok": True, "id": dl_id})
@@ -2163,11 +2164,15 @@ def register_routes(bp):
                 common["video_library_id"] = vlib
         return common, ctx
 
-    def _add_client_row(db, common, body, source, client_ref):
+    def _add_client_row(db, common, body, source, client_ref, route=None):
         """A torrent / usenet row: the monitor tracks progress and completion by
-        client_ref. No Soulseek-style alternate requery."""
+        client_ref (on the client instance in ``route``, #2336). No
+        Soulseek-style alternate requery."""
         import json as _json
+        route = route or {}
         return db.add_video_download({**common, "source": source,
+                                      "client_id": route.get("client_id"),
+                                      "routing_key": route.get("routing_key"),
                                       "username": body.get("username"),   # indexer name (display only)
                                       # the id is the stable key, that's what the seeding
                                       # sweep looks this tracker's seed goal up by
@@ -2544,7 +2549,8 @@ def register_routes(bp):
             # the client kept downloading a cancelled grab to the end, and
             # nothing would ever import it. unfinished, so its files go too
             from core.video.client_grab import remove as remove_client_job
-            remove_client_job(dl.get("source"), dl.get("client_ref"), delete_files=True)
+            remove_client_job(dl.get("source"), dl.get("client_ref"), delete_files=True,
+                              client_id=dl.get("client_id"))
         else:
             cancel_download(dl.get("username"), dl.get("filename"))   # best-effort; mark regardless
         import time
@@ -2633,7 +2639,8 @@ def register_routes(bp):
                 if dl.get("source") in ("torrent", "usenet") and dl.get("client_ref"):
                     try:
                         from core.video.client_grab import remove as remove_client_job
-                        remove_client_job(dl.get("source"), dl.get("client_ref"), delete_files=True)
+                        remove_client_job(dl.get("source"), dl.get("client_ref"), delete_files=True,
+                                          client_id=dl.get("client_id"))
                     except Exception:
                         pass
                 dest = str(dl.get("dest_path") or "").strip()

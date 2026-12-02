@@ -157,10 +157,11 @@ def current_job_file(dl: dict, *, get_status: Optional[Callable[[str, str], Any]
     the file after we read it (#2176)."""
     if str(dl.get("source") or "").lower() not in ("torrent", "usenet") or not dl.get("client_ref"):
         return None
-    status = (get_status or _get_status)(str(dl.get("source") or ""), str(dl.get("client_ref")))
+    row_status, row_resolve = row_seams(dl)
+    status = (get_status or row_status)(str(dl.get("source") or ""), str(dl.get("client_ref")))
     if status is None or getattr(status, "moving", False) is True:
         return None
-    save, name = _job_content(dl, status, resolve_path or _resolve_path)
+    save, name = _job_content(dl, status, resolve_path or row_resolve)
     if not save:
         return None
     src = (find_video or find_video_file)(save, name)
@@ -372,8 +373,27 @@ def find_content_dir(root, name=None) -> Optional[str]:
     return scoped if scoped and os.path.isdir(scoped) else None
 
 
+def row_seams(dl: dict):
+    """(get_status, resolve_path) for one row: asked of the client instance
+    the grab went to, its path mapped by the library routing it was grabbed
+    under (#2336). A row with neither uses the default client, as before."""
+    client_id = str(dl.get("client_id") or "").strip() or None
+    routing_key = str(dl.get("routing_key") or "").strip() or None
+    source = str(dl.get("source") or "torrent").lower()
+    if not client_id and not routing_key:
+        return _get_status, _resolve_path
+
+    def status(src, ref):
+        return _get_status(src, ref, client_id=client_id)
+
+    def resolve(reported):
+        return _resolve_path(reported, source=source, client_id=client_id, library_key=routing_key)
+    return status, resolve
+
+
 def process_active_client_download(dl: dict, organizer=None, import_pack=None) -> dict:
     """Production entry: poll the real client + resolve + find the video for one torrent/usenet row."""
-    return process_client_download(dl, get_status=_get_status, resolve_path=_resolve_path,
+    get_status, resolve_path = row_seams(dl)
+    return process_client_download(dl, get_status=get_status, resolve_path=resolve_path,
                                    find_video=find_video_file, organizer=organizer,
                                    import_pack=import_pack)

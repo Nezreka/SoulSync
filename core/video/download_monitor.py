@@ -243,10 +243,15 @@ def _remove_completed_usenet(db, dl, upd) -> bool:
                         "%d episode(s) not imported and %d file(s) unplaced", ref,
                         int(upd.get("_pack_failed") or 0), int(upd.get("_pack_unplaced") or 0))
             return False
-        from core.video.client_download import _resolve_path, _run
-        return remove_completed.remove_imported_job(ref, mode, run=_run,
+        from core.video.client_download import _run, row_seams
+        # the job is in the client instance the grab went to (#2336)
+        adapter = None
+        if dl.get("client_id"):
+            from core.usenet_clients import get_adapter_for_client
+            adapter = get_adapter_for_client(dl.get("client_id"))
+        return remove_completed.remove_imported_job(ref, mode, run=_run, adapter=adapter,
                                                     label=str(dl.get("title") or ""),
-                                                    resolve=_resolve_path,
+                                                    resolve=row_seams(dl)[1],
                                                     protected=_protected_roots(),
                                                     libraries=_library_roots())
     except Exception:  # noqa: BLE001 - never let client cleanup break the monitor tick
@@ -1905,7 +1910,8 @@ def _fail_or_retry(db, dl, error_msg, *, allow_retry: bool = True,
         # to its replacement
         try:
             from core.video.client_grab import remove as remove_client_job
-            remove_client_job(dl.get("source"), dl.get("client_ref"), delete_files=True)
+            remove_client_job(dl.get("source"), dl.get("client_ref"), delete_files=True,
+                              client_id=dl.get("client_id"))
         except Exception:  # noqa: BLE001 - leaving it behind is the old behaviour
             logger.debug("video download %s: client remove failed", dl.get("id"), exc_info=True)
         # the notification waits for the outcome: a release that got replaced
