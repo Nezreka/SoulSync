@@ -21,7 +21,7 @@ import json
 import math
 import re
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 TABLE = "watch_progress"
 
@@ -273,6 +273,31 @@ def finished_ids(db: Any, profile_id: int, item_type: Any) -> List[str]:
             (int(profile_id), item_type),
         ).fetchall()
     return [str(r[0]) for r in rows]
+
+
+def positions(db: Any, profile_id: Optional[int], item_type: str,
+              item_ids: Iterable[Any]) -> Dict[str, Dict[str, Any]]:
+    """item id -> {position_seconds, duration_seconds, finished} for every id
+    this profile has a row for. no cap like lookup: a channel page asks about
+    every video it lists, so it reads 500 ids a query."""
+    if profile_id is None:
+        return {}
+    ids = [str(i) for i in dict.fromkeys(item_ids) if i not in (None, "")]
+    if not ids:
+        return {}
+    ensure_schema(db)
+    out: Dict[str, Dict[str, Any]] = {}
+    with db._get_connection() as conn:
+        for start in range(0, len(ids), 500):
+            chunk = ids[start:start + 500]
+            for r in conn.execute(
+                    f"SELECT item_id, position_seconds, duration_seconds, finished FROM {TABLE} "
+                    f"WHERE profile_id = ? AND item_type = ? AND item_id IN (%s)"
+                    % ",".join("?" for _ in chunk),
+                    [int(profile_id), item_type, *chunk]):
+                out[str(r[0])] = {"position_seconds": float(r[1] or 0),
+                                  "duration_seconds": r[2], "finished": bool(r[3])}
+    return out
 
 
 def clamp_limit(value: Any) -> int:
