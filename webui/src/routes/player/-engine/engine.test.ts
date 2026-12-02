@@ -487,6 +487,79 @@ describe('auto quality', () => {
     expect(pins.at(-1)).toBeUndefined();
   });
 
+  it("a 4K original's first step is 1080p, not 720p", async () => {
+    const caps: (string | undefined)[] = [];
+    const t = setup({
+      playable: (_item, _q, pick) => {
+        caps.push(pick?.cap);
+        return {
+          url: '/s/movie/1',
+          duration: 6000,
+          auto: { quality: 'original', height: 2160, converts: false, why: 'plays as it is' },
+        };
+      },
+    });
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    t.media.video!.tick(300);
+    stall(t);
+    t.advance(5_000);
+    stall(t);
+    await t.flush();
+    expect(caps).toEqual([undefined, '1080p']);
+  });
+
+  it("the item's 4K answer goes with every reload, and after 'original' a step-down converts", async () => {
+    const picks: TrackPick[] = [];
+    const t = setup({
+      playable: (item, _q, pick) => {
+        picks.push(pick!);
+        return {
+          url: `/s/movie/${item.id}`,
+          duration: 6000,
+          auto: { quality: 'original', height: 2160, converts: false, why: 'as asked' },
+          // the browser reports the answer it went with (asked once, not remembered)
+          ...(picks.length === 1 ? { fourK: { answer: 'original' as const } } : {}),
+        };
+      },
+    });
+    t.engine.playItems([movie('1'), movie('2')]);
+    await t.flush();
+    t.media.video!.tick(300);
+    stall(t);
+    t.advance(5_000);
+    stall(t);
+    await t.flush();
+    expect(picks[1]).toMatchObject({ cap: '1080p', confirm4k: 'convert' });
+    // another item asks afresh
+    t.engine.next();
+    await t.flush();
+    expect(picks.at(-1)?.confirm4k).toBeUndefined();
+  });
+
+  it('a 4K original the server will not convert stops stepping', async () => {
+    const picks: TrackPick[] = [];
+    const t = setup({
+      playable: (_item, _q, pick) => {
+        picks.push(pick!);
+        return {
+          url: '/s/movie/1',
+          duration: 6000,
+          auto: { quality: 'original', height: 2160, converts: false, why: 'as asked' },
+          fourK: { answer: 'original' as const, canConvert: false },
+        };
+      },
+    });
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    t.media.video!.tick(300);
+    stall(t);
+    t.advance(5_000);
+    stall(t);
+    await t.flush();
+    expect(picks).toHaveLength(1);
+  });
+
   it('a quality picked by hand never moves', async () => {
     const caps: (string | undefined)[] = [];
     const t = setup({

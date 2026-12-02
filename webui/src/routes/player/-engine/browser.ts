@@ -80,9 +80,13 @@ async function playable(item: PlayItem, quality: Quality, pick: TrackPick): Prom
     const caps = deviceCaps();
     const kbps = await measuredKbps();
     Object.assign(auto, caps, kbps ? { kbps } : {}, pick.cap ? { cap: pick.cap } : {});
-    const said = rememberedFourK();
-    if (said) auto.confirm4k = said;
   }
+  // this item's own answer first (a reload mid-movie), then this device's
+  const carried = quality === 'auto' && video ? pick.confirm4k : undefined;
+  let answer: 'convert' | 'original' | null =
+    quality === 'auto' && video ? (carried ?? rememberedFourK()) : null;
+  if (answer) auto.confirm4k = answer;
+  let canConvert: boolean | undefined;
   const ask = async (extra: Record<string, string | number>) => {
     // after a step-down: the copy that was playing (pin), not a fresh pick
     const pin = quality === 'auto' && video ? pick.pin : undefined;
@@ -113,9 +117,17 @@ async function playable(item: PlayItem, quality: Quality, pick: TrackPick): Prom
   };
   let [res, body] = await ask(auto);
   if (body.needs_choice) {
-    // converting a 4K file: the person's word first
-    const answer = await askFourK(body.needs_choice);
-    if (!answer) throw new Error('Not played: converting this 4K video was declined.');
+    const q = body.needs_choice;
+    canConvert = q.options.includes('convert');
+    if (carried && q.options.includes('original')) {
+      // a reload mid-movie never asks again: the server won't convert it
+      // (the admin's never), so it carries on as it was
+      answer = 'original';
+    } else {
+      // converting a 4K file: the person's word first
+      answer = await askFourK(q);
+      if (!answer) throw new Error('Not played: converting this 4K video was declined.');
+    }
     [res, body] = await ask({ ...auto, confirm4k: answer });
   }
   if (!res.ok || !body.success || !body.url) {
@@ -125,6 +137,7 @@ async function playable(item: PlayItem, quality: Quality, pick: TrackPick): Prom
     ...body,
     url: tagScreen(appURL(body.url)),
     fallback_url: body.fallback_url ? tagScreen(appURL(body.fallback_url)) : undefined,
+    ...(answer ? { fourK: { answer, ...(canConvert !== undefined ? { canConvert } : {}) } } : {}),
   } as Playable;
 }
 

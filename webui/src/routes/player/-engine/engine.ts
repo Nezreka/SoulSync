@@ -103,6 +103,9 @@ export interface Playable {
     converts: boolean;
     why: string;
   } | null;
+  /** the answer to "convert this 4K file?" this play went with, and whether
+   *  the server would convert it at all (false: the admin's never) */
+  fourK?: { answer: 'convert' | 'original'; canConvert?: boolean };
 }
 
 export interface SavedPosition {
@@ -236,6 +239,9 @@ export interface TrackPick {
    *  down rather than swapped for another (another copy can sit on a
    *  sleeping drive that takes half a minute to wake) */
   pin?: { item: string; part: string };
+  /** this item's answer to the 4K question, carried into its reloads so a
+   *  step-down or a track change never asks again mid-movie */
+  confirm4k?: 'convert' | 'original';
 }
 
 /** how loud it can go: past 1, the sound is amplified (a gain node) */
@@ -301,6 +307,8 @@ export class PlayerEngine {
   private autoCap: { rung: string; until: number } | null = null;
   /** the copy a step-down keeps playing, for this item only */
   private autoPin: { for: string; item: string; part: string } | null = null;
+  /** this item's answer to the 4K question */
+  private fourK: { for: string; answer: 'convert' | 'original'; canConvert: boolean } | null = null;
   /** the item the tracks above were read for */
   private tracksFor: string | null = null;
 
@@ -732,14 +740,18 @@ export class PlayerEngine {
 
   /** the pick, with auto's stall cap while it lasts (10 minutes) */
   private capped(): TrackPick {
+    if (this.state.quality !== 'auto') return this.pick;
+    const said =
+      this.fourK && this.fourK.for === this.state.item?.id ? this.fourK.answer : undefined;
+    const pick = said ? { ...this.pick, confirm4k: said } : this.pick;
     const cap =
       this.autoCap && this.autoCap.until > this.deps.now() ? this.autoCap.rung : undefined;
-    if (!cap || this.state.quality !== 'auto') return this.pick;
+    if (!cap) return pick;
     const pin =
       this.autoPin && this.autoPin.for === this.state.item?.id
         ? { item: this.autoPin.item, part: this.autoPin.part }
         : undefined;
-    return pin ? { ...this.pick, cap, pin } : { ...this.pick, cap };
+    return pin ? { ...pick, cap, pin } : { ...pick, cap };
   }
 
   /** auto quality: a second real stall within a minute steps one rung down
@@ -750,18 +762,30 @@ export class PlayerEngine {
     const now = this.deps.now();
     this.stalls = [...this.stalls.filter((t) => now - t < 60_000), now];
     if (this.stalls.length < 2) return;
+    const item = this.state.item;
+    const said = this.fourK && this.fourK.for === item.id ? this.fourK : null;
+    // a 4K file played as it is, and the server won't convert it (the
+    // admin's never): stepping down would only reload the same file
+    if (said?.answer === 'original' && !said.canConvert) return;
     const auto = this.playable?.auto;
+    const height = auto?.height ?? 1080;
+    // the rung playing now; a file taller than every rung (4K played as it
+    // is) is above them all, so its first step is the top rung
     const playingRung =
       this.autoCap && this.autoCap.until > now
         ? this.autoCap.rung
         : auto && auto.quality !== 'original'
           ? auto.quality
-          : (RUNGS.find((r) => parseInt(r, 10) <= (auto?.height ?? 1080) + 40) ?? '1080p');
-    const at = RUNGS.indexOf(playingRung as (typeof RUNGS)[number]);
-    const lower = RUNGS[Math.min(RUNGS.length - 1, (at < 0 ? 0 : at) + 1)];
+          : height > 1080 + 40
+            ? null
+            : (RUNGS.find((r) => parseInt(r, 10) <= height + 40) ?? '1080p');
+    const at = playingRung ? RUNGS.indexOf(playingRung as (typeof RUNGS)[number]) : -1;
+    const lower = RUNGS[Math.min(RUNGS.length - 1, at + 1)];
     if (lower === playingRung) return;
     this.stalls = [];
     this.autoCap = { rung: lower, until: now + 600_000 };
+    // "play the original" isn't working: converting at the cap is what's left
+    if (said?.answer === 'original') this.fourK = { ...said, answer: 'convert' };
     // keep the copy that was playing: it converts down on the fly
     // (a movie's or episode's part is its file id)
     const playingFile = auto?.file_id ?? this.playable?.file_id;
@@ -966,6 +990,15 @@ export class PlayerEngine {
       return;
     }
     this.playable = playable;
+    // the 4K answer this play went with, kept for this item's reloads
+    if (playable.fourK) {
+      const was = this.fourK && this.fourK.for === item.id ? this.fourK : null;
+      this.fourK = {
+        for: item.id,
+        answer: playable.fourK.answer,
+        canConvert: playable.fourK.canConvert ?? was?.canConvert ?? true,
+      };
+    } else if (this.fourK && this.fourK.for !== item.id) this.fourK = null;
     // levelling: album or track decided now, for the whole song (a queue
     // edit mid-song never makes it jump); put on before a sound plays
     this.albumContext = item.type === 'track' && inAlbumContext(this.state.queue);

@@ -90,6 +90,47 @@ describe('auto quality from the browser', () => {
     expect(got.url).toContain('/t/movie/5');
   });
 
+  it("a reload carries the item's answer, and never asks again mid-movie", async () => {
+    await browserDeps().playable(movie, 'auto', { ...pick, cap: '1080p', confirm4k: 'convert' });
+    expect(calls[0]).toMatchObject({ cap: '1080p', confirm4k: 'convert' });
+    // the server won't convert it (the admin's never): it carries on as it was
+    answers = [
+      {
+        success: true,
+        needs_choice: {
+          options: ['original'],
+          quality: '1080p',
+          message: 'x',
+          reason: 'y',
+          never: true,
+        },
+      },
+      { success: true, url: '/s/movie/5' },
+    ];
+    const got = await browserDeps().playable(movie, 'auto', { ...pick, confirm4k: 'convert' });
+    expect(ask).not.toHaveBeenCalled();
+    expect(calls[2]).toMatchObject({ confirm4k: 'original' });
+    expect(got.fourK).toEqual({ answer: 'original', canConvert: false });
+  });
+
+  it('says which answer it went with', async () => {
+    answers = [
+      {
+        success: true,
+        needs_choice: {
+          options: ['convert', 'original'],
+          quality: '1080p',
+          message: 'x',
+          reason: 'y',
+        },
+      },
+      { success: true, url: '/t/movie/5?q=1080p' },
+    ];
+    ask.mockResolvedValue('original');
+    const got = await browserDeps().playable(movie, 'auto', pick);
+    expect(got.fourK).toEqual({ answer: 'original', canConvert: true });
+  });
+
   it('declining plays nothing', async () => {
     answers = [
       {
