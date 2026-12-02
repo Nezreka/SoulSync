@@ -329,7 +329,7 @@ The bell sits bottom right on every page. The red count is notes you have not se
 
 ## The panel
 
-- **Health** — a pill in the header counts what is down, what is a warning and what is fine. Click it for **System health**: one row per check, the worst first, with the facts of a healthy check as small labels.
+- **Health** — a pill in the header counts what is down, what is a warning and what is fine. Click it for **System health**: one row per check, the worst first, with the facts of a healthy check as small labels. The **storage checks** really write, flush, read back, rename and delete a small hidden file in each music folder, and time it, so a network share that accepts writes but can't rename, or a slow or sleeping mount, shows up. They also say whether finished downloads move into the library instantly (one drive) or get copied (two drives: slower, and room for both while it runs).
 - **Filters** — **All**, **Problems**, **Warnings**, **Done** and **Info**, each with how many it holds. A kind with nothing in it is not offered.
 - **Running now** — a row for every long job (scans, automations, sync, imports, overlays) with its progress and a link to its page. Three show; the rest fold under "and N more running".
 - **New** — notes that arrived since you last closed the panel, marked with a dot. They stay new until you close it, then move under **Earlier today**, **Yesterday** or **Older**.

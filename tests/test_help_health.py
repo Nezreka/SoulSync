@@ -520,3 +520,62 @@ def test_auth_proxy_header_without_trusted_list_warns():
     assert health.check_security() == []
     health.configure(config_get=_config({"security": {"auth_proxy_header": ""}}))
     assert health.check_security() == []
+
+
+# ── storage: really writable, and how downloads reach the library ───────────
+
+def test_the_deep_probe_does_every_step_and_cleans_up(tmp_path):
+    from core.help import storage_probe as SP
+    res = SP.deep_probe(str(tmp_path))
+    assert res["ok"] and res["failed"] is None and isinstance(res["ms"], int)
+    assert not [p for p in os.listdir(tmp_path) if p.startswith(SP.PREFIX)], "no probe file left behind"
+
+
+def test_a_share_that_cant_rename_is_named(tmp_path, monkeypatch):
+    from core.help import storage_probe as SP
+
+    def no_rename(a, b):
+        raise OSError("operation not supported")
+    monkeypatch.setattr(SP.os, "replace", no_rename)
+    res = SP.deep_probe(str(tmp_path))
+    assert not res["ok"] and res["failed"] == "rename"
+    assert not [p for p in os.listdir(tmp_path) if p.startswith(SP.PREFIX)]
+
+
+def test_one_drive_moves_two_drives_copy(tmp_path, monkeypatch):
+    from core.help import storage_probe as SP
+    a, b = tmp_path / "dl", tmp_path / "lib"
+    a.mkdir()
+    b.mkdir()
+    assert SP.transfer_probe(str(a), str(b))["how"] == "move"
+    import errno
+
+    def cross(src, dst):
+        raise OSError(errno.EXDEV, "Invalid cross-device link")
+    monkeypatch.setattr(SP.os, "rename", cross)
+    monkeypatch.setattr(SP.os, "link", cross)
+    assert SP.transfer_probe(str(a), str(b))["how"] == "copy"
+    assert not [p for d in (a, b) for p in os.listdir(d) if p.startswith(SP.PREFIX)]
+
+
+def test_health_reports_a_broken_slow_or_copying_folder(tmp_path):
+    cfg = _folders(tmp_path)
+    health.configure(config_get=_config(cfg), is_docker=lambda: False,
+                     storage_probe=lambda p: {"ok": True, "ms": 12, "slow": False},
+                     transfer_probe=lambda a, b: {"how": "move", "hardlink": True})
+    found = _by_id(health.check_storage())
+    assert found["storage.transfer"]["severity"] == "ok"
+    assert not [f for f in found if f.startswith("storage.download")]
+
+    health.configure(storage_probe=lambda p: ({"ok": False, "failed": "rename", "error": "not supported", "ms": 5}
+                                              if p.lower().endswith("downloads") else
+                                              {"ok": True, "ms": 4000, "slow": True}),
+                     transfer_probe=lambda a, b: {"how": "copy", "hardlink": False})
+    found = _by_id(health.check_storage())
+    broken = [f for k, f in found.items() if k.startswith("storage.") and f["severity"] == "error"]
+    slow = [f for k, f in found.items() if k.endswith(".slow")]
+    assert broken and "rename" in broken[0]["title"]
+    assert slow and "4000 ms" in slow[0]["detail"]
+    assert found["storage.transfer"]["severity"] == "info" and "copied" in found["storage.transfer"]["title"]
+    for f in found.values():
+        assert_shape(f)
