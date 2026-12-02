@@ -234,7 +234,16 @@ class _SoulseekStatus:
         self.files_done = rolled["finished"]
 
 
-def _get_status(source: str, ref: str) -> Any:
+def _adapter_for(source: str, instance: Any = None):
+    """the client instance carrying a job ('' / None = the default, #2336)"""
+    if source == "torrent":
+        from core.torrent_clients import get_adapter_for_client
+    else:
+        from core.usenet_clients import get_adapter_for_client
+    return get_adapter_for_client(str(instance or "").strip() or None)
+
+
+def _get_status(source: str, ref: str, instance: Any = None) -> Any:
     """Poll whichever client is carrying this job."""
     try:
         if source == "soulseek":
@@ -242,11 +251,7 @@ def _get_status(source: str, ref: str) -> Any:
             rolled = status_for(ref)
             return _SoulseekStatus(rolled) if rolled else None
 
-        if source == "torrent":
-            from core.torrent_clients import get_active_adapter
-        else:
-            from core.usenet_clients import get_active_adapter
-        adapter = get_active_adapter()
+        adapter = _adapter_for(source, instance)
         if adapter is None:
             return None
         return _run(adapter.get_status(ref))
@@ -255,7 +260,7 @@ def _get_status(source: str, ref: str) -> Any:
         return None
 
 
-def _client_reachable(source: str) -> bool:
+def _client_reachable(source: str, instance: Any = None) -> bool:
     """whether the client carrying `source` jobs can be asked at all.
 
     a job the client does not know is a different thing from a client that
@@ -265,11 +270,7 @@ def _client_reachable(source: str) -> bool:
         if source == "soulseek":
             from core.audiobook_soulseek import _shared_client
             return _shared_client() is not None
-        if source == "torrent":
-            from core.torrent_clients import get_active_adapter
-        else:
-            from core.usenet_clients import get_active_adapter
-        adapter = get_active_adapter()
+        adapter = _adapter_for(source, instance)
         if adapter is None:
             return False
         return bool(_run(adapter.check_connection()))
@@ -656,8 +657,10 @@ def tick(db: Any = None) -> Dict[str, int]:
             forget(row["download_id"])
             summary["cancelled"] += 1
             continue
+        _instance = row.get("client_instance") or None
         patch = process_download(
-            row, get_status=_get_status, resolve_path=_resolve_path,
+            row, get_status=(lambda s, r, _i=_instance: _get_status(s, r, _i)) if _instance else _get_status,
+            resolve_path=_resolve_path,
             organize=_organize, check_complete=_check_complete,
         )
         if not patch:
@@ -682,7 +685,7 @@ def tick(db: Any = None) -> Dict[str, int]:
             # unknown to the client. counted only when the client is there to
             # ask, so a client that is down keeps every book waiting instead
             # of failing them all.
-            if _client_reachable(str(row.get("source") or "")):
+            if _client_reachable(str(row.get("source") or ""), row.get("client_instance") or None):
                 misses = _misses.get(row["download_id"], 0) + 1
                 _misses[row["download_id"]] = misses
                 if misses >= GIVE_UP_AFTER_MISSES:
@@ -947,11 +950,7 @@ def _cancel_at_client(row: Dict[str, Any]) -> None:
             cancel(ref)
             return
 
-        if source == "torrent":
-            from core.torrent_clients import get_active_adapter
-        else:
-            from core.usenet_clients import get_active_adapter
-        adapter = get_active_adapter()
+        adapter = _adapter_for(source, row.get("client_instance"))
         if adapter is None:
             return
         _run(adapter.remove(ref, delete_files=True))
