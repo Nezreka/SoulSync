@@ -382,6 +382,8 @@ def get_spotify_client_for_profile(profile_id: Optional[int] = None):
 
         profile_client = SpotifyClient()
         profile_client.sp = spotipy.Spotify(auth_manager=auth_manager, retries=0, requests_timeout=15)
+        from core.outage import guard_session
+        guard_session(getattr(profile_client.sp, '_session', None), 'spotify')
         profile_client.user_id = None
 
         with _client_cache_lock:

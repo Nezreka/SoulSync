@@ -10,6 +10,7 @@ from database.music_database import MusicDatabase
 from core.bandcamp_client import BandcampClient, search_blocked
 from core.worker_utils import interruptible_sleep
 from core.library2.worker_support import MATCHED, honor_stored_match
+from core.item_clock import ItemClock
 
 logger = get_logger("bandcamp_worker")
 
@@ -30,6 +31,9 @@ class BandcampWorker:
     track page. Keyless: BandcampClient uses Bandcamp's own public search +
     release-page endpoints, no API token.
     """
+
+    # timed, for the tasks view (core/item_clock.py)
+    current_item = ItemClock()
 
     def __init__(self, database: MusicDatabase):
         self.db = database

@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
-from core import listenbrainz_auth, provider_cache
+from core import listenbrainz_auth, outage, provider_cache
 from utils.logging_config import get_logger
 
 logger = get_logger("listenbrainz_public")
@@ -50,9 +50,11 @@ def _get(url: str, params: Optional[Dict[str, Any]] = None, timeout: int = 15) -
         _next_at[0] = time.monotonic() + MIN_GAP_SECONDS
     # the labs host is a separate service: no token there
     tok = listenbrainz_auth.token() if url.startswith(API) else None
+    # labs runs apart from the main api, so it has its own breaker
+    service = "listenbrainz_labs" if url.startswith(LABS) else "listenbrainz"
     try:
-        response = _session.get(url, params=params, timeout=timeout,
-                                headers=listenbrainz_auth.headers(tok))
+        response = outage.call(service, _session.get, url, params=params, timeout=timeout,
+                               headers=listenbrainz_auth.headers(tok))
     except Exception as exc:  # noqa: BLE001
         logger.debug("listenbrainz %s failed: %s", url, exc)
         return None

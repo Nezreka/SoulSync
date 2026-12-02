@@ -10,6 +10,7 @@ from utils.logging_config import get_logger
 from database.music_database import MusicDatabase
 from core.qobuz_client import _qobuz_is_rate_limited
 from core.worker_utils import idle_backoff_seconds, interruptible_sleep
+from core.item_clock import ItemClock
 from core.library2.worker_support import (
     MATCHED,
     accept_artist_match,
@@ -23,6 +24,9 @@ logger = get_logger("qobuz_worker")
 
 class QobuzWorker:
     """Background worker for enriching library artists, albums, and tracks with Qobuz metadata"""
+
+    # timed, for the tasks view (core/item_clock.py)
+    current_item = ItemClock()
 
     def __init__(self, database: MusicDatabase, client=None):
         self.db = database

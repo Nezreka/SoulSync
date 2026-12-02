@@ -27,6 +27,7 @@ from typing import Any, Callable, Dict, Optional
 
 from utils.logging_config import get_logger
 from core.worker_utils import interruptible_sleep
+from core.item_clock import ItemClock
 
 logger = get_logger("similar_artists_worker")
 
@@ -195,6 +196,9 @@ def process_artist(
 
 class SimilarArtistsWorker:
     """Background worker that populates similar artists for library artists."""
+
+    # timed, for the tasks view (core/item_clock.py)
+    current_item = ItemClock()
 
     def __init__(self, database):
         self.db = database
