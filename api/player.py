@@ -1835,19 +1835,36 @@ def presence_together():
 
 # ── notes: comments on a title, marks on a moment ───────────────────────
 
-NOTE_PERMISSIONS = {"show": ("tv.access",), "album": ("music.access",)}
+NOTE_PERMISSIONS = {"show": ("tv.access",), "season": ("tv.access",), "album": ("music.access",)}
+
+
+def _explicit_hidden(item_type: str, item_id: str) -> bool:
+    """an explicit album or song, for a profile that hides explicit music"""
+    if item_type not in ("album", "track"):
+        return False
+    try:
+        from api.content_guard import _hide_explicit
+        if not _hide_explicit():
+            return False
+        table = "lib2_albums" if item_type == "album" else "lib2_tracks"
+        with get_database()._get_connection() as conn:
+            row = conn.execute(f"SELECT explicit FROM {table} WHERE id = ?", (int(item_id),)).fetchone()  # noqa: S608
+        return bool(row and row[0])
+    except Exception:  # noqa: BLE001 - can't tell: hide it
+        return True
 
 
 def _may_see_title(item_type: str, item_id: str) -> bool:
-    """the viewer may see this title: its media access, and its rating cap
-    for films and shows (an episode answers for its show)"""
+    """the viewer may see this title: its media access, its rating cap for
+    films and shows (an episode or a season answers for its show), and
+    explicit music for a profile that hides it"""
     from core.permissions import map_refuses
     from core.player.presence import KIND_PERMISSIONS
     perms = NOTE_PERMISSIONS.get(item_type) or KIND_PERMISSIONS.get(item_type, ())
     if not perms or all(map_refuses(p) for p in perms):
         return False
-    if item_type not in ("movie", "show", "episode"):
-        return True
+    if item_type not in ("movie", "show", "episode", "season"):
+        return not _explicit_hidden(item_type, item_id)
     try:
         from api.video import get_video_db
         from api.video.kids import library_title_allowed, video_cap
@@ -1855,9 +1872,10 @@ def _may_see_title(item_type: str, item_id: str) -> bool:
         if cap is None:
             return True
         db = get_video_db()
-        if item_type == "episode":
+        if item_type in ("episode", "season"):
+            table = "episodes" if item_type == "episode" else "seasons"
             with db._get_connection() as conn:
-                row = conn.execute("SELECT show_id FROM episodes WHERE id = ?", (int(item_id),)).fetchone()
+                row = conn.execute(f"SELECT show_id FROM {table} WHERE id = ?", (int(item_id),)).fetchone()  # noqa: S608
             if not row:
                 return False
             return library_title_allowed(db, "show", int(row[0]), cap)

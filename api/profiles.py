@@ -25,6 +25,15 @@ def _sweep_player_profile_data(profile_id: int) -> None:
     """Best-effort: clear the deleted profile's player rows (progress,
     favorite channels, home layout) from player.db, a separate file."""
     try:
+        # reviews first: their replies and helpful taps from others go with them
+        from core.player import reviews
+        from database.player_database import get_player_database
+        reviews.forget_profile(get_player_database(), profile_id)
+    except Exception:   # noqa: BLE001 - the sweep below still runs
+        import logging
+        logging.getLogger("api_profiles").debug(
+            "review sweep failed for %s", profile_id, exc_info=True)
+    try:
         from database.player_database import get_player_database
         get_player_database().delete_profile_data(profile_id)
         from core.player import lineup, presence, settings

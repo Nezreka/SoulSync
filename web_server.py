@@ -25186,6 +25186,8 @@ from api.player_remote import create_blueprint as _bp_player_remote
 app.register_blueprint(_bp_player_remote())
 from api.player_social import create_blueprint as _bp_player_social
 app.register_blueprint(_bp_player_social())
+from api.player_reviews import create_blueprint as _bp_player_reviews
+app.register_blueprint(_bp_player_reviews())
 # ...and its downloads: devices, what's on them, copies made for them
 from api.player_offline import create_blueprint as _bp_player_offline
 app.register_blueprint(_bp_player_offline())
