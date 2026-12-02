@@ -747,3 +747,48 @@ def test_top_songs_by_artist_id_put_your_own_plays_first(env, db, monkeypatch):
     ext = body(call("getOpenSubsonicExtensions", key(app)))
     assert "topSongsByArtistId" in [e["name"] for e in ext["openSubsonicExtensions"]]
     assert body(call("getTopSongs", key(app), id=L.sid(L.ARTIST, 999_999_9)))["status"] == "failed"
+
+
+# ── one queue: by index, and shared with the web player ─────────────────────
+
+def test_the_queue_by_index_knows_which_of_two_copies_plays(env, db):
+    me, _ = env.profile()
+    app = env.app(me)
+    a, _ = env.track("A")
+    b, _ = env.track("B")
+    ta, tb = L.sid(L.TRACK, a), L.sid(L.TRACK, b)
+    assert body(call("savePlayQueueByIndex", key(app), id=[ta, tb, ta], currentIndex=2,
+                     position=1500))["status"] == "ok"
+    q = body(call("getPlayQueueByIndex", key(app)))["playQueueByIndex"]
+    assert [e["id"] for e in q["entry"]] == [ta, tb, ta] and q["position"] == 1500
+    assert q["currentIndex"] == 2, "the second copy, not the first"
+    assert "_index" not in body(call("getPlayQueue", key(app)))["playQueue"]
+    assert body(call("savePlayQueueByIndex", key(app), id=[ta], currentIndex=5))["status"] == "failed"
+    ext = body(call("getOpenSubsonicExtensions", key(app)))
+    assert "indexBasedQueue" in [e["name"] for e in ext["openSubsonicExtensions"]]
+
+
+def test_a_phone_apps_queue_can_be_continued_in_the_browser(env, db):
+    me, _ = env.profile()
+    app = env.app(me)
+    a, _ = env.track("Phone Song")
+    b, _ = env.track("Next One")
+    from core.subsonic import store as S
+    S.save_queue(db, me, int(app["device_id"]) if "device_id" in app else 777, [L.sid(L.TRACK, a), L.sid(L.TRACK, b)],
+                 L.sid(L.TRACK, b), 61000, changed_by="Pixel 8")
+    web = _client(me)
+    got = web.get("/api/player/queue/elsewhere?device_key=browser-key-1").get_json()["queue"]
+    assert got["device"] == "Pixel 8" and [r["track_title"] for r in got["rows"]] == ["Phone Song", "Next One"]
+    assert got["index"] == 1 and got["position_ms"] == 61000
+    # the browser saves its own queue: it never offers itself back
+    assert web.put("/api/player/queue", json={"device_key": "browser-key-1", "track_ids": [a],
+                                              "current_id": a, "position_ms": 5000}).get_json()["success"]
+    got = web.get("/api/player/queue/elsewhere?device_key=browser-key-1").get_json()["queue"]
+    assert got["device"] == "Pixel 8"
+    # and a music app picks the browser's up (its own queue is older)
+    other = web.get("/api/player/queue/elsewhere?device_key=browser-key-2").get_json()["queue"]
+    assert other["device"].startswith("Web player") and [r["track_title"] for r in other["rows"]] == ["Phone Song"]
+    assert web.put("/api/player/queue", json={"track_ids": [a]}).status_code == 400, "needs its device key"
+    # another profile never sees it
+    them, _ = env.profile()
+    assert _client(them).get("/api/player/queue/elsewhere?device_key=x-browser-9").get_json()["queue"] is None

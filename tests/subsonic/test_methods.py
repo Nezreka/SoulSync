@@ -20,6 +20,7 @@ PINNED = {
     "getStarred", "getStarred2", "getNowPlaying",
     # the profile's own things
     "star", "unstar", "setRating", "scrobble", "getPlayQueue", "savePlayQueue",
+    "getPlayQueueByIndex", "savePlayQueueByIndex",
     "getPlaylists", "getPlaylist", "createPlaylist", "updatePlaylist", "deletePlaylist",
     # media
     "stream", "download", "getCoverArt", "getLyrics", "getLyricsBySongId",

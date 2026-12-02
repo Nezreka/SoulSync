@@ -174,6 +174,8 @@ Add tracks to the queue from the Enhanced Library Manager or download results. M
             title: 'Volume Levelling',
             lede: 'Every song at the same loudness, without flattening albums.',
             body: `
+**One queue across your devices.** The music queue you play in the browser is kept on the server for your profile, the same place music apps keep theirs. Music opens with **Continue from <device>** when another device (a phone app, a car, another browser) left a queue in the last three days: it plays that queue here from the same song and spot. **Not now** hides it until that device's queue changes. Only songs you may play come back. One browser plays one thing: starting music in one tab pauses the others.
+
 While music plays in the player's full-screen now playing, it rests after 45 seconds with no mouse, key or touch: the controls fade away and the visual, the cover and the title stay, like a screen saver. Any input brings them back. With now playing open and something playing, the screen is kept awake (where the browser allows it) and lets the display sleep again once you pause or close it.
 
 The player at \`/player\` levels songs with the ReplayGain SoulSync already measures and writes on import. Set it in the player's **Settings, You, Music** (saved with your profile, so every screen and the Android app follow):

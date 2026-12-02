@@ -241,6 +241,15 @@ Stories from music sites' rss and atom feeds, and the ones about the profile's a
 
 Stories about a profile's Watchlist and most played artists also land in its inbox (`GET /api/discover/inbox`) as `artist_news` items, `payload: {url, site, summary, provider: "music-news"}`.
 
+### One music queue (web UI routes)
+
+The web player keeps its music queue where music apps keep theirs (one per profile and device; a browser is a device by its own key). Needs a signed-in profile or a paired device.
+
+- `PUT /api/player/queue` `{device_key, device_name?, track_ids: [library track ids], current_id?, position_ms?}`: this browser's queue of songs. `400` without a `device_key` (8+ characters).
+- `GET /api/player/queue/elsewhere?device_key=`: the newest queue another device of this profile left in the last three days: `{queue: {device, changed_at, index, position_ms, rows: [{track_id, track_title, artist_name, album_id, album_title, duration}]} | null}`. Only songs this profile may play.
+
+Music apps also get `getPlayQueueByIndex` / `savePlayQueueByIndex` (`indexBasedQueue`): the queue answers `currentIndex`, so a song in it twice knows which copy plays.
+
 ### Original covers (web UI routes)
 
 Before a picked cover or artist photo first replaces `cover.jpg` (each folder of the album) or `artist.jpg`, the file is copied into `art_originals/` beside the music database, once. Later picks never replace it.

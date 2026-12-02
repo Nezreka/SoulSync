@@ -25195,6 +25195,9 @@ app.register_blueprint(_bp_player_info())
 # ...and play on: a phone drives another screen through the server
 from api.player_remote import create_blueprint as _bp_player_remote
 app.register_blueprint(_bp_player_remote())
+# ...and one music queue across the web player and music apps
+from api.player_queue import create_blueprint as _bp_player_queue
+app.register_blueprint(_bp_player_queue())
 from api.lidarr_import import create_blueprint as _bp_lidarr_import
 app.register_blueprint(_bp_lidarr_import())
 from api.player_social import create_blueprint as _bp_player_social

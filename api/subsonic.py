@@ -280,6 +280,7 @@ EXTENSIONS = [
     {"name": "transcodeOffset", "versions": [1]},
     # getTopSongs takes an artist id as well as a name
     {"name": "topSongsByArtistId", "versions": [1]},
+    {"name": "indexBasedQueue", "versions": [1]},
 ]
 
 
@@ -867,6 +868,13 @@ def get_now_playing(ctx):
 
 @method("getPlayQueue")
 def get_play_queue(ctx):
+    out = _load_play_queue(ctx)
+    if out:
+        out["playQueue"].pop("_index", None)
+    return out
+
+
+def _load_play_queue(ctx):
     from core.subsonic import store as S
     q = S.load_queue(ctx.db, ctx.profile_id, int(ctx.device.get("id") or 0))
     if not q:
@@ -877,9 +885,15 @@ def get_play_queue(ctx):
             ids.append(L.parse_id(raw, L.TRACK)[1])
         except R.SubsonicError:
             continue
-    return {"playQueue": {"current": q.get("current_id") or None, "position": int(q.get("position_ms") or 0),
-                          "username": ctx.profile_name, "changed": L._iso(q.get("changed_at")),
-                          "changedBy": q.get("changed_by") or "", "entry": ctx.lib.songs(ids)}}
+    # in order, a song that's in it twice included twice
+    by_id = {str(e.get("id")): e for e in ctx.lib.songs(list(dict.fromkeys(ids)))}
+    entries = [by_id[L.sid(L.TRACK, t)] for t in ids if L.sid(L.TRACK, t) in by_id]
+    out = {"playQueue": {"current": q.get("current_id") or None, "position": int(q.get("position_ms") or 0),
+                         "username": ctx.profile_name, "changed": L._iso(q.get("changed_at")),
+                         "changedBy": q.get("changed_by") or "", "entry": entries}}
+    if q.get("current_index") is not None:
+        out["playQueue"]["_index"] = int(q["current_index"])
+    return out
 
 
 @method("savePlayQueue")
@@ -894,6 +908,47 @@ def save_play_queue(ctx):
         current = L.sid(L.TRACK, L.parse_id(current, L.TRACK)[1])
     S.save_queue(ctx.db, ctx.profile_id, int(ctx.device.get("id") or 0), ids, current,
                  _int("position", 0), changed_by=_one("c") or ctx.device.get("name") or "")
+
+
+# the same queue by position in it (indexBasedQueue): a queue that holds one
+# song twice knows which of the two is playing
+
+@method("getPlayQueueByIndex")
+def get_play_queue_by_index(ctx):
+    out = _load_play_queue(ctx)
+    if not out:
+        return None
+    q = out["playQueue"]
+    entries = q.get("entry") or []
+    current = q.pop("current", None)
+    index = q.pop("_index", None)
+    if index is None or not 0 <= index < len(entries):
+        index = next((i for i, e in enumerate(entries) if str(e.get("id")) == str(current)), None)
+    if index is not None:
+        q["currentIndex"] = index
+    return {"playQueueByIndex": q}
+
+
+@method("savePlayQueueByIndex")
+def save_play_queue_by_index(ctx):
+    from core.subsonic import store as S
+    ids = []
+    for raw in _ids("id"):
+        _, tid = L.parse_id(raw, L.TRACK)
+        ids.append(L.sid(L.TRACK, tid))
+    index = _one("currentIndex")
+    current = None
+    if index not in (None, "") and ids:
+        try:
+            i = int(index)
+        except (TypeError, ValueError):
+            raise R.SubsonicError(R.MISSING_PARAM, "currentIndex must be a number") from None
+        if not 0 <= i < len(ids):
+            raise R.SubsonicError(R.MISSING_PARAM, "currentIndex is outside the queue")
+        current = ids[i]
+    S.save_queue(ctx.db, ctx.profile_id, int(ctx.device.get("id") or 0), ids, current,
+                 _int("position", 0), changed_by=_one("c") or ctx.device.get("name") or "",
+                 current_index=int(index) if current else None)
 
 
 # ── playlists ────────────────────────────────────────────────────────────
