@@ -35,8 +35,9 @@ import { Badge, Hero, PlayButton, VerdictBadge, styles as s } from '../-ui/kit';
 import { CrewList, mergeCrew, StudioLink, VideoGenreLinks } from '../-ui/links';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
 import { playItems } from '../-ui/playback/use-player';
+import { RateButton } from '../-ui/ratings/rate-sheet';
 import { ServerReviews } from '../-ui/ratings/reviews-section';
-import { ServerScore, YourRating } from '../-ui/ratings/title-rating';
+import { ServerScore } from '../-ui/ratings/title-rating';
 import { useSections } from '../-ui/sections';
 import { BackgroundTrailer, TrailerButton } from '../-ui/trailer';
 import {
@@ -124,7 +125,6 @@ function MoviePage() {
               {m.watched ? <Badge tone="yes">Watched</Badge> : null}
             </div>
             <Ratings d={m} extra={<ServerScore kind="movie" id={String(id)} />} />
-            <YourRating kind="movie" id={String(id)} meta={rateMeta} />
           </>
         }
         overview={m.overview}
@@ -143,6 +143,7 @@ function MoviePage() {
               />
             ) : null}
             <WatchlistButton kind="movie" id={id} />
+            <RateButton kind="movie" id={String(id)} meta={rateMeta} />
             <TrailerButton kind="movie" id={id} />
             <MoreButton
               label={m.title}

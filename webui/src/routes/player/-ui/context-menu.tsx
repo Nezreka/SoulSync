@@ -657,7 +657,8 @@ export function ContextMenuHost() {
       run: () => openSendSheet({ item: send }),
     });
   }
-  const rate = social ? rateFor(target, info) : null;
+  // a title page has its own Rate with the main buttons: its ⋯ doesn't repeat it
+  const rate = social && !target.page ? rateFor(target, info) : null;
   if (rate) {
     items.push({
       key: 'rate',

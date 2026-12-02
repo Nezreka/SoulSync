@@ -12,7 +12,6 @@ import { styles as s } from '../kit';
 import { notifyError } from '../notice';
 import { rateEdits, ratingQuery, starsText } from './ratings-api';
 import r from './ratings.module.css';
-import { StarPicker } from './stars';
 
 /** after any rating change: the title's numbers, its reviews, your list, the libraries */
 export function invalidateRatings(
@@ -96,46 +95,17 @@ export function ServerScore({ kind, id }: { kind: string; id: string }) {
   );
 }
 
-/** your stars on a title page; nothing for the guest */
-export function YourRating({
-  kind,
-  id,
-  meta,
-  size = 24,
-  label = 'Your rating',
-}: {
-  kind: string;
-  id: string;
-  meta?: RateMeta;
-  size?: number;
-  label?: string;
-}) {
-  const q = useQuery(ratingQuery(kind, id));
-  const rate = useRate(kind, id, meta);
-  if (!q.data?.can.rate) return null;
-  const v = q.data.rating;
-  return (
-    <div className={r.yours}>
-      <span className={r.yoursLabel}>{label}</span>
-      <StarPicker value={v} onChange={(next) => rate.mutate(next)} size={size} label={label} />
-      <span className={r.yoursValue} aria-hidden="true">
-        {v ? starsText(v) : 'Rate it'}
-      </span>
-    </div>
-  );
-}
-
 /**
- * both, for a page without an outside scores strip (an album, an episode,
- * an audiobook): the server's score, then yours
+ * the server's score for a page without an outside scores strip (an
+ * album, an episode, an audiobook). your own rating is the Rate button
+ * with the main buttons (ratings/rate-sheet.tsx)
  */
-export function HeroRating({ kind, id, meta }: { kind: string; id: string; meta?: RateMeta }) {
+export function HeroRating({ kind, id }: { kind: string; id: string; meta?: RateMeta }) {
   return (
     <div className={r.heroRow}>
       <div className={s.ratings}>
         <ServerScore kind={kind} id={id} />
       </div>
-      <YourRating kind={kind} id={id} meta={meta} />
     </div>
   );
 }

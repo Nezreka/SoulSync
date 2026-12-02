@@ -44,7 +44,7 @@ import { sortTitles } from '../../-lib/video';
 import { rateFor } from '../context-menu';
 import { ownsArrow } from '../use-spatial-nav';
 import { albumFinished, RatePromptHost, showRatePrompt } from './rate-prompt';
-import { openRateSheet, RateSheetHost, closeRateSheet } from './rate-sheet';
+import { closeRateSheet, halfText, openRateSheet, RateButton, RateSheetHost } from './rate-sheet';
 import {
   barHeights,
   Distribution,
@@ -516,7 +516,8 @@ describe('the wiring', () => {
     expect(menu).toMatch(
       /key: 'rate',\s+label: 'Rate…',[\s\S]{0,80}run: \(\) => openRateSheet\(rate\)/,
     );
-    expect(menu).toMatch(/const rate = social \? rateFor\(target, info\) : null;/);
+    // anywhere but a title page's own ⋯ (that page has Rate with its main buttons)
+    expect(menu).toMatch(/const rate = social && !target\.page \? rateFor\(target, info\) : null;/);
     expect(shell).toMatch(/^\s*<RateSheetHost \/>\s*$/m);
     expect(shell).toMatch(/^\s*<RatePromptHost \/>\s*$/m);
   });
@@ -566,5 +567,69 @@ describe('arrow keys on the stars', () => {
   it('the remote navigation asks before taking an arrow', async () => {
     const src = (await import('../use-spatial-nav.ts?raw')).default;
     expect(src).toMatch(/^\s*if \(ownsArrow\(active, dir\)\) return;\s*$/m);
+  });
+});
+
+describe('Rate with the main buttons', () => {
+  const rated = (rating: number | null, rate = true) => ({
+    rating,
+    server: { average: null, count: 0, distribution: {} },
+    reviews: 0,
+    can: { rate, review: rate, words: rate, moderate: false },
+  });
+
+  it('says ½ stars the short way', () => {
+    expect(halfText(4.5)).toBe('4½');
+    expect(halfText(4)).toBe('4');
+    expect(halfText(0.5)).toBe('½');
+  });
+
+  it('reads Rate until you rate, then your stars, and opens the sheet', async () => {
+    api.get.mockResolvedValue(rated(null));
+    const { unmount } = wrap(
+      <>
+        <RateButton kind="movie" id="7" meta={{ title: 'Heat' }} />
+        <RateSheetHost />
+      </>,
+    );
+    const btn = await screen.findByRole('button', { name: 'Rate Heat' });
+    expect(btn.textContent).toBe('☆Rate');
+    fireEvent.click(btn);
+    expect(await screen.findByRole('dialog', { name: 'Rate Heat' })).toBeTruthy();
+    act(() => closeRateSheet());
+    unmount();
+    api.get.mockResolvedValue(rated(4.5));
+    wrap(<RateButton kind="movie" id="7" meta={{ title: 'Heat' }} />);
+    const set = await screen.findByRole('button', { name: /Your rating: 4.5 stars/ });
+    expect(set.textContent).toBe('★4½');
+    expect(set.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('is not there for the guest', async () => {
+    api.get.mockResolvedValue(rated(null, false));
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <RateButton kind="movie" id="7" meta={{ title: 'Heat' }} />
+      </QueryClientProvider>,
+    );
+    await vi.waitFor(() =>
+      expect(qc.getQueryState(['player', 'rating', 'movie', '7'])?.status).toBe('success'),
+    );
+    expect(container.innerHTML).toBe('');
+  });
+
+  it('sits beside Watchlist on the film and show pages, and the hero has no second star row', async () => {
+    const movie = (await import('../../movies/$movieId.tsx?raw')).default;
+    const show = (await import('../../tv/$showId.tsx?raw')).default;
+    expect(movie).toMatch(/<WatchlistButton kind="movie" id=\{id\} \/>\s*<RateButton kind="movie"/);
+    expect(show).toMatch(/<WatchlistButton kind="show" id=\{id\} \/>\s*<RateButton kind="show"/);
+    for (const src of [movie, show]) expect(src).not.toMatch(/<YourRating/);
+    for (const page of [
+      '../../music/album.$albumId.tsx?raw',
+      '../../audiobooks/$asin.tsx?raw',
+      '../../tv/$showId_.episode.$episodeId.tsx?raw',
+    ])
+      expect((await import(/* @vite-ignore */ page)).default).toMatch(/<RateButton\s/);
   });
 });

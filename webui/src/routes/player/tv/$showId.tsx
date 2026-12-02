@@ -41,8 +41,9 @@ import { Art, Badge, Hero, HScroll, PlayButton, VerdictBadge, styles as s } from
 import { CrewList, mergeCrew, NetworkLink, VideoGenreLinks } from '../-ui/links';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
 import { playItems } from '../-ui/playback/use-player';
+import { RateButton } from '../-ui/ratings/rate-sheet';
 import { ServerReviews } from '../-ui/ratings/reviews-section';
-import { ServerScore, YourRating } from '../-ui/ratings/title-rating';
+import { ServerScore } from '../-ui/ratings/title-rating';
 import { useSections } from '../-ui/sections';
 import { BackgroundTrailer, TrailerButton } from '../-ui/trailer';
 import {
@@ -602,7 +603,6 @@ function ShowPage() {
               {show.status ? <Badge>{ended ? 'Ended' : 'Still airing'}</Badge> : null}
             </div>
             <Ratings d={show} extra={<ServerScore kind="show" id={String(id)} />} />
-            <YourRating kind="show" id={String(id)} meta={{ title: show.title }} />
           </>
         }
         overview={show.overview}
@@ -622,6 +622,7 @@ function ShowPage() {
               why="There are no episodes on disk yet."
             />
             <WatchlistButton kind="show" id={id} />
+            <RateButton kind="show" id={String(id)} meta={{ title: show.title }} />
             <TrailerButton kind="show" id={id} />
             <MoreButton
               label={show.title}
@@ -725,11 +726,10 @@ function ShowPage() {
                   </span>
                   <span className={s.seasonHeadActions}>
                     {current.id ? (
-                      <YourRating
+                      <RateButton
                         kind="season"
                         id={String(current.id)}
-                        size={18}
-                        label="Rate season"
+                        small
                         meta={{
                           title:
                             current.season_number === 0

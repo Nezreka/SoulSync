@@ -10,6 +10,7 @@ import { MoreButton } from '../-ui/context-menu';
 import { Empty, Hero, PlayButton, styles as s } from '../-ui/kit';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
 import { getEngine, playItems, usePlayer } from '../-ui/playback/use-player';
+import { RateButton } from '../-ui/ratings/rate-sheet';
 import { ServerReviews } from '../-ui/ratings/reviews-section';
 import { HeroRating } from '../-ui/ratings/title-rating';
 import { useSections } from '../-ui/sections';
@@ -102,6 +103,15 @@ function BookPage() {
                 onPlay={() => playItems([bookItem(book)], 0, { startAt: 0 })}
               />
             ) : null}
+            <RateButton
+              kind="audiobook"
+              id={asin}
+              meta={{
+                title: book.title,
+                subtitle: book.author ?? null,
+                href: `/player/audiobooks/${asin}`,
+              }}
+            />
             <MoreButton
               label={book.title}
               heroClassName={s.btn}

@@ -15,6 +15,7 @@ import { DetailLayout, InfoPanel, Section } from '../-ui/detail';
 import { Art, Badge, Hero, PlayButton, PlayerLink, VerdictBadge, styles as s } from '../-ui/kit';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
 import { playItems } from '../-ui/playback/use-player';
+import { RateButton } from '../-ui/ratings/rate-sheet';
 import { ServerReviews } from '../-ui/ratings/reviews-section';
 import { HeroRating } from '../-ui/ratings/title-rating';
 import { useSections } from '../-ui/sections';
@@ -175,6 +176,11 @@ function EpisodePage() {
               label={resumePos !== undefined ? 'Resume' : 'Play'}
               onPlay={owned ? () => playThis() : undefined}
               why="This episode isn't in your library yet."
+            />
+            <RateButton
+              kind="episode"
+              id={String(ep.id)}
+              meta={{ title: ep.title || code, subtitle: show.title }}
             />
             {prev ? (
               <PlayerLink

@@ -10,6 +10,7 @@ import { useSyncExternalStore } from 'react';
 
 import type { RateKind, RateMeta } from './ratings-api';
 
+import { styles as k } from '../kit';
 import { Sheet } from '../sheet';
 import { ratingQuery, starsText } from './ratings-api';
 import r from './ratings.module.css';
@@ -100,4 +101,52 @@ function RateSheet({ ask }: { ask: RateAskSheet }) {
 export function RateSheetHost() {
   const ask = useAsk();
   return ask ? <RateSheet key={`${ask.kind}:${ask.id}`} ask={ask} /> : null;
+}
+
+/** 4.5 -> "4½", 0.5 -> "½", 4 -> "4" */
+export function halfText(v: number): string {
+  const whole = Math.floor(v);
+  return `${whole || ''}${v % 1 ? '½' : ''}`;
+}
+
+/**
+ * Rate, with the main buttons on a title page (beside Watchlist). it says
+ * your rating once there is one ("★ 4½") and opens the star sheet. the
+ * guest gets no button
+ */
+export function RateButton({
+  kind,
+  id,
+  meta,
+  small,
+}: {
+  kind: RateKind;
+  id: string;
+  meta: RateMeta & { title: string };
+  /** a row's quieter pill (a season's head), not a hero button */
+  small?: boolean;
+}) {
+  const q = useQuery(ratingQuery(kind, id));
+  if (!q.data?.can.rate) return null;
+  const v = q.data.rating;
+  return (
+    <button
+      type="button"
+      className={small ? k.filterPill : k.btn}
+      aria-pressed={!!v}
+      aria-label={v ? `Your rating: ${starsText(v)} stars. Change it` : `Rate ${meta.title}`}
+      title={v ? 'Your rating. Click to change it.' : 'Rate it'}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openRateSheet({ kind, id, meta });
+      }}
+      data-nav
+    >
+      <span className={r.rateBtnStar} data-on={v ? 'true' : undefined} aria-hidden="true">
+        {v ? '★' : '☆'}
+      </span>
+      {v ? halfText(v) : small ? 'Rate season' : 'Rate'}
+    </button>
+  );
 }

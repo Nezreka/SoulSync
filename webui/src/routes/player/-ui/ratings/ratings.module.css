@@ -693,3 +693,15 @@
   padding: calc(var(--u) * 0.6) 0 calc(var(--u) * 0.4);
   text-align: center;
 }
+
+/* ── the Rate button beside Watchlist ──────────────────────────────── */
+
+.rateBtnStar {
+  margin-right: 0.3em;
+  font-size: 1.05em;
+  line-height: 1;
+}
+
+.rateBtnStar[data-on='true'] {
+  color: var(--gold);
+}
