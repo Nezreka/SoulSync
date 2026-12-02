@@ -301,6 +301,8 @@ _INDEXES = (
     "CREATE INDEX IF NOT EXISTS idx_lib2_albums_type ON lib2_albums(album_type)",
     "CREATE INDEX IF NOT EXISTS idx_lib2_albums_legacy ON lib2_albums(legacy_album_id)",
     "CREATE INDEX IF NOT EXISTS idx_lib2_albums_origin ON lib2_albums(origin)",
+    # the release calendar reads a window of days (core/library2/release_calendar)
+    "CREATE INDEX IF NOT EXISTS idx_lib2_albums_release_date ON lib2_albums(release_date)",
     # imports on the soulsync media server look the album up by these, once
     # per track inside the import transaction (album_grouping, side_effects):
     # unindexed that was a full table scan per downloaded track

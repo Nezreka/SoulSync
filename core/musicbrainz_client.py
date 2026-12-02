@@ -12,6 +12,8 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 from core.http_error_status import http_error_status
 from utils.logging_config import get_logger
 
+_UUID_RE = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+
 logger = get_logger("musicbrainz_client")
 
 # Lucene query-syntax characters that must be backslash-escaped when a
@@ -789,6 +791,23 @@ class MusicBrainzClient:
         except Exception as e:
             logger.error(f"Error browsing releases for recording {recording_mbid}: {e}")
             return []
+
+    def search_release_groups_by_artists(self, artist_mbids, first_date: str, last_date: str,
+                                         *, limit: int = 100, offset: int = 0) -> Dict[str, Any]:
+        """Albums, EPs and singles by any of ``artist_mbids`` first released
+        between two days (YYYY-MM-DD), one search for many artists (the music
+        release calendar). ``{count, release-groups}``; raises on a failed
+        request so a sweep can tell "nothing out" from "couldn't ask"."""
+        ids = [str(m).strip().lower() for m in (artist_mbids or []) if _UUID_RE.match(str(m).strip().lower())]
+        if not ids:
+            return {"count": 0, "release-groups": []}
+        query = (f"arid:({' OR '.join(ids)}) AND firstreleasedate:[{first_date} TO {last_date}] "
+                 "AND (primarytype:album OR primarytype:ep OR primarytype:single)")
+        response = self._get("/release-group", params={
+            "query": query, "fmt": "json", "limit": max(1, min(int(limit), 100)), "offset": max(0, int(offset))})
+        response.raise_for_status()
+        data = response.json() or {}
+        return {"count": int(data.get("count") or 0), "release-groups": data.get("release-groups") or []}
 
     def search_labels(self, label_name: str, limit: int = 10) -> List[Dict[str, Any]]:
         """Search record labels by name (labels feature). Each hit has `id`

@@ -3822,6 +3822,32 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             return jsonify({"success": True, "retried": retried, "draining": True,
                             "started": started, **outbox_status(conn)})
 
+    def _release_sweep(force: bool = False) -> bool:
+        from core.library2.release_sweep import start_if_stale
+        from core.musicbrainz_service import get_musicbrainz_service
+        return start_if_stale(_conn, lambda: get_musicbrainz_service().mb_client, force=force)
+
+    @_route("/api/library/v2/release-calendar", methods=["GET"])
+    def lib2_release_calendar():
+        """Your artists' releases in a window of days (core/library2/release_calendar).
+        Opening it starts the day's MusicBrainz sweep when the last is old."""
+        from core.library2.release_calendar import read_window
+        from core.library2.release_sweep import status
+        started = _release_sweep()
+        with closing(_conn()) as conn:
+            payload = read_window(conn, start=request.args.get("start"),
+                                  days=request.args.get("days", 7),
+                                  scope=str(request.args.get("scope") or "all"))
+            sweep = status(conn)
+        if started:
+            sweep["running"] = True
+        return jsonify({"success": True, **payload, "sweep": sweep})
+
+    @_route("/api/library/v2/release-calendar/refresh", methods=["POST"])
+    def lib2_release_calendar_refresh():
+        """Ask MusicBrainz about your artists now."""
+        return jsonify({"success": True, "started": _release_sweep(force=True)})
+
     @_route("/api/library/v2/<entity>/<int:eid>/monitor", methods=["POST"])
     def lib2_set_monitored(entity, eid):
         return _apply_monitor(
