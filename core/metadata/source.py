@@ -1843,7 +1843,10 @@ def _apply_metadata_reference(metadata: dict, reference: dict) -> None:
     # reference does, the import's list is the fuller one, so it stays (#2388)
     ref_artists = [a for a in (reference.get('artists_list') or []) if a] or (
         [reference['track_artist']] if reference.get('track_artist') else [])
-    keep_import_artists = bool(ref_artists) and _names_cover(
+    # an artist the user set by hand stays theirs: a re-download must not
+    # bring back a guest they took off
+    hand_set = set(reference.get('_manual_fields') or {}) & {'track_artist', 'artists_list'}
+    keep_import_artists = bool(ref_artists) and not hand_set and _names_cover(
         metadata.get('_artists_list') or [], ref_artists)
     for key, ref_key in (('title', 'title'), ('artist', 'track_artist'), ('album', 'album_title'),
                          ('album_artist', 'artist_name')):

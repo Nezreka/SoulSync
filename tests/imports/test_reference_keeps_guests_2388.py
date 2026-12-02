@@ -97,3 +97,13 @@ def test_a_full_reference_writes_one_entry_per_artist():
         meta, {"track_artist": "A; B", "artists_list": ["A", "B"]})
     assert meta["artist"] == "A; B"
     assert meta["_artists_list"] == ["A", "B"]
+
+
+def test_a_hand_set_artist_does_not_get_its_guest_back():
+    # the user took TAKUMA off by hand: a re-download keeps their edit
+    meta = {"title": "t", "artist": "A; B", "_artists_list": ["A", "B"],
+            "track_number": 1, "disc_number": 1}
+    src_module._apply_metadata_reference(
+        meta, {"track_artist": "A", "artists_list": ["A"],
+               "_manual_fields": {"track_artist": "A; B"}})
+    assert meta["artist"] == "A" and meta["_artists_list"] == ["A"]
