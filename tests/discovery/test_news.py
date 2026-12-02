@@ -602,7 +602,7 @@ def test_watchlist_and_played_stories_land_in_the_inbox_library_ones_dont(tmp_pa
     [item] = inbox.list_items(d, 1)
     assert (item["kind"], item["title"], item["artist_name"]) == (
         "artist_news", "Taylor Swift breaks a record", "Taylor Swift")
-    assert item["payload"]["source"] == "Wire" and item["payload"]["url"] == "https://s.test/1"
+    assert item["payload"]["site"] == "Wire" and item["payload"]["url"] == "https://s.test/1"
     assert item["payload"]["summary"] == "all of them"
     # a refresh never resets a state someone chose
     inbox.set_state(d, 1, item["id"], "dismissed")

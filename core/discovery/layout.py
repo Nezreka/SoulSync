@@ -25,7 +25,7 @@ ZONE_LABELS = {
     'tools': 'Explore & Build',
 }
 
-# All 22 sections, in default page order (zone by zone, matching the page).
+# All 24 sections, in default page order (zone by zone, matching the page).
 SECTION_IDS = (
     # for-you: the most personal rows lead, then the dial and its targets
     'your-mixes-section',
@@ -38,6 +38,7 @@ SECTION_IDS = (
     # new-missing: the network's charts, fresh releases and collection gaps
     'sin-charts',
     'top-charts',
+    'music-news',
     'recent-releases',
     'cache-genre-releases',
     'seasonal-albums-section',
@@ -68,6 +69,7 @@ DEFAULT_ZONE = {
     'discover-bylt-sections': 'for-you',
     'sin-charts': 'new-missing',
     'top-charts': 'new-missing',
+    'music-news': 'new-missing',
     'recent-releases': 'new-missing',
     'cache-genre-releases': 'new-missing',
     'seasonal-albums-section': 'new-missing',

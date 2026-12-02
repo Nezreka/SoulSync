@@ -91,6 +91,7 @@ describe('shellRouteManifest', () => {
       'calendar',
       'releases',
       'charts',
+      'news',
       'player',
     ]);
     // Sync was the 13th and last big music page; Settings went React last

@@ -2672,7 +2672,7 @@ def discover_news_save(story_id):
                                 title=story["title"], artist_name=artist, image_url=story["image"] or '',
                                 item_date=(story["published"] or '')[:10],
                                 payload={'url': story["link"], 'provider': 'music-news',
-                                         'source': story["source"]["name"], 'summary': story["summary"] or None},
+                                         'site': story["source"]["name"], 'summary': story["summary"] or None},
                                 state='saved')
         ok = bool(item_id) and _inbox.set_state(db, pid, item_id, 'saved')
         return jsonify({"success": ok})

@@ -292,7 +292,7 @@ dicts: ``title`` (required), ``url``, ``published_at`` (or ``date``),
 A provider with a ``for_profile(database, profile_id)`` attribute is asked
 once for the whole profile instead, and each item also names its
 ``artist_name`` (required), and may carry a stable ``key`` and a ``source``
-(the site). None from it means it's off."""
+(the site, stored as payload ``site``). None from it means it's off."""
 
 _news_providers: Dict[str, NewsProvider] = {}
 _news_guard = threading.Lock()
@@ -362,7 +362,7 @@ def collect_news(database, profile_id: int,
                               title=news['title'], artist_name=artist,
                               image_url=news['image_url'], item_date=news['published'],
                               payload={'url': news['url'], 'provider': provider_name,
-                                       'source': news['source'] or None,
+                                       'site': news['source'] or None,
                                        'summary': news['summary'] or None}):
                         added += 1
                 continue

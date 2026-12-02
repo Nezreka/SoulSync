@@ -52,6 +52,12 @@ describe('inboxWhen', () => {
     const news = (d: string) => inboxWhen(item({ kind: 'artist_news', item_date: d }), TODAY);
     expect(news('2026-08-20')).toBe('News · Aug 20');
     expect(news('')).toBe('News');
+    const fromSite = item({
+      kind: 'artist_news',
+      item_date: '2026-08-20',
+      payload: { site: 'Pitchfork' },
+    });
+    expect(inboxWhen(fromSite, TODAY)).toBe('Pitchfork · Aug 20');
     expect(inboxKindLabel('artist_news')).toBe('Artist news');
     expect(isRelease(item({ kind: 'artist_news' }))).toBe(false);
   });
