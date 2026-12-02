@@ -8,6 +8,7 @@
  * the backend predates the port and is not being re-contracted here.
  */
 
+import type { PlaylistSharing } from '../../features/playlists/user-playlists';
 import type { ExportJob, ExportMode, ExportStartResponse } from './-sync.export';
 import type { SyncHistoryEntry, SyncHistoryResyncTrack } from './-sync.history';
 import type { MirrorPayload } from './-sync.import';
@@ -479,8 +480,15 @@ export async function fetchSourcePlaylistsStates(
 /* ── Mirrored playlists (stats-automations.js) ────────────────────────────── */
 
 /** GET /api/mirrored-playlists (loadMirroredPlaylists, 500-524). */
-export async function fetchMirroredPlaylists(): Promise<Record<string, unknown>[]> {
-  const data = await readJson<unknown>(await fetch('/api/mirrored-playlists'));
+/** includeShared: My Playlists also lists the ones other profiles shared with you */
+export async function fetchMirroredPlaylists(
+  includeShared = false,
+): Promise<Record<string, unknown>[]> {
+  const data = await readJson<unknown>(
+    await fetch(
+      includeShared ? '/api/mirrored-playlists?include_shared=1' : '/api/mirrored-playlists',
+    ),
+  );
   if (!Array.isArray(data)) {
     const err = (data as { error?: string } | null)?.error;
     throw new Error(err || 'Failed to load mirrored playlists');
@@ -545,6 +553,10 @@ export interface MirroredPlaylistDetail {
     source_track_id?: string;
     /** when it joined the playlist; null for rows from before that was kept */
     added_at?: string | null;
+    /** the profile that put it there (a shared playlist shows their face) */
+    added_by_profile_id?: number | null;
+    /** hidden from this profile (an explicit song on a playlist shared with a kids profile) */
+    hidden?: 'explicit';
     status?: MirroredTrackStatus;
     server_placement?: ServerPlacement | null;
     server_placement_with?: string;
@@ -555,6 +567,14 @@ export interface MirroredPlaylistDetail {
   placement_counts?: Partial<Record<ServerPlacement, number>>;
   /** the active media server, for "not on the Jellyfin playlist" */
   server_type?: string | null;
+  /** your role on it: absent or owner when it's yours */
+  my_role?: 'owner' | 'editor' | 'viewer';
+  /** who's on it and the latest few changes (a user playlist only) */
+  sharing?: Pick<PlaylistSharing, 'me' | 'owner' | 'members' | 'activity'>;
+  /** songs hidden from this profile (explicit, on a playlist shared with it) */
+  hidden_count?: number;
+  /** "don't count plays from this playlist" */
+  private_plays?: boolean;
   /** tracks the detail's library check should look at: unchecked, plus its
       own misses old enough to ask again (#1910) */
   library_check_due?: number;

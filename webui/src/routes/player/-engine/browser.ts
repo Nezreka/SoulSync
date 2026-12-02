@@ -370,6 +370,7 @@ async function listened(item: PlayItem, duration: number | null): Promise<number
           album: item.parentTitle ?? '',
         },
         duration_ms: duration ? Math.round(duration * 1000) : 0,
+        ...(item.playlistId ? { context: { type: 'playlist', id: item.playlistId } } : {}),
       },
     })
     .json<{ play_id?: number | null }>();

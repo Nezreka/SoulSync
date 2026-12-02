@@ -32,6 +32,9 @@ export function playlistItems(
       duration: x.duration_ms ? x.duration_ms / 1000 : null,
       parentId: x.album_id ? String(x.album_id) : undefined,
       parentTitle: x.album || undefined,
+      // a real playlist (not a discover one, id 0): the server checks its
+      // "don't count plays" switch when the song is logged
+      ...(p.id ? { playlistId: p.id } : {}),
     }));
 }
 
