@@ -4944,6 +4944,7 @@ def handle_settings():
                 _auth_err = check_auth_settings(_sec_in)
                 if _auth_err:
                     return jsonify({"success": False, "error": _auth_err}), 400
+            _login_before = bool(config_manager.get('security.require_login', False))
             if _sec_in.get('require_login') and not config_manager.get('security.require_login', False):
                 if not get_database().profile_has_password(1):
                     return jsonify({"success": False,
@@ -5144,6 +5145,16 @@ def handle_settings():
             # Invalidate status cache so next poll reflects new settings (e.g. fallback source change)
             invalidate_metadata_status_caches()
             resp_data = {"success": True, "message": "Settings saved successfully."}
+            # the guest follows sign-in: off when it goes on, offered back when
+            # it goes off (core/guest.py)
+            if isinstance(_sec_in, dict) and 'require_login' in _sec_in:
+                try:
+                    from core.guest import follow_login_mode
+                    resp_data.update(follow_login_mode(
+                        get_database(), before=_login_before,
+                        after=bool(config_manager.get('security.require_login', False))))
+                except Exception as _guest_err:  # noqa: BLE001 - the setting saved either way
+                    logger.warning("guest didn't follow sign-in: %s", _guest_err)
             if settings_warnings:
                 resp_data["warnings"] = settings_warnings
             return jsonify(resp_data)

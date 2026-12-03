@@ -18,6 +18,7 @@ let store: SettingsStore;
 let posted: SettingsPayload[];
 let calls: Array<{ url: string; method: string; body?: unknown }>;
 let admin: Record<string, unknown>;
+let others: Array<Record<string, unknown>>;
 
 beforeEach(() => {
   const sink: SettingsPayload[] = [];
@@ -31,6 +32,7 @@ beforeEach(() => {
   });
   calls = [];
   admin = { is_admin: true, has_pin: false, has_password: false, has_recovery: false };
+  others = [];
   vi.stubGlobal(
     'fetch',
     vi.fn((url: string, init?: RequestInit) => {
@@ -38,7 +40,8 @@ beforeEach(() => {
       const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined;
       calls.push({ url, method, body });
       let data: unknown = { success: true };
-      if (url === '/api/profiles') data = { profiles: [{ id: 2, is_admin: false }, admin] };
+      if (url === '/api/profiles')
+        data = { profiles: [{ id: 2, is_admin: false }, admin, ...others] };
       else if (url === '/api/auth/oidc/available')
         data = { callback_url: 'http://example.test/api/auth/oidc/callback' };
       return Promise.resolve({ ok: true, json: () => Promise.resolve(data) } as Response);
@@ -53,7 +56,12 @@ afterEach(async () => {
   await act(() => store.flush());
   vi.unstubAllGlobals();
   vi.useRealTimers();
-  for (const k of ['showToast', 'initOidcAdminStatus', 'refreshOidcOnlySettingsStatus'])
+  for (const k of [
+    'showToast',
+    'initOidcAdminStatus',
+    'refreshOidcOnlySettingsStatus',
+    'showConfirmDialog',
+  ])
     delete shell[k];
 });
 
@@ -384,5 +392,76 @@ describe('the auth upgrades', () => {
     fireEvent.change(pick, { target: { value: '30' } });
     await act(() => store.flush());
     expect(saved().security).toMatchObject({ step_up_minutes: 30 });
+  });
+});
+
+describe('the guest follows sign-in', () => {
+  type Ask = { title?: string; confirmText?: string };
+  const answer = (yes: boolean) => {
+    const asked: Ask[] = [];
+    shell.showConfirmDialog = vi.fn((opts?: Ask) => {
+      if (opts) asked.push(opts);
+      return Promise.resolve(yes);
+    });
+    return asked;
+  };
+
+  it('turning sign-in on with Guest on asks first, then saves it', async () => {
+    admin.has_password = true;
+    others = [{ id: 9, name: 'Guest', is_guest: true, disabled: false }];
+    const asked = answer(true);
+    section();
+    await loaded();
+    await act(async () => {
+      fireEvent.click(el('security-require-login'));
+    });
+    await waitFor(() => expect(saved().security?.require_login).toBe(true));
+    expect(asked.map((a) => a.confirmText)).toEqual(['Turn off Guest and require sign-in']);
+  });
+
+  it('a no leaves sign-in off', async () => {
+    admin.has_password = true;
+    others = [{ id: 9, name: 'Guest', is_guest: true, disabled: false }];
+    answer(false);
+    section();
+    await loaded();
+    await act(async () => {
+      fireEvent.click(el('security-require-login'));
+    });
+    await act(() => store.flush());
+    expect(saved().security?.require_login).toBeUndefined();
+  });
+
+  it('with no guest on, sign-in just turns on', async () => {
+    admin.has_password = true;
+    others = [{ id: 9, name: 'Guest', is_guest: true, disabled: true }];
+    const asked = answer(true);
+    section();
+    await loaded();
+    await act(async () => {
+      fireEvent.click(el('security-require-login'));
+    });
+    await waitFor(() => expect(saved().security?.require_login).toBe(true));
+    expect(asked).toEqual([]);
+  });
+
+  it('turning sign-in off offers Guest back, after the save lands', async () => {
+    admin.has_password = true;
+    others = [{ id: 9, name: 'Guest', is_guest: true, disabled: true }];
+    const asked = answer(true);
+    section();
+    await loaded({ security: { require_login: true } });
+    await act(async () => {
+      fireEvent.click(el('security-require-login'));
+    });
+    await waitFor(() =>
+      expect(calls.find((c) => c.url === '/api/profiles/9')).toEqual({
+        url: '/api/profiles/9',
+        method: 'PUT',
+        body: { disabled: false },
+      }),
+    );
+    expect(saved().security?.require_login).toBe(false);
+    expect(asked.map((a) => a.confirmText)).toEqual(['Turn on Guest']);
   });
 });
