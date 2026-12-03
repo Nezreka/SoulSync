@@ -174,6 +174,17 @@ def release_tags(release, album_artist_names=None):
     return tags
 
 
+#: the tags that name one release (one pressing of an album), not the song:
+#: what an edition switch rewrites, and takes out when the new release has
+#: none. ALBUMARTISTSORT and the artist ids follow the credit, not the pressing
+RELEASE_TAGS = (
+    "MUSICBRAINZ_RELEASE_ID", "MUSICBRAINZ_RELEASEGROUPID", "MUSICBRAINZ_ALBUMCOMMENT",
+    "MUSICBRAINZ_RELEASETRACKID", "RELEASETYPE", "RELEASESTATUS", "RELEASECOUNTRY",
+    "BARCODE", "CATALOGNUMBER", "LABEL", "MEDIA", "ASIN", "SCRIPT",
+    "ORIGINALDATE", "ORIGINALYEAR",
+)
+
+
 # the tags with a frame or atom of their own (core/metadata/tagfields.py).
 # every other tag is an id or a custom value: its address comes from the id
 # maps in core/metadata/source.py, and failing that it is a freeform tag of

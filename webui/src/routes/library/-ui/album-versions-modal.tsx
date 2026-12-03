@@ -11,9 +11,14 @@ import type {
 import {
   applyLibraryV2AlbumVersion,
   fetchLibraryV2AlbumVersions,
+  fetchLibraryV2JobStatus,
   LIBRARY_V2_QUERY_KEY,
   previewLibraryV2AlbumVersion,
+  previewLibraryV2EditionRetag,
+  startLibraryV2EditionRetag,
+  undoLibraryV2EditionRetag,
 } from '../-library-v2.api';
+import { EditionRetagPanel } from './edition-retag-panel';
 import styles from './library-v2-page.module.css';
 import { LibraryToolDialog } from './tool-dialog';
 
@@ -98,6 +103,30 @@ function VersionGroup({
   );
 }
 
+/** What an edition retag run did, from its job result. */
+export interface EditionRetagOutcome {
+  written?: number;
+  failed?: number;
+  batch_id?: string;
+  skipped?: { name: string; why: string }[];
+  unmatched?: unknown[];
+  errors?: { name?: string; error?: string }[];
+}
+
+/** "Wrote 12 files. 1 left alone: changed since the preview." */
+export function describeEditionOutcome(r: EditionRetagOutcome): string {
+  const written = r.written ?? 0;
+  const parts = [`Wrote ${written} ${written === 1 ? 'file' : 'files'}.`];
+  const skipped = r.skipped ?? [];
+  if (skipped.length) {
+    const why = [...new Set(skipped.map((s) => s.why))].join(', ');
+    parts.push(`${skipped.length} left alone: ${why}.`);
+  }
+  if (r.failed)
+    parts.push(`${r.failed} couldn't be written: ${r.errors?.[0]?.error ?? 'tag write failed'}.`);
+  return parts.join(' ');
+}
+
 /** #2178: what a merge with one album does, in one line. */
 export function describeMerge(albumTitle: string, c: LibraryV2AlbumMergeCandidate): string {
   const files = `${c.owned_count} ${c.owned_count === 1 ? 'file' : 'files'}`;
@@ -141,6 +170,88 @@ export function AlbumVersionsModal({
     enabled: picked !== null,
     retry: false,
   });
+  // what the version does to the tags in your files, file by file
+  const retagPlan = useQuery({
+    queryKey: ['library-v2-edition-retag-preview', albumId, picked?.source, picked?.id],
+    queryFn: () =>
+      previewLibraryV2EditionRetag(
+        albumId,
+        picked ? { source: picked.source, id: picked.id } : undefined,
+      ),
+    enabled: picked !== null,
+    retry: false,
+  });
+  const [retagJob, setRetagJob] = useState<string | null>(null);
+  const [retagBusy, setRetagBusy] = useState(false);
+  const [retagError, setRetagError] = useState<string | null>(null);
+  const [undone, setUndone] = useState(false);
+  const job = useQuery({
+    queryKey: ['library-v2-edition-retag-job', retagJob],
+    queryFn: () => fetchLibraryV2JobStatus(retagJob as string),
+    enabled: retagJob !== null,
+    refetchInterval: (q) => (q.state.data && !q.state.data.running ? false : 1000),
+  });
+  const jobDone = Boolean(job.data && !job.data.running);
+  const outcome = (jobDone ? job.data?.result : null) as EditionRetagOutcome | null;
+
+  const confirmRetag = async () => {
+    const plan = retagPlan.data;
+    if (!picked || !plan || !plan.files.length) return;
+    const switching = !preview.data?.already_current;
+    const files = `${plan.files.length} ${plan.files.length === 1 ? 'file' : 'files'}`;
+    const message = [
+      switching
+        ? `Point ${albumTitle} at ${picked.title} (${versionFacts(picked)}) and write it into ${files}?`
+        : `Write ${picked.title} into ${files}?`,
+      "Track numbers, disc count, date and release tags change as listed. Files that can't be placed stay as they are.",
+      'You can undo the tags here or from Tools, Filled tags.',
+    ].join(' ');
+    const ok = window.showConfirmDialog
+      ? await window.showConfirmDialog({
+          title: switching ? 'Switch and retag' : 'Retag files',
+          message,
+          confirmText: switching ? 'Switch and retag' : 'Retag',
+        })
+      : false;
+    if (!ok) return;
+    setRetagBusy(true);
+    setRetagError(null);
+    try {
+      if (switching) {
+        await applyLibraryV2AlbumVersion(albumId, picked);
+        await queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
+        await queryClient.invalidateQueries({ queryKey: ['library-v2-album-versions', albumId] });
+      }
+      setRetagJob(await startLibraryV2EditionRetag(albumId, plan));
+    } catch (e) {
+      setRetagError((e as Error).message);
+    } finally {
+      setRetagBusy(false);
+    }
+  };
+
+  const undoRetag = async () => {
+    if (!outcome?.batch_id) return;
+    const ok = window.showConfirmDialog
+      ? await window.showConfirmDialog({
+          title: 'Undo retag',
+          message: `Put the tags of the ${outcome.written ?? 0} files back the way they were? The album keeps this version.`,
+          confirmText: 'Undo',
+        })
+      : false;
+    if (!ok) return;
+    try {
+      await undoLibraryV2EditionRetag(outcome.batch_id);
+      setUndone(true);
+      window.showToast?.(
+        'Putting the old tags back. Tools, Filled tags shows how far it got.',
+        'success',
+      );
+    } catch (e) {
+      setRetagError((e as Error).message);
+    }
+  };
+
   const apply = useMutation({
     mutationFn: (merge?: LibraryV2AlbumMergeCandidate) =>
       applyLibraryV2AlbumVersion(albumId, picked as LibraryV2AlbumVersion, merge?.id),
@@ -148,7 +259,7 @@ export function AlbumVersionsModal({
       window.showToast?.(
         merge
           ? `${albumTitle} and ${merge.title} are one album now. Rename / Organize puts the files in one folder.`
-          : `${albumTitle} now follows that version. Preview Retag writes it into your files.`,
+          : `${albumTitle} now follows that version. Its files keep their tags: Other versions, Retag files writes it into them.`,
         'success',
       );
       await queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
@@ -203,7 +314,32 @@ export function AlbumVersionsModal({
       }. Pick the edition your files are.`;
 
   const mergeWith = preview.data?.merge_with ?? [];
-  const footer = picked ? (
+  const retagFiles = retagPlan.data?.files.length ?? 0;
+  const footer = retagJob ? (
+    <div className={styles.modalActions}>
+      {outcome?.batch_id && outcome.written && !undone ? (
+        <button
+          type="button"
+          className={styles.btnGhost}
+          data-requires-write=""
+          onClick={() => void undoRetag()}
+        >
+          Undo
+        </button>
+      ) : null}
+      <button
+        type="button"
+        className={styles.btnPrimary}
+        disabled={!jobDone}
+        onClick={() => {
+          void queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
+          onClose();
+        }}
+      >
+        Done
+      </button>
+    </div>
+  ) : picked ? (
     <div className={styles.modalActions}>
       <button
         type="button"
@@ -226,6 +362,21 @@ export function AlbumVersionsModal({
             ? "Use this version's details"
             : 'Switch to this version'}
       </button>
+      {retagFiles && !mergeWith.length ? (
+        <button
+          type="button"
+          className={styles.btnPrimary}
+          data-requires-write=""
+          disabled={!preview.data || apply.isPending || retagBusy}
+          onClick={() => void confirmRetag()}
+        >
+          {retagBusy
+            ? 'Starting…'
+            : preview.data?.already_current
+              ? 'Retag files'
+              : 'Switch and retag files'}
+        </button>
+      ) : null}
       {mergeWith.map((c) => (
         <button
           key={c.id}
@@ -248,7 +399,27 @@ export function AlbumVersionsModal({
       footer={footer}
       onClose={onClose}
     >
-      {picked ? (
+      {retagJob ? (
+        <div className={styles.matchResults} aria-live="polite">
+          {!jobDone ? (
+            <div className={styles.inlineLoading}>
+              Writing tags… {job.data ? `${job.data.current} of ${job.data.total}` : ''}
+            </div>
+          ) : null}
+          {jobDone && job.data?.error ? (
+            <div className={styles.searchError}>{job.data.error}</div>
+          ) : null}
+          {outcome ? (
+            <div className={styles.matchResultExtra}>{describeEditionOutcome(outcome)}</div>
+          ) : null}
+          {undone ? (
+            <div className={styles.matchResultExtra}>
+              Undo started. The old tags are going back.
+            </div>
+          ) : null}
+          {retagError ? <div className={styles.searchError}>{retagError}</div> : null}
+        </div>
+      ) : picked ? (
         <div className={styles.matchResults}>
           {preview.isLoading ? (
             <div className={styles.inlineLoading}>Reading that version…</div>
@@ -274,6 +445,14 @@ export function AlbumVersionsModal({
                   your library. Switching moves it here.
                 </div>
               ) : null}
+              {retagPlan.isLoading ? (
+                <div className={styles.inlineLoading}>Reading your files…</div>
+              ) : null}
+              {retagPlan.isError ? (
+                <div className={styles.searchError}>{(retagPlan.error as Error).message}</div>
+              ) : null}
+              {retagError ? <div className={styles.searchError}>{retagError}</div> : null}
+              {retagPlan.data ? <EditionRetagPanel plan={retagPlan.data} /> : null}
               {preview.data.pairings.map((p, index) => (
                 <div
                   key={`${p.local_title}-${index}`}

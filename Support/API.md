@@ -2769,6 +2769,17 @@ With **Fill empty tags automatically** on (`metadata_enhancement.fill_empty_tags
 | `POST /api/repair/tag-fills/undo-run` | `{"run": "<batch_id>"}`. Undoes a whole run in the background (`202`); progress shows in `undo` |
 | `POST /api/repair/tag-fills/run` | Runs a fill pass on the repair worker's next idle moment (`202`); `400` when the setting is off |
 
+A run's `source` is `queue` (filled on its own), `job` (the Library Re-tag job) or `edition` (an album's edition written into its files, below).
+
+### Edition retag (web UI routes)
+
+Writes an album's edition into its files' tags. Both routes are admin only.
+
+| Route | What it does |
+|-------|--------------|
+| `POST /api/library/v2/albums/<id>/edition-retag/preview` | `{source, release_id}` for a version not pinned yet, `{}` for the album's pinned release. Writes nothing. Answers `{source, release_id, release_title, release_date, track_count, disc_count, release_token, files: [{file_id, track_id, name, title, matched_by, target: {title, track_number, disc_number}, changes: [{key, label, before, after}], token}], skipped: [{file_id, track_id, name, reason, why}], unmatched: [{track_id, title, files, reason}], unchanged, matched, owned, hand_tagged, tags_locked, notes}`. `matched_by` is `recording`, `isrc`, `position` (number and title together) or `title` (the only track with that name on each side); a file is never placed by number alone. An empty `after` means the tag comes out. `reason` is `read_only`, `outside_library`, `in_progress`, `recycled`, `hand_tagged`, `missing`, `unsupported`, `unreadable` or `changed`. `notes`: `musicbrainz_kept` (another source's edition while the album still links a MusicBrainz release: those tags stay), `hand_set_numbers`, `hand_set_year`. `400` with no pin, or when the tracklist can't be read |
+| `POST /api/library/v2/albums/<id>/edition-retag` | `{release_token, tokens: [...], sync_to_server: true}` from the preview, after the album is pinned to that release. A background job of kind `retag` (`{job_id}`; `409` while another retag runs); poll `GET /api/library/v2/jobs/status?job_id=`. Only the files whose token still matches are written (a file changed since is skipped as `changed`), and a release that changed since writes nothing. The default edition takes the new positions, track count, disc count and date. `result`: `{written, fields, failed, errors, skipped, unmatched, track_ids, positions_moved, batch_id, server_sync}`. Undo the run with `POST /api/repair/tag-fills/undo-run {"run": batch_id}` |
+
 ### ListenBrainz
 
 Browse cached ListenBrainz playlists and their tracks. Playlists are cached locally when SoulSync pulls recommendations from ListenBrainz.

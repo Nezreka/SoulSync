@@ -83,6 +83,24 @@ def read_tag_field(audio, field: str) -> Any:
     return read_tag(audio, field.upper(), get_mutagen_symbols())
 
 
+def read_tag_values(audio, field: str) -> List[str]:
+    """Every value of one field as text, [] when it is empty. A release tag
+    can hold several (two labels, two catalogue numbers); the rest read
+    through ``read_tag_field``."""
+    if audio is None or audio.tags is None:
+        return []
+    field = _FIELD_ALIASES.get(field, field)
+    if field in _clearable_release_tags():
+        from core.metadata import tagfields
+        from core.metadata.common import get_mutagen_symbols
+        from core.metadata.musicbrainz_tags import tag_field
+        values = tagfields.read_at(audio, get_mutagen_symbols(), tag_field(field))
+    else:
+        value = read_tag_field(audio, field)
+        values = value if isinstance(value, (list, tuple)) else [value]
+    return [str(v).strip() for v in values if v is not None and str(v).strip()]
+
+
 def set_tag_fields(audio, fields: Dict[str, Any]) -> List[str]:
     """Mutate only selected fields; the caller owns the atomic save."""
     if audio is None:
@@ -145,13 +163,21 @@ def set_tag_fields(audio, fields: Dict[str, Any]) -> List[str]:
     return written
 
 
-def write_tag_fields(file_path: str, fields: Dict[str, Any], *, cover_data=None) -> Dict[str, Any]:
-    """Atomically save selected fields, propagating integrity-check failures."""
+def write_tag_fields(file_path: str, fields: Dict[str, Any], *, cover_data=None,
+                     clear=()) -> Dict[str, Any]:
+    """Atomically save selected fields, propagating integrity-check failures.
+
+    ``clear`` names fields to take out in the same save: an edition switch
+    drops the old release's barcode or label when the new one has none. Only
+    a field this writer knows how to remove goes; the rest stay."""
     try:
         if os.path.splitext(file_path)[1].lower() not in SUPPORTED_EXTENSIONS:
             return {'success': False, 'error': 'Unsupported format'}
         audio = MutagenFile(file_path)
         written = set_tag_fields(audio, fields)
+        for key in clear or ():
+            if key not in fields and _clear_tag_field(audio, _FIELD_ALIASES.get(key, key)):
+                written.append(key)
         if cover_data:
             if not _embed_cover_art_data(audio, *cover_data):
                 return {'success': False, 'error': 'Cover art could not be embedded'}
@@ -164,6 +190,14 @@ def write_tag_fields(file_path: str, fields: Dict[str, Any], *, cover_data=None)
         return {'success': True, 'written_fields': written}
     except Exception as exc:
         return {'success': False, 'error': str(exc)}
+
+
+def _clearable_release_tags() -> frozenset:
+    """the release tags ``_clear_tag_field`` may remove: the MusicBrainz
+    release tags and each source's album id"""
+    from core.metadata.musicbrainz_tags import RELEASE_TAGS
+    from core.metadata.source import SOURCE_TAG_CONFIG
+    return frozenset(RELEASE_TAGS) | frozenset(t for t in SOURCE_TAG_CONFIG if t.endswith('_ALBUM_ID'))
 
 
 def _clear_tag_field(audio, field: str) -> bool:
@@ -189,6 +223,13 @@ def _clear_tag_field(audio, field: str) -> bool:
             audio.clear_pictures()
         else:
             drop('APIC', ['metadata_block_picture', 'coverart'], 'covr')
+        return True
+    if field in _clearable_release_tags():
+        # a tag that names one release (its id, barcode, label): an edition
+        # switch takes the old one's out, and its undo takes a new one out
+        from core.metadata.common import get_mutagen_symbols
+        from core.metadata.musicbrainz_tags import remove_tag
+        remove_tag(audio, field, get_mutagen_symbols())
         return True
     for kind, number_key, total_key in (('track', 'track_number', 'total_tracks'), ('disc', 'disc_number', 'total_discs')):
         frame, atom = ('TRCK', 'trkn') if kind == 'track' else ('TPOS', 'disk')
