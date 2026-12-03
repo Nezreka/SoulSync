@@ -1516,13 +1516,13 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
       'remote address domain tunnel port forward reachability reachable outside https tailscale',
   },
   {
-    label: 'Reach from anywhere',
+    label: 'Ways in without opening a port',
     tab: 'devices',
-    anchor: heading('Reach from anywhere'),
+    anchor: id('devices-ways-in'),
     file: 'devices/remote-access.tsx',
     hint: "why the app can't get in from outside, and two free ways around it",
     keywords:
-      'remote access outside away cgnat carrier nat port forward blocked isp tailscale tailnet magicdns cloudflare tunnel cloudflared reachable',
+      'reach from anywhere remote access outside away cgnat carrier nat port forward blocked isp tailscale tailnet magicdns cloudflare tunnel cloudflared reachable',
   },
   {
     id: 'setting:advanced:server-fingerprint',

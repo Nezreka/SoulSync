@@ -152,6 +152,7 @@ export function RemoteAccessCard({
           : 'Whether the app and your browser can get to this server away from home.'
       }
       data-testid="remote-access"
+      id="devices-ways-in"
       data-reach-ways=""
       actions={
         embedded ? undefined : (
