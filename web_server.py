@@ -658,8 +658,10 @@ def _inject_boot_profile():
     first frame (#2156). g.profile_id is None when signed out, locked or
     nobody's picked yet, and the page then waits for init.js."""
     from core.security.session_profile import boot_profile
+    from core.permissions import can as _can
     return {'boot_profile': boot_profile(getattr(g, 'profile_id', None),
-                                         lambda pid: get_database().get_profile(pid))}
+                                         lambda pid: get_database().get_profile(pid),
+                                         can=lambda perm: _can(None, perm))}
 
 # --- Flask Session Setup (for multi-profile support) ---
 import secrets as _secrets
@@ -25506,6 +25508,10 @@ app.register_blueprint(_bp_lbr())
 from api.server_activity import configure as _cfg_sa, create_blueprint as _bp_sa
 _cfg_sa(get_activity=get_activity)
 app.register_blueprint(_bp_sa())
+
+# the page shell's first GETs in one streamed request (webui/static/early-data.js)
+from api.early_batch import create_blueprint as _bp_eb
+app.register_blueprint(_bp_eb())
 
 from api.personalized import configure as _cfg_pz, create_blueprint as _bp_pz
 _cfg_pz(_build_personalized_manager=_build_personalized_manager)

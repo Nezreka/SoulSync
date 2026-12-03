@@ -76,6 +76,11 @@ jobs:
       - name: Build webui
         run: npm run build
 
+      # the bytes a cold page load downloads before it can draw, against
+      # webui/bundle-budget.json (5% slack on the total). see scripts/bundle-budget.mjs
+      - name: First-load byte budget
+        run: node scripts/bundle-budget.mjs
+
       # Audit §16.1: the generated route tree must be committed in sync with
       # the route files. A diff here means someone edited routes without
       # committing the regenerated webui/src/routeTree.gen.ts (or edited the
@@ -90,6 +95,37 @@ jobs:
 
       - name: Run tests
         run: npm test
+
+  # cold first loads of the main pages against a local server
+  # (tests/perf). it checks the shape of the load, not stopwatch times, so it
+  # doesn't flake on a slow runner: every early answer is used, and every
+  # page asks for its data before the scripts finish
+  webui-perf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: mcr.microsoft.com/playwright:v1.59.1-jammy
+      options: --ipc=host
+
+    defaults:
+      run:
+        working-directory: webui
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build webui
+        run: npm run build
+
+      - name: Cold load checks
+        run: npx playwright test -c playwright.perf.config.ts
+        env:
+          PERF_ASSERT: '1'
+          PERF_RUNS: '1'
 
   webui-visual:
     runs-on: ubuntu-latest

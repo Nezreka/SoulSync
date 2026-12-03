@@ -32,9 +32,21 @@ function viteAssets(placement: 'head' | 'body') {
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
   const entry = manifest['src/app/main.tsx'];
   if (placement === 'head') {
-    return (entry.css ?? [])
-      .map((css: string) => `<link rel="stylesheet" href="/static/dist/${css}">`)
-      .join('\n');
+    // core/webui/assets.py: modulepreload the entry and its static imports
+    const files: string[] = [];
+    const walk = (key: string) => {
+      const meta = manifest[key];
+      if (!meta || files.includes(meta.file)) return;
+      files.push(meta.file);
+      for (const child of meta.imports ?? []) walk(child);
+    };
+    walk('src/app/main.tsx');
+    return [
+      ...files.map((file) => `<link rel="modulepreload" href="/static/dist/${file}">`),
+      ...(entry.css ?? []).map(
+        (css: string) => `<link rel="stylesheet" href="/static/dist/${css}">`,
+      ),
+    ].join('\n');
   }
   return `<script type="module" src="/static/dist/${entry.file}"></script>`;
 }
