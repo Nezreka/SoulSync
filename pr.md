@@ -1,113 +1,87 @@
-# soulsync 3.7.1: `dev` -> `main`
+# soulsync 3.7.2: `dev` -> `main`
 
-**live tv, hardware transcoding, ai subtitles, sonic analysis, a social layer and the biggest player + app pass yet.** soulsync now tunes live tv from hdhomerun and m3u/iptv with a shared hls relay, timeshift buffer and dvr rules. video transcoding uses your actual gpu with segmented hls vod quality switching and hdr tonemapping, ai subtitles can generate, auto-sync and translate tracks, and music gets waveforms, bpm/key, sweet fades and sonic radio. the player grows plex-style title pages, play version, a guest profile, reactions while watching and "send to", and your phone can drive the tv. the android and shield tv app has a matching release (**0.6.0**) with picture in picture, widgets, android auto, play on and the social layer.
+**ratings and reviews, music news, charts and concerts near you, resume or start over, remote access behind cgnat, one-file backups and a lot of fixes.** everyone on your server can now rate and review what they watch and listen to. discover gets a row up top for discover, charts and news, plus shows near you. the player learns resume or start over, youtube progress and autoplay, richer person pages and collections as their own home and guide rows. servers behind cgnat get a guided way in through tailscale or a cloudflare tunnel, and a whole server backs up and restores from one file.
 
-## live tv and dvr
+## ratings and reviews
 
-- **hdhomerun, m3u/iptv and xmltv.** discover hdhomerun tuners on your network (or add by ip), connect m3u playlists and xmltv epg guides, and manage channel visibility, numbers and epg mapping.
-- **shared hls relay and timeshift.** one tuner stream is shared across everyone watching the same channel (enforcing your tuner count), with a rolling timeshift buffer so you can pause and rewind live tv.
-- **dvr rules.** schedule recordings by title or channel with new-only filtering, before/after padding, keep limits and scheduled epg refresh, landing straight in your tv or movie library.
-
-## transcoding, hls vod and trickplay
-
-- **hardware gpu transcoding.** probes the gpu that is actually present (nvenc, vaapi, qsv, videotoolbox), decodes and scales on the card, and falls back cleanly to cpu when a stream cannot be handled in hardware.
-- **segmented hls vod and quality switching.** switch between direct play, original (hls), 1080p, 720p, 480p and 360p on the fly, with automatic hdr-to-sdr tonemapping on sdr displays. a burst of seeks past a converted stream now starts one stream, not one per step.
-- **trickplay seek thumbnails.** generates and serves jellyfin-compatible `.trickplay` sprite sheets beside movies and episodes so scrubbing shows real frame previews.
-- **chapters and skip markers.** skip intro, recap, credits and commercial breaks (a button, skipped on its own with a way back, or never, per profile), plus a picture for every chapter of a movie or episode.
-
-## ai subtitles
-
-- **dedicated ai subtitle queue.** generate missing subtitles locally with whisper, guarded by vad and line shaping, right from the player or manager.
-- **auto-sync and translation.** auto-align out-of-sync `.srt` files with ffsubsync (preview before applying) and translate subtitle files to another language.
-
-## music analysis and loudness
-
-- **waveforms, bpm, key and sweet fades.** analyzes tracks for waveforms, tempo, camelot key and transition points, powering sonic similarity (track radio) and sonic adventure paths.
-- **volume levelling everywhere.** replaygain loudness levelling across playback, writing new measurements into files as replaygain tags.
-- **holiday music (#2332).** christmas and holiday tracks stay out of everyday mixes until they are in season, and holiday or rule-matched albums can route to a secondary folder.
-
-## reactions, send to and comments
-
-- **react while you watch.** 18 animated reactions (noto animated emoji, cc by 4.0). yours bursts up the screen; other people's float up the edge at the moment they made them, with their name. the busy moments become a ridge over the seek bar you can jump to. everyone's, only yours, or off, per profile.
-- **send to.** send anyone on the server a film, episode, song or album, or one moment in it ("the bank scene, 1:02:05"), with a note and a reaction. it lands in their notifications and on home under **sent to you**, opens at the moment, and they can answer with a reaction. you hear when they've watched it, unless they turn that off.
-- **comment threads.** comments take reactions and one level of replies, and the author hears about both.
-- **safe by default.** someone who can't watch a title (a rating limit, a hidden library) is left out of a send and named. a kid's profile sends no free text, and the guest takes no part.
+- **half stars on anything the player plays.** one rating per profile per title: movies, shows, seasons, episodes, albums, songs and audiobooks. songs and albums share the music apps' own stars, so a subsonic app's rating and the player's are the same one.
+- **reviews on your server.** a rating plus words, with spoiler and private switches, helpful taps, reactions and replies. title pages show the server's score beside the outside ones, how the stars fall (point at a column: "12 people gave 4★"), and your review on top.
+- **rate sits with the main buttons**, beside watchlist, on every title page. it reads "★ 4½" once you've rated. songs and albums get rate… in their menus, and the stars work on a keyboard and a tv remote.
+- **"how was it?" at the end.** small stars on the end screen when the credits start, never over the last scene, and a "rate it?" card after a film, episode, book or whole album. both fade after 30 seconds nobody uses them (touching, pointing or focusing holds the clock). never for youtube, the guest, a watch party, or anyone who said don't ask me.
+- **safe by default.** same visibility as comments, kids get stars only unless the admin allows words, guest reads only, and admins can take a shared review down.
+- **your ratings count in your taste.** 4 stars and up is a like for the artist, 2 and under counts against it, so mixes and stations hear it too.
+- **your ratings page** in the sidebar, my rating and server rating sorts on movies and tv, and a reviewed on your server row on home.
 
 ## the player
 
-- **plex-style title pages.** movie and show pages with scores, chips, reviews (every tmdb review now), extras and cleaner related rows, a title you don't own opens its own page, and a show page tells missing episodes from ones not aired yet.
-- **play version.** every copy of a title across your libraries, so you can pick the 4k or the other cut.
-- **the panel under the picture.** marks, comments, the season's episodes and the title page's rows, without leaving the video.
-- **a guest profile.** a built-in guest that watches and listens and keeps nothing: no history, no progress, no requests. off when login is required.
-- **play on.** your phone drives the tv app: play something there, pause, seek, skip, add it to up next, or bring what the tv plays back to the phone at the same spot.
-- **auto-play next and video playlists.** finishing an episode or collection movie automatically queues what is next, and you can build and play your own video playlists.
-- **two-way plex and jellyfin continue watching.** in-progress movies and episodes from plex or jellyfin merge into continue watching (with plex on deck next-up episodes, one per show), items finished elsewhere drop out, brief accidental taps don't count, and resume offsets + watched marks push back to plex and jellyfin.
-- **home.** watched checks on the rows, season posters on episode and youtube rows, overlay studio posters on recently added episodes, rows up to 50 items, and recently added music that shows at once.
-- **in-app trailers.** server-side trailer stream proxy plays trailers inside the native player on web, mobile and tv.
-- **search.** includes live channels, video playlists and music playlists, with a quick search endpoint and a shuffle of the whole library in a moment.
-- **fast discover mixes.** for-you and holiday mixes warm in the background (~120-250 ms instead of blocking).
+- **resume or start over.** a title you're partway through shows resume 42:10 and start over side by side. resuming shows a small "resumed at 42:10 · start over" chip for a few seconds, and a card's menu has play from beginning. start over keeps your old spot until you've really moved on, so tapping it by mistake doesn't wipe continue watching. a per-profile setting asks every time instead, and the next episode playing on its own resumes after 10 seconds when nobody answers.
+- **youtube like a show.** youtube cards show the watched bar and check, videos and whole channels can be marked watched, channel pages get an unwatched tab, and a finished video plays on into the channel's next one with the same up next card and autoplay setting as episodes. youtube counts as watched at 92%.
+- **person pages show everything.** up next for you from their work, every photo and the scenes they're tagged in, the filmography by department with sorts and filters, who they work with most, career at a glance, links out, request on titles you don't have, and follow.
+- **collections on home and in the guide.** every collection has show on home and show in guide switches. by default pinned and seasonal ones go to both, the trending charts go to home, and franchises and studios go to the guide. home also shows every collection now, not the last few edited, and the trending presets say movies or shows.
+- **report an issue from a title page.** movies, shows, seasons and episodes file into settings > issues, naming the copy it's about.
+- **one music queue across your devices.** music opens with "continue from <device>" when a phone, car or another browser left a queue, and one browser plays one thing at a time.
+- **now playing rests like a screen saver** after 45 s with no input and keeps the screen awake while music plays.
+- **audio sync is kept per file**, so fixing one copy's sync doesn't shift the next thing you watch.
+- **fixes.** continue watching opens a youtube video on its channel page at that video, the year sort on albums sorts by year, and a missing picture steps aside.
 
-## the soulsync player app (0.6.0)
+## discover
 
-a new release of the android and android tv (shield) app is out to match 3.7.1:
+- **discover, charts and news in one row up top.** each is its own page with its own link, and the sidebar keeps discover lit on all three. each can be hidden on its own.
+- **charts.** your country's most played songs and albums, top ten on discover and all 100 on /charts, with how each moved since yesterday, its peak and days on the chart. albums and switching countries no longer load forever.
+- **music news.** 72 music sites in 13 groups matched to your artists: for you and top stories, artist pages list their newest stories, and you can get a notification when an artist you watch is in the news. a site that fails is only called out after it keeps failing, not after one timeout.
+- **concerts near you.** one area search finds every show nearby by artists you watch, own, play or get recommended. it lives on discover's upcoming concerts shelf, see all opens the full page, and entering a city or zip shows results right away.
+- **further out.** artists one step past your recommendations, with a dial from safe to adventurous.
+- **blocked genres.** genres you never want recommended. music you own is never hidden.
+- **mix recipes** get never-these genres, deep cuts, new releases, recent listening, your country's chart, a set day and hour, one-tap starters and an automation action.
+- **release calendar** (/releases): your artists' releases, out lately and coming, on the calendar's month, week and agenda views.
 
-- **apk (always the newest):** https://github.com/Nezreka/soulsync-mobile-app/releases/latest
-- **repo:** https://github.com/Nezreka/soulsync-mobile-app
+## remote access and security
 
-what is new since 0.5.5:
-- **reactions, send to and comment threads**, the share card, and the sent to you row.
-- **play on**: drive the tv from your phone, add to its up next, or watch on this phone from where the tv is.
-- **picture in picture**, a now playing **widget**, a continue watching **widget**, long-press **shortcuts** and a **quick settings tile**.
-- **android auto**: your library, playlists and recent plays in the car, with album covers.
-- **the lock screen**: like and shuffle for music, a sharp cover, and videos in the shade and on the lock screen too.
-- **skip intro, recap and credits**, a sleep timer that keeps going with the sheet closed (with end of this one and a fade), and **voice search**.
-- **plex-style pages**: season view instead of episode pages, play version, the panel under the picture, who's watching on launch, the guest profile.
-- **youtube channels as shows** (years as seasons) on tv and phone.
-- **pair on the home network without connect.ssync.net**, and a renewed server certificate no longer unpairs a device.
-- **tv polish**: the sidebar never scrolls the page, back goes page, home, sidebar, leave, and a pile of focus fixes.
-- needs 3.7.1 on the server.
+- **reach from anywhere, even behind cgnat.** settings > devices says in plain words whether the outside can reach your server and why not (cgnat, a second router, no port open). when it can't, two free guided ways in with live checks: tailscale (found on this machine, the app tries it after home) and a cloudflare tunnel (only saved once the server proves the address leads to it). nothing calls a tailscale or cloudflare api.
+- **the app works from anywhere on the local certificate**, so a new server no longer waits on let's encrypt for remote streaming or home pairing. browsers from outside still need sign-in and the public certificate.
+- **confirm it's you.** api keys, invites, pairing codes, backups, restores, password and pin changes and the other sensitive settings ask for your password (or pin, or a fresh oidc sign-in) once every 15 minutes.
+- **your own api keys** per profile (read, playback, requests or admin, never above the profile), **auth proxy profiles**, and an **oidc public client** with sign-out.
+- **turning on sign-in works with the guest profile.** the guest was counted as someone who needs a password. now turning on sign-in switches guest off, and offers it back if you turn sign-in off again.
 
-## playlists and discovery
+## backups, tasks and help
 
-- **your playlist's order reaches the server (#2374)**, a sort can become the order, and a mirror's server playlist follows its source's order too.
-- **rotating personalized playlists (#2351).** daily mixes and the rest can rotate like mirrors, and a mix's songs keep their downloads while it serves them.
-- **apple music mirrors match by their apple id (#2377)**, and so do songs added to your own playlists from an itunes result.
-- **admins and admin api keys can mirror a playlist for another profile (#2379)**, and read a profile's mirrors.
-- **playlist pipeline for every profile (#2378).** an admin's all-playlists pipeline or refresh can cover every profile, each synced as its owner; a member's own schedule or paused playlist always wins.
+- **everything in one file.** settings > backups downloads one zip with every database, profile pictures and playlist covers, with a checked manifest. restoring uploads it in pieces, shows what changes, checks every file, and swaps it in at the next start, keeping what was there.
+- **tasks.** settings > system > tasks lists every background worker, what it's on, for how long, its last run, and marks stuck ones in red with their own controls.
+- **one breaker per outside service.** when musicbrainz, deezer, last.fm, spotify and friends go down, soulsync pauses calls to that service instead of every worker timing out and marking your library "not found". the tasks view shows what's paused and has a resume button.
+- **problems** in the help sheet groups the log's warnings and errors, with the health finding that explains each one, and browser errors get reported too. a new app.jsonl sits next to app.log with request and job ids.
+- **storage checks** that really write, read, rename and delete in each music folder, and say whether downloads move or copy into the library.
 
-## downloads, clients and library
+## notifications and automations
 
-- **multiple download client instances (#2336).** add multiple qbittorrent, sabnzbd, nzbget, transmission or deluge instances and route them per library.
-- **whole-album quality upgrades.** per-profile option (off by default) to upgrade whole albums together.
-- **hybrid priority mode (#2330).** runs every query on a source before moving to the next.
-- **subsonic on-the-fly streaming (#2341).** stream unowned tracks through subsonic apps and promote them straight to the wishlist.
-- **give back to musicbrainz and acoustid (#2335).** opt-in submission of verified fingerprints and metadata improvements.
-- **genres roll up (#2373).** a genre off your whitelist becomes its nearest parent instead of being dropped, with one max genres for every path.
-- **native rating logos (#2327)** in overlay studio, and failed video download rows say why, lined up and without terminal colours.
-- **quarantine** deletes one kind at a time, **usenet** tracks of one release share one client job (#2371), and the clients speed total counts only transfers moving now (#2364).
-- **library views** pick the lock, the rename count and the play stats per view, and a scan never invents "unknown artist".
+- **one outbox for every note.** a discord outage or a 503 no longer loses a note: it retries for about half an hour, and the ones that never got out are listed under automations activity with a replay button. webhook urls and tokens are encrypted and masked.
+- **video connections** can use ntfy, gotify and pushbullet too.
+- **download and import events** carry the path, album folder, profile and library ids.
 
-## video
+## playlists and listening
 
-- **grab season** wishlists what it can't find and tries a season pack (#2368, #2369), with season pack preferences and size caps (#2345).
-- **languages (#2366).** a file in none of your languages says so, with a search for one that is.
-- **title names (#2367).** search a title under the name your countries know it by, and choose which title the library shows.
-- **missing episodes** already asked for say so on the show page.
-- **soulseek video** finds a finished file slskd saved under a new name, removes a download refused as not an upgrade, and never grabs again what a title refused at import. an extras or specials folder doesn't name the show.
+- **share your playlists** with other profiles as an editor or a viewer, with who added each song and a short activity log.
+- **don't count plays** from a playlist (sleep or kids playlists stay out of history, stats, taste and scrobbles).
+- **playlist covers made here** from the playlist's own album art.
+- **import youtube music history** from a google takeout, and the year video now cuts on the beat of your soundtrack.
+- **music apps** get aac and flac streams and top songs by artist id, and frequent and recent albums read only your own plays.
+- **listenbrainz listens** carry the song's musicbrainz ids.
 
-## the server and setup
+## library and downloads
 
-- **the remote access port is gated.** a browser on the remote port gets no profile picker; tokenless browsers are refused unless require login is on.
-- **pairing.** pair on the home network without connect.ssync.net, docker compose bridge ips (#2348), a stale 429 pairing status clears (#2349), and a new phone can pair again.
-- **folder checks** say who soulsync runs as, who owns a folder, and spot files inside it that soulsync can't change (root-owned songs, say).
-- **umbrel.** an umbrel app package in `templates/umbrel`.
-- **metadata updater** never puts a stranger's photo on an artist (theaudiodb only by musicbrainz id), and spotify first is a choice again.
+- **coming from lidarr.** bring in lidarr's root folders (read-only by default) and its artists as your watchlist. lidarr is only read.
+- **read-only library folders.** soulsync reads, plays and catalogues them and never changes a file there, guarded in one place so no writer can forget.
+- **a folder rescan storm is gone.** on windows, reading a file counts as a change, so anything that read the library (a repair job, the loudness worker, a player) started a rescan, and the rescan held the database for seconds. reads are ignored now, a rescan of an untouched file writes nothing, and open pages only hear about files that changed.
+- **picking a cover keeps the original**, and revert puts it back.
+- **downloads.** albums can take the sources in their own order, a soulseek "flac" too small to be lossless is skipped, one song from an album torrent downloads just that song, seeding torrents land in the library as hardlinks, and a prowlarr indexer that answers 429 rests on its own.
+- **song.link and album.link** links open their song or album.
+- **multi-disc albums** reuse the album folder when the template keeps discs in one folder. thanks @fuzzcrash (#2384).
+- **soulseek artist folders filed in kana** pass the artist check. thanks @Beehtrix (#2392, #2394).
 
-## performance and fixes
+## fixes
 
-- **big-library db speedups.** six covering and partial sqlite indexes, ttl caches on library health, neglected albums and genre stats, collections that answer at once, and opening an album never waits on the write lock.
-- **re-tag findings close.** isrc, bpm and source id rows verify (#2381), and cover rows heal: a stale navidrome cover id is found again, and a cover art archive link with no art takes the release group's or stops being offered (#2383).
-- **the expired download cleaner** keeps hand-picked downloads that carry an old wishlist batch label (#2382).
-- **matching and library fixes.** spaced japanese and fullwidth matching (#2352), stale musicbrainz disambiguation tags cleared (#2350), an artist's own youtube channel lends its @handle as an alias (#2353), a record label is a name not an object, the daily mixes can be switched off (#2376), multi-mbid sanitization (#2344), non-latin titles (#2329), playlists match the album a track names (#2331), jellyfin playlists never emptied (#2334), bulk deletes (#2333, #2339), failed video download removal (#2337), profile menu scroll and search (#2338), flac `artist.nfo` (#2343), ai subtitles from a file card (#2363), the soulseek download path (#2357), and pairing checks reachability before showing a code (#2328).
-- **downloads.** soulseek says a refused search was refused instead of "no match", prowlarr indexers it backed off are left out of the per-indexer search, an imported soulseek audiobook leaves no copy behind, the watchlist honours the similar artists pause, and soundcloud uploads can be wishlisted through the api.
-- **docker and video.** search-all no longer replaces a file with equal quality, mode `000` import permissions are fixed without thread races, and docker ships a writable `yt-dlp` overlay.
+- **video.** the wrong-match check now uses the imdb id first and a year gate (the super was matched to super mario), and its first run only lists what it found. a french film's french name is its original (#2401), manual search leaves out other titles' releases (#2399) and shows season pack details (#2395), a pack grabbed again shows as downloading (#2397), and episode rows and failed download rows fit a phone (#2396, #2398).
+- **download clients (#2336).** settings now has the download clients section, and video, audiobooks, torrent and usenet music go to the instance their library is routed to.
+- **acoustid.** your own app key gets its own rate limit and a one-click link uses it (#2390, #2411), and the scan reads the library a page at a time and saves progress (#2404).
+- **metadata and import.** album batches pick the right edition (#2391), a hand-set track artist beats the import's guests (#2388), a replaced album artist takes the credited name (#2389), artist.nfo and pictures no longer hang (#2393), and a disc 2 track never joins an old disc 1 folder.
+- **settings.** connections shows metasync, give back and notifications on both sides (#2403, #2406), the music and video settings use the same titles (#2405, #2407), the i no longer repeats the line above it (#2402), and every sheet moves the floating buttons off its foot (#2409).
+- **and more.** loudness has an off switch and what it measures reaches the files (#2408), jellyfin 12.1 playlists no longer empty (#2400), a quarantined grab fails instead of parking forever (#2387), tags are never written into a fragmented mp4 as it is, expired cached albums are served at once and renewed in the background, and song.link works again after odesli's public api went away.

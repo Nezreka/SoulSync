@@ -1,20 +1,19 @@
-**SoulSync 3.7.1 is out** :musical_note:
+**SoulSync 3.7.2 is out** :musical_note:
 
-**Live TV & DVR.** HDHomeRun, M3U/IPTV and XMLTV with a shared HLS relay, timeshift pause/rewind and DVR rules that record into your library.
+**Ratings and reviews.** Half stars and reviews on anything the player plays, shared with your server: the server's score on title pages, spoilers blurred, replies and reactions. Rate sits beside Watchlist, and a quick "how was it?" shows at the credits.
 
-**Transcoding & AI subtitles.** Real GPU transcoding with CPU fallback, HLS quality switching with HDR tonemapping, Trickplay previews, skip intro/recap/credits, and a Whisper subtitle queue with auto-sync and translation.
+**The player.** Resume or Start over, YouTube watched bars and autoplay into the channel's next video, richer person pages, collections as their own Home and Guide rows, Report issue on title pages, and one music queue across your devices.
 
-**Music analysis.** Waveforms, BPM/key, Sweet Fades, Sonic Radio and ReplayGain levelling, plus holiday music in season (#2332) and genres that roll up to their parent (#2373).
+**Discover, Charts and News.** One row up top: your country's charts with how each song moved, music news matched to your artists, concerts near you, Further out, blocked genres, smarter mix recipes and a release calendar.
 
-**Reactions & Send to.** React while you watch with animated emoji, see when others reacted on the seek bar, and send anyone a title or one moment in it with a note. Comments get reactions and replies.
+**Remote access behind CGNAT.** Settings > Devices says in plain words why the outside can't reach you, with guided Tailscale and Cloudflare Tunnel setup. The app now works remotely without waiting on Let's Encrypt.
 
-**The player.** Plex-style title pages, Play version, a Guest profile, Play on (your phone drives the TV), two-way Plex/Jellyfin Continue Watching, and auto-play next.
+**Backups, Tasks and Problems.** The whole server in one backup file with a checked restore, every background worker in one list with stuck detection, outside services that pause cleanly when they go down, and a Problems view in Help.
 
-**Player App 0.6.0.** Picture in picture, home screen widgets, Android Auto, Play on, skip intro, voice search, reactions and Send to on Android and Shield TV.
-<https://github.com/Nezreka/soulsync-mobile-app/releases/latest>
+**Security.** Confirm it's you for sensitive changes, your own API keys per profile, auth proxy profiles and OIDC sign-out. Sign-in can be turned on with the Guest profile around.
 
-**Playlists & downloads.** Your playlist order reaches the server (#2374), rotating personalized playlists (#2351), Apple Music ID matching (#2377), pipelines for every profile (#2378), multiple download clients (#2336) and Subsonic streaming (#2341).
+**Library and downloads.** Coming from Lidarr, read-only library folders, shared playlists, a fix for rescans on every file read, hardlinked seeding torrents, and single songs from album torrents. Thanks @fuzzcrash (#2384) and @Beehtrix (#2394).
 
-**Fixes.** Re-tag findings that close (#2381, #2383), the cleaner keeps hand-picked songs (#2382), a gated remote access port, and fixes across #2327 to #2383.
+**Fixes.** #2387 to #2411, including download clients per library (#2336), AcoustID keys (#2390, #2404, #2411), wrong movie matches and settings cleanups.
 
 Full notes on GitHub.
