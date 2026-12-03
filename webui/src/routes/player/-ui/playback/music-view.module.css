@@ -476,7 +476,7 @@ a.fromName:hover {
   margin-left: calc(var(--u) * 0.8);
   padding: calc(var(--u) * 0.3) calc(var(--u) * 0.8);
   border: 1px solid var(--white-a12);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--white-a06);
   color: var(--pl-text-3);
   font: inherit;
