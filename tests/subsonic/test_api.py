@@ -795,3 +795,12 @@ def test_a_phone_apps_queue_can_be_continued_in_the_browser(env, db):
     # another profile never sees it
     them, _ = env.profile()
     assert _client(them).get("/api/player/queue/elsewhere?device_key=x-browser-9").get_json()["queue"] is None
+
+
+def test_jukebox_is_not_offered_with_the_generic_code_2412(env):
+    """feishin asks jukeboxControl on every start and shows any code but 0 as an error"""
+    pid, _ = env.profile()
+    creds = key(env.app(pid))
+    err = body(call("jukeboxControl", creds, action="status"))["error"]
+    assert err["code"] == 0 and "Jukebox" in err["message"]
+    assert body(call("getUser", creds))["user"]["jukeboxRole"] is False

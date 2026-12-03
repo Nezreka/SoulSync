@@ -314,6 +314,14 @@ def token_info(ctx):
     return {"tokenInfo": {"username": ctx.profile_name}}
 
 
+@method("jukeboxControl")
+def jukebox_control(ctx):
+    """no jukebox here (getUser says jukeboxRole false). the generic code, the
+    way navidrome answers with its jukebox off: apps like feishin read code 0 as
+    "not offered" and stay quiet, where 70 showed an error on every start (#2412)"""
+    raise R.SubsonicError(R.GENERIC, "Jukebox isn't supported.")
+
+
 @method("getUser")
 def get_user(ctx):
     user = _one("username") or ctx.profile_name
