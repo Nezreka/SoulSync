@@ -7,6 +7,7 @@ import { appURL } from '@/platform/url-base';
 
 import type {
   CatalogMovie,
+  CatalogProgress,
   CatalogRecentEpisode,
   CatalogShow,
   CatalogYoutube,
@@ -251,6 +252,22 @@ export const proxiedImage = (url: string | null | undefined) =>
       : appURL(`/api/video/img?u=${encodeURIComponent(url)}`)
     : null;
 
+/**
+ * a card's bar, the same for a movie, an episode and a youtube video: part
+ * watched only, a finished one gets the check instead
+ */
+export function placeProgress(v: {
+  position_seconds?: number;
+  duration_seconds?: number | null;
+  watched?: boolean;
+}): number | undefined {
+  if (v.watched || !v.position_seconds) return undefined;
+  return fraction(v.position_seconds, v.duration_seconds);
+}
+
+/** @deprecated the shared placeProgress; kept for the youtube callers */
+export const youtubeProgress = placeProgress;
+
 export function recentMovieCards(movies: readonly CatalogMovie[], limit = 20): RailCard[] {
   return newestFirst(movies, (m) => m.added_at)
     .slice(0, limit)
@@ -258,6 +275,10 @@ export function recentMovieCards(movies: readonly CatalogMovie[], limit = 20): R
 }
 
 export function movieCard(m: CatalogMovie): RailCard {
+  const progress = placeProgress({
+    ...m,
+    duration_seconds: m.duration_seconds ?? m.runtime_seconds,
+  });
   return {
     key: `movie:${m.id}`,
     title: m.title,
@@ -267,7 +288,9 @@ export function movieCard(m: CatalogMovie): RailCard {
     ...(m.has_poster ? posterArt('movie', m.id) : { art: null }),
     href: `/player/movies/${m.id}`,
     shape: 'poster',
-    have: 'In your library',
+    // the bar says where you are; the check says watched, else that it's yours
+    have: m.watched ? 'Watched' : progress !== undefined ? undefined : 'In your library',
+    progress,
     badge: m.rating ? `★ ${m.rating.toFixed(1)}` : undefined,
     preview: { kind: 'movie', id: m.id },
   };
@@ -326,6 +349,8 @@ export function recentEpisodeCards(
       : posterArt('show', e.show_id)),
     href: `/player/tv/${e.show_id}`,
     shape: 'poster' as const,
+    have: e.watched ? 'Watched' : undefined,
+    progress: placeProgress({ ...e, duration_seconds: e.duration_seconds ?? e.runtime_seconds }),
   }));
 }
 
@@ -341,16 +366,6 @@ export function recentAlbumCards(albums: readonly LibAlbum[], limit = 20): RailC
   }));
 }
 
-/** a youtube card's bar: part watched only, a finished one gets the check instead */
-export function youtubeProgress(v: {
-  position_seconds?: number;
-  duration_seconds: number | null;
-  watched?: boolean;
-}): number | undefined {
-  if (v.watched || !v.position_seconds) return undefined;
-  return fraction(v.position_seconds, v.duration_seconds);
-}
-
 export function recentYoutubeCards(videos: readonly CatalogYoutube[], limit = 20): RailCard[] {
   return videos.slice(0, limit).map((v) => ({
     key: `youtube:${v.id}`,
@@ -364,7 +379,8 @@ export function recentYoutubeCards(videos: readonly CatalogYoutube[], limit = 20
     href: youtubeVideoHref(v.id, v.channel_id) ?? '/player/youtube',
     shape: (v.season_poster ? 'poster' : 'wide') as 'poster' | 'wide',
     badge: v.duration_seconds ? clockDurationShort(v.duration_seconds) : undefined,
-    progress: youtubeProgress(v),
+    have: v.watched ? 'Watched' : undefined,
+    progress: placeProgress(v),
   }));
 }
 
@@ -415,7 +431,7 @@ export function ytVideoCard(v: YtVideo, showChannel = true): RailCard {
     href: youtubeVideoHref(v.id, v.channel_id),
     shape: 'wide',
     badge: v.duration_seconds ? clockDurationShort(v.duration_seconds) : undefined,
-    progress: youtubeProgress(v),
+    progress: placeProgress(v),
     // watched wins the check, the way the home rows use it
     have: v.watched ? 'Watched' : v.downloaded ? 'Downloaded: plays from your library' : undefined,
   };
@@ -471,22 +487,35 @@ export function onceByTmdb<T extends { tmdb_id?: number | null }>(
 /**
  * the home rows' check means "watched", Plex's way: on a row of things you
  * own, "in your library" was on every card and said nothing. cards whose key
- * is movie:/episode:/youtube: get the check when the profile watched them.
+ * is (or ends in) movie:/episode:/youtube: get the check when the profile
+ * watched them and the bar while it's part way (the catalog's progress map),
+ * the same for all three kinds. a card that draws a bar already (a continue
+ * row) is left as it is: the bar is the place, a check would say it's done.
  */
 export function withWatched(
   cards: RailCard[],
   watched?: { movie: string[]; episode: string[]; youtube: string[] },
+  progress?: CatalogProgress,
 ): RailCard[] {
-  if (!watched) return cards;
+  if (!watched && !progress) return cards;
   const sets: Record<string, Set<string>> = {
-    movie: new Set(watched.movie),
-    episode: new Set(watched.episode),
-    youtube: new Set(watched.youtube),
+    movie: new Set(watched?.movie ?? []),
+    episode: new Set(watched?.episode ?? []),
+    youtube: new Set(watched?.youtube ?? []),
   };
   return cards.map((c) => {
-    const [kind, id] = c.key.split(':');
-    const set = kind ? sets[kind] : undefined;
-    if (!set || id === undefined) return c;
-    return { ...c, have: set.has(id) ? 'Watched' : undefined };
+    if (c.progress !== undefined) return c;
+    const hit = /(?:^|:)(movie|episode|youtube):([^:]+)$/.exec(c.key);
+    if (!hit) return c;
+    const kind = hit[1] as 'movie' | 'episode' | 'youtube';
+    const id = hit[2]!;
+    const place = progress?.[kind]?.[id];
+    const bar =
+      place && !place.watched
+        ? fraction(place.position_seconds, place.duration_seconds)
+        : undefined;
+    if (bar !== undefined) return { ...c, have: undefined, progress: bar };
+    if (!watched) return c;
+    return { ...c, have: sets[kind]!.has(id) ? 'Watched' : undefined };
   });
 }
