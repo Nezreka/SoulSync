@@ -706,6 +706,7 @@ These routes use the signed-in session (the player's own), not an API key. Each 
 - `billboard`: the big rotating banner of what's new at the top.
 - `rows`: drawn top to bottom. Skip a row that's `on: false`, one your app doesn't know, or one with nothing to show.
 - `id`: a row from the catalog, or `genre:<movie|show>:<genre name>` for a genre row someone added.
+- Collection rows: `collection:<collection id>`, one for each collection switched to show on home (see Player collections below). They come in on, together after `collections` (pinned first), titled with the catalog's `label` (the collection's name, with movies / shows added when two share one). A profile can turn one off or move it. One switched off home is dropped. Draw the members the profile can see, in order, and skip the row under `home_min` (3) titles.
 - Library rows: `lib-recent:<library id>` ("Recently added in Movies 4K", posters, newest first, that library's titles only) and `lib-continue:<library id>` ("Continue in Movies 4K", what the profile started whose title is in that library) for each movie and TV library the profile can see, and `home-memories` ("On this day", the profile's home videos filmed on this day in earlier years, from `GET /api/player/home/memories`; skip it when there are none). A library's rows come at the end, off; "On this day" comes in on, after continue, once there is a home library. A row for a library that's gone or hidden from the profile is dropped. Titles use the library's name as it is now.
 - One card per title: the rows built from every title (recently added, top 10, because you have, top rated, rediscover, genre rows) show a title once when it is in two libraries (same tmdb id, else same title and year). The card opens the copy in the main library and wears a small 4K chip when another copy is in a 4K library (`uhd` on the library). Library rows and library pages show their own copy.
 - `style`: one of the four below. A row only takes the styles the catalog lists for it.
@@ -726,6 +727,12 @@ Every row on home is from the profile's own library.
 - `DELETE /api/player/home-layout?device=<id>`: this screen goes back to the shared layout. Without `device`, every screen of the profile goes back to the default.
 
 `device` is an id your app makes once and keeps: 8 to 64 letters, numbers, `-` or `_`.
+
+### Player collections
+
+- `GET /api/player/collections`: `{collections, pending, home_min, can_edit}`. Each collection is `{id, name, media_type, group, summary, poster, member_posters, pinned, members, missing, seasonal, home, guide, home_explicit, guide_explicit, home_default, guide_default, home_title}`. `members` are the library ids this profile can see, in the collection's own sort order. `home` and `guide` are the effective switches: an admin's choice (`*_explicit: true`) or the default for its kind (`*_default`). The default: pinned and in-season seasonal ones get both, the trending charts get home, franchises and studios get the guide, the rest neither. `home_title` is the home row's title. Guide channels are the collections with `guide: true`, in this order; an older server without the field means pinned ones only.
+- `PUT /api/player/collections/<id>/placement` (admin) with `{home?, guide?}`, each `true`, `false` or `null` (back to the default). A key left out isn't touched. Answers the new `{home, guide, home_explicit, guide_explicit, home_default, guide_default}`; `403` for anyone else, `404` for no such collection.
+- The Collection Studio API (`/api/video/collections`) takes and returns `show_on_home` and `show_in_guide` the same way (`null` = default) and adds the effective `home` / `guide` with `*_explicit` and `*_default` to each collection. Export and import carry them.
 
 The Movies, TV, Music and YouTube pages have the same contract, one layout per page:
 

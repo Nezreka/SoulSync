@@ -4,7 +4,8 @@
  *
  *   layout  = { version, billboard, rows: [{ id, style, on }] }
  *   style   = 'standard' | 'large' | 'wide' | 'ranked'
- *   ids     = the catalog's rows, or 'genre:<movie|show>:<genre>'
+ *   ids     = the catalog's rows, 'genre:<movie|show>:<genre>', or
+ *             'collection:<id>' (a collection switched to show on home)
  *
  * the server cleans every layout before it sends it, and sends the catalog
  * (labels, hints, which styles each row takes) with it. this file only
