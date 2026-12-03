@@ -36,6 +36,7 @@ const SECTION_LABELS: Record<DiscoverSectionId, string> = {
   'sin-charts': 'SoulSync Charts',
   'top-charts': 'Top in your country',
   'music-news': 'Music news',
+  'upcoming-concerts': 'Upcoming concerts',
   'further-out': 'Further out',
   'build-a-playlist': 'Build a Playlist',
 };

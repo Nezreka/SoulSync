@@ -25,7 +25,7 @@ ZONE_LABELS = {
     'tools': 'Explore & Build',
 }
 
-# All 24 sections, in default page order (zone by zone, matching the page).
+# All 25 sections, in default page order (zone by zone, matching the page).
 SECTION_IDS = (
     # for-you: the most personal rows lead, then the dial and its targets
     'your-mixes-section',
@@ -39,6 +39,7 @@ SECTION_IDS = (
     'sin-charts',
     'top-charts',
     'music-news',
+    'upcoming-concerts',
     'recent-releases',
     'cache-genre-releases',
     'seasonal-albums-section',
@@ -70,6 +71,7 @@ DEFAULT_ZONE = {
     'sin-charts': 'new-missing',
     'top-charts': 'new-missing',
     'music-news': 'new-missing',
+    'upcoming-concerts': 'new-missing',
     'recent-releases': 'new-missing',
     'cache-genre-releases': 'new-missing',
     'seasonal-albums-section': 'new-missing',

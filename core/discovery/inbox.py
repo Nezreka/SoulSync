@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import json
 import threading
-import time
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
@@ -290,7 +289,11 @@ def collect_concerts(database, profile_id: int,
 def _collect_area_concerts(database, profile_id: int):
     """a profile with an area (shows near you) gets its concerts from that
     one area search: every artist it watches, owns or plays, not just 25
-    watchlist artists. False when it has no area (the old way runs)"""
+    watchlist artists. False when it has no area (the old way runs).
+
+    the inbox and the concerts page read the same search. unread concerts
+    that aren't in it go, so setting an area clears the old nationwide ones
+    (boulder's inbox kept vancouver and auckland dates after he set medford)"""
     from core import concerts_client
     from core.discovery import nearby_shows as N
     area = N.get_area(database, profile_id)
@@ -299,26 +302,33 @@ def _collect_area_concerts(database, profile_id: int):
     key = concerts_client._cfg("concerts.ticketmaster_api_key")
     if not key:
         return None
-    cached = N.cached_events(database, area)
-    fresh_for = N.RETRY_AFTER_S if cached["error"] else N.FRESH_FOR_S
-    if not cached["fetched_at"] or time.time() - float(cached["fetched_at"]) >= fresh_for:
-        N.refresh(database, area, key)        # the inbox refresh is already off the request thread
-        cached = N.cached_events(database, area)
+    # the inbox refresh is already off the request thread, so it can wait
+    cached = N.ensure_fresh(database, area, key)
     if cached["error"] and not cached["events"]:
         raise SourceFailed(cached["error"])
-    shows = N.matches(cached["events"], N.your_artists(database, profile_id),
+    shows = N.matches(cached["events"], N.artists_for(database, profile_id),
                       include=("watchlist", "library", "listened"))
     added = 0
+    keep = set()
     for show in shows:
         lead = show["artists"][0]["name"]
         venue, city = show.get("venue") or "", show.get("city") or ""
         title = ' · '.join(p for p in (venue, city) if p) or 'Live'
-        if upsert(database, profile_id, 'concert', item_key(lead, show["date"], venue),
+        k = item_key(lead, show["date"], venue)
+        keep.add(k)
+        if upsert(database, profile_id, 'concert', k,
                   title=title, artist_name=lead, item_date=show["date"],
                   payload={'url': show.get('url') or '', 'venue': venue, 'city': city,
                            'country': show.get('country') or '', 'country_code': show.get('country_code') or '',
                            'km': show.get('km'), 'reason': show.get('reason')}):
             added += 1
+    with database._get_connection() as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT id, entity_key FROM discovery_inbox WHERE profile_id = ? "
+                    "AND kind = 'concert' AND state = 'unread'", (profile_id,))
+        gone = [row[0] for row in cur.fetchall() if row[1] not in keep]
+        cur.executemany("DELETE FROM discovery_inbox WHERE id = ?", [(i,) for i in gone])
+        conn.commit()
     return added
 
 

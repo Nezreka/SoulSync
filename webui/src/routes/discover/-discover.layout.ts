@@ -41,6 +41,7 @@ export type DiscoverSectionId =
   | 'sin-charts'
   | 'top-charts'
   | 'music-news'
+  | 'upcoming-concerts'
   | 'further-out'
   | 'build-a-playlist';
 
@@ -79,6 +80,7 @@ export const DISCOVER_LAYOUT: DiscoverLayoutEntry[] = [
   single('sin-charts'), //                                            the network's weekly charts
   single('top-charts'), //                                            your country's most played today
   single('music-news'), //                                            stories about your artists
+  single('upcoming-concerts'), //                                     your artists on stage near you
   pair('recent-releases', 'cache-genre-releases'), //                 new
   pair('seasonal-albums-section', 'cache-undiscovered'), //           own the gaps
   pair('cache-label-explorer', 'your-albums-section'),
@@ -131,6 +133,8 @@ export const SECTION_EMPTY_POLICY: Partial<Record<DiscoverSectionId, EmptyPolicy
   'sin-charts': HIDE,
   'top-charts': emptyState('No chart for this country yet'),
   'music-news': emptyState('No stories yet'),
+  // stays: it's where you set your area, and it says why it's empty
+  'upcoming-concerts': emptyState('Set your area to see concerts near you'),
   'further-out': emptyState('Nothing further out yet: it builds from your recommendations'),
 
   // hideWhenEmpty absent → the controller default (false): stay and explain.
@@ -244,6 +248,7 @@ export const DEFAULT_SECTION_ZONE: Record<DiscoverSectionId, DiscoverZoneId> = {
   'sin-charts': 'new-missing',
   'top-charts': 'new-missing',
   'music-news': 'new-missing',
+  'upcoming-concerts': 'new-missing',
   'recent-releases': 'new-missing',
   'cache-genre-releases': 'new-missing',
   'seasonal-albums-section': 'new-missing',

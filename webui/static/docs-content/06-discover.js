@@ -157,13 +157,15 @@ Stations turn an artist into endless radio. **Library Radio**, the first card, d
 
 New & Missing opens with your inbox: new releases from artists you watch, what's coming out, concerts, and news about artists you watch or play a lot (see Music news). Concerts need a Ticketmaster key; set **Concerts near you** in Settings, Connections (the Concerts service) (two letters, like US) to keep them to your country.
 
-## Shows near you
+## Upcoming concerts
 
-**Shows near you** (the link in the inbox header, or /shows) lists every concert in your area by an artist you care about: the ones you watch, own, play, and are recommended. Each show says why it's there, how far it is, and links to tickets. Filter by reason, and **Add to calendar** downloads the list as a calendar file.
+**Upcoming concerts** in New & Missing is where concerts live. With your area set it shows the next shows near you, your own artists (the ones you watch or own) first. **See all** opens the full list (/shows): every concert in your area by an artist you care about, the ones you watch, own, play and are recommended. Your artists come first and stand out, the rest follow under More you might like, each soonest first. Every show says why it's there, how far it is, and links to tickets. Filter by reason, add one show to your calendar with its calendar button, or **Add all to calendar** for the whole list.
 
-Set your area once: type a city or postal code, pick the place, and choose how far you'll go (25 to 400 km). Only what you type is looked up (by the Open-Meteo geocoder), never your location or IP address. The area is yours alone on a shared server.
+Set your area once: type a city or postal code, pick the place (or press Enter for the first one), and choose how far you'll go (25 to 400 km). The place and the distance stay at the top of the list, so you can change either any time. Only what you type is looked up (by the Open-Meteo geocoder), never your location or IP address. The area is yours alone on a shared server.
 
-SoulSync makes one Ticketmaster search for the whole area (a point and a radius) every 12 hours, in the background, instead of one search per artist, so every artist counts. A show only counts when the artist is on its bill, so tribute nights and festivals that merely mention them stay out. Once you set an area, the inbox's concerts come from it too: shows by artists you watch, own or play. Needs a Ticketmaster key (Settings, Connections, the Concerts service).
+The list always says what's going on: looking up your place, searching Ticketmaster, a missing key (and where to add it), a search that failed (with Try again), or nothing from your artists nearby (with a button to look further out).
+
+SoulSync makes one Ticketmaster search for the whole area (a point and a radius) every 12 hours, in the background, instead of one search per artist, so every artist counts. A show only counts when the artist is on its bill, so tribute nights and festivals that merely mention them stay out. The Discover shelf, the full list and the inbox all read that one search: once you set an area, the inbox's concerts and the poster's "Live near you" come from it too, and the older dates from elsewhere go. Without an area the shelf shows what the inbox found for the artists you watch, like before. Needs a Ticketmaster key (Settings, Connections, the Concerts service).
 
 ## ListenBrainz Playlists
 

@@ -242,7 +242,9 @@ def search_area(area: Dict[str, Any], key: str, http=requests, now: Optional[dat
     return out
 
 
-_running: set = set()
+# area key -> set when its search is done. a search for one area runs once at
+# a time; whoever else wants it (the page, the inbox) waits for that one
+_running: Dict[str, threading.Event] = {}
 _lock = threading.Lock()
 
 
@@ -285,28 +287,66 @@ def refresh(database, area: Dict[str, Any], key: str, http=requests) -> bool:
         return False
 
 
+def _is_stale(database, area: Dict[str, Any]) -> bool:
+    with database._get_connection() as conn:
+        ensure_tables(conn)
+        row = conn.execute("SELECT fetched_at, error FROM concert_area_events WHERE area_key = ?",
+                           (area_key(area),)).fetchone()
+    return not row or time.time() - float(row[0] or 0) >= (RETRY_AFTER_S if row[1] else FRESH_FOR_S)
+
+
+def _claim(area: Dict[str, Any]) -> Optional[threading.Event]:
+    """the search slot for this area, or None when a search already has it"""
+    k = area_key(area)
+    with _lock:
+        if k in _running:
+            return None
+        done = _running[k] = threading.Event()
+        return done
+
+
+def _release(area: Dict[str, Any], done: threading.Event) -> None:
+    with _lock:
+        if _running.get(area_key(area)) is done:
+            del _running[area_key(area)]
+    done.set()
+
+
 def refresh_if_stale(database, area: Dict[str, Any], key: str, *, force: bool = False) -> bool:
     """start a background search when the area's is old (12 h, 30 min after
     a failure). True when one started"""
-    k = area_key(area)
-    with database._get_connection() as conn:
-        ensure_tables(conn)
-        row = conn.execute("SELECT fetched_at, error FROM concert_area_events WHERE area_key = ?", (k,)).fetchone()
-    if not force and row and time.time() - float(row[0] or 0) < (RETRY_AFTER_S if row[1] else FRESH_FOR_S):
+    if not force and not _is_stale(database, area):
         return False
-    with _lock:
-        if k in _running:
-            return False
-        _running.add(k)
+    done = _claim(area)
+    if done is None:
+        return False
 
     def run():
         try:
             refresh(database, area, key)
         finally:
-            with _lock:
-                _running.discard(k)
-    threading.Thread(target=run, name=f"nearby-shows-{k}", daemon=True).start()
+            _release(area, done)
+    threading.Thread(target=run, name=f"nearby-shows-{area_key(area)}", daemon=True).start()
     return True
+
+
+def ensure_fresh(database, area: Dict[str, Any], key: str, *, wait_s: float = 120) -> Dict[str, Any]:
+    """the area's events, searching first when they're old. when the page's
+    background search is already running this waits for it instead of asking
+    ticketmaster a second time"""
+    if _is_stale(database, area):
+        done = _claim(area)
+        if done is None:
+            with _lock:
+                running = _running.get(area_key(area))
+            if running is not None:
+                running.wait(wait_s)
+        else:
+            try:
+                refresh(database, area, key)
+            finally:
+                _release(area, done)
+    return cached_events(database, area)
 
 
 def is_running(area: Dict[str, Any]) -> bool:
@@ -360,6 +400,32 @@ def your_artists(database, profile_id: int, *, recommended_limit: int = 300) -> 
     return out
 
 
+ARTISTS_FRESH_S = 30 * 60
+_artists: Dict[Any, Any] = {}
+_artist_locks: Dict[Any, threading.Lock] = {}
+
+
+def artists_for(database, profile_id: int) -> Dict[str, Dict[str, str]]:
+    """your_artists, kept for half an hour. the owned part reads every artist
+    in the library (3-5 s on a big one) and the page asks every few seconds
+    while a search runs, so it can't run per request. one at a time per
+    profile: a second caller waits for the first one's answer"""
+    slot = (str(getattr(database, "database_path", id(database))), int(profile_id))
+    with _lock:
+        lock = _artist_locks.setdefault(slot, threading.Lock())
+    with lock:
+        hit = _artists.get(slot)
+        if hit and time.time() - hit[0] < ARTISTS_FRESH_S:
+            return hit[1]
+        found = your_artists(database, profile_id)
+        _artists[slot] = (time.time(), found)
+        return found
+
+
+def forget_artists() -> None:
+    _artists.clear()
+
+
 def matches(events: List[Dict[str, Any]], artists: Dict[str, Dict[str, str]],
             *, include: Iterable[str] = REASONS) -> List[Dict[str, Any]]:
     """the events one of your artists plays, each with who and why"""
@@ -391,7 +457,7 @@ def for_profile(database, profile_id: int, key: Optional[str], *,
         return {"area": area, "shows": [], "configured": False}
     started = refresh_if_stale(database, area, key)
     cached = cached_events(database, area)
-    artists = (artists_fn or your_artists)(database, profile_id)
+    artists = (artists_fn or artists_for)(database, profile_id)
     shows = matches(cached["events"], artists)
     return {"area": area, "shows": shows, "configured": True, "fetched_at": cached["fetched_at"],
             "error": cached["error"], "refreshing": started or is_running(area),

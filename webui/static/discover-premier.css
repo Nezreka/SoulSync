@@ -4183,9 +4183,16 @@ a.dsc-now-artist:hover {
 }
 
 .dsc-poster-more {
+    color: inherit;
     font-size: 0.8rem;
     font-weight: 700;
     opacity: 0.75;
+    text-decoration: none;
+}
+
+.dsc-poster-more:hover {
+    opacity: 1;
+    text-decoration: underline;
 }
 
 /* a marquee line: two copies side by side, each sliding one width left */

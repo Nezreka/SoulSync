@@ -98,6 +98,7 @@ import {
 } from '../-discover.your-artists-actions';
 import { TopChartsShelf } from '../../charts/-ui/top-charts-shelf';
 import { NewsShelf } from '../../news/-ui/news-shelf';
+import { ConcertsShelf } from '../../shows/-ui/concerts-shelf';
 import { AdventurousnessDial } from './adventurousness-dial';
 import { RecentReleasesShelf, SeasonalAlbumsShelf } from './album-shelves';
 import { ArtistInfoModal } from './artist-info-modal';
@@ -1025,6 +1026,7 @@ export function DiscoverPage() {
       if (id === 'sin-charts') return sinCharts.length > 0;
       if (id === 'top-charts') return true; // fetches and says its own state
       if (id === 'music-news') return true; // fetches and says its own state
+      if (id === 'upcoming-concerts') return true; // fetches and says its own state
       if (id === 'further-out') return true; // fetches and hides itself when empty
       if (id === 'build-a-playlist') return true; // a control, like adv-wave
       // always: 'Build a mix' lives in its header, so it must be reachable
@@ -1278,6 +1280,10 @@ export function DiscoverPage() {
         return <TopChartsShelf />;
       case 'music-news':
         return <NewsShelf />;
+      case 'upcoming-concerts':
+        return (
+          <ConcertsShelf inboxItems={inboxQuery.data?.items} inboxLoaded={!inboxQuery.isPending} />
+        );
       case 'further-out':
         return (
           <FurtherOutShelf
