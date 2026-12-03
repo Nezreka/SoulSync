@@ -129,7 +129,8 @@ def _safe_lookup(lookup, name) -> bool:
 def library_has_artist(name: str, conn=None) -> bool:
     """does the library hold an artist by this name: one the Library page
     lists (a release of its own on disk, a watch, a wanted release of its
-    own: ``sql_util.library_index_member_sql``). A row that only exists as a
+    own: ``sql_util.library_index_member_sql``), in any profile's library:
+    who an artist is does not depend on who asks. A row that only exists as a
     credit is none, whatever id it carries: old splits left such rows
     ("Penny", "Sparrow"), and a match by name gave some of them ids. False
     on any doubt."""
@@ -141,11 +142,11 @@ def library_has_artist(name: str, conn=None) -> bool:
         if own:
             from database.music_database import get_database
             conn = get_database()._get_connection()
-        from core.library2.sql_util import library_index_member_sql
+        from core.library2.sql_util import ANY_OWNER, library_index_member_sql
         # LOWER(name) has its own index; the lowering goes on the value side
         row = conn.execute(
             "SELECT 1 FROM lib2_artists a WHERE LOWER(a.name) = LOWER(?) "
-            f"AND {library_index_member_sql('a')} LIMIT 1", (name,)).fetchone()
+            f"AND {library_index_member_sql('a', scope=ANY_OWNER)} LIMIT 1", (name,)).fetchone()
         return row is not None
     except Exception:  # noqa: BLE001 - naming never fails over a lookup
         return False

@@ -173,7 +173,7 @@ def rehome_track_lead_releases(
         # #2240: a tag naming the whole credit ('all artists combined')
         # is its first artist's release, never an artist of its own
         target_name = sorted(names)[0]
-        target_name = _credit_lead(conn, target_name, album_id) or target_name
+        target_name = _credit_lead(conn, target_name) or target_name
         if _same_act(artist_name, target_name, aliases):
             continue  # the filed artist leads the credit
         stats["albums_checked"] += 1
@@ -211,7 +211,7 @@ def _library_has(conn: Any) -> Callable[[str], bool]:
     return lambda name: library_has_artist(name, conn)
 
 
-def _credit_lead(conn: Any, credit: str, album_id: int) -> str:
+def _credit_lead(conn: Any, credit: str) -> str:
     """the first artist of ``credit`` when it is a whole credit line, by the
     folder's first-listed rule (``credit_lead_artist``); '' when it is one
     artist's name (Earth, Wind & Fire). the repair has no context of its
@@ -240,7 +240,7 @@ def _rehome_whole_credit(conn: Any, album: Any, tagged: set, stats: Dict[str, in
     if len(credit_segments(artist_name)) < 2:
         return
     album_id = int(album["id"])
-    lead = _credit_lead(conn, artist_name, album_id)
+    lead = _credit_lead(conn, artist_name)
     if not lead or _name_key(lead) == _name_key(artist_name):
         return
     if any(_name_key(name) not in (_name_key(artist_name), _name_key(lead)) for name in tagged):

@@ -316,6 +316,23 @@ def test_real_artists_on_both_sides_of_an_and_are_a_list(imported_conn):
     assert _album_of(imported_conn, track)["artist"] == "Kenny Rogers"
 
 
+def test_a_library_artist_is_one_whoever_asks(imported_conn, monkeypatch):
+    """who an artist is does not depend on the profile asking: an artist
+    whose only release sits in another profile's library still counts, for
+    a start without a request as for an import into the shared library"""
+    import core.library_scope as library_scope
+    from core.imports.collab_artist import library_has_artist
+    monkeypatch.setattr(library_scope, "SCOPE_PARKED", False)
+    monkeypatch.setattr(library_scope, "any_own_library_exists", lambda: True)
+    monkeypatch.setattr(library_scope, "current_library_scope", lambda: "shared")
+    _library_artist(imported_conn, "Guest Artist")
+    # on disk in profile 2's library only, nothing wanted or watched
+    imported_conn.execute("UPDATE lib2_track_files SET owner_profile_id=2")
+    imported_conn.execute("UPDATE lib2_tracks SET monitored=0")
+    imported_conn.execute("UPDATE lib2_artists SET monitored=0")
+    assert library_has_artist("Guest Artist", imported_conn)
+
+
 def test_a_locked_combined_credit_album_stays(imported_conn):
     _artist(imported_conn, "12th Planet")
     _artist(imported_conn, "PhaseOne")
