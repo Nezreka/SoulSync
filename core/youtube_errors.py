@@ -58,6 +58,8 @@ _GONE_PATTERNS = (
     "members only",
     "private video",
     "video unavailable",
+    # yt-dlp's other wording for it: "[youtube] <id>: This video is not available"
+    "video is not available",
     "has been removed",
     "removed by the uploader",
     "account associated with this video has been terminated",
@@ -157,6 +159,13 @@ _BLOCKED_PATTERNS = (
     "nsig extraction failed",
     "unable to extract",
 )
+
+
+def plain_error(error: Any) -> str:
+    """the raw yt-dlp line as a person reads it: no colour escapes (they reached
+    the downloads page as "[0;31mERROR:[0m"), no leading ERROR:"""
+    text = _ANSI.sub("", str(error or "")).strip()
+    return re.sub(r"^ERROR:\s*", "", text, flags=re.I)
 
 
 def _clean(error: Any) -> str:

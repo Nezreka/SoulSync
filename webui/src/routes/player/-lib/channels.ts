@@ -10,11 +10,18 @@
 
 import { appURL } from '@/platform/url-base';
 
-import type { CatalogMovie, CatalogShow, CatalogYoutube, VideoCatalog } from '../-player.types';
+import type {
+  CatalogHome,
+  CatalogMovie,
+  CatalogShow,
+  CatalogYoutube,
+  VideoCatalog,
+} from '../-player.types';
 import type { GuideItem, ScheduleOptions } from './schedule';
 
+import { guideCollections } from './collections';
 import { youtubeThumb } from './images';
-import { posterUrl } from './rails';
+import { posterUrl, youtubeVideoHref } from './rails';
 
 export type ChannelKind =
   | 'type'
@@ -28,6 +35,7 @@ export type ChannelKind =
   | 'playlist'
   | 'rule'
   | 'server'
+  | 'live'
   | 'music'
   | 'vibe';
 
@@ -41,6 +49,8 @@ export interface Channel {
   ordered?: boolean;
   /** songs: the grid shows blocks, not three-minute slivers */
   music?: boolean;
+  /** live TV channel id from /api/live/channels (tuned via /api/live/tune) */
+  liveChannelId?: string;
   /** the classic guide channel number, given once the list is sorted */
   number?: number;
   /** how it's programmed for this profile (what it has seen, day parts): the guide and the tuner alike */
@@ -107,6 +117,19 @@ export function episodeItems(show: CatalogShow): GuideItem[] {
   return items;
 }
 
+/** a home video as a guide item */
+export function homeGuideItem(video: CatalogHome): GuideItem {
+  return {
+    key: `home:${video.id}`,
+    title: video.title,
+    subtitle: video.album || undefined,
+    seconds: video.duration_s ?? 0,
+    art: video.thumb_url ? appURL(video.thumb_url) : null,
+    kind: 'home',
+    href: '/player/home-videos',
+  };
+}
+
 export function youtubeItem(video: CatalogYoutube): GuideItem {
   return {
     key: `youtube:${video.id}`,
@@ -115,9 +138,7 @@ export function youtubeItem(video: CatalogYoutube): GuideItem {
     seconds: video.duration_seconds ?? 0,
     art: youtubeThumb(video.thumbnail_url, 'card', video.id),
     kind: 'youtube',
-    href: video.channel_id
-      ? `/player/youtube/${encodeURIComponent(video.channel_id)}`
-      : '/player/youtube',
+    href: youtubeVideoHref(video.id, video.channel_id) ?? '/player/youtube',
   };
 }
 
@@ -153,6 +174,10 @@ function hasEnough(pool: GuideItem[], need = MIN_POOL): boolean {
 }
 
 function add(out: Channel[], channel: Channel) {
+  // two names can make one id ("Disney+" and "Disney" both slug to
+  // network-disney): the first keeps it, as the android app does, so the
+  // lineup and channel numbers match on every device
+  if (out.some((c) => c.id === channel.id)) return;
   const playable = channel.pool.filter((item) => item.seconds >= 60);
   if (hasEnough(playable)) out.push({ ...channel, pool: playable });
 }
@@ -214,6 +239,14 @@ export function autoChannels(
     kind: 'type',
     blurb: 'your downloaded videos',
     pool: youtube.map(youtubeItem),
+  });
+  // home libraries an admin switched into the guide (off by default)
+  add(out, {
+    id: 'type-home',
+    name: 'Home videos',
+    kind: 'type',
+    blurb: 'your own clips',
+    pool: (catalog.home ?? []).map(homeGuideItem),
   });
   const music = musicTypeChannel(tracks);
   if (music) out.push(music);
@@ -803,7 +836,9 @@ export function channelArt(channel: Pick<Channel, 'pool'>, n = 4): string[] {
   return out;
 }
 
-/** Build 24/7 live channels from SoulSync Collection Studio collections (1:1 parity with Android). */
+/** 24/7 live channels from the collections switched to show in the guide, in
+ * the server's order (1:1 parity with Android). one switched off is just gone,
+ * a lineup entry for it matches nothing and is skipped. */
 export function studioCollectionChannels(
   collections: readonly {
     id: number;
@@ -811,13 +846,14 @@ export function studioCollectionChannels(
     media_type: 'movie' | 'show';
     members: number[];
     pinned?: boolean;
+    guide?: boolean;
   }[],
   catalog: VideoCatalog,
 ): Channel[] {
   const movieById = new Map(catalog.movies.map((m) => [m.id, m]));
   const showById = new Map(catalog.shows.map((x) => [x.id, x]));
   const out: Channel[] = [];
-  for (const col of collections) {
+  for (const col of guideCollections(collections)) {
     const pool: GuideItem[] = [];
     if (col.media_type === 'movie') {
       for (const id of col.members) {

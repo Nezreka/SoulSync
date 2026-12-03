@@ -236,6 +236,7 @@ def test_ensure_started_first_call_starts_thread_and_subtitles_once(monkeypatch)
     # The restructured ensure_started must keep the original semantics:
     # first call spawns the monitor thread + the subtitle worker exactly
     # once; later calls spawn neither (but still wake, tested above).
+    import core.video.subtitles.ai.queue as ai_sub_queue
     import core.video.subtitles.worker as sub_worker
 
     spawned = []
@@ -248,9 +249,12 @@ def test_ensure_started_first_call_starts_thread_and_subtitles_once(monkeypatch)
             spawned.append("started")
 
     subtitle_calls = []
+    ai_subtitle_calls = []
     monkeypatch.setattr(monitor.threading, "Thread", _FakeThread)
     monkeypatch.setattr(sub_worker, "ensure_started",
                         lambda provider: subtitle_calls.append(1))
+    monkeypatch.setattr(ai_sub_queue, "ensure_started",
+                        lambda provider: ai_subtitle_calls.append(1))
     monkeypatch.setattr(monitor, "_wake_event", _FakeWake())
     monkeypatch.setattr(monitor, "_started", False)
     monkeypatch.setattr(monitor, "_db_provider", None)
@@ -258,10 +262,12 @@ def test_ensure_started_first_call_starts_thread_and_subtitles_once(monkeypatch)
     monitor.ensure_started(lambda: _EmptyDB())
     assert spawned == ["video-download-monitor", "started"]
     assert subtitle_calls == [1]
+    assert ai_subtitle_calls == [1]
 
     monitor.ensure_started(lambda: _EmptyDB())
     assert spawned == ["video-download-monitor", "started"]   # nothing new
     assert subtitle_calls == [1]
+    assert ai_subtitle_calls == [1]
 
 
 def test_ensure_started_with_wake_false_does_not_wake(monkeypatch):

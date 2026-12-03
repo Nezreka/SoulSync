@@ -10,7 +10,7 @@ import uuid
 from concurrent.futures import as_completed
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from core.imports.album import build_album_import_context, build_album_import_match_payload, resolve_album_artist_context
 from core.imports.context import get_import_context_artist, get_import_track_info, normalize_import_context
@@ -1695,6 +1695,7 @@ def album_process(runtime: ImportRouteRuntime, data: Dict[str, Any]) -> tuple[Di
             return {"success": False, "error": reason, "error_code": "media_server_not_connected"}, 503
 
         processed = 0
+        landed = []   # where each imported file went, for the import events
         errors = []
         dispositions = []
         finished_paths = []   # staged files this import is done with
@@ -1823,6 +1824,7 @@ def album_process(runtime: ImportRouteRuntime, data: Dict[str, Any]) -> tuple[Di
                     finished_paths.append(file_path)
                 else:
                     processed += 1
+                    landed.append(context.get('_final_processed_path') or context.get('_final_path'))
                     # The gate's decision stands: an "upgrade" routing that
                     # processed cleanly counts as upgraded, the rest imported.
                     final_decision = "upgraded" if gate_decision == DECISION_UPGRADE else "imported"
@@ -1849,6 +1851,7 @@ def album_process(runtime: ImportRouteRuntime, data: Dict[str, Any]) -> tuple[Di
                 total_tracks=len(matches),
                 failed_tracks=len(errors),
                 log_label="album",
+                final_paths=landed,
             )
             runtime.refresh_import_suggestions_cache()
 
@@ -2200,17 +2203,21 @@ def _emit_import_completed(
     total_tracks: int,
     failed_tracks: int,
     log_label: str,
+    final_paths: Optional[List[Any]] = None,
 ) -> None:
     # Keep import automation on the same chain as download batches:
     # batch_complete -> auto-scan -> library_scan_completed -> auto-update DB.
     try:
         if runtime.automation_engine:
+            from core.notify.variables import import_vars
+            where = import_vars(final_paths)
             runtime.automation_engine.emit(
                 "import_completed",
                 {
                     "track_count": str(track_count),
                     "album_name": album_name,
                     "artist": artist,
+                    **where,
                 },
             )
             runtime.automation_engine.emit(
@@ -2221,6 +2228,7 @@ def _emit_import_completed(
                     "total_tracks": str(total_tracks),
                     "completed_tracks": str(track_count),
                     "failed_tracks": str(failed_tracks),
+                    **where,
                 },
             )
     except Exception as exc:

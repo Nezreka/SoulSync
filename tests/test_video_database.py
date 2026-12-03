@@ -215,11 +215,11 @@ def test_dashboard_stats_counts_content_and_downloads(db):
 
 
 def test_library_selection_roundtrip(db):
-    assert db.get_library_selection("plex") == {"movies": None, "tv": None, "tv_more": [], "anime": []}
+    assert db.get_library_selection("plex") == {"movies": None, "movies_more": [], "tv": None, "tv_more": [], "anime": [], "home_more": []}
     db.set_library_selection("plex", "Movies", "TV Shows")
-    assert db.get_library_selection("plex") == {"movies": "Movies", "tv": "TV Shows", "tv_more": [], "anime": []}
+    assert db.get_library_selection("plex") == {"movies": "Movies", "movies_more": [], "tv": "TV Shows", "tv_more": [], "anime": [], "home_more": []}
     # Per-server keys don't collide.
-    assert db.get_library_selection("jellyfin") == {"movies": None, "tv": None, "tv_more": [], "anime": []}
+    assert db.get_library_selection("jellyfin") == {"movies": None, "movies_more": [], "tv": None, "tv_more": [], "anime": [], "home_more": []}
 
 
 def test_settings_kv_roundtrip(db):
@@ -1447,9 +1447,12 @@ def test_video_date_cache_roundtrip(db):
                                  {"youtube_id": "b", "published_at": "2023-01-01"},
                                  {"youtube_id": "c", "published_at": ""}]) == 2   # blank skipped
     assert db.get_video_dates(["a", "b", "c", "d"]) == {"a": "2024-06-01", "b": "2023-01-01"}
-    # upsert refreshes
+    # a later date is a guess from "N months ago": it never replaces a real one
     db.cache_video_dates([{"youtube_id": "a", "published_at": "2025-12-31"}])
-    assert db.get_video_dates(["a"]) == {"a": "2025-12-31"}
+    assert db.get_video_dates(["a"]) == {"a": "2024-06-01"}
+    # an earlier one is closer to the truth and wins
+    db.cache_video_dates([{"youtube_id": "a", "published_at": "2024-05-20"}])
+    assert db.get_video_dates(["a"]) == {"a": "2024-05-20"}
 
 
 def test_channel_enrichment_tracking(db):

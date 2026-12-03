@@ -1,5 +1,6 @@
 from typing import List, Optional, Dict, Any, Tuple
 import re
+import unicodedata
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from functools import lru_cache
@@ -121,7 +122,7 @@ def _fold_traditional_chinese(text: str) -> str:
     if _OPENCC_T2S:
         try:
             return _OPENCC_T2S.convert(text)
-        except Exception:
+        except Exception:  # noqa: BLE001, S110 - opencc failing falls back to the table below
             pass
     return text.translate(_TRAD_TO_SIMP_TABLE)
 
@@ -135,6 +136,29 @@ def _collapse_spaced_characters(title: str) -> Optional[str]:
     if len(tokens) >= 4 and sum(1 for t in tokens if len(t) == 1) >= max(4, int(len(tokens) * 0.8)):
         return ''.join(tokens)
     return None
+
+
+_KANA_RE = re.compile(r'[\u3040-\u30ff\uff66-\uff9f]')
+# Han ideographs (and radicals, extension A) and Hangul: unidecode turns these into
+# pinyin / Korean romanization, which is wrong for Japanese names.
+_NON_KANA_CJK_RE = re.compile(r'[\u2e80-\u2fdf\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]')
+
+
+def _romanize_kana_only(text: str) -> Optional[str]:
+    """Romanize a kana-only string for artist comparison (#2392).
+
+    Returns None unless the text has kana and nothing else that would go through
+    pinyin: a name with any kanji or hangul is left alone.
+    """
+    if not text:
+        return None
+    text = unicodedata.normalize('NFKC', text)
+    if not _KANA_RE.search(text) or _NON_KANA_CJK_RE.search(text):
+        return None
+    romaji = unidecode(text).lower()
+    romaji = re.sub(r'[._/\\&:\-]', ' ', romaji)
+    romaji = re.sub(r'[^a-z0-9\s$]', '', romaji)
+    return re.sub(r'\s+', ' ', romaji).strip() or None
 
 
 def _raw_short_title(title: str) -> str:
@@ -267,6 +291,14 @@ class MusicMatchingEngine:
         for original, replacement in char_map.items():
             text = text.replace(original, replacement)
 
+        # #2352: NFKC-fold fullwidth / halfwidth forms (U+FF00–U+FFEF, e.g. fullwidth
+        # Latin 'ｎｕｎｕ' -> 'nunu', halfwidth katakana -> fullwidth katakana) and
+        # ideographic spaces (U+3000 -> ' ') before CJK detection so fullwidth Latin
+        # artist/title names match their ASCII equivalents.
+        if '\u3000' in text:
+            text = text.replace('\u3000', ' ')
+        text = re.sub(r'[\uff00-\uffef]+', lambda m: unicodedata.normalize('NFKC', m.group()), text)
+
         # Skip unidecode for CJK text — it converts Japanese kanji to Chinese pinyin,
         # producing gibberish like "tvanimedei" for "命の灯火". Preserve original characters
         # so Soulseek searches use the real title. Only apply unidecode to non-CJK text.
@@ -318,7 +350,7 @@ class MusicMatchingEngine:
         # Include hyphen in separator replacement for artist names like "AC/DC" vs "AC-DC"
         # Include '&' so "Pig&Dan" becomes "Pig Dan" (matches "Pig & Dan" on Soulseek)
         # Include ':' so "T:T" becomes "T T" (matches "T_T" stored with underscores on Soulseek)
-        text = re.sub(r'[._/&:\-]', ' ', text)
+        text = re.sub(r'[._/\\&:\-]', ' ', text)
 
         # Keep alphanumeric characters, spaces, AND the '$' sign.
         # When CJK was detected upstream, also preserve CJK Unified
@@ -467,8 +499,15 @@ class MusicMatchingEngine:
             extra_normalized = extra_content.lower().strip(' -()[]')
 
             # Check for remasters first - apply light penalty (might still match)
+            # ...unless the extra also names another recording. "Hotel
+            # California - Live; 1994 Remaster" is a live cut that was later
+            # remastered, and the remaster word alone made it 0.75, a match
+            # for the studio track: owning one counted as owning the other.
+            _another_recording = any(
+                re.search(r'\b' + re.escape(k) + r'\b', extra_normalized)
+                for k in different_version_keywords)
             for keyword in remaster_keywords:
-                if keyword in extra_normalized:
+                if keyword in extra_normalized and not _another_recording:
                     # Light penalty for remasters (same song, different mastering)
                     # 0.75 = 75% match - likely still matches with 0.70 threshold
                     # With 50/50 title/artist split: 0.75 * 0.5 + 1.0 * 0.5 = 0.875 > 0.7 threshold
@@ -532,6 +571,46 @@ class MusicMatchingEngine:
 
         return standard_ratio
     
+    # words that make a folder a tribute or karaoke act's, not the artist's.
+    # narrower than derivative_artist_keywords on purpose: this is read off a
+    # folder name, where "orchestra", "covers" and "instrumental" are honest
+    # album words ("S&M with the San Francisco Symphony Orchestra").
+    _DERIVATIVE_ACT_WORDS = ('tribute', 'karaoke', 'soundalike', 'sound alike', 'cover band',
+                             'backing track', 'backing tracks', 'salute to', 'parody',
+                             'in the style of', 'made famous by', 'originally performed by')
+
+    def _segment_is_derivative_act(self, artist_norm: str, segment_norm: str) -> bool:
+        """a path segment that names the artist AND a tribute/karaoke word the
+        artist's own name doesn't have"""
+        if not artist_norm or not segment_norm:
+            return False
+        if not re.search(r'\b' + re.escape(artist_norm) + r'\b', segment_norm):
+            return False
+        return any(re.search(r'\b' + re.escape(word) + r'\b', segment_norm)
+                   and not re.search(r'\b' + re.escape(word) + r'\b', artist_norm)
+                   for word in self._DERIVATIVE_ACT_WORDS)
+
+    @staticmethod
+    def duration_is_another_recording(wanted_ms, candidate_ms) -> bool:
+        """both lengths known, and the candidate is far shorter (a clip, an
+        edit: over 15% and 10 seconds short) or far longer (an extended mix,
+        a medley: over 25% and 30 seconds long)"""
+        try:
+            wanted, candidate = int(wanted_ms or 0), int(candidate_ms or 0)
+        except (TypeError, ValueError):
+            return False
+        if wanted <= 0 or candidate <= 0:
+            return False
+        # a result whose length came in seconds (some callers and fixtures do
+        # that) is read as seconds. a real ten-second clip of a song is still
+        # caught: read either way it is nowhere near the length asked for.
+        if candidate < 10_000 and wanted >= 30_000:
+            candidate *= 1000
+        diff = candidate - wanted
+        if diff < 0:
+            return -diff > max(10_000, 0.15 * wanted)
+        return diff > max(30_000, 0.25 * wanted)
+
     def duration_similarity(self, duration1: Optional[int], duration2: Optional[int]) -> float:
         """Calculates similarity score based on track duration (in ms)."""
         if not duration1 or not duration2:
@@ -612,29 +691,39 @@ class MusicMatchingEngine:
                 return confidence, "core_title_match"
 
         # --- Priority 2: Fuzzy Title Match ---
-        source_title_cleaned = self.clean_title(source_title)
-        candidate_title_cleaned = self.clean_title(candidate_title)
+        source_title_cleaned = self.clean_title(_collapse_spaced_characters(source_title) or source_title)
+        candidate_title_cleaned = self.clean_title(_collapse_spaced_characters(candidate_title) or candidate_title)
 
         title_score = self.similarity_score(source_title_cleaned, candidate_title_cleaned)
-        # #2254: A shared trailing suffix (e.g. "- Piano Version", "(Remastered)")
-        # must never inflate two different songs by the same artist into a >=0.70 match
-        # ("Mele Kalikimaka - Piano Version" vs "Someday At Christmas - Piano Version").
-        _src_base = self.normalize_string(re.split(r'\s+[-–—]\s+|\s*[\(\[]', source_title.strip(), maxsplit=1)[0])
-        _cand_base = self.normalize_string(re.split(r'\s+[-–—]\s+|\s*[\(\[]', candidate_title.strip(), maxsplit=1)[0])
-        if _src_base and _cand_base and (
-            _src_base != source_title_cleaned or _cand_base != candidate_title_cleaned
-        ):
-            base_title_score = self.similarity_score(_src_base, _cand_base)
-            title_score = min(title_score, base_title_score)
-        if source_core_title and candidate_core_title:
-            core_title_score = self.similarity_score(source_core_title, candidate_core_title)
-            title_score = min(title_score, core_title_score)
+        # #2254: a suffix BOTH titles carry ("- Piano Version", "(Remastered)")
+        # must never lift two different songs by one artist into a match:
+        # "Mele Kalikimaka - Piano Version" vs "Someday At Christmas - Piano
+        # Version" scored 0.80 on the shared words alone. so when both have a
+        # suffix, the part before it is compared on its own and the lower
+        # score counts.
+        #
+        # only then. the first cut of this also compared every pair's bare
+        # letters and capped any title under 0.65, which undid clean_title:
+        # "Stay (feat. Justin Bieber)" vs "Stay" fell from 1.00 to 0.55,
+        # "Song 2 - 2012 Remaster" vs "Song 2" from 0.85 to 0.55, both under
+        # the 0.70 a library match needs, so owned tracks read as missing.
+        _suffix_split = r'\s+[-–—]\s+|\s*[\(\[]'
+        _src_parts = re.split(_suffix_split, source_title.strip(), maxsplit=1)
+        _cand_parts = re.split(_suffix_split, candidate_title.strip(), maxsplit=1)
+        _bases_disagree = False
+        if len(_src_parts) > 1 and len(_cand_parts) > 1:
+            _src_base = self.normalize_string(_src_parts[0])
+            _cand_base = self.normalize_string(_cand_parts[0])
+            if _src_base and _cand_base:
+                base_title_score = self.similarity_score(_src_base, _cand_base)
+                title_score = min(title_score, base_title_score)
+                _bases_disagree = base_title_score < 0.65
         duration_score = self.duration_similarity(source_duration_ms, candidate_duration_ms)
 
         confidence = (title_score * 0.60) + (artist_score * 0.30) + (duration_score * 0.10)
-        # If the base/core titles themselves clearly disagree (< 0.65), cap confidence
-        # below the 0.70 sync match threshold even when artist + duration agree 100%.
-        if (source_core_title or _src_base) and (candidate_core_title or _cand_base) and title_score < 0.65:
+        # two suffixed titles whose own names clearly differ stay under the 0.70
+        # a library match needs, even when artist and duration agree fully
+        if _bases_disagree:
             confidence = min(confidence, 0.55)
 
         # Apply duration penalty when there is a significant duration mismatch (>15s and >15%)
@@ -911,11 +1000,41 @@ class MusicMatchingEngine:
 
         return ' '.join(stripped.split()).strip(' -–—')
 
+    _APOSTROPHES = re.compile(r"[\u2019\u2018'`\u00b4]")
+
+    def _with_apostrophes_as_spaces(self, track):
+        """a copy of the track for building search text: its title, artists
+        and album with each apostrophe turned into a space. the track itself
+        is untouched (scoring still sees the real names)."""
+        import copy
+        fix = lambda v: self._APOSTROPHES.sub(' ', v) if isinstance(v, str) else v  # noqa: E731
+        try:
+            clone = copy.copy(track)
+            for attr in ('name', 'album', 'album_name', 'album_title'):
+                if isinstance(getattr(clone, attr, None), str):
+                    object.__setattr__(clone, attr, fix(getattr(clone, attr)))
+            artists = getattr(clone, 'artists', None)
+            if isinstance(artists, (list, tuple)):
+                object.__setattr__(clone, 'artists', type(artists)(fix(a) for a in artists))
+            return clone
+        except Exception:  # noqa: BLE001 - a track that can't be copied is searched as it is
+            return track
+
     def generate_download_queries(self, spotify_track: SpotifyTrack) -> List[str]:
         """
         Generate multiple search query variations for better matching.
         Returns queries in order of preference (cleaned titles first, then original).
         """
+        # an apostrophe is sent as a space. every query here is built from
+        # normalised text, and normalising DELETES apostrophes: "Don't Stop
+        # Believin'" was searched as "dont stop believin". measured against
+        # slskd (Nov 25 2026, "journey ..."): "dont" 0 files, "don't" 610,
+        # "don t" 1,104. soulseek matches whole words and peers' file names
+        # keep the apostrophe, which splits the word, so "dont" is a word
+        # almost no file has. every title with a contraction or a possessive
+        # had been coming back empty from all but the last-resort queries.
+        spotify_track = self._with_apostrophes_as_spaces(spotify_track)
+
         queries = []
 
         if not spotify_track.artists:
@@ -937,35 +1056,39 @@ class MusicMatchingEngine:
         # and unidecode mangles CJK text into wrong romanizations (Chinese pinyin for Japanese kanji).
         raw_artist = spotify_track.artists[0].strip()
         raw_title = spotify_track.name.strip()
-        if raw_artist and raw_title and not (raw_artist + raw_title).isascii():
-            raw_query = f"{raw_artist} {raw_title}".strip()
+        # #2248 / #2352: Stylized titles with spaces between single characters
+        # (e.g. "モ　ミ　ア　ゲ..."). When collapsed, drop the spaced query variant
+        # that slskd refuses and search with the collapsed title instead.
+        collapsed = _collapse_spaced_characters(raw_title)
+        effective_raw_title = collapsed or raw_title
+        if raw_artist and effective_raw_title and not (raw_artist + effective_raw_title).isascii():
+            raw_query = f"{raw_artist} {effective_raw_title}".strip()
             queries.append(raw_query)
             logger.debug(f"NON-ASCII: Raw original query: '{raw_query}'")
 
             # #2248: Shortened query in the original script (e.g. Cyrillic title before " - " / "(...)")
-            raw_short = _raw_short_title(raw_title)
-            if raw_short and raw_short != raw_title:
+            raw_short = _raw_short_title(effective_raw_title)
+            if raw_short and raw_short != effective_raw_title:
                 queries.append(f"{raw_artist} {raw_short}".strip())
                 if len(raw_short) >= 4:
                     queries.append(raw_short)
 
             # #2249: Traditional -> Simplified Chinese query variant
             simp_artist = _fold_traditional_chinese(raw_artist)
-            simp_title = _fold_traditional_chinese(raw_short or raw_title)
-            if simp_title != (raw_short or raw_title) or simp_artist != raw_artist:
+            simp_title = _fold_traditional_chinese(raw_short or effective_raw_title)
+            if simp_title != (raw_short or effective_raw_title) or simp_artist != raw_artist:
                 queries.append(f"{simp_artist} {simp_title}".strip())
                 if len(simp_title) >= 2:
                     queries.append(simp_title)
 
-        # #2248: Stylized titles with spaces between single characters (e.g. "モ　ミ　ア　ゲ...")
-        collapsed = _collapse_spaced_characters(raw_title)
         if collapsed:
-            if raw_artist:
+            if raw_artist and f"{raw_artist} {collapsed}".strip() not in queries:
                 queries.append(f"{raw_artist} {collapsed}".strip())
-            queries.append(collapsed)
+            if collapsed not in queries:
+                queries.append(collapsed)
 
         artist = self.clean_artist(spotify_track.artists[0])
-        original_title = spotify_track.name
+        original_title = collapsed or spotify_track.name
 
         # Get album name if available - try multiple attribute names
         album_name = None
@@ -1193,13 +1316,35 @@ class MusicMatchingEngine:
 
         # 1. Title Score: Use full-string similarity instead of substring matching
         # This prevents false positives like "Love" matching "Loveless"
-        spotify_cleaned_title = self.clean_title(spotify_track.name)
+        # #2352: Collapse stylized single-character-spaced titles on both sides
+        # (e.g. 'モ　ミ　ア　ゲ...' -> 'モミアゲ...') so they match unspaced filenames.
+        _collapsed_spotify = _collapse_spaced_characters(spotify_track.name or '')
+        spotify_cleaned_title = self.clean_title(_collapsed_spotify or spotify_track.name)
 
         # Calculate full-string similarity ratio (0.0 to 1.0) like Soularr does
         title_ratio = SequenceMatcher(None, spotify_cleaned_title, slskd_filename_norm).ratio()
 
-        # Boost score if title appears as a complete word in filename
-        has_word_boundary = bool(re.search(r'\b' + re.escape(spotify_cleaned_title) + r'\b', slskd_filename_norm))
+        # Boost score if title appears as a complete word in the file's own
+        # name. it was looked for in the whole path, album folder included, so
+        # on a self-titled album every track got it: asked for "Paranoid",
+        # ".../Paranoid/02 - Planet Caravan.flac" scored 0.67 and "Iron Man"
+        # 0.69, both over the bar, and the wrong song was downloaded.
+        _candidate_song_raw = self._candidate_song_text(candidate_text)
+        _collapsed_cand = _collapse_spaced_characters(_candidate_song_raw)
+        _song_norm = self.normalize_string(_collapsed_cand or _candidate_song_raw)
+        if _collapsed_cand:
+            title_ratio = max(title_ratio, SequenceMatcher(None, spotify_cleaned_title, _song_norm).ratio())
+        # the file's name as the WHOLE path's normalising left it, too: a
+        # path with CJK in it keeps other scripts as they are, where the file
+        # name normalised on its own would transliterate them (#2246)
+        _folders_norm = self.normalize_string(
+            ' '.join(re.split(r'[/\\]', candidate_text)[:-1])) if not is_youtube else ''
+        _file_in_path_norm = (slskd_filename_norm[len(_folders_norm):]
+                              if _folders_norm and slskd_filename_norm.startswith(_folders_norm)
+                              else '')
+        _title_word = r'\b' + re.escape(spotify_cleaned_title) + r'\b'
+        has_word_boundary = bool(spotify_cleaned_title) and bool(
+            re.search(_title_word, _song_norm) or re.search(_title_word, _file_in_path_norm))
 
         if has_word_boundary:
             # Title exists as complete word - significant bonus
@@ -1222,6 +1367,16 @@ class MusicMatchingEngine:
         if is_youtube and getattr(slskd_track, 'artist', None):
             _artist_segments.append(slskd_track.artist)
         _artist_segments_norm = [self.normalize_string(s) for s in _artist_segments if s.strip()]
+        # #2392: a folder filed under the kana spelling ('ぬぬぬぬ') never matches the
+        # romanized metadata artist ('nunununu'). Add a romanized copy of each kana-only
+        # segment, and do the same for a kana-only metadata artist. Anything with kanji
+        # is skipped so it can't turn into pinyin.
+        _artist_segments_norm += [
+            r for r in (_romanize_kana_only(s) for s in _artist_segments if s.strip()) if r
+        ]
+        spotify_artists_norm = spotify_artists_norm + [
+            r for r in (_romanize_kana_only(a) for a in spotify_track.artists) if r
+        ]
 
         for artist in spotify_artists_norm:
             if not artist:
@@ -1255,6 +1410,22 @@ class MusicMatchingEngine:
 
         # 3. Duration Score: Increased weight for better accuracy
         duration_score = self.duration_similarity(spotify_track.duration_ms, slskd_track.duration if slskd_track.duration else 0)
+        # a length that is far off is another recording, not a weak match.
+        # duration was only a weight here (15%), so a ten-minute extended mix
+        # of a four-minute song scored 0.66 and a half-length clip could pass
+        # too. the streaming sources have had a hard limit all along. generous
+        # on purpose: a peer's listed length and the catalogue's can honestly
+        # differ by a fade or a gap.
+        # (a file that SAYS it is an extended or long version is not judged
+        # here: that is a version, weighed and preferred or not below)
+        if not is_youtube and not re.search(
+                r'\b(?:extended|full\s*version|long\s*version|12\s*(?:inch|"))\b', candidate_text.lower()) \
+                and self.duration_is_another_recording(
+                    spotify_track.duration_ms, slskd_track.duration):
+            logger.debug(f"Duration reject: '{spotify_track.name}' wants "
+                         f"{spotify_track.duration_ms}ms, '{slskd_track.filename[:60]}' is "
+                         f"{slskd_track.duration}ms")
+            return 0.0
 
         # 4. Quality Bonus: Reduced to prevent boosting bad matches
         quality_bonus = 0.0
@@ -1317,13 +1488,31 @@ class MusicMatchingEngine:
         _JUNK_ARTISTS = {'various artists', 'va', 'unknown artist', 'unknown album',
                          'various artist'}
         if not is_youtube:
+            # ...unless the file's own name carries the artist: a compilation
+            # filed the way beets and most rippers file one ("Various Artists/
+            # Now 80s/05 - a-ha - Take On Me.flac") names its artist exactly
+            # where it can be trusted, and a song that only ever came out on a
+            # soundtrack or a compilation could not be found at all.
+            _artist_in_song = any(
+                a and re.search(r'\b' + re.escape(a) + r'\b', _song_norm) for a in spotify_artists_norm)
             for seg_norm in _artist_segments_norm:
-                if seg_norm in _JUNK_ARTISTS:
+                if seg_norm in _JUNK_ARTISTS and not _artist_in_song:
                     logger.debug(
                         f"Junk artist reject: '{spotify_track.name}' — path segment "
                         f"'{seg_norm}' in '{slskd_track.filename[:80]}'"
                     )
                     return 0.0
+            # a tribute or karaoke act is not the artist it is named after.
+            # "Queen Tribute Band/Greatest Hits/01 - Bohemian Rhapsody.flac"
+            # holds the word "queen", which was all the artist check asked
+            # for: it scored 1.00.
+            for artist in spotify_artists_norm:
+                for seg_norm in _artist_segments_norm:
+                    if self._segment_is_derivative_act(artist, seg_norm):
+                        logger.debug(
+                            f"Derivative artist reject: '{spotify_track.name}' — "
+                            f"'{seg_norm}' is not {artist!r}")
+                        return 0.0
 
         # --- Minimum Title Gate ---
         # Reject matches where the title has almost no resemblance to the target.
@@ -1432,6 +1621,56 @@ class MusicMatchingEngine:
 
         return confident_results
     
+    # a version asked for in a TITLE: the word sits where a qualifier does
+    # (brackets, after a dash, "live at"), not inside the song's name
+    _ASKED_VERSION_PATTERNS = {
+        'live': (r'[\(\[][^\)\]]*\blive\b[^\)\]]*[\)\]]', r'[-–—:]\s*live\b',
+                 r'\blive\s+(?:at|from|in|version|recording)\b'),
+        'remix': (r'[\(\[][^\)\]]*\b(?:remix|rmx)\b[^\)\]]*[\)\]]', r'[-–—:]\s*[^-–—:]*\b(?:remix|rmx)\b\s*$'),
+        'acoustic': (r'[\(\[][^\)\]]*\b(?:acoustic|unplugged)\b[^\)\]]*[\)\]]',
+                     r'[-–—:]\s*(?:acoustic|unplugged)\b', r'\bacoustic\s+version\b'),
+        'instrumental': (r'[\(\[][^\)\]]*\binstrumental\b[^\)\]]*[\)\]]',
+                         r'[-–—:]\s*instrumental\b', r'\binstrumental\s+version\b'),
+    }
+
+    def _title_asks_for_version(self, title: str) -> Optional[str]:
+        """'live', 'remix', 'acoustic' or 'instrumental' when the title asks
+        for that cut ("Wonderwall (Live)", "Song - Acoustic"); None for a
+        title that only contains the word ("Live Forever")."""
+        lowered = str(title or '').lower()
+        for version, patterns in self._ASKED_VERSION_PATTERNS.items():
+            if any(re.search(p, lowered) for p in patterns):
+                return version
+        return None
+
+    def _version_scan_text(self, candidate_text: str, spotify_track) -> str:
+        """the candidate's text with the asked-for title, album and artist
+        names taken out: what is left is where a version word means a
+        version. the title comes out of the file's own name only (its base
+        name, without any "(...)" of its own), the album and artists out of
+        the whole path."""
+        text = str(candidate_text or '').lower()
+        title = re.split(r'\s*[\(\[]|\s+[-–—]\s+', str(getattr(spotify_track, 'name', '') or '').strip(),
+                         maxsplit=1)[0].lower().strip()
+        names = [str(getattr(spotify_track, 'album', '') or '').lower().strip()]
+        names += [str(a or '').lower().strip() for a in (getattr(spotify_track, 'artists', None) or [])]
+        if not title or len(title) < 3:
+            title = str(getattr(spotify_track, 'name', '') or '').lower().strip()
+        for name in [title] + names:
+            if len(name) >= 3:
+                text = re.sub(r'(?<!\w)' + re.escape(name) + r'(?!\w)', ' ', text)
+        return text
+
+    def _path_has_album(self, candidate_text: str, album: Optional[str]) -> bool:
+        """a folder of the candidate's path is the asked-for album"""
+        album_norm = self.normalize_string(str(album or ''))
+        if len(album_norm) < 3:
+            return False
+        folders = re.split(r'[/\\]', str(candidate_text or ''))[:-1]
+        return any(album_norm == self.normalize_string(f) or
+                   re.search(r'\b' + re.escape(album_norm) + r'\b', self.normalize_string(f))
+                   for f in folders if f.strip())
+
     def detect_version_type(self, filename: str) -> Tuple[str, float]:
         """
         Detect version type from filename and return (version_type, penalty).
@@ -1530,7 +1769,13 @@ class MusicMatchingEngine:
         # Detect version type in Soulseek result
         candidate_text = self._candidate_text(slskd_track)
         is_youtube = getattr(slskd_track, 'username', None) == 'youtube'
-        version_type, penalty = self.detect_version_type(candidate_text)
+        # a version word only says "this is another version" when it is not
+        # part of what was asked for. the whole path was read for the words,
+        # so Oasis' "Live Forever", "Live and Let Die", every track in the
+        # albums "Stripped" and "Live Through This", and "Tour de France"
+        # were all rejected as live or acoustic cuts: 0.00, never downloaded.
+        version_type, penalty = self.detect_version_type(
+            self._version_scan_text(candidate_text, spotify_track))
 
         # --- Base-title veto (#1626) ---
         # A shared version qualifier inflates whole-path similarity enough to
@@ -1564,22 +1809,18 @@ class MusicMatchingEngine:
                 # and never returns empty, so this is fail-safe.
                 _wanted_artist = (getattr(spotify_track, 'artists', None)
                                   or [''])[0]
-                _wanted_base = self.base_title_of(spotify_track.name,
-                                                  _wanted_artist)
-                _cand_base = self.base_title_of(candidate_text,
-                                                _wanted_artist,
-                                                from_filename=not is_youtube)
-                if _wanted_base and _cand_base:
-                    _base_sim = SequenceMatcher(
-                        None, _wanted_base, _cand_base).ratio()
-                    if _base_sim < 0.30:
-                        logger.debug(
-                            f"Base-title veto: '{spotify_track.name}' vs "
-                            f"'{slskd_track.filename[:60]}' (base "
-                            f"'{_wanted_base}' vs '{_cand_base}', "
-                            f"sim={_base_sim:.2f})"
-                        )
-                        return 0.0, 'rejected_base_title_mismatch'
+                (_agree, _wanted_base, _cand_base,
+                 _base_sim) = self.base_titles_agree(
+                    spotify_track.name, candidate_text, _wanted_artist,
+                    from_filename=not is_youtube)
+                if not _agree:
+                    logger.debug(
+                        f"Base-title veto: '{spotify_track.name}' vs "
+                        f"'{slskd_track.filename[:60]}' (base "
+                        f"'{_wanted_base}' vs '{_cand_base}', "
+                        f"sim={_base_sim:.2f})"
+                    )
+                    return 0.0, 'rejected_base_title_mismatch'
 
         # Check if Spotify track title contains version indicators
         spotify_title_lower = spotify_track.name.lower()
@@ -1595,6 +1836,16 @@ class MusicMatchingEngine:
         # below only reject a versioned candidate, so the plain studio file
         # scored 0.73 for "Devil Eyes - Slowed" and got imported as it.
         _wanted_version = self.detect_version_type(spotify_track.name)[0]
+        # the other direction: a live, remix, acoustic or instrumental cut was
+        # asked for and this file is none of those. only the candidate's own
+        # version was ever checked, so asking for "Wonderwall (Live)" took the
+        # studio track at 0.71. the streaming sources halve such a match; so
+        # does this. a file in the asked-for album's own folder is that
+        # album's track, marked or not (a live album's files rarely say live).
+        _asked_version = self._title_asks_for_version(spotify_track.name)
+        if (_asked_version and version_type != _asked_version and not _wanted_on_purpose
+                and not self._path_has_album(candidate_text, getattr(spotify_track, 'album', None))):
+            base_confidence *= 0.5
         if ((version_type in self.TEMPO_EDITS or _wanted_version in self.TEMPO_EDITS)
                 and version_type != _wanted_version):
             return 0.0, 'rejected_version_mismatch'
@@ -1711,7 +1962,7 @@ class MusicMatchingEngine:
     # tempo edits: never a stand-in for the original, nor the original for them
     TEMPO_EDITS = ('slowed', 'sped_up')
 
-    _BRACKET_GROUP = re.compile(r'[\(\[][^\)\]]*[\)\]]')
+    _BRACKET_GROUP = re.compile(r'[\(\[【][^\)\]】]*[\)\]】]')
 
     @staticmethod
     def _preferred_version() -> str:
@@ -1745,12 +1996,13 @@ class MusicMatchingEngine:
         would never meet. Same trap as stripping "99 Luftballons" in the
         library path resolver.
         """
-        stem = str(text or '')
+        # nfkc first: full-width letters, digits and brackets become plain ones
+        stem = unicodedata.normalize('NFKC', str(text or ''))
         if from_filename:
             if '/' in stem or '\\' in stem:
                 stem = re.split(r'[\\/]', stem)[-1]
             stem = re.sub(r'\.[A-Za-z0-9]{2,5}$', '', stem)      # file extension
-        stem = self._BRACKET_GROUP.sub(' ', stem)                # (Extended Mix), [2004], [FLAC]
+        stem = self._BRACKET_GROUP.sub(' ', stem)                # (Extended Mix), [2004], [FLAC], 【MV】
         stem = re.sub(r'\s+', ' ', stem).strip(' -_.')
         if from_filename:
             stem = strip_track_prefix(stem).strip()
@@ -1760,7 +2012,132 @@ class MusicMatchingEngine:
             head, tail = stem.rsplit(' - ', 1)
             if is_trailing_version_qualifier(tail):
                 stem = head
-        return re.sub(r'[^a-z0-9 ]', '', stem.lower()).strip()
+        return self._fold_base(stem)
+
+    @staticmethod
+    def _fold_base(text: str) -> str:
+        """letters and digits of every script, casefolded, accents off.
+
+        this used to keep only a-z and 0-9 (#2329), so 魔法少女A came out as
+        "a" and a cyrillic title lost everything but its english tail. the
+        veto then compared those leftovers and threw out correct files.
+        ascii input folds the same as before: anything that isn't a letter,
+        digit or space is dropped, underscores too.
+        """
+        out = []
+        for ch in unicodedata.normalize('NFC', text or ''):
+            # accents come off latin letters only: й, ё and が keep theirs
+            if not ch.isascii() and 'LATIN' in unicodedata.name(ch, ''):
+                ch = ''.join(c for c in unicodedata.normalize('NFKD', ch)
+                             if unicodedata.category(c) != 'Mn')
+            out.append(ch)
+        t = ''.join(out).casefold()
+        t = re.sub(r'[^\w ]', '', t).replace('_', '')
+        return re.sub(r' {2,}', ' ', t).strip()
+
+    @staticmethod
+    def _bracket_titles(text: str) -> list:
+        """titles given in brackets, like the translation in
+        "Когда душе твоей больно (When Your Soul Hurts)". version words
+        ("Remastered", "Live") are not titles and are left out."""
+        out = []
+        t = unicodedata.normalize('NFKC', str(text or ''))
+        for m in MusicMatchingEngine._BRACKET_GROUP.finditer(t):
+            inner = m.group(0)[1:-1].strip()
+            if not inner or is_trailing_version_qualifier(inner):
+                continue
+            folded = MusicMatchingEngine._fold_base(inner)
+            if len(folded) >= 3:
+                out.append(folded)
+        return out
+
+    @staticmethod
+    def _main_nonlatin_run(base: str) -> str:
+        """the longest stretch of non-latin letters in a folded base title
+        (spaces inside the stretch kept). "魔法少女a" gives "魔法少女",
+        "когда душе твоей больно arknights image song" gives the russian
+        part. empty when the title is all latin."""
+        best = ''
+        cur = []
+        for ch in base or '':
+            if ch.isalpha() and not ch.isascii() and 'LATIN' not in unicodedata.name(ch, ''):
+                cur.append(ch)
+            elif ch == ' ' and cur:
+                cur.append(ch)
+            else:
+                run = ''.join(cur).strip()
+                if len(run) > len(best):
+                    best = run
+                cur = []
+        run = ''.join(cur).strip()
+        if len(run) > len(best):
+            best = run
+        return best
+
+    def base_titles_agree(self, wanted_name: str, candidate_text: str,
+                          artist: str = '', *, from_filename: bool = False,
+                          floor: float = 0.30) -> tuple:
+        """(agree, wanted_base, candidate_base, best_sim) for the base-title
+        veto. agree is False only when the bare titles are nowhere near
+        each other. one side reducing to nothing never disagrees (fail
+        open). a title whose main non-latin part shows up in the candidate
+        agrees (#2329): youtube and soulseek names wrap the song in the
+        artist, feat credits and labels, and that drags the ratio under
+        the floor even when the song is right there. a bracketed alternate
+        title (a translation) counts as a wanted title too."""
+        wanted_base = self.base_title_of(wanted_name, artist)
+        cand_base = self.base_title_of(candidate_text, artist,
+                                       from_filename=from_filename)
+        if not wanted_base or not cand_base:
+            return True, wanted_base, cand_base, 1.0
+        wanted_forms = [wanted_base]
+        # only a title with non-latin letters in it gets the extra forms, so
+        # all-latin titles veto exactly as before: the bare part before a
+        # " - tail" (game, show, album), and a bracketed title in another
+        # script (the translation)
+        own_run = self._main_nonlatin_run(wanted_base)
+        if own_run:
+            nfkc = unicodedata.normalize('NFKC', str(wanted_name or ''))
+            bare = self._BRACKET_GROUP.sub(' ', nfkc)
+            if ' - ' in bare:
+                head_text = bare.split(' - ', 1)[0]
+                if artist:
+                    head_text = strip_artist_prefix(head_text, artist)
+                head = self._fold_base(head_text)
+                if head and head != wanted_base:
+                    wanted_forms.append(head)
+            for alt in self._bracket_titles(wanted_name):
+                if not self._main_nonlatin_run(alt):
+                    wanted_forms.append(alt)
+        best = 0.0
+        for form in wanted_forms:
+            best = max(best, SequenceMatcher(None, form, cand_base).ratio())
+        if best >= floor:
+            return True, wanted_base, cand_base, best
+        # a file name with more than one " - " part keeps the song title in the
+        # last one: "07 Artist feat. Guest - tv off", "Artist - Release - 05 -
+        # Drift". the whole name drags the ratio under the floor (the feat
+        # credit stops the artist prefix coming off, the release sits in the
+        # middle), so the right file was vetoed. the last part is compared
+        # too; a different song still disagrees there, so the veto stands
+        # for it (#1626's "damnation flame" vs "crystalline").
+        if from_filename:
+            stem = re.split(r'[\\/]', str(candidate_text or ''))[-1]
+            stem = re.sub(r'\.[A-Za-z0-9]{2,5}$', '', stem)
+            if ' - ' in stem:
+                tail = self.base_title_of(stem.rsplit(' - ', 1)[1], artist, from_filename=True)
+                if tail:
+                    for form in wanted_forms:
+                        sim = SequenceMatcher(None, form, tail).ratio()
+                        if sim >= floor:
+                            return True, wanted_base, tail, sim
+        # the main non-latin run, spaces ignored, inside the candidate
+        squashed = cand_base.replace(' ', '')
+        for form in wanted_forms:
+            run = self._main_nonlatin_run(form).replace(' ', '')
+            if len(run) >= 2 and run in squashed:
+                return True, wanted_base, cand_base, best
+        return False, wanted_base, cand_base, best
 
     def preferred_match_ids(self, spotify_track, results, preferred: str) -> set:
         """ids of the candidates that really are the asked-for version OF THIS TRACK.

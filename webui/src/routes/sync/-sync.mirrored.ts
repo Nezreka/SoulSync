@@ -12,6 +12,7 @@
  * ONLY when no live per-hash state exists (534-542).
  */
 
+import type { ProfileFace } from '../../features/playlists/user-playlists';
 import type { MirroredPipelineState } from './-sync.pipeline';
 import type { SourceVertical } from './-sync.use-vertical';
 
@@ -30,8 +31,12 @@ export interface MirroredPlaylistRow {
   source_playlist_id?: string;
   source_ref?: string;
   description?: string;
-  /** The poster the SOURCE supplied, when it supplied one. */
+  /** The cover shown: the source's poster, or one the user picked. */
   image_url?: string;
+  /** the user picked the cover; restore goes back to source_image_url (#2281) */
+  custom_cover?: boolean | number;
+  /** the source's own poster, kept for restore */
+  source_image_url?: string | null;
   /**
    * Up to four distinct album covers borrowed from the playlist's discovered
    * tracks, as a JSON array string. The fallback for the many sources that send
@@ -98,6 +103,16 @@ export interface MirroredPlaylistRow {
   auto_remove_fulfilled?: boolean;
   /** Upstream playlist ID or reference (e.g. for Spotify back-sync). */
   upstream_playlist_id?: string | null;
+  /** "don't count plays from this playlist" */
+  private_plays?: boolean;
+  /** a user playlist of yours: how many people it's shared with */
+  member_count?: number | null;
+  /** shared with you by someone else: your role on it (absent: it's yours) */
+  my_role?: 'owner' | 'editor' | 'viewer' | null;
+  /** shared with you: whose it is */
+  owner_profile?: ProfileFace | null;
+  /** shared with you: your own profile id (leaving takes it off) */
+  my_profile_id?: number | null;
 }
 
 /** Per-source card icon (571-572); anything unlisted gets the clipboard. */
@@ -172,6 +187,10 @@ export interface MirroredTrack {
   server_placement?: ServerPlacement | null;
   /** for a duplicate: the playlist track it shares a file with */
   server_placement_with?: string;
+  /** the profile that added it, on a user playlist */
+  added_by_profile_id?: number | null;
+  /** hidden from this profile: an explicit song on a playlist shared with it */
+  hidden?: 'explicit';
 }
 
 /** core/sync/server_placement.py */

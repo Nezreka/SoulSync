@@ -14,6 +14,7 @@ from utils.logging_config import get_logger
 
 from .cache import TTLCache
 from .clients import OMDbAuthError
+from .match_guard import match_args
 from .worker import VideoEnrichmentWorker
 
 logger = get_logger("video_enrichment.engine")
@@ -309,8 +310,11 @@ class VideoEnrichmentEngine:
         if not info:
             return {"ok": False, "reason": "not_found"}
         try:
-            result = w.client.match("show", info.get("title"), info.get("year"),
-                                    known_id=info.get("tmdb_id"))
+            # an unmatched title gets the same id-first, year-gated match the
+            # worker does, never the top name hit
+            year, hints = match_args("show", info)
+            result = w.client.match("show", info.get("title"), year,
+                                    known_id=info.get("tmdb_id"), **hints)
         except Exception:
             logger.exception("refresh_show_art: match failed for show %s", show_id)
             return {"ok": False, "reason": "match_error"}
@@ -370,8 +374,11 @@ class VideoEnrichmentEngine:
         if not info:
             return {"ok": False, "reason": "not_found"}
         try:
-            result = w.client.match("movie", info.get("title"), info.get("year"),
-                                    known_id=info.get("tmdb_id"))
+            # an unmatched title gets the same id-first, year-gated match the
+            # worker does, never the top name hit
+            year, hints = match_args("movie", info)
+            result = w.client.match("movie", info.get("title"), year,
+                                    known_id=info.get("tmdb_id"), **hints)
         except Exception:
             logger.exception("refresh_movie_art: match failed for movie %s", movie_id)
             return {"ok": False, "reason": "match_error"}
@@ -413,6 +420,8 @@ class VideoEnrichmentEngine:
                 for rail in ("similar", "recommendations"):
                     if out.get(rail):
                         out[rail] = self._stamp_owned(list(out[rail]))
+                if out.get("collection"):
+                    out["collection"] = self._stamp_collection(out["collection"])
         srv = self._server_watch_link(kind, item_id)
         if srv:
             if kind == "show":
@@ -549,6 +558,19 @@ class VideoEnrichmentEngine:
         return self._stamp_owned(cached)
 
     # ── discover (browse TMDB lists; owned titles annotated) ──────────────────
+    def _stamp_collection(self, coll):
+        """the franchise row's films, owned-stamped like the similar rails. it was
+        never stamped, so a film you have showed the request mark in its own
+        collection row (Good Mythical Evening, Nov 29)."""
+        if not isinstance(coll, dict) or not coll.get("items"):
+            return coll
+        coll = dict(coll)
+        items = [dict(x) for x in coll["items"] if isinstance(x, dict)]
+        for x in items:
+            x.setdefault("kind", "movie")
+        coll["items"] = self._stamp_owned(items)
+        return coll
+
     def _stamp_owned(self, items):
         """Annotate each movie/show with its library_id for the active server —
         stamped fresh (not cached with ownership) so 'In Library' tracks scans.
@@ -914,6 +936,8 @@ class VideoEnrichmentEngine:
             for rail in ("similar", "recommendations"):
                 if d.get(rail):
                     d[rail] = self._stamp_owned(list(d[rail]))
+            if d.get("collection"):
+                d["collection"] = self._stamp_collection(d["collection"])
             return d
         try:
             d = w.client.full_detail(kind, tmdb_id, region=region)
@@ -952,6 +976,8 @@ class VideoEnrichmentEngine:
         for rail in ("similar", "recommendations"):
             if d.get(rail):
                 d[rail] = self._stamp_owned(list(d[rail]))
+        if d.get("collection"):
+            d["collection"] = self._stamp_collection(d["collection"])
         return d
 
     def poster_options(self, kind, tmdb_id) -> list:
@@ -1130,12 +1156,20 @@ class VideoEnrichmentEngine:
                 return None
             if not p:
                 return None
-            self._cache_put(("person", tmdb_id), p)
-        # Re-annotate ownership fresh each call (cheap) so it tracks the library.
+            # a person's page barely changes in a day: six hours keeps a busy
+            # filmography from costing a tmdb call every time it's opened
+            self._cache_put(("person", tmdb_id), p, ttl=21600)
+        # a copy per call: ownership is fresh each time (cheap) and the cached
+        # record never carries one request's answer into the next
         srv = self._server()
+        p = dict(p)
+        credits = []
         for c in p.get("credits") or []:
+            c = dict(c)
             if c.get("tmdb_id"):
                 c["library_id"] = self.db.library_id_for_tmdb(c["kind"], c["tmdb_id"], srv)
+            credits.append(c)
+        p["credits"] = credits
         return p
 
     @staticmethod

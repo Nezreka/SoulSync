@@ -25,7 +25,13 @@ export function currentNavPage(doc: Document = document): string {
   const video = doc.body?.getAttribute('data-side') === 'video';
   const nav = doc.querySelector(video ? '.sidebar-nav.video-nav' : '.sidebar-nav:not(.video-nav)');
   const active = nav?.querySelector('.nav-button.active');
-  return active?.getAttribute('data-page') || active?.getAttribute('data-video-page') || '';
+  // charts and news light discover's item and say which one is open
+  return (
+    active?.getAttribute('data-active-page') ||
+    active?.getAttribute('data-page') ||
+    active?.getAttribute('data-video-page') ||
+    ''
+  );
 }
 
 /** the switched-off feature that owns this page, if any */
@@ -34,7 +40,13 @@ export function hiddenOwner(
   payload: Pick<FeaturesPayload, 'features' | 'off'> | null,
 ): FeatureDef | null {
   if (!page || !payload) return null;
-  return payload.features.find((f) => payload.off.includes(f.id) && f.pages.includes(page)) ?? null;
+  const own = payload.features.find((f) => payload.off.includes(f.id) && f.pages.includes(page));
+  if (own) return own;
+  // charts with discover off: discover is what hid it, and what turns it back on
+  const child = payload.features.find(
+    (f) => f.parent && payload.off.includes(f.parent) && f.pages.includes(page),
+  );
+  return child ? (payload.features.find((f) => f.id === child.parent) ?? null) : null;
 }
 
 function remove(doc: Document): void {
@@ -64,10 +76,13 @@ export function refreshHiddenPageNote(
   note.dataset.page = page;
   note.dataset.locked = String(!showIt);
 
+  // charts and news hide from discover's switcher, not the sidebar
+  const parent = owner.parent ? payload?.features.find((f) => f.id === owner.parent) : null;
+  const where = parent ? parent.label : 'your sidebar';
   const text = doc.createElement('span');
   text.textContent = showIt
-    ? `${owner.label} is hidden from your sidebar.`
-    : `${owner.label} is hidden from your sidebar by an admin.`;
+    ? `${owner.label} is hidden from ${where}.`
+    : `${owner.label} is hidden from ${where} by an admin.`;
 
   const show = doc.createElement('button');
   show.type = 'button';
@@ -115,7 +130,11 @@ export function watchHiddenPageNote(refresh: () => void, doc: Document = documen
   const start = () => {
     const sidebar = doc.querySelector('.sidebar-scroll') ?? doc.querySelector('.sidebar');
     if (sidebar)
-      observer.observe(sidebar, { subtree: true, attributes: true, attributeFilter: ['class'] });
+      observer.observe(sidebar, {
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['class', 'data-active-page'],
+      });
     if (doc.body) observer.observe(doc.body, { attributes: true, attributeFilter: ['data-side'] });
     run();
   };

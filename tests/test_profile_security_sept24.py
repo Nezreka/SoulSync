@@ -379,7 +379,9 @@ def test_clearing_the_admin_pin_turns_the_launch_lock_off(admin_pin, monkeypatch
     """a lock left on with no pin accepted any pin."""
     calls = []
     monkeypatch.setattr(web_server.config_manager, 'set', lambda k, v: calls.append((k, v)))
-    c = _client_as(1)
+    # changing the admin pin asks you to confirm it's you: this browser just did
+    import time
+    c = _client_as(1, reauth_at=time.time(), reauth_pid=1)
     assert c.post('/api/profiles/1/set-pin', json={'pin': ''}).get_json()['success']
     assert ('security.require_pin_on_launch', False) in calls
 

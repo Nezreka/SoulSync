@@ -301,6 +301,8 @@ _INDEXES = (
     "CREATE INDEX IF NOT EXISTS idx_lib2_albums_type ON lib2_albums(album_type)",
     "CREATE INDEX IF NOT EXISTS idx_lib2_albums_legacy ON lib2_albums(legacy_album_id)",
     "CREATE INDEX IF NOT EXISTS idx_lib2_albums_origin ON lib2_albums(origin)",
+    # the release calendar reads a window of days (core/library2/release_calendar)
+    "CREATE INDEX IF NOT EXISTS idx_lib2_albums_release_date ON lib2_albums(release_date)",
     # imports on the soulsync media server look the album up by these, once
     # per track inside the import transaction (album_grouping, side_effects):
     # unindexed that was a full table scan per downloaded track
@@ -320,6 +322,12 @@ _INDEXES = (
     "CREATE INDEX IF NOT EXISTS idx_lib2_track_files_track ON lib2_track_files(track_id)",
     "CREATE INDEX IF NOT EXISTS idx_lib2_track_files_hash ON lib2_track_files(content_hash)",
     "CREATE INDEX IF NOT EXISTS idx_lib2_track_files_path ON lib2_track_files(path)",
+    # a file is known by its name and its byte size when its path is not the
+    # one on record: the media server's view of a mount, a library that moved
+    # (core/library2/media_server_sync.owned_track_by_file_twin). the size
+    # narrows it to a handful of rows; without this every such lookup read
+    # the whole table.
+    "CREATE INDEX IF NOT EXISTS idx_lib2_track_files_size ON lib2_track_files(size)",
     # upstream 0ca4b0dc5: lookups ask `LOWER(title) = LOWER(?)` (playable check,
     # exports, stats, history importers); LOWER() on the column skips a plain
     # index, so each one read the whole table. Same rows match.
@@ -1171,12 +1179,27 @@ def _backfill_artist_name_keys(cursor: Any) -> int:
     ``name_key IS NULL``, which the index answers as a seek, so it costs
     nothing once the library is keyed.
     """
-    from core.library2.importer import normalize_name
+    from core.library2.importer import NAME_FOLD_CHARS, NAME_FOLD_VERSION, normalize_name
 
     rows = cursor.execute(
         "SELECT id, name FROM lib2_artists WHERE name_key IS NULL"
     ).fetchall()
     updates = [(normalize_name(row[1]), row[0]) for row in rows if row[1]]
+    # #2321: keys made before the fold still hold the hyphen or ordinal sign
+    # as typed. re-keyed once per fold version, so the scan is not every start
+    cursor.execute("CREATE TABLE IF NOT EXISTS _lib2_name_key_fold "
+                   "(version INTEGER PRIMARY KEY, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+    if cursor.execute("SELECT 1 FROM _lib2_name_key_fold WHERE version=?",
+                      (NAME_FOLD_VERSION,)).fetchone() is None:
+        glob = "*[" + NAME_FOLD_CHARS + "]*"
+        for row in cursor.execute(
+                "SELECT id, name, name_key FROM lib2_artists "
+                "WHERE name_key IS NOT NULL AND name GLOB ?", (glob,)).fetchall():
+            key = normalize_name(row[1])
+            if key != row[2]:
+                updates.append((key, row[0]))
+        cursor.execute("INSERT OR IGNORE INTO _lib2_name_key_fold(version) VALUES(?)",
+                       (NAME_FOLD_VERSION,))
     if not updates:
         return 0
     cursor.executemany("UPDATE lib2_artists SET name_key=? WHERE id=?", updates)
@@ -1675,6 +1698,10 @@ def ensure_library_v2_schema(connection: Any, *, run_backfills: bool = True) -> 
     # what each file that imported without a match most likely is
     from core.library2.unmatched_identify import ensure_unmatched_match_schema
     ensure_unmatched_match_schema(cursor)
+    # each file's loudness, measured when its tags have none (the players
+    # level with it). additive, rebuildable from the files
+    from core.loudness import ensure_schema as ensure_loudness_schema
+    ensure_loudness_schema(cursor)
     # #2229: no artist row keeps a provider's "Various Artists" id
     try:
         from core.library2.various_artists_guard import ensure_various_artists_guard
@@ -1684,6 +1711,31 @@ def ensure_library_v2_schema(connection: Any, *, run_backfills: bool = True) -> 
     if run_backfills:
         run_library_v2_backfills(connection)
     logger.debug("Library schema ensured")
+
+
+def repair_object_labels(cursor: Any) -> int:
+    """labels stored as a provider's object, qobuz's ``{'name': ..., 'id': ...}``
+    written as text: back to the name. scoped by the broken shape, so a healthy
+    library finds nothing"""
+    import ast
+    fixed = 0
+    for table in ("lib2_albums", "lib2_artists"):
+        try:
+            rows = cursor.execute(
+                f"SELECT id, label FROM {table} WHERE label LIKE '{{''name'':%'").fetchall()  # noqa: S608
+        except Exception:  # noqa: BLE001 - a table from before the column
+            continue
+        for row in rows:
+            row_id, raw = row[0], row[1]
+            try:
+                parsed = ast.literal_eval(raw)
+            except (ValueError, SyntaxError):
+                continue
+            name = parsed.get("name") if isinstance(parsed, dict) else None
+            name = name.strip() if isinstance(name, str) else ""
+            cursor.execute(f"UPDATE {table} SET label = ? WHERE id = ?", (name or None, row_id))  # noqa: S608
+            fixed += 1
+    return fixed
 
 
 def run_library_v2_backfills(connection: Any, *, commit: bool = False,
@@ -1722,6 +1774,16 @@ def run_library_v2_backfills(connection: Any, *, commit: bool = False,
     def _report(stage: str, done: int, total: int) -> None:
         if progress is not None:
             progress(stage, done, total)
+
+    if not _stopped():
+        try:
+            fixed = repair_object_labels(cursor)
+            stats["object_labels"] = fixed
+            if fixed:
+                logger.info("Repaired %d record labels stored as a provider object", fixed)
+            _commit()
+        except Exception as e:  # noqa: BLE001
+            logger.error("record label repair failed (will retry next start): %s", e)
 
     if not _stopped():
         try:

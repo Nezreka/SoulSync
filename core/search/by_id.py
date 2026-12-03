@@ -362,6 +362,17 @@ def resolve_identifier(
 
     targets = parse_metadata_identifier(raw)
     if not targets:
+        # a song.link / album.link page: the same release on the services
+        # SoulSync reads, asked of song.link once
+        from core.search.odesli import expand, is_share_link
+        if is_share_link(raw):
+            for url in expand(raw):
+                targets += [t for t in parse_metadata_identifier(url) if t not in targets]
+            if not targets:
+                return _empty_result(raw, message=(
+                    "song.link couldn't name that song or album on Spotify, Apple Music "
+                    "or Deezer. Paste the link from one of those instead."))
+    if not targets:
         # A SoundCloud link is real, just not a METADATA link — it resolves in
         # the search bar (any source; the route is forced), not here. Say so
         # instead of the generic 'not a link' scold (#865 follow-up).

@@ -19,6 +19,7 @@ import {
   PlaylistIcon,
   PodcastIcon,
   TvIcon,
+  StarIcon,
   WatchlistIcon,
   YoutubeIcon,
 } from './icons';
@@ -117,6 +118,14 @@ export const NAV: NavEntry[] = [
     visible: (a) => a.video,
   },
   {
+    to: '/player/ratings',
+    label: 'Your ratings',
+    short: 'Ratings',
+    group: 'main',
+    icon: <StarIcon />,
+    visible: () => true,
+  },
+  {
     to: '/player/watching',
     label: 'Watching now',
     short: 'Now',
@@ -146,6 +155,14 @@ export const NAV: NavEntry[] = [
     label: 'YouTube',
     group: 'watch',
     icon: <YoutubeIcon />,
+    visible: (a) => a.video,
+  },
+  {
+    to: '/player/video-playlists',
+    label: 'Video playlists',
+    short: 'Playlists',
+    group: 'watch',
+    icon: <PlaylistIcon />,
     visible: (a) => a.video,
   },
   {

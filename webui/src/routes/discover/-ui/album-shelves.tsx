@@ -1,6 +1,7 @@
 import { useState } from 'react';
 
 import { thumb } from '@/platform/artwork-thumb';
+import { getShellBridge } from '@/platform/shell/bridge';
 
 import type { RecentAlbum } from '../-discover.recent-releases';
 import type { SeasonalAlbum, SeasonData } from '../-discover.seasonal';
@@ -98,6 +99,15 @@ export function RecentReleasesShelf({ albums, loaded, onOpenAlbum }: RecentRelea
       subtitle="Fresh drops from artists you follow"
       count={albums.length}
       loaded={loaded}
+      actions={
+        // every release of your artists, out lately and coming, on a calendar
+        // (it goes with the library, so only for a profile that has it)
+        getShellBridge()?.isPageAllowed('releases') ? (
+          <a className="discover-build-mix-btn" href="/releases" data-release-calendar="">
+            Release calendar
+          </a>
+        ) : undefined
+      }
       // No emptyMessage: SECTION_EMPTY_POLICY already carries this section's
       // wording. Passing it again would be a second copy of the same string,
       // free to drift from the one the layout module actually owns.

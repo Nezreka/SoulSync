@@ -281,6 +281,8 @@ export interface MetadataUpdateState extends ToolRunState {
   successful?: number;
   failed?: number;
   error?: string | null;
+  /** which artist photo goes first, the saved choice ('hd' | 'spotify') */
+  photo_source_setting?: string;
 }
 
 export interface MediaScanStatus {

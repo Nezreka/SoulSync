@@ -1,5 +1,5 @@
 import { createMemoryHistory } from '@tanstack/react-router';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { AppRouterProvider, createAppRouter } from '@/app/router';
@@ -46,7 +46,8 @@ function baseHandlers() {
   ];
 }
 
-describe('the unmatched-imports banner', () => {
+// whole routes render here, and on a busy ci runner one test can pass 15s
+describe('the unmatched-imports banner', { timeout: 45_000 }, () => {
   beforeEach(() => {
     // the list remembers how you left it (#2107): each test starts fresh
     window.localStorage.clear();
@@ -204,13 +205,14 @@ describe('the unmatched-imports banner', () => {
 
     (await screen.findByRole('button', { name: 'Review' })).click();
 
-    expect(
-      await screen.findByRole('dialog', { name: 'Tracks without a match' }),
-    ).toBeInTheDocument();
+    // role queries stay inside the dialog: over the whole library page each
+    // one costs seconds and the test blew its timeout on ci
+    const dialog = await screen.findByRole('dialog', { name: 'Tracks without a match' });
+    expect(dialog).toBeInTheDocument();
     expect(await screen.findByText('15 - Suzy (1).flac')).toBeInTheDocument();
     // a copy the folder already gives away needs no listening to say so
     expect(screen.getByText(/You already have this/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Remove duplicate' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Remove duplicate' })).toBeInTheDocument();
     // the untagged one is fingerprinted and its likely release offered
     expect(
       await screen.findByText('No Mythologies to Follow · MØ · Album · 2014'),
@@ -220,9 +222,9 @@ describe('the unmatched-imports banner', () => {
     // one lookup at a time, in list order
     await waitFor(() => expect(identified).toEqual([11, 12]));
     // the other release is one click away
-    screen.getByRole('button', { name: '1 other match' }).click();
+    within(dialog).getByRole('button', { name: '1 other match' }).click();
     expect(await screen.findByText('Tongue · MØ · Single · 2014')).toBeInTheDocument();
-    screen.getByRole('button', { name: 'Accept' }).click();
+    within(dialog).getByRole('button', { name: 'Accept' }).click();
     expect(await screen.findByText(/Filing under No Mythologies to Follow/)).toBeInTheDocument();
     expect(applied).toEqual([
       { library_track_id: 2, source: 'deezer', track_id: 'dz-1', replace: true },

@@ -33,6 +33,20 @@ export function helpFirstLine(text: string): { line: string; rest: boolean } {
   return { line, rest: line.length < clean.length };
 }
 
+/** what the "i" opens: the help past the line already under the label. it
+ *  used to open the whole help again, so the first sentence showed twice
+ *  (#2402). a line cut short goes on from where it stopped */
+export function helpRest(text: string): string | null {
+  const clean = (text || '').replace(/\s+/g, ' ').trim();
+  const { line, rest } = helpFirstLine(clean);
+  if (!rest) return null;
+  if (line.endsWith('…')) {
+    const shown = line.slice(0, -1);
+    return `…${clean.slice(shown.length).replace(/^[,;:\s]+/, '')}`;
+  }
+  return clean.slice(line.length).trim() || null;
+}
+
 export function useHelp() {
   const [open, setOpen] = useState(false);
   const toggle = useCallback(() => setOpen((o) => !o), []);

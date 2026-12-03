@@ -820,6 +820,20 @@ def _edition_explicit_flag(album_data, tracks) -> bool:
     return False
 
 
+_WATCHLIST_ID_COLUMNS = ('spotify_artist_id', 'itunes_artist_id', 'deezer_artist_id',
+                         'discogs_artist_id', 'musicbrainz_artist_id')
+
+
+def _watchlist_ids_disagree(first, second) -> bool:
+    """two watchlist rows that both hold an id from one source, and not the
+    same one: two artists, whatever their names say"""
+    for col in _WATCHLIST_ID_COLUMNS:
+        a, b = str(first[col] or '').strip(), str(second[col] or '').strip()
+        if a and b and a != b:
+            return True
+    return False
+
+
 @dataclass
 class ScanResult:
     """Result of scanning a single artist"""
@@ -1363,7 +1377,7 @@ class WatchlistScanner:
                             cand_dz = str(ext.get('deezer') or '').strip()
                             if cand_dz and cand_dz != bad_id:
                                 new_deezer_id = cand_dz
-                except Exception:
+                except Exception:  # noqa: BLE001, S110 - no replacement id found: the bad one is still cleared
                     pass
                 cur_img = str(row['image_url'] or '')
                 clear_img = bool(
@@ -1407,10 +1421,23 @@ class WatchlistScanner:
                     continue
                 keeper = group[0]
                 merged_vals = {col: keeper[col] for col in id_cols}
+                # a name is not an identity: two artists can share one (the
+                # american Nirvana and the british one). rows are the same
+                # artist only while none of their ids disagree. the first cut
+                # of this merged on the name alone and deleted the rest, so a
+                # second artist of the same name was taken off the watchlist
+                # and its ids poured into the first.
+                same_artist = []
                 for dup in group[1:]:
+                    if _watchlist_ids_disagree(merged_vals, dup):
+                        continue
+                    same_artist.append(dup)
                     for col in id_cols:
                         if not merged_vals[col] and dup[col]:
                             merged_vals[col] = dup[col]
+                if not same_artist:
+                    continue
+                group = [keeper] + same_artist
                 cursor.execute("""
                     UPDATE watchlist_artists
                     SET spotify_artist_id = ?, itunes_artist_id = ?, deezer_artist_id = ?,
@@ -3747,6 +3774,12 @@ class WatchlistScanner:
         Uses MusicMap to find similar artists and matches them against available metadata providers.
         """
         try:
+            # the same switch that pauses the similar-artists worker: MusicMap is
+            # the only source either of them asks
+            from core.settings import config_manager
+            if config_manager.get('similar_artists_enrichment_paused', False):
+                return True
+
             logger.info(f"Fetching similar artists for {watchlist_artist.artist_name}")
 
             # Get similar artists from MusicMap (returns list of artist dicts with provider IDs)
@@ -5245,7 +5278,9 @@ class WatchlistScanner:
             lifetime = [s for s in (self.database.get_top_artists('all', 30, profile_id=profile_id) or [])
                         if s.get('name')]
             recent_rows = self.database.get_top_artists('30d', 50, profile_id=profile_id) or []
-            recent_counts = {r['name'].lower(): r.get('play_count', 0)
+            # (names as written: an artist you play only this month becomes a
+            # seed by this name, and it is the one shown in "because you like")
+            recent_counts = {r['name']: r.get('play_count', 0)
                              for r in recent_rows if r.get('name')}
             # liked songs, server stars and watchlist adds seed too, so a
             # liked artist's neighbours turn up even before you play them much

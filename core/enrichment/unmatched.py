@@ -109,7 +109,7 @@ def _universe(service: str, entity_type: str) -> List[str]:
     without this the list and the breakdown counted pending rows the worker
     never hands out and the modal never reached the worker's own 100%.
     The same predicates as core/library2/worker_queue.status_counts."""
-    from core.library2.artist_credit_gate import unresolved_credit_sql, worker_credit_ready_sql
+    from core.library2.artist_credit_gate import held_from_workers_sql, worker_credit_ready_sql
     from core.library2.sql_util import ANY_OWNER, owned_sql
     if entity_type == 'track':
         # the credit gate is the album's: the gated albums are listed once
@@ -119,7 +119,7 @@ def _universe(service: str, entity_type: str) -> List[str]:
         credit = ("(e.album_id IS NULL OR e.album_id NOT IN ("
                   "SELECT gal.id FROM lib2_albums gal "
                   "JOIN lib2_artists a ON a.id = gal.primary_artist_id "
-                  f"WHERE {unresolved_credit_sql('a')}))")
+                  f"WHERE {held_from_workers_sql('a')}))")
     else:
         credit = worker_credit_ready_sql(entity_type)
     out = [owned_sql(entity_type, 'e', scope=ANY_OWNER), credit]

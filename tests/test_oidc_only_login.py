@@ -186,6 +186,9 @@ def _password_session(client, pid):
         s['profile_epoch'] = (db.get_profile(pid) or {}).get('session_epoch', 0)
         s['device_id'] = device
         s['device_owner'] = pid
+        # big changes ask you to confirm it's you (core/security/step_up.py):
+        # this browser just did, so these tests reach the rule they're about
+        s['reauth_at'], s['reauth_pid'] = time.time(), pid
     return device
 
 
@@ -207,6 +210,9 @@ def _admin_oidc_session(client, monkeypatch):
     p = _install(monkeypatch, _Provider(sub, groups=['music']))
     pid, device = _sign_in(client, p)
     assert pid == 1
+    with client.session_transaction() as s:
+        # a sign-in alone isn't a confirm (core/security/step_up.py); say it was
+        s['reauth_at'], s['reauth_pid'] = time.time(), 1
     return device
 
 

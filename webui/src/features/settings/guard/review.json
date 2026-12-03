@@ -1,7 +1,7 @@
 {
   "probes": [
     {
-      "match": "^#(download-path|transfer-path|staging-path|music-videos-path|playlists-materialize-path|m3u-entry-base-path|audiobooks-path|podcasts-path|video-download-path|video-import-folder-path|video-movies-path|video-tv-path|video-anime-path|video-youtube-path|video-movies-4k-path|video-tv-4k-path)$",
+      "match": "^#(download-path|transfer-path|staging-path|music-videos-path|playlists-materialize-path|m3u-entry-base-path|audiobooks-path|podcasts-path|secondary-path|video-download-path|video-import-folder-path|video-movies-path|video-tv-path|video-anime-path|video-youtube-path|video-movies-4k-path|video-tv-4k-path)$",
       "before": ["Unlock"],
       "why": "a path field is read-only until its Unlock button is clicked"
     },
@@ -187,12 +187,28 @@
   ],
   "noSave": [
     {
+      "match": "^#security-oidc-admin-groups$",
+      "why": "the admin groups box is off until Admins by group is on: it saves once that switch is"
+    },
+    {
+      "match": "^#video-library-title$",
+      "why": "Titles shown as (#2367, Library > Naming, Movies and TV): saved through the video enrichment config's own request, not /api/settings; disabled until its value is read"
+    },
+    {
       "match": "^#music-app-(profile|name)$",
       "why": "Set up a music app: whose music and the device name are only read when Set up is pressed, which creates the device"
     },
     {
       "match": "^#stg-search-input$",
       "why": "the settings search box: it filters the page and saves nothing"
+    },
+    {
+      "match": "^#bundle-include-key$",
+      "why": "the key switch for the one-file backup download: read when Download is pressed, never saved"
+    },
+    {
+      "match": "^input\\[type=\"file\"\\]\\[aria-label=\"Backup file\"\\]$",
+      "why": "the backup file picker: it uploads a file to restore and saves no setting"
     },
     {
       "match": "^#(dlchain-filter|genre-whitelist-search)$|Find someone",

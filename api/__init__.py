@@ -59,9 +59,11 @@ def create_api_blueprint():
 
     # ---- import & register sub-module routes ----
     from .library import register_routes as reg_library
+    from .library_check import register_routes as reg_library_check
     from .system import register_routes as reg_system
     from .search import register_routes as reg_search
     from .wishlist import register_routes as reg_wishlist
+    from .soundcloud_exact import register_routes as reg_soundcloud_exact
     from .watchlist import register_routes as reg_watchlist
     from .downloads import register_routes as reg_downloads
     from .playlists import register_routes as reg_playlists
@@ -82,9 +84,11 @@ def create_api_blueprint():
     limiter.limit(_rate_value, key_func=_rate_bucket)(bp)
 
     reg_library(bp)
+    reg_library_check(bp)
     reg_system(bp)
     reg_search(bp)
     reg_wishlist(bp)
+    reg_soundcloud_exact(bp)
     reg_watchlist(bp)
     reg_downloads(bp)
     reg_playlists(bp)

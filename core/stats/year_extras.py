@@ -217,7 +217,7 @@ def soundtrack_rows(database, tracks: List[Dict[str, Any]], image_url_fixer,
                 """
                 SELECT t.id, t.title, COALESCE(NULLIF(t.track_artist, ''), ar.name), al.title,
                        f.path, f.bitrate, COALESCE(ar.canonical_artist_id, ar.id), t.album_id,
-                       al.image_url, t.duration
+                       al.image_url, t.duration, t.bpm
                 FROM lib2_tracks t
                 JOIN lib2_albums al ON al.id = t.album_id
                 JOIN lib2_artists ar ON ar.id = al.primary_artist_id
@@ -238,6 +238,8 @@ def soundtrack_rows(database, tracks: List[Dict[str, Any]], image_url_fixer,
                 'image_url': image_url_fixer(row[8]) if row[8] else None,
                 'duration_ms': duration, 'plays': track.get('plays', 0),
                 'start_ms': soundtrack_start_ms(duration),
+                # the tagged tempo: the story's video cuts on its beat
+                'bpm': float(row[10]) if row[10] else None,
             })
     except Exception as e:  # noqa: BLE001 - no soundtrack is a quiet story, not an error
         logger.debug("year soundtrack lookup failed: %s", e)

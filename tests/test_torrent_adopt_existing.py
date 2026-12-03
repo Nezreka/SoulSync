@@ -121,7 +121,8 @@ def test_the_audiobook_grab_says_when_it_adopted():
     with patch("core.torrent_clients.get_active_adapter", return_value=_Adapter()), \
          patch("core.torrent_clients.base.add_torrent_smart",
                new=_returns(AdoptedRef(_HASH))):
-        assert grab_torrent(_MAGNET) == {"ok": True, "ref": _HASH, "adopted": True}
+        assert grab_torrent(_MAGNET) == {"ok": True, "ref": _HASH, "adopted": True,
+                                         "client_instance": ""}
     with patch("core.torrent_clients.get_active_adapter", return_value=_Adapter()), \
          patch("core.torrent_clients.base.add_torrent_smart",
                new=_returns(_HASH)):

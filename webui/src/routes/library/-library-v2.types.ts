@@ -83,6 +83,8 @@ const libraryV2SearchObject = z.object({
   /** #2046: artists whose albums are all reviewed and locked, or not yet;
    *  #2223: on the album list, locked albums or unlocked ones */
   review: z.enum(['', 'reviewed', 'unreviewed']).default('').catch(''),
+  /** #2332: on the album list, holiday music only, or everything else */
+  holiday: z.enum(['', 'only', 'hide']).default('').catch(''),
   view: z.enum(['table', 'cards', 'discovery']).default('cards').catch('cards'),
   /** #2107: turn the artist sort around */
   dir: z.enum(LIBRARY_V2_SORT_DIRS).default('').catch(''),
@@ -906,8 +908,10 @@ export interface LibraryV2UiPreferences {
   artist_page?: {
     header?: LibraryV2ArtistPageHeader;
     header_elsewhere?: LibraryV2ArtistPageHeader;
-    /** What the My Library view shows below the releases (all by default). */
+    /** What the My Library view shows around the releases (all by default). */
     library_sections?: Partial<Record<LibraryViewSection, boolean>>;
+    /** The same for the Discovery view. */
+    discovery_sections?: Partial<Record<LibraryViewSection, boolean>>;
     /** Add to playlist in the track table's Actions column. */
     add_to_playlist?: boolean;
   };
@@ -915,7 +919,10 @@ export interface LibraryV2UiPreferences {
 
 export type LibraryV2ArtistPageHeader = 'rich' | 'compact';
 
+/** The artist page's sections, in page order; each view picks its own. */
 export const LIBRARY_VIEW_SECTIONS = {
+  your_plays: 'You and the artist',
+  most_played: 'You play most',
   similar_artists: 'Similar Artists',
   concerts: 'Concerts',
 } as const;
@@ -928,5 +935,7 @@ export const ARTIST_TOOLBAR_BUTTONS = {
   refresh_scan: 'Refresh & Scan',
   history: 'History',
   artist_settings: 'Artist Settings',
+  review_lock: 'Lock',
+  rename_hint: 'To rename',
 } as const;
 export type ArtistToolbarButton = keyof typeof ARTIST_TOOLBAR_BUTTONS;

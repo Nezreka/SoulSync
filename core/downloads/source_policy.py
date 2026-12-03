@@ -40,6 +40,38 @@ def canonical_source_name(value: Any) -> Optional[str]:
     return {"deezer_dl": "deezer"}.get(name, name)
 
 
+def album_source_order(track_order: Sequence[Any], config_get: Callable[..., Any]) -> list:
+    """The order a whole album tries the sources in, in hybrid mode.
+
+    ``download_source.album_hybrid_order`` only rearranges the sources the
+    track order already has on: one it names that isn't on is ignored (it
+    turns nothing on), and one it leaves out keeps its place after the ones
+    it names. Empty, or not a list: the album order is the track order.
+
+    So "torrent first for albums" doesn't also make torrent first for
+    singles, and "soulseek, deezer, torrent" can still give torrent the
+    whole album: the album flow takes the album-capable sources at the head
+    of this order (core/downloads/master.py)."""
+    track = [s for s in (track_order or []) if canonical_source_name(s)]
+    try:
+        wanted = config_get("download_source.album_hybrid_order", []) or []
+    except Exception:  # noqa: BLE001 - unreadable: the track order
+        wanted = []
+    if not isinstance(wanted, (list, tuple)) or not wanted:
+        return list(track)
+    by_name = {}
+    for raw in track:
+        by_name.setdefault(canonical_source_name(raw), raw)
+    out, taken = [], set()
+    for raw in wanted:
+        name = canonical_source_name(raw)
+        if name in by_name and name not in taken:
+            out.append(by_name[name])
+            taken.add(name)
+    out += [raw for raw in track if canonical_source_name(raw) not in taken]
+    return out
+
+
 @dataclass(frozen=True)
 class SourcePolicy:
     mode: str

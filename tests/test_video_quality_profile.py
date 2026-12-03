@@ -129,3 +129,32 @@ def test_load_recovers_from_corrupt_json():
     db = _FakeDB()
     db.set_setting("quality_profile", "{not json")
     assert load(db) == default_profile()
+
+
+def test_season_pack_preferences_and_size_caps_2345():
+    from core.video.quality_eval import evaluate_release
+    from core.video.release_parse import parse_release
+
+    prof = normalize({
+        "season_pack_preference": "packs_only",
+        "season_pack_min_missing": 5,
+        "max_season_pack_gb": 10,
+        "max_season_pack_episode_gb": 1.0,
+    })
+    assert prof["season_pack_preference"] == "packs_only"
+    assert prof["season_pack_min_missing"] == 5
+    assert prof["max_season_pack_gb"] == 10
+    assert prof["max_season_pack_episode_gb"] == 1
+
+    parsed = parse_release("American.Dad.S18.1080p.WEB-DL.x265-GRP")
+    # 18.5 GB pack rejected by max_season_pack_gb=10
+    r_big = evaluate_release(parsed, prof, scope="season", want_season=18, size_gb=18.5, pack_episode_count=20)
+    assert not r_big["accepted"] and "season pack size cap" in (r_big["rejected"] or "")
+
+    # 8 GB pack for 5 episodes = 1.6 GB/ep -> rejected by max_season_pack_episode_gb=1.0
+    r_avg = evaluate_release(parsed, prof, scope="season", want_season=18, size_gb=8.0, pack_episode_count=5)
+    assert not r_avg["accepted"] and "average episode size cap" in (r_avg["rejected"] or "")
+
+    # 8 GB pack for 10 episodes = 0.8 GB/ep -> accepted
+    r_ok = evaluate_release(parsed, prof, scope="season", want_season=18, size_gb=8.0, pack_episode_count=10)
+    assert r_ok["accepted"]

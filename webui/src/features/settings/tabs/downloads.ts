@@ -54,6 +54,12 @@ export interface DownloadsValues {
   preferredVersion: string;
   genreWhitelist: boolean;
   genres: string[];
+  /** #2373: off-whitelist genres become their nearest parent on it */
+  genreRollUp: boolean;
+  /** the user's own "child -> parent" lines, one per line */
+  genreParents: string;
+  /** the one limit on genres per file, blank = the default (5) */
+  maxGenres: string;
 }
 
 /** a saved number or string, as the field's text */
@@ -89,6 +95,13 @@ export function resolveDownloads(settings: SettingsPayload): DownloadsValues {
     preferredVersion: (settings.soulseek?.preferred_version as string) || '',
     genreWhitelist: gw.enabled === true,
     genres: Array.isArray(gw.genres) ? (gw.genres as string[]) : [],
+    genreRollUp: gw.roll_up !== false,
+    genreParents: Array.isArray(gw.parents)
+      ? (gw.parents as string[]).join('\n')
+      : typeof gw.parents === 'string'
+        ? gw.parents
+        : '',
+    maxGenres: gw.max_genres ? text(gw.max_genres, '') : '',
   };
 }
 

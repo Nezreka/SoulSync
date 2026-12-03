@@ -316,6 +316,12 @@ def reresolve_manual_match_live_plex(cache_db, media_client, m, *, profile_id,
                     chosen = t
                     break
         if chosen is None:
+            # an exact soundcloud upload is only ever its own file: the top
+            # search hit is a track with the same names, so the match stands
+            # and this sync just doesn't find it
+            from core.wishlist.soundcloud_exact import is_exact_id
+            if is_exact_id(str(source_track_id)):
+                return None
             chosen = results[0]   # search_tracks already ranks artist→title; best effort
         live = getattr(chosen, '_original_plex_track', None)
         if live is None or not hasattr(live, 'ratingKey'):
@@ -619,6 +625,10 @@ class PlaylistSyncService:
         try:
             if fn(playlist_name, tracks, **id_kw):
                 return True
+            if isinstance(getattr(client, 'last_playlist_write_refusal', None), str):
+                # the client kept the playlist on purpose: a replace would
+                # only run into the same thing, or empty it (#2334)
+                return False
             logger.warning(
                 "Reconcile sync failed for '%s' — falling back to replace "
                 "(playlist will be recreated this once)", playlist_name)
@@ -626,6 +636,17 @@ class PlaylistSyncService:
             logger.warning(
                 "Reconcile sync errored for '%s' (%s) — falling back to replace", playlist_name, e)
         return client.update_playlist(playlist_name, tracks, **id_kw)
+
+    def _align_own_playlist(self, playlist, server_type, media_client, tracks,
+                            profile_id, server_playlist_id=None) -> str:
+        """after a reconcile, the server playlist gets the playlist's order
+        too: your own, and a mirror's (its source's). never fails the sync."""
+        from core.sync.playlist_order import align_after_sync, follows_its_order
+        if not follows_its_order(getattr(playlist, 'id', ''), profile_id):
+            return 'skipped'
+        desired = [str(getattr(t, 'ratingKey', '') or '') for t in tracks or []]
+        return align_after_sync(server_type, media_client, playlist.name, desired,
+                                playlist_id=server_playlist_id)
 
     def _resolve_mirrored_server_playlist_id(
         self,
@@ -897,6 +918,8 @@ class PlaylistSyncService:
                 # fills this from its in-thread readback.
                 _write_skipped_ids: list = []
                 _navidrome_id_kw: dict = {}
+                # why the server playlist was kept as it was, when it was (#2334)
+                _kept_reason: list = []
                 if not media_client:
                     logger.error("No active media client available for playlist sync")
                     sync_success = False
@@ -996,9 +1019,19 @@ class PlaylistSyncService:
                                 ok = self._reconcile_or_replace(
                                     media_client, playlist.name, plex_tracks,
                                     **_navidrome_id_kw)
+                                if ok:
+                                    # reconcile only adds and removes: your own
+                                    # playlist's order goes to the server too (#2374)
+                                    self._align_own_playlist(
+                                        playlist, server_type, media_client, plex_tracks,
+                                        profile_id, server_playlist_id)
                             else:
                                 ok = media_client.update_playlist(
                                     playlist.name, plex_tracks, **_navidrome_id_kw)
+                            if not ok:
+                                # read under the lock, a later write resets it
+                                _kept_reason[:] = [getattr(
+                                    media_client, 'last_playlist_write_refusal', None)]
                             skipped = getattr(
                                 media_client, '_last_validated_write_skipped', None)
                             return bool(ok), (
@@ -1023,7 +1056,10 @@ class PlaylistSyncService:
                     # read "0% in library" against 2652 owned) and skipped the
                     # wishlist for every missing track. Keep the counts, record
                     # the failure, and still wishlist what is missing.
+                    _why = _kept_reason[0] if _kept_reason else None
                     write_error = (
+                        f"{server_type.title()} playlist was not changed: {_why}"
+                        if isinstance(_why, str) and _why else
                         f"{server_type.title()} playlist write failed or could not be verified; "
                         "sync is incomplete. Check the server connection and run a library scan."
                     )
@@ -1372,11 +1408,17 @@ class PlaylistSyncService:
                 # its media-server mapping is awaiting a scan.
                 from core.wishlist.library_match import find_owned_match
                 from core.settings import config_manager
-                owned = find_owned_match(
-                    getattr(wishlist_service, 'database', None), spotify_track.name, spotify_track.artists,
-                    getattr(spotify_track, 'album', None), config_manager.get_active_media_server(),
-                    strict_identity=True,
-                )
+                from core.wishlist.soundcloud_exact import is_exact_id, upload_acquired
+                if is_exact_id(spotify_track.id):
+                    # an exact soundcloud upload is owned by its own download only
+                    owned = upload_acquired(getattr(wishlist_service, 'database', None),
+                                            {'id': spotify_track.id}, _sync_profile_id.get() or 1)
+                else:
+                    owned = find_owned_match(
+                        getattr(wishlist_service, 'database', None), spotify_track.name, spotify_track.artists,
+                        getattr(spotify_track, 'album', None), config_manager.get_active_media_server(),
+                        strict_identity=True,
+                    )
                 if owned:
                     match_result.owned_in_library = True
                     logger.info("Skipping wishlist for already-owned recording: %s", spotify_track.name)
@@ -1768,6 +1810,13 @@ class PlaylistSyncService:
             except Exception as provider_err:
                 logger.debug(f"Provider-ID match lookup error: {provider_err}")
 
+            # an exact soundcloud upload is that one file: only the id-keyed
+            # legs above may answer, never a library track with the same names
+            from core.wishlist.soundcloud_exact import is_exact_id
+            if any(is_exact_id(_id) for _id in match_lookup_ids(spotify_track)):
+                logger.debug(f"No id match for exact upload '{original_title}'; skipping the name matcher")
+                return None, 0.0
+
             # Try each artist (same as modal logic), then the playlist's own
             # names for them (#2222). the library's other names for each are
             # check_track_exists' own alias retry
@@ -1795,6 +1844,8 @@ class PlaylistSyncService:
                     # the first that clears the threshold, or a marginal raw
                     # match could mask a stronger (correct) canonical one.
                     db_track, confidence = None, 0.0
+                    from core.discovery.album_pref import album_name as _album_name
+                    _sync_album = _album_name(getattr(spotify_track, 'album', None))
                     for _try_title, _try_artist in _attempts:
                         artist_candidates = self._get_or_fetch_artist_candidates(
                             candidate_pool, db, _try_artist, active_server,
@@ -1807,9 +1858,29 @@ class PlaylistSyncService:
                             # (multi-artist albums filed under another artist) —
                             # the cleanup path already passes it; sync didn't.
                             album=getattr(spotify_track, 'album', None) or None,
+                            # #2331: the copy on the playlist's album wins
+                            prefer_album=_sync_album or None,
                         )
                         if _cand_conf > confidence:
                             db_track, confidence = _cand_track, _cand_conf
+
+                    # #2308: the artist's pool can miss a track the library has
+                    # (a credit spelled another way, a track filed under a
+                    # featured artist), and a pool that scores nothing is a
+                    # miss. the wishlist step then asks the library without a
+                    # pool, finds it at 1.0 and calls it owned, so the song was
+                    # neither on the playlist nor downloaded. ask the same way
+                    # here before calling it missing, so the two always agree.
+                    if confidence < 0.7:
+                        for _try_title, _try_artist in _attempts:
+                            _cand_track, _cand_conf = db.check_track_exists(
+                                _try_title, _try_artist,
+                                confidence_threshold=0.7, server_source=active_server,
+                                album=getattr(spotify_track, 'album', None) or None,
+                                prefer_album=_sync_album or None,
+                            )
+                            if _cand_conf > confidence:
+                                db_track, confidence = _cand_track, _cand_conf
 
                     if db_track and confidence >= 0.7 and self._match_was_rejected(
                             spotify_track, active_server, db_track.id):

@@ -837,7 +837,10 @@ def _fold_artist_twins_once(database: Any, conn: Any, *,
     state = get_state(database)
     if state.get("status") != "done":
         return {}
-    key = f"{state.get('finished_at') or ''}|artist-twins"
+    # "|2321": the name key now folds a unicode hyphen or ordinal sign and
+    # an alias-named row links to its artist, so a library merged before
+    # that runs it once more
+    key = f"{state.get('finished_at') or ''}|artist-twins|2321"
     conn.execute(f"CREATE TABLE IF NOT EXISTS {_SHARED_FILES_MARKER} "
                  "(import_finished_at TEXT PRIMARY KEY, "
                  "applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, folded INTEGER)")
@@ -902,8 +905,10 @@ def _rehome_track_lead_releases_once(database: Any, conn: Any) -> Dict[str, int]
     from core.library2.schema import _done_once, _mark_done
     # v2 (#2239/#2240): runs again for a library v1 already passed, for a
     # release filed under its whole credit line ("A, B & C") and the kind
-    # a moved single's folder took. the repair only moves what still fits
-    name = "track_lead_releases_rehomed_v2"
+    # a moved single's folder took. the repair only moves what still fits.
+    # v3: wishlist adds before #2300 split compilations over their
+    # performers after v2 had run
+    name = "track_lead_releases_rehomed_v3"
     if _done_once(conn.cursor(), name):
         return {}
     from core.library2.release_artist_repair import rehome_track_lead_releases
@@ -937,7 +942,7 @@ def run_deferred_backfills(database: Any, *,
     """
     from core.library2.migration_gate import migration_activity
     from core.library2.schema import run_library_v2_backfills
-    from core.library2.wal import PeriodicCheckpointer
+    from core.library2.wal import CHECKPOINT_PASSIVE, PeriodicCheckpointer
 
     ticker = _ProgressTicker("Library convergence").start()
     conn = database._get_connection()
@@ -946,7 +951,11 @@ def run_deferred_backfills(database: Any, *,
     # too — and they hold no claim the persisted signal could see.
     try:
         with migration_activity():
-            checkpointer = PeriodicCheckpointer(conn)
+            # PASSIVE, like the closing checkpoint below: this runs on every
+            # start, beside readers. the pacer's TRUNCATE default waited on
+            # every reader each 20th commit, and a 21st pass (the record label
+            # repair) was enough to reach it on an empty library
+            checkpointer = PeriodicCheckpointer(conn, mode=CHECKPOINT_PASSIVE)
             stats = run_library_v2_backfills(
                 conn, commit=True, batch_size=batch_size,
                 progress=ticker.update,

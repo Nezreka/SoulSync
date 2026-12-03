@@ -40,6 +40,23 @@ def test_resolution_buckets_use_the_long_axis():
     assert resolution_from_dimensions(0, 0) is None
 
 
+def test_narrow_full_height_frames_read_by_their_height_2385():
+    # 4:3 and other narrow films keep their full height: plex says 1080p
+    assert resolution_from_dimensions(1480, 1080) == "1080p"
+    assert resolution_from_dimensions(1440, 1080) == "1080p"
+    assert resolution_from_dimensions(2880, 2160) == "2160p"
+    assert resolution_from_dimensions(960, 720) == "720p"
+    # sd stays sd, cropped widescreen still reads by its width
+    assert resolution_from_dimensions(640, 480) == "480p"
+    assert resolution_from_dimensions(720, 576) == "480p"
+    assert resolution_from_dimensions(1920, 1038) == "1080p"
+    assert resolution_from_dimensions(4096, 1716) == "2160p"
+    # portrait, and a side that wasn't reported
+    assert resolution_from_dimensions(1080, 1920) == "1080p"
+    assert resolution_from_dimensions(1920, 0) == "1080p"
+    assert resolution_from_dimensions(0, 1080) == "1080p"
+
+
 def _ffprobe_json(width, height, duration, vcodec="hevc", acodec="eac3"):
     return json.dumps({
         "streams": [

@@ -28,8 +28,10 @@ from urllib.parse import urljoin
 
 import requests
 
+from core.outage import guard_session
 from core.settings import config_manager
 from core.api_call_tracker import api_call_tracker
+from utils.bounded_dict import put_bounded
 from utils.logging_config import get_logger
 
 logger = get_logger("amazon_client")
@@ -57,6 +59,26 @@ def _unslugify(name: str) -> str:
 
 
 DEFAULT_BASE_URL = "https://t2tunes.site"
+
+# the public instance the default points at. it shut down for good (#1300),
+# it redirects to /unavailable and refuses the api.
+DEAD_PUBLIC_HOST = "t2tunes.site"
+
+
+def amazon_enrichment_should_run(config) -> bool:
+    """whether the amazon worker starts unpaused at boot.
+
+    needs both an explicit opt-in (amazon_enrichment_paused=False) and a
+    self-hosted amazon.base_url. the default points at the dead public host,
+    so anyone who opted in before it died goes back to paused."""
+    return not config.get("amazon_enrichment_paused", True) and amazon_host_configured(config)
+
+
+def amazon_host_configured(config) -> bool:
+    """whether amazon.base_url names a self-hosted instance, not the dead default."""
+    base = (config.get("amazon.base_url", "") or "").strip().lower()
+    host = re.sub(r"^https?://", "", base).split("/", 1)[0]
+    return bool(host) and host not in (DEAD_PUBLIC_HOST, "www." + DEAD_PUBLIC_HOST)
 DEFAULT_COUNTRY = "US"
 DEFAULT_CODEC = "flac"
 MIN_API_INTERVAL = 0.5  # seconds — T2Tunes has no published rate limit
@@ -311,6 +333,7 @@ class AmazonClient:
                 "User-Agent": "SoulSync/1.0",
                 "Referer": self.base_url,
             })
+            guard_session(self.session, "amazon")
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -713,7 +736,7 @@ class AmazonClient:
                 if isinstance(lst, list) and lst and isinstance(lst[0], dict):
                     meta = lst[0]
                     with _meta_cache_lock:
-                        _meta_cache[asin] = (time.monotonic(), meta)
+                        put_bounded(_meta_cache, asin, (time.monotonic(), meta), 2048)
                     metas[asin] = meta
             except Exception as exc:
                 logger.debug("Album metadata fetch failed for ASIN %s: %s", asin, exc)

@@ -19,7 +19,7 @@ import { channelQueue } from '../-lib/play-items';
 import { blockArtists, mergeIntoBlocks } from '../-lib/schedule';
 import { useChannelViewers, ViewerFaces, ViewerPins, ViewersHere } from './channel-viewers';
 import { PlayIcon } from './icons';
-import { Art, PlayButton, PlayerLink, styles as s, useProgressive } from './kit';
+import { Art, PlayerLink, styles as s, useProgressive } from './kit';
 import { CloseIcon } from './playback/icons';
 import { useReminder } from './playback/reminders';
 import { tuneIn } from './playback/tuner';
@@ -279,9 +279,7 @@ export function GuideGrid({
                       const live = cell.start <= now && cell.end > now;
                       const visibleW = Math.max(1, right - left);
                       // Progress bar tracks the visible slice so it terminates at the exact NOW needle
-                      const done = live
-                        ? Math.max(0, Math.min(1, (x(now) - left) / visibleW))
-                        : 0;
+                      const done = live ? Math.max(0, Math.min(1, (x(now) - left) / visibleW)) : 0;
                       const timeText = clippedLeft
                         ? `Started ${clock(cell.start)}`
                         : clock(cell.start);

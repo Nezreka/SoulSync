@@ -275,15 +275,19 @@ def emit_track_downloaded(context: Dict[str, Any], automation_engine=None) -> No
         # the download's own profile (its batch's), not whoever's thread this is
         from core.automation.owners import owned
         from core.imports.paths import import_profile_id
-        automation_engine.emit(
-            "track_downloaded",
-            owned({
-                "artist": artist_name,
-                "title": ti.get("name", ti.get("title", "")),
-                "album": album,
-                "quality": context.get("_audio_quality", "Unknown"),
-            }, import_profile_id(context)),
-        )
+        from core.notify.variables import library_vars_for_path, path_vars
+        data = {
+            "artist": artist_name,
+            "title": ti.get("name", ti.get("title", "")),
+            "album": album,
+            "quality": context.get("_audio_quality", "Unknown"),
+        }
+        # where it landed and what the library calls it: path, album_path,
+        # lib2 ids and MusicBrainz ids
+        final_path = context.get("_final_processed_path") or context.get("_final_path")
+        data.update(path_vars(final_path))
+        data.update(library_vars_for_path(final_path, lambda: get_database()._get_connection()))
+        automation_engine.emit("track_downloaded", owned(data, import_profile_id(context)))
     except Exception as e:
         logger.debug("track_downloaded emit failed: %s", e)
 

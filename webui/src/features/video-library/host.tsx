@@ -5,10 +5,15 @@
  * the page moves on; a second mount on the same element re-renders in place.
  */
 
+import type { ReactNode } from 'react';
+
+import { type QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createRoot, type Root } from 'react-dom/client';
 
 import type { EpisodeListProps, TitleKind } from './types';
 
+import { createAppQueryClient } from '../../app/query-client';
+import { ChannelLibrary } from './channel-library';
 import { EpisodeList } from './episode-list';
 import { type PageCommand, sendCommand } from './library-store';
 import { LibraryTab, type PageSlots } from './library-tab';
@@ -16,7 +21,14 @@ import { LibraryTab, type PageSlots } from './library-tab';
 export interface VideoLibraryTabApi {
   mount: (
     el: HTMLElement,
-    opts: { kind: TitleKind; id: number; heroSlot?: HTMLElement | null; slots?: PageSlots | null },
+    opts: {
+      kind: TitleKind | 'channel';
+      id: number | string;
+      /** a channel's name, for its folder and its settings */
+      title?: string;
+      heroSlot?: HTMLElement | null;
+      slots?: PageSlots | null;
+    },
   ) => void;
   unmount: (el: HTMLElement) => void;
   /** a show's season, its bar and its episodes; call again to re-render */
@@ -33,6 +45,15 @@ declare global {
 
 const roots = new WeakMap<HTMLElement, Root>();
 
+// these islands mount outside the app's router, so they don't get its query
+// client: a hook that reads one (the AI subtitles dialog) threw and React
+// unmounted the file cards (#2363). one client shared by every island here
+let islandQueryClient: QueryClient | null = null;
+function withQueries(node: ReactNode) {
+  islandQueryClient ??= createAppQueryClient();
+  return <QueryClientProvider client={islandQueryClient}>{node}</QueryClientProvider>;
+}
+
 export const videoLibraryTab: VideoLibraryTabApi = {
   mountEpisodes(el, props) {
     if (!el || !props?.season || !Number.isFinite(Number(props.show?.id))) return;
@@ -43,26 +64,48 @@ export const videoLibraryTab: VideoLibraryTabApi = {
     }
     // no key: the same root follows the page from season to season, and an
     // opened episode stays open through a re-render
-    root.render(<EpisodeList {...props} />);
+    root.render(withQueries(<EpisodeList {...props} />));
   },
   open(what) {
     sendCommand(what);
   },
-  mount(el, { kind, id, heroSlot, slots }) {
-    if (!el || (kind !== 'movie' && kind !== 'show') || !Number.isFinite(Number(id))) return;
+  mount(el, { kind, id, title, heroSlot, slots }) {
+    if (!el) return;
+    if (kind === 'channel') {
+      if (!id) return;
+      let root = roots.get(el);
+      if (!root) {
+        root = createRoot(el);
+        roots.set(el, root);
+      }
+      root.render(
+        withQueries(
+          <ChannelLibrary
+            key={`channel:${id}`}
+            channelId={String(id)}
+            title={title ?? ''}
+            slots={slots ?? null}
+          />,
+        ),
+      );
+      return;
+    }
+    if ((kind !== 'movie' && kind !== 'show') || !Number.isFinite(Number(id))) return;
     let root = roots.get(el);
     if (!root) {
       root = createRoot(el);
       roots.set(el, root);
     }
     root.render(
-      <LibraryTab
-        key={`${kind}:${id}`}
-        kind={kind}
-        id={Number(id)}
-        heroSlot={heroSlot ?? null}
-        slots={slots ?? null}
-      />,
+      withQueries(
+        <LibraryTab
+          key={`${kind}:${id}`}
+          kind={kind}
+          id={Number(id)}
+          heroSlot={heroSlot ?? null}
+          slots={slots ?? null}
+        />,
+      ),
     );
   },
   unmount(el) {

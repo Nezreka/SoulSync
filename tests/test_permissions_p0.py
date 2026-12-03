@@ -90,8 +90,11 @@ def test_every_page_a_profile_can_be_given_today_is_in_the_catalogue():
     for pg in editor_pages:
         assert pg in P.PAGE_OWNER, pg
     from core.ui_features import FEATURES
+    by_id = {f["id"]: f for f in FEATURES}
     for f in FEATURES:
-        for pg in f["pages"]:
+        # charts and news ride on discover's permission (init.js isPageAllowed)
+        owner = by_id[f["parent"]] if f.get("parent") else f
+        for pg in owner["pages"]:
             assert pg in P.PAGE_OWNER or pg in P.UNGATED_PAGES, (f["id"], pg)
 
 

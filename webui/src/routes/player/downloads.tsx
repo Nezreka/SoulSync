@@ -1,407 +1,1137 @@
+/**
+ * downloads: pick a device and see what's on it, from any screen. what's
+ * still coming sits on top; the rest is filed by kind (tv shows with their
+ * seasons, movies, youtube, music by album and playlist, audiobooks,
+ * podcasts, home videos), each section folding away, newest first or by
+ * name. every card says what it is doing and what can be done about it (add
+ * the rest, smart settings, remove). changes reach the phone the next time
+ * it's online. "this computer" files what this browser saved the same way,
+ * each downloadable again in another quality.
+ */
+
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
+import { remoteImage } from './-lib/images';
 import {
-  formatBytes,
-  markDownloadRemoved,
-  myDownloadsQuery,
-  type DownloadItemType,
-} from './-lib/downloads';
-import { PageTitle } from './-ui/kit';
+  bytes,
+  countWords,
+  deleteRule,
+  devicesQuery,
+  forgetSaved,
+  offlineKeys,
+  qualityWord,
+  reportThisComputer,
+  savedFiles,
+  seenAgo,
+  sendWish,
+  thisDeviceId,
+  THIS,
+  type Device,
+  type DeviceItem,
+  type GroupType,
+  type Rule,
+  type SavedFile,
+  type Wish,
+} from './-lib/offline';
+import { useLocalJobs } from './-lib/offline-jobs';
+import {
+  organize,
+  SECTIONS,
+  sectionOf,
+  stamp,
+  type Card,
+  type Section,
+  type SectionId,
+  type SortBy,
+} from './-lib/organize';
+import { DownloadSheet } from './-ui/download-sheet';
+import p from './-ui/downloads-page.module.css';
+import {
+  BookIcon,
+  CamcorderIcon,
+  ChevronDownIcon,
+  LaptopIcon,
+  MovieIcon,
+  MusicIcon,
+  PhoneIcon,
+  PodcastIcon,
+  SparkIcon,
+  TvIcon,
+  YoutubeIcon,
+} from './-ui/icons';
+import { Art, PageTitle } from './-ui/kit';
+import { notify, notifyError } from './-ui/notice';
+import { ConfirmSheet } from './-ui/sheet';
 
 export const Route = createFileRoute('/player/downloads')({
-  component: PlayerDownloadsPage,
+  component: DownloadsPage,
 });
 
-const TYPE_FILTERS: { id: 'all' | DownloadItemType; label: string }[] = [
-  { id: 'all', label: 'All' },
-  { id: 'movie', label: 'Movies' },
-  { id: 'episode', label: 'TV' },
-  { id: 'track', label: 'Music' },
-  { id: 'youtube', label: 'YouTube' },
-  { id: 'podcast', label: 'Podcasts' },
-  { id: 'audiobook', label: 'Audiobooks' },
-];
+type Filter = 'all' | SectionId;
 
-export function MyDownloadsPanel() {
-  const qc = useQueryClient();
-  const [typeFilter, setTypeFilter] = useState<'all' | DownloadItemType>('all');
-  const [statusFilter, setStatusFilter] = useState<'downloaded' | 'all' | 'removed'>('downloaded');
-  const [search, setSearch] = useState('');
+const SECTION_ICON: Record<SectionId, () => React.ReactNode> = {
+  tv: TvIcon,
+  movies: MovieIcon,
+  youtube: YoutubeIcon,
+  music: MusicIcon,
+  books: BookIcon,
+  podcasts: PodcastIcon,
+  home: CamcorderIcon,
+};
 
-  const query = useQuery(myDownloadsQuery(statusFilter !== 'downloaded'));
-  const data = query.data;
-  const allRows = data?.downloads ?? [];
+const SECTION_WORDS = Object.fromEntries(SECTIONS.map((x) => [x.id, x.label])) as Record<
+  SectionId,
+  string
+>;
 
-  const activeRows = useMemo(() => allRows.filter((r) => r.status !== 'removed'), [allRows]);
-  const removedCount = useMemo(
-    () => allRows.filter((r) => r.status === 'removed').length,
-    [allRows],
+/** a small picture, or the kind's icon when there isn't one */
+function Pic({ src, alt, shelf }: { src?: string | null; alt: string; shelf: SectionId }) {
+  const url = remoteImage(src);
+  const Icon = SECTION_ICON[shelf];
+  return url ? (
+    <Art src={url} alt={alt} />
+  ) : (
+    <span className={p.noArt} aria-hidden="true">
+      <Icon />
+    </span>
   );
-  const totalBytes = useMemo(
-    () => activeRows.reduce((sum, r) => sum + (r.size_bytes ?? 0), 0),
-    [activeRows],
-  );
-  const uniqueDevices = useMemo(
-    () => new Set(activeRows.map((r) => r.device_name).filter(Boolean)).size,
-    [activeRows],
-  );
+}
 
-  const rows = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return allRows.filter((r) => {
-      if (statusFilter === 'downloaded' && r.status === 'removed') return false;
-      if (statusFilter === 'removed' && r.status !== 'removed') return false;
-      if (typeFilter !== 'all' && r.item_type !== typeFilter) return false;
-      if (
-        q &&
-        !r.title.toLowerCase().includes(q) &&
-        !(r.subtitle ?? '').toLowerCase().includes(q) &&
-        !r.device_name.toLowerCase().includes(q)
-      ) {
-        return false;
-      }
-      return true;
-    });
-  }, [allRows, statusFilter, typeFilter, search]);
+/** the card's picture shape: posters for films and shows, squares for sound, wide for clips */
+function artShape(shelf: SectionId): 'poster' | 'square' | 'wide' {
+  if (shelf === 'tv' || shelf === 'movies') return 'poster';
+  if (shelf === 'youtube' || shelf === 'home') return 'wide';
+  return 'square';
+}
 
-  const removeMut = useMutation({
-    mutationFn: (id: number) => markDownloadRemoved(id),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['player', 'downloads'] });
-      void qc.invalidateQueries({ queryKey: ['player', 'admin', 'users'] });
-    },
-  });
+// ── how the page is sorted and folded (this browser remembers) ──────────
 
+const PREFS_KEY = 'ss-downloads-view';
+
+function readPrefs(): { sort: SortBy; folded: SectionId[] } {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') as {
+      sort?: unknown;
+      folded?: unknown;
+    };
+    return {
+      sort: raw.sort === 'az' ? 'az' : 'recent',
+      folded: Array.isArray(raw.folded)
+        ? (raw.folded.filter((x) => SECTIONS.some((s) => s.id === x)) as SectionId[])
+        : [],
+    };
+  } catch {
+    return { sort: 'recent', folded: [] };
+  }
+}
+
+function usePrefs() {
+  const [prefs, setPrefs] = useState(readPrefs);
+  const save = (next: typeof prefs) => {
+    setPrefs(next);
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify(next));
+    } catch {
+      // no storage: this visit only
+    }
+  };
+  return {
+    sort: prefs.sort,
+    setSort: (sort: SortBy) => save({ ...prefs, sort }),
+    folded: (id: SectionId) => prefs.folded.includes(id),
+    toggle: (id: SectionId) =>
+      save({
+        ...prefs,
+        folded: prefs.folded.includes(id)
+          ? prefs.folded.filter((x) => x !== id)
+          : [...prefs.folded, id],
+      }),
+  };
+}
+
+/** the kind chips (all, or one section) and newest first or a to z */
+function Toolbar({
+  sections,
+  filter,
+  onFilter,
+  sort,
+  onSort,
+}: {
+  sections: Section<unknown>[];
+  filter: Filter;
+  onFilter: (f: Filter) => void;
+  sort: SortBy;
+  onSort: (s: SortBy) => void;
+}) {
+  if (!sections.length) return null;
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-      {data && !data.allow_downloads && !data.is_admin ? (
-        <div
-          style={{
-            padding: '14px 18px',
-            borderRadius: 12,
-            background: 'rgba(245,158,11,0.1)',
-            border: '1px solid rgba(245,158,11,0.32)',
-            color: '#fcd34d',
-            fontSize: 13.5,
-          }}
-        >
-          Offline downloads are currently disabled for your profile by an admin.
+    <div className={p.toolbar}>
+      {sections.length > 1 ? (
+        <div className={p.chips} role="radiogroup" aria-label="Show">
+          {[{ id: 'all' as Filter, label: 'All' }, ...sections].map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              role="radio"
+              aria-checked={filter === f.id}
+              className={p.chip}
+              onClick={() => onFilter(f.id)}
+              data-nav
+            >
+              {f.label}
+            </button>
+          ))}
         </div>
       ) : null}
-
-      {/* Best-in-class KPI Accent Strip */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))',
-          gap: 12,
-        }}
-      >
-        {[
-          { label: 'On Devices', value: String(activeRows.length), accent: '#22c55e' },
-          { label: 'Storage Used', value: formatBytes(totalBytes), accent: '#38bdf8' },
-          { label: 'Devices', value: String(uniqueDevices), accent: '#818cf8' },
-          {
-            label: 'Removed History',
-            value: statusFilter === 'downloaded' ? '—' : String(removedCount),
-            accent: '#f59e0b',
-          },
-        ].map((kpi) => (
-          <div
-            key={kpi.label}
-            style={{
-              position: 'relative',
-              overflow: 'hidden',
-              padding: '15px 18px',
-              borderRadius: 14,
-              background: 'rgba(255,255,255,0.03)',
-              border: '1px solid rgba(255,255,255,0.08)',
-            }}
+      <div className={p.sortBy} role="radiogroup" aria-label="Sort">
+        {(
+          [
+            ['recent', 'Recent'],
+            ['az', 'A-Z'],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="radio"
+            aria-checked={sort === id}
+            className={p.chip}
+            onClick={() => onSort(id)}
+            data-nav
           >
-            <div
-              style={{
-                position: 'absolute',
-                left: 0,
-                top: 0,
-                bottom: 0,
-                width: 3,
-                background: kpi.accent,
-              }}
-            />
-            <div
-              style={{
-                fontSize: 11,
-                fontWeight: 700,
-                textTransform: 'uppercase',
-                letterSpacing: '0.07em',
-                color: 'var(--text-muted, rgba(255,255,255,0.55))',
-              }}
-            >
-              {kpi.label}
-            </div>
-            <div style={{ fontSize: 24, fontWeight: 800, marginTop: 4, letterSpacing: '-0.02em' }}>
-              {kpi.value}
-            </div>
-          </div>
+            {label}
+          </button>
         ))}
       </div>
-
-      {/* Compact Toolbar: Media Type Pills + Status Segmented Control + Search */}
-      <div
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          gap: 10,
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '12px 14px',
-          borderRadius: 14,
-          background: 'rgba(255,255,255,0.025)',
-          border: '1px solid rgba(255,255,255,0.07)',
-        }}
-      >
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-          {TYPE_FILTERS.map((f) => {
-            const on = typeFilter === f.id;
-            return (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => setTypeFilter(f.id)}
-                style={{
-                  padding: '6px 12px',
-                  borderRadius: 999,
-                  border: on
-                    ? '1px solid rgba(var(--accent-rgb, 129,140,248), 0.65)'
-                    : '1px solid rgba(255,255,255,0.1)',
-                  background: on
-                    ? 'rgba(var(--accent-rgb, 129,140,248), 0.22)'
-                    : 'rgba(255,255,255,0.03)',
-                  color: on ? '#fff' : 'rgba(255,255,255,0.72)',
-                  fontSize: 12.5,
-                  fontWeight: on ? 700 : 500,
-                  cursor: 'pointer',
-                }}
-              >
-                {f.label}
-              </button>
-            );
-          })}
-        </div>
-
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-          <div
-            style={{
-              display: 'inline-flex',
-              padding: 3,
-              borderRadius: 999,
-              background: 'rgba(0,0,0,0.28)',
-              border: '1px solid rgba(255,255,255,0.09)',
-            }}
-          >
-            {(
-              [
-                ['downloaded', 'On device'],
-                ['all', 'All'],
-                ['removed', 'Removed'],
-              ] as const
-            ).map(([st, lbl]) => {
-              const on = statusFilter === st;
-              return (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => setStatusFilter(st)}
-                  style={{
-                    padding: '4px 11px',
-                    borderRadius: 999,
-                    border: 'none',
-                    background: on ? 'rgba(255,255,255,0.14)' : 'transparent',
-                    color: on ? '#fff' : 'rgba(255,255,255,0.62)',
-                    fontSize: 12,
-                    fontWeight: on ? 700 : 500,
-                    cursor: 'pointer',
-                  }}
-                >
-                  {lbl}
-                </button>
-              );
-            })}
-          </div>
-
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter title or device…"
-            style={{
-              width: 195,
-              padding: '6px 12px',
-              borderRadius: 999,
-              border: '1px solid rgba(255,255,255,0.12)',
-              background: 'rgba(0,0,0,0.25)',
-              color: '#fff',
-              fontSize: 12.5,
-              outline: 'none',
-            }}
-          />
-        </div>
-      </div>
-
-      {/* Download Rows */}
-      {query.isLoading ? (
-        <div style={{ padding: '44px 0', textAlign: 'center', opacity: 0.65 }}>
-          Loading downloads…
-        </div>
-      ) : rows.length === 0 ? (
-        <div
-          style={{
-            padding: '52px 24px',
-            textAlign: 'center',
-            borderRadius: 16,
-            background: 'rgba(255,255,255,0.025)',
-            border: '1px solid rgba(255,255,255,0.07)',
-          }}
-        >
-          <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 6 }}>
-            No downloads match this view
-          </div>
-          <div style={{ fontSize: 13, opacity: 0.65, maxWidth: 460, margin: '0 auto' }}>
-            Use the Download button on any movie, TV episode, song, album, podcast, audiobook, or
-            YouTube video to save it for offline playback.
-          </div>
-        </div>
-      ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {rows.map((row) => {
-            const removed = row.status === 'removed';
-            return (
-              <div
-                key={row.id}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 14,
-                  padding: '12px 16px',
-                  borderRadius: 14,
-                  background: 'rgba(255,255,255,0.035)',
-                  border: '1px solid rgba(255,255,255,0.08)',
-                  opacity: removed ? 0.58 : 1,
-                }}
-              >
-                <div
-                  style={{
-                    width: 48,
-                    height: 48,
-                    borderRadius: 10,
-                    overflow: 'hidden',
-                    background: 'rgba(255,255,255,0.07)',
-                    flexShrink: 0,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: 11,
-                    fontWeight: 700,
-                    textTransform: 'uppercase',
-                    color: 'rgba(255,255,255,0.55)',
-                  }}
-                >
-                  {row.artwork ? (
-                    <img
-                      src={row.artwork}
-                      alt=""
-                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                    />
-                  ) : (
-                    row.item_type.slice(0, 3)
-                  )}
-                </div>
-
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div
-                    style={{
-                      fontWeight: 700,
-                      fontSize: 14.5,
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                    }}
-                  >
-                    {row.title}
-                  </div>
-                  <div
-                    style={{
-                      fontSize: 12,
-                      opacity: 0.68,
-                      display: 'flex',
-                      flexWrap: 'wrap',
-                      gap: '4px 8px',
-                      marginTop: 2,
-                    }}
-                  >
-                    {row.subtitle ? <span>{row.subtitle}</span> : null}
-                    <span style={{ textTransform: 'capitalize' }}>{row.item_type}</span>
-                    {row.quality ? <span>· {row.quality}</span> : null}
-                    <span>· {row.device_name || 'Device'}</span>
-                    {row.size_bytes ? <span>· {formatBytes(row.size_bytes)}</span> : null}
-                  </div>
-                </div>
-
-                <span
-                  style={{
-                    padding: '4px 10px',
-                    borderRadius: 999,
-                    fontSize: 11.5,
-                    fontWeight: 700,
-                    background: removed ? 'rgba(245,158,11,0.14)' : 'rgba(34,197,94,0.14)',
-                    color: removed ? '#fbbf24' : '#4ade80',
-                    border: removed
-                      ? '1px solid rgba(245,158,11,0.3)'
-                      : '1px solid rgba(34,197,94,0.3)',
-                  }}
-                >
-                  {removed ? 'Removed' : 'On device'}
-                </span>
-
-                {!removed ? (
-                  <button
-                    type="button"
-                    disabled={removeMut.isPending}
-                    onClick={() => removeMut.mutate(row.id)}
-                    style={{
-                      padding: '6px 12px',
-                      borderRadius: 999,
-                      border: '1px solid rgba(244,63,94,0.35)',
-                      background: 'rgba(244,63,94,0.12)',
-                      color: '#fda4af',
-                      fontSize: 12,
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    Remove
-                  </button>
-                ) : null}
-              </div>
-            );
-          })}
-        </div>
-      )}
     </div>
   );
 }
 
-function PlayerDownloadsPage() {
+/** a kind's heading: its name, how many and how big; tap to fold it away */
+function KindSection({
+  section,
+  folded,
+  onToggle,
+  noun,
+  children,
+}: {
+  section: Section<unknown>;
+  folded: boolean;
+  onToggle: () => void;
+  noun: (n: number) => string;
+  children: React.ReactNode;
+}) {
+  const Icon = SECTION_ICON[section.id];
+  const bodyId = `dl-kind-${section.id}`;
   return (
-    <div style={{ maxWidth: 1120, margin: '0 auto', padding: '12px 24px 64px' }}>
-      <PageTitle>Downloads</PageTitle>
-      <p style={{ margin: '4px 0 0', fontSize: 14, lineHeight: 1.45, opacity: 0.55 }}>
-        Manage movies, TV episodes, music, YouTube, podcasts, and audiobooks saved across your
-        devices.
-      </p>
-      <MyDownloadsPanel />
+    <section className={p.kind} aria-label={section.label} data-kind={section.id}>
+      <button
+        type="button"
+        className={p.kindHead}
+        aria-expanded={!folded}
+        aria-controls={bodyId}
+        onClick={onToggle}
+        data-nav
+      >
+        <span className={p.kindIcon} data-shelf={section.id}>
+          <Icon />
+        </span>
+        <b>{section.label}</b>
+        <span className={p.kindCount}>
+          {noun(section.count)}
+          {section.bytes ? ` · ${bytes(section.bytes)}` : ''}
+        </span>
+        <span className={p.chev} aria-hidden="true">
+          <ChevronDownIcon />
+        </span>
+      </button>
+      {folded ? null : (
+        <div id={bodyId} className={p.kindBody}>
+          {children}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** "12 episodes", "3 songs": what a section holds, in its own words */
+function kindNoun(id: SectionId) {
+  const word =
+    id === 'tv' || id === 'podcasts'
+      ? 'episode'
+      : id === 'movies'
+        ? 'movie'
+        : id === 'books'
+          ? 'book'
+          : id === 'music'
+            ? 'song'
+            : 'video';
+  return (n: number) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
+}
+
+/** the sections a filter shows */
+function shownSections<E>(all: Section<E>[], filter: Filter) {
+  return filter === 'all' ? all : all.filter((x) => x.id === filter);
+}
+
+// ── a phone's downloads ─────────────────────────────────────────────────
+
+function phoneWord(device: Device) {
+  return /tablet|\btab\b|ipad/i.test(device.device_name) ? 'tablet' : 'phone';
+}
+
+function stateWords(it: DeviceItem, device: Device, removing: boolean) {
+  if (removing) return { text: 'Removing', tone: 'muted' };
+  if (it.state === 'downloading')
+    return { text: `Downloading ${Math.round((it.progress ?? 0) * 100)}%`, tone: 'busy' };
+  if (it.state === 'queued') return { text: 'Waiting', tone: 'muted' };
+  if (it.state === 'paused') return { text: 'Paused', tone: 'muted' };
+  if (it.state === 'failed') return { text: 'Failed', tone: 'bad' };
+  if (it.watched) return { text: 'Watched', tone: 'watched' };
+  return { text: `On the ${phoneWord(device)}`, tone: 'ok' };
+}
+
+function ruleWords(r: Rule): string {
+  const bits: string[] = [];
+  if (r.type === 'playlist') bits.push(r.follow === false ? 'kept as it was' : 'stays in step');
+  else if (r.keep_next)
+    bits.push(r.type === 'show' ? `next ${r.keep_next} unwatched` : `newest ${r.keep_next}`);
+  if (r.delete_watched) bits.push(r.type === 'show' ? 'deletes watched' : 'deletes played');
+  bits.push(qualityWord(r.quality));
+  return bits.join(' · ');
+}
+
+const sizeOf = (list: { size_bytes?: number | null }[]) =>
+  list.reduce((n, it) => n + (it.size_bytes || 0), 0);
+
+type DeviceCard = Card<DeviceItem>;
+
+function nounFor(c: DeviceCard) {
+  if (c.type === 'show') return 'episode';
+  if (c.type === 'podcast') return 'podcast';
+  return undefined;
+}
+
+/** a show's episodes under their season, anything else as one list */
+function Rows<E>({ card, row }: { card: Card<E>; row: (it: E) => React.ReactNode }) {
+  if (card.type === 'show' && card.seasons.length) {
+    return (
+      <div className={p.items}>
+        {card.seasons.map((season) => (
+          <div key={season.id || 'loose'} className={p.season}>
+            <span className={p.seasonTitle}>
+              {season.label}
+              <span className={p.dim}>
+                {' '}
+                · {season.items.length} episode{season.items.length === 1 ? '' : 's'}
+              </span>
+            </span>
+            {season.items.map(row)}
+          </div>
+        ))}
+      </div>
+    );
+  }
+  return <div className={p.items}>{card.items.map(row)}</div>;
+}
+
+// ── storage ─────────────────────────────────────────────────────────────
+
+function deviceRoom(device: Device) {
+  const used = device.used_bytes ?? sizeOf(device.items);
+  // no limit set on the phone: just what it holds
+  const cap = device.limit_bytes || 0;
+  return { used, cap };
+}
+
+function StorageBar({ device }: { device: Device }) {
+  const { used, cap } = deviceRoom(device);
+  // the bar's full width: the limit, else what the phone has room for
+  const scale = cap || used + (device.free_bytes ?? 0);
+  const by = new Map<SectionId, number>();
+  for (const it of device.items) {
+    const shelf = sectionOf(it.item_type);
+    by.set(shelf, (by.get(shelf) ?? 0) + (it.size_bytes || 0));
+  }
+  const parts = SECTIONS.map((x) => [x.id, by.get(x.id) ?? 0] as const).filter(([, n]) => n > 0);
+  return (
+    <div className={p.storage}>
+      <div className={p.storageHead}>
+        <span>On {device.device_name}</span>
+        <b>
+          {bytes(used) || '0 B'}
+          <span className={p.dim}>
+            {cap
+              ? ` of ${bytes(cap)}`
+              : device.free_bytes != null
+                ? ` · ${bytes(device.free_bytes) || '0 B'} free`
+                : ' · No limit'}
+          </span>
+        </b>
+      </div>
+      <div className={p.bar} role="img" aria-label={`${bytes(used) || '0 B'} used`}>
+        {parts.map(([shelf, n]) => (
+          <i
+            key={shelf}
+            data-shelf={shelf}
+            style={{ width: `${Math.max(1, (n / Math.max(scale, 1)) * 100)}%` }}
+          />
+        ))}
+      </div>
+      {parts.length || device.wifi_only ? (
+        <div className={p.legend}>
+          {parts.map(([shelf, n]) => (
+            <span key={shelf}>
+              <b data-shelf={shelf} />
+              {SECTION_WORDS[shelf]} {bytes(n)}
+            </span>
+          ))}
+          {device.wifi_only ? <span className={p.wifi}>Wi-Fi only</span> : null}
+        </div>
+      ) : null}
     </div>
+  );
+}
+
+// ── one device ──────────────────────────────────────────────────────────
+
+type SheetAsk = { type: GroupType; id: string; title: string };
+
+function GroupBlock({
+  g,
+  shelf,
+  device,
+  rule,
+  removing,
+  onSheet,
+  onRemove,
+  onRemoveAll,
+}: {
+  g: DeviceCard;
+  shelf: SectionId;
+  device: Device;
+  rule?: Rule;
+  removing: Set<string>;
+  onSheet: (ask: SheetAsk) => void;
+  onRemove: (type: string, id: string) => void;
+  onRemoveAll: (g: DeviceCard) => void;
+}) {
+  const first = g.items[0];
+  const one =
+    g.items.length === 1 && g.type !== 'show' && g.type !== 'podcast' && g.type !== 'songs';
+  const groupGone = removing.has(`${g.type}:${g.id}`);
+  const size = bytes(g.bytes);
+  const seasons = g.seasons.filter((x) => x.id);
+  const sub = one
+    ? [
+        g.subtitle,
+        qualityWord(first.quality),
+        size,
+        first.position_s && !first.watched && first.duration_s
+          ? `watched ${Math.round((first.position_s / first.duration_s) * 100)}%`
+          : null,
+      ]
+    : [
+        g.type === 'playlist' ? 'Playlist' : g.type === 'album' ? g.subtitle || 'Album' : null,
+        seasons.length > 1 ? `${seasons.length} seasons` : null,
+        `${countWords(g.items.length, first.kind ?? 'video', nounFor(g))} on ${device.device_name}`,
+        size,
+      ];
+  const st = stateWords(first, device, groupGone);
+  const shape = artShape(shelf);
+  const oneSeason = g.type === 'show' && seasons.length === 1 ? seasons[0].id : null;
+  const groupType = g.type === 'songs' ? null : g.type;
+  return (
+    <section className={p.group} aria-label={g.title}>
+      <div className={p.ghead}>
+        <span className={p.art} data-shape={shape}>
+          {g.artwork ? (
+            <Art src={remoteImage(g.artwork)} alt={g.title} />
+          ) : (
+            <Pic alt={g.title} shelf={shelf} />
+          )}
+        </span>
+        <span className={p.gtext}>
+          <b>{g.title}</b>
+          <span>{sub.filter(Boolean).join(' · ')}</span>
+          {rule ? (
+            <span className={p.smart}>
+              <SparkIcon /> Smart · {ruleWords(rule)}
+            </span>
+          ) : null}
+          {one ? (
+            <span className={p.state} data-tone={st.tone}>
+              {st.text}
+            </span>
+          ) : null}
+        </span>
+        <span className={p.acts}>
+          {!one && groupType ? (
+            <button
+              type="button"
+              className={p.pill}
+              onClick={() =>
+                onSheet(
+                  oneSeason
+                    ? { type: 'season', id: oneSeason, title: g.title }
+                    : { type: groupType, id: g.id, title: g.title },
+                )
+              }
+              data-nav
+            >
+              {oneSeason
+                ? `Add the rest of season ${oneSeason.split(':')[1] ?? ''}`
+                : 'Add the rest'}
+            </button>
+          ) : null}
+          {groupType === 'show' || groupType === 'playlist' || groupType === 'podcast' ? (
+            <button
+              type="button"
+              className={p.pill}
+              onClick={() => onSheet({ type: groupType, id: g.id, title: g.title })}
+              data-nav
+            >
+              Smart settings
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className={p.pill}
+            data-tone="danger"
+            disabled={groupGone}
+            onClick={() => (one ? onRemove(first.item_type, first.item_id) : onRemoveAll(g))}
+            data-nav
+          >
+            {one ? 'Remove' : 'Remove all'}
+          </button>
+        </span>
+      </div>
+      {!one ? (
+        <Rows
+          card={g}
+          row={(it) => {
+            const gone = groupGone || removing.has(`${it.item_type}:${it.item_id}`);
+            const ist = stateWords(it, device, gone);
+            return (
+              <div key={`${it.item_type}:${it.item_id}`} className={p.item}>
+                <span className={p.thumb} data-shape={shape === 'square' ? 'small' : 'wide'}>
+                  <Pic
+                    src={it.artwork ?? (shape === 'square' ? g.artwork : null)}
+                    alt={it.title ?? ''}
+                    shelf={shelf}
+                  />
+                </span>
+                <span className={p.rowText}>
+                  <b>{it.title || it.item_id}</b>
+                  <span>
+                    {[g.type === 'songs' ? it.subtitle : null, qualityWord(it.quality)]
+                      .concat(bytes(it.size_bytes))
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                </span>
+                <span className={p.state} data-tone={ist.tone}>
+                  {ist.text}
+                </span>
+                <button
+                  type="button"
+                  className={p.pill}
+                  disabled={gone}
+                  onClick={() => onRemove(it.item_type, it.item_id)}
+                  data-nav
+                >
+                  Remove
+                </button>
+              </div>
+            );
+          }}
+        />
+      ) : null}
+    </section>
+  );
+}
+
+function DeviceView({ device }: { device: Device }) {
+  const queryClient = useQueryClient();
+  const prefs = usePrefs();
+  const [filter, setFilter] = useState<Filter>('all');
+  const [sheet, setSheet] = useState<SheetAsk | null>(null);
+  const [confirm, setConfirm] = useState<DeviceCard | null>(null);
+  const wishes = device.wishes ?? [];
+  const removing = new Set(
+    wishes.filter((w) => w.action === 'remove').map((w) => `${w.type}:${w.id}`),
+  );
+  const adds = wishes.filter((w) => w.action === 'add');
+  // still coming: on top, with its progress; what's there is filed by kind
+  const coming = device.items.filter((it) => it.state !== 'downloaded');
+  const sections = organize(
+    device.items.filter((it) => it.state === 'downloaded'),
+    (it) => stamp(it.downloaded_at),
+    prefs.sort,
+  );
+  const shown = shownSections(sections, filter);
+  const ruleFor = (g: DeviceCard) => device.rules.find((r) => r.type === g.type && r.id === g.id);
+  // rules with nothing on the device yet still show, so they can be changed
+  const looseRules = device.rules.filter(
+    (r) =>
+      !sections.some((x) => x.cards.some((g) => g.type === r.type && g.id === r.id)) &&
+      !coming.some((it) => it.group?.type === r.type && it.group.id === r.id),
+  );
+
+  const refresh = () => queryClient.invalidateQueries({ queryKey: offlineKeys.devices });
+  const remove = useMutation({
+    mutationFn: async (targets: { type: string; id: string }[]) => {
+      for (const t of targets) await sendWish(device.device_id, 'remove', t.type, t.id);
+    },
+    onSuccess: () => {
+      notify(`It comes off ${device.device_name} the next time it's online.`);
+      void refresh();
+    },
+    onError: notifyError("Couldn't remove that."),
+  });
+  const removeCard = (g: DeviceCard) =>
+    // loose songs have no group of their own: each one goes
+    g.type === 'songs'
+      ? g.items.map((it) => ({ type: it.item_type, id: it.item_id }))
+      : [{ type: g.type, id: g.id }];
+  const cancelWish = useMutation({
+    mutationFn: (w: Wish) => sendWish(device.device_id, 'remove', w.type, w.id),
+    onSuccess: () => void refresh(),
+    onError: notifyError("Couldn't cancel that."),
+  });
+  const ruleOff = useMutation({
+    mutationFn: (r: Rule) => deleteRule(r.rule_id),
+    onSuccess: () => {
+      notify('Smart download off. What it downloaded stays.');
+      void refresh();
+    },
+    onError: notifyError("Couldn't turn that off."),
+  });
+
+  return (
+    <div className={p.body}>
+      <StorageBar device={device} />
+
+      {coming.length ? (
+        <section className={p.section} aria-label="Downloading">
+          <h2 className={p.sectionTitle}>Downloading · {coming.length}</h2>
+          {coming.map((it) => {
+            const shelf = sectionOf(it.item_type);
+            const gone = removing.has(`${it.item_type}:${it.item_id}`);
+            const st = stateWords(it, device, gone);
+            const from = it.group && it.group.type !== it.item_type ? it.group.title : null;
+            return (
+              <div key={`${it.item_type}:${it.item_id}`} className={p.row}>
+                <span
+                  className={p.thumb}
+                  data-shape={artShape(shelf) === 'square' ? 'small' : 'wide'}
+                >
+                  <Pic src={it.artwork ?? it.group?.artwork} alt={it.title ?? ''} shelf={shelf} />
+                </span>
+                <span className={p.rowText}>
+                  <b>{it.title || it.item_id}</b>
+                  <span>
+                    {[from, qualityWord(it.quality), bytes(it.size_bytes)]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                  {it.state === 'downloading' ? (
+                    <span className={p.prog}>
+                      <i style={{ width: `${Math.round((it.progress ?? 0) * 100)}%` }} />
+                    </span>
+                  ) : null}
+                </span>
+                <span className={p.state} data-tone={st.tone}>
+                  {st.text}
+                </span>
+                <button
+                  type="button"
+                  className={p.pill}
+                  disabled={gone}
+                  onClick={() => remove.mutate([{ type: it.item_type, id: it.item_id }])}
+                  data-nav
+                >
+                  Cancel
+                </button>
+              </div>
+            );
+          })}
+        </section>
+      ) : null}
+
+      {adds.length ? (
+        <section className={p.section} aria-label="Waiting">
+          <h2 className={p.sectionTitle}>Waiting for {device.device_name}</h2>
+          {adds.map((w) => (
+            <div key={w.wish_id} className={p.row}>
+              <span className={p.thumb} data-shape="small">
+                <Pic src={w.artwork} alt={w.title ?? ''} shelf={sectionOf(w.type)} />
+              </span>
+              <span className={p.rowText}>
+                <b>{w.title || 'Something you sent'}</b>
+                <span>{[w.subtitle, qualityWord(w.quality)].filter(Boolean).join(' · ')}</span>
+              </span>
+              <span className={p.state} data-tone="muted">
+                Next time it's online
+              </span>
+              <button
+                type="button"
+                className={p.pill}
+                disabled={cancelWish.isPending}
+                onClick={() => cancelWish.mutate(w)}
+                data-nav
+              >
+                Cancel
+              </button>
+            </div>
+          ))}
+        </section>
+      ) : null}
+
+      {looseRules.length ? (
+        <section className={p.section} aria-label="Smart downloads">
+          <h2 className={p.sectionTitle}>Smart downloads</h2>
+          {looseRules.map((r) => (
+            <div key={r.rule_id} className={p.row}>
+              <span className={p.thumb} data-shape="small">
+                <Pic
+                  src={r.artwork}
+                  alt={r.title ?? ''}
+                  shelf={r.type === 'show' ? 'tv' : r.type === 'podcast' ? 'podcasts' : 'music'}
+                />
+              </span>
+              <span className={p.rowText}>
+                <b>{r.title || 'Smart download'}</b>
+                <span className={p.smart}>
+                  <SparkIcon /> {ruleWords(r)}
+                </span>
+              </span>
+              <span className={p.acts}>
+                <button
+                  type="button"
+                  className={p.pill}
+                  onClick={() => setSheet({ type: r.type, id: r.id, title: r.title ?? '' })}
+                  data-nav
+                >
+                  Change
+                </button>
+                <button
+                  type="button"
+                  className={p.pill}
+                  disabled={ruleOff.isPending}
+                  onClick={() => ruleOff.mutate(r)}
+                  data-nav
+                >
+                  Turn off
+                </button>
+              </span>
+            </div>
+          ))}
+        </section>
+      ) : null}
+
+      <Toolbar
+        sections={sections}
+        filter={filter}
+        onFilter={setFilter}
+        sort={prefs.sort}
+        onSort={prefs.setSort}
+      />
+
+      {shown.map((section) => (
+        <KindSection
+          key={section.id}
+          section={section}
+          // picking a kind opens it
+          folded={filter === 'all' && prefs.folded(section.id)}
+          onToggle={() => prefs.toggle(section.id)}
+          noun={kindNoun(section.id)}
+        >
+          {section.cards.map((g) => (
+            <GroupBlock
+              key={g.key}
+              g={g}
+              shelf={section.id}
+              device={device}
+              rule={ruleFor(g)}
+              removing={removing}
+              onSheet={setSheet}
+              onRemove={(type, id) => remove.mutate([{ type, id }])}
+              onRemoveAll={setConfirm}
+            />
+          ))}
+        </KindSection>
+      ))}
+
+      {!device.items.length && !adds.length && !looseRules.length ? (
+        <div className={p.empty}>
+          <b>Nothing on {device.device_name} yet</b>
+          <span>
+            Open a movie, a show, an album or a playlist, press Download and pick{' '}
+            {device.device_name}. It downloads the next time the app is open.
+          </span>
+        </div>
+      ) : null}
+
+      <p className={p.note}>
+        Changes reach {device.device_name} the next time it's online
+        {device.last_seen ? ` (${seenAgo(device.last_seen)})` : ''}.
+      </p>
+
+      {sheet ? (
+        <DownloadSheet
+          type={sheet.type}
+          id={sheet.id}
+          title={sheet.title}
+          device={device.device_id}
+          onClose={() => {
+            setSheet(null);
+            void refresh();
+          }}
+        />
+      ) : null}
+      {confirm ? (
+        <ConfirmSheet
+          title={`Remove ${confirm.title}?`}
+          confirm="Remove all"
+          danger
+          busy={remove.isPending}
+          onClose={() => setConfirm(null)}
+          onConfirm={() =>
+            remove.mutate(removeCard(confirm), { onSettled: () => setConfirm(null) })
+          }
+        >
+          {countWords(confirm.items.length, confirm.items[0]?.kind ?? 'video', nounFor(confirm))} (
+          {bytes(confirm.bytes)}) come off {device.device_name} the next time it's online.
+          {ruleFor(confirm)
+            ? ' Its smart download stays on; turn it off in Smart settings to stop new ones.'
+            : ''}
+        </ConfirmSheet>
+      ) : null}
+    </div>
+  );
+}
+
+// ── this computer ───────────────────────────────────────────────────────
+
+function SavedCard({
+  g,
+  shelf,
+  onAgain,
+  onForget,
+}: {
+  g: Card<SavedFile>;
+  shelf: SectionId;
+  onAgain: (f: SavedFile) => void;
+  onForget: (files: SavedFile[], title: string) => void;
+}) {
+  const first = g.items[0];
+  const one = g.items.length === 1 && g.type !== 'show' && g.type !== 'songs';
+  const shape = artShape(shelf);
+  const sub = one
+    ? [first.subtitle, qualityWord(first.quality), bytes(first.size_bytes)]
+    : [
+        g.type === 'playlist' ? 'Playlist' : g.type === 'album' ? g.subtitle || 'Album' : null,
+        `${g.items.length} file${g.items.length === 1 ? '' : 's'}`,
+        bytes(g.bytes),
+      ];
+  return (
+    <section className={p.group} aria-label={g.title}>
+      <div className={p.ghead}>
+        <span className={p.art} data-shape={shape}>
+          {g.artwork ? (
+            <Art src={remoteImage(g.artwork)} alt={g.title} />
+          ) : (
+            <Pic alt={g.title} shelf={shelf} />
+          )}
+        </span>
+        <span className={p.gtext}>
+          <b>{g.title}</b>
+          <span>{sub.filter(Boolean).join(' · ')}</span>
+        </span>
+        <span className={p.acts}>
+          {one ? (
+            <button type="button" className={p.pill} onClick={() => onAgain(first)} data-nav>
+              Download again
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className={p.pill}
+            onClick={() => onForget(g.items, g.title)}
+            data-nav
+          >
+            {one ? 'Forget' : 'Forget all'}
+          </button>
+        </span>
+      </div>
+      {!one ? (
+        <Rows
+          card={g}
+          row={(f) => (
+            <div key={`${f.item_type}:${f.item_id}`} className={p.item}>
+              <span className={p.thumb} data-shape={shape === 'square' ? 'small' : 'wide'}>
+                <Pic
+                  src={f.artwork ?? (shape === 'square' ? g.artwork : null)}
+                  alt={f.title}
+                  shelf={shelf}
+                />
+              </span>
+              <span className={p.rowText}>
+                <b>{f.title}</b>
+                <span>
+                  {[
+                    g.type === 'songs' ? f.subtitle : null,
+                    qualityWord(f.quality),
+                    bytes(f.size_bytes),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+              </span>
+              <span className={p.acts}>
+                <button type="button" className={p.pill} onClick={() => onAgain(f)} data-nav>
+                  Download again
+                </button>
+                <button
+                  type="button"
+                  className={p.pill}
+                  onClick={() => onForget([f], f.title)}
+                  data-nav
+                >
+                  Forget
+                </button>
+              </span>
+            </div>
+          )}
+        />
+      ) : null}
+    </section>
+  );
+}
+
+function ThisComputer() {
+  const jobs = useLocalJobs();
+  const prefs = usePrefs();
+  const [filter, setFilter] = useState<Filter>('all');
+  const [files, setFiles] = useState<SavedFile[]>(() => savedFiles());
+  const [sheet, setSheet] = useState<SavedFile | null>(null);
+  const [forget, setForget] = useState<{ files: SavedFile[]; title: string } | null>(null);
+  useEffect(() => {
+    // a finished job adds a file: read the list again
+    setFiles(savedFiles());
+  }, [jobs]);
+  const working = jobs.filter((j) => j.status !== 'done');
+  const total = files.reduce((n, f) => n + (f.size_bytes || 0), 0);
+  const sections = useMemo(
+    () => organize(files, (f) => stamp(f.saved_at), prefs.sort),
+    [files, prefs.sort],
+  );
+  const shown = shownSections(sections, filter);
+
+  return (
+    <div className={p.body}>
+      <div className={p.storage} hidden={!files.length}>
+        <div className={p.storageHead}>
+          <span>Saved from this browser</span>
+          <b>
+            {files.length} file{files.length === 1 ? '' : 's'}
+            {total ? <span className={p.dim}> · {bytes(total)}</span> : null}
+          </b>
+        </div>
+      </div>
+
+      {working.length ? (
+        <section className={p.section} aria-label="Getting ready">
+          <h2 className={p.sectionTitle}>Getting ready</h2>
+          {working.map((j) => (
+            <div key={j.key} className={p.row}>
+              <span className={p.thumb} data-shape="small">
+                <Pic src={j.artwork} alt={j.title} shelf={sectionOf(j.item_type)} />
+              </span>
+              <span className={p.rowText}>
+                <b>{j.title}</b>
+                <span>{qualityWord(j.quality)}</span>
+                {j.status === 'converting' ? (
+                  <span className={p.prog}>
+                    <i style={{ width: `${Math.round(j.progress * 100)}%` }} />
+                  </span>
+                ) : null}
+              </span>
+              <span className={p.state} data-tone={j.status === 'failed' ? 'bad' : 'busy'}>
+                {j.status === 'failed'
+                  ? (j.error ?? 'Failed')
+                  : j.status === 'converting'
+                    ? `Converting ${Math.round(j.progress * 100)}%`
+                    : j.status === 'saving'
+                      ? 'Saving'
+                      : 'Waiting'}
+              </span>
+            </div>
+          ))}
+        </section>
+      ) : null}
+
+      <Toolbar
+        sections={sections}
+        filter={filter}
+        onFilter={setFilter}
+        sort={prefs.sort}
+        onSort={prefs.setSort}
+      />
+
+      {shown.map((section) => (
+        <KindSection
+          key={section.id}
+          section={section}
+          folded={filter === 'all' && prefs.folded(section.id)}
+          onToggle={() => prefs.toggle(section.id)}
+          noun={(n) => `${n.toLocaleString()} file${n === 1 ? '' : 's'}`}
+        >
+          {section.cards.map((g) => (
+            <SavedCard
+              key={g.key}
+              g={g}
+              shelf={section.id}
+              onAgain={setSheet}
+              onForget={(list, title) => setForget({ files: list, title })}
+            />
+          ))}
+        </KindSection>
+      ))}
+
+      {!files.length && !working.length ? (
+        <div className={p.empty}>
+          <b>Nothing saved here yet</b>
+          <span>
+            Press Download on a movie, an episode, an album or a playlist and pick This computer.
+            The file lands in your browser's downloads.
+          </span>
+        </div>
+      ) : null}
+
+      <p className={p.note}>
+        Files stay where your browser saved them. Forget only takes one off this list.
+      </p>
+
+      {sheet ? (
+        <DownloadSheet
+          type={sheet.item_type === 'podcast_episode' ? 'podcast' : sheet.item_type}
+          id={sheet.item_type === 'podcast_episode' ? sheet.item_id.split(':')[0] : sheet.item_id}
+          title={sheet.title}
+          onClose={() => setSheet(null)}
+        />
+      ) : null}
+      {forget ? (
+        <ConfirmSheet
+          title={`Forget ${forget.title}?`}
+          confirm="Forget"
+          onClose={() => setForget(null)}
+          onConfirm={() => {
+            for (const f of forget.files) forgetSaved(f.item_type, f.item_id);
+            setFiles(savedFiles());
+            setForget(null);
+            void reportThisComputer().catch(() => {});
+          }}
+        >
+          {forget.files.length === 1
+            ? 'It comes off this list. The file you saved stays on this computer.'
+            : `${forget.files.length} files come off this list. The files you saved stay on this computer.`}
+        </ConfirmSheet>
+      ) : null}
+    </div>
+  );
+}
+
+// ── the page ────────────────────────────────────────────────────────────
+
+function DownloadsPage() {
+  const devices = useQuery(devicesQuery());
+  const mine = thisDeviceId();
+  // this browser shows as This computer, not as one of the devices
+  const list = useMemo(
+    () => (devices.data ?? []).filter((x) => x.device_id !== mine && x.platform !== 'web'),
+    [devices.data, mine],
+  );
+  const [picked, setPicked] = useState<string | null>(null);
+  const current = picked ?? list[0]?.device_id ?? THIS;
+  const device = list.find((x) => x.device_id === current);
+  const saved = savedFiles();
+
+  return (
+    <>
+      <PageTitle>Downloads</PageTitle>
+      <div className={p.devices} role="radiogroup" aria-label="Device">
+        {list.map((x) => {
+          const { used, cap } = deviceRoom(x);
+          const fresh = seenAgo(x.last_seen);
+          return (
+            <button
+              key={x.device_id}
+              type="button"
+              role="radio"
+              aria-checked={current === x.device_id}
+              className={p.device}
+              onClick={() => setPicked(x.device_id)}
+              data-nav
+            >
+              <span className={p.deviceIcon}>
+                <PhoneIcon />
+                {fresh === 'online now' ? <span className={p.live} title="Online now" /> : null}
+              </span>
+              <span className={p.deviceText}>
+                <b>{x.device_name}</b>
+                <span>
+                  {cap ? `${bytes(used) || '0 B'} of ${bytes(cap)}` : bytes(used) || 'Empty'}
+                  {fresh && fresh !== 'online now' ? ` · ${fresh}` : ''}
+                </span>
+                {cap ? (
+                  <span className={p.mini}>
+                    <i style={{ width: `${Math.min(100, (used / cap) * 100)}%` }} />
+                  </span>
+                ) : null}
+              </span>
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          role="radio"
+          aria-checked={current === THIS}
+          className={p.device}
+          onClick={() => setPicked(THIS)}
+          data-nav
+        >
+          <span className={p.deviceIcon}>
+            <LaptopIcon />
+          </span>
+          <span className={p.deviceText}>
+            <b>This computer</b>
+            <span>
+              {saved.length
+                ? `${saved.length} saved file${saved.length === 1 ? '' : 's'}`
+                : 'Saved files'}
+            </span>
+          </span>
+        </button>
+      </div>
+
+      {devices.isLoading ? (
+        <div className={p.skeleton} />
+      ) : current === THIS || !device ? (
+        <ThisComputer />
+      ) : (
+        <DeviceView key={device.device_id} device={device} />
+      )}
+
+      {!devices.isLoading && !list.length ? (
+        <p className={p.note}>
+          Get the SoulSync app on your phone or tablet to keep downloads there. Once it's signed in,
+          it shows up here and you can send things to it from any screen.
+        </p>
+      ) : null}
+    </>
   );
 }

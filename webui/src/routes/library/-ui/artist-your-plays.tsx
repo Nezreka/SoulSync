@@ -50,41 +50,54 @@ function Months({ months }: { months: Plays['months'] }) {
 
 /**
  * "You and <artist>": your own plays of this artist, and the songs of theirs
- * you play most. Nothing renders until you have played them.
+ * you play most. Nothing renders until you have played them. View Settings
+ * can leave either part out, per view.
  */
 export function ArtistYourPlays({
   artistId,
   artistName,
+  plays: showPlays = true,
+  mostPlayed: showMost = true,
 }: {
   artistId: number;
   artistName: string;
+  plays?: boolean;
+  mostPlayed?: boolean;
 }) {
-  const query = useQuery(artistYourPlaysQueryOptions(artistId));
+  const options = artistYourPlaysQueryOptions(artistId);
+  const query = useQuery({ ...options, enabled: options.enabled && (showPlays || showMost) });
   const plays = query.data;
   if (!plays || !plays.play_count) return null;
+  const most = showMost && plays.top_tracks.length > 0;
+  if (!showPlays && !most) return null;
   return (
-    <section className={styles.panel} aria-label={`You and ${artistName}`}>
-      <div className={styles.card}>
-        <p className={styles.eyebrow}>You and {artistName}</p>
-        <p className={styles.total}>
-          <b>{plays.play_count.toLocaleString('en-US')}</b>
-          <span>{plays.play_count === 1 ? 'play' : 'plays'}</span>
-        </p>
-        <ul className={styles.facts}>
-          <li>{rankLabel(plays.rank, plays.artists_played)}</li>
-          {plays.first_played ? <li>First listened {monthYear(plays.first_played)}</li> : null}
-          {plays.last_played ? (
-            <li>
-              Last played {sinceLabel(plays.last_played)}
-              {plays.plays_30d
-                ? ` · ${plays.plays_30d.toLocaleString('en-US')} in the last 30 days`
-                : ''}
-            </li>
-          ) : null}
-        </ul>
-        <Months months={plays.months} />
-      </div>
-      {plays.top_tracks.length ? (
+    <section
+      className={showPlays && most ? styles.panel : `${styles.panel} ${styles.panelSingle}`}
+      aria-label={`You and ${artistName}`}
+    >
+      {showPlays ? (
+        <div className={styles.card}>
+          <p className={styles.eyebrow}>You and {artistName}</p>
+          <p className={styles.total}>
+            <b>{plays.play_count.toLocaleString('en-US')}</b>
+            <span>{plays.play_count === 1 ? 'play' : 'plays'}</span>
+          </p>
+          <ul className={styles.facts}>
+            <li>{rankLabel(plays.rank, plays.artists_played)}</li>
+            {plays.first_played ? <li>First listened {monthYear(plays.first_played)}</li> : null}
+            {plays.last_played ? (
+              <li>
+                Last played {sinceLabel(plays.last_played)}
+                {plays.plays_30d
+                  ? ` · ${plays.plays_30d.toLocaleString('en-US')} in the last 30 days`
+                  : ''}
+              </li>
+            ) : null}
+          </ul>
+          <Months months={plays.months} />
+        </div>
+      ) : null}
+      {most ? (
         <div className={styles.most}>
           <p className={styles.eyebrow}>You play most</p>
           <ol className={styles.tracks}>

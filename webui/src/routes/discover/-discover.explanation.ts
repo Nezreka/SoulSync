@@ -14,7 +14,8 @@ export type ExplanationKind =
   | 'genre'
   | 'new_release'
   | 'trending'
-  | 'picked';
+  | 'picked'
+  | 'via';
 
 export interface ExplanationSeed {
   name: string;
@@ -41,6 +42,7 @@ const LEAD: Record<ExplanationKind, string> = {
   new_release: 'New from',
   trending: 'Trending from',
   picked: 'Because you picked',
+  via: 'Via',
 };
 
 /** When no seed could be named, say only what the kind truthfully is. */
@@ -51,6 +53,7 @@ const NO_SEEDS: Record<ExplanationKind, string> = {
   new_release: 'A new release',
   trending: 'Trending now',
   picked: 'From artists you picked',
+  via: 'A step further out',
 };
 
 const TITLE_LEAD: Record<ExplanationKind, string> = {
@@ -60,6 +63,7 @@ const TITLE_LEAD: Record<ExplanationKind, string> = {
   new_release: 'New from',
   trending: 'Trending from',
   picked: 'You picked',
+  via: 'Recommended to you',
 };
 
 function known(kind: string): kind is ExplanationKind {

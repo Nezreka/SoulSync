@@ -13,7 +13,8 @@ nothing here calls youtube. a video is "downloaded" when the ledger has it.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
+from urllib.parse import quote, unquote
 
 LATEST_MAX = 60
 DOWNLOADS_MAX = 120
@@ -36,8 +37,12 @@ def parse_duration(text: Any) -> Optional[int]:
 
 
 def thumbnail(youtube_id: str, url: Any = None) -> str:
-    """the cached thumbnail, else youtube's own 16:9 still for the id."""
+    """the cached thumbnail, else youtube's own 16:9 still for the id.
+    Signed A/B test URLs (hq720_custom_*?sqp=...) expire with 404, so
+    replace those with the permanent hqdefault.jpg for the video id."""
     if isinstance(url, str) and url.startswith("https://"):
+        if "i.ytimg.com/vi/" in url and ("_custom_" in url or "?sqp=" in url):
+            return f"https://i.ytimg.com/vi/{youtube_id}/hqdefault.jpg"
         return url
     return f"https://i.ytimg.com/vi/{youtube_id}/mqdefault.jpg"
 
@@ -76,6 +81,26 @@ def followed(conn, profile_id: int) -> Dict[str, Dict[str, Any]]:
                                        AND source_id IS NOT NULL""", (int(profile_id),))}
 
 
+def _day(value: Any) -> Optional[str]:
+    """'YYYY-MM-DD' from what the ledger or the cache holds ('20260701',
+    '2026-07-01', '2026-07-01T…', a unix time), None for anything else."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, (int, float)):
+        from datetime import datetime, timezone
+        try:
+            return datetime.fromtimestamp(value, tz=timezone.utc).date().isoformat()
+        except (OverflowError, OSError, ValueError):
+            return None
+    text = str(value).strip()
+    if len(text) == 8 and text.isdigit():
+        text = f"{text[0:4]}-{text[4:6]}-{text[6:8]}"
+    text = text[:10]
+    if len(text) == 10 and text[4] == "-" and text[7] == "-" and text.replace("-", "").isdigit():
+        return text
+    return None
+
+
 def _video(row, channel_title: Optional[str], ledger: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
     vid = row["youtube_id"]
     on_disk = ledger.get(vid)
@@ -86,7 +111,9 @@ def _video(row, channel_title: Optional[str], ledger: Dict[str, Dict[str, Any]])
         "channel_title": channel_title,
         "thumbnail": thumbnail(vid, row["thumbnail_url"]),
         "duration_seconds": parse_duration(row["duration"]),
-        "published_at": row["published_at"],
+        # the file's own date (yt-dlp's upload_date) is the real one; the
+        # catalog's may be a guess from "2 months ago"
+        "published_at": _day((on_disk or {}).get("published_at")) or _day(row["published_at"]),
         "views": row["view_count"],
         "downloaded": on_disk is not None,
     }
@@ -100,17 +127,68 @@ def _ledger_video(vid: str, entry: Dict[str, Any], channel_title: Optional[str])
         "channel_title": channel_title,
         "thumbnail": thumbnail(vid, entry.get("poster_url")),
         "duration_seconds": None,
-        "published_at": entry.get("published_at"),
+        "published_at": _day(entry.get("published_at")),
         "views": None,
         "downloaded": True,
         "downloaded_at": entry.get("completed_at"),
     }
 
 
-def home(conn, profile_id: int) -> Dict[str, Any]:
+def wanted_ids(conn, video_ids) -> Dict[str, str]:
+    """youtube id -> how a missing video is on its way, like a show's missing
+    episode: "downloading" while it fetches, its wishlist status once wished
+    (any profile's: it's fetched for the house), "requested" while a request
+    waits on approval. nothing for a video nobody asked for."""
+    ids = [v for v in dict.fromkeys(video_ids) if v]
+    if not ids:
+        return {}
+    out: Dict[str, str] = {}
+    try:
+        for start in range(0, len(ids), 500):
+            chunk = ids[start:start + 500]
+            marks = ",".join("?" for _ in chunk)
+            for r in conn.execute(
+                    "SELECT youtube_id FROM video_requests WHERE kind = 'youtube' "
+                    "AND status = 'pending' AND youtube_id IN (%s)" % marks, chunk):
+                out[r[0]] = "requested"
+            for r in conn.execute(
+                    "SELECT source_id, status FROM video_wishlist WHERE kind = 'video' "
+                    "AND source = 'youtube' AND source_id IN (%s)" % marks, chunk):
+                out[r[0]] = r[1] or "wanted"
+            for r in conn.execute(
+                    "SELECT media_id FROM video_downloads WHERE source = 'youtube' "
+                    "AND status IN ('queued', 'downloading', 'importing', 'searching') "
+                    "AND media_id IN (%s)" % marks, chunk):
+                out[r[0]] = "downloading"
+    except Exception:  # noqa: BLE001 - the page reads without it
+        return out
+    return out
+
+
+def video_ids_by_channel(conn, channel_ids: Iterable[Any],
+                         ledger: Optional[Dict[str, Dict[str, Any]]] = None) -> Dict[str, set]:
+    """channel id -> every video id its page can list: the whole catalog (no
+    page cap) plus the downloads the catalog doesn't have. what "mark the
+    channel watched" marks and what the unwatched count counts."""
+    cids = [str(c) for c in dict.fromkeys(channel_ids) if c]
+    out: Dict[str, set] = {c: set() for c in cids}
+    for start in range(0, len(cids), 500):
+        chunk = cids[start:start + 500]
+        for r in conn.execute(
+                "SELECT channel_id, youtube_id FROM youtube_channel_videos WHERE channel_id IN (%s)"
+                % ",".join("?" for _ in chunk), chunk):
+            out[r[0]].add(r[1])
+    for vid, entry in (downloaded_ids(conn) if ledger is None else ledger).items():
+        if entry.get("channel_id") in out:
+            out[entry["channel_id"]].add(vid)
+    return out
+
+
+def home(conn, profile_id: int, finished: Optional[Iterable[str]] = None) -> Dict[str, Any]:
     """the youtube page: followed channels (and any channel you have
     downloads from), the newest uploads across followed channels, and the
-    newest downloads."""
+    newest downloads. with this profile's finished ids each channel says how
+    many of its videos are left (unwatched_count), like a show."""
     meta = _meta(conn)
     follows = followed(conn, profile_id)
     ledger = downloaded_ids(conn)
@@ -143,6 +221,12 @@ def home(conn, profile_id: int) -> Dict[str, Any]:
             "downloaded_count": on_disk_by_channel.get(cid, 0),
             "latest_at": latest,
         })
+    if finished is not None and channels:
+        done = set(finished)
+        ids = video_ids_by_channel(conn, [c["id"] for c in channels], ledger)
+        for c in channels:
+            mine = ids.get(c["id"], set())
+            c["unwatched_count"] = len(mine - done)
     channels.sort(key=lambda c: (c["latest_at"] or ""), reverse=True)
     titles = {c["id"]: c["title"] for c in channels}
 
@@ -195,6 +279,12 @@ def channel(conn, channel_id: str, profile_id: int) -> Optional[Dict[str, Any]]:
     seen = {v["id"] for v in videos}
     # downloads the catalog cache doesn't list (older uploads) still belong here
     videos += [_ledger_video(vid, e, title) for vid, e in on_disk.items() if vid not in seen]
+    # a video not on disk is missing, the way a show's episode is: say when
+    # it's already on its way so the app shows that instead of a request
+    wanted = wanted_ids(conn, [v["id"] for v in videos if not v["downloaded"]])
+    for v in videos:
+        if not v["downloaded"]:
+            v["wanted"] = wanted.get(v["id"])
     return {
         "channel": {
             "id": channel_id,
@@ -209,3 +299,145 @@ def channel(conn, channel_id: str, profile_id: int) -> Optional[Dict[str, Any]]:
         },
         "videos": videos,
     }
+
+
+def with_progress(player_db: Any, profile_id: Optional[int], videos: List[Dict[str, Any]]) -> None:
+    """where this profile is in each video, so a card can draw its bar like a
+    movie's: position_seconds while it's part watched (0 otherwise) and
+    watched once it's finished. one read for the whole list. a video the
+    catalog has no length for takes the one the player saved."""
+    from core.player import progress
+    found = progress.positions(player_db, profile_id, "youtube", [v.get("id") for v in videos])
+    for v in videos:
+        row = found.get(str(v.get("id")))
+        done = bool(row and row["finished"])
+        v["watched"] = done
+        v["position_seconds"] = 0 if not row or done else round(row["position_seconds"], 1)
+        if row and not v.get("duration_seconds") and row["duration_seconds"]:
+            v["duration_seconds"] = int(row["duration_seconds"])
+
+
+def video_href(video_id: str, channel_id: Optional[str]) -> Optional[str]:
+    """where a youtube video opens in the player: its channel, on that video.
+    there's no page for a video on its own, so no channel means no link."""
+    if not video_id or not channel_id:
+        return None
+    return f"/player/youtube/{quote(str(channel_id), safe='')}?video={quote(str(video_id), safe='')}"
+
+
+def channel_ids(conn, video_ids: Iterable[Any]) -> Dict[str, str]:
+    """youtube id -> its channel id, from the download ledger first, then
+    the follow cache's channel catalogs."""
+    ids = [str(v) for v in dict.fromkeys(video_ids) if v]
+    out: Dict[str, str] = {}
+    for start in range(0, len(ids), 500):
+        chunk = ids[start:start + 500]
+        marks = ",".join("?" for _ in chunk)
+        for r in conn.execute(
+                "SELECT media_id, channel_id FROM video_download_history WHERE source = 'youtube' "
+                "AND channel_id IS NOT NULL AND channel_id != '' AND media_id IN (%s) "
+                "ORDER BY completed_at" % marks, chunk):
+            out[r[0]] = r[1]
+        missing = [v for v in chunk if v not in out]
+        if not missing:
+            continue
+        marks = ",".join("?" for _ in missing)
+        for r in conn.execute(
+                "SELECT youtube_id, channel_id FROM youtube_channel_videos "
+                "WHERE youtube_id IN (%s)" % marks, missing):
+            out.setdefault(r[0], r[1])
+    return out
+
+
+def link_items(conn, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """point every youtube row's meta.href at its channel, on that video.
+    the app saves plain /player/youtube and older web saves had no video, so
+    this goes by what the server knows, not what the client sent. parent_id
+    gets the channel too, the app opens the channel off it. rows of other
+    types are left alone."""
+    yt = [it for it in items if isinstance(it, dict) and it.get("item_type") == "youtube" and it.get("item_id")]
+    if not yt:
+        return items
+    known = channel_ids(conn, [it["item_id"] for it in yt])
+    for it in yt:
+        meta = it.get("meta") if isinstance(it.get("meta"), dict) else {}
+        vid = str(it["item_id"])
+        channel = known.get(vid) or meta.get("parent_id") or _channel_in(meta.get("href"))
+        href = video_href(vid, channel)
+        if not href:
+            continue
+        it["meta"] = {**meta, "href": href, "parent_id": channel}
+    return items
+
+
+def _channel_in(href: Any) -> Optional[str]:
+    """the channel a saved /player/youtube/<channel> link names"""
+    if not isinstance(href, str) or not href.startswith("/player/youtube/"):
+        return None
+    rest = href[len("/player/youtube/"):].split("?", 1)[0].split("#", 1)[0].strip("/")
+    return unquote(rest) or None
+
+
+def _dated(conn, ledger: Dict[str, Dict[str, Any]], ids: List[str]) -> Dict[str, Optional[str]]:
+    """youtube id -> its upload day: the file's own date first, then the cache's"""
+    out = {vid: _day((ledger.get(vid) or {}).get("published_at")) for vid in ids}
+    missing = [vid for vid, day in out.items() if day is None]
+    for start in range(0, len(missing), 500):
+        chunk = missing[start:start + 500]
+        for r in conn.execute(
+                "SELECT youtube_id, published_at FROM youtube_video_dates WHERE youtube_id IN (%s)"
+                % ",".join("?" for _ in chunk), chunk):
+            out[r[0]] = _day(r[1])
+    return out
+
+
+def up_next(conn, video_id: str, watched: Iterable[str], *, limit: int = 20) -> Dict[str, Any]:
+    """what plays after a youtube video, the way the next episode follows one.
+
+    only its own channel, only what's on disk (an embed can't play on in the
+    player), never one this profile finished. catch-up order: the uploads
+    newer than this one, oldest first, then the older ones, newest first. so
+    an old video leads to the one after it, and the newest leads back to the
+    newest you haven't seen."""
+    vid = str(video_id or "")
+    cap = max(1, min(50, int(limit or 20)))
+    ledger = downloaded_ids(conn)
+    channel_id = (ledger.get(vid) or {}).get("channel_id") or channel_ids(conn, [vid]).get(vid)
+    if not vid or not channel_id:
+        return {"reason": "none", "items": []}
+    seen = {str(w) for w in watched}
+    mine = [v for v, e in ledger.items() if e.get("channel_id") == channel_id]
+    days = _dated(conn, ledger, [vid, *mine])
+    # same-day uploads need some order both ways round: the id breaks the tie
+    here = (days.get(vid) or "", vid)
+    newer = sorted((v for v in mine if (days.get(v) or "", v) > here), key=lambda v: (days.get(v) or "", v))
+    older = sorted((v for v in mine if (days.get(v) or "", v) < here), key=lambda v: (days.get(v) or "", v),
+                   reverse=True)
+    picks = [v for v in [*newer, *older] if v != vid and v not in seen][:cap]
+    if not picks:
+        return {"reason": "none", "items": []}
+    meta = _meta(conn).get(channel_id) or {}
+    title = meta.get("title") or followed_title(conn, channel_id) or ""
+    lengths = {r[0]: parse_duration(r[1]) for r in conn.execute(
+        "SELECT youtube_id, duration FROM youtube_channel_videos WHERE youtube_id IN (%s)"
+        % ",".join("?" for _ in picks), picks)}
+    items = [{
+        "item_type": "youtube",
+        "item_id": v,
+        "title": ledger[v].get("title") or "",
+        "subtitle": title,
+        "artwork": thumbnail(v, ledger[v].get("poster_url")),
+        "duration_s": float(lengths.get(v) or 0),
+        "parent_id": channel_id,
+        "parent_title": title,
+        "published_at": days.get(v),
+    } for v in picks]
+    return {"reason": "next_video", "label": title, "items": items}
+
+
+def followed_title(conn, channel_id: str) -> Optional[str]:
+    """a channel's name off any profile's follow, for one with no cached meta"""
+    row = conn.execute(
+        "SELECT title FROM video_watchlist WHERE kind = 'channel' AND source = 'youtube' "
+        "AND source_id = ? AND title IS NOT NULL LIMIT 1", (channel_id,)).fetchone()
+    return row[0] if row else None

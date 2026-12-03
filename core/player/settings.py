@@ -10,6 +10,7 @@ bad value is refused, a missing one reads as its default.
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from typing import Any, Callable, Dict, Tuple
@@ -65,6 +66,65 @@ def _commercial_mode(v: Any) -> str:
     raise SettingsError(f"expected one of {', '.join(COMMERCIAL_MODES)}")
 
 
+SKIP_MODES = ("ask", "auto", "never")
+
+
+def _skip_mode(v: Any) -> str:
+    if isinstance(v, str) and v.strip().lower() in SKIP_MODES:
+        return v.strip().lower()
+    raise SettingsError(f"expected one of {', '.join(SKIP_MODES)}")
+
+
+LOUDNESS_MODES = ("off", "track", "album", "smart")
+
+
+def _loudness_mode(v: Any) -> str:
+    if isinstance(v, str) and v.strip().lower() in LOUDNESS_MODES:
+        return v.strip().lower()
+    raise SettingsError(f"expected one of {', '.join(LOUDNESS_MODES)}")
+
+
+def _db(lo: float, hi: float) -> Callable[[Any], float]:
+    """a level in dB, to the half dB"""
+    def clean(v: Any) -> float:
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v:
+            raise SettingsError(f"expected a number from {lo:g} to {hi:g}")
+        n = round(float(v) * 2) / 2
+        if not lo <= n <= hi:
+            raise SettingsError(f"expected a number from {lo:g} to {hi:g}")
+        return n
+    return clean
+
+
+# a place in the player's sidebar: one of its pages ("/player/movies") or a
+# library with a page of its own ("lib:5")
+_NAV_ID = re.compile(r"^(?:/player(?:/[a-z][a-z-]{0,30}){0,3}|lib:\d{1,9})$")
+MAX_NAV_IDS = 80
+
+
+def _nav_ids(v: Any) -> list:
+    """a list of sidebar places, each once. the player knows its places and
+    skips one it doesn't have (a library that was removed), so only the
+    shape is checked here."""
+    if not isinstance(v, list) or len(v) > MAX_NAV_IDS:
+        raise SettingsError(f"expected a list of at most {MAX_NAV_IDS} sidebar places")
+    out, seen = [], set()
+    for item in v:
+        if not isinstance(item, str) or not _NAV_ID.match(item):
+            raise SettingsError("expected sidebar places like /player/movies or lib:5")
+        if item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+
+def _nav_hidden(v: Any) -> list:
+    out = _nav_ids(v)
+    if "/player" in out:
+        raise SettingsError("Home can't be hidden")
+    return out
+
+
 # key: (default, cleaner, what it does)
 SETTINGS: Dict[str, Tuple[Any, Callable[[Any], Any], str]] = {
     "share_activity": (True, _bool,
@@ -72,12 +132,25 @@ SETTINGS: Dict[str, Tuple[Any, Callable[[Any], Any], str]] = {
     "autoplay_next": (True, _bool, "the next episode plays on its own"),
     "still_watching_after": (3, _int(0, 20),
                              "episodes in a row nobody touched before asking (0: never ask)"),
+    "skip_intro": ("ask", _skip_mode,
+                   "an intro: a Skip intro button (ask), skipped on its own (auto), or nothing (never)"),
+    "skip_credits": ("ask", _skip_mode,
+                     "credits: a Skip credits button (ask), skipped on its own (auto), or nothing (never)"),
+    "skip_recap": ("ask", _skip_mode,
+                   "a recap: a Skip recap button (ask), skipped on its own (auto), or nothing (never)"),
+    "next_at_credits": (True, _bool,
+                        "the next episode counts down from where the credits start, not the last seconds"),
+    "ask_resume": (False, _bool,
+                   "starting something you're partway through asks resume or start over, "
+                   "instead of resuming"),
     "show_movie_ratings": (False, _bool,
                            "show the star rating badge in the corner of movie poster cards"),
     "show_tv_episode_count": (True, _bool,
                               "show the episode count badge on TV show poster cards"),
     "show_year_on_cards": (True, _bool,
                            "show the release year beneath movie and TV poster cards"),
+    "show_episode_badges": (False, _bool,
+                            "show resolution, runtime and rating badges on episode cards"),
     "accent_color": ("emerald", _accent,
                      "profile accent color for the player across all devices"),
     "commercials_enabled": (False, _bool,
@@ -86,6 +159,21 @@ SETTINGS: Dict[str, Tuple[Any, Callable[[Any], Any], str]] = {
                         "decade or vibe for retro commercials (auto matches each channel)"),
     "commercials_mode": ("cable", _commercial_mode,
                          "classic cable continuous breaks or short 1-2 spot breaks"),
+    "loudness_mode": ("smart", _loudness_mode,
+                      "volume levelling for music: off, track, album, or smart (album gain while an "
+                      "album plays in order, track gain otherwise)"),
+    "loudness_target": (-18.0, _db(-24, -10),
+                        "the loudness levelled music plays at, in LUFS (-18 is the ReplayGain standard)"),
+    "loudness_preamp": (0.0, _db(-12, 12),
+                        "extra gain on top of levelling, in dB"),
+    "loudness_prevent_clipping": (True, _bool,
+                                  "never turn a song up past where its loudest moment would distort"),
+    "video_loudness": (False, _bool,
+                       "level very quiet or very loud videos to the same loudness"),
+    "sidebar_order": ([], _nav_ids,
+                      "the order of the places in the sidebar; any not listed keep their usual place"),
+    "sidebar_hidden": ([], _nav_hidden,
+                       "places left out of the sidebar (they still open from a link or search)"),
 }
 
 
@@ -106,8 +194,14 @@ def ensure_schema(db: Any) -> None:
     _ready.add(key)
 
 
+def _own(value: Any) -> Any:
+    """a setting's value the caller may change: a list setting is copied, so
+    one profile's (or the default's) list is never another's"""
+    return list(value) if isinstance(value, list) else value
+
+
 def defaults() -> Dict[str, Any]:
-    return {k: v[0] for k, v in SETTINGS.items()}
+    return {k: _own(v[0]) for k, v in SETTINGS.items()}
 
 
 def get(db: Any, profile_id: int) -> Dict[str, Any]:
@@ -116,7 +210,7 @@ def get(db: Any, profile_id: int) -> Dict[str, Any]:
     with _lock:
         hit = _cache.get(ck)
     if hit is not None:
-        return dict(hit)
+        return {k: _own(v) for k, v in hit.items()}
     ensure_schema(db)
     out = defaults()
     with db._get_connection() as conn:
@@ -129,7 +223,7 @@ def get(db: Any, profile_id: int) -> Dict[str, Any]:
             except (ValueError, TypeError):
                 continue  # a value an older version wrote: the default stands
     with _lock:
-        _cache[ck] = dict(out)
+        _cache[ck] = {k: _own(v) for k, v in out.items()}
     return out
 
 

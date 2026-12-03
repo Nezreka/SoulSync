@@ -30,6 +30,8 @@ PARTS = (
     ("paths", "Folder paths", "Turn off if they show your name", True),
     ("logs", "Last 200 log lines", "From app.log, secrets removed", True),
     ("errors", "Recent errors only", "Errors from the last 24 hours, secrets removed", False),
+    ("problems", "Problems", "The log's warnings and errors grouped, how often and when", True),
+    ("browser", "Browser errors", "Errors pages hit in the browser in the last 24 hours", True),
 )
 PART_IDS = tuple(p[0] for p in PARTS)
 DEFAULT_PARTS = tuple(p[0] for p in PARTS if p[3])
@@ -288,6 +290,51 @@ def part_logs(lines: int) -> List[str]:
     return got or ["(app.log is empty or couldn't be read)"]
 
 
+def _structured_files() -> list:
+    fn = _p("structured_files")
+    if fn is not None:
+        return list(fn() or [])
+    from core.help.problems import structured_files
+    files = _log_files()
+    return structured_files(files[0]) if files else []
+
+
+def part_problems(limit: int = 15) -> List[str]:
+    """the open problems, newest first, one line each plus the latest stack's last line"""
+    from core.help.problems import problems
+    files = _structured_files()
+    if not files:
+        return ["(no structured log yet)"]
+    data = problems(files, files[0].parent, limit=limit)
+    rows = [p for p in data["problems"] if p["state"] != "reviewed"]
+    if not rows:
+        return ["No open problems in the log."]
+    out = [f"{data['open']} open, {data['reviewed']} marked reviewed"]
+    for p in rows:
+        src = " browser" if p.get("src") == "browser" else ""
+        out.append(f"[{p['level']}{src}] x{p['count']} {p['first']} .. {p['last']}  {p['logger']}  fp {p['fp']}")
+        out.append(f"    {str(p['msg'])[:400]}")
+        err = str(p.get("err") or "").strip().splitlines()
+        if err:
+            out.append(f"    {err[-1][:300]}")
+    return out
+
+
+def part_browser(now: datetime) -> List[str]:
+    from core.help.problems import lines
+    since = (now - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%S")
+    rows = lines(_structured_files(), src="browser", since=since, limit=50)
+    if not rows:
+        return ["No browser errors in the last 24 hours."]
+    out = []
+    for r in reversed(rows):
+        who = f" ({r['profile']})" if r.get("profile") else ""
+        out.append(f"{r.get('ts')}{who} {r.get('msg')}")
+        for ln in str(r.get("err") or "").splitlines()[:6]:
+            out.append(f"    {ln}")
+    return out
+
+
 def part_errors(now: datetime) -> List[str]:
     from core.help.logs import error_lines
     got = error_lines(_log_files(), since=(now - timedelta(hours=24)).astimezone().replace(tzinfo=None))
@@ -353,6 +400,8 @@ def build(parts=None, note: str = "", where: str = "", lines: int = 200,
         "paths": lambda: part_paths(info),
         "logs": lambda: part_logs(lines),
         "errors": lambda: part_errors(now),
+        "problems": lambda: part_problems(),
+        "browser": lambda: part_browser(now),
     }
     out_parts = []
     for pid, label, hint, default in PARTS:

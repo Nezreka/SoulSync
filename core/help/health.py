@@ -395,6 +395,59 @@ def check_paths() -> List[dict]:
     return out
 
 
+_PROBE_STEPS = {
+    "write": "can't write a file there",
+    "flush": "can't flush a file to disk there",
+    "read back": "reads back something other than what it wrote",
+    "rename": "can't rename a file there (some network shares can't)",
+    "delete": "can't delete a file there",
+}
+
+
+def check_storage() -> List[dict]:
+    """each folder written, flushed, read back, renamed and deleted for real
+    (and timed), and how a finished download reaches the library"""
+    from core.help import storage_probe as SP
+    probe = _p("storage_probe") or SP.deep_probe
+    transfer = _p("transfer_probe") or SP.transfer_probe
+    rows = music_folders()
+    out = []
+    seen = set()
+    resolved = {}
+    for key, label, path, tab in rows:
+        real = _resolve(path)
+        resolved[key] = real
+        if not real or real in seen or not os.path.isdir(real):
+            continue      # check_paths reports a missing folder
+        seen.add(real)
+        res = probe(real)
+        fix = [fix_settings(f"Open {label.lower()}", tab)]
+        if not res.get("ok"):
+            what = _PROBE_STEPS.get(res.get("failed") or "", "doesn't work")
+            out.append(finding(f"storage.{key}", "error", "paths", f"{label} {what}",
+                               f"{real}: {res.get('error') or 'it failed'}. Downloads and imports there will "
+                               "fail the same way.", fix, "gs-folders"))
+        elif res.get("slow"):
+            out.append(finding(f"storage.{key}.slow", "warning", "paths", f"{label} is slow",
+                               f"Writing and reading back one small file there took {res.get('ms')} ms. A "
+                               "network share or a sleeping drive slows every import.", fix, "gs-folders"))
+    src, dst = resolved.get("download"), resolved.get("transfer")
+    if src and dst and src != dst and os.path.isdir(src) and os.path.isdir(dst):
+        t = transfer(src, dst)
+        how = t.get("how")
+        if how == "move":
+            out.append(finding("storage.transfer", "ok", "paths",
+                               "Downloads move into the library instantly"
+                               + (" (hardlinks work too)" if t.get("hardlink") else "")))
+        elif how in ("copy", "hardlink"):
+            out.append(finding("storage.transfer", "info", "paths", "Downloads are copied into the library",
+                               "The download folder and the library are on different drives or shares, so "
+                               "each finished download is copied and then deleted: slower, and it needs room "
+                               "for both while it runs. Put them on one drive (one volume in Docker) to make "
+                               "it instant.", [fix_settings("Open download folders", "downloads")], "gs-folders"))
+    return out
+
+
 def check_path_mapping() -> List[dict]:
     from core.acquisition.path_health import inspect_mapping_configuration, inspect_reported_path
     health = inspect_mapping_configuration(_config_get).to_public_dict()
@@ -465,6 +518,28 @@ def check_library_coverage() -> List[dict]:
     return [finding("paths.library_coverage", "warning", "paths",
                     f"SoulSync can only read {pct:.0f}% of your {name} music", detail, fix,
                     "lib-coverage")]
+
+
+def check_secondary_library() -> List[dict]:
+    """#2332: the media server returns none of the secondary library folder
+    (its account lost access). the last scan's answer, else a check now"""
+    try:
+        from core.library_rules import active_rules, hidden_message, last_check, visibility_check
+    except Exception:  # noqa: BLE001
+        return []
+    if active_rules() is None:
+        return []
+    result = last_check() or visibility_check()
+    if not result.get("checked"):
+        return []
+    name = result.get("name") or "Secondary"
+    fix = [fix_settings("Open library folders", "library-folders")]
+    if result.get("hidden"):
+        return [finding("paths.secondary_library", "warning", "paths",
+                        f"Your media server returns none of your {name} library",
+                        hidden_message(result), fix)]
+    return [finding("paths.secondary_library", "ok", "paths",
+                    f"Your media server sees your {name} library")]
 
 
 def _video_settings() -> dict:
@@ -702,7 +777,9 @@ def _plan() -> List[tuple]:
         ("paths", "folders", check_paths, 4.0),
         ("path_mapping", "path mapping", check_path_mapping, 4.0),
         ("library_coverage", "library coverage", check_library_coverage, 8.0),
+        ("secondary_library", "the secondary library", check_secondary_library, 6.0),
         ("disk", "free disk space", check_disk, 4.0),
+        ("storage", "storage checks", check_storage, 8.0),
         ("video", "the video side", check_video, 5.0),
         ("workers", "enrichment workers", check_workers, 2.0),
         ("review", "the review queue", check_review_queue, 4.0),
@@ -805,6 +882,12 @@ def run_health(fresh: bool = False) -> dict:
         _cache["result"] = result
         _cache["at"] = time.monotonic()
         return result
+
+
+def last_findings() -> List[dict]:
+    """the findings of the last run, never a new one (Problems links to them)"""
+    cached = _cache.get("result")
+    return list(cached.get("findings") or []) if cached else []
 
 
 _bg_running = threading.Event()

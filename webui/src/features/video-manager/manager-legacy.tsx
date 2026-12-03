@@ -101,8 +101,8 @@ export function LegacyPosters({ side, search }: { side: Side; search: string }) 
               )}
             </a>
             <div className={s.cardBody}>
-              <h3 className={s.cardTitle} title={it.title}>
-                {it.title}
+              <h3 className={s.cardTitle} title={it.display_title ?? it.title}>
+                {it.display_title ?? it.title}
               </h3>
               <p className={s.cardMeta}>{it.year ?? ''}</p>
             </div>
@@ -189,8 +189,8 @@ export function ChannelsGrid() {
                 )}
               </a>
               <div className={s.cardBody}>
-                <h3 className={s.cardTitle} title={it.title}>
-                  {it.title}
+                <h3 className={s.cardTitle} title={it.display_title ?? it.title}>
+                  {it.display_title ?? it.title}
                 </h3>
                 <p className={s.cardMeta}>
                   {it.video_count

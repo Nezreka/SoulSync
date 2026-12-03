@@ -29,9 +29,27 @@ def unresolved_credit_sql(alias):
     return f'(({compound}) AND NOT ({identity}))'
 
 
+def placeholder_artist_sql(alias):
+    """A server's or a tagger's stand-in for no artist ("Unknown Artist",
+    "[Unknown Artist]", "Unknown"). A worker searching it matches a
+    stranger's song by title alone: "Unknown Artist Sweet Angel" took a
+    South African artist's ISRC for a Jimi Hendrix file (Nov 29). Those rows
+    wait for the Unknown Artist review instead (repair_jobs/unknown_artist_recovery)."""
+    if not alias.isidentifier():
+        raise ValueError('Invalid artist alias')
+    folded = f"lower(trim(trim(trim({alias}.name), '[](){{}}<>')))"
+    return f"({folded} IN ('unknown artist', 'unknown artists', 'unknown'))"
+
+
+def held_from_workers_sql(alias):
+    """the artists no enrichment worker gets: unconfirmed combined credits
+    (the identity reconciler's) and placeholder names (the review's)"""
+    return f'({unresolved_credit_sql(alias)} OR {placeholder_artist_sql(alias)})'
+
+
 def worker_credit_ready_sql(entity, alias='e'):
     if entity == 'artist':
-        return f'NOT {unresolved_credit_sql(alias)}'
+        return f'NOT {held_from_workers_sql(alias)}'
     if entity == 'album':
         parent = f'a.id={alias}.primary_artist_id'
         tables = 'lib2_artists a'
@@ -40,4 +58,4 @@ def worker_credit_ready_sql(entity, alias='e'):
         tables = 'lib2_albums al JOIN lib2_artists a ON a.id=al.primary_artist_id'
     else:
         raise ValueError('Unknown entity')
-    return f'NOT EXISTS (SELECT 1 FROM {tables} WHERE {parent} AND {unresolved_credit_sql("a")})'
+    return f'NOT EXISTS (SELECT 1 FROM {tables} WHERE {parent} AND {held_from_workers_sql("a")})'

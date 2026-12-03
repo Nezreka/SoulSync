@@ -1,0 +1,78 @@
+/* continue from another device: the newest queue a device of yours left */
+
+.card {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 0 18px;
+  padding: 14px 18px;
+  border: 1px solid rgba(var(--accent-rgb), 0.35);
+  border-radius: var(--radius-lg);
+  background: rgba(var(--accent-rgb), 0.08);
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.kicker {
+  color: rgb(var(--accent-rgb));
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.song {
+  overflow: hidden;
+  color: var(--text-1);
+  font-size: 16px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.artist {
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.more {
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+}
+
+.play,
+.dismiss {
+  padding: 8px 16px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.play {
+  background: rgb(var(--accent-rgb));
+  color: var(--bg-primary);
+}
+
+.dismiss {
+  background: var(--white-a08);
+  color: var(--text-1);
+}
+
+.dismiss:hover {
+  background: var(--white-a12);
+}

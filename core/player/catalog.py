@@ -19,17 +19,20 @@ result by what the profile may see (kinds and rating caps).
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from core.video import display_titles
 
 EPISODE_SAMPLE = 10
-RECENT_EPISODES = 40
+RECENT_EPISODES = 50
 YOUTUBE_MAX = 3000
 
 MOVIE_FIELDS = ("id", "title", "year", "runtime_seconds", "content_rating", "rating",
                 "genre_ids", "added_at", "has_poster", "has_backdrop", "studio", "tmdb_id",
-                "collection_id", "collection")
+                "collection_id", "collection", "library_id")
 SHOW_FIELDS = ("id", "title", "year", "network", "content_rating", "rating", "genre_ids",
-               "added_at", "has_poster", "has_backdrop", "episode_count", "episodes", "tmdb_id")
+               "added_at", "has_poster", "has_backdrop", "episode_count", "episodes", "tmdb_id",
+               "library_id")
 
 
 def _genre_map(conn, table: str, key: str) -> Dict[int, List[int]]:
@@ -43,26 +46,35 @@ def genre_names(conn) -> Dict[int, str]:
     return {r[0]: r[1] for r in conn.execute("SELECT id, name FROM genres")}
 
 
-def owned_movies(conn) -> List[list]:
-    files: Dict[int, Tuple[Any, Any]] = {}
+LibraryOf = Optional[Callable[[str, Any], Any]]
+
+
+def owned_movies(conn, library_of: LibraryOf = None) -> List[list]:
+    """``library_of(kind, file path)`` names the player library a title is in
+    (core/player/libraries.py); without one the field is None."""
+    files: Dict[int, Tuple[Any, Any, Any]] = {}
     for r in conn.execute("""
-            SELECT movie_id, MAX(runtime_seconds), MAX(added_at) FROM media_files
+            SELECT movie_id, MAX(runtime_seconds), MAX(added_at), MAX(relative_path) FROM media_files
             WHERE movie_id IS NOT NULL GROUP BY movie_id"""):
-        files[r[0]] = (r[1], r[2])
+        files[r[0]] = (r[1], r[2], r[3])
     genres = _genre_map(conn, "movie_genres", "movie_id")
+    # the title Settings picks to show (#2367); {} keeps the server's
+    shown = display_titles.name_map(conn, "movie")
     out = []
     for r in conn.execute("""
             SELECT id, title, year, runtime_minutes, content_rating, rating, added_at,
                    poster_url IS NOT NULL, backdrop_url IS NOT NULL, studio, tmdb_id,
                    tmdb_collection_id, tmdb_collection_name
             FROM movies WHERE has_file = 1"""):
-        file_seconds, file_added = files.get(r[0], (None, None))
+        file_seconds, file_added, file_path = files.get(r[0], (None, None, None))
         seconds = file_seconds or ((r[3] or 0) * 60) or None
-        out.append([r[0], r[1], r[2], int(seconds) if seconds else None, r[4],
+        out.append([r[0], shown.get(r[10], r[1]) if shown else r[1], r[2],
+                    int(seconds) if seconds else None, r[4],
                     round(r[5], 1) if r[5] else None, genres.get(r[0], []),
                     file_added or r[6], 1 if r[7] else 0, 1 if r[8] else 0, r[9], r[10],
                     # the franchise (0 means tmdb says none)
-                    r[11] or None, r[12] if r[11] else None])
+                    r[11] or None, r[12] if r[11] else None,
+                    library_of("movie", file_path) if library_of else None])
     return out
 
 
@@ -76,7 +88,7 @@ def sample_evenly(items: list, n: int) -> list:
     return [items[round(i * step)] for i in range(n)]
 
 
-def owned_shows(conn, sample: int = EPISODE_SAMPLE) -> List[list]:
+def owned_shows(conn, sample: int = EPISODE_SAMPLE, library_of: LibraryOf = None) -> List[list]:
     """shows with an owned episode. each carries its owned episode count and a
     sample of those episodes as [episode_id, season, episode, seconds, title],
     in airing order."""
@@ -93,6 +105,11 @@ def owned_shows(conn, sample: int = EPISODE_SAMPLE) -> List[list]:
             ORDER BY show_id, season_number = 0, season_number, episode_number"""):
         episodes.setdefault(r[0], []).append(r)
     genres = _genre_map(conn, "show_genres", "show_id")
+    shown = display_titles.name_map(conn, "show")
+    paths: Dict[int, Any] = {}
+    if library_of:
+        from core.player.libraries import title_paths
+        paths = title_paths(conn, "show")
     out = []
     for show_id, eps in episodes.items():
         s = shows.get(show_id)
@@ -101,9 +118,29 @@ def owned_shows(conn, sample: int = EPISODE_SAMPLE) -> List[list]:
         fallback = (s[7] or 0) * 60
         picked = [[e[1], e[2], e[3], ((e[4] or 0) * 60) or fallback or None, e[5] or ""]
                   for e in sample_evenly(eps, sample)]
-        out.append([s[0], s[1], s[2], s[3], s[4], round(s[5], 1) if s[5] else None,
+        out.append([s[0], shown.get(s[10], s[1]) if shown else s[1], s[2], s[3], s[4],
+                    round(s[5], 1) if s[5] else None,
                     genres.get(show_id, []), s[6], 1 if s[8] else 0, 1 if s[9] else 0,
-                    len(eps), picked, s[10]])
+                    len(eps), picked, s[10],
+                    library_of("show", paths.get(show_id)) if library_of else None])
+    return out
+
+
+def _overlaid(conn, show_ids, season_ids) -> set:
+    """{(kind, id)} of these shows and seasons with an overlay studio poster on
+    them. empty when the overlay tables aren't there"""
+    out = set()
+    for kind, ids in (("show", show_ids), ("season", season_ids)):
+        ids = [int(i) for i in ids if i is not None]
+        if not ids:
+            continue
+        try:
+            for (item_id,) in conn.execute(
+                    "SELECT item_id FROM overlay_apply WHERE kind=? AND item_id IN (%s)"
+                    % ",".join("?" for _ in ids), (kind, *ids)):
+                out.add((kind, int(item_id)))
+        except Exception:   # noqa: BLE001 - no overlay tables: plain posters
+            return out
     return out
 
 
@@ -123,20 +160,49 @@ def recent_episodes(conn, limit: int = RECENT_EPISODES) -> List[Dict[str, Any]]:
     ids = list(seen)
     rows = {r[0]: r for r in conn.execute(
         """SELECT e.id, e.show_id, s.title, s.content_rating, e.season_number, e.episode_number,
-                  e.title, e.still_url IS NOT NULL, e.runtime_minutes
-           FROM episodes e JOIN shows s ON s.id = e.show_id
+                  e.title, e.still_url IS NOT NULL, e.runtime_minutes,
+                  se.id, se.poster_url IS NOT NULL, e.air_date, e.overview
+           FROM episodes e
+           JOIN shows s ON s.id = e.show_id
+           LEFT JOIN seasons se ON se.show_id = e.show_id AND se.season_number = e.season_number
            WHERE e.id IN (%s)""" % ",".join("?" for _ in ids), ids)}
+    overlaid = _overlaid(conn, {r[1] for r in rows.values()}, {r[9] for r in rows.values() if r[9]})
+    shown: Dict[int, str] = {}
+    names = display_titles.name_map(conn, "show")
+    if names:
+        sids = sorted({r[1] for r in rows.values()})
+        shown = {r[0]: names[r[1]] for r in conn.execute(
+            "SELECT id, tmdb_id FROM shows WHERE id IN (%s)" % ",".join("?" for _ in sids), sids)
+            if r[1] in names}
     out = []
     for episode_id in ids:
         r = rows.get(episode_id)
         if r is None:
             continue
-        out.append({"id": r[0], "show_id": r[1], "show_title": r[2], "content_rating": r[3],
+        out.append({"id": r[0], "show_id": r[1], "show_title": shown.get(r[1], r[2]), "content_rating": r[3],
                     "season_number": r[4], "episode_number": r[5], "title": r[6],
                     "has_still": bool(r[7]), "added_at": seen[episode_id],
                     # the guide airs a new episode as a premiere: it needs its length
-                    "runtime_seconds": (r[8] * 60) if r[8] else None})
+                    "runtime_seconds": (r[8] * 60) if r[8] else None,
+                    "season_id": r[9],
+                    # whether the card shows the season's poster. a show with
+                    # an overlay studio poster shows that one instead, unless
+                    # its season has its own: the badges you made on every
+                    # surface, as plex shows them. every client already falls
+                    # back to the show's poster on false
+                    "has_season_poster": bool(r[10]) and (
+                        ("season", r[9]) in overlaid or ("show", r[1]) not in overlaid),
+                    "air_date": r[11],
+                    "overview": r[12]})
     return out
+
+
+def _clean_yt_avatar(url: Optional[str]) -> Optional[str]:
+    if not url:
+        return None
+    if "yt3.googleusercontent.com/" in url and url.endswith("=s0"):
+        return url[:-3] + "=s512"
+    return url
 
 
 def downloaded_youtube(conn, limit: int = YOUTUBE_MAX) -> List[Dict[str, Any]]:
@@ -152,28 +218,40 @@ def downloaded_youtube(conn, limit: int = YOUTUBE_MAX) -> List[Dict[str, Any]]:
     for start in range(0, len(ids), 500):
         chunk = ids[start:start + 500]
         for r in conn.execute(
-                "SELECT youtube_id, duration, thumbnail_url FROM youtube_channel_videos "
+                "SELECT youtube_id, duration, thumbnail_url, view_count FROM youtube_channel_videos "
                 "WHERE youtube_id IN (%s)" % ",".join("?" for _ in chunk), chunk):
-            found[r[0]] = (r[1], r[2])
-    titles = {r[0]: r[1] for r in conn.execute("SELECT channel_id, title FROM youtube_channel_meta")}
+            found[r[0]] = (r[1], r[2], r[3])
+    chan_meta = {
+        r[0]: (r[1], _clean_yt_avatar(r[2]))
+        for r in conn.execute("SELECT channel_id, title, avatar_url FROM youtube_channel_meta")
+    }
     out = []
     for vid, entry in ledger:
-        duration, thumb = found.get(vid, (None, None))
+        duration, thumb, view_count = found.get(vid, (None, None, None))
+        ch_title, ch_avatar = chan_meta.get(entry.get("channel_id") or "", (None, None))
         out.append({"id": vid, "youtube_id": vid, "title": entry.get("title") or "",
                     "duration_seconds": youtube.parse_duration(duration),
                     "published_at": entry.get("published_at"),
                     "thumbnail_url": youtube.thumbnail(vid, thumb or entry.get("poster_url")),
                     "channel_id": entry.get("channel_id"),
-                    "channel_title": titles.get(entry.get("channel_id") or ""),
+                    "channel_title": ch_title,
+                    "channel_avatar": ch_avatar,
+                    "season_poster": f"/api/player/youtube-poster/{vid}",
+                    "view_count": view_count,
+                    "quality": entry.get("quality"),
                     "added_at": entry.get("completed_at")})
     return out
 
 
-def read_all(conn, sees_movies: bool, sees_shows: bool, sees_youtube: bool) -> Dict[str, Any]:
+def read_all(conn, sees_movies: bool, sees_shows: bool, sees_youtube: bool,
+             library_of: LibraryOf = None) -> Dict[str, Any]:
+    # titles added since the last pass get their names in the background
+    if display_titles.read_mode(conn):
+        display_titles.maybe_backfill()
     return {
         "genres": genre_names(conn) if (sees_movies or sees_shows) else {},
-        "movies": owned_movies(conn) if sees_movies else [],
-        "shows": owned_shows(conn) if sees_shows else [],
+        "movies": owned_movies(conn, library_of) if sees_movies else [],
+        "shows": owned_shows(conn, library_of=library_of) if sees_shows else [],
         "recent_episodes": recent_episodes(conn) if sees_shows else [],
         "youtube": downloaded_youtube(conn) if sees_youtube else [],
     }

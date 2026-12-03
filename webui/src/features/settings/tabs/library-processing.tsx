@@ -450,6 +450,7 @@ export function MusicTags({ store }: { store: SettingsStore }) {
   const loads = useLoads(store);
   const meta = (settings.metadata_enhancement || {}) as Section_;
   const post = (settings.post_processing || {}) as Section_;
+  const loudness = (settings.loudness || {}) as Section_;
   // before a load the markup's own defaults show (most switches on)
   const enabled = loads ? meta.enabled !== false : true;
   const duration = useLoadedDraft(store, text(post.duration_tolerance_seconds ?? 0), (raw) =>
@@ -552,7 +553,8 @@ export function MusicTags({ store }: { store: SettingsStore }) {
           <Row
             label="Apply ReplayGain tags after download"
             htmlFor="replaygain-enabled"
-            help="Measures loudness and writes ReplayGain track gain and peak tags. Needs ffmpeg; adds a few seconds per track."
+            help="Measures loudness and writes ReplayGain track gain and peak tags. Needs ffmpeg; adds a few seconds per track. Songs the background loudness check measures get their tags written too, and so does Write Tags."
+            more="Turning it on later writes what the loudness check already measured, without measuring again. A file that already has ReplayGain keeps its own."
           >
             <Switch
               id="replaygain-enabled"
@@ -636,6 +638,22 @@ export function MusicTags({ store }: { store: SettingsStore }) {
         </Card>
       </div>
 
+      <SectionLabel title="Loudness" hint="Levelling for songs that came without ReplayGain" />
+      <Card>
+        <Row
+          label="Measure loudness in the background"
+          htmlFor="loudness-measure-missing"
+          help="Songs with no ReplayGain are measured with ffmpeg, one at a time, so the player can level them. Songs that have ReplayGain are never measured."
+          more="Off stops the measuring. What was already measured is kept, and still goes into the files when Apply ReplayGain tags is on."
+        >
+          <Switch
+            id="loudness-measure-missing"
+            checked={loads ? loudness.measure_missing !== false : true}
+            onChange={(event) => store.set('loudness', 'measure_missing', event.target.checked)}
+          />
+        </Row>
+      </Card>
+
       <SectionLabel title="Genres" hint="Which genre tags are kept when music is tagged" />
       <GenresCard store={store} />
     </>
@@ -701,10 +719,10 @@ export function MusicImport({ store }: { store: SettingsStore }) {
         help="On by default. Off if your music library folder is only a drop area, not your real library."
         more={
           <>
-            Off, a Deep Scan never moves files it doesn&apos;t recognize out to the import folder:
-            it leaves them where they are and reports them. Even with this off, a Deep Scan refuses
-            to move files when the database looks badly out of step with the disk, so a library is
-            never wiped (#904).
+            On, a Deep Scan never moves files out: one it doesn&apos;t recognize is added to the
+            library where it sits. Off, a Deep Scan moves those files to the import folder to be
+            matched and filed. Even with this off, a Deep Scan refuses to move files when the
+            database looks badly out of step with the disk, so a library is never wiped (#904).
           </>
         }
       >

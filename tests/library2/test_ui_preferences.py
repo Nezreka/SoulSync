@@ -228,10 +228,15 @@ def test_each_profile_picks_how_an_artist_opens_from_the_library():
     assert get_ui_preferences(conn)["artist_page"]["header"] == "rich"
 
 
+ALL_SECTIONS = {"your_plays": True, "most_played": True,
+                "similar_artists": True, "concerts": True}
+
+
 def test_each_profile_picks_what_my_library_shows_and_the_track_actions():
     conn = _conn()
     page = get_ui_preferences(conn)["artist_page"]
-    assert page["library_sections"] == {"similar_artists": True, "concerts": True}
+    assert page["library_sections"] == ALL_SECTIONS
+    assert page["discovery_sections"] == ALL_SECTIONS
     assert page["add_to_playlist"] is True
     update_ui_preferences(
         conn, {"artist_page": {"library_sections": {"similar_artists": False}}}, profile_id=2)
@@ -239,8 +244,31 @@ def test_each_profile_picks_what_my_library_shows_and_the_track_actions():
 
     guest, admin = get_ui_preferences(conn, profile_id=2), get_ui_preferences(conn)
     # one section off leaves the other, and the header, as they were
-    assert guest["artist_page"]["library_sections"] == {"similar_artists": False, "concerts": True}
+    assert guest["artist_page"]["library_sections"] == {**ALL_SECTIONS, "similar_artists": False}
     assert guest["artist_page"]["add_to_playlist"] is False
     assert guest["artist_page"]["header"] == "rich"
     assert admin["artist_page"]["library_sections"]["similar_artists"] is True
     assert admin["artist_page"]["add_to_playlist"] is True
+
+
+def test_discovery_picks_its_sections_apart_from_my_library():
+    """The play stats can be off in My Library and on in Discovery, or the
+    other way round: one view's pick never moves the other's."""
+    conn = _conn()
+    update_ui_preferences(
+        conn, {"artist_page": {"discovery_sections": {"your_plays": False}}}, profile_id=2)
+    update_ui_preferences(
+        conn, {"artist_page": {"library_sections": {"most_played": False}}}, profile_id=2)
+    page = get_ui_preferences(conn, profile_id=2)["artist_page"]
+    assert page["discovery_sections"] == {**ALL_SECTIONS, "your_plays": False}
+    assert page["library_sections"] == {**ALL_SECTIONS, "most_played": False}
+    assert get_ui_preferences(conn)["artist_page"]["discovery_sections"] == ALL_SECTIONS
+
+
+def test_lock_and_rename_are_toolbar_buttons_a_profile_can_hide():
+    conn = _conn()
+    toolbar = get_ui_preferences(conn)["artist_toolbar"]
+    assert toolbar["review_lock"] is True and toolbar["rename_hint"] is True
+    update_ui_preferences(conn, {"artist_toolbar": {"review_lock": False}}, profile_id=2)
+    assert get_ui_preferences(conn, profile_id=2)["artist_toolbar"]["review_lock"] is False
+    assert get_ui_preferences(conn)["artist_toolbar"]["review_lock"] is True

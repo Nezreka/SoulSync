@@ -37,6 +37,8 @@ export interface PlaylistSettingsSheetProps {
   onToggleOrganize: (enabled: boolean) => void;
   /** rotating (#2039); absent hides the row */
   onToggleRotating?: (enabled: boolean) => void;
+  /** "don't count plays from this playlist"; absent hides the row */
+  onTogglePrivatePlays?: (enabled: boolean) => void;
   /** find uncatalogued tracks (#2097); absent hides the row */
   onToggleUncatalogued?: (enabled: boolean) => void;
   /** '' = back to the global mode */
@@ -44,6 +46,10 @@ export interface PlaylistSettingsSheetProps {
   onToggleAutoRemove?: () => void;
   onEditSource?: () => void;
   onGenerateCover?: () => void;
+  /** a photo of your own as the cover; absent hides the row (#2280) */
+  onUploadCover?: (file: File) => void;
+  /** back to the source's cover (or the collage); absent hides the row (#2281) */
+  onRestoreCover?: () => void;
   onClear?: () => void;
   onDelete: () => void;
   onClose: () => void;
@@ -58,11 +64,14 @@ export function PlaylistSettingsSheet({
   onRename,
   onToggleOrganize,
   onToggleRotating,
+  onTogglePrivatePlays,
   onToggleUncatalogued,
   onSetSyncMode,
   onToggleAutoRemove,
   onEditSource,
   onGenerateCover,
+  onUploadCover,
+  onRestoreCover,
   onClear,
   onDelete,
   onClose,
@@ -194,7 +203,74 @@ export function PlaylistSettingsSheet({
               </button>
             </div>
           ) : null}
+          {onUploadCover ? (
+            <div className={styles.row}>
+              <div className={styles.rowText}>
+                <div className={styles.rowTitle}>Your own cover</div>
+                <div className={styles.rowDesc}>A JPG, PNG or WebP from this device</div>
+              </div>
+              {/* the cover menu on the playlist had this; Settings, where the
+                  other two cover actions are, did not */}
+              <label className={styles.link}>
+                Upload artwork
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  hidden
+                  aria-label="Upload artwork"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = '';
+                    if (file) onUploadCover(file);
+                  }}
+                />
+              </label>
+            </div>
+          ) : null}
+          {onRestoreCover && row.custom_cover ? (
+            <div className={styles.row}>
+              <div className={styles.rowText}>
+                <div className={styles.rowTitle}>
+                  {row.source_image_url ? 'Original cover' : 'Your cover'}
+                </div>
+                <div className={styles.rowDesc}>
+                  {row.source_image_url
+                    ? 'Put back the cover it came with'
+                    : 'Back to the collage of its songs'}
+                </div>
+              </div>
+              <button type="button" className={styles.link} onClick={onRestoreCover}>
+                {row.source_image_url ? 'Restore original' : 'Remove cover'}
+              </button>
+            </div>
+          ) : null}
         </div>
+
+        {onTogglePrivatePlays && !row.is_request_list ? (
+          <>
+            <div className={styles.groupLabel}>Listening</div>
+            <div className={styles.group}>
+              <div className={styles.row}>
+                <div className={styles.rowText}>
+                  <div className={styles.rowTitle}>Don&apos;t count plays from this playlist</div>
+                  <div className={styles.rowDesc}>
+                    For sleep or kids playlists. Songs you play from here stay out of your history,
+                    stats, mixes and scrobbles
+                  </div>
+                </div>
+                <label className={styles.switch}>
+                  <input
+                    type="checkbox"
+                    aria-label="Don't count plays from this playlist"
+                    checked={Boolean(row.private_plays)}
+                    onChange={(e) => onTogglePrivatePlays(e.target.checked)}
+                  />
+                  <span />
+                </label>
+              </div>
+            </div>
+          </>
+        ) : null}
 
         <div className={styles.groupLabel}>Syncing</div>
         <div className={styles.group}>

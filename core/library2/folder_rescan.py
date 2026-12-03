@@ -432,7 +432,8 @@ def process_changes(database, root: str, units: List[Tuple[str, bool]],
         except Exception as exc:  # noqa: BLE001 - the hourly reconcile still runs
             logger.debug("folder watch: wanted sync after rescan failed: %s", exc)
 
-    touched = sorted(set(scan_ids) | set(added_ids))
+    # the rescan already told the pages about the files that changed
+    touched = sorted(set(moved) | set(added_ids))
     if touched:
         from core.library2.validation import notify_changes
         notify_changes(touched)

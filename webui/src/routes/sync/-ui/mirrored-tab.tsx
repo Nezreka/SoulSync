@@ -43,6 +43,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { MirroredPlaylistDetail } from '../-sync.api';
+import type { BulkMode } from '../-sync.bulk-run';
 import type { ExportMode } from '../-sync.export';
 import type { LibraryFilter, LibrarySort } from '../-sync.library';
 import type { MirroredPlaylistRow } from '../-sync.mirrored';
@@ -69,6 +70,7 @@ import { autoSyncCanSchedulePlaylist } from '../-sync.autosync';
 import { autoSyncPipelineCoversPlaylist } from '../-sync.autosync';
 import { autoSyncPlaylistHealth, detectBrowserTimezone } from '../-sync.autosync';
 import { autoSyncNextRunLabel } from '../-sync.autosync';
+import { startBulkRun, useBulkRun } from '../-sync.bulk-store';
 import { cardScheduleLabel, useCardSchedules } from '../-sync.card-schedule';
 import { exportNotConnectedStatus } from '../-sync.export';
 import {
@@ -95,15 +97,21 @@ import { fetchRotationPreview, rotationConfirmMessage } from '../-sync.rotation'
 import { SYNC_SOURCES } from '../-sync.sources';
 import { asString } from '../-sync.url-tabs';
 import { useExportJobs } from '../-sync.use-export';
+import { restoreOriginalCover } from '../../../features/playlists/cover-art';
 import { playPlaylist } from '../../../features/playlists/play-playlist';
 import {
   copyMirrorToUserPlaylist,
   createUserPlaylist,
   duplicateUserPlaylist,
+  isSharedWithMe,
   isUserPlaylist,
   pinLikedFirst,
+  playlistRole,
   removeFromUserPlaylist,
+  removePlaylistMember,
   reorderUserPlaylist,
+  setPrivatePlays,
+  uploadPlaylistCover,
 } from '../../../features/playlists/user-playlists';
 import { AutoSyncWeeklyEditor } from './autosync-weekly';
 import { CoverArtSheet } from './cover-art-sheet';
@@ -221,6 +229,8 @@ function MirroredCardMenu({
   onSettings,
   onCopyToMine,
   onCopyToRequests,
+  onCopyShared,
+  onLeave,
 }: {
   row: MirroredPlaylistRow;
   top: number;
@@ -241,6 +251,10 @@ function MirroredCardMenu({
   onCopyToMine?: () => void;
   /** copy as a new Request List */
   onCopyToRequests?: () => void;
+  /** shared with you: a copy of your own */
+  onCopyShared?: () => void;
+  /** shared with you: take yourself off it */
+  onLeave?: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const pos = usePopoverPosition({ top, left }, ref);
@@ -260,6 +274,23 @@ function MirroredCardMenu({
       {label}
     </button>
   );
+
+  if (isSharedWithMe(row)) {
+    // someone else's playlist: open it, keep a copy, or leave. the rest is theirs
+    return (
+      <div
+        className="pl-menu"
+        ref={ref}
+        style={{ top: `${pos.top}px`, left: `${pos.left}px` }}
+        role="menu"
+      >
+        {item('Open', onOpen)}
+        {onCopyShared && item('Copy to My Playlists', onCopyShared)}
+        <div className="pl-menu-sep" />
+        {onLeave && item('Leave playlist', onLeave, true)}
+      </div>
+    );
+  }
 
   return (
     <div
@@ -282,6 +313,17 @@ function MirroredCardMenu({
       {item('Delete', onDelete, true)}
     </div>
   );
+}
+
+/** the card's meta tail: when it changed, and who it's shared with or by */
+export function cardWhen(row: MirroredPlaylistRow, userScope: boolean, now = Date.now()): string {
+  const ago = `${userScope ? 'Edited' : 'Mirrored'} ${timeAgo(row.updated_at || row.mirrored_at, now)}`;
+  if (isSharedWithMe(row)) {
+    const by = row.owner_profile?.name ? `Shared by ${row.owner_profile.name}` : 'Shared with you';
+    return `${by} · ${playlistRole(row) === 'editor' ? 'you can edit' : 'you can play'}`;
+  }
+  const n = row.member_count ?? 0;
+  return n > 0 ? `Shared with ${n} · ${ago}` : ago;
 }
 
 /** a source id as people say it: spotify_public is "Spotify Link" */
@@ -416,7 +458,7 @@ export function MirroredTab({
     setRows(null);
     try {
       const list = rowsForScope(
-        (await fetchMirroredPlaylists()) as unknown as MirroredPlaylistRow[],
+        (await fetchMirroredPlaylists(scope === 'user')) as unknown as MirroredPlaylistRow[],
         scope,
       );
       setRows(list);
@@ -719,6 +761,62 @@ export function MirroredTab({
    * setting that ends in deleted files, and the confirm is where the keep
    * rules get said out loud. The server turns the cleaner on with it.
    */
+  /** "don't count plays from this playlist" (core/playback/record_play) */
+  const setPlaysPrivate = useCallback(
+    async (row: MirroredPlaylistRow, enabled: boolean) => {
+      const name = row.display_name || row.name || 'Playlist';
+      try {
+        await setPrivatePlays(row.id, enabled);
+        window.showToast?.(
+          enabled ? `Plays from "${name}" won't count` : `Plays from "${name}" count again`,
+          'success',
+        );
+        await load();
+      } catch (err) {
+        window.showToast?.(`Error: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      }
+    },
+    [load],
+  );
+
+  /** a copy of a playlist someone shared with you, yours to change */
+  const copyShared = useCallback(
+    async (row: MirroredPlaylistRow) => {
+      try {
+        const copy = await duplicateUserPlaylist(row.id);
+        window.showToast?.(`Copied as “${copy.name}”`, 'success');
+        await load();
+      } catch (err) {
+        window.showToast?.(err instanceof Error ? err.message : 'Could not copy it', 'error');
+      }
+    },
+    [load],
+  );
+
+  const leaveShared = useCallback(
+    async (row: MirroredPlaylistRow) => {
+      const name = row.display_name || row.name || 'this playlist';
+      if (!row.my_profile_id) return;
+      const ok = window.showConfirmDialog
+        ? await window.showConfirmDialog({
+            title: `Leave ${name}?`,
+            message: `It goes from your playlists. ${row.owner_profile?.name ?? 'The owner'} can add you again.`,
+            confirmText: 'Leave',
+            destructive: true,
+          })
+        : window.confirm(`Leave ${name}?`);
+      if (!ok) return;
+      try {
+        await removePlaylistMember(row.id, row.my_profile_id);
+        window.showToast?.(`You left ${name}`, 'success');
+        await load();
+      } catch (err) {
+        window.showToast?.(err instanceof Error ? err.message : 'Could not leave', 'error');
+      }
+    },
+    [load],
+  );
+
   const setRotating = useCallback(
     async (row: MirroredPlaylistRow, enabled: boolean) => {
       const name = row.display_name || row.name || 'Playlist';
@@ -1061,6 +1159,17 @@ export function MirroredTab({
   // the selection, as rows that still exist. a refetch can drop a card from
   // under a selected id; the count and the delete both read this, never the set.
   const selectedRows = selecting ? allRows.filter((r) => selected.has(r.id)) : [];
+
+  // #2309: the selection synced by hand, one playlist after another. the run
+  // lives in its store (#2320), so it outlives this tab; the page shows its
+  // pill and panel and reloads the list when it ends.
+  const bulkRunning = Boolean(useBulkRun().run?.running);
+  const startBulk = (mode: BulkMode) => {
+    startBulkRun(
+      mode,
+      selectedRows.map((r) => ({ id: r.id, name: r.display_name || r.name || 'Playlist' })),
+    );
+  };
   const allVisibleSelected = visibleRows.length > 0 && visibleRows.every((r) => selected.has(r.id));
 
   // the summary the page header reads. primitives only, so the effect fires
@@ -1150,7 +1259,7 @@ export function MirroredTab({
         }
         // "Mirrored 30m ago", the vanilla's own wording — it names what the
         // timestamp actually is (the last mirror refresh).
-        when={`${userScope ? 'Edited' : 'Mirrored'} ${timeAgo(row.updated_at || row.mirrored_at, Date.now())}`}
+        when={cardWhen(row, userScope)}
         schedule={cardScheduleLabel(cardSchedules.scheduleFor(row), Date.now(), pipelineCovers)}
         scheduled={Boolean(cardSchedules.scheduleFor(row)) || pipelineCovers}
         health={autoSyncPlaylistHealth(cardSchedules.history, row.id)}
@@ -1180,8 +1289,8 @@ export function MirroredTab({
         primary={
           // The pipeline endpoint rejects file outright, and lastfm or a
           // frozen beatport mirror cannot be scheduled either — same guard
-          // the board uses.
-          !autoSyncCanSchedulePlaylist(row)
+          // the board uses. someone else's playlist syncs on their side.
+          !autoSyncCanSchedulePlaylist(row) || isSharedWithMe(row)
             ? null
             : {
                 label: playlistCardPrimaryLabel(row),
@@ -1196,7 +1305,7 @@ export function MirroredTab({
               }
         }
         onSchedule={
-          autoSyncCanSchedulePlaylist(row)
+          autoSyncCanSchedulePlaylist(row) && !isSharedWithMe(row)
             ? (anchor) => {
                 // Toggles, like the overflow trigger.
                 const box = anchor.getBoundingClientRect();
@@ -1591,6 +1700,24 @@ export function MirroredTab({
           )}
           <button
             type="button"
+            className={`${styles.sb}`}
+            disabled={selectedRows.length === 0 || bulkRunning}
+            title="Put these playlists on your server with the songs you already have. Nothing is added to the wishlist or downloaded."
+            onClick={() => startBulk('sync')}
+          >
+            Sync
+          </button>
+          <button
+            type="button"
+            className={`${styles.sb}`}
+            disabled={selectedRows.length === 0 || bulkRunning}
+            title="Put these playlists on your server, and get the songs you don't have: they go on the wishlist and download under your usual rules."
+            onClick={() => startBulk('download')}
+          >
+            Sync & download
+          </button>
+          <button
+            type="button"
             className={`pl-selection-delete ${styles.sb} ${styles.sbDanger}`}
             disabled={selectedRows.length === 0}
             onClick={() => void onDeleteSelected(selectedRows)}
@@ -1690,6 +1817,8 @@ export function MirroredTab({
           onSettings={() => setSettingsFor(menu.row.id)}
           onCopyToMine={() => void copyToMine(menu.row.id)}
           onCopyToRequests={() => void copyToRequests(menu.row.id)}
+          onCopyShared={() => void copyShared(menu.row)}
+          onLeave={() => void leaveShared(menu.row)}
         />
       )}
       {settingsRow && (
@@ -1718,6 +1847,7 @@ export function MirroredTab({
           onRename={(value) => void renameTo(settingsRow, value)}
           onToggleOrganize={(enabled) => void setOrganize(settingsRow, enabled)}
           onToggleRotating={(enabled) => void setRotating(settingsRow, enabled)}
+          onTogglePrivatePlays={(enabled) => void setPlaysPrivate(settingsRow, enabled)}
           onToggleUncatalogued={(enabled) => void setUncatalogued(settingsRow, enabled)}
           onSetSyncMode={(mode) => void setSyncMode(settingsRow, mode)}
           onToggleAutoRemove={() => void toggleAutoRemove(settingsRow)}
@@ -1727,6 +1857,32 @@ export function MirroredTab({
             setEditingRef(settingsRow);
           }}
           onGenerateCover={() => setCoverArtFor(settingsRow)}
+          onUploadCover={(file) => {
+            uploadPlaylistCover(settingsRow.id, file)
+              .then(() => {
+                window.showToast?.('Cover updated', 'success');
+                reload();
+              })
+              .catch((err: unknown) =>
+                window.showToast?.(
+                  err instanceof Error ? err.message : 'Could not use that image',
+                  'error',
+                ),
+              );
+          }}
+          onRestoreCover={() => {
+            restoreOriginalCover(settingsRow.id)
+              .then(() => {
+                window.showToast?.('Cover restored', 'success');
+                reload();
+              })
+              .catch((err: unknown) =>
+                window.showToast?.(
+                  err instanceof Error ? err.message : 'Could not restore the cover',
+                  'error',
+                ),
+              );
+          }}
           onClear={
             (settingsRow.discovered_count || 0) > 0 && !isUserPlaylist(settingsRow)
               ? () => {
@@ -1772,7 +1928,15 @@ export function MirroredTab({
       {detail && (
         <MirroredDetailModal
           asPage
-          onOpenSettings={() => setSettingsFor(detail.playlistId)}
+          onOpenSettings={
+            playlistRole(detail.data) === 'owner'
+              ? () => setSettingsFor(detail.playlistId)
+              : undefined
+          }
+          onLeft={() => {
+            setDetail(null);
+            void load();
+          }}
           onExport={() => {
             const row = rows?.find((r) => r.id === detail.playlistId);
             if (row) {
@@ -1813,6 +1977,10 @@ export function MirroredTab({
           onRunPipeline={() => {
             setDetail(null);
             void pipeline.run(detail.playlistId, detail.data.name ?? '');
+          }}
+          onSyncOnly={() => {
+            setDetail(null);
+            void pipeline.run(detail.playlistId, detail.data.name ?? '', { skipWishlist: true });
           }}
           onRefreshFromSource={() => {
             setDetail(null);

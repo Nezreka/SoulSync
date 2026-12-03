@@ -13,6 +13,8 @@ export const FEATURES_CHANGED_EVENT = 'ss:features-changed';
 
 export type FeatureId =
   | 'discover'
+  | 'charts'
+  | 'news'
   | 'playlists'
   | 'explorer'
   | 'import'
@@ -44,6 +46,17 @@ export function useFeatureOn(id: FeatureId): boolean {
     () => isFeatureOn(id),
     () => true,
   );
+}
+
+/** the pages this profile hid right now, the server's list (a page under a
+ *  parent like charts under discover is in it when the parent is off) */
+function hiddenPagesKey(): string {
+  return (window.SoulSyncFeatures?.get().hiddenPages ?? []).join(' ');
+}
+
+export function useHiddenPages(): string[] {
+  const key = useSyncExternalStore(subscribe, hiddenPagesKey, () => '');
+  return key ? key.split(' ') : [];
 }
 
 /** an admin locked what this profile shows (#2164): every way into the

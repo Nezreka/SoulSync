@@ -48,12 +48,12 @@ const PLAYS = {
   ],
 };
 
-function renderPanel() {
+function renderPanel(parts: { plays?: boolean; mostPlayed?: boolean } = {}) {
   const rootRoute = createRootRoute();
   const page = createRoute({
     getParentRoute: () => rootRoute,
     path: '/library',
-    component: () => <ArtistYourPlays artistId={5} artistName="Band" />,
+    component: () => <ArtistYourPlays artistId={5} artistName="Band" {...parts} />,
   });
   const router = createRouter({
     routeTree: rootRoute.addChildren([page]),
@@ -85,6 +85,33 @@ describe('ArtistYourPlays', () => {
     );
     // a song you played that the library doesn't have is listed, not linked
     expect(screen.getByText('Not In Library').closest('a')).toBeNull();
+  });
+
+  it('leaves out the part View Settings switched off', async () => {
+    server.use(
+      http.get('/api/library/v2/artists/5/your-plays', () =>
+        HttpResponse.json({ success: true, listening: PLAYS }),
+      ),
+    );
+    renderPanel({ plays: false });
+
+    const panel = await screen.findByRole('region', { name: 'You and Band' });
+    expect(panel).toHaveTextContent('You play most');
+    expect(panel).not.toHaveTextContent('1,234plays');
+  });
+
+  it('asks nothing when both parts are off', async () => {
+    let asked = 0;
+    server.use(
+      http.get('/api/library/v2/artists/5/your-plays', () => {
+        asked += 1;
+        return HttpResponse.json({ success: true, listening: PLAYS });
+      }),
+    );
+    renderPanel({ plays: false, mostPlayed: false });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(asked).toBe(0);
+    expect(screen.queryByRole('region', { name: 'You and Band' })).toBeNull();
   });
 
   it('renders nothing when you never played them', async () => {

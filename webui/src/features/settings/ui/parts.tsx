@@ -24,7 +24,7 @@ import {
   useState,
 } from 'react';
 
-import { REDACTED_SECRET_SENTINEL, helpFirstLine } from '../tabs/parts';
+import { REDACTED_SECRET_SENTINEL, helpFirstLine, helpRest } from '../tabs/parts';
 import { Icon, type IconName } from './icons';
 import s from './settings.module.css';
 
@@ -272,9 +272,8 @@ export function Row({
   let line: ReactNode = help;
   let rest: ReactNode = more;
   if (typeof help === 'string' && !more) {
-    const split = helpFirstLine(help);
-    line = split.line;
-    rest = split.rest ? help : null;
+    line = helpFirstLine(help).line;
+    rest = helpRest(help);
   }
   return (
     <div

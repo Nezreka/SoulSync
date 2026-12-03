@@ -290,6 +290,27 @@ def dedupe_cross_source_pool(ranked):
     return out
 
 
+def _fallback_rank(row, targets) -> tuple:
+    """``(1, 0.0)`` for a file the quality profile asked for; ``(0, quality)``
+    for one it only takes as a fallback.
+
+    Among the files the profile asked for, the peer decides: they are all
+    acceptable, so the one that will actually arrive goes first. A fallback
+    pool is different. Nothing in it is what was asked for, it is everything
+    there was, and there the peer decided too: with a FLAC-24 profile and
+    fallback on, an MP3 128 from a peer with a free slot was downloaded ahead
+    of a FLAC 16 from a busy one, and the import then accepted it "via
+    fallback". The better file leads; the peer only orders equals."""
+    if not targets:
+        return (1, 0.0)
+    try:
+        from core.quality.model import rank_candidate
+        index, tier = rank_candidate(row.audio_quality, targets)
+    except Exception:  # noqa: BLE001 - a row with no stated quality is ordered as before
+        return (1, 0.0)
+    return (1, 0.0) if index < len(targets) else (0, float(tier or 0.0))
+
+
 def order_candidates(candidates, *, quality_first=False, targets=None,
                      source_order=None, peer_speeds=None, peer_occupancy=None):
     """Return *candidates* ordered best-first for the download walk.
@@ -361,7 +382,7 @@ def order_candidates(candidates, *, quality_first=False, targets=None,
                     and leader - (getattr(row, 'confidence', 0) or 0) <= _CONFIDENCE_BAND_WIDTH]
             band_ids = {id(row) for row in band}
             remaining = [row for row in remaining if id(row) not in band_ids]
-            band.sort(key=lambda row: peer_availability_key(
+            band.sort(key=lambda row: _fallback_rank(row, targets) + peer_availability_key(
                 row, peer_speeds.get(row.username),
                 occupancy=peer_occupancy.get(row.username, 0),
             ) + (
@@ -637,6 +658,14 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
         if endpoint_id and endpoint_id in attempted_endpoints:
             _note_start_failure(task_id, 'already tried')
             continue
+        # its indexer turned down a download with a 429 and is resting: the
+        # same release from another indexer comes next in this walk
+        _indexer = (getattr(candidate, '_source_metadata', None) or {}).get('indexer_id')
+        if _indexer is not None:
+            from core.prowlarr_throttle import is_indexer_resting
+            if is_indexer_resting(_indexer):
+                _note_start_failure(task_id, 'its indexer is resting after too many downloads')
+                continue
 
         # Create source key to avoid duplicate attempts (like GUI)
         source_key = f"{candidate.username}_{candidate.filename}"
@@ -905,6 +934,17 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
             _download_kwargs = {}
             if track_info.get('quality_profile_id') is not None:
                 _download_kwargs['quality_profile_id'] = track_info['quality_profile_id']
+            if username == 'torrent':
+                # one song from an album torrent downloads just that song
+                _wanted_title = str(track_info.get('name') or '').strip()
+                if _wanted_title:
+                    _artists = track_info.get('artists') or []
+                    _first = _artists[0] if isinstance(_artists, list) and _artists else _artists
+                    _download_kwargs['wanted_track'] = {
+                        'title': _wanted_title,
+                        'artist': (_first.get('name', '') if isinstance(_first, dict)
+                                   else str(_first or '')),
+                    }
             try:
                 download_id = deps.run_async(
                     deps.download_orchestrator.download(
@@ -1049,6 +1089,16 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
                     _simple = track_info.get('_simple_search_result') if track_info.get('_simple_download') else None
                     if isinstance(_simple, dict):
                         matched_downloads_context[context_key]['search_result'] = dict(_simple)
+                    # what the peer or source said the file's length is. when
+                    # the track's own length isn't known, the integrity check
+                    # measures against this, so a transfer cut short is still
+                    # caught (core/imports/file_integrity.py)
+                    try:
+                        _listed_ms = int(getattr(candidate, 'duration', 0) or 0)
+                    except (TypeError, ValueError):
+                        _listed_ms = 0
+                    if _listed_ms > 0:
+                        matched_downloads_context[context_key]['_advertised_duration_ms'] = _listed_ms
                     try:
                         from core.matching_engine import MusicMatchingEngine
                         _took, _adv_ms = preferred_version_stamp(

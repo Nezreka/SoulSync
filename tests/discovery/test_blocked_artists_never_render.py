@@ -288,6 +288,10 @@ def test_library_radio_route(client, db, monkeypatch):
 
 # Discover GET/POST routes that return no artist, album or track rows to render.
 NOT_A_SURFACE = {
+    '/api/discover/news/notify',             # a profile setting, no artists
+    '/api/discover/shows/places',            # place names from the geocoder
+    '/api/discover/shows/area',              # the profile's area
+    '/api/discover/shows/refresh',           # starts a search, returns no artists
     '/api/discover/adventurousness',
     '/api/discover/popularity-backfill/status',
     '/api/discover/genre-explorer',          # genre names + counts
@@ -303,6 +307,12 @@ NOT_A_SURFACE = {
     '/api/discover/artist-map/genre-list',   # genre names + counts
     '/api/discover/decades/available',
     '/api/discover/genres/available',
+    '/api/discover/genre-blocks',           # this profile's blocked genre names
+    '/api/discover/charts/regions',         # country names
+    '/api/discover/charts/save',            # mirrors the chart, blocked artists left out (test_charts)
+    '/api/discover/news/feeds',             # the feed list and its health (admin), no stories
+    '/api/discover/news/<int:story_id>/save',  # one success bool
+    '/api/discover/news/refresh',           # "started" ack, the worker fetches
     '/api/discover_downloads/hydrate',       # the user's own download bubbles
     # playlist / genre cards; their tracks come from a filtered route
     '/api/discover/listenbrainz/created-for',

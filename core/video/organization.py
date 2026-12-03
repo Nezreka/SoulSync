@@ -8,21 +8,28 @@ turn on and off.
 Settings (persisted as JSON in video.db ``video_settings['organization']``):
   - ``movie_template``      : path template for movies   (folders via '/', last = file)
   - ``episode_template``    : path template for episodes
+  - ``anime_episode_template`` : path template for an anime show's episodes
+                              ('' = the episode template; see for_series_type)
   - ``verify_with_ffprobe`` : probe the real file (true quality + reject junk)
   - ``replace_existing``    : upgrade-replace a worse copy already in the library
   - ``transfer_mode``       : 'copy' (reclaim source unless torrent) | 'move'
   - ``carry_subtitles``     : bring sibling .srt/.ass alongside the video
+  - ``torrent_hardlinks``   : a seeding torrent's file goes into the library as a
+                              hardlink (no second copy on disk), a copy when it can't
 
 Template tokens
   Movies:   $title $titlefirst $year $quality $resolution $source $codec $edition
             $audiolangs $sublangs $tmdbid $imdbid
   Episodes: $series $season $seasonraw $episode $episodetitle $year $quality
             $resolution $source $codec $audiolangs $sublangs $tmdbid $imdbid
-            $tvdbid $airdate
+            $tvdbid $airdate $absolute
             (an episode's ids are its SHOW's)
   ($season/$episode are zero-padded to 2; $seasonraw is the bare number; a
   multi-episode file renders its span through $episode — 'S01E01-E02'; $airdate
-  is the episode's YYYY-MM-DD air date, for daily-show naming. $audiolangs /
+  is the episode's YYYY-MM-DD air date, for daily-show naming. $absolute is
+  the episode's place in the show's aired order, specials left out, padded to
+  3 ('033', a span '033-034'), for anime naming beside S$seasonE$episode; empty
+  while the show's episode list doesn't hold the episode. $audiolangs /
   $sublangs are the file's audio / embedded subtitle languages as 'JA+EN',
   empty when it has no language tags -- write '[$audiolangs]' and the
   brackets go with it. An id that isn't
@@ -46,6 +53,9 @@ DEFAULTS = {
     "version": 1,
     "movie_template": "$title ($year)/$title ($year) $quality",
     "episode_template": "$series/Season $season/$series - S$seasonE$episode - $episodetitle $quality",
+    # anime shows (set by hand, or in an anime-marked library) name their
+    # episodes with this one instead; empty = the episode template above
+    "anime_episode_template": "",
     # YouTube channels organise as a TV show Plex/Jellyfin can index WITHOUT any
     # online agent: channel = series, season = upload YEAR, and the ytdl-sub-style
     # $sxe token (s2026e0711) in the FILENAME. Plex's Series Scanner parses that
@@ -61,6 +71,9 @@ DEFAULTS = {
     "replace_existing": True,
     "transfer_mode": "copy",
     "carry_subtitles": True,
+    # radarr's "use hardlinks instead of copy": a torrent keeps seeding the
+    # same file the library plays, so it doesn't take the disk twice
+    "torrent_hardlinks": True,
     "save_artwork": True,    # nfo + artwork sidecars on by default (cheap, local) — best-in-class
     "write_nfo": True,
     "download_subtitles": True,    # on by default for new imports: fetches from the subtitle providers (external, rate-limited)
@@ -87,7 +100,14 @@ DEFAULTS = {
     # echoed back by the settings page (same echo pattern as
     # subtitle_provider_order) so a settings save never wipes them.
     "whisper_enabled": False,         # transcribe locally as a last resort
-    "whisper_model": "small",          # tiny | base | small (allowlisted)
+    "whisper_model": "small",          # tiny .. large-v3-turbo (allowlisted, see WHISPER_MODELS)
+    "whisper_device": "auto",          # auto (the gpu when ctranslate2 sees one) | cpu | cuda
+    # ai subtitles queue: hours a wanted language waits for a human subtitle
+    # before whisper makes one, whether background jobs wait while someone
+    # watches, and the cpu threads a job may use (0 = all cores but one)
+    "ai_subs_wait_hours": 24,
+    "ai_subs_pause_while_watching": True,
+    "ai_subs_threads": 0,
     "whisper_model_downloaded": False,
     "whisper_model_path": "",
     "whisper_model_size_bytes": 0,
@@ -132,10 +152,13 @@ def normalize(raw: Any) -> dict:
         v = raw.get(key)
         if isinstance(v, str) and v.strip():
             d[key] = v.strip()
+    # unlike the others, blank is a real value here: no anime template of its own
+    if isinstance(raw.get("anime_episode_template"), str):
+        d["anime_episode_template"] = raw["anime_episode_template"].strip()
     sb = str(raw.get("youtube_sponsorblock") or "").strip().lower()
     if sb in ("off", "mark", "remove"):
         d["youtube_sponsorblock"] = sb
-    for key in ("verify_with_ffprobe", "replace_existing", "carry_subtitles",
+    for key in ("verify_with_ffprobe", "replace_existing", "carry_subtitles", "torrent_hardlinks",
                 "save_artwork", "write_nfo", "download_subtitles", "recycle_deletes",
                 "youtube_embed_subs"):
         if key in raw:
@@ -217,6 +240,16 @@ def normalize(raw: Any) -> dict:
         _wm = valid_model_name(raw.get("whisper_model"))
         if _wm is not None:
             d["whisper_model"] = _wm
+    if str(raw.get("whisper_device") or "").strip().lower() in ("auto", "cpu", "cuda"):
+        d["whisper_device"] = str(raw.get("whisper_device")).strip().lower()
+    if "ai_subs_pause_while_watching" in raw:
+        d["ai_subs_pause_while_watching"] = bool(raw.get("ai_subs_pause_while_watching"))
+    for _key, _lo, _hi in (("ai_subs_wait_hours", 0, 720), ("ai_subs_threads", 0, 64)):
+        if _key in raw:
+            try:
+                d[_key] = max(_lo, min(_hi, int(raw.get(_key))))
+            except (TypeError, ValueError):
+                pass
     if "whisper_model_downloaded" in raw:
         d["whisper_model_downloaded"] = bool(raw.get("whisper_model_downloaded"))
     if "whisper_model_path" in raw:
@@ -263,6 +296,15 @@ def _pad2(v: Any) -> str:
         return _str(v)
 
 
+def _pad3(v: Any) -> str:
+    """an absolute episode number at 3 digits, wider past 999; '' for none"""
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        return ""
+    return "%03d" % n if n > 0 else ""
+
+
 def _plausible_year(v: Any) -> bool:
     try:
         return 1870 <= int(v) <= 2999
@@ -288,6 +330,20 @@ def _langs(v) -> str:
     MediaInfo AudioLanguages shape). '' when it has none."""
     from core.video.mediainfo import language_list
     return "+".join(code.upper() for code in language_list(v))
+
+
+def for_series_type(settings: Any, series_type: Any) -> dict:
+    """the settings an episode of a show of this series type is named by: an
+    anime show's episodes take the anime episode template when one is set,
+    every other show (and an anime one with none set) the episode template.
+    Everything that renders or reads the episode template takes these, so
+    one swap covers the importer, mass rename and the naming check. Any
+    other show's settings come back as they were given, not copied."""
+    anime = str((settings or {}).get("anime_episode_template") or "").strip() \
+        if isinstance(settings, dict) else ""
+    if not anime or str(series_type or "").strip().lower() != "anime":
+        return settings
+    return dict(settings, episode_template=anime)
 
 
 def languages_unknown(scope: Any, fields: dict, settings: Any) -> bool:
@@ -321,6 +377,29 @@ def missing_ids(scope: Any, fields: dict, settings: Any) -> list:
             if re.search(r"\$\{?" + t + r"(?![A-Za-z0-9_])", tpl) and not _str(fields.get(t)).strip()]
 
 
+def _has_absolute(fields: dict) -> bool:
+    """a numbered episode of a numbered season. a special (season 0) or an
+    unnumbered episode never has an absolute number, so it is named without
+    one rather than waiting on it"""
+    try:
+        return int(fields.get("season")) >= 1 and int(fields.get("episode")) >= 1
+    except (TypeError, ValueError):
+        return False
+
+
+def absolute_unknown(scope: Any, fields: dict, settings: Any) -> bool:
+    """the episode template names $absolute and this episode's absolute
+    number isn't known (its show's episode list doesn't hold it yet): mass
+    rename and the naming check leave the file alone instead of renaming it
+    without a number it will have once the list fills in. a special never
+    has one, so it never waits."""
+    if scope != "episode" or not _has_absolute(fields):
+        return False
+    s = normalize(settings)
+    tpl = str(s.get("episode_template") or "")
+    return ("$absolute" in tpl or "${absolute}" in tpl) and fields.get("absolute") is None
+
+
 def _movie_values(f: dict) -> dict:
     title = f.get("title") or "Unknown"
     return {
@@ -347,6 +426,10 @@ def _episode_values(f: dict) -> dict:
     episode = _pad2(f.get("episode"))
     if f.get("episode_end"):
         episode = "%s-E%s" % (episode, _pad2(f.get("episode_end")))
+    # $absolute: Sonarr's {absolute:000}, and its span the same way ('033-034')
+    absolute = _pad3(f.get("absolute"))
+    if absolute and f.get("absolute_end"):
+        absolute = "%s-%s" % (absolute, _pad3(f.get("absolute_end")))
     return {
         "series": series,
         "season": _pad2(f.get("season")),
@@ -355,6 +438,7 @@ def _episode_values(f: dict) -> dict:
         "episodetitle": _str(f.get("episode_title")),
         # daily-show naming (P8): $airdate = the episode's YYYY-MM-DD air date
         "airdate": str(f.get("air_date") or "")[:10],
+        "absolute": absolute,
         "year": _str(f.get("year")) if _plausible_year(f.get("year")) else "",
         "quality": _str(f.get("quality")),
         "resolution": _str(f.get("resolution")),
@@ -507,6 +591,6 @@ def render_path(scope: Any, root: Any, fields: dict, settings: Any, ext: Any) ->
 
 __all__ = [
     "DEFAULTS", "default_settings", "normalize", "load", "save",
-    "render_template", "render_path", "episode_folders_below_series",
+    "render_template", "render_path", "episode_folders_below_series", "for_series_type",
     "COLON_MODES", "replace_colons",
 ]

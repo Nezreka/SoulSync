@@ -17,9 +17,12 @@ from typing import Optional, Dict, Any
 from datetime import datetime, timedelta
 from core.text.title_match import numbers_conflict
 from utils.logging_config import get_logger
+from utils.log_context import item_ident, with_job
 from database.music_database import MusicDatabase
 from core.discogs_client import DiscogsClient, _discogs_album_kind, _tag_discogs_album_id
 from core.worker_utils import interruptible_sleep
+from core import outage
+from core.item_clock import ItemClock
 
 logger = get_logger("discogs_worker")
 
@@ -53,6 +56,9 @@ def count_discogs_real_tracks(tracklist) -> int:
 
 class DiscogsWorker:
     """Background worker for enriching library artists and albums with Discogs metadata."""
+
+    # timed, for the tasks view (core/item_clock.py)
+    current_item = ItemClock()
 
     def __init__(self, database: MusicDatabase):
         self.db = database
@@ -146,6 +152,13 @@ class DiscogsWorker:
             try:
                 if self.paused:
                     interruptible_sleep(self._stop_event, 1)
+                    continue
+
+                # discogs is paused for an outage: its calls fail at once and every
+                # item would read as not found. wait it out
+                if outage.blocked('discogs'):
+                    self.current_item = None
+                    interruptible_sleep(self._stop_event, 2)
                     continue
 
                 self.current_item = None
@@ -243,6 +256,7 @@ class DiscogsWorker:
         similarity = SequenceMatcher(None, norm_query, norm_result).ratio()
         return similarity >= self.name_similarity_threshold
 
+    @with_job("discogs", item_ident)
     def _process_item(self, item: Dict[str, Any]):
         """Process a single artist or album."""
         try:
@@ -340,25 +354,83 @@ class DiscogsWorker:
         self.stats['not_found'] += 1
         logger.debug(f"No confident match for artist '{artist_name}'")
 
+    @staticmethod
+    def _album_artist_matches(artist_name, artists):
+        """Require a matching release-level artist credit."""
+        import re
+        import unicodedata
+
+        def normalize(name):
+            # the same artist, spelled the way each side spells it: Discogs
+            # has "Beyonce" or "Beatles, The" where the library has "Beyoncé"
+            # and "The Beatles", and "Simon and Garfunkel" for "Simon &
+            # Garfunkel". exact text alone turned those away, and the album
+            # went without its Discogs data. accents, case, punctuation,
+            # "&"/"and" and a leading or trailing "the" don't make it a
+            # different artist; anything else still does.
+            plain = " ".join(unicodedata.normalize("NFKC", name or "").casefold().split())
+            text = unicodedata.normalize("NFKD", plain)
+            text = "".join(c for c in text if not unicodedata.combining(c))
+            words = re.sub(r"[^\w\s]", " ", text.replace("&", " and ")).split()
+            if len(words) > 1 and words[0] == "the":
+                words = words[1:]
+            elif len(words) > 1 and words[-1] == "the":
+                words = words[:-1]
+            # a name that is all punctuation ("!!!") keeps its own spelling
+            return " ".join(words) or plain
+
+        expected = normalize(artist_name)
+        if not expected or expected == "unknown artist":
+            return False
+
+        return any(
+            normalize(name) == expected
+            for name in (artists or [])
+        )
+
     def _search_and_match_album(self, album_id, album_name: str, artist_name: str):
         """Search Discogs for an album and store metadata if matched."""
-        # Search with artist + album for better precision
+        from core.discogs_client import Album
+
         query = f"{artist_name} {album_name}" if artist_name else album_name
         results = self.client.search_albums(query, limit=5)
+
         if not results:
             self._mark_status('album', album_id, 'not_found')
             self.stats['not_found'] += 1
             return
 
         for result in results:
-            if self._name_matches(album_name, result.name):
-                # Fetch full release detail (uses cache)
-                data = self.client._fetch_and_cache_album(result.id)
-                if data:
-                    self._update_album(album_id, data)
-                    self.stats['matched'] += 1
-                    logger.info(f"Matched album '{album_name}' -> Discogs ID: {result.id}")
-                    return
+            if not self._name_matches(album_name, result.name):
+                continue
+
+            # Search cards may have incomplete or combined artist credits.
+            # Validate against the full release before accepting the match.
+            data = self.client._fetch_and_cache_album(result.id)
+            if not data:
+                continue
+
+            candidate = Album.from_discogs_release(data)
+
+            if not self._name_matches(album_name, candidate.name):
+                continue
+
+            # Full release details must identify the album artist.
+            # Do not accept a title-only match or a track-level credit.
+            if not data.get('artists') and not data.get('artist'):
+                continue
+
+            if not self._album_artist_matches(artist_name, candidate.artists):
+                logger.debug(
+                    "Rejected Discogs release %s for album '%s': artist mismatch",
+                    result.id, album_name,
+                )
+                continue
+
+            self._update_album(album_id, data)
+            self.stats['matched'] += 1
+            logger.info(f"Matched album '{album_name}' -> Discogs ID: {result.id}")
+            return
 
         self._mark_status('album', album_id, 'not_found')
         self.stats['not_found'] += 1
@@ -470,7 +542,9 @@ class DiscogsWorker:
             # for why we accept both `type_ == 'track'` and empty `type_`
             # (kettui's PR #374 review — narrower filter undercounted).
             set_expected_track_count(
-                conn, album_id, count_discogs_real_tracks(data.get('tracklist')))
+                conn, album_id, count_discogs_real_tracks(data.get('tracklist')),
+                source='discogs', provider_id=discogs_id,
+            )
 
             record_attempt(conn, entity_type='album', entity_id=album_id,
                            service='discogs', status='matched')

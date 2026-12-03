@@ -89,6 +89,12 @@ def watcher_for(profile_id, is_admin: bool) -> Watcher:
     return Watcher(rows=pid, can_mark=False)
 
 
+def _profile_is_admin(profile_id) -> bool:
+    """the profile's own admin flag; unreadable reads as not admin."""
+    from core.media_accounts import profile_is_admin
+    return profile_is_admin(profile_id)
+
+
 def current_watcher() -> Watcher:
     """the requesting profile's Watcher. outside a request: the shared columns."""
     try:
@@ -97,6 +103,11 @@ def current_watcher() -> Watcher:
             return SHARED
         pid = getattr(g, "profile_id", None)
         is_admin = bool(getattr(g, "is_admin", pid == 1 if pid is not None else True))
+        if getattr(g, "device_auth", False) and pid is not None:
+            # a paired app runs with is_admin off (playback scope), but whose
+            # watch state it is depends on the PROFILE: the admin's tv read an
+            # empty member history and its watched marks were refused (Nov 29)
+            is_admin = _profile_is_admin(pid)
         if pid is None and is_admin:
             return SHARED
         return watcher_for(pid, is_admin)

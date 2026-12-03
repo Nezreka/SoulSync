@@ -9,7 +9,7 @@ import threading
 import time
 from dataclasses import dataclass
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Optional
 
 from core.settings import config_manager
 from core.imports.file_ops import (
@@ -787,6 +787,55 @@ def import_rejection_reason(context: dict) -> str | None:
     return None
 
 
+REJECTED_SUFFIX = ".rejected"
+
+
+def _set_rejected_file_aside(file_path: str) -> Optional[str]:
+    """Rename a rejected download that could not be moved to quarantine.
+
+    It is kept (deleting a file we could not even quarantine is data loss),
+    but under its own name it was found again: the retry downloads the next
+    candidate, the finder looks for the file by name, and the rejected one,
+    still sitting there, could be picked up and judged a second time in the
+    new one's place. With ``.rejected`` on the end it is no longer an audio
+    file to the finder, and it is still on disk for whoever wants it.
+    Returns the new path, or None when it could not be renamed either."""
+    try:
+        if not file_path or not os.path.isfile(file_path):
+            return None
+        target = file_path + REJECTED_SUFFIX
+        counter = 2
+        while os.path.exists(target):
+            target = f"{file_path}{REJECTED_SUFFIX}{counter}"
+            counter += 1
+        os.replace(file_path, target)
+        logger.warning("Rejected file set aside as %s", os.path.basename(target))
+        return target
+    except OSError as exc:
+        logger.debug("rejected file could not be set aside (%s): %s", file_path, exc)
+        return None
+
+
+def _discard_redundant_download(file_path: str, config_manager) -> bool:
+    """Remove a download the library did not need, when it sits in the
+    downloads folder. A file anywhere else (the import folder, a staging
+    tree) is not SoulSync's to delete. True when it was removed."""
+    try:
+        downloads = os.path.realpath(docker_resolve_path(
+            config_manager.get('soulseek.download_path', './downloads')))
+        target = os.path.realpath(file_path)
+        if not downloads or os.path.commonpath([downloads, target]) != downloads or target == downloads:
+            return False
+        os.remove(target)
+        logger.info("[Protection] Removed the download the library did not need: %s",
+                    os.path.basename(target))
+        cleanup_empty_directories(downloads, file_path)
+        return True
+    except (OSError, ValueError) as exc:
+        logger.debug("[Protection] redundant download not removed (%s): %s", file_path, exc)
+        return False
+
+
 def kept_existing_library_file(context: dict) -> bool:
     """the pipeline found this track already at its library path and left
     that copy alone (not an improvement, or already tagged). nothing was
@@ -939,9 +988,11 @@ def _maybe_stage_album_track(context, final_path):
                     from core.audiobook_routing import routed_root_for_context
                     from core.imports.paths import (
                         import_owner_id, library_root_for_profile, lidarr_root_for_context)
+                    from core.library_rules import secondary_root_for_context
                     transfer_dir = (routed_root_for_context(context)
                                     or lidarr_root_for_context(context)
                                     or library_root_for_profile(import_owner_id(batch))
+                                    or secondary_root_for_context(context)
                                     or docker_resolve_path(
                                         config_manager.get('soulseek.transfer_path', './Transfer')))
                     album_folder = os.path.dirname(final_path)
@@ -1155,9 +1206,11 @@ def _maybe_write_artist_nfo(context: dict, final_path: str, config_manager) -> N
     try:
         from core.library.artist_nfo import ensure_artist_nfo_for_track, schedule_artist_artwork
         # #2138: poster.jpg / background.jpg ride the same switch
+        # #2393: the library's ids stand in when the file has no MusicBrainz
+        # id (MusicBrainz slow or down), as the backfill job's always did
         _nfo_ok, _nfo_detail = ensure_artist_nfo_for_track(
             context.get('_final_processed_path', final_path), config_manager,
-            artwork=schedule_artist_artwork)
+            library_lookup=True, artwork=schedule_artist_artwork)
         if _nfo_ok:
             logger.info(f"artist.nfo written: {_nfo_detail}")
     except Exception as _nfo_err:  # noqa: BLE001 — best effort sidecar
@@ -1485,6 +1538,7 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                     f"Quarantine failed ({quarantine_error}) — leaving file in place "
                     f"for retry (not deleting): {file_path}"
                 )
+                _set_rejected_file_aside(file_path)
 
             with matched_context_lock:
                 if context_key in matched_downloads_context:
@@ -1529,6 +1583,13 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
             config_manager.get('post_processing.audio_completeness_check', False))
         _skip_audio = (not _audio_guard_enabled) or _should_skip_quarantine_check(context, 'silence')
         audio_reason = None if _skip_audio else detect_broken_audio(file_path)
+        if not _skip_audio and not audio_reason:
+            # the same opt-in look inside the file: a lossless file cut from a
+            # lossy one (core/imports/lossless_check.py). nothing checked the
+            # quality a file CLAIMED against what is in it, so a FLAC made from
+            # a 128 kbps MP3 met a lossless target and counted as an upgrade.
+            from core.imports.lossless_check import detect_lossy_transcode
+            audio_reason = detect_lossy_transcode(file_path)
         if audio_reason:
             logger.error(f"[AudioGuard] Rejected {_basename}: {audio_reason}")
             context['_silence_rejected'] = True
@@ -1556,6 +1617,7 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                     f"Quarantine failed ({quarantine_error}) — leaving file in place "
                     f"for retry (not deleting): {file_path}"
                 )
+                _set_rejected_file_aside(file_path)
 
             with matched_context_lock:
                 matched_downloads_context.pop(context_key, None)
@@ -1684,6 +1746,7 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                         f"Quarantine failed ({quarantine_error}) — leaving file in place "
                         f"for retry (not deleting): {file_path}"
                     )
+                    _set_rejected_file_aside(file_path)
 
                 context['_bitdepth_rejected'] = True
                 # Same wrapper stash as the audio guard above.
@@ -1877,6 +1940,7 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                                     f"Quarantine failed ({quarantine_error}) — leaving file "
                                     f"in place for retry (not deleting): {file_path}"
                                 )
+                                _set_rejected_file_aside(file_path)
 
                             context['_acoustid_quarantined'] = True
                             context['_acoustid_failure_msg'] = verification_msg
@@ -1953,6 +2017,16 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
             else:
                 logger.info("Moving to music library folder root (single track)")
 
+            # a different file already at that name is not replaced: this
+            # path judges nothing about the two (free_destination)
+            from core.imports.file_ops import free_destination
+            _free = free_destination(file_path, destination)
+            if str(_free) != str(destination):
+                logger.warning(
+                    "A different file is already at %s; filing this download as %s",
+                    destination, os.path.basename(str(_free)))
+                destination = type(destination)(_free)
+                filename = os.path.basename(str(_free))
             safe_move_file(file_path, destination)
             logger.info(f"Moved simple download to: {destination}")
             from core.imports.file_ops import move_companion_sidecars
@@ -2469,6 +2543,28 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                 _confirm_existing_file_bookkeeping(
                     context, artist_context, album_info)
                 return
+            # an exact soundcloud upload's path carries its own id
+            # (paths.exact_upload_path); a file already there is never proof
+            # this upload is in, nor one to replace. fail, keep the download.
+            from core.wishlist.soundcloud_exact import is_exact_track
+            if is_exact_track(get_import_track_info(context)):
+                logger.error("[Protection] Exact SoundCloud upload would land on an existing file, "
+                             "not importing: %s", final_path)
+                task_id = context.get('task_id')
+                batch_id = context.get('batch_id')
+                if task_id:
+                    with tasks_lock:
+                        if task_id in download_tasks:
+                            download_tasks[task_id]['status'] = 'failed'
+                            download_tasks[task_id]['error_message'] = (
+                                "Exact SoundCloud upload: a different file is already at "
+                                "its library path")
+                    if batch_id:
+                        _notify_download_completed(batch_id, task_id, success=False)
+                context['_context_failure_msg'] = 'exact upload destination already exists'
+                with matched_context_lock:
+                    matched_downloads_context.pop(context_key, None)
+                return
             # THE backstop for sella's incident: an upgrade/replace must NEVER
             # swap a good library file for a materially shorter one. Before any
             # branch atomically publishes over final_path, compare decoded lengths.
@@ -2545,6 +2641,11 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                 # Keep the staged source; optional staging cleanup owns it.
                 if _confirm_existing_file_bookkeeping(context, artist_context, album_info):
                     context['_kept_existing_library_file'] = True
+                    # ...a file in the import/staging folder is the person's
+                    # own and stays. a file SoulSync downloaded is not: it was
+                    # left in the downloads folder for good, and the next grab
+                    # of the track then found that stale copy by its name.
+                    _discard_redundant_download(file_path, config_manager)
                 return
             try:
                 from mutagen import File as MutagenFile

@@ -379,6 +379,26 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     open: { service: 'genius' },
   },
   {
+    label: 'Link your AcoustID account',
+    tab: 'connections',
+    anchor: id('acoustid-link-row'),
+    file: 'connections-extras.tsx',
+    hint: 'needed for lookups from 2027',
+    keywords: 'acoustid account link user key fingerprint',
+    side: 'music',
+    open: { service: 'acoustid' },
+  },
+  {
+    label: 'AcoustID user key',
+    tab: 'connections',
+    anchor: id('acoustid-user-key'),
+    file: 'connections-extras.tsx',
+    hint: 'your own AcoustID key',
+    keywords: 'acoustid user api key account',
+    side: 'music',
+    open: { service: 'acoustid' },
+  },
+  {
     label: 'AcoustID API key',
     tab: 'connections',
     anchor: id('acoustid-api-key'),
@@ -425,6 +445,14 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     file: 'connections-metasync.tsx',
     hint: 'the shared metadata network',
     keywords: 'metasync node pool network',
+  },
+  {
+    label: 'Give back to MusicBrainz and AcoustID',
+    tab: 'connections',
+    anchor: { id: 'giveback-acoustid' },
+    file: 'connections-giveback.tsx',
+    hint: 'send fingerprints, ISRCs and missing albums',
+    keywords: 'give back contribute musicbrainz acoustid isrc fingerprint submit release add album',
   },
   {
     label: 'TMDB',
@@ -483,7 +511,6 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     file: 'video-row-lists.tsx',
     hint: 'Discord, Telegram, ntfy and more',
     keywords: 'notify discord telegram pushbullet gotify ntfy webhook alerts',
-    side: 'video',
   },
 
   // ── Sources ──
@@ -838,6 +865,15 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     keywords: 'transfer library folder output music path destination',
   },
   {
+    label: 'Secondary library',
+    tab: 'library',
+    anchor: id('secondary-enabled'),
+    file: 'library-secondary.tsx',
+    hint: 'holiday music in a folder of its own',
+    keywords:
+      'secondary library holiday christmas xmas kids folder route rules second library navidrome',
+  },
+  {
     label: 'Import folder',
     tab: 'library',
     anchor: id('staging-path'),
@@ -902,6 +938,14 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     keywords: '4k uhd 2160p library',
   },
   {
+    label: 'Extra video folders',
+    tab: 'library',
+    anchor: heading('Extra folders'),
+    file: 'library-video-folders.tsx',
+    hint: 'more movie and TV folders to manage',
+    keywords: 'additional extra movies tv folders second drive standalone',
+  },
+  {
     label: 'Album path template',
     tab: 'library',
     anchor: id('template-album-path'),
@@ -958,6 +1002,14 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     keywords: 'collab collaboration album artist',
   },
   {
+    label: 'Titles shown as',
+    tab: 'library',
+    anchor: id('video-library-title'),
+    file: 'library-video-prefs.tsx',
+    hint: 'original or localized movie and show titles',
+    keywords: 'title language original localized translated french country name display',
+  },
+  {
     label: 'Movie naming template',
     tab: 'library',
     anchor: id('vo-movie-template'),
@@ -972,6 +1024,14 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     file: 'library-video-organization.tsx',
     hint: 'how episodes are named',
     keywords: 'naming template rename tv episodes',
+  },
+  {
+    label: 'Anime episode naming template',
+    tab: 'library',
+    anchor: id('vo-anime-episode-template'),
+    file: 'library-video-organization.tsx',
+    hint: 'how anime episodes are named',
+    keywords: 'naming template rename anime absolute episodes',
   },
   {
     label: 'Recycle deleted video files',
@@ -1082,6 +1142,24 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     side: 'music',
   },
   {
+    label: 'Holiday music in mixes',
+    tab: 'discovery',
+    anchor: id('holiday-music-mode'),
+    file: 'discovery-tab.tsx',
+    hint: 'christmas songs only in season',
+    keywords: 'christmas xmas holiday season mixes radio december',
+    side: 'music',
+  },
+  {
+    label: 'Write a Holiday genre to your files',
+    tab: 'discovery',
+    anchor: id('holiday-write-tag'),
+    file: 'discovery-tab.tsx',
+    hint: 'for Navidrome and AudioMuse',
+    keywords: 'christmas holiday genre tag navidrome audiomuse',
+    side: 'music',
+  },
+  {
     label: 'Adventurousness',
     tab: 'discovery',
     anchor: id('discover-adventurousness'),
@@ -1183,6 +1261,14 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     keywords: 'workers threads database',
   },
   {
+    label: 'Background tasks',
+    tab: 'advanced',
+    anchor: heading('Outside services'),
+    file: 'system/tasks-view.tsx',
+    hint: 'Tasks: every worker, stuck runs, paused services',
+    keywords: 'tasks workers jobs running stuck paused outage down resume services enrichment',
+  },
+  {
     // the id it had before settings-bic phase 6: recents remember it
     id: 'setting:advanced:database-maintenance',
     label: 'Database maintenance',
@@ -1216,7 +1302,7 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     anchor: heading('API keys'),
     file: 'system-tab.tsx',
     hint: 'REST keys and inbound endpoints',
-    keywords: 'api key rest token lidarr seerr overseerr mcp',
+    keywords: 'api key rest token lidarr seerr overseerr jellyseerr webhook radarr sonarr mcp',
   },
   {
     label: 'Artwork cache',
@@ -1356,6 +1442,15 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     keywords: 'quality 4k request ask needs my ok starts on movies tv profile',
   },
   {
+    label: 'Import from Plex',
+    tab: 'people',
+    anchor: id('ppl-plex-import'),
+    file: 'people/people-home.tsx',
+    open: { people: 'people' },
+    hint: 'profiles for everyone your Plex server is shared with',
+    keywords: 'import plex users friends shared home users bulk add sign in seerr',
+  },
+  {
     label: 'Invites',
     tab: 'people',
     anchor: id('ppl-pill-invites'),
@@ -1419,6 +1514,15 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     hint: 'how devices reach this server from outside',
     keywords:
       'remote address domain tunnel port forward reachability reachable outside https tailscale',
+  },
+  {
+    label: 'Reach from anywhere',
+    tab: 'devices',
+    anchor: heading('Reach from anywhere'),
+    file: 'devices/remote-access.tsx',
+    hint: "why the app can't get in from outside, and two free ways around it",
+    keywords:
+      'remote access outside away cgnat carrier nat port forward blocked isp tailscale tailnet magicdns cloudflare tunnel cloudflared reachable',
   },
   {
     id: 'setting:advanced:server-fingerprint',

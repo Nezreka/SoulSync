@@ -441,3 +441,20 @@ def test_a_profile_with_nothing_stored_is_read_in_full_even_on_an_incremental(db
     member_watch.sync_member_watch_state(db, ScanSource(), since=since, profiles=[(MEMBER, "t")])
     # movies have rows now, so a delta; episodes still have none, so in full
     assert src.calls == [(since, "movie"), (None, "show")]
+
+
+def test_a_paired_app_on_the_admin_profile_reads_the_admins_state(monkeypatch):
+    # nov 29: device requests run with is_admin off, so the admin's tv got the
+    # empty member state (play S1 E1 everywhere) and its watched marks were refused
+    from flask import Flask, g
+    monkeypatch.setattr(watch_scope, "_video_server", lambda: "plex")
+    monkeypatch.setattr(watch_scope, "_plex_link", lambda pid: None)
+    monkeypatch.setattr(watch_scope, "_profile_is_admin", lambda pid: int(pid) == 1)
+    app = Flask(__name__)
+    for pid, want_shared in ((1, True), (3, False)):
+        with app.test_request_context("/"):
+            g.device_auth = True
+            g.profile_id = pid
+            g.is_admin = False
+            w = watch_scope.current_watcher()
+            assert (w.rows is None and w.can_mark) == want_shared

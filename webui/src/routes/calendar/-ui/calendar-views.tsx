@@ -3,7 +3,7 @@ import type { CSSProperties, MouseEvent } from 'react';
 import clsx from 'clsx';
 import { useState } from 'react';
 
-import type { AcqState, CalendarEpisode, CalendarMovie } from '../-calendar.types';
+import type { AcqState, CalendarEpisode, CalendarMovie, CalendarRelease } from '../-calendar.types';
 
 import { movieHref, openMovieDetail, showHref, stillOf } from '../-calendar.art';
 import {
@@ -45,6 +45,15 @@ function clickOpen(e: MouseEvent, fn: () => void) {
   e.preventDefault();
   fn();
 }
+
+const RELEASE_TYPE: Record<string, string> = { album: 'Album', ep: 'EP', single: 'Single' };
+export const releaseTypeLabel = (t: string) => RELEASE_TYPE[t] || 'Release';
+export const RELEASE_WHY: Record<CalendarRelease['state'], string> = {
+  owned: 'In your library',
+  wanted: 'Wanted: the wishlist gets it',
+  upcoming: 'Coming out',
+  missing: "Out, and you don't have it",
+};
 
 function byDay<T>(items: T[], day: (t: T) => string): Map<string, T[]> {
   const m = new Map<string, T[]>();
@@ -88,9 +97,11 @@ export function WeekView({
   today,
   episodes,
   movies,
+  releases = [],
   autoOn,
   onOpen,
   onOpenMovie,
+  onOpenRelease,
   playerLinks = false,
 }: {
   start: string;
@@ -98,19 +109,23 @@ export function WeekView({
   now: number;
   episodes: CalendarEpisode[];
   movies: CalendarMovie[];
+  releases?: CalendarRelease[];
   autoOn: boolean;
   onOpen: Open;
   onOpenMovie?: (m: CalendarMovie) => void;
+  onOpenRelease?: (r: CalendarRelease) => void;
   playerLinks?: boolean;
 }) {
   const days = daysOf(start, 7);
   const eps = byDay(episodes, (e) => e.air_date);
   const mvs = byDay(movies, (m) => m.date);
+  const rls = byDay(releases, (r) => r.date);
   return (
     <div className={styles.week}>
       {days.map((day) => {
         const list = (eps.get(day) ?? []).slice().sort(byAirTime);
         const dayMovies = mvs.get(day) ?? [];
+        const dayReleases = rls.get(day) ?? [];
         const d = parseISO(day);
         let lastBand: string | null = null;
         return (
@@ -126,16 +141,37 @@ export function WeekView({
             <header className={styles.dh}>
               <div className={styles.dhRow}>
                 <span className={styles.dhWd}>{day === today ? 'Today' : WD[d.getDay()]}</span>
-                {list.length + dayMovies.length > 0 && (
-                  <span className={styles.dhN}>{list.length + dayMovies.length}</span>
+                {list.length + dayMovies.length + dayReleases.length > 0 && (
+                  <span className={styles.dhN}>
+                    {list.length + dayMovies.length + dayReleases.length}
+                  </span>
                 )}
               </div>
               <div className={styles.dhDate}>
                 {MO[d.getMonth()]} {d.getDate()}
               </div>
-              <StateBar items={[...list, ...dayMovies]} />
+              <StateBar items={[...list, ...dayMovies, ...dayReleases]} />
             </header>
             <div className={styles.list}>
+              {dayReleases.map((r) => (
+                <button
+                  key={`r${r.id}`}
+                  type="button"
+                  className={clsx(styles.tile, styles.tileMovie)}
+                  data-state={r.acq}
+                  data-release={r.id}
+                  onClick={() => onOpenRelease?.(r)}
+                  title={`${r.artist_name} · ${r.title} · ${releaseTypeLabel(r.type)}`}
+                >
+                  <span className={styles.tileShow}>💿 {r.title}</span>
+                  <span className={styles.tileRow}>
+                    <span className={styles.tileMeta}>
+                      {r.artist_name} · {releaseTypeLabel(r.type)}
+                    </span>
+                    <StatePill state={r.acq} />
+                  </span>
+                </button>
+              ))}
               {dayMovies.map((m) => (
                 <a
                   key={`m${m.tmdb_id}${m.type}`}
@@ -217,7 +253,7 @@ export function WeekView({
                   </div>
                 );
               })}
-              {list.length + dayMovies.length === 0 && (
+              {list.length + dayMovies.length + dayReleases.length === 0 && (
                 <span className={styles.quiet}>Nothing airs</span>
               )}
             </div>
@@ -236,9 +272,11 @@ export function AgendaView({
   today,
   episodes,
   movies,
+  releases = [],
   autoOn,
   onOpen,
   onOpenMovie,
+  onOpenRelease,
   playerLinks = false,
 }: {
   start: string;
@@ -246,26 +284,24 @@ export function AgendaView({
   today: string;
   episodes: CalendarEpisode[];
   movies: CalendarMovie[];
+  releases?: CalendarRelease[];
   autoOn: boolean;
   onOpen: Open;
   onOpenMovie?: (m: CalendarMovie) => void;
+  onOpenRelease?: (r: CalendarRelease) => void;
   playerLinks?: boolean;
 }) {
   const eps = byDay(episodes, (e) => e.air_date);
   const mvs = byDay(movies, (m) => m.date);
+  const rls = byDay(releases, (r) => r.date);
+  const on = (d: string) =>
+    (eps.get(d)?.length ?? 0) + (mvs.get(d)?.length ?? 0) + (rls.get(d)?.length ?? 0);
   const [showEarlier, setShowEarlier] = useState(false);
   const windowDays = daysOf(start, days);
   // on the week you're in, what's coming leads; the days already gone fold away
   const inWindow = windowDays.includes(today);
-  const earlier = inWindow
-    ? windowDays.filter(
-        (d) => d < today && (eps.get(d)?.length ?? 0) + (mvs.get(d)?.length ?? 0) > 0,
-      )
-    : [];
-  const earlierCount = earlier.reduce(
-    (n, d) => n + (eps.get(d)?.length ?? 0) + (mvs.get(d)?.length ?? 0),
-    0,
-  );
+  const earlier = inWindow ? windowDays.filter((d) => d < today && on(d) > 0) : [];
+  const earlierCount = earlier.reduce((n, d) => n + on(d), 0);
   const shown = inWindow && !showEarlier ? windowDays.filter((d) => d >= today) : windowDays;
   return (
     <div className={styles.agenda}>
@@ -279,9 +315,10 @@ export function AgendaView({
       {shown.map((day) => {
         const list = (eps.get(day) ?? []).slice().sort(byAirTime);
         const dayMovies = mvs.get(day) ?? [];
-        if (!list.length && !dayMovies.length) return null;
+        const dayReleases = rls.get(day) ?? [];
+        if (!list.length && !dayMovies.length && !dayReleases.length) return null;
         const d = parseISO(day);
-        const all = [...list, ...dayMovies];
+        const all = [...list, ...dayMovies, ...dayReleases];
         return (
           <section
             key={day}
@@ -298,6 +335,33 @@ export function AgendaView({
               </span>
               <StateBar items={all} />
             </header>
+            {dayReleases.map((r) => (
+              <button
+                key={`r${r.id}`}
+                type="button"
+                className={styles.row}
+                data-release={r.id}
+                onClick={() => onOpenRelease?.(r)}
+              >
+                <span className={clsx(styles.rowTime, styles.rowTimeNone)}>
+                  {releaseTypeLabel(r.type)}
+                </span>
+                <span className={clsx(styles.thumb, styles.thumbPoster)}>
+                  {r.image_url && <Art src={r.image_url} />}
+                </span>
+                <span className={styles.rowMain}>
+                  <span className={styles.rowTitle}>{r.title}</span>
+                  <span className={styles.rowSub}>
+                    {r.artist_name}
+                    {r.on_watchlist ? ' · on your watchlist' : ''}
+                  </span>
+                </span>
+                <span className={styles.rowState}>
+                  <StatePill state={r.acq} large />
+                  <span className={styles.why}>{RELEASE_WHY[r.state]}</span>
+                </span>
+              </button>
+            ))}
             {dayMovies.map((m) => (
               <a
                 key={`m${m.tmdb_id}${m.type}`}
@@ -454,6 +518,7 @@ export function MonthView({
   today,
   episodes,
   movies,
+  releases = [],
   onPickDay,
 }: {
   start: string;
@@ -461,11 +526,13 @@ export function MonthView({
   today: string;
   episodes: CalendarEpisode[];
   movies: CalendarMovie[];
+  releases?: CalendarRelease[];
   onPickDay: (day: string) => void;
 }) {
   const month = parseISO(anchor).getMonth();
   const eps = byDay(episodes, (e) => e.air_date);
   const mvs = byDay(movies, (m) => m.date);
+  const rls = byDay(releases, (r) => r.date);
   return (
     <div className={styles.month} role="grid">
       {WD.map((w) => (
@@ -477,11 +544,17 @@ export function MonthView({
         const d = parseISO(day);
         const list = (eps.get(day) ?? []).slice().sort(byAirTime);
         const dayMovies = mvs.get(day) ?? [];
+        const dayReleases = rls.get(day) ?? [];
         const lines = [
+          ...dayReleases.map((r) => ({
+            title: `💿 ${r.artist_name}: ${r.title}`,
+            acq: r.acq,
+            n: 1,
+          })),
           ...dayMovies.map((m) => ({ title: `🎬 ${m.title}`, acq: m.acq, n: 1 })),
           ...byShow(list),
         ];
-        const total = list.length + dayMovies.length;
+        const total = list.length + dayMovies.length + dayReleases.length;
         return (
           <button
             key={day}
@@ -499,7 +572,7 @@ export function MonthView({
               <span>{d.getDate()}</span>
               {total > 0 && <small>{total}</small>}
             </span>
-            {total > 0 && <StateBar items={[...list, ...dayMovies]} />}
+            {total > 0 && <StateBar items={[...list, ...dayMovies, ...dayReleases]} />}
             {lines.slice(0, MONTH_LINES).map((l, i) => (
               <span key={i} className={styles.ml} data-state={l.acq}>
                 <span className={styles.dot} aria-hidden />

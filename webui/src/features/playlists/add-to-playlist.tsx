@@ -602,7 +602,9 @@ function Picker({ request }: { request: Request }) {
                   <span className={styles.count}>
                     {state === 'some'
                       ? `${have} of ${membership?.total} already in`
-                      : `${p.track_count} song${p.track_count === 1 ? '' : 's'}`}
+                      : `${p.track_count} song${p.track_count === 1 ? '' : 's'}${
+                          p.shared && p.owner_name ? ` · ${p.owner_name}’s` : ''
+                        }`}
                   </span>
                 </span>
                 {state === 'all' ? (

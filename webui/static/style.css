@@ -5313,7 +5313,16 @@ body:has(.chat-web-modal-overlay--open) #gsearch-bar,
 body:has(.chat-web-modal-overlay--open) #gsearch-aura,
 body:has(.chat-web-modal-overlay--open) #notif-bell-btn,
 body:has(.chat-web-modal-overlay--open) #helper-float-btn,
-body:has(.chat-web-modal-overlay--open) #activity-float-btn {
+body:has(.chat-web-modal-overlay--open) #activity-float-btn,
+/* and the download discography sheet (#2299): at 375x667 the centre of its
+   "Wishlist + Watchlist" button resolved to the activity button, on screen
+   and untappable. the overlay carries .visible only while it is open */
+body:has(.discog-modal-overlay.visible) #gsearch-bar,
+body:has(.discog-modal-overlay.visible) #gsearch-aura,
+body:has(.discog-modal-overlay.visible) #notif-bell-btn,
+body:has(.discog-modal-overlay.visible) #helper-float-btn,
+body:has(.discog-modal-overlay.visible) #activity-float-btn,
+body:has(.discog-modal-overlay.visible) .activity-float-btn {
     display: none !important;
 }
 
@@ -14515,8 +14524,12 @@ body:has(.chat-web-modal-overlay--open) #activity-float-btn {
     top: 18px;
     right: 18px;
     z-index: 2;
-    width: 34px;
-    height: 34px;
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+    padding: 0;
+    box-sizing: border-box;
     border-radius: var(--radius-circle);
     display: flex;
     align-items: center;
@@ -60581,6 +60594,20 @@ select.ma-input { appearance: auto; }
     font-size: 12.5px; line-height: 1.5; color: rgba(var(--text-bright-rgb), 0.62);
 }
 .ma-can-never b { color: rgba(var(--text-bright-rgb), 0.82); font-weight: 600; }
+/* what a member can ask an admin for: one press each (#2304) */
+.ma-can-asks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.ma-can-ask-chip {
+  padding: 5px 11px;
+  border: 1px solid rgba(var(--text-bright-rgb), 0.16);
+  border-radius: 999px;
+  background: rgba(var(--text-bright-rgb), 0.06);
+  color: rgba(var(--text-bright-rgb), 0.9);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.ma-can-ask-chip:hover { background: rgba(var(--text-bright-rgb), 0.12); }
+.ma-can-ask-chip[data-asked='true'] { cursor: default; opacity: 0.6; }
 .ma-can-ask { margin: 12px 0 0; font-size: 12.5px; line-height: 1.5; color: rgba(var(--text-bright-rgb), 0.55); }
 
 @media (max-width: 520px) {
@@ -61861,6 +61888,16 @@ html[data-features-locked] .sidebar-customize { display: none; }
     .hidden-page-note {
         left: 50%;
         max-width: calc(100vw - 32px);
+    }
+}
+/* discover, charts and news carry their switcher up top: the note drops
+   under it instead of covering it */
+body:has([data-discover-switcher]) .hidden-page-note {
+    top: 100px;
+}
+@media (max-width: 768px) {
+    body:has([data-discover-switcher]) .hidden-page-note {
+        top: 72px;
     }
 }
 /* the one-time offer above the button (shell/features.ts renderOffer) */
@@ -69267,6 +69304,47 @@ body.src-modal-open { overflow: hidden; }
     cursor: wait;
 }
 
+/* "continue as guest": quieter than signing in, under everything else */
+.login-guest {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px solid var(--white-a10);
+}
+.login-guest[hidden] {
+    display: none;
+}
+.login-guest-button {
+    padding: 8px 18px;
+    border-radius: 999px;
+    border: 1px solid var(--white-a20);
+    background: transparent;
+    color: var(--white-a80);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+}
+.login-guest-button:hover:not(:disabled) {
+    background: var(--white-a10);
+    border-color: var(--white-a40);
+}
+.login-guest-button:focus-visible {
+    outline: 2px solid rgb(var(--accent-rgb));
+    outline-offset: 2px;
+}
+.login-guest-button:disabled {
+    opacity: 0.6;
+    cursor: wait;
+}
+.login-guest-note {
+    font-size: 12px;
+    color: var(--white-a40);
+}
+
 /* ── playlists: play, shuffle, queue, sort, add songs, liked (oct 2026) ─────
    the detail modal's hero gets a play row (one big accent play, quiet round
    shuffle and queue, pills for add songs / copy to my playlists), the list
@@ -69772,6 +69850,33 @@ body.src-modal-open { overflow: hidden; }
 .cover-art-btn--primary:hover:not(:disabled) { background: rgb(var(--accent-light-rgb)); }
 .cover-art-note { margin: 14px 2px 0; font-size: 11.5px; line-height: 1.5; color: var(--text-3); }
 /* the name on the cover: a quiet switch row, the watchlist panel's switch */
+.cover-art-styles {
+    display: flex;
+    gap: 4px;
+    margin-top: 12px;
+    padding: 4px;
+    border: 1px solid var(--white-a10);
+    border-radius: var(--radius-pill);
+}
+.cover-art-styles button {
+    flex: 1;
+    padding: 7px 12px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: none;
+    color: var(--text-bright);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.cover-art-styles button[aria-pressed='true'] {
+    background: var(--white-a10);
+}
+.cover-art-styles button:disabled {
+    cursor: default;
+    opacity: 0.6;
+}
 .cover-art-name {
     display: flex;
     align-items: center;
