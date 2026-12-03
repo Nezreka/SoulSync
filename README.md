@@ -98,7 +98,7 @@ docker compose up -d
 First-run setup finds your media server and download clients on its own. You don't need any of them to start: SoulSync Standalone runs without a media server, and HiFi, YouTube and Deezer need no extra software. Then press **Open the player** at the top of the sidebar. Unraid, plain Python and the release channels are under [Installation](#installation).
 
 > [!IMPORTANT]
-> If you use Soulseek, **share files in slskd** (`http://localhost:5030/shares`). Leechers get banned by the network.
+> If you use Soulseek, **share files in slskd** (`http://localhost:5030/shares`), music you own. Leechers get banned by the network.
 
 ## The ecosystem
 
@@ -200,7 +200,7 @@ SoulSync is one server with a few faces. Everything below talks to your own serv
 </tr>
 </table>
 
-**Running it:** [Installation](#installation) · [Setup guide](#setup-guide) · [Architecture](#architecture) · [How SoulSync is built](#how-soulsync-is-built) · [Contributing](#contributing) · [License](#license)
+**Running it:** [Installation](#installation) · [Setup guide](#setup-guide) · [Architecture](#architecture) · [How SoulSync is built](#how-soulsync-is-built) · [Contributing](#contributing) · [Using SoulSync responsibly](#using-soulsync-responsibly) · [License](#license)
 
 ---
 
@@ -308,6 +308,8 @@ What's playing on SoulSync's own player, Plex and Jellyfin in one drawer (admins
 # Remote streaming
 
 Watch and listen away from home for free. There is no paid tier, no account to buy, and your media never passes through anyone's cloud.
+
+To report abuse involving a `connect.ssync.net` address, email admin@ssync.net (see [ssync.net/privacy](https://ssync.net/privacy)).
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/Nezreka/soulsync-mobile-app/main/docs/soulsync-connect-architecture.jpg" alt="How SoulSync Connect pairs the app and then streams directly" width="820">
@@ -1186,6 +1188,10 @@ Ruff config lives in `pyproject.toml`. It's intentionally lenient: it catches re
 **Bugs and ideas**: open a [GitHub issue](https://github.com/Nezreka/SoulSync/issues). For help, [Discord](https://discord.gg/wGvKqVQwmy) is fastest.
 
 ---
+
+# Using SoulSync responsibly
+
+SoulSync is a tool for managing and playing media you have the right to use. You're responsible for what you download and share with it, for following the laws where you live, and for the terms of the services you connect it to.
 
 # License
 
