@@ -40,6 +40,12 @@ export interface CatalogMovie {
   collection?: string | null;
   /** the library its files sit in (a title in no library folder is in the main one) */
   library_id?: number | null;
+  /** where this profile is in it: 0 when not started or finished (api/player.py video-catalog) */
+  position_seconds?: number;
+  /** its length in seconds, for the bar */
+  duration_seconds?: number | null;
+  /** finished (false while a rewatch is part way) */
+  watched?: boolean;
 }
 
 /** [episode id, season, episode, seconds, title] */
@@ -78,6 +84,12 @@ export interface CatalogRecentEpisode {
   /** the season's own poster, when it has one: home rows show it like plex */
   season_id?: number | null;
   has_season_poster?: boolean;
+  /** where this profile is in it: 0 when not started or finished (api/player.py video-catalog) */
+  position_seconds?: number;
+  /** its length in seconds, for the bar */
+  duration_seconds?: number | null;
+  /** finished (false while a rewatch is part way) */
+  watched?: boolean;
 }
 
 export interface CatalogYoutube {
@@ -138,7 +150,20 @@ export interface VideoCatalog {
   kinds: { movies: boolean; shows: boolean; youtube: boolean };
   /** this profile's watched ids (core/player/watched_overlay.py); none from an older server */
   watched?: { movie: string[]; episode: string[]; youtube: string[] };
+  /** this profile's part watched titles by kind and id; none from an older server */
+  progress?: CatalogProgress;
 }
+
+/** a part watched title's place: the same fields a youtube video or a recent episode carries */
+export interface CatalogPlace {
+  position_seconds: number;
+  duration_seconds: number | null;
+  watched: boolean;
+}
+
+export type CatalogProgress = Partial<
+  Record<'movie' | 'episode' | 'youtube', Record<string, CatalogPlace>>
+>;
 
 // ── music (library v2) ─────────────────────────────────────────────────
 

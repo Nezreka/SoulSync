@@ -45,6 +45,18 @@ def _profile():
     return int(pid) if pid is not None else None
 
 
+def _is_guest(pid):
+    """the guest profile (core/guest.py): it records nothing, so it's shown
+    no watch state. unreadable reads as not the guest, as before it existed"""
+    if pid is None:
+        return False
+    try:
+        from core.guest import is_guest
+        return bool(is_guest(pid))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _signed_out():
     return jsonify({"success": False, "error": "Not signed in"}), 401
 
@@ -649,22 +661,40 @@ def video_catalog():
             # same schedule whatever timezone it is in
             return jsonify({"success": True, **day, "frozen": True, "clock": guide_day.clock()})
         out = shaped()
-        # this profile's watched titles, a small layer over the shared catalog:
-        # the home rows' cards show a check (core/player/watched_overlay.py)
+        # this profile's watched titles and where it is in the ones it started,
+        # a small layer over the shared catalog: the home rows' cards show a
+        # check or a bar (core/player/watched_overlay.py). the rows are the
+        # shared cache's, so the profile's fields go on copies
         try:
-            from core.player.watched_overlay import watched_overlay
+            from core.player.watched_overlay import home_overlay, with_place
             from core.video.watch_scope import current_watcher
-            out["watched"] = watched_overlay(
-                get_video_db(), player_db(), current_watcher().rows, _profile(),
-                episode_ids=[e.get("id") for e in out.get("recent_episodes", [])],
-                youtube_ids=[_youtube_id(y) for y in out.get("youtube", [])],
-            )
+            pid = _profile()
+            if _is_guest(pid):
+                # the guest records nothing, so it's shown nothing: not the
+                # owner's shared watch state either
+                watched = {"movie": [], "episode": [], "youtube": []}
+                places = {"movie": {}, "episode": {}}
+            else:
+                watched, places = home_overlay(
+                    get_video_db(), player_db(), current_watcher().rows, pid,
+                    movie_ids=[m[0] for m in out.get("movies", [])],
+                    episode_ids=[e.get("id") for e in out.get("recent_episodes", [])],
+                    youtube_ids=[_youtube_id(y) for y in out.get("youtube", [])],
+                )
+            out["watched"] = watched
+            out["progress"] = places
+            out["recent_episodes"] = with_place(out.get("recent_episodes", []), watched, places)
         except Exception:  # noqa: BLE001 - cards without checks, never a broken catalog
             logger.debug("watched overlay unreadable", exc_info=True)
         # and where it is in each youtube video, for the bar on the card. the
         # rows are the shared cache's, so the profile's fields go on copies
         out["youtube"] = [dict(y) if isinstance(y, dict) else y for y in out.get("youtube", [])]
-        _youtube_progress(_profile(), [y for y in out["youtube"] if isinstance(y, dict)])
+        _youtube_progress(None if _is_guest(_profile()) else _profile(),
+                          [y for y in out["youtube"] if isinstance(y, dict)])
+        if isinstance(out.get("progress"), dict):
+            # one map for all three kinds, the same fields on each entry
+            from core.player.watched_overlay import youtube_places
+            out["progress"]["youtube"] = youtube_places(out["youtube"])
         return jsonify({"success": True, **out})
     except Exception:  # noqa: BLE001
         logger.exception("player video catalog failed")
