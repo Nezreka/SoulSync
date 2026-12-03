@@ -285,6 +285,21 @@ def test_a_failing_feed_backs_off_3h_doubling_to_a_day_and_keeps_its_stories(db)
     assert _row(db, fid)["fails"] == 0 and N.failing_feeds(db) == []
 
 
+def test_one_hiccup_stays_quiet_but_a_real_outage_shows(db):
+    t = 1_000_000.0
+    with N._conn(db) as conn:
+        conn.execute("UPDATE news_feeds SET enabled = 0")
+        conn.execute("INSERT INTO news_feeds (url, name, grp, enabled, builtin, fails, ok_at, added_at) "
+                     "VALUES ('https://a.test', 'Hiccup', 'major', 1, 0, 1, ?, ?)", (t - 600, t))
+        conn.execute("INSERT INTO news_feeds (url, name, grp, enabled, builtin, fails, ok_at, added_at) "
+                     "VALUES ('https://b.test', 'Down', 'major', 1, 0, 3, ?, ?)", (t - 600, t))
+        conn.execute("INSERT INTO news_feeds (url, name, grp, enabled, builtin, fails, ok_at, added_at) "
+                     "VALUES ('https://c.test', 'Stale', 'major', 1, 0, 1, ?, ?)", (t - 2 * 86400, t))
+        conn.execute("INSERT INTO news_feeds (url, name, grp, enabled, builtin, fails, ok_at, added_at) "
+                     "VALUES ('https://d.test', 'Never', 'major', 1, 0, 1, NULL, ?)", (t,))
+    assert N.failing_feeds(db, now=t) == ["Down", "Never", "Stale"]
+
+
 def test_the_jitter_is_bounded():
     assert N.next_try(0, 0, rand=lambda: 0.0) == N.CHECK_EVERY_S
     assert N.next_try(0, 1, rand=lambda: 1.0) == pytest.approx(3 * 3600 * 1.25)
