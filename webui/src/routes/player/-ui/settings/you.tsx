@@ -130,6 +130,17 @@ export function PlaybackSection() {
           onChange={(v) => save.mutate({ next_at_credits: v })}
         />
       </Row>
+      <Row
+        label="Ask to resume or start over"
+        help="Each time you start something you're partway through, pick Resume or Start over."
+      >
+        <Switch
+          label="Ask to resume or start over"
+          on={mine?.ask_resume ?? false}
+          busy={busy}
+          onChange={(v) => save.mutate({ ask_resume: v })}
+        />
+      </Row>
       {SKIP_ROWS.map((row) => (
         <Row key={row.key} stacked label={row.label} help={row.help}>
           <Choices

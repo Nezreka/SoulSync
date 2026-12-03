@@ -44,6 +44,7 @@ import { useNowPlaying } from './now-playing';
 import { MusicView } from './playback/music-view';
 import { usePlayerSync } from './playback/presence';
 import { ReminderBell } from './playback/reminders';
+import { ResumeAsk } from './playback/resume';
 import { ServerOrderHost } from './playback/server-orders';
 import { TransportBar } from './playback/transport-bar';
 import { ChannelBanner } from './playback/tuner';
@@ -565,6 +566,7 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
       </main>
       {nowPlaying ? <TransportBar /> : null}
       <VideoPlayer />
+      <ResumeAsk />
       <MusicView />
       <ChannelBanner />
       <NoticeHost />

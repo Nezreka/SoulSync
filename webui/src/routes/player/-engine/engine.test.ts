@@ -1060,3 +1060,176 @@ describe('volume levelling', () => {
 function settle() {
   return new Promise((resolve) => setTimeout(resolve, 400));
 }
+
+describe('resume or start over', () => {
+  const ep = (id: string): PlayItem => ({ type: 'episode', id, title: id });
+
+  it('a resume from the saved place shows the chip, with where it picked up', async () => {
+    const t = setup({
+      saved: { position: 2530, finished: false },
+      playable: () => ({ url: '/s', duration: 6000 }),
+    });
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    expect(t.media.video!.currentTime).toBe(2530);
+    expect(t.engine.getState().resumed).toMatchObject({ at: 2530, key: 'movie:1' });
+  });
+
+  it('no chip for a resume under 30 seconds, an explicit start, or a start over', async () => {
+    const small = setup({ saved: { position: 20, finished: false } });
+    small.engine.playItems([movie('1')]);
+    await small.flush();
+    expect(small.media.video!.currentTime).toBe(20);
+    expect(small.engine.getState().resumed).toBeNull();
+
+    const party = setup({ saved: { position: 500, finished: false } });
+    party.engine.playItems([movie('1')], 0, { startAt: 40 });
+    await party.flush();
+    expect(party.engine.getState().resumed).toBeNull();
+
+    const over = setup({ saved: { position: 500, finished: false } });
+    over.engine.playItems([movie('1')], 0, { from: 'start' });
+    await over.flush();
+    expect(over.media.video!.currentTime).toBe(0);
+    expect(over.engine.getState().resumed).toBeNull();
+  });
+
+  it('start over goes back to 0 on the same item, keeping its audio sync, and drops the chip', async () => {
+    const t = setup({
+      saved: { position: 900, finished: false },
+      playable: () => ({ url: '/s', duration: 6000 }),
+    });
+    t.engine.playItems([ep('7')]);
+    await t.flush();
+    t.engine.setAudioDelay(250);
+    await t.flush();
+    const el = t.media.video!;
+    el.tick(905);
+    const src = el.src;
+    t.engine.startOver();
+    expect(el.currentTime).toBe(0);
+    expect(el.src).toBe(src);
+    const st = t.engine.getState();
+    expect(st.item?.id).toBe('7');
+    expect(st.audioDelay).toBe(250);
+    expect(st.resumed).toBeNull();
+  });
+
+  it("a start over you leave after a few seconds keeps the old place; two minutes in, it's yours", async () => {
+    const t = setup({
+      saved: { position: 900, finished: false },
+      playable: () => ({ url: '/s', duration: 6000 }),
+    });
+    t.engine.playItems([ep('7')]);
+    await t.flush();
+    const el = t.media.video!;
+    t.engine.startOver();
+    const before = t.saves.length;
+    el.tick(2);
+    t.every10s();
+    t.engine.saveNow();
+    t.engine.stop();
+    expect(t.saves.slice(before)).toEqual([]);
+
+    const u = setup({
+      saved: { position: 900, finished: false },
+      playable: () => ({ url: '/s', duration: 6000 }),
+    });
+    u.engine.playItems([ep('7')], 0, { from: 'start' });
+    await u.flush();
+    u.media.video!.tick(60);
+    u.every10s();
+    expect(u.saves).toEqual([]);
+    u.media.video!.tick(125);
+    u.every10s();
+    expect(u.saves).toEqual([{ id: '7', position: 125, finished: false }]);
+  });
+
+  it('a short old place lets go once you pass it, and finishing is never held', async () => {
+    const t = setup({
+      saved: { position: 60, finished: false },
+      playable: () => ({ url: '/s', duration: 100 }),
+    });
+    t.engine.playItems([movie('1')], 0, { from: 'start' });
+    await t.flush();
+    t.media.video!.tick(50);
+    t.every10s();
+    expect(t.saves).toEqual([]);
+    t.media.video!.tick(61);
+    t.every10s();
+    expect(t.saves).toEqual([{ id: '1', position: 61, finished: false }]);
+
+    const f = setup({
+      saved: { position: 90, finished: false },
+      playable: () => ({ url: '/s', duration: 100 }),
+    });
+    f.engine.playItems([movie('1')], 0, { from: 'start' });
+    await f.flush();
+    f.media.video!.finish();
+    expect(f.saves).toContainEqual({ id: '1', position: 0, finished: true });
+  });
+
+  it('asks first when the profile wants it, and plays the answer', async () => {
+    const t = setup({
+      saved: { position: 900, finished: false },
+      playable: () => ({ url: '/s', duration: 6000 }),
+    });
+    t.engine.configure({ askResume: true });
+    t.engine.playItems([ep('7')]);
+    await t.flush();
+    expect(t.engine.getState().resumeAsk).toEqual({ at: 900, key: 'episode:7' });
+    expect(t.media.video?.src ?? '').toBe('');
+    t.engine.answerResume('start');
+    await t.flush();
+    expect(t.engine.getState().resumeAsk).toBeNull();
+    expect(t.media.video!.currentTime).toBe(0);
+    // they just chose: no chip on top of it
+    expect(t.engine.getState().resumed).toBeNull();
+    t.media.video!.tick(30);
+    t.every10s();
+    expect(t.saves).toEqual([]);
+
+    const r = setup({
+      saved: { position: 900, finished: false },
+      playable: () => ({ url: '/s', duration: 6000 }),
+    });
+    r.engine.configure({ askResume: true });
+    r.engine.playItems([ep('7')]);
+    await r.flush();
+    r.engine.answerResume('resume');
+    await r.flush();
+    expect(r.media.video!.currentTime).toBe(900);
+    expect(r.engine.getState().resumed).toBeNull();
+  });
+
+  it("an explicit choice, a watch party's start, or nothing saved never asks", async () => {
+    for (const opts of [{ from: 'saved' as const }, { from: 'start' as const }, { startAt: 12 }]) {
+      const t = setup({ saved: { position: 900, finished: false } });
+      t.engine.configure({ askResume: true });
+      t.engine.playItems([movie('1')], 0, opts);
+      await t.flush();
+      expect(t.engine.getState().resumeAsk).toBeNull();
+      expect(t.engine.getState().status).toBe('playing');
+    }
+    const fresh = setup({ saved: null });
+    fresh.engine.configure({ askResume: true });
+    fresh.engine.playItems([movie('1')]);
+    await fresh.flush();
+    expect(fresh.engine.getState().resumeAsk).toBeNull();
+  });
+
+  it('another item picked while it asks drops the question', async () => {
+    const t = setup({
+      saved: { position: 900, finished: false },
+      playable: () => ({ url: '/s', duration: 6000 }),
+    });
+    t.engine.configure({ askResume: true });
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    t.engine.playItems([movie('2')], 0, { from: 'saved' });
+    await t.flush();
+    expect(t.engine.getState().resumeAsk).toBeNull();
+    expect(t.engine.getState().item?.id).toBe('2');
+    expect(t.media.video!.currentTime).toBe(900);
+  });
+});

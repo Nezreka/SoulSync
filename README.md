@@ -237,6 +237,7 @@ Every page is there: **Home, Movies, TV, Music, YouTube, Audiobooks, Podcasts, H
 - **Subtitle timing you set once**: nudge a subtitle earlier or later and it's saved for that subtitle file and your profile, in the browser and the app.
 - **The end of a video**: the next episode counts down, what you were in the middle of sits beside it, and a long unattended run asks "are you still watching?".
 - **Casting**: Chromecast plays anything, with files the TV can't decode converted on the way.
+- **Resume or start over**: a title you're partway through shows **Resume 42:10** and **Start over**, a resume shows "Resumed at 42:10 · Start over" for a few seconds, the player has a Start over button and every card's menu has **Play from beginning**. Start over keeps your old place until you get back to it or watch two minutes, so a quick look doesn't wipe Continue Watching. Turn on **Ask to resume or start over** (Settings, You, Playback) to be asked every time.
 - **Info and stats**: an info sheet on every item says what it is and what file it is. **Stats for nerds** shows the stream live: the file, direct play or converted (and why), the tracks in use, dropped frames and buffer.
 - **Detail pages** with trailers, title logos, cast, extras (trailers, featurettes and deleted scenes beside a title play in place), and albums that name the songs you don't have yet.
 - **Ask for what you don't have**: a profile that may download gets it at once, one that asks files a request, under the server's quotas and rules. **Report issue** works on anything.

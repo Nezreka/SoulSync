@@ -7,6 +7,7 @@
 
 import { useState, type ReactNode } from 'react';
 
+import type { PlayOptions } from '../../-engine/engine';
 import type { YtVideo } from '../../-player.types';
 import type { CardOpen } from '../kit';
 
@@ -14,7 +15,7 @@ import { youtubeItems } from '../../-lib/play-items';
 import { VideoDialog } from '../trailer';
 import { playItems } from './use-player';
 
-type PlayYoutube = (videos: YtVideo[], start?: number) => void;
+type PlayYoutube = (videos: YtVideo[], start?: number, options?: PlayOptions) => void;
 
 /**
  * a video card's click: play that video, the list's downloaded ones after
@@ -29,7 +30,7 @@ export function openVideoFrom(play: PlayYoutube, videos: YtVideo[]): CardOpen {
 
 export function useYoutubePlay(): [PlayYoutube, ReactNode] {
   const [embed, setEmbed] = useState<YtVideo | null>(null);
-  const play = (videos: YtVideo[], start = 0) => {
+  const play = (videos: YtVideo[], start = 0, options?: PlayOptions) => {
     const first = videos[start];
     if (!first) return;
     if (!first.downloaded) {
@@ -38,7 +39,7 @@ export function useYoutubePlay(): [PlayYoutube, ReactNode] {
     }
     // the downloaded ones from here on, in order, play on into each other
     const queue = youtubeItems(videos.slice(start));
-    playItems(queue);
+    playItems(queue, 0, options);
   };
   const dialog = embed ? (
     <VideoDialog videoKey={embed.id} title={embed.title} onClose={() => setEmbed(null)} />

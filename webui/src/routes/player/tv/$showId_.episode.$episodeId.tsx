@@ -2,6 +2,9 @@ import { useQuery } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
 import { useMemo, useState } from 'react';
 
+import type { PlayOptions } from '../-engine/engine';
+
+import { resumeFrom } from '../-engine/resume';
 import { remaining, runtime, shortDate } from '../-lib/format';
 import { backdropSet, stillSet, WIDE_SIZES } from '../-lib/images';
 import { episodeItems } from '../-lib/play-items';
@@ -12,7 +15,7 @@ import { ChaptersRow } from '../-ui/chapters-row';
 import { Comments } from '../-ui/comments';
 import { MoreButton } from '../-ui/context-menu';
 import { DetailLayout, InfoPanel, Section } from '../-ui/detail';
-import { Art, Badge, Hero, PlayButton, PlayerLink, VerdictBadge, styles as s } from '../-ui/kit';
+import { Art, Badge, Hero, PlayerLink, ResumePlay, VerdictBadge, styles as s } from '../-ui/kit';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
 import { playItems } from '../-ui/playback/use-player';
 import { RateButton } from '../-ui/ratings/rate-sheet';
@@ -111,12 +114,13 @@ function EpisodePage() {
     .slice()
     .sort((a, b) => (a.season_number || 999) - (b.season_number || 999));
 
-  const playThis = (fileId?: number, startAt?: number) => {
+  const resumeAt = resumeFrom(row);
+  const playThis = (fileId?: number, options?: PlayOptions) => {
     const queue = episodeItems(show, sortedSeasons, ep.id);
     if (!queue.length) return;
     const pick = fileId ?? activeFile?.id;
     if (pick) queue[0] = { ...queue[0], part: String(pick) };
-    playItems(queue, 0, startAt !== undefined ? { startAt } : undefined);
+    playItems(queue, 0, options);
   };
 
   const still = ep.has_still ? stillSet(ep.id) : null;
@@ -172,9 +176,11 @@ function EpisodePage() {
         overview={ep.overview}
         actions={
           <>
-            <PlayButton
-              label={resumePos !== undefined ? 'Resume' : 'Play'}
-              onPlay={owned ? () => playThis() : undefined}
+            <ResumePlay
+              at={resumeAt}
+              onPlay={
+                owned ? (from) => playThis(undefined, from ? { from } : undefined) : undefined
+              }
               why="This episode isn't in your library yet."
             />
             <RateButton
@@ -248,7 +254,7 @@ function EpisodePage() {
                 itemId={String(ep.id)}
                 part={activeFile.id}
                 duration={seconds}
-                onPlayAt={(t) => playThis(undefined, t)}
+                onPlayAt={(t) => playThis(undefined, { startAt: t })}
               />
             ) : null}
 

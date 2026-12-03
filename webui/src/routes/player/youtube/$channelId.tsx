@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 
+import { resumeFrom } from '../-engine/resume';
 import { clockDuration, compactCount, plainText } from '../-lib/format';
 import { remoteImage, youtubeThumb } from '../-lib/images';
 import { ytVideoCard } from '../-lib/rails';
-import { youtubeChannelQuery } from '../-player.api';
+import { progressLookupQuery, youtubeChannelQuery } from '../-player.api';
 import { DetailLayout, InfoPanel, Section } from '../-ui/detail';
 import {
   Badge,
@@ -13,6 +14,7 @@ import {
   Empty,
   Hero,
   PlayButton,
+  ResumePlay,
   Tabs,
   useViewMode,
   ViewToggle,
@@ -47,6 +49,11 @@ function ChannelPage() {
   const { show = 'all', video } = Route.useSearch();
   const navigate = useNavigate({ from: '/player/youtube/$channelId' });
   const data = useQuery({ ...youtubeChannelQuery(channelId), enabled: sections.video });
+  // the video the page opens on: where you got to in it
+  const saved = useQuery({
+    ...progressLookupQuery('youtube', video ? [video] : []),
+    enabled: sections.video && !!video,
+  });
 
   if (!sections.video) return <NotPartOfProfile what="YouTube" single />;
   if (data.isLoading)
@@ -98,7 +105,11 @@ function ChannelPage() {
           overview={null}
           actions={
             <>
-              <PlayButton label="Play" onPlay={() => playYoutube([focus])} why="" />
+              <ResumePlay
+                at={focus.downloaded ? resumeFrom(saved.data?.[focus.id]) : null}
+                onPlay={(from) => playYoutube([focus], 0, from ? { from } : undefined)}
+                why=""
+              />
               <PlayButton
                 label="Play newest"
                 primary={false}

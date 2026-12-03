@@ -459,6 +459,8 @@ export interface PlayerSettings {
   skip_recap?: SkipMode;
   /** the next episode counts down from where the credits start */
   next_at_credits?: boolean;
+  /** starting something partway through asks resume or start over (web and the app) */
+  ask_resume?: boolean;
   show_movie_ratings: boolean;
   show_tv_episode_count: boolean;
   show_year_on_cards: boolean;

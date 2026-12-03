@@ -55,6 +55,7 @@ import {
   setActiveWatchPartyId,
 } from './party-reactions';
 import s from './playback.module.css';
+import { ResumeChip, StartOverButton } from './resume';
 import { SeekBar } from './seek-bar';
 import { SkipButton } from './skip-button';
 import { StatsOverlay } from './stats';
@@ -221,6 +222,7 @@ function FullPlayer({ state, onLeave }: { state: PlayerState; onLeave: () => voi
       onPointerDown={wake}
       role="dialog"
       aria-label={`Playing ${item.title}`}
+      data-resume-host
     >
       <div
         ref={frame}
@@ -254,6 +256,7 @@ function FullPlayer({ state, onLeave }: { state: PlayerState; onLeave: () => voi
       <PartyReactionsOverlay hudVisible={!idle} />
       {social.on ? <MomentsLayer state={state} moments={social.moments} /> : null}
       <SkipButton state={state} />
+      <ResumeChip state={state} place="video" />
       <div className={s.fullTop}>
         <button
           type="button"
@@ -366,6 +369,7 @@ function FullPlayer({ state, onLeave }: { state: PlayerState; onLeave: () => voi
             >
               <ForwardSecondsIcon n={10} />
             </button>
+            <StartOverButton state={state} />
             <ChannelButtons state={state} />
             <VolumeControl volume={state.volume} muted={state.muted} />
             <span className={s.fullClock}>
