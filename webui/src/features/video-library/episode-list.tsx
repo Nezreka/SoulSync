@@ -45,6 +45,7 @@ import { audioLabel, codecLabel, formatBytes, pad2, rangeLabel, resolutionTone }
 import { invalidate, picked, showData, togglePicked } from './library-store';
 import { bridge, refreshPage } from './library-tab';
 import { DeleteDialog, RenameDialog, RenumberDialog } from './manage-dialogs';
+import { findMarkersNow } from './markers-api';
 import s from './video-library.module.css';
 
 declare global {
@@ -331,7 +332,8 @@ function EpisodeExtraPanel({
 function DownloadState({ download, done }: { download?: EpisodeDownload; done: boolean }) {
   if (done) return <span className="vd-ep-dl-txt vd-ep-dl-txt--done">✓ Downloaded</span>;
   if (!download) return null;
-  const pct = Math.max(0, Math.min(100, download.progress || 0));
+  // whole percents: the client reports a float, 13.585403100876306% on the row (#2398)
+  const pct = Math.round(Math.max(0, Math.min(100, download.progress || 0)));
   const label =
     download.status === 'downloading'
       ? `${pct}%`
@@ -700,7 +702,12 @@ export function EpisodeList(props: EpisodeListProps) {
   const reload = () => invalidate('show', show.id);
 
   const episodes = missingOnly ? season.episodes.filter((e) => !e.owned) : season.episodes;
-  const seasonMissing = season.episodes.filter((e) => !e.owned);
+  // #2284: missing is an episode that has aired and isn't here, the same rule
+  // the top of the page counts by. every episode without a file was counted,
+  // so a season still airing said "4 missing" for episodes that don't exist
+  // yet, and the number never agreed with the one above it.
+  const seasonMissing = season.episodes.filter((e) => !e.owned && aired(e));
+  const seasonUpcoming = season.episodes.filter((e) => !e.owned && !aired(e)).length;
   const canAcquire = seasonMissing.length > 0 && canDownload && canGrab;
   const hunted = libSeason
     ? libSeason.episodes.some((e) => e.monitored)
@@ -779,6 +786,20 @@ export function EpisodeList(props: EpisodeListProps) {
       onSelect: () => setDialog({ kind: 'renumber' }),
     });
     menu.push({
+      key: 'markers',
+      label: 'Find intros now',
+      title:
+        'Look for this season’s intros, credits and recaps first, before the rest of the library',
+      onSelect: () =>
+        void findMarkersNow({ show_id: show.id, season: n })
+          .then((r) =>
+            toast(
+              `Looking at ${plural(r.files, 'file')} next. Skip buttons follow as each is done.`,
+            ),
+          )
+          .catch((e: Error) => toast(e.message || 'Couldn’t queue it', 'error')),
+    });
+    menu.push({
       key: 'delete',
       label: 'Delete files…',
       danger: true,
@@ -812,9 +833,12 @@ export function EpisodeList(props: EpisodeListProps) {
   const pickedHunted = pickedEpisodes.some((e) => e.monitored);
 
   const showBar = canAcquire || isLibrary;
-  const status = canAcquire
-    ? `${seasonMissing.length} missing`
-    : `All ${season.episodes.length} here`;
+  const upcomingNote = seasonUpcoming ? ` · ${seasonUpcoming} still to air` : '';
+  const status = seasonMissing.length
+    ? `${seasonMissing.length} missing${upcomingNote}`
+    : seasonUpcoming
+      ? `All ${season.episodes.length - seasonUpcoming} aired here${upcomingNote}`
+      : `All ${season.episodes.length} here`;
 
   return (
     <div className={s.listScope}>

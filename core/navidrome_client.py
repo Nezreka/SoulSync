@@ -544,6 +544,68 @@ class NavidromeClient(MediaServerBase):
     # exposed either way (only its salted md5).
     _COVER_ART_SALT = 'soulsync-cover'
 
+    def image_fetch_url(self, thumb) -> Optional[str]:
+        """the absolute, authenticated URL SoulSync's OWN code downloads an
+        image from. ``image_url`` answers for the browser: a getCoverArt
+        reference becomes the proxy path /api/navidrome/cover/<id>, which a
+        page can load and a server-side download can't. the re-tagger and
+        the cover.jpg writer took that path, found it wasn't http, and
+        wrote no cover for any album whose art came from Navidrome (#2293).
+        takes the stored reference or the proxy path."""
+        if not thumb:
+            return None
+        from urllib.parse import parse_qs, unquote, urlparse
+        parsed = urlparse(str(thumb))
+        cover_id = ''
+        if parsed.path.rstrip('/').endswith('getCoverArt'):
+            cover_id = parse_qs(parsed.query).get('id', [''])[0]
+        elif parsed.path.startswith('/api/navidrome/cover/'):
+            cover_id = unquote(parsed.path[len('/api/navidrome/cover/'):])
+        if cover_id:
+            # a fresh process (a repair worker) asks before anything connected:
+            # with no base url every navidrome cover failed quietly (#2383)
+            if not self.base_url:
+                try:
+                    self.ensure_connection()
+                except Exception as e:  # noqa: BLE001
+                    logger.debug("navidrome connect for a cover failed: %s", e)
+            return self.build_cover_art_url(cover_id)
+        url = self.image_url(thumb)
+        return url if url and str(url).startswith(('http://', 'https://')) else None
+
+    def find_album_cover_ref(self, artist: str, album: str) -> Optional[str]:
+        """the cover reference of this album as navidrome has it now, in the
+        form the library stores ('/rest/getCoverArt?id=<album id>'), or None.
+
+        navidrome derives an album's id from its album-level tags, so a
+        re-tag (or navidrome's own rescan) can give the album a new id and
+        the stored one answers "Artwork not found" (error 70) for good. the
+        album is found again by its title and artist (#2383)."""
+        title = str(album or '').strip()
+        if not title or not self.ensure_connection():
+            return None
+        from core.text.normalize import normalize_for_comparison as norm
+        params = {'query': title, 'songCount': 0, 'artistCount': 0, 'albumCount': 25}
+        if self.music_folder_id:
+            params['musicFolderId'] = self.music_folder_id
+        try:
+            response = self._make_request('search3', params)
+        except Exception as e:  # noqa: BLE001
+            logger.debug("navidrome album search failed for %r: %s", title, e)
+            return None
+        albums = ((response or {}).get('searchResult3') or {}).get('album') or []
+        want_title, want_artist = norm(title), norm(artist or '')
+        for found in albums:
+            if norm(found.get('name') or found.get('title') or '') != want_title:
+                continue
+            have_artist = norm(found.get('artist') or '')
+            # the same title by someone else is someone else's cover
+            if want_artist and have_artist and want_artist not in have_artist and have_artist not in want_artist:
+                continue
+            if found.get('id'):
+                return f"/rest/getCoverArt?id={found['id']}"
+        return None
+
     def build_cover_art_url(self, cover_id, size=None) -> Optional[str]:
         """Absolute, Subsonic-authenticated getCoverArt URL for ``cover_id``.
 

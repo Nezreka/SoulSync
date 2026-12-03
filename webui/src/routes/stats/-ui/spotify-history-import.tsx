@@ -13,20 +13,22 @@ import {
   summaryLine,
 } from '../-spotify-history';
 import {
+  type HistorySource,
   STATS_QUERY_KEY,
-  finishSpotifyHistoryImport,
-  removeSpotifyHistory,
-  sendSpotifyHistoryBatch,
-  setSpotifyHistoryInStats,
-  spotifyHistoryQueryOptions,
+  finishHistoryImport,
+  historyQueryOptions,
+  removeHistory,
+  sendHistoryBatch,
+  setHistoryInStats,
 } from '../-stats.api';
+import { type YoutubeTally, readYoutubeTakeout, youtubeLeftOutLine } from '../-youtube-history';
 import styles from './stats-page.module.css';
 
 type Phase =
   | { kind: 'idle' }
   | { kind: 'reading' }
   | { kind: 'sending'; sent: number; total: number }
-  | { kind: 'done'; summary: SpotifyHistorySummary; tally: ParseTally }
+  | { kind: 'done'; summary: SpotifyHistorySummary; leftOut: string }
   | { kind: 'error'; message: string };
 
 type ConfirmOptions = {
@@ -37,11 +39,53 @@ type ConfirmOptions = {
   destructive?: boolean;
 };
 
-async function confirmRemove(): Promise<boolean> {
+/** what differs between the spotify export and the youtube music takeout */
+const SOURCES: Record<
+  HistorySource,
+  {
+    name: string;
+    read: (files: File[]) => Promise<{ rows: unknown[]; leftOut: string; none: string }>;
+    accept: string;
+    drop: string;
+  }
+> = {
+  spotify: {
+    name: 'Spotify',
+    read: async (files) => {
+      const { rows, tally } = await readSpotifyExport(files);
+      return {
+        rows,
+        leftOut: leftOutLine(tally),
+        none: noneLine(tally, 'No Spotify history found in these files.'),
+      };
+    },
+    accept: '.zip,.json,application/zip,application/json',
+    drop: 'Drop the zip or json files here, or choose them',
+  },
+  youtube: {
+    name: 'YouTube Music',
+    read: async (files) => {
+      const { rows, tally } = await readYoutubeTakeout(files);
+      return {
+        rows,
+        leftOut: youtubeLeftOutLine(tally),
+        none: noneLine(tally, 'No watch-history.json found in these files.'),
+      };
+    },
+    accept: '.zip,.json,application/zip,application/json',
+    drop: 'Drop the takeout zip or watch-history.json here, or choose it',
+  },
+};
+
+function noneLine(tally: ParseTally | YoutubeTally, fallback: string): string {
+  return tally.files || tally.unreadable ? 'No music plays to import.' : fallback;
+}
+
+async function confirmRemove(name: string): Promise<boolean> {
   const ask = (window as { showConfirmDialog?: (o: ConfirmOptions) => Promise<boolean> })
     .showConfirmDialog;
   const options = {
-    title: 'Remove the Spotify history?',
+    title: `Remove the ${name} history?`,
     message:
       'Every play this import added comes out of your history. Plays ListenBrainz or Last.fm brought in stay.',
     confirmText: 'Remove',
@@ -60,9 +104,16 @@ function message(error: unknown, fallback: string): string {
  * here, in the browser; only music plays of 30 seconds or more go to the
  * server, in batches.
  */
-export function SpotifyHistoryImport({ onClose }: { onClose: () => void }) {
+export function SpotifyHistoryImport({
+  onClose,
+  source = 'spotify',
+}: {
+  onClose: () => void;
+  source?: HistorySource;
+}) {
+  const conf = SOURCES[source];
   const queryClient = useQueryClient();
-  const status = useQuery(spotifyHistoryQueryOptions());
+  const status = useQuery(historyQueryOptions(source));
   const [files, setFiles] = useState<File[]>([]);
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const [includeChoice, setIncludeChoice] = useState<boolean | null>(null);
@@ -87,28 +138,22 @@ export function SpotifyHistoryImport({ onClose }: { onClose: () => void }) {
     if (!files.length || working) return;
     setPhase({ kind: 'reading' });
     try {
-      const { rows, tally } = await readSpotifyExport(files);
+      const { rows, leftOut, none } = await conf.read(files);
       if (!rows.length) {
-        setPhase({
-          kind: 'error',
-          message:
-            tally.files || tally.unreadable
-              ? `No music plays to import. ${leftOutLine(tally)}`.trim()
-              : 'No Spotify history found in these files.',
-        });
+        setPhase({ kind: 'error', message: `${none} ${leftOut}`.trim() });
         return;
       }
       const chunks = batches(rows, Math.min(BATCH_SIZE, status.data?.max_batch ?? BATCH_SIZE));
       let sent = 0;
       setPhase({ kind: 'sending', sent, total: rows.length });
       for (const chunk of chunks) {
-        await sendSpotifyHistoryBatch(chunk, includeInStats);
+        await sendHistoryBatch(source, chunk, includeInStats);
         sent += chunk.length;
         setPhase({ kind: 'sending', sent, total: rows.length });
       }
-      const summary = await finishSpotifyHistoryImport();
-      queryClient.setQueryData(spotifyHistoryQueryOptions().queryKey, summary);
-      setPhase({ kind: 'done', summary, tally });
+      const summary = await finishHistoryImport(source);
+      queryClient.setQueryData(historyQueryOptions(source).queryKey, summary);
+      setPhase({ kind: 'done', summary, leftOut });
       setFiles([]);
       refreshStats();
     } catch (error) {
@@ -121,8 +166,8 @@ export function SpotifyHistoryImport({ onClose }: { onClose: () => void }) {
     if (!existing) return;
     setBusy(true);
     try {
-      const summary = await setSpotifyHistoryInStats(next);
-      queryClient.setQueryData(spotifyHistoryQueryOptions().queryKey, summary);
+      const summary = await setHistoryInStats(source, next);
+      queryClient.setQueryData(historyQueryOptions(source).queryKey, summary);
       refreshStats();
     } catch (error) {
       setIncludeChoice(!next);
@@ -133,10 +178,10 @@ export function SpotifyHistoryImport({ onClose }: { onClose: () => void }) {
   };
 
   const remove = async () => {
-    if (!(await confirmRemove())) return;
+    if (!(await confirmRemove(conf.name))) return;
     setBusy(true);
     try {
-      const removed = await removeSpotifyHistory();
+      const removed = await removeHistory(source);
       window.showToast?.(
         `Removed ${removed.toLocaleString('en-US')} imported ${removed === 1 ? 'play' : 'plays'}`,
         'success',
@@ -166,21 +211,31 @@ export function SpotifyHistoryImport({ onClose }: { onClose: () => void }) {
       onOpenChange={(next) => {
         if (!next && !working) onClose();
       }}
-      aria-label="Import Spotify history"
+      aria-label={`Import ${conf.name} history`}
     >
-      <DialogHeader title="Import Spotify history" />
+      <DialogHeader title={`Import ${conf.name} history`} />
       <DialogBody>
         <div className={styles.spotifyImport}>
-          <p className={styles.spotifyLead}>
-            Ask Spotify for your data under Account, Privacy settings, then pick the zip it sends
-            you (or the StreamingHistory and Streaming_History_Audio files inside it). The file is
-            read here on this device. Only music plays of 30 seconds or more are sent: podcasts,
-            audiobooks and private session plays stay out.
-          </p>
+          {source === 'spotify' ? (
+            <p className={styles.spotifyLead}>
+              Ask Spotify for your data under Account, Privacy settings, then pick the zip it sends
+              you (or the StreamingHistory and Streaming_History_Audio files inside it). The file is
+              read here on this device. Only music plays of 30 seconds or more are sent: podcasts,
+              audiobooks and private session plays stay out.
+            </p>
+          ) : (
+            <p className={styles.spotifyLead}>
+              At takeout.google.com, pick only YouTube and YouTube Music, set the history format to
+              JSON, then pick the zip Google sends you (or the watch-history.json inside it, which
+              is quicker for a big export). The file is read here on this device. Only YouTube Music
+              plays are sent: videos, searches and removed videos stay out. Takeout doesn't say how
+              long you listened, so each play counts once.
+            </p>
+          )}
 
           {shown ? (
             <div className={styles.spotifyCurrent} role="status">
-              <b>{phase.kind === 'done' ? 'Imported' : 'Your Spotify history'}</b>
+              <b>{phase.kind === 'done' ? 'Imported' : `Your ${conf.name} history`}</b>
               <span>{summaryLine(shown)}</span>
               {shown.linked ? (
                 <span className={styles.syncQuiet}>
@@ -188,8 +243,8 @@ export function SpotifyHistoryImport({ onClose }: { onClose: () => void }) {
                   ListenBrainz or Last.fm, so they were linked, not added twice.
                 </span>
               ) : null}
-              {phase.kind === 'done' && leftOutLine(phase.tally) ? (
-                <span className={styles.syncQuiet}>{leftOutLine(phase.tally)}</span>
+              {phase.kind === 'done' && phase.leftOut ? (
+                <span className={styles.syncQuiet}>{phase.leftOut}</span>
               ) : null}
             </div>
           ) : null}
@@ -215,7 +270,7 @@ export function SpotifyHistoryImport({ onClose }: { onClose: () => void }) {
               id={inputId}
               type="file"
               multiple
-              accept=".zip,.json,application/zip,application/json"
+              accept={conf.accept}
               className={styles.spotifyFile}
               disabled={working}
               onChange={(e) => pick(e.target.files)}
@@ -224,7 +279,7 @@ export function SpotifyHistoryImport({ onClose }: { onClose: () => void }) {
               ? files.length === 1
                 ? files[0].name
                 : `${files.length} files picked`
-              : 'Drop the zip or json files here, or choose them'}
+              : conf.drop}
           </label>
 
           <label className={styles.spotifyCheck}>
@@ -252,7 +307,7 @@ export function SpotifyHistoryImport({ onClose }: { onClose: () => void }) {
                 {phase.total.toLocaleString('en-US')}
               </span>
               <progress
-                aria-label="Spotify history import progress"
+                aria-label={`${conf.name} history import progress`}
                 max={phase.total}
                 value={phase.sent}
               />

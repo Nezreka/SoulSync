@@ -12,6 +12,7 @@ import { ArticleView } from './article';
 import { HealthView } from './health';
 import { HomeView } from './home';
 import { LogsView } from './logs';
+import { ProblemsView } from './problems';
 import { ReportView } from './report';
 import { SearchResultsView } from './search/results';
 import { ShortcutsView } from './shortcuts';
@@ -24,6 +25,7 @@ export const VIEWS: Record<ViewId, ComponentType<ViewProps>> = {
   health: HealthView,
   report: ReportView,
   logs: LogsView,
+  problems: ProblemsView,
   'whats-new': WhatsNewView,
   shortcuts: ShortcutsView,
 };

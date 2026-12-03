@@ -40,6 +40,11 @@ def _forget_worker_enabled():
         logger.debug("video enrichment: could not refresh worker toggles", exc_info=True)
 
 
+def _library_title(db) -> str:
+    from core.video import display_titles
+    return display_titles.normalize_mode(db.get_setting(display_titles.SETTING))
+
+
 def register_routes(bp):
     def engine():
         from core.video.enrichment.engine import get_video_enrichment_engine
@@ -109,6 +114,8 @@ def register_routes(bp):
             "wikidata_enabled": (db.get_setting("wikidata_enabled") or "1") == "1",
             "billboard_autoplay": (db.get_setting("billboard_autoplay") or "1") == "1",
             "watch_region": (db.get_setting("watch_region") or "US").upper(),
+            # which title the library shows (#2367): "", "original" or a country
+            "library_title": _library_title(db),
         })
 
     @bp.route("/prefs", methods=["GET"])
@@ -159,6 +166,16 @@ def register_routes(bp):
         if "watch_region" in body:
             region = (body.get("watch_region") or "US").strip().upper()[:2] or "US"
             db.set_setting("watch_region", region)
+        if "library_title" in body:
+            from core.video import display_titles
+            mode = display_titles.normalize_mode(body.get("library_title"))
+            if mode != _library_title(db):
+                db.set_setting(display_titles.SETTING, mode)
+                # every surface shows the new names: the player's cached rows
+                # go, and titles without names yet get them now
+                display_titles.forget_views()
+                if mode:
+                    display_titles.maybe_backfill(force=True)
         if "omdb_api_key" in body:
             new_key = body.get("omdb_api_key") or ""
             changed = new_key != (db.get_setting("omdb_api_key") or "")

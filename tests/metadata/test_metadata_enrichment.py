@@ -56,6 +56,12 @@ class _FakeID3Tags:
     def getall(self, _key):
         return []
 
+    def delall(self, key):
+        self.added = [frame for frame in self.added if frame.kind != key]
+
+    def __contains__(self, key):
+        return key in self.keys()
+
     def keys(self):
         return [frame.kind for frame in self.added]
 
@@ -566,7 +572,7 @@ def test_enhance_file_metadata_forwards_runtime_to_source_embedding(monkeypatch)
     monkeypatch.setattr(
         me,
         "embed_source_ids",
-        lambda audio_file, metadata, context, runtime=None: seen.setdefault("runtime", runtime),
+        lambda audio_file, metadata, context, runtime=None, **kw: seen.setdefault("runtime", runtime),
     )
     monkeypatch.setattr(me, "embed_album_art_metadata", lambda *args, **kwargs: None)
     monkeypatch.setattr(me, "verify_metadata_written", lambda file_path: True)

@@ -894,9 +894,13 @@ export async function fetchDuplicateCleanStatus(
 // ── Metadata updater ─────────────────────────────────────────────────────────
 
 /** `handleMetadataUpdateButtonClick`. Throws with the server's message. */
-export async function startMetadataUpdate(refreshIntervalDays: number): Promise<void> {
+export async function startMetadataUpdate(
+  refreshIntervalDays: number,
+  photoSource?: 'hd' | 'spotify',
+): Promise<void> {
   const response = await postJson('/api/metadata/start', {
     refresh_interval_days: refreshIntervalDays,
+    ...(photoSource ? { photo_source: photoSource } : {}),
   });
   const data = (await response.json()) as { success?: boolean; error?: string };
   if (!data.success) throw new Error(data.error || 'Failed to start metadata update');

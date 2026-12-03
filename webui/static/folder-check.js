@@ -73,6 +73,12 @@
             show(input, 'bad', result.message);
             return;
         }
+        // files inside belong to another user: new albums land, but every
+        // retag, move and delete on the old ones fails
+        if (result.note) {
+            show(input, 'warn', result.note);
+            return;
+        }
         // a note outranks the plain ready line: these are the quiet mistakes
         var parent = result.inside ? byId[result.inside] : null;
         var nestedInInput = parent && (parent.getAttribute('data-folder-role') === 'input' ||

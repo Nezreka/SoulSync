@@ -26,7 +26,8 @@ KIND_PERMISSION = {
 # kind missing here plays nothing; a new kind adds its line beside its permission.
 KIND_ITEM_TYPES = {
     T.KIND_MUSIC: frozenset({"track"}),
-    T.KIND_PLAYER: frozenset({"track", "movie", "episode", "youtube", "podcast", "audiobook", "commercial"}),
+    T.KIND_PLAYER: frozenset({"track", "movie", "episode", "youtube", "home", "podcast", "audiobook",
+                                 "commercial"}),
 }
 
 
@@ -62,13 +63,17 @@ def pick_list(db, kind: str, *, login_mode: bool) -> List[Dict[str, Any]]:
         full = db.get_profile(p["id"]) or {}
         if not may_use(db, full, kind):
             continue
-        if login_mode:
+        if full.get("is_guest"):
+            needs = None  # no pin or password, ever (core/guest.py)
+        elif login_mode:
             needs = "password"
         else:
             needs = "pin" if full.get("has_pin") else None
         out.append({"id": full.get("id"), "name": full.get("name"),
                     "avatar_color": full.get("avatar_color"), "avatar_url": full.get("avatar_url"),
-                    "needs": needs})
+                    "needs": needs, "guest": bool(full.get("is_guest"))})
+    # the guest is always the last tile
+    out.sort(key=lambda p: bool(p.get("guest")))
     return out
 
 

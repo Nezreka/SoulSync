@@ -11,6 +11,7 @@ Isolated: stdlib only; no music imports.
 from __future__ import annotations
 
 import os
+import re
 from typing import Any, Callable
 
 
@@ -19,17 +20,70 @@ def basename_of(path: Any) -> str:
     return str(path or "").replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
 
 
-def find_completed_file(download_dir: str, filename: str, lister: Callable) -> str | None:
+# slskd saves a file whose name is already taken as ``<stem>_<ticks><ext>``
+# (core.downloads.file_finder strips the same suffix on the music side).
+_SLSKD_DEDUP_SUFFIX = re.compile(r"_\d{10,}(?=\.[^./]+$)")
+
+
+def _mtime(path: str) -> float:
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return 0.0
+
+
+def find_completed_file(download_dir: str, filename: str, lister: Callable,
+                        mtime: Callable[[str], float] = _mtime,
+                        size: Callable[[str], int] | None = None) -> str | None:
     """Find the downloaded file on disk by basename. ``lister(dir)`` yields candidate
-    full paths (injected: os.walk-based in the monitor, a list in tests). Returns the
-    largest match (the real video, not a stray same-named bit), or None."""
+    full paths (injected: os.walk-based in the monitor, a list in tests).
+
+    A copy slskd renamed because the name was taken (``movie_639…mkv``) counts as
+    a match: looking only for the exact name never found it, so the download
+    looked lost, was searched for again and left another copy behind. With
+    several matches, one under the remote folder wins, then the newest (the
+    transfer that just finished), then the largest. Music quarantine and
+    slskd's incomplete folder are never a match."""
     base = basename_of(filename)
     if not base or not download_dir:
         return None
-    matches = [p for p in lister(download_dir) if basename_of(p) == base]
+    matches = [p for p in lister(download_dir)
+               if "/ss_quarantine/" not in str(p).replace("\\", "/")
+               and base in (basename_of(p), _SLSKD_DEDUP_SUFFIX.sub("", basename_of(p), count=1))]
+    # slskd keeps a transfer in progress (or one cut off) under an
+    # "incomplete" folder, often inside the downloads folder: a leftover there
+    # is never the finished file, however its path reads
+    matches = [p for p in matches if not _in_incomplete_dir(p, download_dir)]
     if not matches:
         return None
-    return matches[0] if len(matches) == 1 else max(matches, key=len)
+    if len(matches) == 1:
+        return matches[0]
+    size = size or _size_or_zero
+    remote_dir = basename_of(str(filename).replace("\\", "/").rsplit("/", 1)[0]) \
+        if "/" in str(filename).replace("\\", "/") else ""
+
+    def rank(p):
+        parent = basename_of(str(p).replace("\\", "/").rsplit("/", 1)[0])
+        return (bool(remote_dir) and parent == remote_dir, mtime(p), size(p))
+    return max(matches, key=rank)
+
+
+def _size_or_zero(path: str) -> int:
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return 0
+
+
+def _in_incomplete_dir(path: str, download_dir: str) -> bool:
+    """True when ``path`` sits in a folder named incomplete below the downloads
+    folder (slskd's in-progress area)"""
+    try:
+        rel = os.path.relpath(str(path), str(download_dir))
+    except ValueError:
+        return False
+    parts = [x.casefold() for x in re.split(r"[\\/]+", rel) if x]
+    return "incomplete" in parts[:-1]
 
 
 def dest_path_for(target_dir: str, src_path: str) -> str:

@@ -6,10 +6,12 @@ from typing import Optional, Dict, Any
 from datetime import datetime, timedelta
 from core.text.title_match import numbers_conflict
 from utils.logging_config import get_logger
+from utils.log_context import item_ident, with_job
 from database.music_database import MusicDatabase
 from core.bandcamp_client import BandcampClient, search_blocked
 from core.worker_utils import interruptible_sleep
 from core.library2.worker_support import MATCHED, honor_stored_match
+from core.item_clock import ItemClock
 
 logger = get_logger("bandcamp_worker")
 
@@ -30,6 +32,9 @@ class BandcampWorker:
     track page. Keyless: BandcampClient uses Bandcamp's own public search +
     release-page endpoints, no API token.
     """
+
+    # timed, for the tasks view (core/item_clock.py)
+    current_item = ItemClock()
 
     def __init__(self, database: MusicDatabase):
         self.db = database
@@ -256,6 +261,7 @@ class BandcampWorker:
             if conn:
                 conn.close()
 
+    @with_job("bandcamp", item_ident)
     def _process_item(self, item: Dict[str, Any]):
         """Process a single item (album or track)"""
         try:
@@ -429,7 +435,10 @@ class BandcampWorker:
             )
             if entity_type == 'album':
                 # Expected track count for the Album Completeness repair job.
-                set_expected_track_count(conn, entity_id, result.get('total_tracks'))
+                set_expected_track_count(
+                    conn, entity_id, result.get('total_tracks'),
+                    source='bandcamp', provider_id=bandcamp_url,
+                )
             record_attempt(conn, entity_type=entity_type, entity_id=entity_id,
                            service='bandcamp', status='matched')
             conn.commit()

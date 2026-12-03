@@ -151,8 +151,9 @@ def test_a_different_show_is_refused_by_title(api):
     resp = api.post("/api/video/downloads/search/start", json={
         "scope": "episode", "title": "Shuriken School", "season": 1, "episode": 6,
         "source": "usenet", "tmdb_id": 14})
-    row = _by_title(resp)[LOVE_LOWER]
-    assert row["accepted"] is False and "Wrong title" in row["rejected"]
+    # another show is never this one: left out of the list and counted (#2399)
+    assert LOVE_LOWER not in _by_title(resp)
+    assert resp.get_json()["other_titles"] == 1
 
 
 def test_basic_search_without_an_id_is_left_alone(api, engine):
@@ -195,10 +196,14 @@ def test_strategies_add_one_text_query_per_other_name_and_stay_bounded():
     from core.video.prowlarr_search import build_strategies
     base = build_strategies("episode", "L'amour sous couverture", season=1, episode=6, tvdb_id=9)
     more = build_strategies("episode", "L'amour sous couverture", season=1, episode=6, tvdb_id=9,
-                            alt_titles=["Love in Disguise", "나의 유죄인간", "Amor disfrazado"])
+                            alt_titles=["Love in Disguise", "나의 유죄인간", "Amor disfrazado",
+                                        "Liebe in Verkleidung", "Amore travestito"])
     extra = more[len(base):]
+    # english, original and up to two regional names (#2367); the rest are cut
     assert extra == [("search", "Love in Disguise S01E06", []),
-                     ("search", "나의 유죄인간 S01E06", [])]
+                     ("search", "나의 유죄인간 S01E06", []),
+                     ("search", "Amor disfrazado S01E06", []),
+                     ("search", "Liebe in Verkleidung S01E06", [])]
     # a name that is the primary again adds nothing
     assert build_strategies("season", "Dexter", season=2, alt_titles=["dexter"]) == \
         build_strategies("season", "Dexter", season=2)

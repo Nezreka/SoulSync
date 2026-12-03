@@ -18,6 +18,7 @@ from core.metadata.release_dates import discogs_release_date
 from typing import List, Dict, Any, Optional
 from dataclasses import dataclass
 from functools import wraps
+from core.outage import blocked as outage_blocked, guard_session
 from core.http_error_status import http_error_status
 from utils.logging_config import get_logger
 
@@ -38,6 +39,9 @@ def rate_limited(func):
     def wrapper(*args, **kwargs):
         global _last_api_call_time
 
+        # paused: no slot to wait for, the request inside fails at once
+        if outage_blocked('discogs'):
+            return func(*args, **kwargs)
         interval = MIN_API_INTERVAL_AUTH if _is_authenticated else MIN_API_INTERVAL
 
         with _api_call_lock:
@@ -500,6 +504,7 @@ class DiscogsClient:
             'User-Agent': 'SoulSync/2.2 +https://github.com/Nezreka/SoulSync',
             'Accept': 'application/json',
         })
+        guard_session(self.session, 'discogs')
 
         # Load token from config or parameter
         self.token = token

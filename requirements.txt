@@ -76,6 +76,12 @@ lrclibapi==0.3.1
 # Audio fingerprinting for download verification
 pyacoustid==1.3.1
 
+# Song identification (the Search bar's listen button): Shazam's public
+# recognition endpoint, no key or account. Runtime-optional — the listen
+# routes answer 503 with the reason when this or ffmpeg is missing, so an
+# in-place upgrade that skips it loses only that button.
+shazamio==0.9.0
+
 # WebSocket client for Hydrabase connection
 websocket-client==1.9.0
 
@@ -101,3 +107,13 @@ websockets>=12  # required by SpotipyFree/spotapi, not pulled in automatically
 # RUNTIME -- core/library/folder_watch.py checks every folder on a timer
 # without it. ~80 KB, no dependencies.
 watchdog==6.0.0
+
+# AI subtitles: whisper speech-to-text on this server (CTranslate2, int8 on the
+# CPU; silero VAD runs on the onnxruntime above). Models are NOT in the image:
+# they download to the data volume from Settings (75 MB to 1.6 GB each).
+# Adds about 250 MB installed (ctranslate2, PyAV, tokenizers, huggingface-hub).
+# For an NVIDIA GPU build the image with --build-arg WHISPER_CUDA=1 (the :cuda tag).
+faster-whisper==1.2.1
+# Subtitle timing fix (opt-in auto-sync): ffsubsync, MIT, offline. Pulls
+# webrtcvad-wheels (prebuilt for amd64 and arm64, no compiler needed).
+ffsubsync==0.5.1

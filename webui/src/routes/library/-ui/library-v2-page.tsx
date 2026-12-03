@@ -219,6 +219,7 @@ import { AppearsOnSection } from '../../artist-detail/-ui/appears-on-section';
 import { ArtistVideosSection } from '../../artist-detail/-ui/artist-videos-section';
 import { ConcertsSection } from '../../artist-detail/-ui/concerts-section';
 import { DiscographyModal } from '../../artist-detail/-ui/discography-modal';
+import { NewsSection } from '../../artist-detail/-ui/news-section';
 import { ReassignModal } from '../../artist-detail/-ui/reassign-modal';
 import { ReidentifyModal } from '../../artist-detail/-ui/reidentify-modal';
 import { SimilarArtistsSection } from '../../artist-detail/-ui/similar-artists-section';
@@ -255,6 +256,7 @@ import {
   historyTree,
   summarizeRecentHistory,
 } from './history-groups';
+import { HolidayFlag } from './holiday-flag';
 import { InteractiveSearchModal } from './interactive-search';
 import { ArtistBulkBar, SelectBox, useArtistSelection, type ArtistSelection } from './library-bulk';
 import bulkStyles from './library-bulk.module.css';
@@ -2620,6 +2622,11 @@ export function ArtistSettingsModal({
               onPreviewRetag={onPreviewRetag}
             />
             <ArtistSettingsIdentity artist={artist} watchlist={watchlist} />
+            {canWrite ? (
+              <div className={styles.metadataEditGrid}>
+                <HolidayFlag entity="artist" id={artist.id} />
+              </div>
+            ) : null}
             <AudiobookRouteSetting name={artist.name} />
           </aside>
         </div>
@@ -2944,6 +2951,13 @@ type AlbumDetailTab = 'quality' | 'metadata';
 
 function AlbumDetailModal({ album, onClose }: { album: AlbumDetailTarget; onClose: () => void }) {
   const [tab, setTab] = useState<AlbumDetailTab>('quality');
+  // #2316: a profile change keeps the window open (to go on to the metadata),
+  // so the profile shown is the album's own, read fresh after each save
+  const fresh = useQuery(libraryV2AlbumQueryOptions(album.id, { resolve: true })).data;
+  const profileId = fresh?.quality_profile?.id ?? album.quality_profile_id;
+  const profileSource = fresh?.quality_profile_source ?? album.quality_profile_source;
+  const profileExplicit = fresh?.quality_profile_explicit ?? album.quality_profile_explicit;
+  const [savedNote, setSavedNote] = useState(false);
   // #2210: a member reads the album's details; changing them is the admin's
   const canWrite = useLibraryV2CanWrite();
   return (
@@ -2969,15 +2983,22 @@ function AlbumDetailModal({ album, onClose }: { album: AlbumDetailTarget; onClos
       </div>
       <div className={styles.tabBody}>
         {tab === 'quality' ? (
-          <QualityProfilePicker
-            entity="albums"
-            id={album.id}
-            currentProfileId={album.quality_profile_id}
-            currentProfileSource={album.quality_profile_source}
-            currentProfileExplicit={album.quality_profile_explicit}
-            onSaved={onClose}
-            readOnly={!canWrite}
-          />
+          <>
+            <QualityProfilePicker
+              entity="albums"
+              id={album.id}
+              currentProfileId={profileId}
+              currentProfileSource={profileSource}
+              currentProfileExplicit={profileExplicit}
+              onSaved={() => setSavedNote(true)}
+              readOnly={!canWrite}
+            />
+            {savedNote ? (
+              <p className={styles.muted} role="status">
+                Saved. The window stays open so you can check the metadata too.
+              </p>
+            ) : null}
+          </>
         ) : null}
         {tab === 'metadata' ? (
           canWrite ? (
@@ -3266,6 +3287,7 @@ function AlbumMetadataForm({
           {busy ? 'Saving…' : 'Save'}
         </button>
       </div>
+      <HolidayFlag entity="album" id={album.id} disabled={busy} />
     </div>
   );
 }
@@ -5537,6 +5559,7 @@ function AlbumIndexView() {
       letter: search.letter,
       source: search.source,
       review: search.review,
+      holiday: search.holiday,
     }),
   );
   const albums = albumsQuery.data?.albums ?? [];
@@ -5546,7 +5569,8 @@ function AlbumIndexView() {
     search.monitored !== 'all' ||
     search.letter !== 'all' ||
     Boolean(search.source) ||
-    Boolean(search.review);
+    Boolean(search.review) ||
+    Boolean(search.holiday);
 
   return (
     <div className={styles.page}>
@@ -5978,6 +6002,8 @@ function SongIndexView() {
           query={q}
           context={q ? `Songs matching "${q}"` : 'Your songs'}
           stale={songsQuery.isPlaceholderData}
+          search={search}
+          totalCount={pagination?.total_count ?? songs.length}
           onChanged={() => void songsQuery.refetch()}
         />
       )}
@@ -6765,6 +6791,11 @@ function AlbumDetailView({ albumId }: { albumId: number }) {
                     }
                   />
                 ) : null}
+                {/* #2287: the album's files below their quality profile, from
+                    the album's own page too */}
+                {album.tracks_present > 0 ? (
+                  <AlbumUpgradeButton albumId={album.id} albumTitle={album.title} />
+                ) : null}
                 <AlbumOverflowMenu
                   album={{
                     id: album.id,
@@ -6966,12 +6997,48 @@ export function shouldAutoFetchDiscography(params: {
  *  PROFILE_SECTIONS); a profile may change those without admin rights. */
 const PROFILE_SECTIONS = new Set(['artist_toolbar', 'artist_page']);
 
+/** The toolbar buttons that only show now and then, and when. */
+const TOOLBAR_BUTTON_NOTES: Partial<Record<ArtistToolbarButton, string>> = {
+  enhance_quality: 'when files can be upgraded',
+  review_lock: 'for admins, or once locked',
+  rename_hint: 'when files would move',
+};
+
+/** what a section is, under its name in View Settings */
+const SECTION_HINTS: Partial<Record<LibraryViewSection, string>> = {
+  your_plays: 'Your plays of this artist, month by month',
+  most_played: 'Their songs you play most',
+};
+
 /** View Settings' artist page part, kept per profile: which toolbar buttons
- *  show, which header an artist opens with, what My Library shows below the
- *  releases and whether tracks offer Add to playlist. Each pick saves at once. */
+ *  show, which header an artist opens with, which sections My Library and
+ *  Discovery show and whether tracks offer Add to playlist. Each pick saves
+ *  at once. */
 function ArtistPageOptions({ prefs }: { prefs: LibraryV2UiPreferences | undefined }) {
   const mutation = useUiPreferencesMutation();
   const addToPlaylist = prefs?.artist_page?.add_to_playlist !== false;
+  const sectionGroup = (
+    view: 'library_sections' | 'discovery_sections',
+    title: string,
+    hint: string,
+  ) => (
+    <SettingsGroup title={title} hint={hint}>
+      <div className={ls.rows} role="group" aria-label={`${title} sections`}>
+        {Object.entries(LIBRARY_VIEW_SECTIONS).map(([key, label]) => {
+          const checked = prefs?.artist_page?.[view]?.[key as LibraryViewSection] !== false;
+          return (
+            <SwitchRow
+              key={key}
+              label={label}
+              sub={SECTION_HINTS[key as LibraryViewSection]}
+              checked={checked}
+              onChange={() => mutation.mutate({ artist_page: { [view]: { [key]: !checked } } })}
+            />
+          );
+        })}
+      </div>
+    </SettingsGroup>
+  );
   const headerChoice = (key: 'header' | 'header_elsewhere', label: string) => {
     const current = prefs?.artist_page?.[key] ?? 'rich';
     return (
@@ -7008,12 +7075,13 @@ function ArtistPageOptions({ prefs }: { prefs: LibraryV2UiPreferences | undefine
         <div className={ls.toolbar}>
           {Object.entries(ARTIST_TOOLBAR_BUTTONS).map(([key, label]) => {
             const checked = prefs?.artist_toolbar?.[key as ArtistToolbarButton] !== false;
+            const note = TOOLBAR_BUTTON_NOTES[key as ArtistToolbarButton];
             return (
               <ChipCheck
                 key={key}
                 label={label}
-                note={key === 'enhance_quality' ? 'when files can be upgraded' : undefined}
-                title={key === 'enhance_quality' ? 'Shown when files can be upgraded' : undefined}
+                note={note}
+                title={note ? `Shown ${note}` : undefined}
                 checked={checked}
                 onChange={() => mutation.mutate({ artist_toolbar: { [key]: !checked } })}
               />
@@ -7031,40 +7099,21 @@ function ArtistPageOptions({ prefs }: { prefs: LibraryV2UiPreferences | undefine
         </div>
       </SettingsGroup>
       <div className={ls.cols2}>
-        <SettingsGroup
-          title="My Library"
-          hint="What an artist's My Library view shows below its releases. Discovery shows them all."
-        >
-          <div className={ls.rows}>
-            {Object.entries(LIBRARY_VIEW_SECTIONS).map(([key, label]) => {
-              const checked =
-                prefs?.artist_page?.library_sections?.[key as LibraryViewSection] !== false;
-              return (
-                <SwitchRow
-                  key={key}
-                  label={label}
-                  checked={checked}
-                  onChange={() =>
-                    mutation.mutate({ artist_page: { library_sections: { [key]: !checked } } })
-                  }
-                />
-              );
-            })}
-          </div>
-        </SettingsGroup>
-        <SettingsGroup
-          title="Track actions"
-          hint="The buttons next to search in the track table's Actions column."
-        >
-          <div className={ls.rows}>
-            <SwitchRow
-              label="Add to playlist"
-              checked={addToPlaylist}
-              onChange={() => mutation.mutate({ artist_page: { add_to_playlist: !addToPlaylist } })}
-            />
-          </div>
-        </SettingsGroup>
+        {sectionGroup('library_sections', 'My Library', "What an artist's My Library view shows.")}
+        {sectionGroup('discovery_sections', 'Discovery', 'What the Discovery view shows.')}
       </div>
+      <SettingsGroup
+        title="Track actions"
+        hint="The buttons next to search in the track table's Actions column."
+      >
+        <div className={ls.rows}>
+          <SwitchRow
+            label="Add to playlist"
+            checked={addToPlaylist}
+            onChange={() => mutation.mutate({ artist_page: { add_to_playlist: !addToPlaylist } })}
+          />
+        </div>
+      </SettingsGroup>
     </>
   );
 }
@@ -8894,6 +8943,7 @@ function ProviderArtistView({
               artistName={artistName}
               mbid={String(info?.musicbrainz_id || (source === 'musicbrainz' ? providerId : ''))}
             />
+            <NewsSection artistName={artistName} />
           </>
         )}
       </div>
@@ -9156,11 +9206,11 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
   const artist = artistQuery.data;
   const back = useArtistBack(artist?.name);
   const openArtist = useOpenArtist();
-  // My Library shows what View Settings leaves on, Discovery all of it. A
-  // section waits for the preferences, it was loaded and then taken away
+  // each view shows what View Settings leaves on for it. A section waits for
+  // the preferences, it was loaded and then taken away
+  const sectionsKey = releasesMode === 'all' ? 'discovery_sections' : 'library_sections';
   const showSection = (key: LibraryViewSection) =>
-    releasesMode === 'all' ||
-    (!viewPrefs.isPending && viewPrefs.data?.artist_page?.library_sections?.[key] !== false);
+    !viewPrefs.isPending && viewPrefs.data?.artist_page?.[sectionsKey]?.[key] !== false;
   const showSimilar = showSection('similar_artists');
   // in both views, the way dev's artist page always ended on similar artists.
   // it runs once the page is up: the loader fills a section it finds in the DOM
@@ -9573,27 +9623,33 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
                         onClick={() => setShowArtistSettings(true)}
                       />,
                     ],
+                    [
+                      'review_lock',
+                      <ReviewLockButton
+                        entity="artist"
+                        id={artistId}
+                        name={artist.name}
+                        variant="toolbar"
+                      />,
+                    ],
+                    [
+                      'rename_hint',
+                      // #2141: what Preview rename would change, without opening it
+                      renameCheck.total > 0 ? (
+                        <ActionButton
+                          icon="folder"
+                          label={`${renameCheck.total} to rename`}
+                          title={renameHintTitle(renameCheck.total)}
+                          onClick={() => setShowReorganizeAll(true)}
+                        />
+                      ) : null,
+                    ],
                   ] as const
                 )
                   .filter(([id]) => toolbarButtons?.[id] !== false)
                   .map(([id, action]) => (
                     <Fragment key={id}>{action}</Fragment>
                   ))}
-                <ReviewLockButton
-                  entity="artist"
-                  id={artistId}
-                  name={artist.name}
-                  variant="toolbar"
-                />
-                {/* #2141: what Preview rename would change, without opening it */}
-                {renameCheck.total > 0 ? (
-                  <ActionButton
-                    icon="folder"
-                    label={`${renameCheck.total} to rename`}
-                    title={renameHintTitle(renameCheck.total)}
-                    onClick={() => setShowReorganizeAll(true)}
-                  />
-                ) : null}
                 <ArtistToolsMenu
                   onViewSettings={() => setShowViewSettings(true)}
                   artistId={artistId}
@@ -9694,7 +9750,12 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
             </header>
           )}
 
-          <ArtistYourPlays artistId={artistId} artistName={artist.name} />
+          <ArtistYourPlays
+            artistId={artistId}
+            artistName={artist.name}
+            plays={showSection('your_plays')}
+            mostPlayed={showSection('most_played')}
+          />
 
           <div ref={heroSentinelRef} className={styles.heroSentinel} aria-hidden="true" />
           <div className={styles.releasesBar}>
@@ -9858,41 +9919,26 @@ function ArtistDetailView({ artistId }: { artistId: number }) {
             </>
           )}
           {releasesMode === 'all' ? (
-            <>
-              <div className={styles.musicVideosPanel}>
-                <ArtistVideosSection artistName={artist.name} />
-              </div>
-              <AppearsOnSection
-                artistId={artist.id}
-                artistName={artist.name}
-                onOpenAlbum={(a) =>
-                  void navigate({ search: (p) => ({ ...p, album: Number(a.id) }) })
-                }
-                onOpenArtist={(id) => openArtist(Number(id))}
-              />
-              <SimilarArtistsSection />
-            </>
-          ) : (
-            <>
-              {/* the artist's tracks on other artists' releases are in the
-                  library too: a featured artist's My Library was empty */}
-              <AppearsOnSection
-                artistId={artist.id}
-                artistName={artist.name}
-                onOpenAlbum={(a) =>
-                  void navigate({ search: (p) => ({ ...p, album: Number(a.id) }) })
-                }
-                onOpenArtist={(id) => openArtist(Number(id))}
-              />
-              {showSimilar ? <SimilarArtistsSection /> : null}
-            </>
-          )}
+            <div className={styles.musicVideosPanel}>
+              <ArtistVideosSection artistName={artist.name} />
+            </div>
+          ) : null}
+          {/* in both views: the artist's tracks on other artists' releases are
+              in the library too, a featured artist's My Library was empty */}
+          <AppearsOnSection
+            artistId={artist.id}
+            artistName={artist.name}
+            onOpenAlbum={(a) => void navigate({ search: (p) => ({ ...p, album: Number(a.id) }) })}
+            onOpenArtist={(id) => openArtist(Number(id))}
+          />
+          {showSimilar ? <SimilarArtistsSection /> : null}
           {showSection('concerts') ? (
             <ConcertsSection
               artistName={artist.name}
               mbid={String(artist.provider_ids?.musicbrainz ?? '')}
             />
           ) : null}
+          {showSection('concerts') ? <NewsSection artistName={artist.name} /> : null}
           {modalAction && INTERACTIVE_RE.test(modalAction.action) ? (
             <InteractiveSearchModal
               initialQuery={buildSearchQuery(artist.name, modalAction.action, modalAction.entity)}
@@ -14290,6 +14336,7 @@ function TrackMetadataForm({ track, onSaved }: { track: LibraryV2Track; onSaved:
           {busy ? 'Saving…' : 'Save'}
         </button>
       </div>
+      {track.id != null ? <HolidayFlag entity="track" id={track.id} disabled={busy} /> : null}
     </div>
   );
 }

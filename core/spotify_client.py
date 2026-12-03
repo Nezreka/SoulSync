@@ -7,6 +7,7 @@ import threading
 from functools import wraps
 from dataclasses import dataclass
 from core.http_error_status import http_error_status
+from core.outage import blocked as outage_blocked, guard_session, is_paused_error
 from utils.logging_config import get_logger
 from core.settings import config_manager
 from core.metadata.artist_album_cache import get_cached_artist_album_items, store_artist_album_items
@@ -413,6 +414,9 @@ def rate_limited(func):
         # returns False and iTunes fallback logic can execute.
         if _is_globally_rate_limited():
             return func(*args, **kwargs)
+        # paused for an outage: same idea, the call inside fails at once
+        if outage_blocked('spotify'):
+            return func(*args, **kwargs)
 
         max_retries = 5
 
@@ -441,6 +445,8 @@ def rate_limited(func):
             except SpotifyRateLimitError:
                 raise  # Don't retry our own ban errors
             except Exception as e:
+                if is_paused_error(e):
+                    raise  # paused, a retry would only wait
                 error_str = str(e).lower()
                 status = http_error_status(e)
                 is_rate_limit = (status == 429 if status is not None
@@ -617,6 +623,8 @@ class Playlist:
     collaborative: bool
     tracks: List[Track]
     total_tracks: int
+    # #2279: the playlist's own poster, biggest first in spotify's list
+    image_url: Optional[str] = None
     
     @classmethod
     def from_spotify_playlist(cls, playlist_data: Dict[str, Any], tracks: List[Track]) -> 'Playlist':
@@ -628,7 +636,9 @@ class Playlist:
             public=playlist_data['public'],
             collaborative=playlist_data['collaborative'],
             tracks=tracks,
-            total_tracks=(playlist_data.get('tracks') or playlist_data.get('items') or {}).get('total', 0)
+            total_tracks=(playlist_data.get('tracks') or playlist_data.get('items') or {}).get('total', 0),
+            image_url=next((i.get('url') for i in (playlist_data.get('images') or [])
+                            if isinstance(i, dict) and i.get('url')), None),
         )
 
 def describe_spotify_unavailable(*, configured: bool, rate_limited: bool,
@@ -863,6 +873,7 @@ class SpotifyClient:
             )
             
             self.sp = spotipy.Spotify(auth_manager=auth_manager, retries=0, requests_timeout=15)
+            guard_session(getattr(self.sp, '_session', None), 'spotify')
             # retries=0: prevent spotipy from sleeping for Retry-After duration on 429s
             # (can be hours). Our rate_limited decorator + global ban handle retries instead.
             # requests_timeout=15: prevent any single request from hanging indefinitely.

@@ -686,16 +686,26 @@ def make_preview(
     show_name: bool = True,
     base_dir: Optional[str] = None,
     http_get: Optional[Callable[..., Any]] = None,
+    style: str = "local",
 ) -> Dict[str, Any]:
-    """generate one image and park it as this playlist's preview. nothing on
-    the playlist changes until apply_preview."""
-    vibe = collect_vibe(db, playlist)
-    prompt = build_prompt(vibe, attempt)
-    raw = generate_image(prompt, api_key=api_key, http_get=http_get)
-    try:
-        data = up._encode_cover(raw)
-    except up.UserPlaylistError:
-        raise CoverArtError("Pollinations sent back something that isn't an image. Try again.") from None
+    """make one cover and park it as this playlist's preview. nothing on the
+    playlist changes until apply_preview. ``local`` (the default) is made here
+    from the playlist's own album art; ``ai`` asks pollinations"""
+    if style != "ai":
+        from core.playlists import local_cover
+        try:
+            data = up._encode_cover(local_cover.render(db, playlist))
+        except up.UserPlaylistError:
+            raise CoverArtError("Couldn't make a cover from the album art. Try the AI image.") from None
+        vibe, prompt = None, None
+    else:
+        vibe = collect_vibe(db, playlist)
+        prompt = build_prompt(vibe, attempt)
+        raw = generate_image(prompt, api_key=api_key, http_get=http_get)
+        try:
+            data = up._encode_cover(raw)
+        except up.UserPlaylistError:
+            raise CoverArtError("Pollinations sent back something that isn't an image. Try again.") from None
     try:
         _write(raw_preview_path(playlist['id'], base_dir), data)
         _render_preview(playlist, data, show_name, base_dir)
@@ -708,6 +718,7 @@ def make_preview(
         'prompt': prompt,
         'keyed': bool((api_key or '').strip()),
         'show_name': bool(show_name),
+        'style': 'ai' if style == 'ai' else 'local',
     }
 
 
@@ -726,11 +737,7 @@ def apply_preview(db: Any, playlist: Dict[str, Any], *, base_dir: Optional[str] 
     except OSError:
         pass
     url = up.cover_url(playlist['id'])
-    if up.is_user_playlist(playlist):
-        ok = db.set_mirrored_playlist_image_url(playlist['id'], url, profile_id=playlist.get('profile_id'))
-    else:
-        ok = db.set_mirrored_playlist_custom_cover(playlist['id'], url, profile_id=playlist.get('profile_id'))
-    if not ok:
+    if not db.set_mirrored_playlist_custom_cover(playlist['id'], url, profile_id=playlist.get('profile_id')):
         raise RuntimeError('could not save the cover')
     return url
 

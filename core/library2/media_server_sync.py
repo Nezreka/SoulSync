@@ -304,6 +304,62 @@ def upsert_album(cursor, *, server_source: str, server_id: str, artist_id: int,
     return album_id
 
 
+def _file_name(path: Any) -> str:
+    return str(path or "").replace("\\", "/").rsplit("/", 1)[-1].casefold()
+
+
+def owned_track_by_file_twin(cursor, file_path: Any, file_size: Any, *,
+                             owner_sql: str = "", owner_params: tuple = ()) -> Optional[int]:
+    """the one owned track whose live file has this file's name and byte size.
+
+    the media server reports a file by ITS path, and that is often not the
+    path SoulSync holds: the server sees a different mount of the same folder
+    (a container's /music for SoulSync's /app/Transfer), or a path mapping
+    was never set. the exact-path match then fails, the track is recognised
+    only if its album, title and track number all line up, and when they
+    don't the song SoulSync owns is never tied to the server's copy: it is in
+    the library, plays in SoulSync, and is left out of every playlist pushed
+    to the server (#2288, #2290).
+
+    a file's name and exact size name the file itself, whatever folder it is
+    reached through. None unless exactly one track answers: two copies of one
+    file are a question, not an answer."""
+    name = _file_name(file_path)
+    try:
+        size = int(file_size or 0)
+    except (TypeError, ValueError):
+        size = 0
+    if not name or size <= 0:
+        return None
+    rows = cursor.execute(
+        "SELECT f.track_id, f.path FROM lib2_track_files f "
+        "WHERE f.size=? AND f.track_id IS NOT NULL "
+        "AND COALESCE(f.file_state,'active')='active' "
+        "AND f.path IS NOT NULL AND TRIM(f.path)<>'' " + owner_sql + " LIMIT 50",
+        (size, *owner_params)).fetchall()
+    # ...but only another VIEW of a file, never a second file. a path that is
+    # on this machine's disk is a file in its own right: the same song on two
+    # releases is two files of one name and one size, and the second was
+    # taken for the first, so two releases of a name shared an album (#1299).
+    # the twin rule is for a path that can't be opened from here (the media
+    # server's mount), or one that opens the very same file.
+    import os
+    given = str(file_path or "")
+    given_exists = bool(given) and os.path.isfile(given)
+
+    def another_view(stored: str) -> bool:
+        if not given_exists:
+            return True
+        try:
+            return os.path.isfile(stored) and os.path.samefile(given, stored)
+        except OSError:
+            return False
+
+    tracks = {int(row[0]) for row in rows
+              if _file_name(row[1]) == name and another_view(str(row[1] or ""))}
+    return tracks.pop() if len(tracks) == 1 else None
+
+
 def upsert_track(cursor, *, server_source: str, server_id: str, album_id: int,
                  artist_id: int, title: str, track_number=None, disc_number=None,
                  duration=None, track_artist: Optional[str] = None,
@@ -326,6 +382,11 @@ def upsert_track(cursor, *, server_source: str, server_id: str, album_id: int,
             "SELECT t.id FROM lib2_tracks t JOIN lib2_track_files f ON f.track_id=t.id"
             " WHERE f.path=? AND f.file_state='active' LIMIT 1", (file_path,)
         ).fetchone() if file_path else None
+    if row is None:
+        # the same file under another path (owned_track_by_file_twin)
+        twin = owned_track_by_file_twin(cursor, file_path, file_size)
+        if twin is not None:
+            row = (twin,)
     if row is None:
         candidates = cursor.execute(
             "SELECT id FROM lib2_tracks"
@@ -445,6 +506,43 @@ def _library_folders_visible(roots: Dict[str, int], path: Optional[str] = None) 
     return any(os.path.isdir(prefix) for prefix in roots)
 
 
+def identity_from_folders(path: str, roots: Dict[str, int]) -> Dict[str, Any]:
+    """Who an untagged file is, from where it sits under a library folder:
+    ``<root>/Artist/Album/01 - Title.flac``. The album folder may repeat the
+    artist and carry a year ("Jimi Hendrix - Both Sides of the Sky",
+    "Gorillaz - 2026 The Mountain"). Empty when the file isn't two folders
+    deep under a root: then there is no artist folder to trust."""
+    import re
+    from core.imports.filename import parse_filename_metadata
+    text = str(path or "")
+    best = max((p for p in roots if text.startswith(p)), key=len, default=None)
+    # no root claims it (a watched folder the roots table doesn't list): the
+    # scan only walks library folders, so the last three parts still read
+    # Artist/Album/file
+    rest = text[len(best):] if best is not None else text
+    parts = [x for x in re.split(r"[\\/]", rest) if x]
+    if best is None:
+        parts = parts[-3:]
+    if len(parts) < 3:
+        return {}
+    artist, album = parts[-3].strip(), parts[-2].strip()
+    if album.lower().startswith(artist.lower() + " - "):
+        album = album[len(artist) + 3:].strip()
+    year = None
+    m = re.match(r"^\(?(\d{4})\)?\s+(.+)$", album)
+    if m:
+        year, album = m.group(1), m.group(2).strip()
+    meta = parse_filename_metadata(parts[-1])
+    title = (meta.get("title") or "").strip()
+    if not artist or not album or not title:
+        return {}
+    info: Dict[str, Any] = {"name": title, "artist": artist, "album": album,
+                            "track_number": meta.get("track_number"), "disc_number": None}
+    if year:
+        info["year"] = year
+    return info
+
+
 def adopt_scanned_file(cursor, path: Optional[str], server_path: Optional[str],
                        server_source: str, server_info: Optional[Dict[str, Any]] = None) -> bool:
     """Bring a listed file the catalogue lacks in through the import writer.
@@ -475,6 +573,13 @@ def adopt_scanned_file(cursor, path: Optional[str], server_path: Optional[str],
         # music you own: the server listing it is how dev's library knew it
         from core.library2 import tag_cache
         tags = tag_cache.read_tag_snapshot(path)
+        # a file that isn't audio (0 bytes, a download cut off by a disk error)
+        # stays out: adopted, it became a song by "Unknown Artist" (Nov 29,
+        # two dead Jimi Hendrix files from a 2024 download)
+        if tags.get("error"):
+            logger.warning("%s scan left out %s: not playable audio (%s)",
+                           server_source, path, tags["error"])
+            return False
         artist = tags.get("album_artist") or tags.get("artist")
         track_info = {"name": tags.get("title"), "artist": artist, "album": tags.get("album"),
                       "track_number": tags.get("track_number"),
@@ -485,6 +590,15 @@ def adopt_scanned_file(cursor, path: Optional[str], server_path: Optional[str],
             from core.library.release_identity import read_release_identity
             track_info["year"] = tags.get("year")
             track_info["release_mbid"] = read_release_identity(path)[0] or None
+        else:
+            # untagged audio: the folders say who it is (Artist/Album/01 - Title,
+            # the layout every library tool writes). no artist folder, no guess:
+            # a scan never invents "Unknown Artist"
+            track_info = identity_from_folders(path, roots)
+            if not track_info:
+                logger.warning("%s scan left out %s: no artist or title in its tags or its folders",
+                               server_source, path)
+                return False
     elif (server_info and server_info.get("name") and server_info.get("artist")
           and not _library_folders_visible(roots, path)):
         # the media server is on another machine: SoulSync can't open its

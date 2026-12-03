@@ -34,6 +34,7 @@ import { MusicNaming, PodcastImport, PodcastNaming } from '../library-organizati
 import { MusicImport, MusicTags } from '../library-processing';
 import { VideoFolders } from '../library-video-folders';
 import { VideoImport, VideoNaming, VideoSubtitles, VideoTags } from '../library-video-organization';
+import { VideoTitlesCard } from '../library-video-prefs';
 
 const TAB = 'library';
 
@@ -61,7 +62,13 @@ const PAGES: Record<string, Partial<Record<Media, { body: Part; say: string }>>>
     audiobooks: { body: AudiobookNaming, say: 'Saves with the page.' },
     podcasts: { body: PodcastNaming, say: 'Saves with the page.' },
     video: {
-      body: () => <VideoNaming />,
+      // which title the library shows sits with the names (#2407)
+      body: () => (
+        <>
+          <VideoTitlesCard />
+          <VideoNaming />
+        </>
+      ),
       say: 'A template saves when you leave it; a pick saves at once.',
     },
   },
@@ -171,7 +178,7 @@ export function LibraryPage({ store }: SettingsTabProps) {
   }, [here, view]);
 
   return (
-    <div data-stg-new={TAB} hidden={!here}>
+    <div data-stg-new={TAB} className={s.readable} hidden={!here}>
       {['folders', 'naming', 'tags', 'import'].map((key) => (
         <ViewPanel key={key} tab={TAB} view={key} open={view === key}>
           <KindPage

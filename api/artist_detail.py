@@ -1435,6 +1435,122 @@ def _push_album_poster(album_id, image_bytes):
         return False
 
 
+def _current_image_url(db, kind, entity_id):
+    """the image address the library has now, before a pick replaces it"""
+    table = {'album': 'lib2_albums', 'artist': 'lib2_artists'}[kind]
+    try:
+        with db._get_connection() as conn:
+            row = conn.execute(f"SELECT image_url FROM {table} WHERE id = ?", (entity_id,)).fetchone()  # noqa: S608
+        return row[0] if row else None
+    except Exception:  # noqa: BLE001 - only the revert misses it
+        return None
+
+
+def _push_artist_poster(artist_id, artist_name, image_bytes):
+    """the artist photo to the active media server (plex/jellyfin; navidrome
+    reads artist.jpg). best effort: True when the server took it"""
+    if not image_bytes or not media_server_engine:
+        return False
+    try:
+        active = config_manager.get_active_media_server()
+        client = media_server_engine.client(active)
+        if client and hasattr(client, 'update_artist_poster'):
+            server_artist = None
+            if hasattr(client, '_search_artists_by_name'):        # Plex
+                matches = client._search_artists_by_name(title=artist_name, limit=1)
+                server_artist = matches[0] if matches else None
+            elif hasattr(client, 'get_artist_by_id'):             # Jellyfin
+                server_artist = client.get_artist_by_id(str(artist_id))
+            if server_artist is not None:
+                return bool(client.update_artist_poster(server_artist, image_bytes))
+    except Exception as exc:
+        logger.warning("[set-artist-art] server poster update failed: %s", exc)
+    return False
+
+
+def _revert_art(kind, entity_id):
+    """the original back: its files in their folders, on the media server,
+    and the art handed back to the server (both kinds of lock off)"""
+    from core.library import art_backup
+    db = get_database()
+    done = art_backup.restore(db, kind, entity_id)
+    if done is None:
+        return jsonify({"error": "There's no original kept for this one"}), 404
+    table = {'album': 'lib2_albums', 'artist': 'lib2_artists'}[kind]
+    with db._get_connection() as conn:
+        conn.execute(f"UPDATE {table} SET image_url = COALESCE(?, image_url), art_locked = 0, "  # noqa: S608
+                     f"updated_at = CURRENT_TIMESTAMP WHERE id = ?", (done.get("image_url"), entity_id))
+        try:
+            from core.library2.metadata_overrides import clear_field_override
+            from core.profile_context import get_current_profile_id
+            clear_field_override(conn, entity_type="release_group" if kind == 'album' else "artist",
+                                 entity_id=int(entity_id), field_name="image_url",
+                                 profile_id=get_current_profile_id())
+        except (ValueError, TypeError):
+            pass                        # a text id (a legacy server row): no library override
+        except Exception as exc:  # noqa: BLE001 - the file is back either way
+            logger.debug("[set-art] override clear skipped: %s", exc)
+        conn.commit()
+    try:
+        from core.library2.artwork import invalidate_artwork
+        invalidate_artwork(db, kind, int(entity_id))
+    except Exception as exc:  # noqa: BLE001 - a text id has no managed artwork
+        logger.debug("[set-art] artwork cache refresh skipped: %s", exc)
+    out = {}
+    if done.get("bytes"):
+        # the server's poster too (and the files again, without keeping a new copy)
+        out = (push_album_art_outbound(entity_id, done["bytes"], keep=False) if kind == 'album'
+               else push_artist_art_outbound(entity_id, done["bytes"], keep=False))
+    with _ART_OPTIONS_CACHE_LOCK:
+        _ART_OPTIONS_CACHE.pop((kind, entity_id), None)
+    logger.info("[set-art] %s %s back to its original art (%d folders)", kind, entity_id, len(done["restored"]))
+    return jsonify({"success": True, "image_url": done.get("image_url"), "restored": len(done["restored"]),
+                    "failed": done["failed"], "server_updated": bool(out.get("server_updated"))})
+
+
+@bp.route('/api/album/<album_id>/art/original', methods=['GET'])
+@requires("music.access")
+def album_art_original(album_id):
+    from core.library import art_backup
+    info = art_backup.original(get_database(), 'album', album_id)
+    return jsonify({"success": True, "kept": info is not None,
+                    "kept_at": (info or {}).get("kept_at"), "had_file": (info or {}).get("had_file")})
+
+
+@bp.route('/api/album/<album_id>/art/revert', methods=['POST'])
+@admin_only
+def revert_album_art(album_id):
+    """put back the cover the album had before the first pick"""
+    try:
+        return _revert_art('album', album_id)
+    except Exception as e:
+        logger.error("[set-art] revert failed for album %s: %s", album_id, e, exc_info=True)
+        return jsonify({"error": str(e)}), 500
+
+
+@bp.route('/api/artist/<artist_id>/art/original', methods=['GET'])
+@requires("music.access")
+def artist_art_original(artist_id):
+    from core.library import art_backup
+    info = art_backup.original(get_database(), 'artist', str(artist_id or '').strip())
+    return jsonify({"success": True, "kept": info is not None,
+                    "kept_at": (info or {}).get("kept_at"), "had_file": (info or {}).get("had_file")})
+
+
+@bp.route('/api/artist/<artist_id>/art/revert', methods=['POST'])
+@admin_only
+def revert_artist_art(artist_id):
+    """put back the photo the artist had before the first pick"""
+    try:
+        artist_id = str(artist_id or '').strip()
+        if not artist_id:
+            return jsonify({"error": "Invalid artist id"}), 400
+        return _revert_art('artist', artist_id)
+    except Exception as e:
+        logger.error("[set-artist-art] revert failed for %s: %s", artist_id, e, exc_info=True)
+        return jsonify({"error": str(e)}), 500
+
+
 @bp.route('/api/album/<album_id>/art', methods=['POST'])
 @admin_only
 def set_album_art(album_id):
@@ -1463,6 +1579,7 @@ def set_album_art(album_id):
             return jsonify({"error": "That URL doesn't point to an image"}), 400
 
         db = get_database()
+        before = _current_image_url(db, 'album', album_id)
         if not db.set_album_thumb_url(album_id, url):
             return jsonify({"error": "Album not found"}), 404
 
@@ -1470,6 +1587,9 @@ def set_album_art(album_id):
 
         cover_written = False
         folder = _derive_album_folder(db, album_id)
+        # the cover the folder had before SoulSync touched it, kept once
+        from core.library import art_backup
+        art_backup.keep_original(db, 'album', album_id, [folder], 'cover.jpg', before)
         if folder:
             try:
                 cover_written = _write_cover_jpg(image_bytes, folder)
@@ -1634,7 +1754,7 @@ def _artist_track_paths_on_disk(db, albums, limit=None):
                     return
 
 
-def push_album_art_outbound(album_id, image_bytes) -> dict:
+def push_album_art_outbound(album_id, image_bytes, keep=True) -> dict:
     """a picked cover beyond SoulSync, as 3.6.1 did: the active server's
     poster, and cover.jpg in every folder of the album (Navidrome reads cover.*
     before embedded art). best effort; says what happened."""
@@ -1648,6 +1768,10 @@ def push_album_art_outbound(album_id, image_bytes) -> dict:
         db = get_database()
         with closing(db._get_connection()) as conn:
             folders = _album_folders(conn, config_manager, int(album_id))
+        if keep:
+            # what each folder had before SoulSync touched it, kept once
+            from core.library import art_backup
+            art_backup.keep_original(db, 'album', album_id, folders or [], 'cover.jpg')
         for folder in folders or []:
             try:
                 if folder and os.path.isdir(folder) and _write_cover_jpg(image_bytes, folder):
@@ -1683,7 +1807,7 @@ def _artist_server_id(artist_id, server_source):
         return None
 
 
-def push_artist_art_outbound(artist_id, image_bytes) -> dict:
+def push_artist_art_outbound(artist_id, image_bytes, keep=True) -> dict:
     """a picked artist photo beyond SoulSync, as 3.6.1 did: the active
     server's poster, artist.jpg in the artist's folder, and a Navidrome scan
     nudge. best effort; says what happened."""
@@ -1724,6 +1848,9 @@ def push_artist_art_outbound(artist_id, image_bytes) -> dict:
         if not artist_folder and next(iter(_artist_track_paths_on_disk(db, albums, limit=1)), None):
             out["disk_skipped"] = _NO_ARTIST_FOLDER
         if artist_folder:
+            if keep:
+                from core.library import art_backup
+                art_backup.keep_original(db, 'artist', artist_id, [artist_folder], 'artist.jpg')
             ok, detail = write_artist_jpg(artist_folder, image_bytes, overwrite=True)
             out["disk_written"] = bool(ok)
             if not ok:
@@ -1781,27 +1908,13 @@ def set_artist_art(artist_id):
         if image_bytes is not None and not _looks_like_image(image_bytes):
             return jsonify({"error": "That URL doesn't point to an image"}), 400
 
+        before = _current_image_url(db, 'artist', artist_id)
         if not db.set_artist_thumb_url(artist_id, url):
             return jsonify({"error": "Could not update artist"}), 500
 
         # 2. Active media server poster (Plex/Jellyfin have APIs; Navidrome's
         #    update_artist_poster is a documented no-op — disk write covers it).
-        server_updated = False
-        if image_bytes and media_server_engine:
-            try:
-                active = config_manager.get_active_media_server()
-                client = media_server_engine.client(active)
-                if client and hasattr(client, 'update_artist_poster'):
-                    server_artist = None
-                    if hasattr(client, '_search_artists_by_name'):        # Plex
-                        matches = client._search_artists_by_name(title=artist_name, limit=1)
-                        server_artist = matches[0] if matches else None
-                    elif hasattr(client, 'get_artist_by_id'):             # Jellyfin
-                        server_artist = client.get_artist_by_id(str(artist_id))
-                    if server_artist is not None:
-                        server_updated = bool(client.update_artist_poster(server_artist, image_bytes))
-            except Exception as exc:
-                logger.warning("[set-artist-art] server poster update failed: %s", exc)
+        server_updated = _push_artist_poster(artist_id, artist_name, image_bytes)
 
         # 3. artist.jpg on disk (Navidrome's mechanism) + scan nudge.
         disk_written = False
@@ -1816,6 +1929,9 @@ def set_artist_art(artist_id):
             if image_bytes and not artist_folder and next(
                     iter(_artist_track_paths_on_disk(db, albums, limit=1)), None):
                 disk_skipped = _NO_ARTIST_FOLDER
+            # the photo the folder had before SoulSync touched it, kept once
+            from core.library import art_backup
+            art_backup.keep_original(db, 'artist', artist_id, [artist_folder], 'artist.jpg', before)
             if artist_folder and image_bytes:
                 ok, detail = write_artist_jpg(artist_folder, image_bytes, overwrite=True)
                 disk_written = bool(ok)
@@ -2494,6 +2610,8 @@ def download_discography(artist_id):
                     track_profiles = quality_resolver(hint_artist, artist_source).for_release(
                         [album_id, resolved_album_id], tracks)
 
+                    own_release = bool(album.get('artists')) and track_artist_matches(
+                        album.get('artists'), hint_artist)
                     for track, track_profile in zip(tracks, track_profiles, strict=True):
                         track_name = track.get('name', '')
                         if not track_name:
@@ -2506,6 +2624,10 @@ def download_discography(artist_id):
                         # (cross-artist compilation / appears_on
                         # contamination). Keeps features.
                         if not track_artist_matches(track_artists, hint_artist) and not (
+                                # the artist's own release, every track led by
+                                # guests: 93 Empire's album is all theirs (#2300)
+                                own_release
+                        ) and not (
                                 # deezer's tracklist names only a track's first
                                 # artist; a co-main artist is on the album's or
                                 # the track's own credits (#2104)

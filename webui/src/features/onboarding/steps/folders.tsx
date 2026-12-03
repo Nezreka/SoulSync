@@ -57,6 +57,7 @@ export function FoldersStep() {
   const status = (row: FolderKey) => {
     const c = checks[row];
     if (!c) return <Chip tone="busy">Checking</Chip>;
+    if (c.state === 'ok' && c.note) return <Chip tone="warn">Needs a look</Chip>;
     if (c.state === 'ok')
       return (
         <Chip tone="ok">
@@ -152,6 +153,11 @@ export function FoldersStep() {
               {c && c.state === 'problem' ? (
                 <p className={s.error} role="alert">
                   {c.message}
+                </p>
+              ) : null}
+              {c && c.state !== 'problem' && c.note ? (
+                <p className={s.error} role="status">
+                  {c.note}
                 </p>
               ) : null}
               {theirs?.length && named ? (

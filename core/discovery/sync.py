@@ -350,6 +350,13 @@ async def _database_only_find_track(spotify_track, candidate_pool=None):
         except Exception as e:
             logger.debug("provider-id match failed: %s", e)
 
+        # an exact soundcloud upload is that one file: only the id-keyed legs
+        # above may answer, never a library track with the same names
+        from core.wishlist.soundcloud_exact import is_exact_id
+        if any(is_exact_id(_id) for _id in match_lookup_ids(spotify_track)):
+            logger.info(f"No id match for exact upload '{original_title}'; skipping the name matcher")
+            return None, 0.0
+
         # Try each artist, then the playlist's own names for them (#2222)
         for artist in (sync_artist_names(spotify_track) or spotify_track.artists):
             if isinstance(artist, str):
@@ -359,10 +366,14 @@ async def _database_only_find_track(spotify_track, candidate_pool=None):
             else:
                 artist_name = str(artist)
 
+            # #2331: the copy on the playlist's album wins
+            from core.discovery.album_pref import album_name as _album_name
+            _sync_album = _album_name(getattr(spotify_track, 'album', None)) or None
             db_track, confidence = db.check_track_exists(
                 original_title, artist_name,
                 confidence_threshold=0.80,
-                server_source=active_server
+                server_source=active_server,
+                prefer_album=_sync_album,
             )
 
             if not (db_track and confidence >= 0.80):
@@ -375,7 +386,8 @@ async def _database_only_find_track(spotify_track, candidate_pool=None):
                     if (_canon_title, _canon_artist) != (original_title, artist_name):
                         _alt_track, _alt_conf = db.check_track_exists(
                             _canon_title, _canon_artist,
-                            confidence_threshold=0.80, server_source=active_server)
+                            confidence_threshold=0.80, server_source=active_server,
+                            prefer_album=_sync_album)
                         if _alt_track and _alt_conf > confidence:
                             db_track, confidence = _alt_track, _alt_conf
                 except Exception as _canon_err:
@@ -514,9 +526,34 @@ def _sync_mirror_row(playlist_id, profile_id):
 
 def _sync_cover_is_users(playlist_id, profile_id) -> bool:
     """the cover is the user's own pick, so it pushes every sync: a user
-    playlist's, or a mirror's generated cover (custom_cover)."""
+    playlist's, a custom cover on any playlist (custom_cover), or a cover the
+    user just changed or restored that the server hasn't had yet (#2281)."""
     row = _sync_mirror_row(playlist_id, profile_id)
-    return bool(row) and (row.get('source') == 'soulsync' or bool(row.get('custom_cover')))
+    return bool(row) and (row.get('source') == 'soulsync' or bool(row.get('custom_cover'))
+                          or bool(row.get('cover_push_pending')))
+
+
+def _sync_cover_row_image(playlist_id, profile_id, passed):
+    """the cover to push. a caller can hand over the source's poster even when
+    the user put their own on (or restored it), so the row wins when there is one."""
+    row = _sync_mirror_row(playlist_id, profile_id)
+    if row and (row.get('source') == 'soulsync' or row.get('custom_cover')
+                or row.get('cover_push_pending')):
+        return row.get('image_url') or passed
+    return passed
+
+
+def _sync_cover_pushed(playlist_id) -> None:
+    mirror_id = _mirror_id_from_sync_id(playlist_id)
+    if mirror_id is None:
+        return
+    try:
+        from database.music_database import get_database
+        clear = getattr(get_database(), 'clear_mirrored_playlist_cover_push_pending', None)
+        if clear:
+            clear(mirror_id)
+    except Exception as e:
+        logger.debug("[PLAYLIST IMAGE] couldn't clear the push flag for %s: %s", mirror_id, e)
 
 
 def run_sync_task(*args, **kwargs):
@@ -784,6 +821,7 @@ def _run_sync_task(
         # one) so the check and the upload always agree, and default to "pre-existed"
         # on any error so an unverifiable case never stomps an existing cover.
         _playlist_preexisted = True
+        playlist_image_url = _sync_cover_row_image(playlist_id, profile_id, playlist_image_url)
         # Only probe when a cover might actually be pushed below (there IS a source
         # cover, and the mode isn't one that always preserves the existing image) —
         # otherwise the extra playlist-list call is wasted.
@@ -931,6 +969,7 @@ def _run_sync_task(
         elif playlist_image_url and _synced > 0 and _playlist_preexisted and not _cover_is_users:
             logger.info("[PLAYLIST IMAGE] playlist already existed — leaving its current cover untouched (#993)")
         elif playlist_image_url and _synced > 0:
+            ok = False
             try:
                 active_server = deps.config_manager.get_active_media_server()
                 logger.info(f"[PLAYLIST IMAGE] active_server={active_server}")
@@ -956,6 +995,8 @@ def _run_sync_task(
                     logger.info(f"[PLAYLIST IMAGE] Navidrome upload result: {ok}")
             except Exception as img_err:
                 logger.error(f"[PLAYLIST IMAGE] Exception: {img_err}")
+            if ok:
+                _sync_cover_pushed(playlist_id)
 
         # Record sync history completion with per-track data
         try:

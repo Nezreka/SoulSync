@@ -471,7 +471,8 @@ def file_request(body):
     # a "download right away" profile asking to get it: it lands now,
     # like an approval, unless the quality needs an OK first (then it is
     # a request like any other, same row, same Requests page)
-    straight = bool(body.get("get")) and not needs_ok and kind in ("movie", "show", "episode")
+    # a youtube video gets the same: it goes on the youtube wishlist now
+    straight = bool(body.get("get")) and not needs_ok and kind in ("movie", "show", "episode", "youtube")
     # already on its way (wishlisted, approved, downloading): a second ask
     # would only be a duplicate in the admin's queue (#2160). someone
     # else's ask still waiting is fine: this one joins it (the queue shows
@@ -485,7 +486,9 @@ def file_request(body):
     if straight:
         req = {"kind": kind, "tmdb_id": tmdb_id, "title": title, "year": year,
                "poster_url": poster_url, "monitor": monitor, "season_number": season,
-               "episode_number": episode}
+               "episode_number": episode, "youtube_id": youtube_id,
+               "channel_youtube_id": str(channel.get("youtube_id") or "").strip() or None,
+               "channel_title": str(channel.get("title") or "").strip()[:300] or None}
         if kind == "show":
             from core.video.anime_hint import note_show_wanted
             note_show_wanted(get_video_db, tmdb_id)

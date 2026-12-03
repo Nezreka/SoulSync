@@ -15,6 +15,10 @@ Type an artist, album, or track name and results appear in a categorized dropdow
 
 With nothing typed, the page offers browse tiles (Top trending, New releases and six genres). They show what's charting on Deezer right now (its public charts, no account needed, refreshed every few hours), with a genre tile blending its Deezer genres. When Deezer is off, unreachable or has nothing for a tile (Ambient has no Deezer genre), the tile falls back to what your own metadata sources know. Everything opens in the normal result cards, so preview and download work the same.
 
+## Paste a link
+
+Paste a Spotify, Apple Music, Deezer or MusicBrainz link (or a MusicBrainz id) into the search box and SoulSync opens that exact song, album or artist on its own service. A **song.link** or **album.link** link works too: SoulSync opens that page once, reads which song or album it is, and opens it on Spotify, Apple Music or Deezer, whichever you have set up. Only the pasted link is opened, and what it says is kept for an hour.
+
 ## Result categories
 
 - **In Your Library** — matches already in your collection, marked with ownership badges

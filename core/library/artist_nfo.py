@@ -18,6 +18,7 @@ artist folder (``Compilations/<Album>/track.mp3``) gets no nfo.
 """
 
 import os
+import re
 import threading
 import xml.etree.ElementTree as ET
 from typing import Tuple
@@ -27,6 +28,8 @@ from utils.logging_config import get_logger
 logger = get_logger("library.artist_nfo")
 
 ARTIST_NFO_FILENAME = "artist.nfo"
+_UUID_RE = re.compile(
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
 # Opt-in setting (default off) gating the automatic import-time write.
 # The explicit backfill repair job bypasses it via force=True.
@@ -155,25 +158,91 @@ def artist_folder_for_track(track_path: str, artist_name: str, cfg) -> str:
 
 
 _artwork_lock = threading.Lock()
-# artist folders this process already looked up artwork for: a folder whose
-# artist has none online is asked once per run, not once per imported track
-_artwork_tried: set = set()
+# artist folders this process already looked up artwork for, with what the
+# lookup had to go on: a folder whose artist has none online is asked once
+# per run, not once per imported track, unless a later file brings an id the
+# first one lacked (#2393)
+_artwork_tried: dict = {}
 
 
-def schedule_artist_artwork(folder: str, artist_name: str, mbid: str) -> bool:
+def spotify_photo_url(url) -> str:
+    """a library artist image the folder can use as its last resort photo:
+    spotify's cdn only. media server paths and image cache links don't load
+    from here, and deezer's photo is fetched fresh by its id."""
+    url = str(url or "").strip()
+    return url if url.startswith("https://i.scdn.co/") else ""
+
+
+def library_artist_ids(name: str, database=None) -> dict:
+    """what the library knows about an album artist by this name (#2393):
+    ``{"mbid", "deezer_id", "photo"}``, each '' when unknown. an alias takes
+    its canonical artist's mbid. two library artists by the name that
+    disagree on an id give that id to neither. never raises."""
+    import json
+    from contextlib import closing
+
+    out = {"mbid": "", "deezer_id": "", "photo": ""}
+    name = str(name or "").strip()
+    if not name or name.casefold() in ("various artists", "unknown artist"):
+        return out
+    try:
+        if database is None:
+            from database.music_database import get_database
+            database = get_database()
+        with closing(database._get_connection()) as conn:
+            rows = conn.execute(
+                """SELECT COALESCE(NULLIF(TRIM(a.musicbrainz_id), ''),
+                                   NULLIF(TRIM(c.musicbrainz_id), '')),
+                          a.external_ids, a.image_url
+                     FROM lib2_artists a
+                     LEFT JOIN lib2_artists c ON c.id = a.canonical_artist_id
+                    WHERE LOWER(a.name) = LOWER(?)""",
+                (name,),
+            ).fetchall()
+    except Exception as exc:  # noqa: BLE001 - no library is just no fallback
+        logger.debug("artist.nfo: library lookup failed for %r: %s", name, exc)
+        return out
+    found = {"mbid": set(), "deezer_id": set(), "photo": set()}
+    for mbid, external, image in rows:
+        try:
+            ids = json.loads(external or "{}")
+        except (TypeError, ValueError):
+            ids = {}
+        ids = ids if isinstance(ids, dict) else {}
+        mbid = str(mbid or ids.get("musicbrainz") or "").strip()
+        if _UUID_RE.fullmatch(mbid):
+            found["mbid"].add(mbid.lower())
+        deezer = str(ids.get("deezer") or "").strip()
+        if deezer.isdigit():
+            found["deezer_id"].add(deezer)
+        if spotify_photo_url(image):
+            found["photo"].add(spotify_photo_url(image))
+    for key, values in found.items():
+        if len(values) == 1:
+            out[key] = next(iter(values))
+    return out
+
+
+def schedule_artist_artwork(folder: str, artist_name: str, mbid: str, *,
+                            deezer_id: str = "", fallback_photo: str = "") -> bool:
     """poster.jpg / background.jpg for this folder, off the import thread (#2138).
-    once per folder per run. True when a lookup was started."""
+    once per folder per run, again only when this call has an id the earlier
+    ones didn't (#2393). True when a lookup was started."""
     from core.library.artist_image import write_artist_artwork
 
     key = os.path.normcase(os.path.abspath(folder))
+    have = {k for k, v in (("mbid", mbid), ("deezer_id", deezer_id),
+                           ("photo", fallback_photo)) if str(v or "").strip()}
     with _artwork_lock:
-        if key in _artwork_tried:
+        tried = _artwork_tried.get(key)
+        if tried is not None and have <= tried:
             return False
-        _artwork_tried.add(key)
+        _artwork_tried[key] = (tried or set()) | have
 
     def run():
         try:
-            results = write_artist_artwork(folder, artist_name, mbid)
+            results = write_artist_artwork(folder, artist_name, mbid,
+                                           deezer_id=deezer_id, fallback_photo=fallback_photo)
             for kind, (ok, detail) in results.items():
                 if ok:
                     logger.info("artist %s written: %s", kind, detail)
@@ -189,6 +258,9 @@ def schedule_artist_artwork(folder: str, artist_name: str, mbid: str) -> bool:
 def ensure_artist_nfo_for_track(track_path: str, cfg, *, force: bool = False,
                                fallback_mbid: str = "",
                                fallback_name: str = "",
+                               fallback_deezer_id: str = "",
+                               fallback_photo: str = "",
+                               library_lookup: bool = False,
                                artwork=None) -> Tuple[bool, str]:
     """Write ``artist.nfo`` for a track's artist folder when enabled (#1449).
 
@@ -210,9 +282,17 @@ def ensure_artist_nfo_for_track(track_path: str, cfg, *, force: bool = False,
     from the file's ALBUMARTIST tag, per the issue's exact-match
     requirement.
 
-    ``artwork(folder, name, mbid)``, when given, is called for the artist
-    folder once it is known, nfo written or not: the poster.jpg /
-    background.jpg writer (#2138).
+    ``fallback_deezer_id`` / ``fallback_photo`` (same name rule) give the
+    picture lookup Deezer's photo and a Spotify one to try after fanart.tv
+    and TheAudioDB. ``library_lookup=True`` (the import) fills every
+    fallback from the library artist named like the file's ALBUMARTIST:
+    the file's MusicBrainz id is only there when MusicBrainz answered for
+    it, so the first file of an artist decided whether it got an nfo and
+    pictures at all (#2393).
+
+    ``artwork(folder, name, mbid, **ids)``, when given (``ids`` holds the
+    deezer_id / fallback_photo there are), is called for the artist folder once it is known, nfo written or
+    not: the poster.jpg / background.jpg writer (#2138).
     """
     try:
         if not force and (cfg is None or not cfg.get(SETTING_PATH, False)):
@@ -224,7 +304,8 @@ def ensure_artist_nfo_for_track(track_path: str, cfg, *, force: bool = False,
 
         result = read_embedded_tags(track_path) or {}
         tags = result.get("tags") or {}
-        album_artist = str(tags.get("album_artist") or "").strip()
+        # id3/mp4 return "album_artist", vorbis/flac/opus return "albumartist" (#2343)
+        album_artist = str(tags.get("album_artist") or tags.get("albumartist") or "").strip()
         if not album_artist:
             return False, "no ALBUMARTIST in file tags"
 
@@ -246,23 +327,39 @@ def ensure_artist_nfo_for_track(track_path: str, cfg, *, force: bool = False,
         # and the fallback only applies when the DB artist name matches the
         # file's ALBUMARTIST (never pair a re-identified MBID with a stale
         # name).
-        file_mbid = str(
+        # Multi-artist releases carry several IDs joined by ", " (see
+        # read_embedded_tags); keep the first one, and only if it is a UUID.
+        raw_mbid = str(
             tags.get("musicbrainz_albumartistid")
             or tags.get("musicbrainz_album_artist_id")
             or ""
-        ).strip()
+        )
+        first_mbid = re.split(r"[,;/]", raw_mbid, maxsplit=1)[0].strip()
+        file_mbid = first_mbid if _UUID_RE.fullmatch(first_mbid) else ""
+        if library_lookup and not fallback_name:
+            known = library_artist_ids(album_artist)
+            fallback_name = album_artist
+            fallback_mbid = fallback_mbid or known["mbid"]
+            fallback_deezer_id = fallback_deezer_id or known["deezer_id"]
+            fallback_photo = fallback_photo or known["photo"]
+        same_artist = bool(fallback_name) and (
+            album_artist.casefold() == str(fallback_name).strip().casefold())
+        if fallback_name and not same_artist:
+            logger.debug(
+                "artist.nfo: DB artist %r != file ALBUMARTIST %r; "
+                "not using DB fallbacks", fallback_name, album_artist)
         mbid = file_mbid
-        if not mbid and fallback_mbid and fallback_name:
-            if album_artist.casefold() == str(fallback_name).strip().casefold():
-                mbid = str(fallback_mbid).strip()
-            else:
-                logger.debug(
-                    "artist.nfo: DB artist %r != file ALBUMARTIST %r; "
-                    "not using DB MBID fallback", fallback_name, album_artist)
+        if not mbid and fallback_mbid and same_artist:
+            mbid = str(fallback_mbid).strip()
 
         if artwork is not None:
+            ids = {}
+            if same_artist:
+                ids = {k: str(v).strip() for k, v in (("deezer_id", fallback_deezer_id),
+                                                      ("fallback_photo", fallback_photo))
+                       if str(v or "").strip()}
             try:
-                artwork(artist_folder, album_artist, mbid)
+                artwork(artist_folder, album_artist, mbid, **ids)
             except Exception as exc:  # noqa: BLE001 - artwork is a bonus
                 logger.debug("artist artwork skipped for %s: %s", artist_folder, exc)
 
@@ -284,5 +381,7 @@ __all__ = [
     "write_artist_nfo",
     "artist_folder_for_track",
     "schedule_artist_artwork",
+    "library_artist_ids",
+    "spotify_photo_url",
     "ensure_artist_nfo_for_track",
 ]

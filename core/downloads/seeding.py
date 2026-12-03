@@ -128,9 +128,10 @@ def _sweep_inner() -> Dict[str, Any]:
         return {"status": "skipped", "reason": "no_goals_set",
                 "checked": 0, "released": 0, "seeding": 0}
 
-    from core.torrent_clients import get_active_adapter
+    # music's grabs went to the instance the Music library is routed to (#2336)
+    from core.torrent_clients import get_adapter_for_library
     from utils.async_helpers import run_async
-    adapter = get_active_adapter()
+    adapter = get_adapter_for_library("music")
     if adapter is None:
         return {"status": "skipped", "reason": "no_torrent_client",
                 "checked": 0, "released": 0, "seeding": 0}

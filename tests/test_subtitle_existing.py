@@ -258,9 +258,10 @@ def test_whisper_never_offers_a_forced_track(tmp_path):
     p._model = "tiny"
     f = tmp_path / "v.mkv"
     f.write_bytes(b"x")
+    # AI subtitles run in their own queue (core.video.subtitles.ai.queue),
+    # never in the synchronous provider search chain.
     assert p.search(SubtitleQuery(language="en", forced=True, file_path=str(f))) == []
-    full = p.search(SubtitleQuery(language="en", hi=True, file_path=str(f)))
-    assert len(full) == 1 and full[0].hi is False and full[0].forced is False
+    assert p.search(SubtitleQuery(language="en", hi=True, file_path=str(f))) == []
 
 
 # ── worker / hook / backfill integration ─────────────────────────────────────

@@ -87,9 +87,11 @@ def record_sign_in(db, device_id: Optional[str], identity: str, tokens: dict,
     if not (isinstance(refresh_token, str) and refresh_token):
         logger.info("OIDC sign-in: the provider gave no refresh token, so this session "
                     "won't follow the provider. add offline_access to the scopes to turn that on")
+    id_token = tokens.get("id_token")
     ok = db.set_profile_device_oidc(
         device_id, identity=identity, expires_at=expires_at,
-        refresh_token=refresh_token if isinstance(refresh_token, str) and refresh_token else None)
+        refresh_token=refresh_token if isinstance(refresh_token, str) and refresh_token else None,
+        id_token=id_token if isinstance(id_token, str) and id_token else None)
     forget(device_id)
     return bool(ok)
 
@@ -157,7 +159,7 @@ def check_device(device_id: Optional[str], db, config_manager, *,
             return _ended(db, device_id, row)
         saved = db.set_profile_device_oidc(
             device_id, expires_at=renewal.expires_at, refresh_token=renewal.refresh_token,
-            keep_refresh_token=renewal.refresh_token is None)
+            keep_refresh_token=renewal.refresh_token is None, id_token=renewal.id_token)
         forget(device_id)
         if not saved:
             # a rotated token that couldn't be stored is spent: the next

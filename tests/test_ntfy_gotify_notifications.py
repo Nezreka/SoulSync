@@ -173,9 +173,14 @@ def test_both_are_wired_into_the_then_action_dispatch():
     """The engine is shared by the music and video sides, so being in this
     dispatch is what gives both of them the feature."""
     import inspect
+    engine = AutomationEngine.__new__(AutomationEngine)
+    senders = engine._note_senders()
+    assert senders['ntfy'] == engine._send_ntfy_notification
+    assert senders['gotify'] == engine._send_gotify_notification
+    # and the dispatch really sends every note type through them
     src = inspect.getsource(AutomationEngine._execute_then_actions)
-    assert "t == 'ntfy'" in src
-    assert "t == 'gotify'" in src
+    assert "note_types = self._note_senders()" in src
+    assert "self._send_note(t, c, variables, guard, automation)" in src
 
 
 def test_both_are_wired_into_test_notify_endpoint():

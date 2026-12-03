@@ -8,9 +8,15 @@
 process.env.TZ = 'America/Los_Angeles';
 
 import '@testing-library/jest-dom/vitest';
+import { configure } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, vi } from 'vitest';
 
 import { HttpResponse, http, server } from './src/test/msw';
+
+// findBy/waitFor give up after 1s by default. a route test on the 4-core ci
+// runner can take longer than that to render, and failed at random on
+// branches that never touched it. a missing element still fails, just later.
+configure({ asyncUtilTimeout: 5000 });
 
 // Node 26 exposes a global `localStorage` slot whose value may be undefined.
 // Use jsdom's implementation where available and a spec-shaped in-memory
@@ -63,6 +69,16 @@ beforeEach(() => {
     // #2213: the library's recognition badges ask which servers are set up.
     // an empty list hides nothing, so a test only sets it up to test that.
     http.get('/api/media-servers', () => HttpResponse.json({ active: null, servers: [] })),
+    // note sonar asks whether song recognition is there whenever the search
+    // field renders. unavailable hides its button; its own tests say otherwise.
+    http.get('/api/listen/status', () =>
+      HttpResponse.json({ success: true, available: false, reason: 'not in tests' }),
+    ),
+    // a page that hits its error boundary reports it to the server's log
+    // (platform/error-reporting.ts); its own tests check what goes
+    http.post('*/api/help/client-errors', () =>
+      HttpResponse.json({ success: true, logged: true }, { status: 202 }),
+    ),
   );
 });
 

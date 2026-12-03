@@ -32,20 +32,20 @@ import {
   PX_PER_MINUTE,
   saveRules,
 } from './-lib/guide';
+import { guideScheduleOptions, sharedCommercials } from './-lib/guide-schedule';
 import { albumArtwork } from './-lib/images';
+import { fetchLiveChannels, fetchLivePrograms, type LiveChannel } from './-lib/live';
+import { premieresFor } from './-lib/premieres';
 import {
   hashSeed,
   mergeIntoBlocks,
   programsInWindow,
-  startOfLocalDay,
   type GuideItem,
   type GuideProgram,
 } from './-lib/schedule';
 import {
-  commercialsConfigQuery,
   favoritesQuery,
   guideChannelsQuery,
-  guideWatchedQuery,
   personTitlesQuery,
   guideEdits,
   lineupQuery,
@@ -56,7 +56,9 @@ import {
   songsQuery,
   playlistsQuery,
   studioCollectionsQuery,
-  videoCatalogQuery,
+  guideCatalogQuery,
+  guideCommercialsQuery,
+  guidePremieresQuery,
 } from './-player.api';
 import { ChannelForm } from './-ui/guide-form';
 import { GuideDetail, GuideGrid, OnNow, type Picked } from './-ui/guide-grid';
@@ -64,6 +66,8 @@ import { GuidePop, GuideStrip } from './-ui/guide-pop';
 import { SearchIcon } from './-ui/icons';
 import { Empty, PageTitle, Tabs, styles as s } from './-ui/kit';
 import { LineupEditor } from './-ui/lineup-editor';
+import { LivePlayerModal } from './-ui/live-player';
+import { notifyError } from './-ui/notice';
 import { setLineup } from './-ui/playback/tuner';
 import { useSections } from './-ui/sections';
 import { ConfirmSheet } from './-ui/sheet';
@@ -135,8 +139,9 @@ function useFavorites() {
       queryClient.setQueryData(favoritesQuery().queryKey, next);
       return { before };
     },
-    onError: (_e, _next, ctx) => {
+    onError: (e, _next, ctx) => {
       if (ctx?.before) queryClient.setQueryData(favoritesQuery().queryKey, ctx.before);
+      notifyError("Couldn't save your favorites")(e);
     },
   });
   const list = favorites.data ?? [];
@@ -156,7 +161,8 @@ function GuidePage() {
   const navigate = useNavigate({ from: '/player/guide' });
   const now = useNow();
   const [offset, setOffset] = useState(0);
-  const catalog = useQuery({ ...videoCatalogQuery(), enabled: sections.video });
+  // the day's frozen pool: the same one every device schedules from
+  const catalog = useQuery({ ...guideCatalogQuery(), enabled: sections.video });
   const studioCols = useQuery({
     ...studioCollectionsQuery(),
     enabled: sections.video,
@@ -176,7 +182,8 @@ function GuidePage() {
   const favorites = useFavorites();
   const made = useQuery(guideChannelsQuery());
   const lineupQ = useQuery(lineupQuery());
-  const commConfigQ = useQuery(commercialsConfigQuery());
+  const commConfigQ = useQuery(guideCommercialsQuery());
+  const premieresQ = useQuery({ ...guidePremieresQuery(), enabled: sections.video });
   const queryClient = useQueryClient();
   const [making, setMaking] = useState<SavedChannel | 'new' | null>(null);
   const [editingLineup, setEditingLineup] = useState(false);
@@ -194,10 +201,20 @@ function GuidePage() {
     const local = loadRules(profileId);
     moved.current = true;
     if (!local.length) return;
+    // only the ones the server took leave this browser: a failure (server
+    // down, a rule it refuses) keeps them here for the next visit to try
     void Promise.all(
-      local.map((r) => guideEdits.add('mine', specFromRule(r)).catch(() => null)),
-    ).then(() => {
-      saveRules(profileId, []);
+      local.map((r) =>
+        guideEdits.add('mine', specFromRule(r)).then(
+          () => true,
+          () => false,
+        ),
+      ),
+    ).then((done) => {
+      saveRules(
+        profileId,
+        local.filter((_, i) => !done[i]),
+      );
       void refreshMade();
     });
   }, [made.data, profileId]);
@@ -244,6 +261,28 @@ function GuidePage() {
   // added-in-the-last-n-days moves once a day, not every tick
   const today = Math.floor(now / 86_400_000) * 86_400_000;
   const [picked, setPickedOnly] = useState<Picked | null>(null);
+  const [watchingLive, setWatchingLive] = useState<{
+    channel: LiveChannel;
+    title?: string;
+    startTs?: number;
+    endTs?: number;
+  } | null>(null);
+  const liveChannelsQuery = useQuery({
+    queryKey: ['player', 'live-channels'],
+    queryFn: () => fetchLiveChannels(false),
+    staleTime: 60_000,
+    retry: false,
+  });
+  const liveProgramsQuery = useQuery({
+    queryKey: ['player', 'live-programs', Math.floor(now / 300_000)],
+    queryFn: () => {
+      const startS = Math.floor(now / 1000) - 1800;
+      return fetchLivePrograms(startS, startS + GUIDE_WINDOW_HOURS * 3600);
+    },
+    enabled: (liveChannelsQuery.data?.length ?? 0) > 0,
+    staleTime: 60_000,
+    retry: false,
+  });
   // the program it was picked from: the card pops in beside it
   const [pickedAt, setPickedAt] = useState<HTMLElement | null>(null);
   const setPicked = (next: Picked | null, at?: HTMLElement) => {
@@ -335,40 +374,27 @@ function GuidePage() {
     () => applyLineup(allChannels, lineupQ.data ?? []),
     [allChannels, lineupQ.data],
   );
-  // what this profile has seen: channels air the unseen first, a marathon starts at your next episode
-  const watched = useQuery({ ...guideWatchedQuery(), enabled: sections.video });
-  const seen = useMemo(() => {
-    const out = new Set<string>();
-    for (const id of watched.data?.movies ?? []) out.add(`movie:${id}`);
-    for (const id of watched.data?.episodes ?? []) out.add(`episode:${id}`);
-    return out;
-  }, [watched.data]);
-  const seenKey = String(watched.dataUpdatedAt);
-  const sharedCommercials = useMemo(() => {
-    const cfg = commConfigQ.data;
-    if (!cfg?.enabled || !cfg.clips?.length) return undefined;
-    const key = `1:${cfg.era}:${cfg.mode}:${cfg.clips.length}:${cfg.clips[0]?.id ?? ''}:${cfg.clips[cfg.clips.length - 1]?.id ?? ''}`;
-    return { enabled: true, era: cfg.era, mode: cfg.mode, clips: cfg.clips, key };
-  }, [commConfigQ.data]);
+  // no "air the unseen first" here: a channel is one shared timeline, the same
+  // on every device and every profile, so what one profile has seen can't shape it
+  const commercials = useMemo(() => sharedCommercials(commConfigQ.data), [commConfigQ.data]);
 
   const channels = useMemo(() => {
     const visible = lined.filter((c) => !c.hidden);
+    // what's new airs in the slot the server gave it, on the channel the
+    // server named: the same on every device (-lib/premieres.ts). the home is
+    // picked among every channel, hidden ones too: a profile that hid HBO
+    // must not move HBO's premiere onto a channel everyone else also watches
+    const premieres = premieresFor(premieresQ.data, lined);
     return numberChannels(visible).map((c) => {
       if (c.music) return c;
       return {
         ...c,
         // Shared broadcast schedule across all devices (Desktop, Android, TV):
         // deterministic from (channelId, day, pool, sharedCommercials)
-        schedule: {
-          daypart: true,
-          blocks: 1,
-          rotateShows: true,
-          today: startOfLocalDay(today),
-          commercials: sharedCommercials,
-        },
+        schedule: guideScheduleOptions(today, commercials, premieres.get(c.id)),
       };
     });
-  }, [lined, today, sharedCommercials]);
+  }, [lined, today, commercials, premieresQ.data]);
   const numbers = useMemo(() => new Map(channels.map((c) => [c.id, c.number])), [channels]);
 
   // channel up / down follow the guide's numbers, from anywhere in the player
@@ -613,11 +639,17 @@ function GuidePage() {
           danger
           onClose={() => setRemoving(null)}
           onConfirm={() => {
-            void guideEdits.remove(removing.id).then(() => {
-              setRemoving(null);
-              setPicked(null);
-              void refreshMade();
-            });
+            void guideEdits
+              .remove(removing.id)
+              .then(() => {
+                setRemoving(null);
+                setPicked(null);
+                void refreshMade();
+              })
+              .catch((e: unknown) => {
+                setRemoving(null);
+                notifyError("Couldn't remove that channel")(e);
+              });
           }}
         >
           {removing.scope === 'server'
@@ -684,6 +716,115 @@ function GuidePage() {
                 ? 'Star a channel and it lands here, and at the top of the guide, on every screen you use.'
                 : 'Channels are made from what is in your library: a genre, a network, a decade, a mood. Once a few things with known runtimes are on disk, they appear here.'}
           </Empty>
+        ) : null}
+
+        {liveChannelsQuery.data?.length ? (
+          <section
+            aria-label="Live TV channels"
+            style={{
+              marginBottom: 18,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span
+                style={{
+                  background: '#dc2626',
+                  color: '#fff',
+                  fontSize: 10,
+                  fontWeight: 700,
+                  letterSpacing: '0.06em',
+                  padding: '2px 7px',
+                  borderRadius: 999,
+                }}
+              >
+                LIVE TV
+              </span>
+              <span style={{ fontSize: 13, opacity: 0.78 }}>
+                {liveChannelsQuery.data.length}{' '}
+                {liveChannelsQuery.data.length === 1 ? 'channel' : 'channels'}
+              </span>
+            </div>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+                gap: 10,
+              }}
+            >
+              {liveChannelsQuery.data.map((ch) => {
+                const progs = liveProgramsQuery.data?.[ch.effective_epg_id] ?? [];
+                const nowS = now / 1000;
+                const airing = progs.find((p) => p.start_ts <= nowS && p.end_ts > nowS) ?? progs[0];
+                return (
+                  <button
+                    key={ch.id}
+                    type="button"
+                    onClick={() =>
+                      setWatchingLive({
+                        channel: ch,
+                        title: airing?.title,
+                        startTs: airing?.start_ts,
+                        endTs: airing?.end_ts,
+                      })
+                    }
+                    style={{
+                      textAlign: 'left',
+                      padding: '10px 12px',
+                      borderRadius: 10,
+                      border: '1px solid rgba(255,255,255,0.1)',
+                      background: 'rgba(255,255,255,0.04)',
+                      color: 'inherit',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 4,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+                      {ch.guide_number ? (
+                        <span style={{ opacity: 0.65, fontVariantNumeric: 'tabular-nums' }}>
+                          {ch.guide_number}
+                        </span>
+                      ) : null}
+                      <strong
+                        style={{
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {ch.display_name}
+                      </strong>
+                    </div>
+                    <span
+                      style={{
+                        fontSize: 12,
+                        opacity: 0.75,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {airing ? airing.title : 'Live broadcast'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        ) : null}
+
+        {watchingLive ? (
+          <LivePlayerModal
+            channel={watchingLive.channel}
+            programTitle={watchingLive.title}
+            programStartTs={watchingLive.startTs}
+            programEndTs={watchingLive.endTs}
+            onClose={() => setWatchingLive(null)}
+          />
         ) : null}
 
         {groups.length && view === 'grid' ? (

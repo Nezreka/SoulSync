@@ -121,7 +121,7 @@ If you skipped the wizard (or want to double-check), open **Settings** and confi
 | **Navidrome** | Media server — auto-detects changes, audio streaming | URL + Username + Password |
 | **Last.fm** | Enrichment — listener stats, tags, bios, similar artists | API Key |
 | **Genius** | Enrichment — lyrics, descriptions, alternate names | Access Token |
-| **AcoustID** | Audio fingerprint verification of downloads | API Key |
+| **AcoustID** | Audio fingerprint verification of downloads | Your linked AcoustID account (from 2027) |
 | **ListenBrainz** | Listening history and recommendations | Token |
 
 ![The Services panel in Settings: a card for every integration, each showing whether it is configured, not set up, or needs no key](gs-connecting.jpg)
@@ -354,6 +354,7 @@ If paths are correct but files still won't move into your music library folder, 
 - Ensure the music library folder is writable: \`chmod -R 755 /mnt/media/music\` (your actual host path)
 - If using multiple containers (slskd + SoulSync), both must use the **same PUID/PGID**
 - NFS/CIFS mounts may need extra permissions — test with a local folder first to isolate the issue
+- **Some files owned by root** (\`ls -ln\` shows 0 for some songs and 1000 for others, often after another container wrote them as root): SoulSync can add new albums but can't retag, move or delete those. Give the whole folder to SoulSync's user: \`sudo chown -R 1000:1000 /mnt/media/music\` (your PUID:PGID and host path). The folder check in **Settings → Library → Folders** names who SoulSync runs as, who owns the folder, and how many files inside it can't change.
 
 ## Verifying your setup
 

@@ -58,9 +58,11 @@ A handful of pages are **shared** across both sides — **Chat**, **Issues**, an
             id: 'vid-server',
             needs: 'admin',
             title: 'Connecting a Media Server',
-            lede: 'Point the video side at Plex or Jellyfin, pick your libraries, and scan them in.',
+            lede: 'Point the video side at Plex or Jellyfin, or let SoulSync scan your own folders, and scan them in.',
             body: `
 The video side reads your libraries from **Plex** or **Jellyfin**. Configure the connection under **Video → Settings**, pick which libraries to include, then run a scan to import them.
+
+Pick a main Movies and TV library, then switch on **Scan** for any other movie or TV library on the same server (a separate **4K Movies** library on another drive, say) and every scan reads it too. A film in two scanned libraries is two copies of one title. Switching a library off stops reading it; nothing is deleted.
 
 ![Video server settings: the Plex/Jellyfin connection panel with server URL, token and library pickers](vid-server.jpg)
 
@@ -70,6 +72,59 @@ SoulSync stores a lightweight copy of every movie/show/episode row and enriches 
 |--------|--------------------|------|
 | **Plex** | Movie & TV libraries, watch state, collections, incremental delta via \`addedAt\` | URL + Token |
 | **Jellyfin** | Movie & TV libraries, watch state, BoxSets, incremental delta via \`MinDateLastSaved\` | URL + API Key (+ user for watch state) |
+
+## Standalone: no media server
+
+You don't need Plex or Jellyfin. Pick **Standalone** in the server row and SoulSync scans your own **Movies** and **TV** folders (the ones set under Settings → Library) and keeps the library itself. An install with folders set and no server connected uses it automatically.
+
+How SoulSync works out what each folder is, in order:
+
+1. What it already knows about that folder (so a scan never asks twice, and a match you fixed stays yours).
+2. An id in a \`.nfo\` file in the folder (\`movie.nfo\`, \`tvshow.nfo\`).
+3. An id tag in the folder name: \`The Matrix (1999) {tmdb-603}\`, \`[imdbid-tt0133093]\`, \`{tvdb-121361}\`.
+4. The folder's name and year searched on TMDB, used only when the title and year clearly match.
+
+If the folder's name says nothing, the main file's own name is tried, then the file's fingerprint (an OpenSubtitles lookup, when the subtitles side has its API key). A title it still isn't sure of is added under its folder name and listed on the **Tools** page as unmatched for you to pick. It is never guessed.
+
+What the scan understands:
+
+- **Episodes** by \`S01E02\`, by air date for daily shows, and by absolute number for anime (\`Show - 127\`). The last two are placed once the show's episode list has been fetched; until then those files wait. A \`Season 1\` folder supplies the season when the name has none.
+- **Two folders of one show** (\`9-1-1 Nashville\` and \`9-1-1 - Nashville\`) are one show. A folder nothing identifies joins the show in your library with exactly its title.
+- **Editions**: a \`{edition-Director's Cut}\` tag or words like Extended, Unrated, Theatrical and IMAX in the file name show as a badge on that version.
+- **Extras**: trailers, featurettes and \`-trailer\` style files are not counted as versions of the movie. They are listed under **Extras** on the title's page, where each one plays in place (see below).
+- **Your artwork**: a \`poster.jpg\` in the title's folder is its poster until you choose another.
+- **Renames and moves**: a renamed folder or file keeps its library entry, history and your choices.
+- **Real file facts**: the Media Info job reads each file's actual resolution, codecs, HDR and Atmos, so a file named just \`Movie (1999).mkv\` still shows them.
+
+New files are noticed on their own: a file dropped into a library folder shows up about half a minute after it finishes copying. A network share that can't be watched is checked every 15 minutes.
+
+> [!NOTE]
+> If a library folder can't be reached (a drive or network share that is offline), the scan stops and removes nothing.
+
+## Plex and Jellyfin together
+
+With both servers connected, switch on **Keep Jellyfin in step** (or **Keep Plex in step**) under the server row. The server you picked stays your library; SoulSync also reads the other one and works out which of its items are the same movies, shows and episodes.
+
+- **Watched follows.** Mark something watched or unwatched on either server, or in SoulSync, and the other server is marked the same. If both changed in opposite directions, watched wins.
+- **Switching keeps your library.** Pick the other server as the video server and every linked title keeps its entry, with its monitored setting, fixed match, quality profile and history.
+
+Titles are matched by the file itself first (the same file name and size on both servers), then by TMDB, TVDB or IMDb id. Nothing is matched on a guess: a title only one server has is simply not linked, and the row says how much of your library both have. The other server is read after each library scan, or right away with **Link now**.
+
+> [!NOTE]
+> The watch state that is kept in step is the server account's. A profile signed in with its own Plex account keeps its own, as before. Resume positions are not carried over.
+
+## Extras
+
+A movie's or show's page lists the extras in its folder, with any video source: trailers, featurettes, behind the scenes, deleted scenes, interviews, scenes and shorts. SoulSync reads the layout Plex and Jellyfin both use:
+
+- a folder inside the title's folder named for the kind: \`Trailers\`, \`Featurettes\`, \`Behind The Scenes\`, \`Deleted Scenes\`, \`Interviews\`, \`Scenes\`, \`Shorts\`, \`Other\` (or \`Extras\`);
+- a file beside the movie ending \`-trailer\`, \`-featurette\`, \`-behindthescenes\`, \`-deleted\`, \`-interview\`, \`-scene\`, \`-short\` or \`-other\`.
+
+A show's season folders are read too. **Play** opens one right on the page.
+
+## Downloads appear at once
+
+With any source, a movie or episode SoulSync downloads is in the library the moment it lands: it doesn't wait for your media server to scan the file in. When Plex or Jellyfin later scans it, the server takes over that same entry, so nothing is listed twice.
 
 ## Scan types
 
@@ -121,7 +176,7 @@ Plex and Jellyfin report every file at the path *they* see it under, like \`/mnt
 - The folders SoulSync already reaches, like your Movies and TV output folders, are recognised from their files and ticked. You never type them twice.
 - For the rest, type where SoulSync reaches each one. It checks a sample of that folder's real files right away (**48 of 50 sample files found**).
 - A reached folder is a full library folder of its kind: every file in it is found, renamed to your templates, recycled on delete (into that drive's own recycle bin) and has its languages read. New downloads still go to your output folders.
-- **Folders your server doesn't list** (in the same section) is for a collection SoulSync should manage that your server doesn't read.
+- **Extra folders** (in the same section) is for folders SoulSync should also manage that the libraries it scans from your server don't include. On Standalone it's where you add more movie and TV folders to scan, like a second drive. New downloads never go there.
 - A folder left blank works the way it always did.
 
 ## 4K libraries
@@ -579,6 +634,7 @@ Point at **Up to date** to see when each was last asked. **Refresh** asks all th
 | **Move to another episode…** | For a file filed under the wrong episode. Pick the right one; where SoulSync can reach the file it is renamed for the new episode so your media server agrees. |
 | **Rename to template** | Renames the file to what your template says, where it sits. Subtitles and sidecars move with it, nothing is overwritten, and the stored path follows. |
 | **Search subtitles** | The manual subtitle search, for that file. |
+| **Make subtitles with AI…** | Your server listens to the file's audio and writes subtitles in the language you pick (see [AI subtitles](#vlib-ai-subtitles)). Shows its place in line, progress and about how long. |
 | **Copy path** | The path as your media server reports it. |
 | **Delete to recycle bin** | Shows the file and what is left, then moves it to the recycle bin. If it was the last copy the title shows as missing. For an episode, **Stop hunting this episode** in the same window keeps a monitored season from fetching it again. A file outside your library folders is refused rather than deleted for good. |
 
@@ -610,6 +666,24 @@ Tick episodes (the box under an episode's number, shown when you point at a row)
 **Match** shows the TMDB, IMDb and TVDB ids the title is matched to. **Fix match** searches TMDB (a title, a title and year, or a pasted TMDB id) and re-points the title. The ids are locked, so a library scan can't switch them back, and if your server named the title differently, SoulSync takes TMDB's name and year. **Use the server's match again** undoes it.
 
 Subtitle language overrides and the acquisition history for the title are further down the same page.
+
+`
+        },
+        {
+            id: 'vlib-ai-subtitles',
+            title: 'AI Subtitles',
+            lede: 'Subtitles your server makes from the audio when no provider has them, replaced by a real one as soon as one turns up.',
+            body: `
+When no provider has subtitles in a language, SoulSync can make them from the audio with Whisper, on your server: nothing is sent anywhere. Install a model in **Settings → Library → Subtitles** (tiny 78 MB up to large-v3-turbo 1.6 GB; the page says what this server is, suggests a model, and **Quick test** measures how fast it runs here). Then:
+
+- **By hand**: **Generate subtitles** in the player's subtitle menu (or the bottom of **Find subtitles**), or **Make subtitles with AI…** in a file's **⋯** menu. Someone waiting in the player goes first in line.
+- **On their own**: switch on **Make subtitles with AI when none can be found**. A wanted language no provider filled within the wait (a day by default) gets AI subtitles. Never for a forced track: a transcript is every line.
+
+What it does better: it picks the audio track in your language (never a commentary), knows the language from the track's tag or by listening across the whole film instead of the opening music, skips silence and music, throws out the lines Whisper is known to make up ("thanks for watching", the same line forty times), and shapes the words into real subtitles: two lines of about 42 characters, timed to the words, slow enough to read. If the result looks made up it is thrown away rather than written. English can be made from any language.
+
+The file is named **Movie.ai.en.srt**: Plex and Emby read the language from the last part of the name, Jellyfin and Kodi show "ai" as the track's name, and the player marks it **(AI)**. It's a stand-in: the first real subtitle that clears your minimum score replaces it, and the AI file goes to the recycle bin. Background AI work waits while someone is watching (subtitles someone asked for keep going), and a server restart picks a job up where it was. With an NVIDIA card, run the \`:cuda\` image (\`docker build --build-arg WHISPER_CUDA=1\`) with \`--gpus all\`.
+
+**Subtitle timing.** In the player's subtitle menu, **Show earlier** and **Show later** move the lines by a tenth of a second (or a second). It's saved for that subtitle file and your profile on the server, so the app and every browser use it; a new subtitle file starts back in sync.
 `
         },
         {
@@ -846,6 +920,8 @@ The **Downloads** page is the mission-control view for video acquisition. Every 
 4. **Organize** — finished files are renamed and moved into your library according to your [organization settings](#vdl-organize), then your media server is told to scan.
 :::
 
+**Torrents keep seeding without taking the disk twice.** A torrent's file is never moved out from under your client. With **Hardlink torrents instead of copying** on (Settings > Library > Video organization, on by default), it goes into your library as a hardlink: the library and the torrent share one file, so a 40 GB film uses 40 GB, not 80. When the seeding rules later remove the torrent's data, the library keeps the film. A hardlink needs the download and library folders on the same drive (in Docker, one mount holding both); when they aren't, the file is copied like before.
+
 > [!NOTE]
 > Grabbing from the download modal's read-only lookups is open to any video-enabled profile. Actions that actually start a download require the profile's **download permission**; changing profiles, formats, and client config is admin-only.
 
@@ -1000,6 +1076,10 @@ After a download completes, a lightweight post-download scan probes your media s
 ## Naming & folders
 
 Set your **naming scheme** (how files and folders are named — title, year, edition tags, season/episode patterns) and your **folder layout** once, and every import follows it. Consistent naming keeps Plex/Jellyfin matching clean. **Colons in titles** picks what a ':' becomes, since file systems don't allow one: deleted (Dexter Resurrection, the default), smart (Dexter - Resurrection, and 12:30 becomes 12-30), space dash space, or a dash. Mass Rename brings files you already have in line.
+
+**\`$absolute\`** in an episode template is the episode's absolute number, its place in the show's aired order with specials left out, at three digits: \`Frieren - S01E05 - 005\` (wider past 999, \`005-006\` for a two-episode file). A special has none, so it is named without it and the separator before it goes too.
+
+**Anime episode template** names the episodes of an anime show (set to anime by hand, or in a library marked anime) by its own template, so anime can carry \`$absolute\` while every other show keeps the episode template. Left empty, anime is named like any other show.
 
 **Two shows with one name** never share a folder. The first one in the library keeps the plain folder (\`The Office\`); a later show whose title renders to that same folder is filed with its year (\`The Office (2001)\`), or with its TMDB id when the year is the same too. SoulSync knows a folder is another show's from the library, from its own finished downloads, and from the folder's \`tvshow.nfo\`, so this holds before your media server has scanned anything.
 
@@ -1223,7 +1303,7 @@ Every action below is a DO block you can drop into your own automations. Config 
 | Action | What it does | Key config |
 |--------|--------------|------------|
 | **Scan Video Library** | Tell the media server to rescan your movie/TV sections, then read what it found into SoulSync | Mode (Full), Library (Movies + TV) |
-| **Scan Video Server** | Get the server to index new downloads (skips if it already has them), wait, then fire *Video Library Scan Done* | Library (all), Skip if present (on), Grace 2 min, Max wait 60 min, Fallback wait 120 sec |
+| **Index New Video Files** | Make sure new downloads are in your library: your media server is asked to index them (skipped if it already has them) and SoulSync waits; with Standalone they are already in. Then fires *Video Library Scan Done* | Library (all), Skip if present (on), Grace 2 min, Max wait 60 min, Fallback wait 120 sec |
 | **Update Video Database** | Read newly-indexed media from the server into SoulSync | Mode (Incremental), Library (all) |
 | **Update Video Database (Hourly)** | Same incremental read for an hourly schedule — pair with a 1-hour Schedule trigger | — |
 | **Deep Scan TV Library** | Full reconcile of TV: re-read every show, drop what the server no longer has (never touches movies) | — |
@@ -1297,7 +1377,7 @@ Triggers with conditions let you filter (e.g. only fire when \`kind\` is \`movie
 :::
 
 > [!TIP]
-> The classic post-download chain is already seeded for you: **Auto-Scan Video After Downloads** (Video Download Batch Done → Scan Video Server) and **Auto-Update Video Database After Scan** (Video Library Scan Done → Update Video Database). Chain your own steps after them — e.g. *Video Database Updated → Apply Overlays → Discord*.
+> The classic post-download chain is already seeded for you: **Auto-Scan Video After Downloads** (Video Download Batch Done → Index New Video Files) and **Auto-Update Video Database After Scan** (Video Library Scan Done → Update Video Database). Chain your own steps after them — e.g. *Video Database Updated → Apply Overlays → Discord*.
 
 See [Automations](#auto-overview) for the full builder reference.
 `
@@ -1329,6 +1409,15 @@ Videos show as a **grid** of thumbnails, like YouTube's own Videos tab: title, v
 Upload years show as pills above the videos, and search, sort and the Downloaded / Not downloaded / length filters work in both layouts. **Grab year** downloads every missing video in the selected year. A playlist page has no years: **Grab all** downloads every missing video in it.
 
 A channel without a banner uses a blurred version of its most-viewed video as the page backdrop. The first six playlists are listed under the videos, with **Show all** for the rest.
+
+### Your library on the channel page
+
+For an admin, a channel you've downloaded from is a library you manage, the same as a show:
+
+- **The line under the title** says how many videos are on disk, their total size, the quality mix when it's known, and what the channel's retention keeps. **Quality, retention and download settings** opens the channel's settings
+- **Needs attention** lists what's wrong: files gone from disk (**Get them again** downloads them fresh), wished videos that keep failing or were removed from YouTube, videos retention removes next (**Clean now** removes them without waiting for the nightly clean), and new uploads switched off
+- **Your files** shows each downloaded video with its thumbnail, upload date, file name and size, newest first. **Find a video** searches them. Pick some, or use **Delete all**: **Delete** moves the files to the recycle bin and SoulSync remembers the videos so it never downloads them again; **Delete and get again** lets them download again. Every delete offers **Undo** for a little while
+- **Where it lives** shows the channel's folder, with **Copy path**
 
 ## Per-channel settings
 
@@ -1415,6 +1504,19 @@ Then **sync** them to your server as Plex **Collections** or Jellyfin **BoxSets*
 The manager shows you what's *missing* from a collection — and lets you **wishlist the gaps in one click**. You can also import/export collection definitions and **adopt** collections that already exist on the server.
 
 A list collection (franchise, universe, chart, keyword or imported list) can also **wishlist its missing titles on every sync** — the *Wishlist members I don't own* box in the editor, or *Wishlist the movies I'm missing* when creating from a preset pack. It's always off unless you tick it, and the picker tells you how many titles that means before you create anything. Imported collections always land with it off.
+
+## Home and the Guide
+
+Every collection has two switches in the editor, under *In the SoulSync player*:
+
+- **Show on Home**: the collection gets its own row on the player's home page (web, phone and TV), titled with its name, posters in its sort order, *See all* opens the collection. The rows sit together right after the *Collections* row, pinned ones first. A row only shows when the profile can see at least 3 of its titles, so the kids cap still holds. When two home rows would share a name (a movie and a TV *Trending This Week*), the row title says which: *Trending movies this week* and *Trending shows this week*.
+- **Show in Guide**: the collection becomes a live TV channel in the Guide, on the web and in the app alike. Switch one off and its channel just goes, even if someone added it to their lineup.
+
+Each switch is **Default**, **On** or **Off**. Default follows the kind of collection: pinned ones and seasonal ones (while in season) get both, the two *Trending* charts get a home row, franchises and studios get a channel, and people, networks, themes, the other charts and lists get neither. The editor shows what the default is right now, e.g. *Default (on)*.
+
+Admins can also flip both from the player's *All collections* page: each card's menu has *Show on Home*, *Show in the Guide* and, once you've chosen, *back to default*. Each profile can still hide or move a collection's row in *Customize home*.
+
+The chart presets are named by kind now (*Trending Movies This Week*, *Top Rated Shows*). Charts made from the old presets that still have the old name and the preset's own settings were renamed once; anything you renamed or changed was left alone.
 
 Each collection hands a title to the wishlist **once**. Remove it from the wishlist (or delete the movie) and the nightly sync won't add it back; the collection's *wishlist all* button is the way to re-add on purpose. To stop a collection acquiring entirely, untick its wishlist box, untick *Include in daily sync*, or delete it.
 
@@ -1611,6 +1713,18 @@ Enter API keys for **TMDB, TVDB, OMDb, fanart.tv, OpenSubtitles, SubDL, SubSourc
 `
         },
         {
+            id: 'vset-titles',
+            title: 'Titles Shown As',
+            lede: 'Show movies and shows by your server\'s title, the original one, or the name a country knows them by.',
+            body: `
+**Settings › Library › Naming**, with **Movies and TV** picked, has **Titles shown as**: your server's title (the default), the **original title**, or **the title in** a country (How to Train Your Dragon is "Dragons" in France). It is the same on the music and video sides.
+
+The names come from TMDB and fill in over a few minutes. A film made in that country goes by its original title there, and working titles are never used. A title without a name keeps your server's.
+
+Only what you see changes: the library, the library manager, the detail pages and the player. The library sorts by the name it shows, and searching finds a title by its original name or the picked country's too. File names and searches keep your server's title; to also search under a country's names, pick it under **Downloads › Behaviour**.
+`
+        },
+        {
             id: 'vset-subtitles',
             title: 'Subtitles',
             lede: 'Bazarr built in: fetch only what is missing, upgrade what is weak, and keep forced tracks alongside full ones.',
@@ -1619,7 +1733,7 @@ Turn on **Download subtitles** (Settings → Library → Subtitles) and every im
 
 ![Library, Subtitles on the video side: the languages, the hearing-impaired preference, forced tracks and what counts as already having one](vset-subtitles.jpg)
 
-**Providers.** OpenSubtitles, SubDL and SubSource (free API keys, each with a **Test** button), **Embedded** (extracts a text track already inside the file) and optional **Whisper** local transcription as the last resort. Drag the **provider chain** to set the order. Candidates are scored hash-first: a subtitle timed for your exact file beats one that only shares the release name, and anything under the minimum score is never downloaded.
+**Providers.** OpenSubtitles, SubDL and SubSource (free API keys, each with a **Test** button), **Embedded** (extracts a text track already inside the file) and optional **Whisper**: [AI subtitles](#vlib-ai-subtitles) made on your server when none of them has a language. Drag the **provider chain** to set the order. Candidates are scored hash-first: a subtitle timed for your exact file beats one that only shares the release name, and anything under the minimum score is never downloaded.
 
 **Already have it.** Before fetching, SoulSync checks what the video already has, the same way Bazarr does:
 
@@ -1640,9 +1754,13 @@ A hearing-impaired track counts for a plain request. A forced track never does, 
             title: 'Notifications',
             lede: 'Get pinged when grabs land, imports finish, and upgrades arrive.',
             body: `
-Wire up event **notifications** — Discord, webhook, Telegram — for grabs, imports, and upgrades, and send a **test** to verify delivery before you rely on it.
+Wire up event **notifications** for grabs, imports, and upgrades: Discord, a webhook (it gets the raw event as JSON), Telegram, ntfy, Gotify or Pushbullet. Send a **test** to verify delivery before you rely on it. They live on **Settings › Connections › Notifications**, on either side of the app. Music sends its own from **Automations** with a Notify step.
 
-![Notification settings live on the Notifications pill of the video side's Connections](vset-notify.jpg)
+They go out the same way automation notes do: a note that fails because the other end is down or busy tries again a few times, and one that still fails waits on the video **Automations** page under **Activity**, with the reason and a **Replay** button.
+
+URLs and tokens are encrypted where they're saved and show masked here. Leave a masked field alone to keep it; **Test** uses the saved one.
+
+![Notification settings live on the Notifications pill of Connections](vset-notify.jpg)
 
 > [!WARNING]
 > Notification config exposes webhook URLs and bot tokens, so it's **admin-only**.

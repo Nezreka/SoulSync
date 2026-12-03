@@ -99,6 +99,67 @@ function ChapterList({ state }: { state: PlayerState }) {
   );
 }
 
+/** after this long with no mouse, key or touch while music plays, the
+ *  controls fade and the visual, the cover and the title stay */
+export const REST_AFTER_MS = 45_000;
+
+/** true once the view has rested: any input wakes it */
+export function useScreenSaver(active: boolean, after = REST_AFTER_MS): boolean {
+  const [resting, setResting] = useState(false);
+  useEffect(() => {
+    if (!active) {
+      setResting(false);
+      return;
+    }
+    let timer = window.setTimeout(() => setResting(true), after);
+    const wake = () => {
+      setResting(false);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setResting(true), after);
+    };
+    const events = ['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchstart'] as const;
+    for (const e of events) window.addEventListener(e, wake, { passive: true });
+    return () => {
+      window.clearTimeout(timer);
+      for (const e of events) window.removeEventListener(e, wake);
+    };
+  }, [active, after]);
+  return resting;
+}
+
+type WakeLockLike = { release: () => Promise<void> };
+
+/** keep the screen on while something plays with now playing open, and
+ *  let it sleep again on pause or close (taken again when the tab returns) */
+export function useWakeLock(on: boolean): void {
+  useEffect(() => {
+    const wl = (
+      navigator as Navigator & {
+        wakeLock?: { request: (kind: 'screen') => Promise<WakeLockLike> };
+      }
+    ).wakeLock;
+    if (!on || !wl) return;
+    let lock: WakeLockLike | null = null;
+    let gone = false;
+    const take = () => {
+      if (gone || document.visibilityState !== 'visible') return;
+      wl.request('screen')
+        .then((l) => {
+          if (gone) void l.release().catch(() => undefined);
+          else lock = l;
+        })
+        .catch(() => undefined); // a browser that says no: the screen sleeps as it would
+    };
+    take();
+    document.addEventListener('visibilitychange', take);
+    return () => {
+      gone = true;
+      document.removeEventListener('visibilitychange', take);
+      void lock?.release().catch(() => undefined);
+    };
+  }, [on]);
+}
+
 function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
   const engine = getEngine();
   const item = state.item!;
@@ -110,6 +171,8 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
     music ? 'lyrics' : state.chapters.length ? 'chapters' : 'queue',
   );
   const playing = state.status === 'playing' || state.status === 'buffering';
+  const resting = useScreenSaver(music && playing);
+  useWakeLock(playing);
   const chapterIndex = long ? chapterAt(state.chapters, state.position) : -1;
   const chapter = chapterIndex >= 0 ? state.chapters[chapterIndex] : null;
 
@@ -159,7 +222,12 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
   // the big cover and the background want the full picture, not a card's thumb
   const art = fullArt(item.artwork ?? item.backdrop ?? null);
   return inPlayer(
-    <div className={s.view} role="dialog" aria-label={`Now playing ${item.title}`}>
+    <div
+      className={s.view}
+      role="dialog"
+      aria-label={`Now playing ${item.title}`}
+      data-resting={resting ? 'true' : undefined}
+    >
       <Visuals art={art} music={music} />
 
       <header className={s.top}>

@@ -44,3 +44,61 @@ def test_disabled_preserves_candidates(monkeypatch):
     monkeypatch.setattr(size_limit, 'configured_limit', lambda: 0)
     rows = [SimpleNamespace(size=900_000_000, duration=60_000)]
     assert size_limit.filter_music_candidates(rows) is rows
+
+
+# a soulseek file claiming lossless must be big enough to be lossless audio
+
+def _peer(quality, size, duration_ms, username='peer'):
+    return SimpleNamespace(username=username, filename=f'a/01 - song.{quality}',
+                           quality=quality, size=size, duration=duration_ms)
+
+
+@pytest.mark.parametrize('quality,size,duration,dropped', [
+    ('flac', 30_000_000, 240_000, False),   # 1000 kbit/s: a normal flac
+    ('flac', 4_000_000, 240_000, False),    # 133 kbit/s: quiet mono, still kept
+    ('flac', 3_000_000, 240_000, True),     # 100 kbit/s: not real lossless
+    ('flac', 600_000, 240_000, True),       # a stub
+    ('ALAC', 3_000_000, 240_000, True),
+    ('mp3', 3_000_000, 240_000, False),     # lossy: no floor here
+    ('flac', 3_000_000, None, False),       # no length: no opinion
+    ('flac', 0, 240_000, False),            # no size: no opinion
+])
+def test_lossless_floor(monkeypatch, quality, size, duration, dropped):
+    monkeypatch.setattr(size_limit, 'configured_limit', lambda: 0)  # no cap set
+    row = _peer(quality, size, duration)
+    assert (size_limit.filter_music_candidates([row]) == []) is dropped
+
+
+def test_the_floor_uses_the_songs_length_when_the_listing_has_none(monkeypatch):
+    monkeypatch.setattr(size_limit, 'configured_limit', lambda: 0)
+    row = _peer('flac', 3_000_000, None)
+    assert size_limit.filter_music_candidates([row], expected_duration_ms=240_000) == []
+    # the listing's own length wins: a 20s flac at 1.2 mbit/s is fine
+    short = _peer('flac', 3_000_000, 20_000)
+    assert size_limit.filter_music_candidates([short], expected_duration_ms=240_000) == [short]
+
+
+@pytest.mark.parametrize('username', ['tidal', 'qobuz', 'deezer_dl', 'youtube', 'torrent', 'usenet', 'lidarr', ''])
+def test_only_soulseek_peers_get_the_floor(monkeypatch, username):
+    # streaming sizes are estimates, release sizes cover an album
+    monkeypatch.setattr(size_limit, 'configured_limit', lambda: 0)
+    row = _peer('flac', 1_000_000, 240_000, username=username)
+    assert size_limit.filter_music_candidates([row]) == [row]
+
+
+def test_the_reason_says_which(monkeypatch):
+    assert size_limit.size_reject_reason(_peer('flac', 1_000_000, 240_000)) == 'too_small'
+    assert size_limit.size_reject_reason(_peer('flac', 100_000_000, 240_000), cap=10) == 'too_large'
+    assert size_limit.size_reject_reason(_peer('flac', 30_000_000, 240_000), cap=10) is None
+
+
+def test_a_real_silence_track_is_never_too_small(monkeypatch):
+    # a hidden-track gap ("[silence]") compresses to almost nothing
+    monkeypatch.setattr(size_limit, 'configured_limit', lambda: 0)
+    gap = SimpleNamespace(username='peer', filename='Album/07 - [silence].flac',
+                          quality='flac', size=200_000, duration=240_000)
+    assert size_limit.filter_music_candidates([gap]) == [gap]
+    # "silence" inside another word isn't the silence track
+    other = SimpleNamespace(username='peer', filename='Album/07 - Silenced.flac',
+                            quality='flac', size=200_000, duration=240_000)
+    assert size_limit.filter_music_candidates([other]) == []

@@ -53,6 +53,9 @@ describe('the Library page', () => {
     page();
     expect(kinds('folders')).toEqual(['Music', 'Audiobooks', 'Podcasts', 'Video']);
     expect(kinds('naming')).toEqual(['Music', 'Audiobooks', 'Podcasts', 'Video']);
+    // which title the library shows is Naming's, on both sides (#2405, #2407):
+    // nothing hides it on the music side
+    expect(document.getElementById('video-library-title')!.closest('[data-video-only]')).toBeNull();
     expect(kinds('tags')).toEqual(['Music', 'Audiobooks', 'Video']);
     expect(kinds('import')).toEqual(['Music', 'Audiobooks', 'Podcasts', 'Video']);
     // the subtitles are the video side's own: no kinds
@@ -77,6 +80,7 @@ describe('the Library page', () => {
       ['reorganize-preserve-casing', 'naming/music'],
       ['template-audiobook-path', 'naming/audiobooks'],
       ['template-podcast-path', 'naming/podcasts'],
+      ['video-library-title', 'naming/video'],
       ['vo-movie-template', 'naming/video'],
       ['vo-colon-replacement', 'naming/video'],
       ['metadata-enabled', 'tags/music'],

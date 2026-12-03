@@ -41,7 +41,9 @@ import {
   vdlMatchesFilter,
   vdlPad2,
   vdlParseCtx,
+  vdlGroupRows,
   vdlSplitGroup,
+  vdlTallyEpisodes,
   vdlRowType,
   vdlStatusOf,
 } from '../-vdl.helpers';
@@ -58,6 +60,16 @@ export function vdlOpenDetail(kind: string, id: number | string, source?: string
 export function useVdlCanImport(): boolean {
   const profile = useProfile();
   return !profile || profile.isAdmin || profile.profileId === 1;
+}
+
+// yt-dlp colours its errors; rows saved before the server cleaned them showed
+// "[0;31mERROR:[0m" on the page
+const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
+function plainError(error: string | null | undefined): string {
+  return (error ?? '')
+    .replace(ANSI, '')
+    .replace(/^ERROR:\s*/i, '')
+    .trim();
 }
 
 function vdlGotoVideoImport(): void {
@@ -80,6 +92,8 @@ export interface VdlCardActions {
   onBlock: (d: VdlDownload) => void;
   onRemove: (id: number) => void;
   onToggle: (id: number) => void;
+  /** optional failed-row selection toggle (#2337) */
+  onSelectFailed?: (id: number) => void;
 }
 
 /** where "open" goes for this row: the title page, the channel, or youtube. */
@@ -126,7 +140,8 @@ function rowSub(
 ): { text: string; tone?: 'bad' | 'live' } {
   const ctx = vdlParseCtx(d);
   const status = d.status;
-  if (vdlIsFail(status)) return { text: d.error || vdlStatusOf(status).label, tone: 'bad' };
+  if (vdlIsFail(status))
+    return { text: plainError(d.error) || vdlStatusOf(status).label, tone: 'bad' };
   if (status === 'searching') return { text: 'Trying another release', tone: 'live' };
   if (status === 'queued') return { text: 'Waiting for a free slot', tone: 'live' };
   if (status === 'importing') {
@@ -170,6 +185,7 @@ function VdlCard({
   canImport,
   actions,
   inGroup,
+  selected,
 }: {
   d: VdlDownload;
   open: boolean;
@@ -179,6 +195,8 @@ function VdlCard({
   actions: VdlCardActions;
   /** an episode inside a season group: numbered, no show name repeated. */
   inGroup?: boolean;
+  /** whether this failed row is ticked for bulk removal (#2337) */
+  selected?: boolean;
 }) {
   const info = vdlStatusOf(d.status);
   const cls = info.cls;
@@ -226,7 +244,7 @@ function VdlCard({
           },
         ]
       : []),
-    ...(vdlIsRemovable(d.status) && canImport
+    ...((vdlIsRemovable(d.status) || d.status === 'import_failed') && canImport
       ? [{ key: 'remove', label: 'Remove from list', onSelect: () => actions.onRemove(d.id) }]
       : []),
     ...(canBlock
@@ -241,17 +259,22 @@ function VdlCard({
       : []),
   ];
 
+  // a failed row you can pick for bulk actions has its tick box as a column of
+  // its own: as a fifth child of the four-column row it pushed every other
+  // part one column over (title off to the right, Retry wrapped and cut off)
+  const pickable = Boolean(failed && canImport && actions.onSelectFailed);
+
   const onRowClick = (e: React.MouseEvent) => {
     const t = e.target as HTMLElement;
-    // clicks on controls or inside the open sheet don't toggle
-    if (t.closest('[data-vdl-drawer]') || t.closest('button, a')) return;
+    // clicks on controls, checkboxes or inside the open sheet don't toggle
+    if (t.closest('[data-vdl-drawer]') || t.closest('button, a, input, label')) return;
     actions.onToggle(d.id);
   };
 
   return (
     <>
       <div
-        className={`dlc-row dlc-row-${cls}${downloading ? ' dlc-row-live' : ''}${inGroup ? ' dlc-row-compact' : ''}${open ? ' dlc-row-open' : ''}`}
+        className={`dlc-row dlc-row-${cls}${downloading ? ' dlc-row-live' : ''}${inGroup ? ' dlc-row-compact' : ''}${open ? ' dlc-row-open' : ''}${pickable ? ' dlc-row-pick' : ''}`}
         data-dl-id={d.id}
         data-vtype={vt}
         role="button"
@@ -266,6 +289,16 @@ function VdlCard({
           }
         }}
       >
+        {pickable ? (
+          <input
+            type="checkbox"
+            className="dlc-row-check"
+            checked={Boolean(selected)}
+            aria-label={`Select failed download ${title}`}
+            onChange={() => actions.onSelectFailed?.(d.id)}
+            style={{ cursor: 'pointer', accentColor: 'var(--accent)' }}
+          />
+        ) : null}
         <DlLead
           art={inGroup ? null : d.poster_url}
           poster={vt !== 'youtube'}
@@ -666,10 +699,12 @@ function VdlGroup({
   onCancel: (ids: number[]) => void;
   renderCard: (d: VdlDownload, inGroup?: boolean) => React.ReactNode;
 }) {
-  const { pack, episodes } = vdlSplitGroup(members);
+  const { pack, episodes, otherPacks } = vdlSplitGroup(members);
+  const rows = vdlGroupRows(members);
   const first = pack || members[0];
   const c0 = vdlParseCtx(first);
-  const total = episodes.length;
+  const counted = vdlTallyEpisodes(episodes);
+  const total = counted.length;
   let done = 0;
   let act = 0;
   let fail = 0;
@@ -677,7 +712,7 @@ function VdlGroup({
   let speed = 0;
   let maxEta = 0;
   let remainingBytes = 0;
-  for (const d of episodes) {
+  for (const d of counted) {
     if (d.status === 'completed') {
       done++;
       pctSum += 100;
@@ -717,18 +752,20 @@ function VdlGroup({
         : 'Season pack downloading'
       : 'Season pack';
 
-  const visibleEps = episodes.filter((d) => vdlMatchesFilter(d.status, filter));
+  const visibleEps = rows.filter((d) => vdlMatchesFilter(d.status, filter));
   const headVisible = pack ? vdlMatchesFilter(pack.status, filter) : false;
 
   const onGroupCancel = () => {
-    const ids = episodes.filter((d) => vdlIsActive(d.status) && mayCancel(d)).map((d) => d.id);
+    const ids = [...episodes, ...otherPacks]
+      .filter((d) => vdlIsActive(d.status) && mayCancel(d))
+      .map((d) => d.id);
     // the pack is the head, not a card in the body. without this, cancelling
     // a batch whose episodes don't exist yet would cancel nothing at all.
     if (pack && packActive && mayCancel(pack) && !ids.includes(pack.id)) ids.push(pack.id);
     onCancel(ids);
   };
   const cancellable =
-    episodes.some((d) => vdlIsActive(d.status) && mayCancel(d)) ||
+    [...episodes, ...otherPacks].some((d) => vdlIsActive(d.status) && mayCancel(d)) ||
     Boolean(pack && packActive && mayCancel(pack));
   const target = openTarget(first);
   const menu = [
@@ -822,20 +859,11 @@ function VdlGroup({
       </div>
       {open ? (
         <div className="dlc-group-rows">
-          {episodes.length > 0 ? (
-            episodes.map((d) => (
-              <div key={d.id} style={{ display: vdlMatchesFilter(d.status, filter) ? '' : 'none' }}>
-                {renderCard(d, true)}
-              </div>
-            ))
-          ) : pack ? (
-            <div
-              key={pack.id}
-              style={{ display: vdlMatchesFilter(pack.status, filter) ? '' : 'none' }}
-            >
-              {renderCard(pack, true)}
+          {rows.map((d) => (
+            <div key={d.id} style={{ display: vdlMatchesFilter(d.status, filter) ? '' : 'none' }}>
+              {renderCard(d, true)}
             </div>
-          ) : null}
+          ))}
         </div>
       ) : null}
     </div>
@@ -855,6 +883,7 @@ export interface VdlListProps {
   onToggleGroup: (key: string) => void;
   cardActions: VdlCardActions;
   onCancelGroup: (ids: number[]) => void;
+  selectedFailed?: Set<number>;
 }
 
 /** Skeleton shimmer rows for the first paint — no flash of "no downloads". */
@@ -885,6 +914,7 @@ export function VdlList({
   onToggleGroup,
   cardActions,
   onCancelGroup,
+  selectedFailed,
 }: VdlListProps) {
   const canImport = useVdlCanImport();
 
@@ -905,6 +935,7 @@ export function VdlList({
       canImport={canImport}
       actions={cardActions}
       inGroup={inGroup}
+      selected={selectedFailed?.has(d.id)}
     />
   );
 
@@ -975,8 +1006,8 @@ export function VdlList({
       continue;
     }
     flush();
-    const { pack, episodes } = vdlSplitGroup(u.members);
-    const visN = episodes.filter((d) => vdlMatchesFilter(d.status, filter)).length;
+    const { pack } = vdlSplitGroup(u.members);
+    const visN = vdlGroupRows(u.members).filter((d) => vdlMatchesFilter(d.status, filter)).length;
     const headVis = pack ? vdlMatchesFilter(pack.status, filter) : false;
     if (visN || headVis) shown++;
     body.push(

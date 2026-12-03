@@ -58,9 +58,12 @@ export const TABS: TabDef[] = [
     title: 'Connections',
     sub: 'Your media server, and the accounts and API keys SoulSync connects to',
     views: [
+      // every pill on both sides: which side you're standing on is no reason
+      // to lose a setting (#2403, #2406)
       { key: 'services', label: 'Servers and services' },
-      { key: 'metasync', label: 'MetaSync', side: 'music' },
-      { key: 'notifications', label: 'Notifications', side: 'video' },
+      { key: 'metasync', label: 'MetaSync' },
+      { key: 'giveback', label: 'Give back' },
+      { key: 'notifications', label: 'Notifications' },
     ],
   },
   {
@@ -145,12 +148,14 @@ export const TABS: TabDef[] = [
     label: 'System',
     icon: 'gear',
     title: 'System',
-    sub: 'Security, the database, caches, the API, developer tools and logs',
+    sub: 'Security, the database, backups, caches, background tasks, the API, developer tools and logs',
     views: [
       { key: 'general', label: 'General' },
       { key: 'security', label: 'Security' },
       { key: 'api', label: 'API' },
       { key: 'maintenance', label: 'Maintenance' },
+      { key: 'backups', label: 'Backups' },
+      { key: 'tasks', label: 'Tasks' },
       { key: 'activity', label: 'Server Activity' },
       { key: 'developer', label: 'Developer' },
       { key: 'logs', label: 'Logs' },

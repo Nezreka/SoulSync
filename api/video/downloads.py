@@ -790,7 +790,7 @@ def _torrent_lane_hits(body, scope, title, want_season, want_episode, source):
 
 def _evaluate_hits(raw, profile, scope, want_season, want_episode, blocked=None, want_year=None,
                    want_title=None, blocked_users=None, want_date=None, want_absolute=None,
-                   want_alt=None, season_episodes=False, census=None) -> list:
+                   want_alt=None, season_episodes=False, census=None, pack_episode_count=None) -> list:
     """Parse → evaluate → rank a list of raw indexer hits against the quality profile.
     Shared by the mock search and the live slskd start/poll endpoints.
 
@@ -846,7 +846,7 @@ def _evaluate_hits(raw, profile, scope, want_season, want_episode, blocked=None,
                                    want_episode=hit_episode, size_gb=size_gb, want_year=want_year,
                                    want_title=want_title, want_date=want_date,
                                    want_absolute=want_absolute, seeders=seeders,
-                                   want_alt=want_alt)
+                                   want_alt=want_alt, pack_episode_count=pack_episode_count)
         # Custom formats: matched formats ADD their (per-profile) score, ranked
         # right after quality; a summed score under the profile's floor
         # hard-rejects (Radarr's min custom format score). release_rank is the
@@ -947,6 +947,34 @@ def _evaluate_hits(raw, profile, scope, want_season, want_episode, blocked=None,
         for r in out:
             r["cover"] = _coverage(r, census)
     return out
+
+
+def _manual_results(raw, profile, scope, want_season, want_episode, body) -> dict:
+    """a manual search's results, without the releases that are named for
+    another title (#2399).
+
+    an indexer answering a season search casts a wide net: a tvsearch it can't
+    match by id comes back with any show's season 1. those were listed as
+    rejects, with this show's "you have 9 of 12" on them, and read like the
+    shows you searched before. a release for another title is never this one,
+    so it's left out and counted. typing the name a release uses in the box
+    makes it a name for this title (#2234), so it shows again."""
+    raw = list(raw or [])
+    other = 0
+    if body.get("tmdb_id") and not body.get("basic"):
+        from core.video.quality_eval import names_other_title
+        from core.video.release_parse import parse_release
+        want, year = _want_titles(body), body.get("year")
+        kept = []
+        for hit in raw:
+            if names_other_title(parse_release(_parse_text(hit)), want, year):
+                other += 1
+            else:
+                kept.append(hit)
+        raw = kept
+    return {"results": _evaluate_hits(raw, profile, scope, want_season, want_episode,
+                                      **_judge_kwargs(body, scope)),
+            "other_titles": other}
 
 
 def _same_show(download, title, media_id=None, media_source=None, year=None) -> bool:
@@ -1088,6 +1116,8 @@ def register_routes(bp):
         out["download_path"] = config_manager.get(_SHARED_DOWNLOAD_KEY, "") or ""   # shared w/ music
         from core.video.library_roots import ADDITIONAL_KEYS, additional_paths
         out.update({key: additional_paths(db, key) for key in ADDITIONAL_KEYS})
+        from core.video.library_roots import HOME_KEY
+        out[HOME_KEY] = additional_paths(db, HOME_KEY)
         # the optional 4K libraries: a switch and a folder each, off by default
         from core.video.library_roots import FOUR_K_KEYS, _on
         for enabled, folder in FOUR_K_KEYS.values():
@@ -1102,14 +1132,19 @@ def register_routes(bp):
         from core.video.download_config import save as save_source
         db = get_video_db()
         body = request.get_json(silent=True) or {}
-        from core.video.library_roots import ADDITIONAL_KEYS, normalize_paths
+        from core.video.library_roots import ADDITIONAL_KEYS, HOME_KEY, home_paths, normalize_paths
         import json
         try:
-            extras = {key: normalize_paths(body[key]) for key in ADDITIONAL_KEYS if key in body}
+            extras = {key: normalize_paths(body[key]) for key in (*ADDITIONAL_KEYS, HOME_KEY) if key in body}
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
+        home_before = home_paths(db)
         for key, paths in extras.items():
             db.set_setting(key, json.dumps(paths))
+        if HOME_KEY in extras and extras[HOME_KEY] != home_before:
+            # a home video folder added is read now, not at the next scan
+            from core.video import home_videos
+            home_videos.scan_async(db)
         for key in _PATH_KEYS:
             if key in body:
                 db.set_setting(key, (str(body.get(key) or "")).strip())
@@ -1917,8 +1952,7 @@ def register_routes(bp):
             raw = mock_search(scope, title, year=body.get("year"), season=want_season,
                               episode=want_episode, season_end=season_end, source=source)
         payload = {"scope": scope, "live": live, "queries": queries,
-                   "results": _evaluate_hits(raw, profile, scope, want_season, want_episode,
-                                             **_judge_kwargs(body, scope))}
+                   **_manual_results(raw, profile, scope, want_season, want_episode, body)}
         # One half of the lane was down but the other answered: show the results
         # AND say what is missing, rather than silently returning a short list.
         if partial_note:
@@ -1965,8 +1999,7 @@ def register_routes(bp):
             if eres.get("error"):
                 return jsonify({"queries": queries, "error": "EXT.to: " + str(eres["error"])})
             return jsonify({"id": None, "live": True, "complete": True, "queries": queries,
-                            "results": _evaluate_hits(eres["hits"], profile, scope, want_season, want_episode,
-                                                      **_judge_kwargs(body, scope))})
+                            **_manual_results(eres["hits"], profile, scope, want_season, want_episode, body)})
         if source in ("torrent", "usenet"):
             # Prowlarr is synchronous — like the old mock, results come back in one shot
             # (no polling id), so the client renders immediately. Shares the lane
@@ -1977,8 +2010,7 @@ def register_routes(bp):
             if hard_error:
                 return jsonify({"queries": queries, "error": hard_error})
             out = {"id": None, "live": True, "complete": True, "queries": queries,
-                   "results": _evaluate_hits(hits, profile, scope, want_season, want_episode,
-                                             **_judge_kwargs(body, scope))}
+                   **_manual_results(hits, profile, scope, want_season, want_episode, body)}
             if note:
                 out["note"] = note
             return jsonify(out)
@@ -1992,8 +2024,7 @@ def register_routes(bp):
         raw = mock_search(scope, title, year=body.get("year"), season=want_season,
                           episode=want_episode, season_end=season_end, source=source)
         return jsonify({"id": None, "live": False, "complete": True, "queries": queries,
-                        "results": _evaluate_hits(raw, profile, scope, want_season, want_episode,
-                                                  **_judge_kwargs(body, scope))})
+                        **_manual_results(raw, profile, scope, want_season, want_episode, body)})
 
     @bp.route("/downloads/search/poll", methods=["GET"])
     def video_downloads_search_poll():
@@ -2012,8 +2043,7 @@ def register_routes(bp):
         profile, _pid = _profile_for_request(get_video_db(), args)
         polled = poll_search(sid)
         return jsonify({"live": True, "total_files": polled["total_files"],
-                        "results": _evaluate_hits(polled["hits"], profile, scope, want_season, want_episode,
-                                                  **_judge_kwargs(args, scope))})
+                        **_manual_results(polled["hits"], profile, scope, want_season, want_episode, args)})
 
     @bp.route("/downloads/grab", methods=["POST"])
     def video_downloads_grab():
@@ -2111,14 +2141,15 @@ def register_routes(bp):
             # torrent / usenet — hand the magnet/NZB to the SHARED download client; the monitor
             # tracks progress + completion by client_ref. No Soulseek-style alternate requery.
             from core.video.client_grab import grab
-            from core.video.libraries import client_category
-            # the category / label of the library it files into (#2029)
-            cat = client_category(db, target, source)
-            res = grab(source, body.get("download_url"),
-                       fallback_magnet=body.get("magnet_uri"), **({"category": cat} if cat else {}))
+            from core.video.libraries import client_routing
+            # the client instance, save path and category of the library it
+            # files into (#2029, #2336)
+            route = client_routing(db, target, body.get("kind"), source)
+            res = grab(source, body.get("download_url"), fallback_magnet=body.get("magnet_uri"),
+                       **{k: route[k] for k in ("category", "save_path", "client_id") if route.get(k)})
             if not res.get("ok"):
                 return jsonify({"ok": False, "error": res.get("error") or "The download client refused it."}), 502
-            dl_id = _add_client_row(db, common, body, source, res["ref"])
+            dl_id = _add_client_row(db, common, body, source, res["ref"], route)
         _grab_started(common, ctx, source)
         ensure_started(get_video_db)
         return jsonify({"ok": True, "id": dl_id})
@@ -2156,11 +2187,15 @@ def register_routes(bp):
                 common["video_library_id"] = vlib
         return common, ctx
 
-    def _add_client_row(db, common, body, source, client_ref):
+    def _add_client_row(db, common, body, source, client_ref, route=None):
         """A torrent / usenet row: the monitor tracks progress and completion by
-        client_ref. No Soulseek-style alternate requery."""
+        client_ref (on the client instance in ``route``, #2336). No
+        Soulseek-style alternate requery."""
         import json as _json
+        route = route or {}
         return db.add_video_download({**common, "source": source,
+                                      "client_id": route.get("client_id"),
+                                      "routing_key": route.get("routing_key"),
                                       "username": body.get("username"),   # indexer name (display only)
                                       # the id is the stable key, that's what the seeding
                                       # sweep looks this tracker's seed goal up by
@@ -2537,7 +2572,8 @@ def register_routes(bp):
             # the client kept downloading a cancelled grab to the end, and
             # nothing would ever import it. unfinished, so its files go too
             from core.video.client_grab import remove as remove_client_job
-            remove_client_job(dl.get("source"), dl.get("client_ref"), delete_files=True)
+            remove_client_job(dl.get("source"), dl.get("client_ref"), delete_files=True,
+                              client_id=dl.get("client_id"))
         else:
             cancel_download(dl.get("username"), dl.get("filename"))   # best-effort; mark regardless
         import time
@@ -2591,38 +2627,129 @@ def register_routes(bp):
         ensure_started(get_video_db)
         return jsonify({"ok": True})
 
+    def _apply_dismiss_options(db, rows, *, delete_files: bool = False, block_release: bool = False):
+        """Optional side effects when removing failed downloads (#2337): delete
+        their downloaded files and/or add their releases to the blocklist.
+        Requests, wishlist entries, monitoring and history stay untouched."""
+        import json as _j
+        import os as _os
+        import shutil as _shutil
+
+        files_deleted = 0
+        blocked = 0
+        for dl in rows:
+            if block_release and dl.get("username") and dl.get("filename"):
+                try:
+                    ctx = _j.loads(dl.get("search_ctx") or "{}") or {}
+                except (ValueError, TypeError):
+                    ctx = {}
+                row = {
+                    "kind": dl.get("kind"),
+                    "title": dl.get("title"),
+                    "media_id": dl.get("media_id"),
+                    "media_source": dl.get("media_source"),
+                    "season_number": ctx.get("season"),
+                    "episode_number": ctx.get("episode"),
+                    "username": dl.get("username"),
+                    "filename": dl.get("filename"),
+                    "release_title": dl.get("release_title"),
+                    "reason": dl.get("error") or "Removed from failed queue",
+                }
+                if db.add_video_blocklist(row):
+                    blocked += 1
+
+            if delete_files:
+                if dl.get("source") in ("torrent", "usenet") and dl.get("client_ref"):
+                    try:
+                        from core.video.client_grab import remove as remove_client_job
+                        remove_client_job(dl.get("source"), dl.get("client_ref"), delete_files=True,
+                                          client_id=dl.get("client_id"))
+                    except Exception:
+                        pass
+                dest = str(dl.get("dest_path") or "").strip()
+                if dest and _os.path.exists(dest):
+                    try:
+                        if _os.path.isfile(dest) or _os.path.islink(dest):
+                            _os.remove(dest)
+                            files_deleted += 1
+                        elif _os.path.isdir(dest):
+                            _shutil.rmtree(dest)
+                            files_deleted += 1
+                    except OSError:
+                        pass
+        return files_deleted, blocked
+
     @bp.route("/downloads/remove", methods=["POST"])
     def video_downloads_remove():
-        """Take one failed or cancelled row off the list without retrying it.
-        Live rows, finished rows and import_failed rows (Manual import's) are
-        refused and left alone. History is untouched."""
+        """Take one or many failed, cancelled (and optionally import_failed) rows
+        off the list without retrying them (#2337). Live and finished rows are
+        refused. Requests, wishlist, monitoring and history stay untouched."""
         from . import get_video_db
         body = request.get_json(silent=True) or {}
+        db = get_video_db()
+        delete_files = bool(body.get("delete_files"))
+        block_release = bool(body.get("block_release"))
+
+        # bulk path: {"ids": [1, 2, ...], "include_import_failed": true, ...}
+        if isinstance(body.get("ids"), list):
+            try:
+                dl_ids = [int(x) for x in body["ids"]]
+            except (TypeError, ValueError):
+                return jsonify({"ok": False, "error": "Download ids must be numbers."}), 400
+            if not dl_ids:
+                return jsonify({"ok": False, "error": "No downloads selected."}), 400
+            inc_imp = bool(body.get("include_import_failed", True))
+            targets = db.list_removable_video_downloads(dl_ids, include_import_failed=inc_imp)
+            files_deleted, blocked = _apply_dismiss_options(
+                db, targets, delete_files=delete_files, block_release=block_release)
+            removed = db.remove_video_downloads_bulk(dl_ids, include_import_failed=inc_imp)
+            return jsonify({"ok": True, "removed": removed,
+                            "files_deleted": files_deleted, "blocked": blocked})
+
+        # single path: {"id": 123, ...}
         try:
             dl_id = int(body.get("id"))
         except (TypeError, ValueError):
             return jsonify({"ok": False, "error": "Missing download id."}), 400
-        db = get_video_db()
         dl = db.get_video_download(dl_id)
         if not dl:
             return jsonify({"ok": False, "error": "Download not found."}), 404
-        if not db.remove_video_download(dl_id):
+        inc_imp = bool(body.get("include_import_failed", False))
+        allowed = (db.VIDEO_DOWNLOAD_ALL_FAILED_STATUSES if inc_imp
+                   else db.VIDEO_DOWNLOAD_REMOVABLE_STATUSES)
+        if dl.get("status") not in allowed:
             return jsonify({"ok": False,
                             "error": "Only failed or cancelled downloads can be removed."}), 409
+        files_deleted, blocked = _apply_dismiss_options(
+            db, [dl], delete_files=delete_files, block_release=block_release)
+        if not db.remove_video_download(dl_id, include_import_failed=inc_imp):
+            return jsonify({"ok": False,
+                            "error": "Only failed or cancelled downloads can be removed."}), 409
+        if delete_files or block_release or inc_imp:
+            return jsonify({"ok": True, "removed": 1,
+                            "files_deleted": files_deleted, "blocked": blocked})
         return jsonify({"ok": True})
 
     @bp.route("/downloads/clear", methods=["POST"])
     def video_downloads_clear():
-        """Clear finished (completed) rows. ``scope: "failed"`` clears only
-        failed and cancelled rows; ``scope: "everything"`` clears both.
-        import_failed rows are never cleared here -- they leave through
-        Manual import."""
+        """Clear finished (completed) rows. ``scope: "failed"`` clears failed and
+        cancelled rows (and import_failed when ``include_import_failed: true``);
+        ``scope: "everything"`` clears both."""
         from . import get_video_db
         body = request.get_json(silent=True) or {}
         db = get_video_db()
         scope = body.get("scope")
         if scope == "failed":
-            return jsonify({"cleared": db.clear_failed_video_downloads()})
+            inc_imp = bool(body.get("include_import_failed", False))
+            delete_files = bool(body.get("delete_files", False))
+            block_release = bool(body.get("block_release", False))
+            if delete_files or block_release:
+                targets = db.list_removable_video_downloads(include_import_failed=inc_imp)
+                files_deleted, blocked = _apply_dismiss_options(
+                    db, targets, delete_files=delete_files, block_release=block_release)
+                cleared = db.clear_failed_video_downloads(include_import_failed=inc_imp)
+                return jsonify({"cleared": cleared, "files_deleted": files_deleted, "blocked": blocked})
+            return jsonify({"cleared": db.clear_failed_video_downloads(include_import_failed=inc_imp)})
         if scope == "everything":
             return jsonify({"cleared": db.clear_everything_video_downloads()})
         return jsonify({"cleared": db.clear_finished_video_downloads()})

@@ -23,6 +23,8 @@ from __future__ import annotations
 
 import logging
 
+from core.notify.variables import BASE_VARIABLES, CATALOGUE
+
 logger = logging.getLogger(__name__)
 
 # a pipeline's own sync mode (#1704), '' = the global setting. the builder
@@ -33,6 +35,18 @@ _SYNC_MODE_OPTIONS = [
     {"value": "append", "label": "Append only (never remove tracks)"},
     {"value": "replace", "label": "Replace (delete and recreate)"},
 ]
+
+# #2378: an admin's "all" run can cover every profile's mirrors. the server
+# checks the automation's owner is an admin (core/playlists/all_profiles)
+ALL_PROFILES_HELP = (
+    "Also runs every other profile's mirrored playlists, each as its owner. "
+    "Left alone: disabled and guest profiles, a profile with its own all-playlists "
+    "automation, and any playlist with its own schedule or with auto sync paused."
+)
+_ALL_PROFILES_FIELD = {
+    "key": "all_profiles", "type": "checkbox", "label": "For every profile",
+    "default": False, "admin_only": True, "requires": "all", "description": ALL_PROFILES_HELP,
+}
 
 TRIGGERS: list[dict] = [
     {"type": "schedule", "label": "Schedule", "icon": "clock", "scope": "both", "description": "Run on a timer interval", "available": True,
@@ -67,11 +81,13 @@ TRIGGERS: list[dict] = [
     {"type": "track_downloaded", "label": "Track Downloaded", "icon": "download", "description": "When a track finishes downloading", "available": True,
      "has_conditions": True,
      "condition_fields": ["artist", "title", "album", "quality"],
-     "variables": ["artist", "title", "album", "quality"]},
+     "variables": ["artist", "title", "album", "quality",
+                   "path", "album_path", "lib2_track_id", "lib2_album_id", "lib2_artist_id", "lib2_file_id", "musicbrainz_track_id", "musicbrainz_album_id", "musicbrainz_artist_id", "isrc"]},
     {"type": "batch_complete", "label": "Batch Complete", "icon": "check-circle", "description": "When an album/playlist download finishes", "available": True,
      "has_conditions": True,
      "condition_fields": ["playlist_name"],
-     "variables": ["playlist_name", "artist", "title", "album", "total_tracks", "completed_tracks", "failed_tracks"]},
+     "variables": ["playlist_name", "artist", "title", "album", "total_tracks", "completed_tracks", "failed_tracks",
+                   "path", "album_path", "lib2_album_id", "lib2_artist_id", "musicbrainz_album_id", "musicbrainz_artist_id"]},
     {"type": "watchlist_new_release", "label": "New Release Found", "icon": "bell", "description": "When watchlist detects new music", "available": True,
      "has_conditions": True,
      "condition_fields": ["artist"],
@@ -140,12 +156,12 @@ TRIGGERS: list[dict] = [
     {"type": "import_completed", "label": "Import Complete", "icon": "upload",
      "description": "When album/track import finishes", "available": True,
      "has_conditions": True, "condition_fields": ["artist", "album_name"],
-     "variables": ["track_count", "album_name", "artist"]},
+     "variables": ["track_count", "album_name", "artist", "path", "album_path", "lib2_album_id", "lib2_artist_id", "musicbrainz_album_id", "musicbrainz_artist_id"]},
     {"type": "import_needs_attention", "label": "Import Needs Attention", "icon": "upload",
      "description": "When auto-import cannot finish a folder on its own (needs review, could not identify, or failed)",
      "available": True,
      "has_conditions": True, "condition_fields": ["status", "artist", "album_name"],
-     "variables": ["folder_name", "status", "reason", "album_name", "artist", "confidence", "track_count"]},
+     "variables": ["folder_name", "path", "status", "reason", "album_name", "artist", "confidence", "track_count"]},
     # Audiobooks — twins of the music triggers above. Separate types rather than
     # reused ones, so a music automation never fires for a book (and a
     # "Track Downloaded" alert never reads as a book). A finished audiobook
@@ -298,7 +314,7 @@ TRIGGERS: list[dict] = [
      "description": "When one movie, episode or YouTube video finishes downloading and lands in the library", "available": True,
      "has_conditions": True,
      "condition_fields": ["title", "kind", "channel", "quality"],
-     "variables": ["kind", "title", "year", "season", "episode", "channel", "quality", "source", "dest_path"]},
+     "variables": ["kind", "title", "year", "season", "episode", "channel", "quality", "source", "dest_path", "path"]},
     {"type": "video_download_failed", "label": "Video Download Failed", "icon": "alert-triangle", "scope": "video",
      "description": "When a download gives up for good (after retries) — the item goes back on the wishlist", "available": True,
      "has_conditions": True,
@@ -308,12 +324,12 @@ TRIGGERS: list[dict] = [
      "description": "When a file downloads fine but can't be placed (sample, wrong episode, not an upgrade) and needs manual import", "available": True,
      "has_conditions": True,
      "condition_fields": ["title", "kind", "error"],
-     "variables": ["kind", "title", "error", "dest_path"]},
+     "variables": ["kind", "title", "error", "dest_path", "path"]},
     {"type": "video_upgrade_completed", "label": "Quality Upgrade Landed", "icon": "bar-chart", "scope": "video",
      "description": "When a download REPLACED an existing library copy with a better one", "available": True,
      "has_conditions": True,
      "condition_fields": ["title", "kind"],
-     "variables": ["kind", "title", "quality", "dest_path"]},
+     "variables": ["kind", "title", "quality", "dest_path", "path"]},
     # Library maintenance (Tools page repair jobs).
     {"type": "video_repair_finding_created", "label": "Maintenance Finding Raised", "icon": "tool", "scope": "video",
      "description": "When a Library Maintenance job raises a NEW finding (missing episodes, broken file, ghost, ...) — condition on severity 'critical' for outage alerts", "available": True,
@@ -366,11 +382,13 @@ ACTIONS: list[dict] = [
          {"key": "match_batch_size", "type": "number", "label": "Books to match per run", "default": 25, "min": 1, "max": 100},
      ]},
     {"type": "metasync_refresh_charts", "label": "Refresh MetaSync Charts", "icon": "bar-chart", "description": "Fetch the SoulSync network's weekly charts from MetaSync and match them, ready to open. Never syncs or downloads.", "available": True},
+    {"type": "refresh_mix_recipes", "label": "Renew Mix Recipes", "icon": "refresh", "description": "Build your mix recipes again now, so any trigger can renew them (a weekday, after a scan, after a sync). Their own schedules keep working too.", "available": True},
     {"type": "scan_library", "label": "Scan Library", "icon": "refresh", "description": "Trigger media server library scan", "available": True},
     {"type": "refresh_mirrored", "label": "Refresh Mirrored Playlist", "icon": "copy", "description": "Re-fetch playlist from source and update mirror", "available": True,
      "config_fields": [
          {"key": "playlist_id", "type": "mirrored_playlist_select", "label": "Playlist"},
-         {"key": "all", "type": "checkbox", "label": "Refresh all mirrored playlists", "default": False}
+         {"key": "all", "type": "checkbox", "label": "Refresh all mirrored playlists", "default": False},
+         _ALL_PROFILES_FIELD,
      ]},
     {"type": "sync_playlist", "label": "Sync Playlist", "icon": "sync", "description": "Sync mirrored playlist to media server", "available": True,
      "config_fields": [
@@ -391,6 +409,7 @@ ACTIONS: list[dict] = [
      "config_fields": [
          {"key": "playlist_id", "type": "mirrored_playlist_select", "label": "Playlist"},
          {"key": "all", "type": "checkbox", "label": "Process all mirrored playlists", "default": False},
+         _ALL_PROFILES_FIELD,
          {"key": "skip_wishlist", "type": "checkbox", "label": "Skip wishlist processing", "default": False},
          {"key": "sync_mode", "type": "select", "label": "Sync mode", "options": _SYNC_MODE_OPTIONS, "default": ""},
      ]},
@@ -502,7 +521,7 @@ ACTIONS: list[dict] = [
     # Tagged scope='video' so they appear ONLY on the video automation
     # builder, never the music one. Their handlers bridge into core.video.
     {"type": "video_scan_library", "label": "Scan Video Library", "icon": "refresh", "scope": "video",
-     "description": "Tell the media server to rescan your selected movie/TV sections, then read what it found into SoulSync", "available": True,
+     "description": "Read your movie/TV library into SoulSync: your media server is asked to rescan first; with Standalone, SoulSync reads your own folders", "available": True,
      "config_fields": [
          {"key": "mode", "type": "select", "label": "Mode",
           "options": [{"value": "full", "label": "Full (add + refresh)"},
@@ -517,8 +536,8 @@ ACTIONS: list[dict] = [
      ]},
     # Post-download chain actions (two stages, like music's scan_library +
     # start_database_update). Stage 1 nudges the server; stage 2 reads it in.
-    {"type": "video_scan_server", "label": "Scan Video Server", "icon": "refresh", "scope": "video",
-     "description": "Get the server to index new downloads (skips the scan if it already has them), waits until it finishes, then fires 'Video Library Scan Done'", "available": True,
+    {"type": "video_scan_server", "label": "Index New Video Files", "icon": "refresh", "scope": "video",
+     "description": "Make sure new downloads are in your library: your media server is asked to index them (skipped when it already has them) and SoulSync waits for it; with Standalone they are already in. Then fires 'Video Library Scan Done'", "available": True,
      "config_fields": [
          {"key": "media_type", "type": "select", "label": "Library",
           "options": [{"value": "all", "label": "Movies + TV"},
@@ -595,6 +614,8 @@ ACTIONS: list[dict] = [
          {"key": "max_simultaneous_downloads", "type": "number", "label": "Max downloads per run", "default": 3, "min": 1,
           "description": "Caps how many items one drain run hands to the download clients; the rest wait for the next run. Does not affect RSS Sync or manual grabs."}
      ]},
+    {"type": "player_notify_library", "label": "Player Notifications", "icon": "bell", "scope": "both",
+     "description": "Tell each profile what's new for them in the player: new episodes of shows they watch, well-rated films, watchlist titles that arrived, season premieres, new albums from artists they play, and home video memories. Reads only what changed since the last run, so a run is cheap. Each profile picks what it hears in the player's Settings, Notifications. Pair with a 5-minute schedule.", "available": True},
     {"type": "video_rss_sync", "label": "RSS Sync (Instant Grabs)", "icon": "download", "scope": "video",
      "description": "Sonarr-speed acquisition: every few minutes, pull your indexers' newest releases from Prowlarr (one aggregate call, no searching) and instantly grab any that match your wishlist — a wanted episode lands minutes after it's posted instead of at the next hourly drain. Respects your quality profile, upgrade cutoff, blocklist and download mode (needs torrent/usenet enabled + Prowlarr). Pair with a 15-minute schedule. Grabs new feed matches on sight — it is NOT subject to the Process Movie/Episode Wishlist 'Max downloads per run' cap.", "available": True},
     {"type": "video_extto_fresh_refresh", "label": "Refresh Fresh Releases", "icon": "download", "scope": "video",
@@ -660,17 +681,17 @@ ACTIONS: list[dict] = [
 
 NOTIFICATIONS: list[dict] = [
     {"type": "discord_webhook", "label": "Discord Webhook", "icon": "message", "scope": "both", "description": "Send a Discord notification", "available": True,
-     "variables": ["time", "name", "run_count", "status"]},
+     "variables": list(BASE_VARIABLES)},
     {"type": "pushbullet", "label": "Pushbullet", "icon": "push", "scope": "both", "description": "Push notification to phone/desktop", "available": True,
-     "variables": ["time", "name", "run_count", "status"]},
+     "variables": list(BASE_VARIABLES)},
     {"type": "telegram", "label": "Telegram", "icon": "message", "scope": "both", "description": "Send a Telegram message", "available": True,
-     "variables": ["time", "name", "run_count", "status"]},
+     "variables": list(BASE_VARIABLES)},
     {"type": "ntfy", "label": "ntfy", "icon": "push", "scope": "both", "description": "Publish to an ntfy topic", "available": True,
-     "variables": ["time", "name", "run_count", "status"]},
+     "variables": list(BASE_VARIABLES)},
     {"type": "gotify", "label": "Gotify", "icon": "push", "scope": "both", "description": "Send a message to your Gotify server", "available": True,
-     "variables": ["time", "name", "run_count", "status"]},
+     "variables": list(BASE_VARIABLES)},
     {"type": "webhook", "label": "Webhook (POST)", "icon": "globe", "scope": "both", "description": "Send a POST request to any URL", "available": True,
-     "variables": ["time", "name", "run_count", "status"]},
+     "variables": list(BASE_VARIABLES)},
     # Signal fire action
     {"type": "fire_signal", "label": "Fire Signal", "icon": "zap", "scope": "both",
      "description": "Fire a signal that other automations can listen for", "available": True,
@@ -718,7 +739,7 @@ _CATEGORY_RULES: list[tuple[str, tuple[str, ...]]] = [
                      "recycle", "extto_fresh")),
     ("Wishlist", ("wishlist",)),
     ("Watchlist", ("watchlist", "author", "new_release")),
-    ("Playlists", ("playlist", "mirrored", "discover", "collections", "personalized",
+    ("Playlists", ("playlist", "mirrored", "discover", "collections", "personalized", "mix_recipes",
                    # MetaSync's SIN charts arrive as playlists
                    "metasync")),
     ("Downloads", ("download", "grab", "batch", "import", "rss", "seeding", "deezer_signin", "soulseek_logged",
@@ -784,9 +805,18 @@ def blocks_for_scope(scope: str = "music") -> dict:
         return [{**_with_live_options(b), "category": block_category(b.get("type", ""))}
                 for b in blocks if _in_scope(b, scope)]
 
+    triggers, actions, notifications = _tagged(TRIGGERS), _tagged(ACTIONS), _tagged(NOTIFICATIONS)
+    # what each {variable} means, one catalogue for both sides
+    # (core/notify/variables.py), for the builder's variable help
+    names = list(BASE_VARIABLES)
+    for b in triggers + actions + notifications:
+        for v in b.get("variables") or []:
+            if v not in names:
+                names.append(v)
     return {
-        "triggers": _tagged(TRIGGERS),
-        "actions": _tagged(ACTIONS),
-        "notifications": _tagged(NOTIFICATIONS),
+        "triggers": triggers,
+        "actions": actions,
+        "notifications": notifications,
         "category_order": CATEGORY_ORDER,
+        "variable_help": {n: CATALOGUE.get(n, "") for n in names},
     }

@@ -3,6 +3,7 @@ import { queryOptions } from '@tanstack/react-query';
 import { apiClient, readJson } from '@/app/api-client';
 
 import type {
+  OutboxProblems,
   AutomationActivity,
   AutomationBlocks,
   AutomationHistoryResponse,
@@ -71,6 +72,19 @@ export function automationsActivityQueryOptions(
   });
 }
 
+/** The notes that didn't go out on one side: retrying and dead. */
+export function automationsOutboxQueryOptions(profileId: number, side: AutomationsSide = 'music') {
+  return queryOptions({
+    queryKey: [...AUTOMATIONS_QUERY_KEY, 'outbox', profileId, side] as const,
+    queryFn: () =>
+      readJson<OutboxProblems>(
+        apiClient.get('automations/outbox', side === 'video' ? { searchParams: { side } } : {}),
+      ),
+    refetchOnMount: 'always',
+    staleTime: 15_000,
+  });
+}
+
 /** The last few runs of one automation, for its opened row. */
 export function automationRunsQueryOptions(id: number, limit = 5) {
   return queryOptions({
@@ -106,6 +120,14 @@ export async function toggleAutomation(id: number): Promise<void> {
   assertOk(
     await readJson<MutationResponse>(apiClient.post(`automations/${id}/toggle`)),
     'Could not toggle the automation',
+  );
+}
+
+/** Send a dead (or waiting) note again with fresh tries. Admin only. */
+export async function replayNote(id: number): Promise<void> {
+  assertOk(
+    await readJson<MutationResponse>(apiClient.post(`automations/outbox/${id}/replay`)),
+    'Could not replay the note',
   );
 }
 

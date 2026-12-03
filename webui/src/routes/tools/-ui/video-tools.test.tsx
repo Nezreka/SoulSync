@@ -781,6 +781,35 @@ describe('video finding detail', () => {
     expect(document.querySelector('.repair-finding-json')).toBeNull();
   });
 
+  it('a wrong match names the film it was matched to and what approving does', () => {
+    render(
+      <VideoFindingDetail
+        finding={vfinding({
+          finding_type: 'wrong_match',
+          job_id: 'wrong_matches',
+          details: {
+            kind: 'movie',
+            item_id: 7476,
+            movie_id: 7476,
+            title: 'The Super',
+            year: 2018,
+            imdb_id: 'tt7889242',
+            tmdb_id: 1226863,
+            wrong_title: 'The Super Mario Galaxy Movie',
+            wrong_year: 2026,
+            right_tmdb_id: 463022,
+            found_by: 'title and year',
+            reasons: ['no year'],
+          },
+        })}
+      />,
+    );
+    expect(screen.getByText('matched to The Super Mario Galaxy Movie (2026)')).not.toBeNull();
+    expect(screen.getByText(/points it at TMDB 463022/)).not.toBeNull();
+    expect(screen.getByText('View movie →')).not.toBeNull();
+    expect(document.querySelector('.repair-finding-json')).toBeNull();
+  });
+
   it('view buttons open the detail page the video way', () => {
     const heard = vi.fn();
     document.addEventListener('soulsync:video-open-detail', heard as EventListener);

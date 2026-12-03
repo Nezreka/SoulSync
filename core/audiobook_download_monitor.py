@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import asyncio
 import shutil
+import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -232,7 +234,16 @@ class _SoulseekStatus:
         self.files_done = rolled["finished"]
 
 
-def _get_status(source: str, ref: str) -> Any:
+def _adapter_for(source: str, instance: Any = None):
+    """the client instance carrying a job ('' / None = the default, #2336)"""
+    if source == "torrent":
+        from core.torrent_clients import get_adapter_for_client
+    else:
+        from core.usenet_clients import get_adapter_for_client
+    return get_adapter_for_client(str(instance or "").strip() or None)
+
+
+def _get_status(source: str, ref: str, instance: Any = None) -> Any:
     """Poll whichever client is carrying this job."""
     try:
         if source == "soulseek":
@@ -240,11 +251,7 @@ def _get_status(source: str, ref: str) -> Any:
             rolled = status_for(ref)
             return _SoulseekStatus(rolled) if rolled else None
 
-        if source == "torrent":
-            from core.torrent_clients import get_active_adapter
-        else:
-            from core.usenet_clients import get_active_adapter
-        adapter = get_active_adapter()
+        adapter = _adapter_for(source, instance)
         if adapter is None:
             return None
         return _run(adapter.get_status(ref))
@@ -253,7 +260,7 @@ def _get_status(source: str, ref: str) -> Any:
         return None
 
 
-def _client_reachable(source: str) -> bool:
+def _client_reachable(source: str, instance: Any = None) -> bool:
     """whether the client carrying `source` jobs can be asked at all.
 
     a job the client does not know is a different thing from a client that
@@ -263,11 +270,7 @@ def _client_reachable(source: str) -> bool:
         if source == "soulseek":
             from core.audiobook_soulseek import _shared_client
             return _shared_client() is not None
-        if source == "torrent":
-            from core.torrent_clients import get_active_adapter
-        else:
-            from core.usenet_clients import get_active_adapter
-        adapter = get_active_adapter()
+        adapter = _adapter_for(source, instance)
         if adapter is None:
             return False
         return bool(_run(adapter.check_connection()))
@@ -654,8 +657,10 @@ def tick(db: Any = None) -> Dict[str, int]:
             forget(row["download_id"])
             summary["cancelled"] += 1
             continue
+        _instance = row.get("client_instance") or None
         patch = process_download(
-            row, get_status=_get_status, resolve_path=_resolve_path,
+            row, get_status=(lambda s, r, _i=_instance: _get_status(s, r, _i)) if _instance else _get_status,
+            resolve_path=_resolve_path,
             organize=_organize, check_complete=_check_complete,
         )
         if not patch:
@@ -680,7 +685,7 @@ def tick(db: Any = None) -> Dict[str, int]:
             # unknown to the client. counted only when the client is there to
             # ask, so a client that is down keeps every book waiting instead
             # of failing them all.
-            if _client_reachable(str(row.get("source") or "")):
+            if _client_reachable(str(row.get("source") or ""), row.get("client_instance") or None):
                 misses = _misses.get(row["download_id"], 0) + 1
                 _misses[row["download_id"]] = misses
                 if misses >= GIVE_UP_AFTER_MISSES:
@@ -715,6 +720,8 @@ def tick(db: Any = None) -> Dict[str, int]:
             _forget_fallbacks(asin)
             logger.info("Audiobook imported: %s -> %s", row.get("title"), imported_path)
             _announce_import(row, imported_path, _asin_owners(database, asin))
+            if source == "soulseek":
+                _discard_soulseek_copies(database, row, str(patch.get("save_path") or ""))
         elif patch.get("status") == "staged":
             # "importing" on the card, and deliberately NOT an error: the book is
             # waiting for the rest of itself, which is a normal state a torrent
@@ -844,6 +851,74 @@ def _run_fallback(database: Any, asin: str, attempt: int, limit: int) -> None:
     except Exception as exc:                                # noqa: BLE001
         _forget_fallbacks(asin)
         logger.warning("Could not try the next release for %s: %s", asin, exc, exc_info=True)
+def _discard_enabled() -> bool:
+    try:
+        from core.settings import config_manager
+        return bool(config_manager.get("audiobooks.delete_imported_downloads", True))
+    except Exception:                                       # noqa: BLE001
+        return True
+
+
+def _words(text: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", str(text or "").lower()))
+
+
+def _discard_soulseek_copies(database: Any, row: Dict[str, Any], imported_from: str) -> int:
+    """Delete what Soulseek left in the download folder once a book is imported.
+
+    The organizer copies rather than moves, so every imported book left a full
+    second copy behind, and so did every release of it that failed on the way
+    (a folder of chapters cleared mid-download, a peer that stalled at 90%).
+
+    The imported folder is safe to remove whole: the organizer takes every
+    audio file under it, so it holds nothing that did not go into the library.
+    A failed release's folder is only removed when its name carries the book's
+    title, so a different book that happens to share the folder name is never
+    touched. A folder an active download is still writing into is left alone.
+    Soulseek only: a torrent's files are what it seeds from, and a usenet
+    client tidies its own folders.
+    """
+    if not _discard_enabled():
+        return 0
+    from core.audiobook_soulseek import decode_refs, landing_path, remove_landed
+
+    removed = 0
+    try:
+        def landing_of(other: Dict[str, Any]) -> str:
+            return landing_path(decode_refs(other.get("client_id")).get("folder") or "")
+
+        in_use = {
+            os.path.realpath(path)
+            for path in (landing_of(other) for other in database.get_downloads(active_only=True)
+                         if str(other.get("source") or "").lower() == "soulseek"
+                         and other.get("download_id") != row.get("download_id"))
+            if path
+        }
+
+        targets = [imported_from] if imported_from else []
+        asin = str(row.get("asin") or "")
+        title = _words(row.get("title") or "")
+        if asin and title:
+            pattern = re.compile(rf"\b{re.escape(title)}\b")
+            for other in database.get_downloads():
+                if (other.get("download_id") == row.get("download_id")
+                        or str(other.get("asin") or "") != asin
+                        or str(other.get("source") or "").lower() != "soulseek"
+                        or other.get("status") not in ("failed", "cancelled")):
+                    continue
+                landing = landing_of(other)
+                if landing and pattern.search(_words(os.path.basename(landing))):
+                    targets.append(landing)
+
+        for target in dict.fromkeys(targets):
+            if os.path.realpath(target) in in_use:
+                continue
+            if remove_landed(target):
+                removed += 1
+    except Exception as exc:                                # noqa: BLE001
+        # the book is in the library; a copy left behind is only clutter
+        logger.warning("Could not clear the downloaded copies of %s: %s", row.get("title"), exc)
+    return removed
 
 
 def cancel_downloads(task_ids=None, db=None):
@@ -875,11 +950,7 @@ def _cancel_at_client(row: Dict[str, Any]) -> None:
             cancel(ref)
             return
 
-        if source == "torrent":
-            from core.torrent_clients import get_active_adapter
-        else:
-            from core.usenet_clients import get_active_adapter
-        adapter = get_active_adapter()
+        adapter = _adapter_for(source, row.get("client_instance"))
         if adapter is None:
             return
         _run(adapter.remove(ref, delete_files=True))

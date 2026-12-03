@@ -407,3 +407,17 @@ def test_duplicate_only_allowlist_still_reports_total_failure():
 
     with pytest.raises(ProwlarrSearchError):
         _run(client)
+
+
+def test_resolve_leaves_out_indexers_prowlarr_has_backed_off(monkeypatch):
+    """Prowlarr answers a search sent only to a backed-off indexer with a 400,
+    every time, until the back-off ends (up to a day)."""
+    from core.prowlarr_client import ProwlarrClient
+
+    client = ProwlarrClient()
+    status = [{"indexerId": 7, "disabledTill": "2999-01-01T00:00:00Z"},
+              {"indexerId": 9, "disabledTill": "2000-01-01T00:00:00Z"},
+              {"indexerId": 11, "disabledTill": None}]
+    monkeypatch.setattr(client, '_api_get', lambda path, **kw: status if path == 'indexerstatus' else None)
+
+    assert asyncio.run(client.resolve_search_indexers([7, 9, 11], 'torrent')) == [9, 11]

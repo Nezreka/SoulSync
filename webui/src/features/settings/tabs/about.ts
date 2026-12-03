@@ -11,6 +11,7 @@
 export const ABOUT: Record<string, string> = {
   'connections/services': 'Pick the metadata source, and test each connection.',
   'connections/metasync': 'Connect to MetaSync and join a pool to share metadata.',
+  'connections/giveback': 'Send what SoulSync identified back to MusicBrainz and AcoustID.',
   'connections/notifications': 'Where SoulSync sends a message when something happens.',
 
   'downloads/sources': 'Connect each one, tune its settings, and test them all.',
@@ -48,6 +49,8 @@ export const ABOUT: Record<string, string> = {
   'advanced/security': 'Who can get into SoulSync, and how they sign in.',
   'advanced/api': 'Keys that let other apps talk to SoulSync.',
   'advanced/maintenance': 'Keep the database and artwork cache tidy, and reset things.',
+  'advanced/backups': 'Back up and restore every database, and download your key.',
+  'advanced/tasks': 'Everything running in the background, and the outside services it calls.',
   'advanced/activity': 'The play log, and what Now playing shows about streams.',
   'advanced/developer': 'Developer mode, preview tools and experimental features.',
   'advanced/logs': 'What the server writes to its log, and the live viewer.',

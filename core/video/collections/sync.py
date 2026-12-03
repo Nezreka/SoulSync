@@ -163,6 +163,9 @@ def sync_collection(db, definition: Dict[str, Any], *, source,
                 "name": name, "removed_server": removed_server}
 
     res: ResolvedCollection = resolve_collection(db, definition, list_fetcher=list_fetcher)
+    # the player's collections read these saved members, it never resolves on a request
+    from core.player.collections import remember
+    remember(db, definition, res)
     if not res.ok:
         logger.warning("Collection %s (%s) resolve failed: %s", did, name, res.error)
         return {"ok": False, "definition_id": did, "name": name, "error": res.error}
@@ -197,7 +200,10 @@ def sync_collection(db, definition: Dict[str, Any], *, source,
         if url:
             definition = dict(definition, poster_url=url)
 
-    desired = _dedup(res.server_ids)      # rank order for ranked lists (resolver preserves it)
+    # a title soulsync placed that the server hasn't scanned in yet has no
+    # server item to add (core/video/owned_ids.py); it joins on the next sync
+    from core.video.owned_ids import is_owned
+    desired = _dedup([i for i in res.server_ids if not is_owned(i)])   # rank order kept
     desired_set = set(desired)
     sig = members_signature(definition, desired)   # ORDER matters for ranked lists
 

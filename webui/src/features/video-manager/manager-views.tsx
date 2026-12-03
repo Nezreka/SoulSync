@@ -238,8 +238,8 @@ export function PosterGrid({
               </svg>
             </button>
             <div className={s.cardBody}>
-              <h3 className={s.cardTitle} title={row.title}>
-                {row.title}
+              <h3 className={s.cardTitle} title={row.display_title ?? row.title}>
+                {row.display_title ?? row.title}
               </h3>
               <p className={s.cardMeta}>
                 {[
@@ -653,8 +653,8 @@ export function TitleTable({
                   >
                     <Poster row={row} small />
                     <span className={s.titleText}>
-                      <span className={s.titleName} title={row.title}>
-                        {row.title}
+                      <span className={s.titleName} title={row.display_title ?? row.title}>
+                        {row.display_title ?? row.title}
                       </span>
                       <Flags row={row} />
                     </span>

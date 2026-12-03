@@ -500,6 +500,8 @@
                 '<div class="vce-card-badges">' +
                     '<span class="vce-chip">' + (c.kind === 'list' ? 'List' : 'Smart') + '</span>' +
                     (c.pinned ? '<span class="vce-chip">Pinned</span>' : '') +
+                    (c.home ? '<span class="vce-chip">On home</span>' : '') +
+                    (c.guide ? '<span class="vce-chip">Channel</span>' : '') +
                     (c.wishlist_missing ? '<span class="vce-chip vce-chip--warn">' + (c.media_type === 'show' ? 'Watchlists' : 'Wishlists') + '</span>' : '') +
                     (c.in_season === true ? '<span class="vce-chip vce-chip--ok">In season</span>' : '') +
                     (c.in_season === false ? '<span class="vce-chip vce-chip--warn">Off season</span>' : '') +
@@ -1155,7 +1157,9 @@
                definition: { match: 'all', rules: [] },
                summary: '', sort_order: 'release', sync_mode: 'sync',
                pinned: false, wishlist_missing: false, enabled: true, poster_url: '',
-               window_start: '', window_end: '', collection_mode: '', dirty: false };
+               window_start: '', window_end: '', collection_mode: '',
+               show_on_home: 'default', show_in_guide: 'default',
+               home_default: null, guide_default: null, dirty: false };
         renderEditor();
     }
 
@@ -1177,7 +1181,11 @@
                 wishlist_missing: !!c.wishlist_missing, enabled: c.enabled == null ? true : !!c.enabled,
                 poster_url: c.poster_url || '',
                 window_start: c.window_start || '', window_end: c.window_end || '',
-                collection_mode: c.collection_mode || '', dirty: false
+                collection_mode: c.collection_mode || '',
+                show_on_home: placementPick(c.show_on_home), show_in_guide: placementPick(c.show_in_guide),
+                home_default: c.home_default == null ? null : !!c.home_default,
+                guide_default: c.guide_default == null ? null : !!c.guide_default,
+                dirty: false
             };
             // A ranked list left on the default 'release' actually presents in rank — reflect
             // that in the picker instead of the misleading "Release date".
@@ -1286,6 +1294,14 @@
             '<label class="vce-check" data-acquire-row title="Radarr-style import list: the list feeds your wishlist on every sync, but no collection is created on the server."><input type="checkbox" data-acquire' + (ed.definition && ed.definition.acquire_only ? ' checked' : '') + '> Acquisition list only (no server collection)</label>' +
             '<label class="vce-check"><input type="checkbox" data-f="enabled"' + (ed.enabled ? ' checked' : '') + '> Include in daily sync</label>' +
             '<div class="vce-order" data-order hidden></div>' +
+            '<label class="vce-flabel">In the SoulSync player</label>' +
+            '<div class="vce-row2" data-placement>' +
+                '<div><label class="vce-flabel">Show on Home</label>' +
+                    sel('show_on_home', ed.show_on_home, placementOpts(ed.home_default)) + '</div>' +
+                '<div><label class="vce-flabel">Show in Guide</label>' +
+                    sel('show_in_guide', ed.show_in_guide, placementOpts(ed.guide_default)) + '</div>' +
+            '</div>' +
+            '<p class="vce-note">Home gives it its own row on the player home. Guide makes it a live TV channel. Default follows the kind: pinned and in-season ones get both, the trending charts get a home row, franchises and studios get a channel.</p>' +
             '<label class="vce-flabel">In season only (optional)</label>' +
             '<div class="vce-window"><input class="vce-input vce-md" data-f="window_start" value="' + esc(ed.window_start) + '" placeholder="MM-DD" maxlength="5"> → ' +
             '<input class="vce-input vce-md" data-f="window_end" value="' + esc(ed.window_end) + '" placeholder="MM-DD" maxlength="5"></div>' +
@@ -1479,6 +1495,19 @@
             }, 250);
         });
         q.addEventListener('blur', function () { setTimeout(function () { results.hidden = true; }, 200); });
+    }
+
+    // show on home / show in guide: null in the db is "the default for its kind",
+    // which the server works out and hands back as home_default / guide_default
+    function placementPick(v) {
+        return v == null ? 'default' : (v ? 'on' : 'off');
+    }
+    function placementOpts(dflt) {
+        var d = dflt == null ? 'Default' : (dflt ? 'Default (on)' : 'Default (off)');
+        return [['default', d], ['on', 'On'], ['off', 'Off']];
+    }
+    function placementOut(v) {
+        return v === 'on' ? true : (v === 'off' ? false : null);
     }
 
     function sel(field, val, opts) {
@@ -1968,7 +1997,8 @@
             sync_mode: ed.sync_mode, pinned: !!ed.pinned, wishlist_missing: !!ed.wishlist_missing,
             enabled: !!ed.enabled, poster_url: ed.poster_url,
             window_start: ed.window_start || '', window_end: ed.window_end || '',
-            collection_mode: ed.collection_mode || ''
+            collection_mode: ed.collection_mode || '',
+            show_on_home: placementOut(ed.show_on_home), show_in_guide: placementOut(ed.show_in_guide)
         };
     }
     function save(btn) {
@@ -1983,6 +2013,14 @@
                 ed.dirty = false;
                 toast('Saved');
                 renderEditor();   // re-render so Sync/Delete/Generate enable
+                // pinning or a season window moves the defaults, read them back
+                api('/' + ed.id, {}).then(function (r) {
+                    var c = r && r.collection;
+                    if (!c || !ed || ed.id !== c.id || ed.dirty || view !== 'editor') return;
+                    ed.home_default = !!c.home_default;
+                    ed.guide_default = !!c.guide_default;
+                    renderEditor();
+                }).catch(function () {});
             } else { toast((d && d.error) || 'Save failed', true); }
         }).catch(function () { toast('Save failed', true); })
           .finally(function () { if (btn) { btn.disabled = false; btn.textContent = 'Save'; } });

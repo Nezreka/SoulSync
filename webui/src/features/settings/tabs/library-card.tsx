@@ -6,6 +6,7 @@
  */
 
 import {
+  type ReactNode,
   type RefObject,
   useEffect,
   useLayoutEffect,
@@ -235,6 +236,7 @@ export function FolderRows({
   addAttrs,
   listAttrs,
   shown = true,
+  rowControl,
 }: {
   id: string;
   rows: string[];
@@ -256,6 +258,8 @@ export function FolderRows({
   listAttrs?: Record<`data-${string}`, string | undefined>;
   /** false until the settings load: the list is empty, not "none" */
   shown?: boolean;
+  /** a control at the end of a row, before its remove (a read-only switch) */
+  rowControl?: (value: string, index: number) => ReactNode;
 }) {
   const keys = useRef<{ list: number[]; next: number }>({ list: [], next: 0 });
   while (keys.current.list.length < rows.length) keys.current.list.push(keys.current.next++);
@@ -285,6 +289,7 @@ export function FolderRows({
                 inputProps={{ ...check, 'aria-label': itemLabel }}
               />
               {tag ? <Tag accent>{tag}</Tag> : null}
+              {rowControl?.(value, index)}
               <Btn
                 kind="ghost"
                 small

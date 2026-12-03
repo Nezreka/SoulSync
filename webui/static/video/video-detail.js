@@ -366,7 +366,7 @@
         renderTabs();
         var epH = q('.vd-ep-heading');
         if (epH) epH.textContent = d.source === 'youtube' ? 'Videos' : 'Episodes';
-        setText('[data-vd-title]', d.title);
+        setText('[data-vd-title]', d.display_title || d.title);
         renderOverview(d.overview);
 
         // Clearlogo replaces the text title when available (Netflix/Plex feel).
@@ -2172,24 +2172,33 @@
     }
     // the name is from when this drew two tabs; it now turns the one-page
     // library parts on for a title you own and off for a preview or a channel
+    // a followed youtube channel is a library too: its files, what needs
+    // attention, deletes. it's built from the download ledger, not
+    // media_files (src/features/video-library/channel-library.tsx)
+    function channelLibrary() {
+        return !!(data && data.source === 'youtube' && data.kind === 'channel' && data.id);
+    }
     function renderTabs() {
         var body = q('.vd-body'), panel = q('[data-vd-library-panel]');
         if (!body || !panel) return;
         var one = onePage();
+        var chan = !one && channelLibrary();
         body.classList.toggle('vd-body--one', one);
-        panel.hidden = !one;
-        if (one) mountLibraryTab();
+        panel.hidden = !(one || chan);
+        if (one || chan) mountLibraryTab();
     }
     function mountLibraryTab() {
         var panel = q('[data-vd-library-panel]');
-        if (!panel || !onePage()) return;
+        var chan = !onePage() && channelLibrary();
+        if (!panel || !(onePage() || chan)) return;
         if (!window.VideoLibraryTab) {
             // main.tsx is a deferred module: on a cold deep link the page can get
             // here first. it announces itself when it lands.
             document.addEventListener('soulsync:video-library-tab-ready', mountLibraryTab, { once: true });
             return;
         }
-        window.VideoLibraryTab.mount(panel, { kind: data.kind, id: data.id,
+        window.VideoLibraryTab.mount(panel, { kind: chan ? 'channel' : data.kind, id: data.id,
+            title: data.title,
             slots: { hero: q('[data-vd-libline]'), foot: q('[data-vd-libfoot]') } });
         _libMounted = panel;
     }
@@ -3332,7 +3341,7 @@
             });
             a.parentNode.insertBefore(chip, a);   // sits above the action buttons (renderActions won't wipe it)
         }
-        var st = dl.status, pct = Math.max(0, Math.min(100, dl.progress || 0));
+        var st = dl.status, pct = Math.round(Math.max(0, Math.min(100, dl.progress || 0)));
         if (st === 'completed') pct = 100;
         chip.className = 'vd-dlchip ' + (st === 'completed' ? 'is-done' : (st === 'failed' ? 'is-fail' : 'is-active'));
         var label = st === 'completed' ? 'Downloaded' : st === 'failed' ? 'Download failed'
@@ -3550,6 +3559,11 @@
                     document.dispatchEvent(new CustomEvent('soulsync:video-navigate', { detail: 'video-library' }));
                     return;
                 }
+                if (d.waiting) {
+                    // soulsync placed the file; the server just hasn't scanned it in
+                    if (typeof showToast === 'function') showToast('In your library. Your media server hasn\'t scanned it in yet.', 'info');
+                    return;
+                }
                 var bits = [];
                 if (d.files_added) bits.push('+' + d.files_added + ' file' + (d.files_added !== 1 ? 's' : ''));
                 if (d.files_removed) bits.push('-' + d.files_removed + ' file' + (d.files_removed !== 1 ? 's' : ''));
@@ -3593,6 +3607,10 @@
                 if (d.show_removed) {
                     if (typeof showToast === 'function') showToast('"' + (d.title || 'Show') + '" is no longer on your server — removed from the library', 'warning');
                     document.dispatchEvent(new CustomEvent('soulsync:video-navigate', { detail: 'video-library' }));
+                    return;
+                }
+                if (d.waiting) {
+                    if (typeof showToast === 'function') showToast('In your library. Your media server hasn\'t scanned it in yet.', 'info');
                     return;
                 }
                 var bits = [];
@@ -4564,6 +4582,15 @@
             .then(function (src) { return VideoGrab.episode(_grabParams(en, src)); })
             .then(function (res) {
                 if (res && res.ok) { _setEpSynthetic(en, 'grabbing'); startDlTracking(); }
+                else if (res && res.error === 'no release found' && data.tmdb_id) {
+                    // nothing out there yet: on the wishlist, so it's searched
+                    // again until it turns up (#2369)
+                    _setEpSynthetic(en, 'none'); btn.disabled = false;
+                    VideoGrab.wishlistEpisodes(_showIdentity(), [_epMeta(en)]).then(function (ok) {
+                        toast(ok ? 'No release for S' + selectedSeason + 'E' + en + ' yet, added to wishlist'
+                                 : 'No release found for S' + selectedSeason + 'E' + en, ok ? 'info' : 'error');
+                    });
+                }
                 else {
                     _setEpSynthetic(en, 'none'); btn.disabled = false;
                     toast(res && res.error === 'no release found'
@@ -4729,14 +4756,27 @@
         // No pickSource() here: VideoGrab.season spreads the episodes across every
         // configured source. Handing it one source would put the old single-source
         // behaviour back.
+        var s = seasonByNum(selectedSeason);
+        var whole = !!s && !(s.episodes || []).some(function (e) { return e.owned; });
         return VideoGrab.season({ title: data.title, season: selectedSeason,
-            episodes: missing.map(function (e) { return e.episode_number; }),
+            episodes: missing.map(function (e) { return e.episode_number; }), wholeSeason: whole,
             mediaId: (_dataSource() !== 'tmdb' ? data.id : null), mediaSource: _dataSource(), year: data.year,
             tmdbId: data.tmdb_id || null, poster: _showPoster() },
             function (en, state) { _setEpSynthetic(en, state); }
         ).then(function (res) {
             btn.disabled = false; _btnLabel(btn, 'Grab season'); startDlTracking();
-            toast('Grabbing ' + res.grabbed + ' of ' + res.total + ' episode' + (res.total === 1 ? '' : 's'), res.grabbed ? 'success' : 'info');
+            var said = res.pack ? 'Grabbing season ' + selectedSeason + ' as one pack'
+                : 'Grabbing ' + res.grabbed + ' of ' + res.total + ' episode' + (res.total === 1 ? '' : 's');
+            var missed = res.missed || [];
+            // what no source had goes on the wishlist, which keeps searching (#2369)
+            if (!missed.length || !data.tmdb_id) {
+                toast(said, res.grabbed ? 'success' : 'info');
+                return;
+            }
+            return VideoGrab.wishlistEpisodes(_showIdentity(), missed.map(_epMeta)).then(function (ok) {
+                toast(said + (ok ? ', ' + missed.length + ' not out yet added to wishlist' : ''),
+                    res.grabbed ? 'success' : 'info');
+            });
         });
     }
     function wishSeasonInline(btn) {
@@ -4954,7 +4994,7 @@
                 var doneBtns = box.querySelectorAll('.vd-ep-getbtn');
                 for (var b = 0; b < doneBtns.length; b++) doneBtns[b].disabled = false;
             } else if (_dlActive[key]) {
-                var dl = _dlActive[key], pct = Math.max(0, Math.min(100, dl.progress || 0));
+                var dl = _dlActive[key], pct = Math.round(Math.max(0, Math.min(100, dl.progress || 0)));
                 var label = dl.status === 'downloading' ? (pct + '%') : (dl.status === 'searching' ? 'Searching' : 'Queued');
                 box.classList.add('vd-ep-get--busy');
                 if (stEl) stEl.innerHTML = '<span class="vd-ep-dl-bar"><span style="width:' + pct + '%"></span></span>' +

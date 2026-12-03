@@ -241,6 +241,15 @@ def _wanted_names(want_title) -> str:
     return "%s +%d more" % (names[:4], len(names) - 4)
 
 
+def names_other_title(parsed, want_title, want_year=None) -> bool:
+    """the release confidently names some other film or show. one test for
+    the title gate and for what manual search leaves out (#2399)"""
+    if not want_title:
+        return False
+    from core.video.release_parse import titles_match
+    return not titles_match((parsed or {}).get("title"), want_title, want_year)
+
+
 def _scope_ok(parsed, scope, want_season, want_episode, want_year=None, want_title=None,
               want_date=None, want_absolute=None, want_alt=None):
     from core.video.release_parse import title_region_year
@@ -252,11 +261,10 @@ def _scope_ok(parsed, scope, want_season, want_episode, want_year=None, want_tit
     production-vs-release slop)."""
     # Title gate first — applies to every scope. Rejects a confident title mismatch;
     # an unknown/unisolable title passes through to the scope/year checks below.
-    if want_title:
-        from core.video.release_parse import extract_title, titles_match
-        if not titles_match(parsed.get("title"), want_title, want_year):
-            return None, "Wrong title (%s — wanted %s)" % (
-                extract_title(parsed.get("title")) or "?", _wanted_names(want_title))
+    if names_other_title(parsed, want_title, want_year):
+        from core.video.release_parse import extract_title
+        return None, "Wrong title (%s — wanted %s)" % (
+            extract_title(parsed.get("title")) or "?", _wanted_names(want_title))
     season, episode = parsed.get("season"), parsed.get("episode")
     if scope == "movie":
         if season is not None:
@@ -346,7 +354,8 @@ def _scope_ok(parsed, scope, want_season, want_episode, want_year=None, want_tit
 
 def evaluate_release(parsed, profile, *, scope="movie", want_season=None,
                      want_episode=None, size_gb=None, want_year=None, want_title=None,
-                     want_date=None, want_absolute=None, seeders=None, want_alt=None) -> dict:
+                     want_date=None, want_absolute=None, seeders=None, want_alt=None,
+                     pack_episode_count=None) -> dict:
     """Judge a parsed search hit against the quality profile + the search scope.
 
     Returns ``{accepted, score, rejected, tier, quality_label}`` — ``accepted`` False
@@ -430,11 +439,23 @@ def evaluate_release(parsed, profile, *, scope="movie", want_season=None,
             rejected = ("No seeders — nobody is sharing this" if have <= 0 else
                         "Only %d seeder(s) — your floor is %d" % (have, floor))
 
-    # 5) size guard (movie/episode only — packs are legitimately large)
+    # 5) size guard (movie, episode, and season pack total + average episode caps: #2345)
     if not rejected and size_gb:
-        cap = profile.get("max_movie_gb") if scope == "movie" else (profile.get("max_episode_gb") if scope == "episode" else 0)
-        if cap and size_gb > cap:
-            rejected = "Over your " + str(cap) + " GB size cap"
+        if scope == "season":
+            pack_cap = profile.get("max_season_pack_gb") or 0
+            ep_avg_cap = profile.get("max_season_pack_episode_gb") or 0
+            if pack_cap and float(size_gb) > float(pack_cap):
+                rejected = "Over your %s GB season pack size cap" % _gb(pack_cap)
+            elif ep_avg_cap:
+                ep_cnt = max(1, int(pack_episode_count or 10))
+                avg_gb = float(size_gb) / ep_cnt
+                if avg_gb > float(ep_avg_cap):
+                    rejected = "Over your %s GB average episode size cap (%s GB/ep)" % (
+                        _gb(ep_avg_cap), _gb(avg_gb))
+        else:
+            cap = profile.get("max_movie_gb") if scope == "movie" else (profile.get("max_episode_gb") if scope == "episode" else 0)
+            if cap and size_gb > cap:
+                rejected = "Over your " + str(cap) + " GB size cap"
 
     # score (higher = better). three groups, compared in this order and never
     # summed across (#2033): quality (the ladder tier + the profile's own
@@ -465,18 +486,19 @@ def evaluate_release(parsed, profile, *, scope="movie", want_season=None,
         _add("tiebreak", "Lossless / object audio (%s)" % str(parsed.get("audio")).upper(), 15)
 
     # preferred size: a tie-break only, closer to the target ranks higher.
-    # movie/episode only, packs are cumulative (#2033)
+    # for season packs, compare average GB/episode against preferred_episode_gb (#2345)
     size_fit = 0
-    pref = _preferred_gb(profile, scope)
+    pref = _preferred_gb(profile, "episode" if scope == "season" else scope)
     if pref and size_gb:
         try:
-            dist = abs(float(size_gb) - pref)
+            eff_gb = float(size_gb) / max(1, int(pack_episode_count or 10)) if scope == "season" else float(size_gb)
+            dist = abs(eff_gb - pref)
         except (TypeError, ValueError):
             dist = None
         if dist is not None:
             size_fit = -int(round(dist * 1000))
             _add("tiebreak", "%s GB is %s GB from your %s GB preferred size" % (
-                _gb(size_gb), _gb(dist), _gb(pref)), 0)
+                _gb(eff_gb), _gb(dist), _gb(pref)), 0)
 
     quality = sum(b["points"] for b in breakdown if b["group"] == "quality")
     tiebreak = sum(b["points"] for b in breakdown if b["group"] == "tiebreak")

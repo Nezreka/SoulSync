@@ -42,6 +42,14 @@ FEATURES: List[Dict[str, Any]] = [
     {"id": "discover", "label": "Discover",
      "desc": "Picks, mixes and new music made from what you play.",
      "group": "music", "pages": ["discover"]},
+    # the pages up top of discover, one switch each. they live under discover
+    # (its switcher, its permission), so with discover off they go too
+    {"id": "charts", "label": "Charts",
+     "desc": "The most played songs and albums in your country.",
+     "group": "music", "pages": ["charts"], "parent": "discover"},
+    {"id": "news", "label": "News",
+     "desc": "Music news and the stories about your artists.",
+     "group": "music", "pages": ["news"], "parent": "discover"},
     {"id": "playlists", "label": "Playlist sync",
      "desc": "Mirror playlists from Spotify, Tidal, YouTube and more onto your server.",
      "group": "music", "pages": ["sync"]},
@@ -93,6 +101,7 @@ FEATURES: List[Dict[str, Any]] = [
 ]
 
 FEATURE_IDS = tuple(f["id"] for f in FEATURES)
+_PARENT = {f["id"]: f["parent"] for f in FEATURES if f.get("parent")}
 
 GROUPS = [
     {"id": "music", "label": "Music"},
@@ -105,7 +114,7 @@ GROUPS = [
 # list people asked for in #1909 (download, library, follow artists,
 # discover, playlists for plexamp). import stays because it's the inbox:
 # downloads the auto-import can't identify wait there, hiding it strands them.
-SIMPLE_KEEPS = ("discover", "playlists", "import")
+SIMPLE_KEEPS = ("discover", "charts", "news", "playlists", "import")
 PRESETS: Dict[str, List[str]] = {
     "full": [],
     "simple": [fid for fid in FEATURE_IDS if fid not in SIMPLE_KEEPS],
@@ -141,11 +150,11 @@ def preset_for(off: Iterable[str]) -> str:
 
 
 def hidden_pages(off: Iterable[str]) -> List[str]:
-    """every page id the off features own."""
+    """every page id the off features own. a page under a parent goes with it."""
     off_set = set(normalize_off(list(off)))
     pages: List[str] = []
     for f in FEATURES:
-        if f["id"] in off_set:
+        if f["id"] in off_set or f.get("parent") in off_set:
             pages.extend(p for p in f["pages"] if p not in pages)
     return pages
 
@@ -164,8 +173,8 @@ def off_from_purposes(purposes: Iterable[str]) -> List[str]:
     if "video" not in picked and "youtube" not in picked:
         off.append("video")
     if "music" not in picked:
-        off.extend(["discover", "playlists", "explorer", "import", "stats",
-                    "music_videos", "sample_studio"])
+        off.extend(["discover", "charts", "news", "playlists", "explorer",
+                    "import", "stats", "music_videos", "sample_studio"])
     return normalize_off(off)
 
 
@@ -269,6 +278,11 @@ def offered(profile: Optional[Dict[str, Any]]) -> List[str]:
     for f in FEATURES:
         if f["id"] in fixed:
             continue
+        # charts and news ride on discover's permission, not their own
+        # page, so they're offered when discover is (checked below)
+        if f.get("parent"):
+            out.append(f["id"])
+            continue
         # only the pages on a side this profile has
         pages = [p for p in f["pages"]
                  if sides == "both" or ("video" if p.startswith("video-") else "music") == sides]
@@ -280,7 +294,8 @@ def offered(profile: Optional[Dict[str, Any]]) -> List[str]:
         if isinstance(allowed, list) and pages and not any(p in allowed for p in pages):
             continue
         out.append(f["id"])
-    return out
+    return [fid for fid in out
+            if not _PARENT.get(fid) or _PARENT[fid] in out]
 
 
 def load_default(db) -> Dict[str, Any]:

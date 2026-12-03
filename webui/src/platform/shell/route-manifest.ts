@@ -26,6 +26,14 @@ export const shellPageIds = [
   // the video calendar (/calendar?media=video); the vanilla shell hands
   // /video-calendar off to it
   'calendar',
+  // the music release calendar (/releases): your artists' releases around today
+  'releases',
+  // a country's most played songs and albums (/charts)
+  'charts',
+  // concerts near you by artists you care about (/shows)
+  'shows',
+  // music news, the stories about your artists (/news)
+  'news',
   // the player app (/player): its own full-screen shell over the manager
   'player',
 ] as const;
@@ -65,6 +73,10 @@ export const shellRouteManifest: readonly ShellRouteDefinition[] = [
   { pageId: 'audiobooks', path: '/audiobooks', kind: 'react' },
   { pageId: 'sample-studio', path: '/sample-studio', kind: 'react' },
   { pageId: 'calendar', path: '/calendar', kind: 'react' },
+  { pageId: 'releases', path: '/releases', kind: 'react' },
+  { pageId: 'charts', path: '/charts', kind: 'react' },
+  { pageId: 'shows', path: '/shows', kind: 'react' },
+  { pageId: 'news', path: '/news', kind: 'react' },
   { pageId: 'player', path: '/player', kind: 'react' },
 ] as const;
 

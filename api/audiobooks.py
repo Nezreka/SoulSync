@@ -1361,6 +1361,7 @@ def create_audiobooks_blueprint() -> Blueprint:
             # Torrents and NZBs are one job, so the handle IS the ref. A Soulseek
             # folder is many transfers and carries its own.
             client_ref=str(result.get("client_ref") or ref),
+            client_instance=str(result.get("client_instance") or ""),
             release=release,
             title=str(body.get("title") or ""),
             author=str(body.get("author") or ""),

@@ -34,6 +34,7 @@ import {
   vdlMetaURL,
   vdlPad2,
   vdlParseCtx,
+  vdlGroupRows,
   vdlSplitGroup,
   vdlStatusOf,
   vdlType,
@@ -172,6 +173,26 @@ describe('season-pack grouping', () => {
     const { pack: p, episodes } = vdlSplitGroup([ep(1), pack(9), ep(2)]);
     expect(p?.id).toBe(9);
     expect(episodes.map((e) => e.id)).toEqual([1, 2]);
+  });
+  it('the live pack heads the group, an older failed pack is not an episode (#2397)', () => {
+    // Thibs: a cancelled pack, then a new grab of the same season. the old one
+    // came first, headed the group, and the downloading one was counted as an
+    // episode that had failed
+    const old = { ...pack(9), status: 'failed' };
+    const live = { ...pack(10), status: 'downloading' };
+    for (const members of [
+      [old, live],
+      [live, old],
+    ]) {
+      const { pack: head, episodes, otherPacks } = vdlSplitGroup(members);
+      expect(head?.id).toBe(10);
+      expect(episodes).toEqual([]);
+      expect(otherPacks.map((d) => d.id)).toEqual([9]);
+      // the body lists the live pack and the old one, both as rows
+      expect(vdlGroupRows(members).map((d) => d.id)).toEqual([10, 9]);
+    }
+    // with episodes, the body is the episodes then the other packs
+    expect(vdlGroupRows([ep(1), live, old, ep(2)]).map((d) => d.id)).toEqual([1, 2, 9]);
   });
   it('a lone pack is still worth a group card', () => {
     expect(vdlGroupWorthy([pack(9)])).toBe(true);

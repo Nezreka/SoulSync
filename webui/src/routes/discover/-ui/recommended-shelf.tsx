@@ -2,6 +2,7 @@ import { useState } from 'react';
 
 import { usePermNotOff } from '@/platform/shell/my-permissions';
 
+import type { DiscoverSectionId } from '../-discover.layout';
 import type { RecommendedArtist, RecommendedCard } from '../-discover.recommended';
 
 import {
@@ -27,7 +28,7 @@ import { FeedbackMenu } from './feedback-menu';
  * ported into `-discover.recommended`.
  */
 
-export type RecommendedKind = 'recommended' | 'listening';
+export type RecommendedKind = 'recommended' | 'listening' | 'further';
 
 export interface RecommendedShelfProps {
   kind: RecommendedKind;
@@ -54,6 +55,16 @@ const TITLES: Record<RecommendedKind, { title: string; subtitle: string }> = {
     title: 'Based On Your Listening',
     subtitle: "Artists you'd love — ranked from who you actually play the most",
   },
+  further: {
+    title: 'Further Out',
+    subtitle: 'A step past your recommendations: who they sound like. The dial sets how far',
+  },
+};
+
+const SECTION_IDS: Record<RecommendedKind, DiscoverSectionId> = {
+  recommended: 'recommended-artists-section',
+  listening: 'listening-recs-section',
+  further: 'further-out',
 };
 
 export function RecommendedShelf({
@@ -73,7 +84,7 @@ export function RecommendedShelf({
 
   return (
     <DiscoverSection
-      id={kind === 'recommended' ? 'recommended-artists-section' : 'listening-recs-section'}
+      id={SECTION_IDS[kind]}
       title={copy.title}
       subtitle={copy.subtitle}
       count={visible.length}

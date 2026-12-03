@@ -7,9 +7,11 @@ from typing import Optional, Dict, Any
 from datetime import datetime, timedelta
 from core.text.title_match import numbers_conflict
 from utils.logging_config import get_logger
+from utils.log_context import item_ident, with_job
 from database.music_database import MusicDatabase
 from core.qobuz_client import _qobuz_is_rate_limited
 from core.worker_utils import idle_backoff_seconds, interruptible_sleep
+from core.item_clock import ItemClock
 from core.library2.worker_support import (
     MATCHED,
     accept_artist_match,
@@ -23,6 +25,9 @@ logger = get_logger("qobuz_worker")
 
 class QobuzWorker:
     """Background worker for enriching library artists, albums, and tracks with Qobuz metadata"""
+
+    # timed, for the tasks view (core/item_clock.py)
+    current_item = ItemClock()
 
     def __init__(self, database: MusicDatabase, client=None):
         self.db = database
@@ -325,6 +330,7 @@ class QobuzWorker:
             if conn:
                 conn.close()
 
+    @with_job("qobuz", item_ident)
     def _process_item(self, item: Dict[str, Any]):
         """Process a single item (artist, album, or track)"""
         try:

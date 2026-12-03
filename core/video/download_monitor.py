@@ -184,6 +184,29 @@ def _soulseek_size_error(dl, src) -> str | None:
     return None
 
 
+def _drop_refused_soulseek_copy(db, dl: dict, upd: dict) -> bool:
+    """A finished Soulseek download refused as "Not an upgrade" will never be
+    imported: the library already holds as good a copy. Nothing seeds it, so
+    delete it instead of leaving it in the download folder, the way a finished
+    import reclaims its copy. Only a file inside the Soulseek download folder."""
+    if str(dl.get("source") or "").lower() != "soulseek" \
+            or not str(upd.get("error") or "").startswith("Not an upgrade"):
+        return False
+    from core.settings import config_manager
+    raw_root = str(config_manager.get("soulseek.download_path", "") or "").strip()
+    if not raw_root:
+        # realpath("") is the working directory: no setting means no folder to clean
+        return False
+    root = os.path.realpath(raw_root)
+    path = str(upd.get("dest_path") or "")
+    if not path or root in ("", "/") or not os.path.realpath(path).startswith(root + os.sep):
+        return False
+    _reclaim_source(path)
+    db.update_video_download(dl["id"], status="failed",
+                             error=str(upd.get("error")) + " · removed the download")
+    return True
+
+
 def _reclaim_source(path) -> None:
     """Remove a download copy AFTER its import row is persisted (best-effort)."""
     if not path:
@@ -220,10 +243,15 @@ def _remove_completed_usenet(db, dl, upd) -> bool:
                         "%d episode(s) not imported and %d file(s) unplaced", ref,
                         int(upd.get("_pack_failed") or 0), int(upd.get("_pack_unplaced") or 0))
             return False
-        from core.video.client_download import _resolve_path, _run
-        return remove_completed.remove_imported_job(ref, mode, run=_run,
+        from core.video.client_download import _run, row_seams
+        # the job is in the client instance the grab went to (#2336)
+        adapter = None
+        if dl.get("client_id"):
+            from core.usenet_clients import get_adapter_for_client
+            adapter = get_adapter_for_client(dl.get("client_id"))
+        return remove_completed.remove_imported_job(ref, mode, run=_run, adapter=adapter,
                                                     label=str(dl.get("title") or ""),
-                                                    resolve=_resolve_path,
+                                                    resolve=row_seams(dl)[1],
                                                     protected=_protected_roots(),
                                                     libraries=_library_roots())
     except Exception:  # noqa: BLE001 - never let client cleanup break the monitor tick
@@ -417,14 +445,20 @@ def _make_organizer(db):
         except Exception:   # noqa: BLE001 - a probe crash must not block the import
             probe_info = None
         dl = _with_episode_title(db, dl)
-        owned_dir = _owned_library_dir(db, dl, settings)
-        ids = template_ids(db, dl, settings)
+        # an anime show's episode is named (and its show folder found) by the
+        # anime episode template when one is set
+        series_type = naming_series_type(db, dl, settings)
+        named = organization.for_series_type(settings, series_type)
+        owned_dir = _owned_library_dir(db, dl, named)
+        ids = template_ids(db, dl, named)
         plan = plan_import(dl, src, list_dir=fs.list_dir, probe=probe_info,
-                           settings=settings, library_dir=owned_dir,
+                           settings=named, library_dir=owned_dir,
                            expected_duration_sec=_expected_duration_sec(db, dl),
                            ids=ids,
-                           series_name=_series_name(db, dl, settings, ids, owned_dir),
-                           locked=title_locked(db, dl))
+                           series_name=_series_name(db, dl, named, ids, owned_dir),
+                           locked=title_locked(db, dl),
+                           absolute_of=absolute_lookup(db, ids, named, dl),
+                           want_titles=_import_titles(db, dl))
         if _pre_persist_dest and plan["action"] in ("import", "upgrade") and plan.get("dest"):
             try:
                 db.update_video_download(dl["id"], dest_path=plan["dest"]["path"])
@@ -445,6 +479,32 @@ def _make_organizer(db):
         return patch
 
     return organize
+
+
+def _import_titles(db, dl) -> list:
+    """every name the download's title goes by, for the importer's check that
+    the file is that title: the list the search used, or for a row that never
+    carried one (a hand grab) the title's own name and its aliases. [] when
+    nothing is known, and the importer then skips the check."""
+    try:
+        kind, tmdb_id, season, _ep, ctx = _wishlist_ids(db, dl)
+    except Exception:   # noqa: BLE001 - an assist, never the import
+        return []
+    if kind not in ("movie", "episode"):
+        return []
+    titles = ctx.get("titles")
+    if titles:
+        return list(titles)
+    primary = ctx.get("title") or dl.get("title")
+    if not primary:
+        return []
+    try:
+        from core.automation.handlers.video_process_wishlist import _acceptable_titles
+        return _acceptable_titles(primary, "movie" if kind == "movie" else "show",
+                                  tmdb_id, season)
+    except Exception:   # noqa: BLE001 - same
+        logger.debug("import titles unavailable for %s", dl.get("id"), exc_info=True)
+        return [primary]
 
 
 def keep_probe(db, dest_path, probe_info) -> None:
@@ -516,6 +576,7 @@ def _record_pack_episode(db, ep_dl, patch):
                                  progress=100.0, completed_at=_now(),
                                  quality_label=patch.get("quality_label") or ep_dl.get("quality_label"))
         row = {**ep_dl, "id": child}
+        _own_landed(db, row, patch)
         _archive_history(db, row, patch)
         _publish_terminal(row, patch, _owners(db, row))
         return child
@@ -711,6 +772,55 @@ def template_ids(db, dl, settings, *, tmdb_lookup=None):
     except Exception:   # noqa: BLE001 - an id is a naming nicety, never a blocker
         logger.debug("template id resolution failed", exc_info=True)
     return out
+
+
+def naming_series_type(db, dl, settings):
+    """the routing series type of the show a download belongs to, when it
+    decides the name: only while an anime episode template is set, so a
+    library without one asks nothing. None for a movie or an unknown show."""
+    if not str((settings or {}).get("anime_episode_template") or "").strip():
+        return None
+    dl = dl or {}
+    if str(dl.get("kind") or "").lower() in ("movie", "youtube"):
+        return None
+    try:
+        tmdb_id, _imdb = _media_ids(db, dl)
+        if tmdb_id is not None:
+            return db.routing_series_type(tmdb_id=tmdb_id)
+        if str(dl.get("media_source") or "").lower() == "library" and dl.get("media_id"):
+            return db.routing_series_type(library_id=dl.get("media_id"))
+    except Exception:   # noqa: BLE001 - a name is never a reason to fail an import
+        logger.debug("naming series type failed", exc_info=True)
+    return None
+
+
+def absolute_lookup(db, ids, settings, dl=None):
+    """``absolute_of`` for plan_import: an episode's absolute number from the
+    show's episode list, by the show's TMDB id in ``ids`` (template_ids).
+    None when the episode template has no $absolute, or there's no id to
+    look it up by, so a library that doesn't name by it asks nothing.
+
+    it counts on the show row the file is named by (a library re-grab's own
+    row, else episode_naming_show_id), the row mass rename and the naming
+    check count on, so a show on two servers gets one number either way."""
+    tmpl = str((settings or {}).get("episode_template") or "")
+    tmdb_id = (ids or {}).get("tmdb_id")
+    if not tmdb_id or ("$absolute" not in tmpl and "${absolute}" not in tmpl):
+        return None
+    dl = dl or {}
+    own_row = None
+    if str(dl.get("media_source") or "").lower() == "library" \
+            and str(dl.get("kind") or "").lower() != "movie":
+        try:
+            own_row = int(dl.get("media_id"))
+        except (TypeError, ValueError):
+            own_row = None
+
+    def look(season, episode):
+        row = own_row if own_row is not None else \
+            db.episode_naming_show_id(tmdb_id, season, episode)
+        return db.episode_absolute_number(tmdb_id, season, episode, show_id=row)
+    return look
 
 
 def write_sidecars(db, dl, dest_path, settings, fs):
@@ -1073,6 +1183,9 @@ def write_subtitles_for(db, dl, dest_path, settings, fs):
                 if key is not None:
                     db.subtitle_mark(video_kind, video_id, lang, "failed", hi=hi, forced=forced)
                 continue
+            # a human subtitle replaces an ai one for the same language
+            from core.video.subtitles.worker import _retire_ai
+            _retire_ai(db, dest_path, lang, pid, forced)
             if key is not None:
                 db.subtitle_mark(video_kind, video_id, lang, "have", hi=hi, forced=forced)
                 # the upgrade loop's baseline: without a scored history row
@@ -1325,6 +1438,14 @@ def _search_again_now(db, dl, *, wait: bool = False) -> bool:
             handled = True
             break
     return handled if wait else True
+
+
+def _own_landed(db, dl, upd) -> None:
+    """the placed file is in the library now, not at the server's next scan
+    (core/video/library_ingest.py). best effort."""
+    if upd.get("dest_path"):
+        from core.video.library_ingest import ingest_landed
+        ingest_landed(db, dl, upd["dest_path"], replaced=upd.get("_replaced"))
 
 
 def _archive_history(db, dl, upd) -> None:
@@ -1789,7 +1910,8 @@ def _fail_or_retry(db, dl, error_msg, *, allow_retry: bool = True,
         # to its replacement
         try:
             from core.video.client_grab import remove as remove_client_job
-            remove_client_job(dl.get("source"), dl.get("client_ref"), delete_files=True)
+            remove_client_job(dl.get("source"), dl.get("client_ref"), delete_files=True,
+                              client_id=dl.get("client_id"))
         except Exception:  # noqa: BLE001 - leaving it behind is the old behaviour
             logger.debug("video download %s: client remove failed", dl.get("id"), exc_info=True)
         # the notification waits for the outcome: a release that got replaced
@@ -2094,6 +2216,7 @@ def settle_outcome(db, dl, upd) -> None:
     # whose it is, read before the wishlist lets go of it
     owners = _owners(db, dl) if upd.get("status") in _TERMINAL else []
     if upd.get("status") == "completed":
+        _own_landed(db, dl, upd)
         _wishlist_obtained(db, dl, upd)
     # Snapshot terminal outcomes into the permanent history (survives the
     # queue cleanup; powers the History modal + smart post-download scan).
@@ -2240,6 +2363,8 @@ def _tick(db) -> bool:
                 # rejects (pack / wrong episode / not-an-upgrade) are NOT tagged.
                 if upd.get("_bad_release") and dl.get("username") and dl.get("filename"):
                     _blocklist_release(db, dl, upd.get("error") or "Bad release")
+                if upd.get("status") == "import_failed":
+                    _drop_refused_soulseek_copy(db, dl, upd)
             # The import placed the file and the row is persisted — NOW reclaim the
             # download copy. Reclaiming before the persist (the old order) meant a
             # restart in between left a correctly-placed library file with a stuck
@@ -2413,6 +2538,13 @@ def ensure_started(db_provider, *, wake: bool = True) -> None:
         _ensure_subtitles(db_provider)
     except Exception:  # noqa: BLE001 - subtitles never break the monitor
         logger.exception("subtitle worker failed to start")
+    # the ai subtitle queue: its own thread, so a long transcription never
+    # holds up the wanted loop. idle (a db poll every 30 s) with no jobs.
+    try:
+        from core.video.subtitles.ai.queue import ensure_started as _ensure_ai_subtitles
+        _ensure_ai_subtitles(db_provider)
+    except Exception:  # noqa: BLE001
+        logger.exception("ai subtitle queue failed to start")
 
 
 __all__ = ["process_download", "ensure_started"]

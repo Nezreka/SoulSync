@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from flask import jsonify, request, send_file
 
+from core.security.step_up import recent_auth
 from utils.logging_config import get_logger
 
 logger = get_logger("video_api.backups")
@@ -26,6 +27,7 @@ def register_routes(bp):
         return jsonify({"success": True, "name": res["name"], "size_bytes": res["size_bytes"]})
 
     @bp.route("/backups/restore", methods=["POST"])
+    @recent_auth
     def video_backups_restore():
         """Stage a backup — the swap happens on the next restart, and the
         current database is set aside (kept) rather than deleted."""
@@ -44,9 +46,13 @@ def register_routes(bp):
         return jsonify({"success": True})
 
     @bp.route("/backups/<name>/download", methods=["GET"])
+    @recent_auth
     def video_backups_download(name):
         from core.video.backup_restore import _resolve
         p = _resolve(name)
         if not p:
             return jsonify({"error": "Unknown backup."}), 404
-        return send_file(p, as_attachment=True, download_name=name)
+        response = send_file(p, as_attachment=True, download_name=name)
+        # a whole database: never kept by a browser or a proxy (the music side's rule)
+        response.headers["Cache-Control"] = "no-store"
+        return response

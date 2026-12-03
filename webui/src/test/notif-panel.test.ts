@@ -11,7 +11,10 @@ import { extractFunction } from './vanilla-extract';
  * downloads.js rather than re-implement them.
  */
 
-const JS = readFileSync(resolve(process.cwd(), 'static/downloads.js'), 'utf8');
+const JS = readFileSync(resolve(process.cwd(), 'static/downloads.js'), 'utf8').replace(
+  /\r\n/g,
+  '\n',
+);
 const CSS = readFileSync(resolve(process.cwd(), 'static/style.css'), 'utf8');
 
 const PATH_RE = /const _NOTIF_PATH_RE = (\/.*\/);\n/.exec(JS)![1];

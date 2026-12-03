@@ -5,7 +5,7 @@ Sources short (12s-95s) retro TV commercials from:
 2. Internet Archive (`archive.org`) public collections (`classic_tv_commercials`,
    `television_commercials`, `prelinger`) via their public JSON search & metadata
    APIs — cached lazily in a bounded local rolling cache
-   (`database/player-cache/commercials/`, max 120 MB) so breaks play instantly
+   (`database/player-cache/commercials/`, max 500 MB) so breaks play instantly
    and direct-play on Chromecast without CORS or SSL issues.
 
 SoulSync never bundles or redistributes third-party commercial files in the repo;
@@ -14,6 +14,7 @@ the feature is 100% opt-in per profile (`commercials_enabled: False` by default)
 
 from __future__ import annotations
 
+import datetime as _dt
 import hashlib
 import json
 import os
@@ -38,7 +39,17 @@ MAX_CACHE_BYTES = 500 * 1024 * 1024
 MAX_CLIP_BYTES = 16 * 1024 * 1024
 MIN_CLIP_SEC = 10
 MAX_CLIP_SEC = 95
-TARGET_CLIPS_PER_ERA = 14
+# a fetch fills the cache to here, split across the eras it fetches: most of
+# the 500 MB, leaving room so the oldest spots aren't pruned as new ones land
+FILL_BYTES = int(MAX_CACHE_BYTES * 0.9)
+# archive.org search pages read per era, deepest first only when needed
+SEARCH_PAGES = 6
+# once a week a tenth of the space is fetched in spots never had before, and
+# the next day the oldest go to make room, so the breaks don't stay the same
+# set forever. a tenth keeps the cache under 500 MB in between (450 + 45)
+ROTATE_EVERY_SEC = 7 * 86400
+ROTATE_SHARE = 0.1
+ROTATE_PAGES = 20
 HTTP_TIMEOUT = 15
 
 _ARCHIVE_QUERIES: Dict[str, str] = {
@@ -270,24 +281,53 @@ def _parse_duration_sec(raw: Any) -> Optional[int]:
         return None
 
 
-def _download_archive_era(era: str, needed: int = TARGET_CLIPS_PER_ERA) -> int:
+def _era_bytes(era: str) -> int:
+    with _lock:
+        return sum(c.size_bytes for c in _clips_cache.values() if c.era == era and c.source == "archive")
+
+
+def _search_docs(era: str, page: int) -> list:
     query = _ARCHIVE_QUERIES.get(era, _ARCHIVE_QUERIES["mix"])
     params = urllib.parse.urlencode({
         "q": query,
         "fl[]": ["identifier", "title"],
-        "rows": "35",
-        "page": "1",
+        "rows": "100",
+        "page": str(page),
         "output": "json",
     }, doseq=True)
     data = _http_json(f"https://archive.org/advancedsearch.php?{params}")
-    docs = (data or {}).get("response", {}).get("docs", [])
+    return (data or {}).get("response", {}).get("docs", []) or []
+
+
+def _download_archive_era(era: str, needed: int = 0, *, fill_bytes: int = 0,
+                          pages: int = SEARCH_PAGES, skip: Optional[set] = None) -> int:
+    """fetch new spots for one era: ``needed`` more of them, or with
+    ``fill_bytes`` until the era's spots reach that size. pages through the
+    search, skipping archive items already cached (and ``skip``: ones had
+    before). returns how many it added"""
+    added = 0
+    for page in range(1, pages + 1):
+        if (needed and added >= needed) or (fill_bytes and _era_bytes(era) >= fill_bytes):
+            break
+        docs = _search_docs(era, page)
+        if not docs:
+            break
+        with _lock:
+            have = {c.archive_id for c in _clips_cache.values()} | (skip or set())
+        docs = [d for d in docs if str(d.get("identifier") or "").strip() not in have]
+        random.shuffle(docs)
+        want = (needed - added) if needed else 10_000
+        added += _download_docs(era, docs, want, fill_bytes)
+    return added
+
+
+def _download_docs(era: str, docs: list, needed: int, fill_bytes: int = 0) -> int:
     if not docs:
         return 0
-    random.shuffle(docs)
     added = 0
     dest_dir = cache_dir()
     for doc in docs:
-        if added >= needed:
+        if added >= needed or (fill_bytes and _era_bytes(era) >= fill_bytes):
             break
         ident = str(doc.get("identifier") or "").strip()
         if not ident:
@@ -361,12 +401,145 @@ def _download_archive_era(era: str, needed: int = TARGET_CLIPS_PER_ERA) -> int:
     return added
 
 
-def warm_async(era: str = "mix") -> bool:
-    """Kick off a non-blocking background fill of retro commercials from Archive.org."""
-    global _warming, _last_error
+def _rotation_path() -> Path:
+    return cache_dir() / "rotation.json"
+
+
+def _rotation() -> Dict[str, Any]:
+    """{last: when the set last rotated, seen: every archive item ever fetched}"""
+    try:
+        raw = json.loads(_rotation_path().read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            return {"last": float(raw.get("last") or 0), "seen": set(raw.get("seen") or []),
+                    "trim_after": raw.get("trim_after") or None}
+    except (OSError, ValueError, TypeError):
+        pass
+    return {"last": 0.0, "seen": set(), "trim_after": None}
+
+
+def _save_rotation(state: Dict[str, Any]) -> None:
+    try:
+        tmp = _rotation_path().with_suffix(".tmp")
+        tmp.write_text(json.dumps({"last": state["last"], "seen": sorted(state["seen"])[-5000:],
+                                   "trim_after": state.get("trim_after")}), encoding="utf-8")
+        tmp.replace(_rotation_path())
+    except OSError:
+        logger.debug("could not save the commercials rotation", exc_info=True)
+
+
+def _targets(era: str) -> List[str]:
+    return [era] if era in _ARCHIVE_QUERIES and era != "mix" else ["80s", "90s", "mix"]
+
+
+def _trim_era(era: str, keep_bytes: int) -> int:
+    """drop an era's oldest fetched spots until it fits ``keep_bytes``"""
+    removed = 0
+    with _lock:
+        arch = sorted([c for c in _clips_cache.values() if c.era == era and c.source == "archive"],
+                      key=lambda c: c.added_at)
+        total = sum(c.size_bytes for c in arch)
+        while total > keep_bytes and len(arch) > 4:
+            victim = arch.pop(0)
+            _clips_cache.pop(victim.id, None)
+            total -= victim.size_bytes
+            removed += 1
+            try:
+                Path(victim.path).unlink(missing_ok=True)
+            except OSError:
+                pass
+        if removed:
+            _save_manifest_locked()
+    return removed
+
+
+def maybe_rotate(era: str = "mix", *, now: Optional[float] = None) -> bool:
+    """once a week: fetch a tenth of the space in spots never had before; the
+    next day, drop the oldest to make room. the guide reads the config at the
+    start of each day, before it freezes the day's breaks, and that calls
+    this, so a spot a frozen day plays is never deleted under it. True when a
+    rotation started"""
+    global _warming
+    now = time.time() if now is None else now
+    if not _server_enabled():
+        return False
+    state = _rotation()
+    today = _dt.date.fromtimestamp(now).isoformat()
+    if state.get("trim_after") and today > state["trim_after"]:
+        for t in _targets(era):
+            _trim_era(t, FILL_BYTES // len(_targets(era)))
+        state["trim_after"] = None
+        _save_rotation(state)
+    if not state["last"]:
+        # the clock starts with the first fill, not on its first day
+        state["last"] = now
+        _save_rotation(state)
+        return False
+    if now - state["last"] < ROTATE_EVERY_SEC:
+        return False
+    targets = _targets(era)
+    share = FILL_BYTES // len(targets)
     with _lock:
         _load_locked()
         if _warming:
+            return False
+        _warming = True
+    state["last"] = now
+    _save_rotation(state)
+
+    def _run():
+        global _warming, _last_error
+        try:
+            with _lock:
+                seen = state["seen"] | {c.archive_id for c in _clips_cache.values()}
+            for t in targets:
+                fresh = int(share * ROTATE_SHARE)
+                _download_archive_era(t, fill_bytes=_era_bytes(t) + fresh, pages=ROTATE_PAGES, skip=seen)
+            with _lock:
+                state["seen"] = seen | {c.archive_id for c in _clips_cache.values()}
+            # the old ones go tomorrow, before tomorrow's breaks are made
+            state["trim_after"] = today
+            _save_rotation(state)
+            logger.info("commercials: rotated in a fresh set of spots")
+        except Exception as exc:  # noqa: BLE001
+            _last_error = str(exc)
+            logger.warning("commercials rotation failed: %s", exc)
+        finally:
+            with _lock:
+                _warming = False
+
+    threading.Thread(target=_run, name="commercials-rotate", daemon=True).start()
+    return True
+
+
+def _server_enabled() -> bool:
+    """the admin's switch. off (or unreadable): nothing downloads"""
+    try:
+        from database.player_database import get_player_database
+        return bool(get_server_config(get_player_database())["enabled"])
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("commercials: couldn't read the server switch: %s", exc)
+        return False
+
+
+def warm_async(era: str = "mix", *, enabled: Optional[bool] = None) -> bool:
+    """Kick off a non-blocking background fill of retro commercials from Archive.org.
+
+    only while the admin has commercials on: any profile (or paired phone)
+    asking for a break must not make the server download from archive.org
+    when they're off. ``enabled`` skips the lookup when the caller knows."""
+    global _warming, _last_error
+    if not (enabled if enabled is not None else _server_enabled()):
+        return False
+    targets = _targets(era)
+    with _lock:
+        _load_locked()
+        if _warming:
+            return False
+        # the cache is already as full as a fetch fills it: nothing to do,
+        # so say so instead of flashing "fetching" for a job that ends at once
+        share = FILL_BYTES // len(targets)
+        if all(sum(c.size_bytes for c in _clips_cache.values()
+                   if c.era == t and c.source == "archive") >= share for t in targets):
             return False
         _warming = True
         _last_error = None
@@ -374,12 +547,10 @@ def warm_async(era: str = "mix") -> bool:
     def _run():
         global _warming, _last_error
         try:
-            targets = [era] if era in _ARCHIVE_QUERIES and era != "mix" else ["80s", "90s", "mix"]
+            share = FILL_BYTES // len(targets)
             for target_era in targets:
-                with _lock:
-                    have = sum(1 for c in _clips_cache.values() if c.era == target_era)
-                if have < TARGET_CLIPS_PER_ERA:
-                    _download_archive_era(target_era, needed=TARGET_CLIPS_PER_ERA - have)
+                if _era_bytes(target_era) < share:
+                    _download_archive_era(target_era, fill_bytes=share)
         except Exception as exc:  # noqa: BLE001
             _last_error = str(exc)
             logger.warning("commercials warm failed: %s", exc)
@@ -468,18 +639,20 @@ def put_server_config(db: Any, body: Any) -> Dict[str, Any]:
     from core.player import settings as S
     if not isinstance(body, dict):
         raise S.SettingsError("expected object")
+    # a null is "leave it": the mobile app sends every field, the unset ones
+    # as null, and null used to read as era "none" (refused) or enabled off
     changes: Dict[str, Any] = {}
-    if "enabled" in body:
+    if body.get("enabled") is not None:
         changes["commercials_enabled"] = bool(body["enabled"])
-    if "era" in body:
+    if body.get("era") is not None:
         changes["commercials_era"] = str(body["era"]).strip().lower()
-    if "mode" in body:
+    if body.get("mode") is not None:
         changes["commercials_mode"] = str(body["mode"]).strip().lower()
     if not changes:
         raise S.SettingsError("nothing to change")
     out = S.put(db, 0, changes)
     if out.get("commercials_enabled"):
-        warm_async(out.get("commercials_era") or "mix")
+        warm_async(out.get("commercials_era") or "mix", enabled=True)
     return {
         "enabled": bool(out.get("commercials_enabled", False)),
         "era": str(out.get("commercials_era") or "auto"),

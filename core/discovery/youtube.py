@@ -100,6 +100,14 @@ def run_youtube_discovery_worker(url_hash, deps: YoutubeDiscoveryDeps):
 
         # Store the discovery source in state
         state['discovery_source'] = discovery_source
+
+        # a mirror's ids, fetched in batches where the service allows (#2377)
+        if url_hash.startswith('mirrored_'):
+            from core.discovery.direct_match import prefetch_direct_matches
+            prefetch_direct_matches(
+                playlist.get('source', ''), discovery_source, use_spotify,
+                [t.get('id') for t in tracks if not t.get('skip_discovery')],
+                fallback_client=itunes_client)
         
         # Process each track for discovery
         for i, track in enumerate(tracks):
@@ -436,7 +444,9 @@ def run_youtube_discovery_worker(url_hash, deps: YoutubeDiscoveryDeps):
 
                 else:
                     # Auto Wing It fallback — build stub from raw source data
-                    stub = deps.build_discovery_wing_it_stub(cleaned_title, cleaned_artist, track.get('duration_ms', 0))
+                    stub = deps.build_discovery_wing_it_stub(
+                        cleaned_title, cleaned_artist, track.get('duration_ms', 0),
+                        source_video_id=track.get('id') if playlist.get('source', 'youtube') in ('youtube', 'youtube_music', 'ytmusic') else None)
                     result['status'] = 'Wing It'
                     result['status_class'] = 'wing-it'
                     result['spotify_track'] = cleaned_title

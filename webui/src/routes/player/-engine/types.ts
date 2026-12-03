@@ -9,6 +9,7 @@ export type ItemType =
   | 'movie'
   | 'episode'
   | 'youtube'
+  | 'home'
   | 'audiobook'
   | 'podcast_episode'
   | 'commercial';
@@ -38,6 +39,11 @@ export interface PlayItem {
   /** who/what it belongs to, saved with progress (a show, an album, a podcast) */
   parentId?: string;
   parentTitle?: string;
+  /** a song's place on its album, when the page knows (smart levelling checks album order) */
+  trackNumber?: number | null;
+  discNumber?: number | null;
+  /** the playlist it was started from: one set to "don't count plays" keeps it out of history */
+  playlistId?: number;
 }
 
 export const MEDIA_KIND: Record<ItemType, MediaKind> = {
@@ -47,6 +53,7 @@ export const MEDIA_KIND: Record<ItemType, MediaKind> = {
   movie: 'video',
   episode: 'video',
   youtube: 'video',
+  home: 'video',
   commercial: 'video',
 };
 
@@ -69,7 +76,11 @@ export interface Part {
 
 export interface Chapter {
   start: number;
+  /** where it ends (the next one's start); none for a book's or the last */
+  end?: number | null;
   title: string;
+  /** its picture (a video's, made in the background), once there is one */
+  thumb?: string | null;
 }
 
 export type RepeatMode = 'off' | 'all' | 'one';

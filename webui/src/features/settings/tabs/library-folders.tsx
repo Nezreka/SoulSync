@@ -33,6 +33,8 @@ import {
 } from './library-card';
 import { ServerFoldersSection } from './library-coverage';
 import { FolderWatchSection } from './library-folder-watch';
+import { LidarrImport } from './library-lidarr-import';
+import { SecondaryLibrary } from './library-secondary';
 import { text } from './source-panels';
 
 export { isDocker };
@@ -149,10 +151,13 @@ export function MusicFolders({ store }: { store: SettingsStore }) {
 
   // the two lists hold their rows here and save the trimmed, non-empty ones
   const [music, setMusic] = useState<string[]>([]);
+  // the extra folders soulsync reads but never changes (read_only_paths)
+  const [readOnly, setReadOnly] = useState<string[]>([]);
   const [samples, setSamples] = useState<string[]>([]);
   useEffect(() => {
     if (!loads) return;
     setMusic((library.music_paths as string[] | undefined) || []);
+    setReadOnly((library.read_only_paths as string[] | undefined) || []);
     const saved = (library.sample_paths as string[] | undefined) || [];
     // a config from before the key gets the Docker-aware default row
     setSamples(saved.length ? saved : [isDocker(settings) ? '/app/samples' : './samples']);
@@ -238,7 +243,7 @@ export function MusicFolders({ store }: { store: SettingsStore }) {
             onChange={(v) => store.set('soulseek', 'transfer_path', v)}
             warn={
               installDefault
-                ? 'Still the install folder default. Every finished download lands on the disk SoulSync is installed on, and on a Proxmox LXC that is often an 8 GB root that fills until the container hangs. Unlock the field and point it at your real music folder.'
+                ? 'Still the install folder default. Music fills the disk SoulSync runs on, and on a small Proxmox LXC that can hang it. Unlock it and point it at your real music folder.'
                 : null
             }
           />
@@ -384,6 +389,36 @@ export function MusicFolders({ store }: { store: SettingsStore }) {
             onRows={(rows) => {
               setMusic(rows);
               saveList('music_paths', rows);
+              // a folder taken out (or retyped) leaves the read-only list too
+              const kept = readOnly.filter((p) => rows.map((r) => r.trim()).includes(p));
+              if (kept.length !== readOnly.length) {
+                setReadOnly(kept);
+                saveList('read_only_paths', kept);
+              }
+            }}
+            rowControl={(value) => {
+              const path = value.trim();
+              if (!path) return null;
+              return (
+                <label
+                  className={s.inlineSwitch}
+                  title="SoulSync reads, plays and catalogues it, and never changes a file in it"
+                >
+                  Read-only
+                  <Switch
+                    data-read-only-path={path}
+                    aria-label={`Read-only: ${path}`}
+                    checked={readOnly.includes(path)}
+                    onChange={(event) => {
+                      const next = event.target.checked
+                        ? [...readOnly.filter((p) => p !== path), path]
+                        : readOnly.filter((p) => p !== path);
+                      setReadOnly(next);
+                      saveList('read_only_paths', next);
+                    }}
+                  />
+                </label>
+              );
             }}
             empty="No paths configured. Add path adds your music folders."
             addLabel="Add path"
@@ -393,14 +428,36 @@ export function MusicFolders({ store }: { store: SettingsStore }) {
           />
         </div>
         <p className={s.cardFoot}>
-          <strong>You don&apos;t need to repeat it here.</strong> Add a folder only for an{' '}
-          <em>extra</em> library (a second collection, an archive drive), or when your media server
-          sees the same files at a different path than SoulSync can. Used for tag writing, streaming
-          and file detection. <strong>Docker:</strong> mount the extra folder into the SoulSync
-          container read-write, then add the <em>container-side</em> path here (like{' '}
-          <code>/music2</code>).
+          <strong>You don&apos;t need to repeat it here.</strong> Only for <em>extra</em> music,
+          like a second collection or an archive drive. Your music library folder is already read.{' '}
+          <strong>Docker:</strong> mount the folder into the container read-write and add its
+          container path here (like <code>/music2</code>).
+        </p>
+        <p className={s.cardFoot}>
+          <strong>Read-only</strong> is for music that isn&apos;t SoulSync&apos;s to change: a
+          shared NAS folder, another app&apos;s library, a collection you keep by hand. SoulSync
+          reads, plays and catalogues it, and never writes a tag, a cover, lyrics or a ReplayGain
+          value into it, never renames, moves, upgrades or deletes anything in it. Missing tracks of
+          its albums download into your music library folder. A read-only mount works too.
         </p>
       </Card>
+
+      <LidarrImport />
+
+      <SecondaryLibrary
+        store={store}
+        onFolder={(path) => {
+          // the saved list, not this page's rows: on a load the card can ask
+          // before the rows are filled in, and saving those would drop folders
+          const saved =
+            (store.getState().settings.library?.music_paths as string[] | undefined) || [];
+          const rows = saved.map((r) => String(r).trim()).filter(Boolean);
+          if (rows.includes(path)) return;
+          const next = [...rows, path];
+          setMusic(next);
+          saveList('music_paths', next);
+        }}
+      />
 
       {/* every music folder the media server has, and whether SoulSync scans
           it (library-coverage.tsx). "Add as a library folder" adds a row to

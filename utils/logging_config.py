@@ -18,7 +18,7 @@ _SECRET_PARAMS = (
     r"api[_-]?key|apikey|api[_-]?sig|request[_-]?sig|signature|"
     r"access[_-]?token|refresh[_-]?token|auth[_-]?token|user[_-]?auth[_-]?token|id[_-]?token|"
     r"token|x-plex-token|client[_-]?secret|secret|password|passwd|pwd|"
-    r"session[_-]?key|code[_-]?verifier"
+    r"session[_-]?key|code[_-]?verifier|help[_-]?token"
 )
 _SECRET_QUERY_RE = re.compile(
     r"(?i)([?&;](?:%s)=)[^&\s\"'<>#)\]]+" % _SECRET_PARAMS)
@@ -36,6 +36,8 @@ _TOKEN_EQUALS_RE = re.compile(r"(?i)(token\"?\s*=\s*\"?)[A-Za-z0-9._~+/%-]{8,}")
 # a logged dict of settings or request params: {'api_key': '...'}
 _SECRET_FIELD_RE = re.compile(
     r"(?i)(['\"](?:%s)['\"]\s*:\s*['\"])[^'\"]+" % _SECRET_PARAMS)
+# a cookie header carries a session: the whole value goes
+_COOKIE_RE = re.compile(r"(?i)(\b(?:set-)?cookie['\"]?\s*[:=]\s*['\"]?)[^'\"\r\n}]+")
 _URL_PASSWORD_RE = re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://[^/\s:@\"']+:)[^@\s/\"']+(@)")
 REDACTED = "***"
 
@@ -59,6 +61,8 @@ def redact(text: str) -> str:
         text = _BEARER_RE.sub(r"\1" + REDACTED, text)
     if "':" in text or '":' in text:
         text = _SECRET_FIELD_RE.sub(r"\1" + REDACTED, text)
+    if "cookie" in lowered:
+        text = _COOKIE_RE.sub(r"\1" + REDACTED, text)
     if "://" in text and "@" in text:
         text = _URL_PASSWORD_RE.sub(r"\1" + REDACTED + r"\2", text)
     return text
@@ -89,6 +93,10 @@ class SafeFormatter(logging.Formatter):
             # Strip emojis and try again for Windows compatibility
             record.getMessage = lambda: self.strip_emojis(record.msg % record.args if record.args else record.msg)
             line = super().format(record)
+        # a browser's stack (api/help.py) rides on the record, not in exc_info
+        err = getattr(record, "soulsync_err", None)
+        if err:
+            line = f"{line}\n{err}"
         try:
             return redact(line)
         except Exception:  # noqa: BLE001 - a log line is never lost to its own cleanup
@@ -108,8 +116,15 @@ class ColoredFormatter(SafeFormatter):
         log_color = self.COLORS.get(record.levelname, self.COLORS['RESET'])
         reset_color = self.COLORS['RESET']
         
-        record.levelname = f"{log_color}{record.levelname}{reset_color}"
-        return super().format(record)
+        # put the plain name back after: the record goes on to the file
+        # handlers, and app.log got the colour codes too ("\x1b[91mERROR"),
+        # so the 24h errors in a report never matched those lines
+        plain = record.levelname
+        record.levelname = f"{log_color}{plain}{reset_color}"
+        try:
+            return super().format(record)
+        finally:
+            record.levelname = plain
 
 def app_log_path(configured: Optional[str] = None) -> str:
     """Where app.log goes: SOULSYNC_LOG_FILE when set, else the configured path.
@@ -159,6 +174,12 @@ def setup_logging(level: str = "INFO", log_file: Optional[str] = None) -> loggin
         )
         file_handler.setFormatter(file_formatter)
         logger.addHandler(file_handler)
+
+        # app.jsonl next to it, one json object a line (utils/structured_log)
+        from utils.structured_log import make_handler
+        structured = make_handler(log_path, log_level)
+        if structured is not None:
+            logger.addHandler(structured)
     
     logger.info(f"Logging initialized with level: {level}")
     return logger

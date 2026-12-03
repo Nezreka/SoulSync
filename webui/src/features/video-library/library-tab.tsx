@@ -29,6 +29,7 @@ import type {
   TitleLibrary,
 } from './types';
 
+import { AiSubtitlesDialog } from './ai-subtitles-dialog';
 import {
   type AcquisitionState,
   type ConsolidateState,
@@ -44,6 +45,7 @@ import {
   wishlistEpisodes,
   wishlistMovie,
 } from './api';
+import { Extras } from './extras';
 import { FixMatchDialog } from './fix-match-dialog';
 import {
   audioLabel,
@@ -52,6 +54,7 @@ import {
   dateLabel,
   driveLabel,
   formatBytes,
+  languageName,
   rangeLabel,
   resolutionTone,
   runtimeLabel,
@@ -68,6 +71,7 @@ import {
   TitleHistoryDialog,
   UndoToast,
 } from './manage-dialogs';
+import { MarkersPanel } from './markers-editor';
 import s from './video-library.module.css';
 
 /** the page's own flows, which the tab borrows instead of re-implementing. */
@@ -114,11 +118,11 @@ export function refreshPage(): void {
   (b.refreshPage ?? b.reloadPage)?.();
 }
 
-function toast(message: string, type: 'success' | 'error' | 'info' | 'warning' = 'success') {
+export function toast(message: string, type: 'success' | 'error' | 'info' | 'warning' = 'success') {
   window.showToast?.(message, type);
 }
 
-async function confirm(options: {
+export async function confirm(options: {
   title: string;
   message: string;
   confirmText: string;
@@ -132,7 +136,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 
 /* ── small pieces ─────────────────────────────────────────────────────────── */
 
-function ResBadge({ label, size = 'md' }: { label: string; size?: 'md' | 'lg' }) {
+export function ResBadge({ label, size = 'md' }: { label: string; size?: 'md' | 'lg' }) {
   return (
     <span className={s.res} data-tone={resolutionTone(label)} data-size={size}>
       {label || '—'}
@@ -140,7 +144,7 @@ function ResBadge({ label, size = 'md' }: { label: string; size?: 'md' | 'lg' })
   );
 }
 
-function Chip({
+export function Chip({
   tone = 'muted',
   children,
   title,
@@ -180,7 +184,7 @@ function MenuButton({ label, items }: { label: string; items: ActionMenuItem[] }
   );
 }
 
-async function copyText(text: string) {
+export async function copyText(text: string) {
   try {
     await navigator.clipboard.writeText(text);
     toast('Path copied');
@@ -205,7 +209,7 @@ function folderName(path: string | null | undefined): string {
 
 /* ── what needs attention ─────────────────────────────────────────────────── */
 
-interface Issue {
+export interface Issue {
   key: string;
   tone: 'warn' | 'info';
   title: string;
@@ -213,7 +217,7 @@ interface Issue {
   action?: { label: string; onClick: () => void; busy?: boolean };
 }
 
-function Attention({ issues }: { issues: Issue[] }) {
+export function Attention({ issues }: { issues: Issue[] }) {
   // a healthy title shows no section at all: the page is just the page
   if (!issues.length) return null;
   return (
@@ -246,6 +250,13 @@ function Attention({ issues }: { issues: Issue[] }) {
   );
 }
 
+/** "French or German": the languages a profile asks for, in words */
+function listLanguages(codes: string[]): string {
+  const names = codes.map(languageName);
+  if (names.length <= 2) return names.join(' or ');
+  return `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`;
+}
+
 /* ── one file ─────────────────────────────────────────────────────────────── */
 
 export interface FileActions {
@@ -254,6 +265,8 @@ export interface FileActions {
   onRename: (f: LibraryFile) => void;
   onDelete: (f: LibraryFile) => void;
   onSubtitles?: (f: LibraryFile) => void;
+  /** make subtitles with ai on the server (whisper) */
+  onAiSubtitles?: (f: LibraryFile) => void;
   /** search releases for this one title or episode */
   onUpgrade?: (f: LibraryFile) => void;
   /** a show's file can be handed to another episode */
@@ -272,6 +285,16 @@ function fileMenu(f: LibraryFile, a: FileActions): ActionMenuItem[] {
   }
   if (a.onSubtitles) {
     items.push({ key: 'subs', label: 'Search subtitles', onSelect: () => a.onSubtitles?.(f) });
+  }
+  // the page's file controls are the admin's; a member makes them in the player
+  if (a.onAiSubtitles && a.canManage) {
+    items.push({
+      key: 'ai-subs',
+      label: 'Make subtitles with AI…',
+      disabled: !reachable,
+      title: !reachable ? "SoulSync can't reach this file" : undefined,
+      onSelect: () => a.onAiSubtitles?.(f),
+    });
   }
   if (a.canManage) {
     items.push({
@@ -420,6 +443,11 @@ function FileCard({
             <span className={s.fileTitle}>
               {named || [codec, f.resolution_label].filter(Boolean).join(' ') || 'File'}
             </span>
+            {f.edition ? (
+              <span className={s.extra} data-edition="">
+                {f.edition}
+              </span>
+            ) : null}
             {f.best ? <span className={s.best}>Best copy</span> : null}
             {extra && !f.best ? <span className={s.extra}>Extra copy</span> : null}
           </div>
@@ -450,6 +478,18 @@ function FileCard({
           <div className={s.status} data-tone="warn">
             <span className={s.statusDot} aria-hidden="true" />
             Below your quality target
+          </div>
+        ) : null}
+        {f.language_miss?.length ? (
+          // the file has none of the languages your profile asks for (#2366)
+          <div className={s.status} data-tone="warn" data-language-miss="">
+            <span className={s.statusDot} aria-hidden="true" />
+            <span>Not in {listLanguages(f.language_miss)}</span>
+            {actions.onUpgrade ? (
+              <button type="button" className={s.linkBtn} onClick={() => actions.onUpgrade?.(f)}>
+                Find one in {languageName(f.language_miss[0] ?? '')}
+              </button>
+            ) : null}
           </div>
         ) : null}
         {f.naming ? (
@@ -758,6 +798,7 @@ function MovieView({
   const [command, setCommand] = usePageCommands();
   const fresh = useFreshness('movie', data.id, reload);
   const [copies, setCopies] = useState(false);
+  const [aiSubs, setAiSubs] = useState(false);
   const [busy, setBusy] = useState(false);
   const best = data.files.find((f) => f.best) ?? data.files[0];
   const q = data.quality;
@@ -771,6 +812,7 @@ function MovieView({
       ? () => b.subtitleSearch?.('movie', data.id, data.title, '')
       : undefined,
     onUpgrade: b.manualSearch ? () => b.manualSearch?.('movie') : undefined,
+    onAiSubtitles: () => setAiSubs(true),
   };
 
   const upgrade = async () => {
@@ -976,6 +1018,12 @@ function MovieView({
         <FileCards files={data.files} actions={actions} label="File" />
       </section>
 
+      {data.files.length ? (
+        <MarkersPanel kind="movie" itemId={data.id} canManage={data.can_manage} />
+      ) : null}
+
+      <Extras kind="movie" id={data.id} extras={data.extras} />
+
       {fileDialogs}
       <TitleDialogs
         kind="movie"
@@ -1010,6 +1058,15 @@ function MovieView({
             setCopies(false);
             reload();
           }}
+        />
+      ) : null}
+      {aiSubs ? (
+        <AiSubtitlesDialog
+          kind="movie"
+          id={data.id}
+          title={data.title}
+          onClose={() => setAiSubs(false)}
+          onReady={reload}
         />
       ) : null}
     </div>
@@ -1094,11 +1151,18 @@ function ShowView({
     const want: WishEpisode[] = [];
     const off = { count: 0, inOffSeasons: true };
     for (const season of data.seasons) {
-      if (season.season_number === 0) continue;
+      // #2284: specials count when they are monitored (the Monitor Specials
+      // setting, or the season's own switch), as the show's card counts
+      // them. they were skipped here whatever the switch said, so the card
+      // showed a gap this page never mentioned. unmonitored specials are the
+      // normal case and are not a gap worth saying.
+      const special = season.season_number === 0;
       for (const ep of season.episodes) {
         if (ep.has_file || !ep.aired) continue;
         if (ep.monitored) {
           want.push(wishOf(data.id, season, ep));
+        } else if (special) {
+          continue;
         } else {
           off.count += 1;
           if (season.monitored) off.inOffSeasons = false;
@@ -1415,6 +1479,7 @@ function ShowView({
     <div className={s.tab} data-layout="page">
       {page.hero ? createPortal(line, page.hero) : line}
       <Attention issues={issues} />
+      <Extras kind="show" id={data.id} extras={data.extras} />
       {page.foot ? createPortal(folders, page.foot) : folders}
       {dialogs}
       <TitleDialogs

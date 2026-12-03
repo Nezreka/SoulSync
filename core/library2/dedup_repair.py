@@ -267,6 +267,48 @@ def _pair_has_conflict(first: Dict[str, str], second: Dict[str, str]) -> bool:
     return bool(disputed & _STRONG_ARTIST_SOURCES) or len(agreed & _STRONG_ARTIST_SOURCES) < 2
 
 
+def _provably_different(first: Dict[str, str], second: Dict[str, str]) -> bool:
+    """two rows that are two ARTISTS, not one artist with a bad id on it.
+
+    a name is not an identity: there are two bands called Nirvana, and they
+    were alias-linked for sharing the name and shown as one artist with the
+    two discographies run together. the ids are the evidence, and they are
+    weighed, because SoulSync's own enrichment sometimes puts a wrong id on a
+    row (a lone disagreeing Deezer or Spotify id is usually that, and those
+    pairs stay linked as before):
+
+    * MusicBrainz ids that both exist and differ: MusicBrainz gives one id
+      to one artist and tells same-named ones apart by design;
+    * or two of the strong catalogues disagree and none of them agrees:
+      two wrong ids on one row, on two services, is not a slip.
+    """
+    disputed, agreed = set(), set()
+    for source in _STRONG_ARTIST_SOURCES:
+        a, b = first.get(source), second.get(source)
+        if not a or not b:
+            continue
+        (agreed if _id_values(a) & _id_values(b) else disputed).add(source)
+    if "musicbrainz" in disputed:
+        return True
+    return len(disputed) >= 2 and not agreed
+
+
+def _same_name_clusters(members: List[Any]) -> List[List[Any]]:
+    """a same-named group split into the artists it holds: each member joins
+    the first cluster none of whose members it is provably different from"""
+    clusters: List[List[Any]] = []
+    ids = {int(m["id"]): _stored_ids(m) for m in members}
+    for member in members:
+        mine = ids[int(member["id"])]
+        for cluster in clusters:
+            if not any(_provably_different(mine, ids[int(other["id"])]) for other in cluster):
+                cluster.append(member)
+                break
+        else:
+            clusters.append([member])
+    return clusters
+
+
 def _group_has_conflict(members: List[Any]) -> bool:
     ids = [_stored_ids(member) for member in members]
     return any(_pair_has_conflict(first, second)
@@ -1366,6 +1408,62 @@ def _catalog_twin_evidence(conn: Any, survivor: Any, duplicate: Any) -> Optional
     return None
 
 
+def _link_alias_named_twins(conn: Any, stats: Dict[str, Any]) -> int:
+    """a row named for one of the names musicbrainz knows an identified artist
+    by, linked to that artist as its alias (#2321).
+
+    98 Degrees sat beside 98\u00b0 as its own artist: a catalogue page with the
+    spelled out name and no musicbrainz id. the identified row lists 98 Degrees
+    among its aliases, and that is the evidence. it is a link, never a fold, so
+    nothing moves and an unlink puts it back. left alone: a row with its own
+    musicbrainz id (it is someone musicbrainz tells apart), an alias two
+    identified artists both claim, ids that say two artists, and a pair a
+    person kept apart."""
+    from core.library2.artist_aliases import AliasLinkError, link_artist_alias
+    from core.library2.artist_merges import kept_apart
+    rows = conn.execute(
+        "SELECT id, name, spotify_id, musicbrainz_id, external_ids, "
+        "canonical_artist_id, aliases FROM lib2_artists").fetchall()
+    by_id = {int(row["id"]): row for row in rows}
+    owners: Dict[str, set] = {}
+    for row in rows:
+        if row["canonical_artist_id"] is not None or "musicbrainz" not in _stored_ids(row):
+            continue
+        own = normalize_name(row["name"])
+        try:
+            names = json.loads(row["aliases"] or "[]")
+        except (TypeError, ValueError):
+            continue
+        for alias in names if isinstance(names, list) else []:
+            key = normalize_name(alias) if isinstance(alias, str) else ""
+            if key and key != own:
+                owners.setdefault(key, set()).add(int(row["id"]))
+    linked = 0
+    for row in rows:
+        claimed = owners.get(normalize_name(row["name"]))
+        if not claimed or len(claimed) != 1 or row["canonical_artist_id"] is not None:
+            continue
+        owner = by_id[next(iter(claimed))]
+        mine = _stored_ids(row)
+        if int(owner["id"]) == int(row["id"]) or "musicbrainz" in mine:
+            continue
+        if _provably_different(mine, _stored_ids(owner)):
+            continue
+        if kept_apart(conn, owner["id"], row["id"]) or _reviewed(conn, "artist", owner["id"], row["id"]):
+            continue
+        try:
+            link_artist_alias(conn, row["id"], owner["id"])
+        except AliasLinkError as link_error:
+            logger.info("alias-named artist %s %r: could not link to %s: %s",
+                        row["id"], row["name"], owner["id"], link_error)
+            continue
+        linked += 1
+        logger.info("Linked artist %s %r to %s %r: a musicbrainz alias of it",
+                    row["id"], row["name"], owner["id"], owner["name"])
+    stats["alias_linked"] = int(stats.get("alias_linked") or 0) + linked
+    return linked
+
+
 def merge_artist_twins(conn: Any, stats: Dict[str, Any]) -> set:
     """Fold artist rows that are one artist, by name and then by catalogue id;
     alias-link the same-named ones that are not. Returns the kept artists that
@@ -1388,20 +1486,40 @@ def merge_artist_twins(conn: Any, stats: Dict[str, Any]) -> set:
             continue
         if _group_has_conflict(members):
             members.sort(key=_survivor_key, reverse=True)
-            canonical = members[0]
             from core.library2.artist_aliases import (
-                AliasLinkError, link_artist_alias)
-            for member in members[1:]:
-                if member["canonical_artist_id"] is not None:
-                    continue
-                try:
-                    link_artist_alias(conn, member["id"], canonical["id"])
-                    stats["alias_linked"] += 1
-                except AliasLinkError as link_error:
-                    logger.info(
-                        "Same-name conflict group %r: could not alias-link "
-                        "%s -> %s: %s", canonical["name"], member["id"],
-                        canonical["id"], link_error)
+                AliasLinkError, link_artist_alias, unlink_artist_alias)
+            # the group may be more than one artist: each cluster is linked
+            # within itself and never to another (see _provably_different)
+            clusters = _same_name_clusters(members)
+            cluster_of = {int(m["id"]): index for index, cluster in enumerate(clusters)
+                          for m in cluster}
+            for cluster in clusters:
+                canonical = cluster[0]
+                # the cluster's first row stands on its own: an earlier pass
+                # may have linked it into what is a different artist
+                linked_to = canonical["canonical_artist_id"]
+                if linked_to is not None:
+                    unlink_artist_alias(conn, canonical["id"])
+                    if cluster_of.get(int(linked_to)) != cluster_of[int(canonical["id"])]:
+                        stats["alias_unlinked"] = stats.get("alias_unlinked", 0) + 1
+                        logger.info("Same-named artists %r: %s is a different artist from %s, unlinked",
+                                    canonical["name"], canonical["id"], linked_to)
+                for member in cluster[1:]:
+                    linked_to = member["canonical_artist_id"]
+                    if linked_to is not None and int(linked_to) == int(canonical["id"]):
+                        continue
+                    if linked_to is not None:
+                        unlink_artist_alias(conn, member["id"])
+                        if cluster_of.get(int(linked_to)) != cluster_of[int(member["id"])]:
+                            stats["alias_unlinked"] = stats.get("alias_unlinked", 0) + 1
+                    try:
+                        link_artist_alias(conn, member["id"], canonical["id"])
+                        stats["alias_linked"] += 1
+                    except AliasLinkError as link_error:
+                        logger.info(
+                            "Same-name conflict group %r: could not alias-link "
+                            "%s -> %s: %s", canonical["name"], member["id"],
+                            canonical["id"], link_error)
             continue
         members.sort(key=_survivor_key, reverse=True)
         survivor = members[0]
@@ -1416,6 +1534,8 @@ def merge_artist_twins(conn: Any, stats: Dict[str, Any]) -> set:
                 "Merged duplicate artist %s into %s (%r)",
                 duplicate["id"], survivor["id"], survivor["name"])
         touched_artists.add(int(survivor["id"]))
+
+    _link_alias_named_twins(conn, stats)
 
     # A spelling/parser fragment can receive the exact same catalog id as
     # the real artist during later enrichment while retaining a different

@@ -306,7 +306,13 @@ def run_service_test(service, test_config):
             except Exception as e:
                 return False, f"ListenBrainz connection error: {str(e)}"
         elif service == "acoustid":
-            api_key = test_config.get('api_key', '')
+            # the key lookups send: the env var, then the one this install
+            # registered (the setting under test), then soulsync's own (#2390)
+            import os as _os
+            from core import acoustid_account
+            api_key = ((_os.environ.get(acoustid_account.APP_KEY_ENV) or '').strip()
+                       or (test_config.get('api_key', '') or '').strip()
+                       or acoustid_account.builtin_app_key())
 
             if not api_key:
                 return False, "Missing AcoustID API key."
@@ -319,7 +325,7 @@ def run_service_test(service, test_config):
 
                 client = AcoustIDClient()
 
-                # Override the cached API key with the test config key
+                # Override the cached API key with the key under test
                 client._api_key = api_key
 
                 # Check chromaprint/fpcalc availability
@@ -453,6 +459,10 @@ def run_service_test(service, test_config):
                 return False, f"Lidarr returned HTTP {resp.status_code}"
             except Exception as e:
                 return False, f"Lidarr connection error: {str(e)}"
+        elif service == "seerr_compat":
+            # the seerr in front of soulsync (#2324)
+            from api.seerr_compat import test_seerr
+            return test_seerr()
         elif service == "itunes":
             # Public API — just confirm we can reach it with a cheap search
             try:

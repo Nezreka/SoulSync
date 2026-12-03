@@ -66,7 +66,28 @@ def auto_refresh_mirrored(config: Dict[str, Any], deps: AutomationDeps) -> Dict[
     # refresh.
     skip_discovery = bool(config.get('skip_discovery', False))
 
-    if refresh_all:
+    if refresh_all and config.get('all_profiles'):
+        from core.playlists.all_profiles import all_profiles_owner, profile_groups
+        owner = all_profiles_owner(db, config)
+        if owner is not None:
+            return _refresh_every_profile(
+                profile_groups(db, owner, auto_id), db, deps, auto_id, skip_discovery)
+        deps.update_progress(
+            auto_id,
+            log_line="Every profile is for an admin's automation: refreshing this owner's playlists only",
+            log_type='skip',
+        )
+
+    if config.get('playlist_ids'):
+        # one profile's share of an all-profiles pipeline run (#2378)
+        scope = config.get('profile_id')
+        playlists = []
+        for pid in config['playlist_ids']:
+            p = (db.get_mirrored_playlist(int(pid), profile_id=int(scope)) if scope
+                 else db.get_mirrored_playlist(int(pid)))
+            if p:
+                playlists.append(p)
+    elif refresh_all:
         # the playlists-page pipeline passes profile_id; automations don't, so
         # use the profile the engine is running this as (the owner), not admin
         owner = config.get('profile_id') or get_background_profile()
@@ -77,6 +98,68 @@ def auto_refresh_mirrored(config: Dict[str, Any], deps: AutomationDeps) -> Dict[
     else:
         return {'status': 'error', 'reason': 'No playlist specified'}
 
+    refreshed, errors = _refresh_playlists(playlists, db, deps, auto_id, skip_discovery)
+    # the pipeline puts these in its result, so a run that refreshed nothing
+    # doesn't read as a clean one (#2147)
+    return {'status': 'completed', 'refreshed': str(refreshed), 'errors': str(len(errors)),
+            '_error_messages': errors}
+
+
+def _refresh_every_profile(
+    groups: List[Dict[str, Any]],
+    db: Any,
+    deps: AutomationDeps,
+    auto_id: Optional[str],
+    skip_discovery: bool,
+) -> Dict[str, Any]:
+    """Refresh each profile's mirrors as that profile (#2378): a private
+    Spotify or Tidal playlist is read with its owner's login, not the
+    admin's. Skipped profiles and left-out playlists are logged by name."""
+    from core.profile_context import reset_background_profile, set_background_profile
+
+    refreshed = 0
+    errors: List[str] = []
+    lines: List[str] = []
+    for group in groups:
+        name = group['name']
+        if group.get('skipped'):
+            deps.update_progress(auto_id, log_line=f"{name}: skipped, {group['skipped']}",
+                                 log_type='skip')
+            lines.append(f"{name}: skipped, {group['skipped']}")
+            continue
+        for pl_name, reason in group.get('left_out') or []:
+            deps.update_progress(auto_id, log_line=f'{name}: left out "{pl_name}", {reason}',
+                                 log_type='skip')
+        left_out = len(group.get('left_out') or [])
+        tail = f", {left_out} left out" if left_out else ''
+        token = set_background_profile(group['profile_id'])
+        try:
+            done, failed = _refresh_playlists(group['playlists'], db, deps, auto_id, skip_discovery)
+        except Exception as e:  # noqa: BLE001 - one profile never stops the next
+            done, failed = 0, [str(e)]
+        finally:
+            reset_background_profile(token)
+        refreshed += done
+        errors.extend(f'{name}: {msg}' for msg in failed)
+        lines.append(f"{name}: {done} refreshed" + (f", {len(failed)} failed" if failed else '') + tail)
+    summary = '; '.join(lines)
+    deps.update_progress(
+        auto_id,
+        log_line=f'Every profile: {summary}',
+        log_type='error' if errors else 'success',
+    )
+    return {'status': 'completed', 'refreshed': str(refreshed), 'errors': str(len(errors)),
+            'profiles': summary, '_error_messages': errors}
+
+
+def _refresh_playlists(
+    playlists: List[Dict[str, Any]],
+    db: Any,
+    deps: AutomationDeps,
+    auto_id: Optional[str],
+    skip_discovery: bool,
+) -> tuple:
+    """Refresh these mirrors; returns (refreshed count, error messages)."""
     # Filter out mirrors that can't be refreshed (nothing upstream to pull).
     playlists = [pl for pl in playlists if has_upstream(pl)]
 
@@ -126,6 +209,11 @@ def auto_refresh_mirrored(config: Dict[str, Any], deps: AutomationDeps) -> Dict[
                 {'source_skipped': meta_extra['source_skipped']}
                 if 'source_skipped' in meta_extra else {}
             )
+            # #2279: the source's current poster. a custom cover on the row
+            # stays put (the upsert keeps it), the original behind it updates
+            meta_image = getattr(detail.meta, 'image_url', None)
+            if meta_image:
+                mirror_kwargs['source_image_url'] = meta_image
             refreshed += _commit_refresh(
                 pl, source, source_id, tracks, db, deps, auto_id, mirror_kwargs,
                 identify=not skip_discovery,
@@ -141,10 +229,7 @@ def auto_refresh_mirrored(config: Dict[str, Any], deps: AutomationDeps) -> Dict[
                 log_line=f'Error: {pl.get("name", "?")} — {str(e)}',
                 log_type='error',
             )
-    # the pipeline puts these in its result, so a run that refreshed nothing
-    # doesn't read as a clean one (#2147)
-    return {'status': 'completed', 'refreshed': str(refreshed), 'errors': str(len(errors)),
-            '_error_messages': errors}
+    return refreshed, errors
 
 
 def _maybe_discover(
@@ -322,7 +407,7 @@ def _commit_refresh(
         profile_id=pl.get('profile_id', 1),
         description=pl.get('description'),
         owner=pl.get('owner'),
-        image_url=pl.get('image_url'),
+        image_url=(mirror_kwargs or {}).get('source_image_url') or pl.get('image_url'),
         **(mirror_kwargs or {}),
     )
     if identify and saved_id:

@@ -1,15 +1,19 @@
 import { useQuery } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
 
+import { resumeFrom } from '../-engine/resume';
 import { chapterAt, clock } from '../-engine/timeline';
 import { plainText, remaining, runtime } from '../-lib/format';
 import { bookItem } from '../-lib/play-items';
 import { bookCover } from '../-lib/rails';
 import { booksQuery, catalogBookQuery, playableQuery, progressLookupQuery } from '../-player.api';
-import { Empty, Hero, PlayButton, styles as s } from '../-ui/kit';
+import { MoreButton } from '../-ui/context-menu';
+import { Empty, Hero, ResumePlay, styles as s } from '../-ui/kit';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
 import { getEngine, playItems, usePlayer } from '../-ui/playback/use-player';
-import { ReportIssueButton } from '../-ui/report-issue';
+import { RateButton } from '../-ui/ratings/rate-sheet';
+import { ServerReviews } from '../-ui/ratings/reviews-section';
+import { HeroRating } from '../-ui/ratings/title-rating';
 import { useSections } from '../-ui/sections';
 
 export const Route = createFileRoute('/player/audiobooks/$asin')({
@@ -75,25 +79,50 @@ function BookPage() {
             ) : null}
           </>
         }
+        badges={
+          <HeroRating
+            kind="audiobook"
+            id={asin}
+            meta={{
+              title: book.title,
+              subtitle: book.author ?? null,
+              href: `/player/audiobooks/${asin}`,
+            }}
+          />
+        }
         overview={plainText(catalog.data?.summary) || catalog.data?.subtitle || null}
         actions={
           <>
-            <PlayButton
-              label={resuming ? `Resume at ${runtime(resume.position_seconds)}` : 'Play'}
-              onPlay={() => playItems([bookItem(book)])}
+            <ResumePlay
+              at={resumeFrom(resume)}
+              onPlay={(from) => playItems([bookItem(book)], 0, from ? { from } : undefined)}
             />
-            {resuming ? (
-              <PlayButton
-                label="From the start"
-                primary={false}
-                onPlay={() => playItems([bookItem(book)], 0, { startAt: 0 })}
-              />
-            ) : null}
-            <ReportIssueButton
-              entityType="audiobook"
-              entityId={book.asin}
-              title={book.title}
-              subtitle={book.author ?? undefined}
+            <RateButton
+              kind="audiobook"
+              id={asin}
+              meta={{
+                title: book.title,
+                subtitle: book.author ?? null,
+                href: `/player/audiobooks/${asin}`,
+              }}
+            />
+            <MoreButton
+              label={book.title}
+              heroClassName={s.btn}
+              target={() => ({
+                kind: 'audiobook',
+                page: true,
+                id: book.asin,
+                title: book.title,
+                subtitle: book.author ?? null,
+                download: { type: 'audiobook', id: book.asin },
+                report: {
+                  entityType: 'audiobook',
+                  entityId: book.asin,
+                  title: book.title,
+                  subtitle: book.author ?? undefined,
+                },
+              })}
             />
           </>
         }
@@ -164,6 +193,16 @@ function BookPage() {
           ) : null}
         </dl>
       </div>
+      <ServerReviews
+        kind="audiobook"
+        id={asin}
+        title={book.title}
+        meta={{
+          title: book.title,
+          subtitle: book.author ?? null,
+          href: `/player/audiobooks/${asin}`,
+        }}
+      />
     </>
   );
 }

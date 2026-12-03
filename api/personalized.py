@@ -97,6 +97,36 @@ def personalized_refresh_playlist(kind, variant=''):
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+@bp.route('/api/personalized/playlist/<kind>/rotating', methods=['PUT'])
+@bp.route('/api/personalized/playlist/<kind>/<variant>/rotating', methods=['PUT'])
+@requires("music.playlist_sync")
+def personalized_set_rotating(kind, variant=''):
+    """{rotating: bool} (#2351): a song this playlist downloaded is removed
+    once it leaves, unless something keeps it. turning it on turns the
+    Expired Download Cleaner on too, the way a mirror's switch does"""
+    body = request.get_json(silent=True) or {}
+    value = body.get('rotating')
+    if not isinstance(value, bool):
+        return jsonify({"success": False, "error": "rotating must be true or false"}), 400
+    try:
+        from core.personalized.rotation import set_rotating
+        manager = _build_personalized_manager()
+        pid = get_current_profile_id()
+        record = manager.ensure_playlist(kind, variant, pid)
+        if not set_rotating(manager.database, record.id, pid, value):
+            return jsonify({"success": False, "error": "Playlist not found"}), 404
+        cleaner_turned_on = False
+        if value:
+            from api.mirrored_playlists import _ensure_cleaner_enabled
+            cleaner_turned_on = bool(_ensure_cleaner_enabled())
+        return jsonify({"success": True, "rotating": value, "cleaner_turned_on": cleaner_turned_on})
+    except ValueError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
+    except Exception as e:
+        logger.error(f"Personalized playlist rotating error ({kind}/{variant}): {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
 @bp.route('/api/personalized/playlist/<kind>/config', methods=['PUT'])
 @bp.route('/api/personalized/playlist/<kind>/<variant>/config', methods=['PUT'])
 @requires("music.playlist_sync")

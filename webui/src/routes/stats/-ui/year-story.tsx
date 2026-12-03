@@ -19,6 +19,7 @@ import {
   saveYearPlaylist,
   yearInListeningQueryOptions,
 } from '../-year.api';
+import { onTheBeat, soundtrackGrid } from '../-year.beats';
 import {
   DEFAULT_YEAR_CARD_OPTIONS,
   MAX_YEAR_CARD_STATS,
@@ -1150,6 +1151,16 @@ function YearCard({ year, soundtrack }: { year: YearInListening; soundtrack?: So
           audioStream = null;
         }
       }
+      // cuts on the beat of the song that's playing (else the fixed lengths)
+      const beat =
+        audioStream && audio
+          ? await soundtrackGrid(
+              audio.currentSrc || audio.src,
+              audio.currentTime,
+              abort.signal,
+              ctl?.current?.bpm,
+            )
+          : null;
       const record = (
         imgs: Map<string, CanvasImageSource | null>,
         cards: (CanvasImageSource | null)[],
@@ -1157,7 +1168,11 @@ function YearCard({ year, soundtrack }: { year: YearInListening; soundtrack?: So
         recordReel({
           card: model,
           year,
-          scenes,
+          // where the song is right now, as recording starts
+          scenes:
+            beat && audio
+              ? onTheBeat(scenes, beat.grid, audio.currentTime - beat.windowStartS)
+              : scenes,
           images: imgs,
           cardImages: cards,
           audio: audioStream,

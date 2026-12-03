@@ -7,14 +7,18 @@ actual files on disk. Creates actionable findings that can be fixed:
   - 'delete': Remove the wrong file and its DB record
 """
 
+import bisect
 import os
 import re
+from collections.abc import Mapping
+from contextlib import closing
 from core.library2.maintenance_subjects import active_file_subjects
 from core.library2.maintenance_subjects import subject_details
 import time
 from difflib import SequenceMatcher
 from typing import Any, Dict, Optional
 
+from core import acoustid_account
 from core.repair_jobs import register_job
 from core.repair_jobs.base import (
     JobContext,
@@ -60,6 +64,138 @@ def _import_recording_mbids(subject: Dict[str, Any]) -> frozenset:
     return frozenset(str(v) for v in values if v)
 
 
+# progress is saved this often while a pass runs (#2404). it used to be saved
+# every 200 fingerprinted tracks only, so a worker killed before that (the
+# oom killer, a restart) lost the whole run and the next one redid the same
+# tracks, every day
+CHECKPOINT_EVERY_TRACKS = 10
+CHECKPOINT_EVERY_SECONDS = 30.0
+
+# catalogue rows read at once (#2404). the whole library used to be read up
+# front, every subject with its artist bio, lyrics and tag json, ~20-40 KB a
+# track: several GB held for a whole pass on a 300k-track library
+SUBJECT_PAGE_SIZE = 250
+
+
+class _PagedTracks(Mapping):
+    """the scan's track list, read a page at a time.
+
+    the keys come from a light query over lib2_track_files. it can name a few
+    more than the full read would (a locked album, a quarantined path), the
+    page read drops those the same way. values are built the way
+    _load_db_tracks always built them, only for the page being walked, so
+    memory stays flat however big the library is."""
+
+    def __init__(self, context, plan):
+        self._context = context
+        # parallel lists in key order: the key, and the file id that can own
+        # it (a tuple, lowest first, when a track has two primary files).
+        # kept lean on purpose, it's held for the whole pass
+        self._keys = [key for key, _ids in plan]
+        self._fids = [ids[0] if len(ids) == 1 else ids for _key, ids in plan]
+        self._page_no = None
+        self._page: Dict[str, Dict[str, Any]] = {}
+
+    def _load_page(self, page_no):
+        if self._page_no == page_no:
+            return self._page
+        lo, hi = page_no * SUBJECT_PAGE_SIZE, (page_no + 1) * SUBJECT_PAGE_SIZE
+        chunk = [(key, fids if isinstance(fids, tuple) else (fids,))
+                 for key, fids in zip(self._keys[lo:hi], self._fids[lo:hi], strict=True)]
+        file_ids = [fid for _key, ids in chunk for fid in ids]
+        # drop the last page before reading the next, never two at once
+        self._page_no, self._page = None, {}
+        subjects = scoped_file_subjects(self._context, active_file_subjects(
+            self._context.db, self._context.config_manager, file_ids=file_ids))
+        by_file = {int(s["file_id"]): s for s in subjects if not s.get("derived_from_file_id")}
+        page = {}
+        for key, ids in chunk:
+            # the lowest file id owns a shared key, as the full read's order did
+            subject = next((by_file[fid] for fid in ids if fid in by_file), None)
+            if subject is not None:
+                page[key] = _track_info(subject)
+        self._page_no, self._page = page_no, page
+        return page
+
+    def __getitem__(self, key):
+        n = bisect.bisect_left(self._keys, key)
+        if n >= len(self._keys) or self._keys[n] != key:
+            raise KeyError(key)
+        return self._load_page(n // SUBJECT_PAGE_SIZE)[key]
+
+    def __iter__(self):
+        for n, key in enumerate(self._keys):
+            if key in self._load_page(n // SUBJECT_PAGE_SIZE):
+                yield key
+
+    def __len__(self):
+        return len(self._keys)
+
+    def walk_after(self, checkpoint_id):
+        """(how many keys sort past the checkpoint, iterator of (key, info))"""
+        start = 0 if checkpoint_id is None else bisect.bisect_right(self._keys, checkpoint_id)
+
+        def _walk():
+            for n in range(start, len(self._keys)):
+                key = self._keys[n]
+                page = self._load_page(n // SUBJECT_PAGE_SIZE)
+                if key in page:
+                    yield key, page[key]
+        return len(self._keys) - start, _walk()
+
+
+def _track_info(subject: Dict[str, Any]) -> Dict[str, Any]:
+    """what the scan reads about one catalogue file"""
+    return {
+        "entity_id": f"lib2:{subject['track_id']}",
+        "title": subject.get("title") or "",
+        "artist": subject.get("artist_name") or "",
+        "file_path": str(subject["path"]),
+        "track_number": subject.get("track_number"),
+        "album_title": subject.get("album_title") or "",
+        "album_thumb_url": subject.get("album_image"),
+        "artist_thumb_url": subject.get("artist_image"),
+        "artist_id": subject.get("artist_id"),
+        "track_artist": subject.get("artist_name") or "",
+        "album_artist": subject.get("artist_name") or "",
+        "duration_ms": subject.get("duration") or 0,
+        "lib2_file_id": int(subject["file_id"]),
+        "lib2_subject": subject,
+        "import_recording_mbids": _import_recording_mbids(subject),
+        "db_verification_status": subject.get("verification_status"),
+    }
+
+
+def _track_key(track_id, file_id, is_primary) -> str:
+    entity = f"lib2:{track_id}"
+    return entity if is_primary else f"{entity}#{int(file_id)}"
+
+
+def _track_plan(context) -> list:
+    """[(key, (file ids, lowest first))] for every file the scan could walk,
+    sorted by key. one light query, no subject payloads"""
+    from core.library2.sql_util import owner_clause
+
+    with closing(context.db._get_connection()) as conn:
+        if not conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lib2_track_files'").fetchone():
+            return []
+        rows = conn.execute(
+            "SELECT f.id, f.track_id, f.is_primary FROM lib2_track_files f "
+            "WHERE f.path IS NOT NULL AND f.path<>'' AND f.track_id IS NOT NULL "
+            "AND f.derived_from_file_id IS NULL "
+            "AND COALESCE(f.file_state,'active')='active'"
+            + owner_clause(column="f.owner_profile_id")
+        )
+        keyed: Dict[str, Any] = {}
+        for file_id, track_id, is_primary in rows:
+            key = _track_key(track_id, file_id, is_primary)
+            had = keyed.get(key)
+            keyed[key] = int(file_id) if had is None else tuple(sorted(
+                (*(had if isinstance(had, tuple) else (had,)), int(file_id))))
+    return [(key, ids if isinstance(ids, tuple) else (ids,)) for key, ids in sorted(keyed.items())]
+
+
 # a file's mtime comes from whatever wrote it: a nas clock running behind,
 # or exfat rounding down to 2 s, can stamp a change made just after a pass
 # started as older than the pass. the slack rescans those instead of
@@ -88,7 +224,8 @@ class AcoustIDScannerJob(RepairJob):
         '- Fingerprint Threshold: Minimum AcoustID match confidence (0.0–1.0)\n'
         '- Title Similarity: How closely the identified title must match\n'
         '- Artist Similarity: How closely the identified artist must match\n'
-        '- Batch Size: Tracks scanned between 2 s API pauses (checkpoint saved between batches)\n'
+        '- Batch Size: Tracks scanned between 2 s API pauses. Progress is saved every 10 tracks, '
+        'so a run that gets cut off picks up close to where it stopped\n'
         '- Skip Verified: Off by default. When on, tracks already marked verified are '
         'not fingerprinted again unless the file changed since the last clean run'
     )
@@ -182,7 +319,9 @@ class AcoustIDScannerJob(RepairJob):
                 logger.warning("AcoustID scan not started: %s", key_reason)
                 if context.report_progress:
                     context.report_progress(
-                        log_line=f'AcoustID key invalid — scan aborted: {key_reason}',
+                        log_line=(f'AcoustID scan not started: {key_reason}'
+                                  if key_reason == acoustid_account.NEEDS_LINK_MESSAGE
+                                  else f'AcoustID key invalid — scan aborted: {key_reason}'),
                         log_type='error')
                 result.errors += 1
                 return result
@@ -229,18 +368,37 @@ class AcoustIDScannerJob(RepairJob):
             # cannot be vouched for, so this pass never promotes.
             pass_dirty = bool(self._get_cfg(context, 'pass_dirty')) or pass_started_at is None
 
-        # Build ordered list of (track_id, info) sorted by ID for deterministic order
-        track_list = sorted(db_tracks.items(), key=lambda x: str(x[0]))
-
-        # Skip past checkpoint if resuming
+        # the list in key order, past the checkpoint when resuming. the
+        # catalogue is read a page at a time as the walk reaches it (#2404)
+        if hasattr(db_tracks, 'walk_after'):
+            total, track_iter = db_tracks.walk_after(checkpoint_id)
+        else:
+            track_list = sorted(db_tracks.items(), key=lambda x: str(x[0]))
+            if checkpoint_id is not None:
+                track_list = [(tid, info) for tid, info in track_list if str(tid) > checkpoint_id]
+            total, track_iter = len(track_list), iter(track_list)
         if checkpoint_id is not None:
-            original_len = len(track_list)
-            track_list = [(tid, info) for tid, info in track_list if str(tid) > checkpoint_id]
-            if len(track_list) < original_len:
-                logger.info("Resuming AcoustID scan from checkpoint ID %s (%d tracks remaining)",
-                            checkpoint_id, len(track_list))
+            logger.info("Resuming AcoustID scan from checkpoint ID %s (%d tracks remaining)",
+                        checkpoint_id, total)
 
-        total = len(track_list)
+        # a run that never got to say it stopped was killed (the oom killer, a
+        # restart). the next one saves after every track for a while, and when
+        # the killed run was already doing that, the track it was on is the one
+        # that took it down: it's passed over this pass instead of killing
+        # every run from now on (#2404)
+        inflight = self._get_cfg(context, 'inflight') if whole_pass else None
+        killed = isinstance(inflight, dict)
+        skip_suspect = killed and bool(inflight.get('strict'))
+        strict_left = CHECKPOINT_EVERY_TRACKS if killed else 0
+        if killed:
+            msg = ('The last AcoustID run was stopped before it finished (the worker was '
+                   'restarted or ran out of memory). Saving progress after every track for a while.')
+            logger.warning(msg)
+            if context.report_progress:
+                context.report_progress(log_line=msg, log_type='warning')
+        if whole_pass:
+            self._set_cfg(context, 'inflight', {'strict': strict_left > 0})
+
         if context.report_progress:
             context.report_progress(phase=f'Scanning {total} library tracks...', total=total)
         if context.update_progress:
@@ -250,156 +408,211 @@ class AcoustIDScannerJob(RepairJob):
 
         def save_progress(track_id):
             if whole_pass:
-                self._save_progress(context, track_id, result, pass_dirty)
+                # nothing finished yet: keep the checkpoint we resumed from
+                # rather than start the pass over
+                self._save_progress(context, track_id if track_id is not None else checkpoint_id,
+                                    result, pass_dirty)
 
-        batch_count = 0
-        unread = 0
-        # Checkpoint = the last track that FINISHED scanning. Saving the
-        # about-to-start track here used to skip one unprocessed track forever
-        # on stop/pause (the resume filter keeps only IDs past the checkpoint).
-        last_completed_id = None
-        for i, (track_id, track_info) in enumerate(track_list):
-            if context.check_stop():
-                save_progress(last_completed_id)
-                return result
-            if i % 10 == 0 and context.wait_if_paused():
-                save_progress(last_completed_id)
-                return result
+        try:
+            batch_count = 0
+            unread = 0
+            # Checkpoint = the last track that FINISHED scanning. Saving the
+            # about-to-start track here used to skip one unprocessed track forever
+            # on stop/pause (the resume filter keeps only IDs past the checkpoint).
+            last_completed_id = None
+            since_save = 0
+            saved_at = time.monotonic()
 
-            # Resolve the DB path to an actual file on disk
-            file_path = track_info.get('file_path', '')
-            if track_info.get('lib2_file_id'):
-                # Library-v2 files carry v2 paths; the legacy resolver's
-                # music_paths/Plex heuristics do not apply to them.
-                if os.path.exists(file_path):
-                    resolved = file_path
-                else:
-                    from core.library2.paths import resolve_lib2_path
-                    resolved = resolve_lib2_path(
-                        file_path, config_manager=context.config_manager)
-            else:
-                resolved = self._resolve_path(file_path, context)
-            if not resolved:
-                # Not looked at, so the pass cannot count as clean (a music
-                # mount that is missing would otherwise "finish" with every
-                # file skipped).
-                pass_dirty = True
-                unread += 1
-                result.skipped += 1
-                continue
-            try:
-                from core.library2.manual_skips import check_is_skipped
-                conn = context.db._get_connection()
-                try:
-                    skip_acoustid = check_is_skipped(
-                        conn,
-                        (file_path, resolved),
-                        ("acoustid",),
-                        # any profile's manual "skip acoustid" covers the
-                        # file, not only the admin's (review 5 R5-I-2)
-                        profile_id=None,
-                    )
-                finally:
-                    conn.close()
-            except Exception as exc:  # noqa: BLE001
-                logger.debug("manual-skip lookup failed for %s: %s", file_path, exc)
-                skip_acoustid = False
-            if skip_acoustid:
-                result.skipped += 1
-                if context.report_progress:
-                    context.report_progress(
-                        log_line=f"Skipped (manual AcoustID override): {os.path.basename(resolved)}",
-                        log_type="skip",
-                    )
-                continue
+            def maybe_save(scanned_one):
+                """save often enough that a kill loses a few tracks, not the run"""
+                nonlocal since_save, saved_at, strict_left
+                if scanned_one:
+                    since_save += 1
+                strict = strict_left > 0
+                if (since_save >= CHECKPOINT_EVERY_TRACKS
+                        or (strict and scanned_one)
+                        or time.monotonic() - saved_at >= CHECKPOINT_EVERY_SECONDS):
+                    save_progress(last_completed_id)
+                    since_save, saved_at = 0, time.monotonic()
+                if strict and scanned_one:
+                    strict_left -= 1
+                    if strict_left == 0 and whole_pass:
+                        self._set_cfg(context, 'inflight', {'strict': False})
 
-            if track_info.get('metadata_locked') or is_hand_tagged_path(resolved, hand_tagged):
-                track_info['hand_tagged'] = True
-
-            # Opt-in: a verified file that has not been touched since the last
-            # clean run has nothing new to check. A file written after that
-            # run started (re-download, retag, replacement) is scanned again.
-            if (verified_cutoff is not None
-                    and track_info.get('db_verification_status') == 'verified'
-                    and not self._modified_since(
-                        resolved, verified_cutoff - VERIFIED_CUTOFF_SLACK_S)):
-                result.skipped += 1
-                last_completed_id = track_id
-                if context.update_progress and (i + 1) % 10 == 0:
-                    context.update_progress(i + 1, total)
-                continue
-
-            result.scanned += 1
-            batch_count += 1
-
-            fname = os.path.basename(resolved)
-            if context.report_progress:
-                context.report_progress(
-                    scanned=i + 1, total=total,
-                    phase=f'Fingerprinting {i + 1} / {total}',
-                    log_line=f'Scanning: {fname}',
-                    log_type='info'
-                )
-
-            try:
-                status = self._scan_file(
-                    resolved, track_info.get("entity_id") or track_id, track_info,
-                    acoustid_client, context, result,
-                    fp_threshold, title_threshold, artist_threshold
-                )
-                if status == 'abort_invalid_key':
-                    logger.warning("Aborting AcoustID scan due to invalid API key")
+            for i, (track_id, track_info) in enumerate(track_iter):
+                if context.check_stop():
                     save_progress(last_completed_id)
                     return result
-            except Exception as e:
-                logger.debug("Error scanning %s: %s", fname, e)
-                result.errors += 1
-
-            # The track has been fully processed at this point (scan attempted,
-            # result recorded), so it is safe to advance the checkpoint before
-            # the batch pause — a stop during the pause must not reprocess it.
-            last_completed_id = track_id
-
-            # Rate limit: pause between batches to avoid hammering AcoustID API
-            if batch_count >= batch_size:
-                batch_count = 0
-                save_progress(last_completed_id)
-                if context.sleep_or_stop(2):
+                if i % 10 == 0 and context.wait_if_paused():
+                    save_progress(last_completed_id)
                     return result
 
-            if context.update_progress and (i + 1) % 10 == 0:
-                context.update_progress(i + 1, total)
+                # Resolve the DB path to an actual file on disk
+                file_path = track_info.get('file_path', '')
+                if track_info.get('lib2_file_id'):
+                    # Library-v2 files carry v2 paths; the legacy resolver's
+                    # music_paths/Plex heuristics do not apply to them.
+                    if os.path.exists(file_path):
+                        resolved = file_path
+                    else:
+                        from core.library2.paths import resolve_lib2_path
+                        resolved = resolve_lib2_path(
+                            file_path, config_manager=context.config_manager)
+                else:
+                    resolved = self._resolve_path(file_path, context)
+                if not resolved:
+                    # Not looked at, so the pass cannot count as clean (a music
+                    # mount that is missing would otherwise "finish" with every
+                    # file skipped).
+                    pass_dirty = True
+                    unread += 1
+                    result.skipped += 1
+                    continue
+                try:
+                    from core.library2.manual_skips import check_is_skipped
+                    conn = context.db._get_connection()
+                    try:
+                        skip_acoustid = check_is_skipped(
+                            conn,
+                            (file_path, resolved),
+                            ("acoustid",),
+                            # any profile's manual "skip acoustid" covers the
+                            # file, not only the admin's (review 5 R5-I-2)
+                            profile_id=None,
+                        )
+                    finally:
+                        conn.close()
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("manual-skip lookup failed for %s: %s", file_path, exc)
+                    skip_acoustid = False
+                if skip_acoustid:
+                    result.skipped += 1
+                    if context.report_progress:
+                        context.report_progress(
+                            log_line=f"Skipped (manual AcoustID override): {os.path.basename(resolved)}",
+                            log_type="skip",
+                        )
+                    continue
 
-        # Reached the end of the list: promote the pass to the clean cutoff
-        # when nothing in it errored or went unread, then clear the checkpoint.
-        # A pass that does not promote is counted and reported, since the only
-        # visible effect would be a library that never gets skipped.
-        if not whole_pass:
-            pass
-        elif pass_started_at is not None and not pass_dirty and result.errors == 0:
-            self._set_cfg(context, 'verified_cutoff', pass_started_at)
-            self._set_cfg(context, 'dirty_passes', 0)
-        elif skip_verified:
-            # only warn people who turned the setting on. with it off an
-            # unresolved path or one rate limit would warn every run about a
-            # setting they never touched
-            dirty_passes = int(self._get_cfg(context, 'dirty_passes') or 0) + 1
-            self._set_cfg(context, 'dirty_passes', dirty_passes)
-            msg = (f"AcoustID pass did not finish clean ({result.errors} errors and "
-                   f"{unread} unreadable files in this run, earlier runs of the pass may "
-                   f"have had more); {dirty_passes} in a row, skip_verified cutoff not moved")
-            logger.warning(msg)
-            if context.report_progress:
-                context.report_progress(log_line=msg, log_type='warning')
-        if whole_pass:
-            self._save_checkpoint_id(context, None)
+                if track_info.get('metadata_locked') or is_hand_tagged_path(resolved, hand_tagged):
+                    track_info['hand_tagged'] = True
 
-        if context.update_progress:
-            context.update_progress(total, total)
+                # Opt-in: a verified file that has not been touched since the last
+                # clean run has nothing new to check. A file written after that
+                # run started (re-download, retag, replacement) is scanned again.
+                if (verified_cutoff is not None
+                        and track_info.get('db_verification_status') == 'verified'
+                        and not self._modified_since(
+                            resolved, verified_cutoff - VERIFIED_CUTOFF_SLACK_S)):
+                    result.skipped += 1
+                    last_completed_id = track_id
+                    maybe_save(False)
+                    if context.update_progress and (i + 1) % 10 == 0:
+                        context.update_progress(i + 1, total)
+                    continue
 
-        logger.info("AcoustID scan: %d scanned, %d skipped, %d mismatches, %d errors",
-                     result.scanned, result.skipped, result.findings_created, result.errors)
-        return result
+                fname = os.path.basename(resolved)
+                if skip_suspect:
+                    # the killed run was saving after every track, so this is
+                    # the one it was fingerprinting when it went down
+                    skip_suspect = False
+                    pass_dirty = True
+                    result.skipped += 1
+                    last_completed_id = track_id
+                    msg = (f'Skipped {fname} this pass: the last run was stopped while '
+                           f'fingerprinting it')
+                    logger.warning("AcoustID scan: %s", msg)
+                    if context.report_progress:
+                        context.report_progress(log_line=msg, log_type='warning')
+                    save_progress(last_completed_id)
+                    continue
+
+                result.scanned += 1
+                batch_count += 1
+
+                if context.report_progress:
+                    context.report_progress(
+                        scanned=i + 1, total=total,
+                        phase=f'Fingerprinting {i + 1} / {total}',
+                        log_line=f'Scanning: {fname}',
+                        log_type='info'
+                    )
+
+                try:
+                    status = self._scan_file(
+                        resolved, track_info.get("entity_id") or track_id, track_info,
+                        acoustid_client, context, result,
+                        fp_threshold, title_threshold, artist_threshold
+                    )
+                    if status == 'abort_invalid_key':
+                        logger.warning("Aborting AcoustID scan due to invalid API key")
+                        save_progress(last_completed_id)
+                        return result
+                    if status == 'abort_needs_user_key':
+                        # #2318: the rest would all fail the same way
+                        logger.warning("Aborting AcoustID scan: the AcoustID account is not linked")
+                        if context.report_progress:
+                            context.report_progress(
+                                log_line='AcoustID scan stopped: link your AcoustID account in '
+                                         'Settings, Connections, AcoustID.',
+                                log_type='error')
+                        save_progress(last_completed_id)
+                        return result
+                except Exception as e:
+                    logger.debug("Error scanning %s: %s", fname, e)
+                    result.errors += 1
+
+                # The track has been fully processed at this point (scan attempted,
+                # result recorded), so it is safe to advance the checkpoint before
+                # the batch pause — a stop during the pause must not reprocess it.
+                last_completed_id = track_id
+                maybe_save(True)
+
+                # Rate limit: pause between batches to avoid hammering AcoustID API
+                if batch_count >= batch_size:
+                    batch_count = 0
+                    save_progress(last_completed_id)
+                    if context.sleep_or_stop(2):
+                        return result
+
+                if context.update_progress and (i + 1) % 10 == 0:
+                    context.update_progress(i + 1, total)
+
+            # Reached the end of the list: promote the pass to the clean cutoff
+            # when nothing in it errored or went unread, then clear the checkpoint.
+            # A pass that does not promote is counted and reported, since the only
+            # visible effect would be a library that never gets skipped.
+            if not whole_pass:
+                pass
+            elif pass_started_at is not None and not pass_dirty and result.errors == 0:
+                self._set_cfg(context, 'verified_cutoff', pass_started_at)
+                self._set_cfg(context, 'dirty_passes', 0)
+            elif skip_verified:
+                # only warn people who turned the setting on. with it off an
+                # unresolved path or one rate limit would warn every run about a
+                # setting they never touched
+                dirty_passes = int(self._get_cfg(context, 'dirty_passes') or 0) + 1
+                self._set_cfg(context, 'dirty_passes', dirty_passes)
+                msg = (f"AcoustID pass did not finish clean ({result.errors} errors and "
+                       f"{unread} unreadable files in this run, earlier runs of the pass may "
+                       f"have had more); {dirty_passes} in a row, skip_verified cutoff not moved")
+                logger.warning(msg)
+                if context.report_progress:
+                    context.report_progress(log_line=msg, log_type='warning')
+            if whole_pass:
+                self._save_checkpoint_id(context, None)
+
+            if context.update_progress:
+                context.update_progress(total, total)
+
+            logger.info("AcoustID scan: %d scanned, %d skipped, %d mismatches, %d errors",
+                         result.scanned, result.skipped, result.findings_created, result.errors)
+            return result
+        finally:
+            # it got to say it stopped, so the next run is an ordinary one.
+            # only a kill skips this
+            if whole_pass:
+                self._set_cfg(context, 'inflight', None)
 
     def _scan_file(self, fpath, track_id, expected, acoustid_client, context, result,
                    fp_threshold, title_threshold, artist_threshold):
@@ -484,6 +697,8 @@ class AcoustIDScannerJob(RepairJob):
             result.errors += 1
             if probe.get('_acoustid_invalid_key'):
                 return 'abort_invalid_key'
+            if probe.get('_acoustid_needs_user_key'):
+                return 'abort_needs_user_key'
             return
 
         outcome = probe.get('_acoustid_decision')
@@ -912,41 +1127,18 @@ class AcoustIDScannerJob(RepairJob):
             # a v2-only install may have no library_history table at all.
             logger.debug("history projection failed for %s: %s", fpath, exc)
 
-    def _load_db_tracks(self, context: JobContext) -> dict:
-        tracks: Dict[str, Dict[str, Any]] = {}
+    def _load_db_tracks(self, context: JobContext):
+        """every file the scan walks, keyed and sorted, read a page at a time.
+
+        every file of a track, as 3.6.1 fingerprinted every file row: a wrong
+        download in a second copy (another library's, a kept format twin) is
+        a finding too. a lossy copy soulsync made from one of these files is
+        that file's audio, so it is skipped."""
         try:
-            # every file of a track, as 3.6.1 fingerprinted every file row: a
-            # wrong download in a second copy (another library's, a kept
-            # format twin) is a finding too. a lossy copy soulsync made from
-            # one of these files is that file's audio, so it is skipped.
-            for subject in scoped_file_subjects(context, active_file_subjects(context.db, context.config_manager)):
-                if subject.get("derived_from_file_id"):
-                    continue
-                entity = f"lib2:{subject['track_id']}"
-                key = entity if subject.get("is_primary") else f"{entity}#{int(subject['file_id'])}"
-                if key in tracks:
-                    continue
-                tracks[key] = {
-                    "entity_id": entity,
-                    "title": subject.get("title") or "",
-                    "artist": subject.get("artist_name") or "",
-                    "file_path": str(subject["path"]),
-                    "track_number": subject.get("track_number"),
-                    "album_title": subject.get("album_title") or "",
-                    "album_thumb_url": subject.get("album_image"),
-                    "artist_thumb_url": subject.get("artist_image"),
-                    "artist_id": subject.get("artist_id"),
-                    "track_artist": subject.get("artist_name") or "",
-                    "album_artist": subject.get("artist_name") or "",
-                    "duration_ms": subject.get("duration") or 0,
-                    "lib2_file_id": int(subject["file_id"]),
-                    "lib2_subject": subject,
-                    "import_recording_mbids": _import_recording_mbids(subject),
-                    "db_verification_status": subject.get("verification_status"),
-                }
+            return _PagedTracks(context, _track_plan(context))
         except Exception as exc:  # noqa: BLE001
             logger.error("Native AcoustID subject enumeration failed: %s", exc)
-        return tracks
+            return {}
 
     def _resolve_path(self, file_path, context):
         """Resolve a DB file path to an actual file on disk."""
@@ -1005,6 +1197,10 @@ class AcoustIDScannerJob(RepairJob):
 
     def estimate_scope(self, context: JobContext) -> int:
         try:
+            from core.repair_jobs.base import get_scope_file_paths
+            if get_scope_file_paths(context) is None:
+                # the light read, never every subject in the library at once
+                return sum(len(ids) for _key, ids in _track_plan(context))
             return len({
                 int(subject["file_id"])
                 for subject in scoped_file_subjects(context, active_file_subjects(context.db, context.config_manager))

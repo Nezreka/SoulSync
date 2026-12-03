@@ -6,12 +6,14 @@ import { server } from '@/test/msw';
 
 import type { AdlDownload, AdlQuarantineEntry } from './-adl.types';
 
+import { QUARANTINE_KINDS } from './-adl.helpers';
 import {
   approveAllQuarantine,
   approveAllUnverified,
   cleanOrphans,
   clearAllQuarantine,
   deleteAllUnverified,
+  deleteQuarantineKind,
   quarantineApproveEntry,
   quarantineAudit,
   quarantineCompare,
@@ -427,6 +429,49 @@ describe('bulk actions', () => {
 });
 
 // ── Wrong song ────────────────────────────────────────────────────────────
+
+describe('delete all of one kind', () => {
+  const notConfirmed = QUARANTINE_KINDS.find((kind) => kind.key === 'acoustid_unverified')!;
+  const inLibrary = QUARANTINE_KINDS.find((kind) => kind.key === 'in_library')!;
+  const list = [
+    entry({ id: 'a', trigger: 'acoustid_unverified' }),
+    entry({ id: 'b', trigger: 'integrity', library_status: 'present' }),
+    entry({ id: 'c', trigger: 'acoustid_unverified', library_status: 'present' }),
+  ];
+
+  it('confirms the count, then sends exactly the ids of that kind', async () => {
+    const calls = ok('/api/quarantine/delete', { success: true, deleted: 2, missing: 0 });
+    const onDone = vi.fn();
+    await deleteQuarantineKind(notConfirmed, list, onDone);
+    expect(String(confirmCalls[0].message)).toContain('the 2 quarantined files tagged');
+    expect(calls.map((body) => JSON.parse(String(body)))).toEqual([{ ids: ['a', 'c'] }]);
+    expect(toasts.at(-1)?.message).toBe('Deleted 2 quarantined files');
+    expect(onDone).toHaveBeenCalled();
+  });
+
+  it('takes the copies already in the library, whatever stopped them', async () => {
+    const calls = ok('/api/quarantine/delete', { success: true, deleted: 2, missing: 0 });
+    await deleteQuarantineKind(inLibrary, list, vi.fn());
+    expect(calls.map((body) => JSON.parse(String(body)))).toEqual([{ ids: ['b', 'c'] }]);
+  });
+
+  it('deletes nothing when the confirm is declined', async () => {
+    confirmAnswer = false;
+    const calls = ok('/api/quarantine/delete');
+    await deleteQuarantineKind(notConfirmed, list, vi.fn());
+    expect(confirmCalls).toHaveLength(1);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('asks nothing when none of that kind is left', async () => {
+    const calls = ok('/api/quarantine/delete');
+    const onDone = vi.fn();
+    await deleteQuarantineKind(notConfirmed, [entry({ trigger: 'integrity' })], onDone);
+    expect(confirmCalls).toHaveLength(0);
+    expect(calls).toHaveLength(0);
+    expect(onDone).toHaveBeenCalled();
+  });
+});
 
 describe('wrong song', () => {
   it('rejects the file, refreshes, and opens a search for what was asked for', async () => {

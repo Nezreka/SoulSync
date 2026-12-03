@@ -117,7 +117,8 @@ def _default_cancel(db, dl: Dict[str, Any]) -> None:
     puts itself back on the wishlist)."""
     if dl.get("source") in ("torrent", "usenet"):
         from core.video.client_grab import remove as remove_client_job
-        remove_client_job(dl.get("source"), dl.get("client_ref"), delete_files=True)
+        remove_client_job(dl.get("source"), dl.get("client_ref"), delete_files=True,
+                          client_id=dl.get("client_id"))
     else:
         from core.video.slskd_download import cancel_download
         cancel_download(dl.get("username"), dl.get("filename"))

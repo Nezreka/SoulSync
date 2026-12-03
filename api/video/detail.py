@@ -17,6 +17,85 @@ from utils.logging_config import get_logger
 logger = get_logger("video_api.detail")
 
 
+def _person_profile() -> int:
+    """the requesting profile, the way the video watchlist reads it"""
+    try:
+        from core.profile_context import get_current_profile_id
+        return int(get_current_profile_id() or 1)
+    except Exception:   # noqa: BLE001
+        return 1
+
+
+def _video_server(db):
+    try:
+        from core.video.sources import resolve_video_server
+        return resolve_video_server(db)
+    except Exception:   # noqa: BLE001 - unscoped, like the engine does
+        return None
+
+
+def _person_progress():
+    """(finished, started, watcher rows) for the person page's watch layer:
+    the player's own progress for this profile and whose library watch
+    state to read"""
+    from core.video.watch_scope import current_watcher
+    from core.video.person_page import player_progress
+    watcher = current_watcher().rows
+    try:
+        from api.player import player_db
+        from core.profile_context import get_current_profile_id
+        pid = get_current_profile_id()
+        finished, started = player_progress(player_db(), int(pid) if pid is not None else None)
+    except Exception:   # noqa: BLE001 - the library's own state still counts
+        logger.debug("player progress unreadable for the person page", exc_info=True)
+        finished, started = set(), {}
+    return finished, started, watcher
+
+
+def _person_watch_layer(db, credits) -> list:
+    """watch + upcoming on the tmdb credits (in place), up next back"""
+    from core.video.person_page import annotate_owned
+    finished, started, watcher = _person_progress()
+    conn = db._get_connection()
+    try:
+        return annotate_owned(conn, credits, watcher, finished, started)
+    finally:
+        conn.close()
+
+
+def _mark_wanted_episodes(db, data) -> None:
+    """each missing episode already on its way says so: ``wanted`` is its
+    wishlist status (any profile's: it's being fetched for the house) or
+    "requested" for a request waiting on approval. the player's "get N
+    missing" counted them again after a page change, since nothing said
+    they'd been asked for"""
+    tmdb_id = data.get("tmdb_id")
+    if not tmdb_id:
+        return
+    wanted: dict = {}
+    conn = db._get_connection()
+    try:
+        for r in conn.execute(
+                "SELECT season_number, episode_number, status FROM video_requests "
+                "WHERE kind = 'episode' AND tmdb_id = ? AND status = 'pending'", (int(tmdb_id),)):
+            if r[0] is not None and r[1] is not None:
+                wanted[(int(r[0]), int(r[1]))] = "requested"
+        for r in conn.execute(
+                "SELECT season_number, episode_number, status FROM video_wishlist "
+                "WHERE kind = 'episode' AND tmdb_id = ?", (int(tmdb_id),)):
+            if r[0] is not None and r[1] is not None:
+                wanted[(int(r[0]), int(r[1]))] = r[2] or "wanted"
+    except Exception:   # noqa: BLE001 - the page loads without it
+        logger.debug("wanted episodes unreadable for %s", tmdb_id, exc_info=True)
+        return
+    finally:
+        conn.close()
+    for season in data.get("seasons") or []:
+        for ep in season.get("episodes") or []:
+            if not ep.get("owned"):
+                ep["wanted"] = wanted.get((season.get("season_number"), ep.get("episode_number")))
+
+
 def register_routes(bp):
     @bp.route("/detail/tmdb/show/<int:tmdb_id>/series-type", methods=["GET"])
     def video_tmdb_show_series_type(tmdb_id):
@@ -95,9 +174,10 @@ def register_routes(bp):
                     return jsonify({"success": False, "error": "%s must be a list" % key}), 400
                 fields[key] = body[key]
         if kind == "show" and "pack_preference" in body:
-            if str(body["pack_preference"]) not in ("auto", "prefer", "never"):
+            valid_prefs = ("auto", "prefer", "prefer_packs", "prefer_episodes", "packs_only", "episodes_only", "never")
+            if str(body["pack_preference"]) not in valid_prefs:
                 return jsonify({"success": False,
-                                "error": "pack_preference must be auto|prefer|never"}), 400
+                                "error": "pack_preference must be auto|prefer_packs|prefer_episodes|packs_only|episodes_only"}), 400
             fields["pack_preference"] = body["pack_preference"]
         if not fields:
             return jsonify({"success": False, "error": "nothing to set"}), 400
@@ -268,6 +348,9 @@ def register_routes(bp):
         if not data:
             return jsonify({"error": "not found"}), 404
         data["hands_off"] = get_video_db().is_hands_off("show", show_id)
+        _mark_wanted_episodes(get_video_db(), data)
+        from .library import _display_titles
+        _display_titles(get_video_db(), "show", [data])
         # a profile with no watch state of its own gets no watched toggle (#1941)
         data["can_mark_watched"] = watcher.can_mark
         # kids profiles: over the cap (or unrated) is a hard no
@@ -287,6 +370,8 @@ def register_routes(bp):
         if not data:
             return jsonify({"error": "not found"}), 404
         data["hands_off"] = get_video_db().is_hands_off("movie", movie_id)
+        from .library import _display_titles
+        _display_titles(get_video_db(), "movie", [data])
         # a profile with no watch state of its own gets no watched toggle (#1941)
         data["can_mark_watched"] = watcher.can_mark
         cap = video_cap()
@@ -385,6 +470,7 @@ def register_routes(bp):
         return jsonify(res)
 
     @bp.route("/tmdb/<kind>/<int:tmdb_id>", methods=["GET"])
+    @device_playback
     def video_tmdb_detail(kind, tmdb_id):
         """Full detail for a TMDB title not in the library (the search → detail
         view). May return {redirect:{source,kind,id}} if it's actually owned."""
@@ -407,6 +493,7 @@ def register_routes(bp):
         return jsonify(d)
 
     @bp.route("/tmdb/show/<int:tv_id>/season/<int:season_number>", methods=["GET"])
+    @device_playback
     def video_tmdb_season(tv_id, season_number):
         """Lazy per-season episodes for a TMDB (un-owned) show detail."""
         from . import get_video_db
@@ -455,14 +542,90 @@ def register_routes(bp):
             d = None
         if not d:
             return jsonify({"error": "not found"}), 404
-        # kids: the filmography keeps only what the profile's cap allows
+        from . import get_video_db
+        db = get_video_db()
+        # kids: the filmography keeps only what the profile's cap allows, and
+        # the stills from their titles go the same way
         from .kids import filter_tmdb_items, video_cap
         cap = video_cap()
-        if cap is not None and d.get("credits"):
-            from . import get_video_db
-            d = dict(d)
-            d["credits"] = filter_tmdb_items(get_video_db(), d["credits"], cap)
+        d = dict(d)
+        if cap is not None:
+            d["credits"] = filter_tmdb_items(db, d.get("credits") or [], cap)
+            d["stills"] = filter_tmdb_items(db, d.get("stills") or [], cap)
+        # this profile's layer: watched/started on owned credits, upcoming,
+        # and up next from the whole filmography
+        try:
+            d["up_next"] = _person_watch_layer(db, d.get("credits") or [])
+        except Exception:   # noqa: BLE001 - the page still draws without it
+            logger.exception("person watch layer failed for %s", tmdb_id)
+            d["up_next"] = []
         return jsonify(d)
+
+    @bp.route("/person/<int:tmdb_id>/library", methods=["GET"])
+    @device_playback
+    def video_person_library(tmdb_id):
+        """the local half of a person page, no tmdb call: their titles in the
+        library with this profile's watch state, up next, the people they
+        work with most, and whether this profile follows them."""
+        from . import access, get_video_db
+        from .kids import library_title_allowed, video_cap
+        from core.video import person_page
+        db = get_video_db()
+        cap = video_cap()
+        allowed = None
+        if cap is not None:
+            def allowed(kind, library_id):
+                return library_title_allowed(db, kind, library_id, cap)
+        finished, started, watcher = _person_progress()
+        conn = db._get_connection()
+        try:
+            out = person_page.local_page(
+                conn, tmdb_id, server_source=_video_server(db), watcher=watcher,
+                finished=finished, started=started, allowed=allowed)
+        except Exception:
+            logger.exception("person library failed for %s", tmdb_id)
+            return jsonify({"error": "Could not read the library"}), 500
+        finally:
+            conn.close()
+        pid = _person_profile()
+        try:
+            out["following"] = bool(db.watchlist_state("person", [tmdb_id], profile_id=pid))
+        except Exception:   # noqa: BLE001 - shows as not followed
+            logger.debug("person follow state unreadable", exc_info=True)
+            out["following"] = False
+        # following someone wishes their new work, so it needs the same right
+        # as the watchlist's add (the gate holds the follow route to it too)
+        out["can_follow"] = bool(access.is_admin() or access.may_get(None))
+        return jsonify(out)
+
+    @bp.route("/person/<int:tmdb_id>/follow", methods=["POST", "DELETE"])
+    @device_playback
+    def video_person_follow(tmdb_id):
+        """follow (POST {name, photo?}) or unfollow (DELETE) a person: the
+        video watchlist's person follow, the same rows the Watchlist page
+        and its daily scan read."""
+        from . import get_video_db
+        db = get_video_db()
+        pid = _person_profile()
+        try:
+            if request.method == "DELETE":
+                db.remove_from_watchlist("person", tmdb_id, profile_id=pid)
+                return jsonify({"success": True, "following": False})
+            body = request.get_json(silent=True) or {}
+            name = str(body.get("name") or "").strip()
+            if not name:
+                return jsonify({"success": False, "error": "name is required"}), 400
+            photo = body.get("photo") if isinstance(body.get("photo"), str) else None
+            if photo and not photo.startswith("https://image.tmdb.org/"):
+                photo = None              # the watchlist draws it: tmdb's own images only
+            ok = db.add_to_watchlist("person", tmdb_id, name[:300], poster_url=photo or None,
+                                     server_source=_video_server(db), profile_id=pid)
+            if not ok:
+                return jsonify({"success": False, "error": "Could not follow"}), 400
+            return jsonify({"success": True, "following": True})
+        except Exception:
+            logger.exception("person follow failed for %s", tmdb_id)
+            return jsonify({"success": False, "error": "Failed"}), 500
 
     @bp.route("/detail/<kind>/<int:item_id>/extras", methods=["GET"])
     @device_playback

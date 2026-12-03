@@ -1,19 +1,19 @@
-**SoulSync 3.6.9 is out** :musical_note:
+**SoulSync 3.7.2 is out** :musical_note:
 
-**Heads up.** The auth proxy header is now ignored until you add your proxy's address under Settings > System > Security > Trusted proxy addresses. Until then people get the PIN screen.
+**Ratings and reviews.** Half stars and reviews on anything the player plays, shared with your server: the server's score on title pages, spoilers blurred, replies and reactions. Rate sits beside Watchlist, and a quick "how was it?" shows at the credits.
 
-**The player.** Open the player from the sidebar and everything you own plays in one full-screen app: music, movies, TV, YouTube, audiobooks and podcasts. A home each profile arranges, a TV guide of channels made from your library, SoulSync's own playlists with Get what you don't have, transcoding for files a browser can't play, synced lyrics, watching now and a watchlist.
+**The player.** Resume or Start over, YouTube watched bars and autoplay into the channel's next video, richer person pages, collections as their own Home and Guide rows, Report issue on title pages, and one music queue across your devices.
 
-**Settings, rebuilt.** Nine tabs with pills, side sheets for every source and service, one search over every label, and a save status that says what's holding a save.
+**Discover, Charts and News.** One row up top: your country's charts with how each song moved, music news matched to your artists, concerts near you, Further out, blocked genres, smarter mix recipes and a release calendar.
 
-**Music apps.** Any Subsonic or OpenSubsonic app can play from SoulSync as one profile, with conversion for mobile data. Pair it from the new Settings > Devices.
+**Remote access behind CGNAT.** Settings > Devices says in plain words why the outside can't reach you, with guided Tailscale and Cloudflare Tunnel setup. The app now works remotely without waiting on Let's Encrypt.
 
-**Folder watching.** Off by default. Turn it on in Settings > Library > Folders: local disks are watched live, network shares on a timer.
+**Backups, Tasks and Problems.** The whole server in one backup file with a checked restore, every background worker in one list with stuck detection, outside services that pause cleanly when they go down, and a Problems view in Help.
 
-**Library and listening.** A coverage check for your media server's folders, Spotify history import, your own plays on every artist page, a full Discover for new profiles, Your Year extras, blends that need consent and filled tags.
+**Security.** Confirm it's you for sensitive changes, your own API keys per profile, auth proxy profiles and OIDC sign-out. Sign-in can be turned on with the Guest profile around.
 
-**Downloads.** Downloads wait out a lost Soulseek login, near-misses clear themselves, and Lidarr gets album requests as one album (thanks savemosca, #2219, #2225, #2226).
+**Library and downloads.** Coming from Lidarr, read-only library folders, shared playlists, a fix for rescans on every file read, hardlinked seeding torrents, and single songs from album torrents. Thanks @fuzzcrash (#2384) and @Beehtrix (#2394).
 
-**Fixes.** Releases stay whole under their first artist (thanks Ericsson, #2239, #2240), manual search for TV shows (thanks Thibs, #2233), the move a track dialog (thanks Vidariondr, #2241), dead files and playlist readback (thanks carlosjfcasero), the download chain and streaming imports (thanks PfannkuchenWolf), Greek and Cyrillic names (thanks selimovd), big wishlists (thanks xcrittpm), and more. First loads are about 3 MB instead of 16.
+**Fixes.** #2387 to #2411, including download clients per library (#2336), AcoustID keys (#2390, #2404, #2411), wrong movie matches and settings cleanups.
 
 Full notes on GitHub.

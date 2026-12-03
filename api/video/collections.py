@@ -37,6 +37,31 @@ _UPDATABLE = ("name", "kind", "media_type", "definition", "poster_url", "summary
 
 _MODES = ("", "default", "hide", "hideItems", "showItems")
 
+# a collection's own home row and guide channel: true, false, or null for the
+# default its kind gets (core/player/collections.default_placement)
+_PLACEMENT = ("show_on_home", "show_in_guide")
+
+
+def _placement_in(d, key):
+    """what the editor sent for a placement switch: True/False, "default" for
+    null, or None when it wasn't sent (or was junk)"""
+    if key not in d:
+        return None
+    v = d[key]
+    if v is None or v == "default":
+        return "default"
+    # an export carries the stored 0/1
+    return bool(v) if isinstance(v, (bool, int)) and v in (0, 1) else None
+
+
+def _with_placement(row):
+    """the effective home and guide switches, whether each was chosen, and
+    what the default would be, so the editor can show "default (on)"."""
+    from core.player.collections import placement, group_of
+    row.update(placement(row))
+    row["group"] = group_of(row)
+    return row
+
 
 def _clean_md(v):
     """A seasonal-window value: valid 'MM-DD' passes, '' clears, junk → ''."""
@@ -66,10 +91,12 @@ def register_routes(bp):
                 kick_franchise_backfill(db)
             except Exception:   # noqa: BLE001 - a heal-nicety must never block the list
                 logger.debug("franchise backfill kick failed", exc_info=True)
-            rows = db.list_collection_definitions()
+            rows = db.list_collection_definitions(with_definition=True)
             for r in rows:
                 # Only meaningful when a window is set; None = not seasonal.
                 r["in_season"] = in_season(r) if (r.get("window_start") and r.get("window_end")) else None
+                _with_placement(r)
+                r.pop("definition", None)   # the gallery is light rows, the editor GETs the full one
             return jsonify({"collections": rows})
         except Exception:
             logger.exception("list collections failed")
@@ -90,7 +117,9 @@ def register_routes(bp):
                 enabled=False if d.get("enabled") is False else True,
                 window_start=_clean_md(d.get("window_start")),
                 window_end=_clean_md(d.get("window_end")),
-                collection_mode=(d.get("collection_mode") if d.get("collection_mode") in _MODES else None))
+                collection_mode=(d.get("collection_mode") if d.get("collection_mode") in _MODES else None),
+                show_on_home=_placement_in(d, "show_on_home"),
+                show_in_guide=_placement_in(d, "show_in_guide"))
             if cid is None:
                 return jsonify({"ok": False, "error": "Could not create collection"}), 500
             # Art is default-on: a poster-less collection gets its collage
@@ -108,7 +137,7 @@ def register_routes(bp):
         c = get_video_db().get_collection_definition(cid)
         if not c:
             return jsonify({"error": "not found"}), 404
-        return jsonify({"collection": c})
+        return jsonify({"collection": _with_placement(c)})
 
     @bp.route("/collections/<int:cid>", methods=["PUT"])
     def collections_update(cid):
@@ -120,6 +149,10 @@ def register_routes(bp):
                 fields[w] = _clean_md(fields[w])
         if "collection_mode" in fields and fields["collection_mode"] not in _MODES:
             fields.pop("collection_mode")
+        for key in _PLACEMENT:
+            v = _placement_in(d, key)
+            if v is not None:
+                fields[key] = v
         try:
             return jsonify({"ok": get_video_db().update_collection_definition(cid, **fields)})
         except Exception:
@@ -450,7 +483,7 @@ def register_routes(bp):
     # ── portability: export / import definitions (community sharing) ──────────
     _PORTABLE = ("name", "kind", "media_type", "definition", "summary", "sort_order",
                  "sync_mode", "pinned", "wishlist_missing", "window_start", "window_end",
-                 "collection_mode")
+                 "collection_mode", "show_on_home", "show_in_guide")
 
     @bp.route("/collections/export", methods=["GET"])
     def collections_export():
@@ -502,7 +535,9 @@ def register_routes(bp):
                 window_start=_clean_md(row.get("window_start")),
                 window_end=_clean_md(row.get("window_end")),
                 collection_mode=(row.get("collection_mode")
-                                 if row.get("collection_mode") in _MODES else None))
+                                 if row.get("collection_mode") in _MODES else None),
+                show_on_home=_placement_in(row, "show_on_home"),
+                show_in_guide=_placement_in(row, "show_in_guide"))
             if cid is not None:
                 existing.add((mt, name.casefold()))
                 imported.append({"id": cid, "name": name})

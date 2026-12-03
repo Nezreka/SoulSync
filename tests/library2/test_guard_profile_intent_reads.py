@@ -139,7 +139,7 @@ def test_a_profile_facing_read_never_shows_the_shared_column():
 def test_background_raw_reads_only_ever_go_down():
     counts = {}
     for path in sorted((ROOT / "core" / "library2").glob("*.py")):
-        rel = str(path.relative_to(ROOT))
+        rel = path.relative_to(ROOT).as_posix()
         if rel in PROFILE_FACING:
             continue
         n = len(_raw_reads(path))

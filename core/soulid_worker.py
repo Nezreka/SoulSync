@@ -56,6 +56,7 @@ from typing import Dict, Any, List
 
 from utils.logging_config import get_logger
 from core.worker_utils import interruptible_sleep
+from core.item_clock import ItemClock
 
 logger = get_logger("soulid_worker")
 
@@ -262,6 +263,9 @@ class SoulIDWorker:
     All three entity kinds are processed in batches from the local DB —
     kinded_v2 needs no API calls for any of them.
     """
+
+    # timed, for the tasks view (core/item_clock.py)
+    current_item = ItemClock()
 
     def __init__(self, database):
         self.db = database

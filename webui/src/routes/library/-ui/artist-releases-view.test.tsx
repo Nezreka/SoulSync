@@ -109,7 +109,8 @@ function renderArtist(entry: string) {
 }
 
 /** ldp-03/ldp-04/ldp-05 on an artist that IS in the catalogue. */
-describe('Library V2 artist detail — All Releases views', () => {
+// each test renders the whole app router; on a loaded runner 15s cut them off mid-render
+describe('Library V2 artist detail — All Releases views', { timeout: 30_000 }, () => {
   it.each(['/library?artist=1', '/library?artist=1&header=rich'])(
     'files an artist as audiobook from Artist Settings, not from the header: %s',
     async (entry) => {
@@ -170,7 +171,18 @@ describe('Library V2 artist detail — All Releases views', () => {
     const history = await screen.findByRole('checkbox', { name: 'History' }, { timeout: 5000 });
     expect(history).not.toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'Refresh & Scan' })).toBeChecked();
+    // the padlock and the rename count are buttons like the others
+    expect(screen.getByRole('checkbox', { name: /^Lock/ })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: /^To rename/ })).toBeChecked();
     fireEvent.click(history);
+    // each view picks its own sections: the play stats off in Discovery only
+    const discovery = screen.getByRole('group', { name: 'Discovery sections' });
+    fireEvent.click(within(discovery).getByRole('checkbox', { name: /^You play most/ }));
+    expect(
+      within(screen.getByRole('group', { name: 'My Library sections' })).getByRole('checkbox', {
+        name: /^You play most/,
+      }),
+    ).toBeChecked();
 
     fireEvent.click(
       within(
@@ -181,6 +193,7 @@ describe('Library V2 artist detail — All Releases views', () => {
       () =>
         expect(saved).toEqual([
           { artist_toolbar: { history: true } },
+          { artist_page: { discovery_sections: { most_played: false } } },
           { artist_page: { header_elsewhere: 'compact' } },
         ]),
       { timeout: 5000 },
@@ -269,6 +282,31 @@ describe('Library V2 artist detail — All Releases views', () => {
       timeout: 4000,
     });
     await waitFor(() => expect(window.loadSimilarArtists).toHaveBeenCalledWith('Portishead'));
+  });
+
+  it('leaves similar artists out of Discovery on its own pick, My Library keeps them', async () => {
+    window.loadSimilarArtists = vi.fn();
+    window.cancelSimilarArtistsLoad = vi.fn();
+    inLibrary();
+    server.use(
+      http.get('/api/library/v2/ui-preferences', () =>
+        HttpResponse.json({
+          success: true,
+          preferences: {
+            track_table: {},
+            artist_page: { discovery_sections: { similar_artists: false } },
+          },
+        }),
+      ),
+    );
+    renderArtist('/library?artist=1&releases=library');
+    await screen.findByRole('button', { name: 'My Library' });
+    expect(await screen.findByText('Similar Artists')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Discovery/ }));
+    await waitFor(() => expect(screen.queryByText('Similar Artists')).not.toBeInTheDocument(), {
+      timeout: 4000,
+    });
   });
 
   it.each(['albums', 'songs', 'wanted'])(
@@ -568,7 +606,7 @@ describe('Library V2 artist detail — All Releases views', () => {
     await screen.findByRole('button', { name: 'Table View' });
     expect(screen.getByRole('button', { name: 'Artist Settings' })).toBeInTheDocument();
     expect(router.state.location.search).toMatchObject({ immersive: false });
-  });
+  }, 30_000);
 
   it('automatically checks videos in Discovery and hides an empty shelf without a video button', async () => {
     const searches = vi.fn();

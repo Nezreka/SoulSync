@@ -6,6 +6,7 @@ import contextvars
 import json
 import os
 import re
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Optional
@@ -392,7 +393,9 @@ def transfer_root_for_context(context) -> str:
     a track there meant that directory, and the file has to land where it was
     put (E-04). Only with nothing selected does the download's own profile
     decide, and with neither it is the configured transfer folder -- which is
-    every download on an install without own directories.
+    every download on an install without own directories. A download headed
+    for the shared folder whose album matches a secondary library rule
+    (core/library_rules.py) goes to that folder instead.
     """
     from core.audiobook_routing import routed_root_for_context
     routed = routed_root_for_context(context) or lidarr_root_for_context(context)
@@ -405,7 +408,13 @@ def transfer_root_for_context(context) -> str:
         from core.library_scope import own_library_supported
         if not own_library_supported():
             library_root_for_profile(import_profile_id(context))
-    return library_root_for_profile(owner) or shared_transfer_root()
+    own = library_root_for_profile(owner)
+    if own:
+        return own
+    # #2332: an album a secondary library rule matches (holiday music, a
+    # genre, an album title) goes to that folder instead of the main one
+    from core.library_rules import secondary_root_for_context
+    return secondary_root_for_context(context) or shared_transfer_root()
 
 
 # ── reverse lookup: which profile owns a path (#1504) ─────────────────────────
@@ -1131,13 +1140,73 @@ def auto_disc_folder(template: str, total_discs: int, disc_number: int, disc_lab
     return f"{disc_label} {disc_number}"
 
 
+def template_keeps_discs_in_one_folder(template: str) -> bool:
+    """Do all discs of an album share one folder under ``template``?
+
+    True when the disc is placed in the file name and in no folder segment, so
+    neither a "$disc" folder nor the auto "Disc N" folder splits the album.
+    Asked of the RAW template, like ``template_uses_disc_variable``.
+    """
+    parts = (template or "").replace("\\", "/").split("/")
+    return (template_uses_disc_variable(parts[-1])
+            and not any(template_uses_disc_variable(p) for p in parts[:-1]))
+
+
+def looks_like_disc_folder(folder: str, disc_label: str = "Disc") -> bool:
+    """is this a per-disc folder ("Disc 1", "CD02", the user's own disc label)?"""
+    name = os.path.basename(os.path.normpath(folder or ""))
+    match = re.match(r"^(.*?)[\s._-]*\d+$", name)
+    if not match:
+        return False
+    labels = {"disc", "disk", "cd", (disc_label or "").strip().casefold()} - {""}
+    return match.group(1).strip().casefold() in labels
+
+
+_ALBUM_QUALITY_PINS: dict = {}
+_ALBUM_QUALITY_PINS_MAX = 2000
+_album_quality_lock = threading.Lock()
+
+
+def pin_album_quality(album_key, quality: str) -> str:
+    """the quality an album's folder uses for ``$quality``.
+
+    the first track of an album to land pins it, and every later track of the
+    same album gets the same value, so one album never splits across a
+    ``FLAC 16bit`` and a ``FLAC 24bit`` folder when its tracks differ. across
+    restarts the existing album folder reuse (#829) keeps later tracks in the
+    folder the first ones made."""
+    quality = str(quality or "")
+    if not album_key or not quality:
+        return quality
+    with _album_quality_lock:
+        pinned = _ALBUM_QUALITY_PINS.get(album_key)
+        if pinned:
+            return pinned
+        if len(_ALBUM_QUALITY_PINS) >= _ALBUM_QUALITY_PINS_MAX:
+            _ALBUM_QUALITY_PINS.pop(next(iter(_ALBUM_QUALITY_PINS)))
+        _ALBUM_QUALITY_PINS[album_key] = quality
+        return quality
+
+
+def _folder_quality_template(template: str) -> str:
+    """``${quality}`` in a folder becomes ``$quality`` so the folder pass gives
+    it the album's quality, not the one file's."""
+    parts = template.split("/")
+    if len(parts) < 2 or "${quality}" not in template:
+        return template
+    return "/".join([p.replace("${quality}", "$quality") for p in parts[:-1]] + parts[-1:])
+
+
 def _clean_folder_segment(part: str, disc_value: str, disc_value_raw: str,
-                          template_has_disc: bool = False) -> str:
+                          template_has_disc: bool = False,
+                          quality_value: str = "") -> str:
     """Resolve one FOLDER segment of a rendered path template.
 
-    ``$quality`` is the one variable the settings page documents as
-    filename-only, and it is stripped here. ``$disc`` and ``$discnum`` used to
-    be stripped alongside it, undocumented — so a user asking for a disc folder
+    ``$quality`` used to be stripped here as filename-only, so
+    ``$album. $quality/$track`` gave a folder with no quality (hrk_hrk). it now
+    takes the album's quality (``album_quality``, pinned so every track of one
+    album lands in one folder). ``$disc`` and ``$discnum`` used to be stripped
+    alongside it, undocumented — so a user asking for a disc folder
     got the folder silently deleted from their path, while ``$cdnum`` and the
     ``${...}`` bracket forms (substituted globally, before the path is split)
     worked. Same family of variables, three different behaviours. They now
@@ -1149,7 +1218,7 @@ def _clean_folder_segment(part: str, disc_value: str, disc_value_raw: str,
     directory name.
     """
     had_disc_var = template_has_disc or "$discnum" in part or "$disc" in part
-    part = part.replace("$quality", "")
+    part = part.replace("$quality", quality_value)
     part = part.replace("$discnum", disc_value_raw)
     part = part.replace("$disc", disc_value)
     part = part.replace("$cdnum", "")
@@ -1177,7 +1246,9 @@ def get_file_path_from_template_raw(template: str, context: dict) -> tuple[str, 
         template = with_track_disambiguation(
             template, context.get("track_disambiguation", ""), context.get("title", ""))
     _template_has_disc = template_uses_disc_variable(template)
+    template = _folder_quality_template(template)
     full_path = apply_path_template(template, context)
+    folder_quality = context.get("album_quality") or context.get("quality", "")
 
     quality_value = context.get("quality", "")
     disc_number = _coerce_int(context.get("disc_number", 1), 1)
@@ -1194,7 +1265,7 @@ def get_file_path_from_template_raw(template: str, context: dict) -> tuple[str, 
         cleaned_folders = []
         for part in folder_parts:
             part = _clean_folder_segment(part, disc_value, disc_value_raw,
-                                         _template_has_disc)
+                                         _template_has_disc, folder_quality)
             if part:
                 cleaned_folders.append(part)
 
@@ -1322,7 +1393,9 @@ def get_file_path_from_template(context: dict, template_type: str = "album_path"
         template = with_track_disambiguation(
             template, context.get("track_disambiguation", ""), context.get("title", ""))
     _template_has_disc = template_uses_disc_variable(template)
+    template = _folder_quality_template(template)
     full_path = apply_path_template(template, context)
+    folder_quality = context.get("album_quality") or context.get("quality", "")
 
     path_parts = full_path.split("/")
     quality_value = context.get("quality", "")
@@ -1343,7 +1416,7 @@ def get_file_path_from_template(context: dict, template_type: str = "album_path"
         cleaned_folders = []
         for part in folder_parts:
             part = _clean_folder_segment(part, disc_value, disc_value_raw,
-                                         _template_has_disc)
+                                         _template_has_disc, folder_quality)
             if part:
                 cleaned_folders.append(part)
 
@@ -1523,8 +1596,31 @@ def _with_library_names(template_context: dict, context, artist_context) -> None
         template_context[key] = swap_credit(template_context.get(key), names)
 
 
+def exact_upload_path(context, path: str) -> str:
+    """``path`` with ``[<soundcloud id>]`` on its file stem when the import is
+    an exact soundcloud upload (core/wishlist/soundcloud_exact), else as it is.
+    the upload is tagged with the original's names, so every template would
+    otherwise file it on the original's own path. idempotent."""
+    from core.wishlist.soundcloud_exact import exact_id_of, sc_id_of
+    info = get_import_track_info(normalize_import_context(context)) if isinstance(context, dict) else None
+    sc_id = sc_id_of(exact_id_of(info))
+    if not sc_id or not path:
+        return path
+    stem, ext = os.path.splitext(path)
+    suffix = f" [{sc_id}]"
+    return path if stem.endswith(suffix) else f"{stem}{suffix}{ext}"
+
+
 def build_final_path_for_track(context, artist_context, album_info, file_ext, create_dirs: bool = True):
     """Shared path builder used by both post-processing and verification.
+    An exact soundcloud upload's path carries its id (``exact_upload_path``)."""
+    final_path, is_replace = _template_final_path(context, artist_context, album_info, file_ext,
+                                                  create_dirs=create_dirs)
+    return exact_upload_path(context, final_path), is_replace
+
+
+def _template_final_path(context, artist_context, album_info, file_ext, create_dirs: bool = True):
+    """The template destination behind ``build_final_path_for_track``.
 
     ``create_dirs`` gates the directory-creation side effects. The download
     import flow leaves it True (it's about to write the file there). The
@@ -1900,6 +1996,15 @@ def build_final_path_for_track(context, artist_context, album_info, file_ext, cr
                 except Exception as _disc_err:
                     logger.warning("[Multi-Disc] Could not resolve total_discs: %s", _disc_err)
 
+        # $quality in a folder is the album's: the first track's, pinned so
+        # the album never splits across two quality folders
+        template_context["album_quality"] = pin_album_quality(
+            (str(template_context.get("albumartist") or "").casefold(),
+             str(template_context.get("album") or "").casefold(),
+             str(template_context.get("year") or ""),
+             str(template_context.get("disambiguation") or "").casefold()),
+            template_context.get("quality", ""))
+
         # Now that total_discs is fully resolved, expose it to the template
         # so $cdnum can decide between "CDxx" and an empty string.
         template_context["total_discs"] = total_discs
@@ -1928,6 +2033,12 @@ def build_final_path_for_track(context, artist_context, album_info, file_ext, cr
         # that one folder is whichever disc landed first, so every later track
         # of a box set would be funneled into it — collapsing all discs into a
         # single disc folder and colliding same-numbered filenames.
+        # That does not hold when the template puts the disc in the FILE NAME
+        # and in no folder ("$album/$cdnum-$track - $title"): every disc then
+        # shares one folder by design, the resolver's one folder is the right
+        # one, and the disc number in the name keeps filenames apart. Skipping
+        # reuse there split the album instead — a missing track whose release
+        # carried another $year (a remaster) got a second album folder.
         # Reorganize disables reuse outright (`_no_album_folder_reuse`): its whole
         # job is to move albums OUT of the folder they currently sit in, and the
         # resolver would answer with exactly that folder — making every reorganize
@@ -1935,7 +2046,11 @@ def build_final_path_for_track(context, artist_context, album_info, file_ext, cr
         # complaint from TheHomeGuy).
         reuse_folder = None
         _multi_disc_album = total_discs > 1 or disc_number > 1
-        if (filename_base and not _multi_disc_album
+        # only when the disc really renders: $cdnum/$disc are empty for an
+        # album that resolved to one disc, so a stray disc 2 keeps the skip.
+        _discs_share_one_folder = (
+            total_discs > 1 and template_keeps_discs_in_one_folder(album_template))
+        if (filename_base and (not _multi_disc_album or _discs_share_one_folder)
                 and raw_album_type not in ("compilation", "compile", "compilations")
                 and not context.get("_no_album_folder_reuse")):
             try:
@@ -1974,6 +2089,13 @@ def build_final_path_for_track(context, artist_context, album_info, file_ext, cr
             except Exception as _reuse_err:
                 logger.debug("[Existing Album Folder] lookup failed: %s", _reuse_err)
                 reuse_folder = None
+        # an album started under an old per-disc layout sits in "Disc 1" with
+        # only disc 1 downloaded. that one folder is not the album's folder,
+        # so a disc 2 track must not go into it.
+        if reuse_folder and _multi_disc_album and looks_like_disc_folder(reuse_folder, disc_label):
+            logger.info("[Existing Album Folder] %s is a disc folder, not reusing it for a "
+                        "one-folder multi-disc template", reuse_folder)
+            reuse_folder = None
         if reuse_folder and filename_base:
             final_path = os.path.join(reuse_folder, filename_base + file_ext)
             _ensure_dir(reuse_folder, exist_ok=True)

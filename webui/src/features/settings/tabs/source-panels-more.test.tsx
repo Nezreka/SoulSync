@@ -12,7 +12,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createSettingsStore, type SettingsPayload, type SettingsStore } from '../settings-store';
 import { REDACTED_SECRET_SENTINEL } from './parts';
-import { ProwlarrPanel, TorrentPanel, UsenetPanel, YoutubePanel } from './source-panels-more';
+import {
+  ProwlarrPanel,
+  restingClock,
+  TorrentPanel,
+  UsenetPanel,
+  YoutubePanel,
+} from './source-panels-more';
 import { createSourcesModel, sourcesModel } from './sources-model';
 import { SourceModal } from './sources-tab';
 import { videoDownloads } from './video-downloads';
@@ -127,7 +133,18 @@ describe("the video side's blocks", () => {
   });
 });
 
+const RESTING = Math.floor(Date.now() / 1000) + 600;
+
 describe('Prowlarr', () => {
+  it('says a rest past midnight is tomorrow', () => {
+    const now = new Date(2026, 11, 1, 23, 50);
+    const later = new Date(2026, 11, 2, 0, 20).getTime() / 1000;
+    expect(restingClock(later, now)).toMatch(/^tomorrow /);
+    expect(restingClock(new Date(2026, 11, 1, 23, 59).getTime() / 1000, now)).not.toMatch(
+      /tomorrow/,
+    );
+  });
+
   it('reads and saves with the old rules; Test saves first and lists the indexers', async () => {
     routes['POST /api/test-connection'] = () => ({ success: true, message: 'Prowlarr 1.2 ok' });
     routes['GET /api/prowlarr/indexers'] = () => ({
@@ -135,6 +152,7 @@ describe('Prowlarr', () => {
       indexers: [
         { id: 3, name: 'Tracker', protocol: 'torrent', privacy: 'private', enable: true },
         { id: 7, name: 'NZB', protocol: 'usenet', enable: false },
+        { id: 9, name: 'Capped', protocol: 'usenet', enable: true, resting_until: RESTING },
       ],
     });
     act(() => store.hydrate({ prowlarr: { search_min_gap_seconds: 0 } }));
@@ -147,7 +165,7 @@ describe('Prowlarr', () => {
     const cards = () => [
       ...document.querySelectorAll<HTMLElement>('#prowlarr-indexer-list [data-indexer]'),
     ];
-    await waitFor(() => expect(cards()).toHaveLength(2));
+    await waitFor(() => expect(cards()).toHaveLength(3));
     expect(shell.saveSettings).toHaveBeenCalledOnce();
     expect(document.getElementById('prowlarr-connection-status')!.textContent).toBe(
       'Prowlarr 1.2 ok',
@@ -159,6 +177,11 @@ describe('Prowlarr', () => {
     expect(cards()[1].className).toMatch(/itemOff/);
     expect(cards()[0].className).not.toMatch(/itemOff/);
     expect(cards()[0].textContent).toBe('#3TrackerprivateTorrent');
+    // one turned down a download with a 429: it says until when
+    expect(cards()[0].querySelector('[data-indexer-resting]')).toBeNull();
+    expect(cards()[2].querySelector('[data-indexer-resting]')!.textContent).toBe(
+      `resting until ${restingClock(RESTING)}`,
+    );
     expect(screen.getByRole('button', { name: 'Test and load indexers' }).id).toBe(
       'prowlarr-test-btn',
     );

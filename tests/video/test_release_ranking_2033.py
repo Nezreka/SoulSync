@@ -150,11 +150,16 @@ def test_preferred_size_never_beats_a_format(db, client):
     assert out[0]["title"] == MEGUSTA
 
 
-def test_preferred_size_ignores_packs():
+def test_preferred_size_scores_packs_per_episode():
+    # #2345: a season pack is judged by its average gb per episode
     p = _profile(preferred_episode_gb=1, preferred_movie_gb=1)
-    v = evaluate_release(parse_release("Dexter.S01.1080p.WEB.h265-GRP"), p, scope="season",
-                         want_season=1, size_gb=30)
-    assert v["parts"]["size_fit"] == 0
+    rel = parse_release("Dexter.S01.1080p.WEB.h265-GRP")
+    on_target = evaluate_release(rel, p, scope="season", want_season=1, size_gb=30,
+                                 pack_episode_count=30)
+    assert on_target["parts"]["size_fit"] == 0
+    too_big = evaluate_release(rel, p, scope="season", want_season=1, size_gb=30,
+                               pack_episode_count=10)
+    assert too_big["parts"]["size_fit"] == -2000
 
 
 # ── the profile's own ladder order and audio preference ─────────────────────

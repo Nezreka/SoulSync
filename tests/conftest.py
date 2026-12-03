@@ -1110,6 +1110,33 @@ def shared_state():
 
 
 @pytest.fixture(autouse=True)
+def _acoustid_keys_hermetic(monkeypatch):
+    """the acoustid user key is required from 1 january 2027 (#2318). the
+    calendar must not decide a test: the cutoff sits far off unless a test
+    moves it, and no soulsync application key leaks in from the env."""
+    from datetime import date
+    from core import acoustid_account
+    monkeypatch.setattr(acoustid_account, "USER_KEY_REQUIRED_FROM", date(9999, 1, 1))
+    monkeypatch.setattr(acoustid_account, "SOULSYNC_ACOUSTID_APP_KEY", "")
+    monkeypatch.delenv(acoustid_account.APP_KEY_ENV, raising=False)
+    acoustid_account._last_needs_log[0] = 0.0
+    acoustid_account._last_call[0] = 0.0
+
+
+@pytest.fixture(autouse=True)
+def _fresh_usenet_shared_jobs():
+    """the usenet plugin remembers which NZBs are in the client so a second
+    track of the same release follows the first one's job (#2371). that lives
+    per process: each test starts with none, or a reused url makes a test
+    wait on an earlier test's job"""
+    mod = sys.modules.get("core.download_plugins.usenet")
+    jobs = getattr(mod, "_shared_jobs", None)
+    if jobs is not None:
+        jobs.clear()
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _quality_profile_refresh_inline(monkeypatch):
     """the Quality page's wishlist refresh runs on a thread in the app; in
     tests it runs inline, so nothing touches a test's db after it ends."""
@@ -1169,6 +1196,16 @@ def _fresh_soulseek_session_and_koito_probe():
     yield
     soulseek_session._reset_for_tests()
     listenbrainz_client._KOITO_SERVERS.clear()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_outage_breakers():
+    """the outage breakers (core/outage.py) live per process. a test that
+    fails some calls must not leave a service paused for the next test."""
+    from core import outage
+    outage.reset_all()
+    yield
+    outage.reset_all()
 
 
 @pytest.fixture(autouse=True)

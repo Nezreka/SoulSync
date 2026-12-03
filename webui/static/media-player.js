@@ -2944,7 +2944,10 @@ async function playQueueItem(index, options = {}) {
                 lib2_artist_id: track.lib2_artist_id || null,
                 album_id: track.album_id,
                 bitrate: track.bitrate,
-                sample_rate: track.sample_rate
+                sample_rate: track.sample_rate,
+                // the playlist it was started from (play-playlist.ts): one set to
+                // "don't count plays" keeps it out of history and scrobbles
+                play_context: track.play_context || null
             });
             showLoadingAnimation();
 
@@ -4142,6 +4145,7 @@ function npMaybeLogPlay() {
                     album: currentTrack.album,
                 },
                 duration_ms: Math.round((audioPlayer.duration || 0) * 1000),
+                context: currentTrack.play_context || null,
             }),
         }).then(r => (r && r.ok) ? r.json() : null)
           .then(d => { if (d && d.play_id != null && gen === npPlayGeneration) npPlayId = d.play_id; })
@@ -4169,6 +4173,7 @@ function npMaybeSendNowPlaying() {
                     album: _stripSourceIdPrefix(currentTrack.album) || '',
                 },
                 duration_ms: Math.round((audioPlayer.duration || 0) * 1000),
+                context: currentTrack.play_context || null,
             }),
         }).catch(() => {});   // fire-and-forget; must never affect playback
     } catch (e) { /* non-fatal */ }

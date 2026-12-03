@@ -420,23 +420,28 @@ def test_restore_goes_back_and_refreshes_write_again(mdb, tmp_path):
     row = mdb.get_mirrored_playlist(pid)
     assert row["image_url"] == "https://src/b.jpg"
     assert row["custom_cover"] is False
-    assert row["source_image_url"] is None
+    # #2281: the original stays for the next restore
+    assert row["source_image_url"] == "https://src/b.jpg"
     assert not os.path.exists(up.cover_path(pid, str(tmp_path), mkdir=False))
 
     _mirror(mdb, image="https://src/c.jpg")
     assert mdb.get_mirrored_playlist(pid)["image_url"] == "https://src/c.jpg"
 
 
-def test_user_playlist_cover_is_just_its_cover(mdb, tmp_path):
-    """a user playlist has no source to protect it from, so no custom flag:
-    the same as an uploaded cover."""
+def test_user_playlist_cover_is_marked_custom(mdb, tmp_path):
+    """#2280: every cover the user picks is marked custom, a user playlist's
+    too, so restore works the same on every playlist type. no source poster,
+    so restore goes back to none (the collage)."""
     pid = up.create_playlist(mdb, 1, "Mine")
     pl = mdb.get_mirrored_playlist(pid)
     ca.make_preview(mdb, pl, base_dir=str(tmp_path), http_get=_Http())
     url = ca.apply_preview(mdb, pl, base_dir=str(tmp_path))
     row = mdb.get_mirrored_playlist(pid)
     assert row["image_url"] == url
-    assert row["custom_cover"] is False
+    assert row["custom_cover"] is True
+    assert row["source_image_url"] is None
+    ca.restore_original(mdb, row, base_dir=str(tmp_path))
+    assert mdb.get_mirrored_playlist(pid)["image_url"] is None
 
 
 def test_apply_without_a_preview_is_refused(mdb, tmp_path):
@@ -451,7 +456,7 @@ def test_a_bad_image_from_pollinations_saves_nothing(mdb, tmp_path):
     pid = _mirror(mdb)
     junk = _Resp(200, body=b"\xff\xd8" + b"x" * 5000, ctype="image/jpeg")
     with pytest.raises(ca.CoverArtError):
-        ca.make_preview(mdb, mdb.get_mirrored_playlist(pid), base_dir=str(tmp_path),
+        ca.make_preview(mdb, mdb.get_mirrored_playlist(pid), base_dir=str(tmp_path), style="ai",
                         api_key="k", http_get=_Http(junk))
     assert not os.path.exists(ca.preview_path(pid, str(tmp_path), mkdir=False))
 
@@ -504,7 +509,7 @@ def test_generate_preview_apply_serve_restore(mdb, monkeypatch, tmp_path, http):
     # nothing generated yet: the shared cover route doesn't serve a mirror
     assert c.get(f"/api/user-playlists/{pid}/cover").status_code == 404
 
-    r = c.post(f"/api/mirrored-playlists/{pid}/cover-art", json={"attempt": 2})
+    r = c.post(f"/api/mirrored-playlists/{pid}/cover-art", json={"attempt": 2, "style": "ai"})
     assert r.status_code == 200, r.data
     body = r.get_json()
     assert body["prompt"].startswith(ca.MEDIUMS[2])
@@ -525,7 +530,7 @@ def test_generate_preview_apply_serve_restore(mdb, monkeypatch, tmp_path, http):
 def test_the_key_in_settings_is_used(mdb, monkeypatch, tmp_path, http):
     pid = _mirror(mdb)
     c = _client(mdb, monkeypatch, tmp_path, api_key="sk_live")
-    r = c.post(f"/api/mirrored-playlists/{pid}/cover-art", json={})
+    r = c.post(f"/api/mirrored-playlists/{pid}/cover-art", json={"style": "ai"})
     assert r.status_code == 200, r.data
     assert r.get_json()["keyed"] is True
     assert http.calls[0]["headers"]["Authorization"] == "Bearer sk_live"
@@ -534,8 +539,8 @@ def test_the_key_in_settings_is_used(mdb, monkeypatch, tmp_path, http):
 def test_throttled_generate_answers_429_with_the_wait(mdb, monkeypatch, tmp_path, http):
     pid = _mirror(mdb)
     c = _client(mdb, monkeypatch, tmp_path)
-    assert c.post(f"/api/mirrored-playlists/{pid}/cover-art", json={}).status_code == 200
-    r = c.post(f"/api/mirrored-playlists/{pid}/cover-art", json={})
+    assert c.post(f"/api/mirrored-playlists/{pid}/cover-art", json={"style": "ai"}).status_code == 200
+    r = c.post(f"/api/mirrored-playlists/{pid}/cover-art", json={"style": "ai"})
     assert r.status_code == 429
     assert r.get_json()["retry_after"] > 0
     assert len(http.calls) == 1

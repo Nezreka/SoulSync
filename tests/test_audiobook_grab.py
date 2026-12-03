@@ -58,7 +58,8 @@ def test_torrent_grab_returns_the_tracking_ref():
          patch("core.torrent_clients.base.add_torrent_smart",
                new=_async_return("hash-1")) as _:
         result = grab_torrent("magnet:?xt=urn:btih:abc")
-    assert result == {"ok": True, "ref": "hash-1", "adopted": False}
+    # client_instance: the routed instance it went to, "" = the default (#2336)
+    assert result == {"ok": True, "ref": "hash-1", "adopted": False, "client_instance": ""}
 
 
 def test_torrent_grab_without_a_client_is_a_readable_error():
@@ -98,7 +99,7 @@ def test_usenet_grab_returns_the_tracking_ref():
     adapter = _Adapter(ref="nzo-9")
     with patch("core.usenet_clients.get_active_adapter", return_value=adapter):
         result = grab_usenet("https://example.invalid/a.nzb")
-    assert result == {"ok": True, "ref": "nzo-9"}
+    assert result == {"ok": True, "ref": "nzo-9", "client_instance": ""}
 
 
 def test_usenet_grab_without_a_client():

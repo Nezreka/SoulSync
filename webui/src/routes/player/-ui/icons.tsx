@@ -215,6 +215,12 @@ export const WatchlistIcon = () => (
   </Icon>
 );
 
+export const StarIcon = () => (
+  <Icon>
+    <path d="M12 3.2l2.7 5.6 6.1.8-4.5 4.2 1.2 6.1L12 17l-5.5 2.9 1.2-6.1-4.5-4.2 6.1-.8z" />
+  </Icon>
+);
+
 export const PlaylistIcon = () => (
   <Icon>
     <path d="M3 6h12M3 11h12M3 16h7" />
@@ -274,5 +280,68 @@ export const GearIcon = () => (
     <circle cx="12" cy="12" r="3" />
     <path d="M12 2.8v2.4M12 18.8v2.4M4.2 7.5l2.1 1.2M17.7 15.3l2.1 1.2M4.2 16.5l2.1-1.2M17.7 8.7l2.1-1.2" />
     <circle cx="12" cy="12" r="7" />
+  </Icon>
+);
+
+export const PhoneIcon = () => (
+  <Icon>
+    <rect x="6.5" y="2.5" width="11" height="19" rx="2.5" />
+    <path d="M10.5 18.5h3" />
+  </Icon>
+);
+
+export const LaptopIcon = () => (
+  <Icon>
+    <rect x="4" y="4.5" width="16" height="11" rx="1.8" />
+    <path d="M2 19.5h20" />
+  </Icon>
+);
+
+export const SparkIcon = () => (
+  <Icon>
+    <path d="M12 3.5 13.8 9 19.5 10.5 13.8 12 12 17.5 10.2 12 4.5 10.5 10.2 9Z" />
+    <path d="M18.5 16.5 19.2 18.3 21 19 19.2 19.7 18.5 21.5 17.8 19.7 16 19 17.8 18.3Z" />
+  </Icon>
+);
+
+/** home videos: a camcorder */
+export const CamcorderIcon = () => (
+  <Icon>
+    <rect x="2.5" y="6.5" width="13" height="11" rx="2.5" />
+    <path d="m15.5 10.5 6-3.5v10l-6-3.5" />
+    <circle cx="7" cy="12" r="1.6" />
+  </Icon>
+);
+
+export const BellIcon = () => (
+  <Icon>
+    <path d="M6 9a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4S6 14 6 9" />
+    <path d="M10 19a2 2 0 0 0 4 0" />
+  </Icon>
+);
+
+/** send to someone: a paper plane */
+export const SendIcon = () => (
+  <Icon>
+    <path d="M21 3 10.5 13.5" />
+    <path d="m21 3-6.5 18-4-7.5L3 9.5z" />
+  </Icon>
+);
+
+/** react: a smile with a plus */
+export const ReactIcon = () => (
+  <Icon>
+    <path d="M20.6 10.2A9 9 0 1 1 13.8 3.2" />
+    <path d="M8.5 14.5a4.5 4.5 0 0 0 7 0" />
+    <path d="M9 9.5h.01M15 9.5h.01" />
+    <path d="M19 2.5v5M16.5 5h5" />
+  </Icon>
+);
+
+/** reply: an arrow turning back */
+export const ReplyIcon = () => (
+  <Icon>
+    <path d="M9 14 4 9l5-5" />
+    <path d="M4 9h10.5A5.5 5.5 0 0 1 20 14.5V20" />
   </Icon>
 );

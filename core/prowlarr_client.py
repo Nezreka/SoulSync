@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
+from datetime import datetime, timezone
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -98,6 +99,24 @@ def canonical_protocol(raw: Any) -> str:
     dropped it — a search that found hits returning nothing.
     """
     return str(raw or '').strip().lower()
+
+
+def _single_indexer(params) -> Optional[int]:
+    """The indexer id when a request's params name exactly one, else None."""
+    ids = []
+    pairs = params.items() if isinstance(params, dict) else (params or [])
+    for pair in pairs:
+        try:
+            key, value = pair
+        except (TypeError, ValueError):
+            continue
+        if str(key).lower() == 'indexerids':
+            for v in (value if isinstance(value, (list, tuple)) else [value]):
+                try:
+                    ids.append(int(v))
+                except (TypeError, ValueError):
+                    pass
+    return ids[0] if len(set(ids)) == 1 else None
 
 
 def _coerce_priority(raw: Any) -> int:
@@ -402,16 +421,39 @@ class ProwlarrClient:
         nothing" — a Prowlarr that cannot list its indexers can still search.
         """
         wanted = [int(i) for i in indexer_ids or []]
-        if wanted:
-            return wanted
-        protocol = canonical_protocol(protocol)
-        try:
-            known = await self.get_indexers()
-        except Exception as exc:                        # noqa: BLE001
-            logger.debug("Prowlarr indexer enumeration failed, using one request: %s", exc)
-            return []
-        return [i.id for i in known
-                if i.enable and (not protocol or canonical_protocol(i.protocol) == protocol)]
+        if not wanted:
+            protocol = canonical_protocol(protocol)
+            try:
+                known = await self.get_indexers()
+            except Exception as exc:                        # noqa: BLE001
+                logger.debug("Prowlarr indexer enumeration failed, using one request: %s", exc)
+                return []
+            wanted = [i.id for i in known
+                      if i.enable and (not protocol or canonical_protocol(i.protocol) == protocol)]
+        # Prowlarr backs off an indexer that keeps failing (up to a day) and
+        # answers a search sent to it alone with a 400. Leave those out of the
+        # fan-out; an empty list falls back to the single aggregated request.
+        backed_off = await run_blocking(self._backed_off_indexer_ids)
+        return [i for i in wanted if i not in backed_off]
+
+    def _backed_off_indexer_ids(self) -> set:
+        """Ids Prowlarr has disabled until a time still in the future, and the
+        ones resting after turning down a grab with a 429 (core.prowlarr_throttle).
+        Best-effort."""
+        from core.prowlarr_throttle import resting_indexers
+        out = set(resting_indexers())
+        data = self._api_get('indexerstatus')
+        if not isinstance(data, list):
+            return out
+        now = datetime.now(timezone.utc)
+        for entry in data:
+            try:
+                until = datetime.fromisoformat(str(entry.get('disabledTill')).replace('Z', '+00:00'))
+                if until > now:
+                    out.add(int(entry.get('indexerId')))
+            except (TypeError, ValueError):
+                continue
+        return out
 
     async def search_each_indexer(
         self,
@@ -672,8 +714,15 @@ class ProwlarrClient:
                 # shared budget so BOTH sides back off, instead of the other half
                 # of the app walking into the same wall a second later.
                 try:
-                    from core.prowlarr_throttle import note_rate_limited
-                    note_rate_limited(resp.headers.get('Retry-After'))
+                    from core.prowlarr_throttle import note_indexer_rate_limited, note_rate_limited
+                    # a search sent to one indexer names who said no: that one
+                    # rests and the healthy ones carry on. one that can't say
+                    # (all indexers in one request) pauses every search a bit
+                    only = _single_indexer(params)
+                    if only is not None:
+                        note_indexer_rate_limited(only, resp.headers.get('Retry-After'))
+                    else:
+                        note_rate_limited(resp.headers.get('Retry-After'))
                 except Exception:  # noqa: BLE001 - never let bookkeeping sink a request
                     logger.debug("Prowlarr 429 cooldown could not be recorded", exc_info=True)
             if not resp.ok:
