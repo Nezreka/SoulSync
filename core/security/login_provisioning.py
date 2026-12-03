@@ -64,11 +64,12 @@ def members_without_a_way_in(profiles: Optional[List[Dict[str, Any]]],
                              methods_of: Callable[[int], Dict[str, bool]],
                              ways: SignInWays) -> List[Dict[str, Any]]:
     """profiles that couldn't sign in with these ways open. Profile 1 is
-    left to its own anti-lockout. Returns ``[{'id', 'name'}, ...]``"""
+    left to its own anti-lockout. The Guest never signs in with anything
+    (core/guest.py), so it's never counted. Returns ``[{'id', 'name'}, ...]``"""
     out: List[Dict[str, Any]] = []
     for p in (profiles or []):
         pid = p.get("id")
-        if pid is None or int(pid) == ADMIN_ID:
+        if pid is None or int(pid) == ADMIN_ID or p.get("is_guest"):
             continue
         try:
             methods = methods_of(int(pid))
@@ -82,11 +83,12 @@ def members_without_a_way_in(profiles: Optional[List[Dict[str, Any]]],
 def profiles_without_oidc(profiles: Optional[List[Dict[str, Any]]],
                           methods_of: Callable[[int], Dict[str, bool]]) -> List[Dict[str, Any]]:
     """profiles that could be used but have no OIDC link: they'd be locked
-    out by OIDC-only. Profile 1 counts; a turned-off profile doesn't"""
+    out by OIDC-only. Profile 1 counts; a turned-off profile and the Guest
+    don't (OIDC-only closes the guest door anyway)"""
     out: List[Dict[str, Any]] = []
     for p in (profiles or []):
         pid = p.get("id")
-        if pid is None:
+        if pid is None or p.get("is_guest"):
             continue
         if p.get("disabled") and int(pid) != ADMIN_ID:
             continue

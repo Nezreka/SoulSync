@@ -10,6 +10,7 @@ import { videoCatalogQuery } from '../-player.api';
 import { BrowseTabs, MovieCollections, VideoCategories, VideoForYou } from '../-ui/browse';
 import { CardGrid, Empty, PageTitle, useViewMode, ViewToggle, styles as s } from '../-ui/kit';
 import { NotPartOfProfile } from '../-ui/not-part';
+import { useStarSort } from '../-ui/ratings/use-star-sort';
 import { useSections } from '../-ui/sections';
 import { BrowseToolbar, DecadeChip } from '../-ui/video-parts';
 
@@ -37,6 +38,8 @@ function MoviesBrowse() {
     [catalog.data, library],
   );
   const genres = useMemo(() => genresOf(movies), [movies]);
+  const ids = useMemo(() => movies.map((x) => x.id), [movies]);
+  const stars = useStarSort('movie', ids, sort);
 
   const cards: RailCard[] = useMemo(
     () =>
@@ -45,8 +48,9 @@ function MoviesBrowse() {
           (m) => (!genre || m.genres.includes(genre)) && (!decade || decadeOf(m.year) === decade),
         ),
         sort,
+        stars,
       ).map(movieCard),
-    [movies, genre, decade, sort],
+    [movies, genre, decade, sort, stars],
   );
 
   if (!sections.movies) return <NotPartOfProfile what="Movies" />;

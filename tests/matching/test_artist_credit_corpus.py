@@ -148,6 +148,16 @@ CORPUS = [
      ["Belle and Sebastian & Lisa Helps The Blind"], "Nezreka's 2nd review of #2153, 1"),
     ("Bear vs. Shark", {"known": ["Bear"]}, ["Bear vs. Shark"],
      "Nezreka's 2nd review of #2153, 1"),
+    # both pieces identified, but only as rows an old split left (a match by
+    # name gave them ids, they hold no releases): no real artist, no cut
+    ("Penny and Sparrow", {"identified": _lib("Penny", "Sparrow"), "library": _lib()},
+     ["Penny and Sparrow"], "Nezreka's 3rd review of #2153"),
+    ("Joey Valence and Brae", {"identified": _lib("Joey Valence", "Brae"), "library": _lib(),
+                               "min_runs": 2},
+     ["Joey Valence and Brae"], "Nezreka's 3rd review of #2153"),
+    ("Belle and Sebastian & Lisa Helps The Blind",
+     {"identified": _lib("Belle", "Sebastian"), "library": _lib(), "min_runs": 2},
+     ["Belle and Sebastian & Lisa Helps The Blind"], "Nezreka's 3rd review of #2153"),
     ("Kenny Rogers and Dolly Parton", {"library": _lib("Kenny Rogers", "Dolly Parton")},
      ["Kenny Rogers", "Dolly Parton"], "every piece known: a list"),
     # across a sure separator an identified library row by the whole name
@@ -195,7 +205,7 @@ def test_corpus(credit, knowledge, expected, source):
         credit,
         evidence=knowledge.get("evidence", ()),
         known=knowledge.get("known", ()),
-        is_act=knowledge.get("library"),
+        is_act=knowledge.get("identified", knowledge.get("library")),
         is_artist=knowledge.get("library"),
         min_runs=knowledge.get("min_runs"),
     )
@@ -599,21 +609,27 @@ WORD_JOINED_BANDS = (
 
 @pytest.mark.parametrize("band", WORD_JOINED_BANDS)
 def test_a_hostile_library_cuts_no_word_joined_band(band):
+    """every piece has a row, a match by name gave every row an id, and only
+    the solo artist named like the first piece holds releases of its own:
+    the library's artist list has her, nothing else"""
     from core.imports.collab_artist import split_credit_primary
     names = tokens(band)[0]
     first = names[0]
     rows = {n.casefold() for n in names} | {band.casefold()}
 
-    def has(name):
+    def identified(name):
         return name.casefold() in rows
 
-    def knows(name):
+    def artist(name):
         return name.casefold() == first.casefold()
-    assert decide_credit(band, known=[first], is_act=knows, is_artist=has,
+    assert decide_credit(band, known=[first], is_act=identified, is_artist=artist,
                          min_runs=2).names == (band,)
-    assert decide_credit(band, known=[first], is_artist=has).names == (band,)
+    assert decide_credit(band, known=[first], is_artist=artist).names == (band,)
+    assert decide_credit(band, is_act=identified, is_artist=artist,
+                         min_runs=2).names == (band,)
     # the release repair's and the folder's first-listed rule
-    assert split_credit_primary(band, [first], has, knows) == ""
+    assert split_credit_primary(band, [first], artist, identified) == ""
+    assert split_credit_primary(band, (), artist, identified) == ""
 
 
 

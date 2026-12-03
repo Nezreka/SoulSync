@@ -22,12 +22,24 @@ def _run(coro):
     return asyncio.run(coro)
 
 
-def _torrent_category() -> str:
+def _torrent_category(client_id: Optional[str] = None) -> str:
+    """the category of the client instance a grab goes to (#2336), else the
+    default client's"""
+    if client_id:
+        from core.torrent_clients import get_client_profile
+        own = str((get_client_profile(client_id) or {}).get("category") or "").strip()
+        if own:
+            return own
     from core.settings import config_manager
     return str(config_manager.get("torrent_client.category", "") or "soulsync")
 
 
-def _usenet_category() -> str:
+def _usenet_category(client_id: Optional[str] = None) -> str:
+    if client_id:
+        from core.usenet_clients import get_client_profile
+        own = str((get_client_profile(client_id) or {}).get("category") or "").strip()
+        if own:
+            return own
     from core.settings import config_manager
     return str(config_manager.get("usenet_client.category", "") or "soulsync")
 
@@ -44,7 +56,7 @@ def grab_torrent(url_or_magnet: str, *, save_path: Optional[str] = None,
     try:
         from core.torrent_clients.base import add_torrent_smart
         # a video library's own category / label (#2029), else the client's
-        ref = _run(add_torrent_smart(adapter, url_or_magnet, category=category or _torrent_category(),
+        ref = _run(add_torrent_smart(adapter, url_or_magnet, category=category or _torrent_category(client_id),
                                      save_path=save_path, fallback_magnet=fallback_magnet))
     except Exception as e:   # noqa: BLE001 - surface the client error to the grab handler
         logger.warning("torrent add failed: %s", e, exc_info=True)
@@ -64,7 +76,7 @@ def grab_usenet(url_or_nzb: Any, *, save_path: Optional[str] = None,
         return {"ok": False, "error": "No usenet client configured — set it on Settings → Downloads."}
     from core.usenet_clients.nzb_fetch import NzbFetchError
     try:
-        ref = _run(adapter.add_nzb(url_or_nzb, category=category or _usenet_category(),
+        ref = _run(adapter.add_nzb(url_or_nzb, category=category or _usenet_category(client_id),
                                    save_path=save_path))
     except NzbFetchError as e:
         # #2030: the nzb never reached the client

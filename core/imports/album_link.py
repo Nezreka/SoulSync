@@ -83,7 +83,18 @@ def lookup_album_link(
     """The release a pasted link or MBID names, or None when ``text`` isn't one."""
     ref = detect_link(text)
     if ref is None:
-        return None
+        # a song.link / album.link page: its first link to a service that
+        # can look the release up stands in for it
+        from core.search.odesli import expand, is_share_link
+        if not is_share_link(text):
+            return None
+        links = [r for r in (detect_link(u) for u in expand(text)) if r and r.id]
+        usable = [r for r in links if r.service in LINK_SOURCES and r.kind != 'artist']
+        if not usable:
+            return {'source': 'songlink', 'albums': [], 'message': (
+                "song.link couldn't name that release on a service SoulSync can look up. "
+                f"{_WHICH}")}
+        ref = usable[0]
     client_for = client_for or _default_client
     label = _LABELS.get(ref.service, ref.service)
 

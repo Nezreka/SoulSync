@@ -6,6 +6,11 @@
   margin: 8px 0 16px;
 }
 
+/* one part left on in View Settings: it takes the whole row */
+.panelSingle {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .card,
 .most {
   display: flex;

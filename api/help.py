@@ -6,9 +6,15 @@ GET|POST  /api/help/bundle                 the diagnostics bundle for Report a p
 GET       /api/help/logs                   every log file, grouped with its backups
 GET       /api/help/logs/download          one file, or one log (+ backups as a zip); ?raw=1 keeps secrets
 GET       /api/help/logs/download-all      every log as one zip with a README
+GET       /api/help/problems               the structured log's warnings and errors, grouped
+POST      /api/help/problems/<fp>/review   mark one reviewed (DELETE takes the mark off)
+GET       /api/help/events                 structured log lines (?fp= ?req= ?job= ?level= ?src= ?q= ?limit=)
+POST      /api/help/client-errors          a browser error, from any signed-in page
+POST      /api/help/triage                 a new help link token and the triage prompt (DELETE revokes)
 
-admin only, like /api/debug-info and the logs tab. the shapes are written up
-in scrap/HELP_API.md.
+admin only, like /api/debug-info and the logs tab, except client-errors. a
+help link's token (core/help/triage.py) opens the GETs here and nothing
+else. the shapes are written up in scrap/HELP_API.md.
 """
 
 from __future__ import annotations
@@ -18,9 +24,12 @@ from typing import Any, Callable, Optional
 
 from flask import Blueprint, Response, jsonify, request, stream_with_context
 
+from core.help import browser_errors as help_browser
 from core.help import bundle as help_bundle
 from core.help import health as help_health
 from core.help import logs as help_logs
+from core.help import problems as help_problems
+from core.help import triage as help_triage
 from core import profile_context
 from core.permissions import signed_in
 from core.profile_context import admin_only
@@ -306,6 +315,112 @@ def help_logs_download_all():
                                    platform_line=help_logs.platform_line(), raw=raw)
     return _attachment(help_logs.iter_zip(members, raw=raw, readme=readme),
                        help_logs.zip_name(_version()), "application/zip")
+
+
+# ---------------------------------------------------------------- problems
+def _structured_files() -> list:
+    return help_problems.structured_files(_app_file())
+
+
+@bp.route("/api/help/problems", methods=["GET"])
+@admin_only
+def help_problems_route():
+    app_file = _app_file()
+    try:
+        limit = int(request.args.get("limit") or 200)
+    except (TypeError, ValueError):
+        limit = 200
+    files = _structured_files()
+    data = help_problems.problems(files, app_file.parent, findings=help_health.last_findings(),
+                                  limit=limit)
+    data["structured"] = files[0].exists()
+    return jsonify(data)
+
+
+@bp.route("/api/help/problems/<fp>/review", methods=["POST", "DELETE"])
+@admin_only
+def help_problem_review(fp):
+    if not help_problems.is_fp(fp):
+        return jsonify({"success": False, "error": "Not a problem id"}), 400
+    log_dir = _app_file().parent
+    try:
+        if request.method == "DELETE":
+            help_problems.unmark_reviewed(log_dir, fp)
+            return jsonify({"success": True, "fp": fp, "reviewed_at": None})
+        at = help_problems.mark_reviewed(log_dir, fp)
+    except OSError as exc:
+        logger.warning("couldn't save the problem review: %s", exc)
+        return jsonify({"success": False, "error": "Couldn't save that in the log folder"}), 500
+    return jsonify({"success": True, "fp": fp, "reviewed_at": at})
+
+
+@bp.route("/api/help/events", methods=["GET"])
+@admin_only
+def help_events():
+    args = request.args
+    fp, req, job = args.get("fp", ""), args.get("req", ""), args.get("job", "")
+    if (fp and not help_problems.is_fp(fp)) or (req and not help_problems.is_id(req)) \
+            or (job and not help_problems.is_id(job)):
+        return jsonify({"success": False, "error": "That filter isn't one the log has"}), 400
+    src = args.get("src", "")
+    if src not in ("", "browser", "server"):
+        src = ""
+    try:
+        limit = int(args.get("limit") or 200)
+    except (TypeError, ValueError):
+        limit = 200
+    rows = help_problems.lines(_structured_files(), fp=fp, req=req, job=job,
+                               level=args.get("level", ""), src="" if src == "server" else src,
+                               q=args.get("q", ""), limit=limit)
+    if src == "server":
+        rows = [r for r in rows if r.get("src") != "browser"]
+    return jsonify({"lines": rows, "count": len(rows)})
+
+
+# ---------------------------------------------------------------- browser errors
+@bp.route("/api/help/client-errors", methods=["POST"])
+@signed_in
+def help_client_errors():
+    # anyone signed in: a member's page breaks too. the name only, never an
+    # id or an address in the log line
+    from flask import g
+    body = request.get_json(silent=True)
+    name = str(g.get("profile_name") or "") if g.get("profile_id") is not None else ""
+    key = f"p{g.get('profile_id')}" if g.get("profile_id") is not None else (request.remote_addr or "?")
+    status, out = help_browser.record(body, profile_name=name, client_key=key)
+    return jsonify(out), status
+
+
+# ---------------------------------------------------------------- triage
+@bp.route("/api/help/triage", methods=["POST"])
+@admin_only
+def help_triage_prompt():
+    from core.help.logs import platform_line
+    token, expires = help_triage.mint()
+    app_file = _app_file()
+    data = help_problems.problems(_structured_files(), app_file.parent,
+                                  findings=help_health.last_findings(), limit=50)
+    health = help_health._cache.get("result")
+    expires_at = help_triage._iso(expires)
+    text = help_triage.build_prompt(base=request.host_url, token=token, expires_at=expires_at,
+                                    version=_version(), platform=platform_line(),
+                                    problems=data["problems"], health=health)
+    logger.info("help link made, good until %s", expires_at)
+    return jsonify({"text": text, "expires_at": expires_at, "open": data["open"]})
+
+
+@bp.route("/api/help/triage", methods=["DELETE"])
+@admin_only
+def help_triage_revoke():
+    help_triage.revoke()
+    logger.info("help link revoked")
+    return jsonify({"success": True})
+
+
+@bp.route("/api/help/triage", methods=["GET"])
+@admin_only
+def help_triage_status():
+    return jsonify(help_triage.status())
 
 
 def create_blueprint():

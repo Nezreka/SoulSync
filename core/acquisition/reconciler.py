@@ -372,10 +372,20 @@ def _analyse_row(
 
     quarantine_id = quarantine_markers.get(download_id)
     if quarantine_id is not None:
-        action = "none" if row.get("last_client_state") == "quarantined" else "mark_quarantined"
+        if row.get("trigger") == "manual" or grab_context.get("manual_pick"):
+            # the person picked this file, so it waits for their review. an
+            # approve closes the grab, the stale sweep closes it otherwise
+            action = "none" if row.get("last_client_state") == "quarantined" else "mark_quarantined"
+            return _decision(
+                row, action, "quarantine_review_pending", "quarantine_sidecar",
+                quarantine_entry_id=quarantine_id,
+            )
+        # #2387: a worker grab whose file got quarantined is done. the task
+        # already moved to the next candidate or gave up, so this grab failed.
+        # parking it left the request grabbing with nothing that ever closed it
         return _decision(
-            row, action, "quarantine_review_pending", "quarantine_sidecar",
-            quarantine_entry_id=quarantine_id,
+            row, "fail_candidate", "quarantine_rejected_candidate",
+            "quarantine_sidecar", quarantine_entry_id=quarantine_id,
         )
 
     task_id, task = _runtime_task_for(
@@ -583,6 +593,17 @@ def _apply_decision(conn: Any, decision: ReconciliationDecision) -> bool:
         _fail(conn, decision, failure_kind="runtime")
     elif decision.action == "fail_client":
         _fail(conn, decision, failure_kind="client")
+    elif decision.action == "fail_candidate":
+        patch_grab_context(
+            conn,
+            decision.download_id,
+            {"quarantine_entry_id": decision.details.get("quarantine_entry_id")},
+        )
+        # blocking needs a candidate row, a grab without one still closes
+        _fail(
+            conn, decision,
+            failure_kind="candidate" if grab.get("release_candidate_id") else "runtime",
+        )
     elif decision.action == "cancel":
         _cancel(conn, decision)
     elif decision.action == "mark_quarantined":

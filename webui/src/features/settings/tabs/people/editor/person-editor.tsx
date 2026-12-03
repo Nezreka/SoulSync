@@ -56,6 +56,7 @@ import {
 } from './model';
 import styles from './person-editor.module.css';
 import { type EditorCtx, PermRow, QualityBlock } from './rows';
+import { ProfileKeysRow, ProxyUserRow } from './sign-in-rows';
 import { type EditorRequest, closePersonEditor, openPersonEditor, useEditorRequest } from './store';
 import { buildSummary } from './summary';
 
@@ -892,6 +893,8 @@ function GeneralPane({
                   : undefined
               }
             />
+            {card.is_guest ? null : <ProxyUserRow profileId={card.id} />}
+            <ProfileKeysRow profileId={card.id} />
             {canTurnOff ? (
               <ActionRow
                 title={card.disabled ? 'Turn this profile back on' : 'Turn off this profile'}

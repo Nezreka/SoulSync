@@ -1000,7 +1000,7 @@ def run_deferred_backfills(database: Any, *,
     """
     from core.library2.migration_gate import migration_activity
     from core.library2.schema import run_library_v2_backfills
-    from core.library2.wal import PeriodicCheckpointer
+    from core.library2.wal import CHECKPOINT_PASSIVE, PeriodicCheckpointer
 
     ticker = _ProgressTicker("Library convergence").start()
     conn = database._get_connection()
@@ -1009,7 +1009,11 @@ def run_deferred_backfills(database: Any, *,
     # too — and they hold no claim the persisted signal could see.
     try:
         with migration_activity():
-            checkpointer = PeriodicCheckpointer(conn)
+            # PASSIVE, like the closing checkpoint below: this runs on every
+            # start, beside readers. the pacer's TRUNCATE default waited on
+            # every reader each 20th commit, and a 21st pass (the record label
+            # repair) was enough to reach it on an empty library
+            checkpointer = PeriodicCheckpointer(conn, mode=CHECKPOINT_PASSIVE)
             stats = run_library_v2_backfills(
                 conn, commit=True, batch_size=batch_size,
                 progress=ticker.update,

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import contextvars
 from contextlib import contextmanager
-from typing import FrozenSet, Iterator, List, Optional
+from typing import Dict, FrozenSet, Iterator, List, Optional
 
 from utils.logging_config import get_logger
 
@@ -167,31 +167,48 @@ def owner_clause(owner: Optional[int], alias: str = "") -> str:
 # taste only, every other reader sees them.
 TASTE_ONLY_SOURCE = 'spotify_export'
 TASTE_ONLY_TABLE = 'spotify_history_imports'
+# every history import that can be kept for taste only: its source -> the
+# table holding each pile's choice (youtube music takeout works the same way)
+TASTE_ONLY_SOURCES = {
+    TASTE_ONLY_SOURCE: TASTE_ONLY_TABLE,
+    'youtube_music_takeout': 'youtube_history_imports',
+}
 
 _STATS_VIEW: contextvars.ContextVar = contextvars.ContextVar('listening_stats_view', default=None)
 
 
-def taste_only_owners(database) -> FrozenSet[int]:
-    """the piles whose imported spotify history is kept out of stats"""
+def taste_only_sources(database) -> Dict[int, FrozenSet[str]]:
+    """pile -> the imported sources it keeps out of stats"""
+    out: Dict[int, set] = {}
     conn = None
     try:
         conn = database._get_connection()
-        rows = conn.execute(
-            f"SELECT profile_id FROM {TASTE_ONLY_TABLE} WHERE include_in_stats = 0").fetchall()
-        return frozenset(int(r[0]) for r in rows)
-    except Exception as e:  # noqa: BLE001 - no table yet: nothing is taste only
+        for source, table in TASTE_ONLY_SOURCES.items():
+            try:
+                rows = conn.execute(f"SELECT profile_id FROM {table} WHERE include_in_stats = 0").fetchall()
+            except Exception as e:  # noqa: BLE001 - no table yet: nothing is taste only
+                logger.debug("taste-only piles lookup failed for %s: %s", source, e)
+                continue
+            for (owner,) in rows:
+                out.setdefault(int(owner), set()).add(source)
+    except Exception as e:  # noqa: BLE001
         logger.debug("taste-only piles lookup failed: %s", e)
-        return frozenset()
     finally:
         if conn is not None:
             conn.close()
+    return {k: frozenset(v) for k, v in out.items()}
+
+
+def taste_only_owners(database) -> FrozenSet[int]:
+    """the piles that keep some imported history out of stats"""
+    return frozenset(taste_only_sources(database))
 
 
 @contextmanager
 def stats_view(database) -> Iterator[None]:
     """history read inside this is drawing stats (the stats page, its cache,
     your year). a pile's taste-only plays stay out of it."""
-    token = _STATS_VIEW.set(taste_only_owners(database))
+    token = _STATS_VIEW.set(taste_only_sources(database))
     try:
         yield
     finally:
@@ -208,10 +225,14 @@ def stats_exclusion_sql(owner: Optional[int], alias: str = "") -> str:
         owner_i = int(owner) if owner is not None else SHARED_OWNER
     except (TypeError, ValueError):
         owner_i = SHARED_OWNER
-    if owner_i not in hidden:
+    sources = hidden.get(owner_i)
+    if not sources:
         return ""
     prefix = f"{alias}." if alias else ""
-    return f" AND {prefix}server_source != '{TASTE_ONLY_SOURCE}'"
+    if len(sources) == 1:
+        return f" AND {prefix}server_source != '{next(iter(sources))}'"
+    listed = ", ".join(f"'{src}'" for src in sorted(sources))
+    return f" AND {prefix}server_source NOT IN ({listed})"
 
 
 def stats_owner_clause(owner: Optional[int], alias: str = "") -> str:

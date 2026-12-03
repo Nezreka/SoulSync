@@ -20,6 +20,11 @@ from mutagen.oggvorbis import OggVorbis
 from mutagen.oggopus import OggOpus
 from mutagen.apev2 import APEv2, APENoHeaderError
 
+from core import mp4_guard as _mp4_guard
+
+# every writer, not just this one: never tags into a fragmented mp4 as it is
+_mp4_guard.install()
+
 logger = logging.getLogger("tag_writer")
 
 # Write support is deliberately narrower than read support.
@@ -523,7 +528,27 @@ def genre_write_value_is_subset_of_existing(file_genre_str: Any, db_genre_str: A
     db_genres = [g.strip().lower() for g in re.split(r'[,;]+', str(db_genre_str)) if g.strip()]
     if not db_genres:
         return False
-    return all(g in file_genres for g in db_genres)
+    if not all(g in file_genres for g in db_genres):
+        return False
+    # #2373: with strict genre filtering on, a file still carrying genres
+    # the filter removes (an off-whitelist subgenre, one rolled up to a
+    # parent, more than Max genres) is not "richer", it is what the cleanup
+    # is for: "Pop" replaces "Pop, Teen Pop, Dance-Pop"
+    return not _file_genres_need_cleaning(file_genres)
+
+
+def _file_genres_need_cleaning(file_genres: list) -> bool:
+    try:
+        from core.genre_filter import _normalize_for_match, filter_genres
+        from core.genre_tree import max_genres
+        from core.metadata.common import get_config_manager
+        cfg = get_config_manager()
+        if not (cfg and cfg.get('genre_whitelist.enabled', False)):
+            return False
+        kept = filter_genres(list(file_genres), cfg)[:max_genres(cfg)]
+        return [_normalize_for_match(g) for g in kept] != [_normalize_for_match(g) for g in file_genres]
+    except Exception:  # noqa: BLE001 - can't tell: keep the old, careful answer
+        return False
 
 
 def _genre_tokens(value: Any) -> list:

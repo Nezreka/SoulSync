@@ -907,6 +907,93 @@ def spotify_history_settings():
         return jsonify({'success': False, 'error': 'Could not save that'}), 500
 
 
+# ── youtube music history from a google takeout (core/listening_import/youtube_takeout) ──
+
+def _youtube_summary_payload():
+    from core.listening_import import youtube_takeout
+    return {'success': True, **youtube_takeout.summary(get_database(), get_current_profile_id()),
+            'max_batch': youtube_takeout.MAX_BATCH}
+
+
+@bp.route('/api/listening-import/youtube', methods=['GET'])
+@requires("music.stats")
+def youtube_history_status():
+    """what the caller's imported youtube music history holds"""
+    try:
+        return jsonify(_youtube_summary_payload())
+    except Exception as e:
+        logger.error("youtube history status failed: %s", e)
+        return jsonify({'success': False, 'error': 'Could not read the imported history'}), 500
+
+
+@bp.route('/api/listening-import/youtube/batch', methods=['POST'])
+@requires("music.stats")
+def youtube_history_batch():
+    """one batch of youtube music plays from a takeout watch-history.json"""
+    from core.listening_import import youtube_takeout
+    body = request.get_json(silent=True) or {}
+    rows = body.get('rows')
+    if not isinstance(rows, list):
+        return jsonify({'success': False, 'error': 'rows must be a list'}), 400
+    if len(rows) > youtube_takeout.MAX_BATCH:
+        return jsonify({'success': False,
+                        'error': f'send at most {youtube_takeout.MAX_BATCH} plays at a time'}), 400
+    include = body.get('include_in_stats')
+    try:
+        result = youtube_takeout.import_batch(
+            get_database(), rows, get_current_profile_id(),
+            include_in_stats=None if include is None else bool(include))
+        return jsonify({'success': True, **result})
+    except Exception as e:
+        logger.error("youtube history batch failed: %s", e)
+        return jsonify({'success': False, 'error': 'Could not store these plays'}), 500
+
+
+@bp.route('/api/listening-import/youtube/finish', methods=['POST'])
+@requires("music.stats")
+def youtube_history_finish():
+    from core.listening_import import spotify_export
+    try:
+        _rebuild_pile_cache(spotify_export.import_owner(get_current_profile_id()))
+        return jsonify(_youtube_summary_payload())
+    except Exception as e:
+        logger.error("youtube history finish failed: %s", e)
+        return jsonify({'success': False, 'error': 'Could not finish the import'}), 500
+
+
+@bp.route('/api/listening-import/youtube/settings', methods=['POST'])
+@requires("music.stats")
+def youtube_history_settings():
+    from core.listening_import import spotify_export, youtube_takeout
+    body = request.get_json(silent=True) or {}
+    if 'include_in_stats' not in body:
+        return jsonify({'success': False, 'error': 'include_in_stats is required'}), 400
+    try:
+        profile_id = get_current_profile_id()
+        if not youtube_takeout.set_include_in_stats(get_database(), profile_id,
+                                                    bool(body.get('include_in_stats'))):
+            return jsonify({'success': False, 'error': 'Nothing imported yet'}), 404
+        _rebuild_pile_cache(spotify_export.import_owner(profile_id))
+        return jsonify(_youtube_summary_payload())
+    except Exception as e:
+        logger.error("youtube history settings failed: %s", e)
+        return jsonify({'success': False, 'error': 'Could not save that'}), 500
+
+
+@bp.route('/api/listening-import/youtube', methods=['DELETE'])
+@requires("music.stats")
+def youtube_history_remove():
+    from core.listening_import import spotify_export, youtube_takeout
+    try:
+        profile_id = get_current_profile_id()
+        removed = youtube_takeout.remove_import(get_database(), profile_id)
+        _rebuild_pile_cache(spotify_export.import_owner(profile_id))
+        return jsonify({'success': True, 'removed': removed})
+    except Exception as e:
+        logger.error("youtube history remove failed: %s", e)
+        return jsonify({'success': False, 'error': 'Could not remove the import'}), 500
+
+
 @bp.route('/api/listening-import/spotify', methods=['DELETE'])
 @requires("music.stats")
 def spotify_history_remove():

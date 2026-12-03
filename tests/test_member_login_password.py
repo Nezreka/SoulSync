@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+import time
 
 import pytest
 
@@ -18,7 +19,13 @@ web_server = pytest.importorskip('web_server')
 
 @pytest.fixture
 def client():
-    return web_server.app.test_client()
+    c = web_server.app.test_client()
+    with c.session_transaction() as s:
+        # setting a password asks the admin to confirm it's them
+        # (core/security/step_up.py): this browser just did
+        s['profile_id'] = 1
+        s['reauth_at'], s['reauth_pid'] = time.time(), 1
+    return c
 
 
 def _make_member(db, pid=77):

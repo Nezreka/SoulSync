@@ -21,6 +21,8 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from core.video import display_titles
+
 EPISODE_SAMPLE = 10
 RECENT_EPISODES = 50
 YOUTUBE_MAX = 3000
@@ -56,6 +58,8 @@ def owned_movies(conn, library_of: LibraryOf = None) -> List[list]:
             WHERE movie_id IS NOT NULL GROUP BY movie_id"""):
         files[r[0]] = (r[1], r[2], r[3])
     genres = _genre_map(conn, "movie_genres", "movie_id")
+    # the title Settings picks to show (#2367); {} keeps the server's
+    shown = display_titles.name_map(conn, "movie")
     out = []
     for r in conn.execute("""
             SELECT id, title, year, runtime_minutes, content_rating, rating, added_at,
@@ -64,7 +68,8 @@ def owned_movies(conn, library_of: LibraryOf = None) -> List[list]:
             FROM movies WHERE has_file = 1"""):
         file_seconds, file_added, file_path = files.get(r[0], (None, None, None))
         seconds = file_seconds or ((r[3] or 0) * 60) or None
-        out.append([r[0], r[1], r[2], int(seconds) if seconds else None, r[4],
+        out.append([r[0], shown.get(r[10], r[1]) if shown else r[1], r[2],
+                    int(seconds) if seconds else None, r[4],
                     round(r[5], 1) if r[5] else None, genres.get(r[0], []),
                     file_added or r[6], 1 if r[7] else 0, 1 if r[8] else 0, r[9], r[10],
                     # the franchise (0 means tmdb says none)
@@ -100,6 +105,7 @@ def owned_shows(conn, sample: int = EPISODE_SAMPLE, library_of: LibraryOf = None
             ORDER BY show_id, season_number = 0, season_number, episode_number"""):
         episodes.setdefault(r[0], []).append(r)
     genres = _genre_map(conn, "show_genres", "show_id")
+    shown = display_titles.name_map(conn, "show")
     paths: Dict[int, Any] = {}
     if library_of:
         from core.player.libraries import title_paths
@@ -112,10 +118,29 @@ def owned_shows(conn, sample: int = EPISODE_SAMPLE, library_of: LibraryOf = None
         fallback = (s[7] or 0) * 60
         picked = [[e[1], e[2], e[3], ((e[4] or 0) * 60) or fallback or None, e[5] or ""]
                   for e in sample_evenly(eps, sample)]
-        out.append([s[0], s[1], s[2], s[3], s[4], round(s[5], 1) if s[5] else None,
+        out.append([s[0], shown.get(s[10], s[1]) if shown else s[1], s[2], s[3], s[4],
+                    round(s[5], 1) if s[5] else None,
                     genres.get(show_id, []), s[6], 1 if s[8] else 0, 1 if s[9] else 0,
                     len(eps), picked, s[10],
                     library_of("show", paths.get(show_id)) if library_of else None])
+    return out
+
+
+def _overlaid(conn, show_ids, season_ids) -> set:
+    """{(kind, id)} of these shows and seasons with an overlay studio poster on
+    them. empty when the overlay tables aren't there"""
+    out = set()
+    for kind, ids in (("show", show_ids), ("season", season_ids)):
+        ids = [int(i) for i in ids if i is not None]
+        if not ids:
+            continue
+        try:
+            for (item_id,) in conn.execute(
+                    "SELECT item_id FROM overlay_apply WHERE kind=? AND item_id IN (%s)"
+                    % ",".join("?" for _ in ids), (kind, *ids)):
+                out.add((kind, int(item_id)))
+        except Exception:   # noqa: BLE001 - no overlay tables: plain posters
+            return out
     return out
 
 
@@ -141,18 +166,32 @@ def recent_episodes(conn, limit: int = RECENT_EPISODES) -> List[Dict[str, Any]]:
            JOIN shows s ON s.id = e.show_id
            LEFT JOIN seasons se ON se.show_id = e.show_id AND se.season_number = e.season_number
            WHERE e.id IN (%s)""" % ",".join("?" for _ in ids), ids)}
+    overlaid = _overlaid(conn, {r[1] for r in rows.values()}, {r[9] for r in rows.values() if r[9]})
+    shown: Dict[int, str] = {}
+    names = display_titles.name_map(conn, "show")
+    if names:
+        sids = sorted({r[1] for r in rows.values()})
+        shown = {r[0]: names[r[1]] for r in conn.execute(
+            "SELECT id, tmdb_id FROM shows WHERE id IN (%s)" % ",".join("?" for _ in sids), sids)
+            if r[1] in names}
     out = []
     for episode_id in ids:
         r = rows.get(episode_id)
         if r is None:
             continue
-        out.append({"id": r[0], "show_id": r[1], "show_title": r[2], "content_rating": r[3],
+        out.append({"id": r[0], "show_id": r[1], "show_title": shown.get(r[1], r[2]), "content_rating": r[3],
                     "season_number": r[4], "episode_number": r[5], "title": r[6],
                     "has_still": bool(r[7]), "added_at": seen[episode_id],
                     # the guide airs a new episode as a premiere: it needs its length
                     "runtime_seconds": (r[8] * 60) if r[8] else None,
                     "season_id": r[9],
-                    "has_season_poster": bool(r[10]),
+                    # whether the card shows the season's poster. a show with
+                    # an overlay studio poster shows that one instead, unless
+                    # its season has its own: the badges you made on every
+                    # surface, as plex shows them. every client already falls
+                    # back to the show's poster on false
+                    "has_season_poster": bool(r[10]) and (
+                        ("season", r[9]) in overlaid or ("show", r[1]) not in overlaid),
                     "air_date": r[11],
                     "overview": r[12]})
     return out
@@ -206,6 +245,9 @@ def downloaded_youtube(conn, limit: int = YOUTUBE_MAX) -> List[Dict[str, Any]]:
 
 def read_all(conn, sees_movies: bool, sees_shows: bool, sees_youtube: bool,
              library_of: LibraryOf = None) -> Dict[str, Any]:
+    # titles added since the last pass get their names in the background
+    if display_titles.read_mode(conn):
+        display_titles.maybe_backfill()
     return {
         "genres": genre_names(conn) if (sees_movies or sees_shows) else {},
         "movies": owned_movies(conn, library_of) if sees_movies else [],

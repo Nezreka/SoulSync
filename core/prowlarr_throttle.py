@@ -43,6 +43,16 @@ WINDOW_SECONDS = 60.0
 _LOCK = threading.Lock()
 _TIMES: list = []            # reserved search times (monotonic), pruned to the window
 _COOLDOWN_UNTIL = [0.0]
+# one indexer that turned down a grab with a 429 rests on its own (wall clock,
+# so the settings page can say until when); the rest keep working
+_INDEXER_REST: Dict[int, float] = {}
+
+# a grab 429 is an indexer's download cap (per hour or per day), not a burst:
+# without a Retry-After it rests a while, never less than a minute or more
+# than a day
+DEFAULT_INDEXER_REST_SECONDS = 15 * 60
+_INDEXER_REST_MIN = 60.0
+_INDEXER_REST_MAX = 24 * 3600.0
 
 
 def _settings() -> tuple:
@@ -123,6 +133,72 @@ def note_rate_limited(retry_after: Any = None) -> None:
         _COOLDOWN_UNTIL[0] = max(_COOLDOWN_UNTIL[0], time.monotonic() + max(5.0, min(secs, 300.0)))
 
 
+def _retry_after_seconds(retry_after: Any) -> Optional[float]:
+    """Retry-After as seconds: a number, or an http date. None when absent."""
+    if retry_after is None or retry_after == '':
+        return None
+    try:
+        return float(retry_after)
+    except (TypeError, ValueError):
+        pass
+    try:
+        from email.utils import parsedate_to_datetime
+        when = parsedate_to_datetime(str(retry_after))
+        return when.timestamp() - time.time()
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
+
+
+def indexer_id_from_url(url: Any) -> Optional[int]:
+    """The Prowlarr indexer id in one of its download links
+    (``http://prowlarr:9696/12/download?apikey=…``), else None."""
+    from urllib.parse import parse_qs, urlparse
+    try:
+        parsed = urlparse(str(url or ''))
+    except ValueError:
+        return None
+    parts = [p for p in parsed.path.split('/') if p]
+    if len(parts) >= 2 and parts[-1].lower() == 'download' and parts[-2].isdigit():
+        return int(parts[-2])
+    for key in ('indexerId', 'indexerid', 'indexer_id'):
+        value = (parse_qs(parsed.query).get(key) or [''])[0]
+        if value.isdigit():
+            return int(value)
+    return None
+
+
+def note_indexer_rate_limited(indexer_id: Any, retry_after: Any = None) -> Optional[float]:
+    """One indexer said no more for now (a 429 on a grab or a search sent to
+    it alone): it rests, the others don't. Returns the rest in seconds."""
+    try:
+        key = int(indexer_id)
+    except (TypeError, ValueError):
+        return None
+    secs = _retry_after_seconds(retry_after)
+    if secs is None:
+        secs = DEFAULT_INDEXER_REST_SECONDS
+    secs = max(_INDEXER_REST_MIN, min(secs, _INDEXER_REST_MAX))
+    with _LOCK:
+        _INDEXER_REST[key] = max(_INDEXER_REST.get(key, 0.0), time.time() + secs)
+    return secs
+
+
+def resting_indexers() -> Dict[int, float]:
+    """indexer id -> the unix time it may be asked again, for the ones resting."""
+    now = time.time()
+    with _LOCK:
+        for key in [k for k, until in _INDEXER_REST.items() if until <= now]:
+            del _INDEXER_REST[key]
+        return dict(_INDEXER_REST)
+
+
+def is_indexer_resting(indexer_id: Any) -> bool:
+    try:
+        return int(indexer_id) in resting_indexers()
+    except (TypeError, ValueError):
+        return False
+
+
 def status() -> Dict[str, Any]:
     """Current budget usage, for the settings page and debug info."""
     min_gap, max_per_window = _settings()
@@ -137,6 +213,7 @@ def status() -> Dict[str, Any]:
         'searches_remaining': max(0, max_per_window - used) if max_per_window else None,
         'min_gap_seconds': min_gap,
         'cooldown_remaining': round(cooling, 1),
+        'resting_indexers': {str(k): int(v) for k, v in resting_indexers().items()},
     }
 
 
@@ -144,3 +221,4 @@ def _reset_for_tests() -> None:
     with _LOCK:
         _TIMES.clear()
         _COOLDOWN_UNTIL[0] = 0.0
+        _INDEXER_REST.clear()

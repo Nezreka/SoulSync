@@ -140,6 +140,11 @@ function PlaylistPage() {
   if (!p) return <NotFound what="Playlist" />;
 
   const yours = p.kind === 'yours';
+  // shared with you (core/playlists/collab.py): an editor changes the songs,
+  // a viewer plays it, only the owner renames, downloads or deletes it
+  const role = p.role ?? 'owner';
+  const owned = yours && role === 'owner';
+  const canEdit = yours && role !== 'viewer';
   const queue = playlistItems({ ...p, songs });
   const hidden = p.songs.filter((x) => x.unplayable === 'explicit').length;
   const missing = p.songs.length - p.playable_count - hidden;
@@ -224,7 +229,13 @@ function PlaylistPage() {
         <PlaylistCover playlist={p} size="hero" />
         <div className={m.plText}>
           <span className={m.plKicker}>
-            {yours ? 'Your playlist' : from ? `Mirrored from ${from}` : 'Mirrored playlist'}
+            {owned
+              ? 'Your playlist'
+              : yours
+                ? `Shared by ${p.shared_by ?? 'someone'}`
+                : from
+                  ? `Mirrored from ${from}`
+                  : 'Mirrored playlist'}
           </span>
           <h1 className={m.plTitle}>{p.name}</h1>
           {p.description ? <p className={m.plAbout}>{p.description}</p> : null}
@@ -261,7 +272,7 @@ function PlaylistPage() {
               <ShuffleIcon />
               Shuffle
             </button>
-            {p.songs.length ? (
+            {p.songs.length && (owned || !yours) ? (
               <DownloadButton
                 type="playlist"
                 id={`${yours ? 'user' : 'mirror'}:${p.id}`}
@@ -294,6 +305,7 @@ function PlaylistPage() {
                 <button
                   type="button"
                   className={m.plIconBtn}
+                  hidden={!owned}
                   aria-label="Edit"
                   title="Edit"
                   onClick={() => setDialog('edit')}
@@ -325,7 +337,7 @@ function PlaylistPage() {
                 >
                   <CopyIcon />
                 </button>
-                {!p.liked ? (
+                {!p.liked && owned ? (
                   <button
                     type="button"
                     className={m.plIconBtn}
@@ -375,9 +387,9 @@ function PlaylistPage() {
             showArt
             showAlbum
             onPlay={(i) => playAt(realIndex(i))}
-            onRemove={yours ? (i) => void remove(realIndex(i)) : undefined}
+            onRemove={canEdit ? (i) => void remove(realIndex(i)) : undefined}
             // dragging a filtered list would be guessing: only the whole list moves
-            onMove={yours && !needle ? (a, b) => void move(a, b) : undefined}
+            onMove={canEdit && !needle ? (a, b) => void move(a, b) : undefined}
           />
         ) : (
           <Empty title="Nothing matches">Try another word.</Empty>

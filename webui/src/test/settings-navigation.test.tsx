@@ -100,3 +100,22 @@ it('a pill is hidden on the side it is not for, unless it is the open one', () =
     document.body.removeAttribute('data-side');
   }
 });
+
+it('Connections shows MetaSync, Give back and Notifications on both sides (#2403, #2406)', () => {
+  const pills = () =>
+    [...document.querySelectorAll('[role="tablist"] [role="tab"]')]
+      .filter((pill) => pill.id.startsWith('stg-pill-'))
+      .map((pill) => pill.textContent);
+  const all = ['Servers and services', 'MetaSync', 'Give back', 'Notifications'];
+  act(() => nav.go('connections'));
+  expect(pills()).toEqual(all);
+  document.body.setAttribute('data-side', 'video');
+  try {
+    cleanup();
+    render(<SettingsPage tabs={{}} />);
+    act(() => nav.go('connections'));
+    expect(pills()).toEqual(all);
+  } finally {
+    document.body.removeAttribute('data-side');
+  }
+});

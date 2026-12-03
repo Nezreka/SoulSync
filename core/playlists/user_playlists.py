@@ -202,6 +202,8 @@ def _stored_tracks(db: Any, playlist_id: int) -> List[Dict[str, Any]]:
             # carried explicitly so a rewrite keeps each track's date added,
             # even a duplicate that shares another row's source_track_id
             'added_at': row.get('added_at'),
+            # and who put it there, for a shared playlist's faces
+            'added_by_profile_id': row.get('added_by_profile_id'),
         })
     return out
 
@@ -265,10 +267,22 @@ def create_playlist(db: Any, profile_id: int, name: Any, is_request_list: bool =
     return int(playlist_id)
 
 
-def list_playlists(db: Any, profile_id: int) -> List[Dict[str, Any]]:
-    """this profile's user playlists, newest edit first, for the picker."""
-    from core.playlists.naming import effective_mirrored_name
+def _editable_playlists(db: Any, profile_id: int) -> List[Dict[str, Any]]:
+    """this profile's user playlists plus the shared ones it may add songs to."""
+    from core.playlists import collab
     rows = [p for p in db.get_mirrored_playlists(profile_id=int(profile_id)) if is_user_playlist(p)]
+    for playlist, _role in collab.shared_with(db, profile_id, roles=(collab.EDITOR,)):
+        playlist['shared_role'] = collab.EDITOR
+        rows.append(playlist)
+    return rows
+
+
+def list_playlists(db: Any, profile_id: int) -> List[Dict[str, Any]]:
+    """this profile's user playlists, newest edit first, for the picker. the
+    shared ones it can edit come too, marked, so a song can go on them."""
+    from core.playlists.naming import effective_mirrored_name
+    rows = _editable_playlists(db, profile_id)
+    owners = _owner_names(db, {int(p.get('profile_id') or 1) for p in rows if p.get('shared_role')})
     rows.sort(key=lambda p: str(p.get('updated_at') or p.get('mirrored_at') or ''), reverse=True)
     # Liked Songs is pinned first, like every music app pins it
     rows.sort(key=lambda p: not is_liked_playlist(p))
@@ -281,7 +295,18 @@ def list_playlists(db: Any, profile_id: int) -> List[Dict[str, Any]]:
         # its own. without it the picker drew a letter where the page drew art.
         'cover_tiles': _cover_tiles(p.get('cover_tiles')),
         'liked': is_liked_playlist(p),
+        # someone else's playlist you can edit: whose it is
+        'shared': bool(p.get('shared_role')),
+        'owner_name': owners.get(int(p.get('profile_id') or 1)) if p.get('shared_role') else None,
     } for p in rows]
+
+
+def _owner_names(db: Any, ids) -> Dict[int, str]:
+    if not ids:
+        return {}
+    from core.playlists.collab import _profiles
+    with db._get_connection() as conn:
+        return {pid: f['name'] for pid, f in _profiles(conn, ids).items()}
 
 
 def _cover_tiles(raw: Any) -> List[str]:
@@ -303,11 +328,18 @@ def add_tracks(
     *,
     allow_duplicates: bool = False,
     prepend: bool = False,
+    actor: Optional[int] = None,
 ) -> Dict[str, Any]:
     """append tracks. a song already in the playlist is skipped and reported
     unless allow_duplicates, so the ui can ask "add anyway?". prepend puts
-    them at the top instead (Liked Songs: newest first)."""
+    them at the top instead (Liked Songs: newest first). actor is the
+    profile adding them: each row remembers it, and a shared playlist's
+    activity says so."""
     incoming = [t for t in (clean_track(r) for r in raw_tracks or []) if t]
+    by = _actor_id(actor)
+    if by is not None:
+        for track in incoming:
+            track['added_by_profile_id'] = by
     if not incoming:
         raise UserPlaylistError('No track to add')
     with _edit_lock:
@@ -325,6 +357,8 @@ def add_tracks(
             added.append(track)
         if added:
             _write(db, playlist, added + current if prepend else current + added)
+    if added and by is not None:
+        _log(db, playlist, by, 'added', len(added))
     return {
         'added': len(added),
         'duplicates': [{
@@ -338,6 +372,18 @@ def add_tracks(
     }
 
 
+def _actor_id(actor: Any) -> Optional[int]:
+    try:
+        return int(actor) if actor is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _log(db: Any, playlist: Dict[str, Any], actor: int, action: str, count: int = 1) -> None:
+    from core.playlists import collab
+    collab.log(db, playlist, actor, action, count=count)
+
+
 def replace_tracks(db: Any, playlist: Dict[str, Any], raw_tracks: Iterable[Any]) -> int:
     """the playlist becomes exactly these songs (a music app saving its
     edit). returns the new count."""
@@ -347,7 +393,43 @@ def replace_tracks(db: Any, playlist: Dict[str, Any], raw_tracks: Iterable[Any])
     return len(incoming)
 
 
-def remove_track(db: Any, playlist: Dict[str, Any], position: int) -> int:
+def add_exact_track(db: Any, playlist: Dict[str, Any], payload: Dict[str, Any]) -> Dict[str, Any]:
+    """append one exact soundcloud upload (core/wishlist/soundcloud_exact),
+    already identified: a manual match identify never redoes, carrying the
+    payload so a playlist sync wishlists that exact id. one row per upload,
+    keyed on source_track_id, not the loose track_key."""
+    track_id = str(payload.get('id') or '')
+    if not track_id:
+        raise UserPlaylistError('No track to add')
+    artists = payload.get('artists') or []
+    first = artists[0] if artists else {}
+    artist = first.get('name') if isinstance(first, dict) else str(first or '')
+    images = (payload.get('album') or {}).get('images') or []
+    image = images[0].get('url') if images and isinstance(images[0], dict) else None
+    with _edit_lock:
+        current = _stored_tracks(db, playlist['id'])
+        if any(str(t.get('source_track_id') or '') == track_id for t in current):
+            return {'added': False, 'already_present': True, 'track_count': len(current)}
+        current.append({
+            'track_name': str(payload.get('name') or ''),
+            'artist_name': artist or '',
+            'album_name': '',
+            'duration_ms': int(payload.get('duration_ms') or 0),
+            'image_url': image,
+            'source_track_id': track_id,
+            'extra_data': {
+                'discovered': True,
+                'manual_match': True,
+                'provider': 'soundcloud_exact',
+                'confidence': 1.0,
+                'matched_data': payload,
+            },
+        })
+        _write(db, playlist, current)
+    return {'added': True, 'already_present': False, 'track_count': len(current)}
+
+
+def remove_track(db: Any, playlist: Dict[str, Any], position: int, *, actor: Optional[int] = None) -> int:
     """drop the track at a 1-based position; returns the new count."""
     with _edit_lock:
         current = _stored_tracks(db, playlist['id'])
@@ -355,10 +437,13 @@ def remove_track(db: Any, playlist: Dict[str, Any], position: int) -> int:
             raise UserPlaylistError('That track is not in the playlist')
         del current[int(position) - 1]
         _write(db, playlist, current)
-        return len(current)
+    if _actor_id(actor) is not None:
+        _log(db, playlist, _actor_id(actor), 'removed', 1)
+    return len(current)
 
 
-def reorder_tracks(db: Any, playlist: Dict[str, Any], order: Iterable[Any]) -> None:
+def reorder_tracks(db: Any, playlist: Dict[str, Any], order: Iterable[Any], *,
+                   actor: Optional[int] = None) -> None:
     """order is every current 1-based position, each once, in the new order.
     a stale list (someone added a track since) is refused, not guessed at."""
     try:
@@ -370,9 +455,12 @@ def reorder_tracks(db: Any, playlist: Dict[str, Any], order: Iterable[Any]) -> N
         if sorted(positions) != list(range(1, len(current) + 1)):
             raise UserPlaylistError('The playlist changed, reload it and try again')
         _write(db, playlist, [current[p - 1] for p in positions])
+    if _actor_id(actor) is not None and positions != sorted(positions):
+        _log(db, playlist, _actor_id(actor), 'reordered')
 
 
-def remove_matching(db: Any, playlist: Dict[str, Any], raw_tracks: Iterable[Any]) -> Dict[str, Any]:
+def remove_matching(db: Any, playlist: Dict[str, Any], raw_tracks: Iterable[Any], *,
+                    actor: Optional[int] = None) -> Dict[str, Any]:
     """drop every row that is LIKELY one of these songs (track_key), for the
     picker's untick and for unliking. returns how many went."""
     keys = {track_key(t) for t in (clean_track(r) for r in raw_tracks or []) if t}
@@ -384,18 +472,19 @@ def remove_matching(db: Any, playlist: Dict[str, Any], raw_tracks: Iterable[Any]
         removed = len(current) - len(kept)
         if removed:
             _write(db, playlist, kept)
+    if removed and _actor_id(actor) is not None:
+        _log(db, playlist, _actor_id(actor), 'removed', removed)
     return {'removed': removed, 'track_count': len(kept)}
 
 
 def membership(db: Any, profile_id: int, raw_tracks: Iterable[Any]) -> Dict[str, Any]:
     """for the picker's ticks: how many of these songs each of the profile's
-    playlists already has. only playlists that have at least one are listed."""
+    playlists (and the shared ones it edits) already has. only playlists that
+    have at least one are listed."""
     keys = {track_key(t) for t in (clean_track(r) for r in raw_tracks or []) if t}
     counts: Dict[int, int] = {}
     if keys:
-        for p in db.get_mirrored_playlists(profile_id=int(profile_id)):
-            if not is_user_playlist(p):
-                continue
+        for p in _editable_playlists(db, profile_id):
             have = {track_key(t) for t in _stored_tracks(db, p['id'])}
             hit = len(keys & have)
             if hit:
@@ -427,7 +516,7 @@ def liked_playlist(db: Any, profile_id: int, *, create: bool = False) -> Optiona
 def like(db: Any, profile_id: int, raw_tracks: Iterable[Any]) -> Dict[str, Any]:
     """heart these songs. one already liked stays where it is."""
     playlist = liked_playlist(db, profile_id, create=True)
-    result = add_tracks(db, playlist, raw_tracks, prepend=True)
+    result = add_tracks(db, playlist, raw_tracks, prepend=True, actor=profile_id)
     return {'id': int(playlist['id']), 'added': result['added'], 'track_count': result['track_count']}
 
 
@@ -616,9 +705,13 @@ def set_description(db: Any, playlist: Dict[str, Any], description: Any) -> str:
 
 
 def duplicate_playlist(db: Any, playlist: Dict[str, Any], name: Any = None,
-                       *, base_dir: Optional[str] = None) -> Dict[str, Any]:
+                       *, base_dir: Optional[str] = None,
+                       profile_id: Optional[int] = None) -> Dict[str, Any]:
     """a full copy under a new id: tracks (with their identify matches),
-    cover and description. the copy is independent from here on."""
+    cover and description. the copy is independent from here on. profile_id
+    is who gets the copy (someone copying a playlist shared with them);
+    the owner when not given."""
+    owner = int(profile_id) if profile_id is not None else int(playlist.get('profile_id') or 1)
     if name is not None:
         new_name = clean_name(name)
     else:
@@ -627,8 +720,8 @@ def duplicate_playlist(db: Any, playlist: Dict[str, Any], name: Any = None,
             new_name = f"{new_name} (copy)"
         new_name = ' '.join(new_name.split())[:MAX_NAME_LENGTH]
     with _edit_lock:
-        new_id = create_playlist(db, int(playlist.get('profile_id') or 1), new_name)
-        new_playlist = db.get_mirrored_playlist(new_id, profile_id=playlist.get('profile_id'))
+        new_id = create_playlist(db, owner, new_name)
+        new_playlist = db.get_mirrored_playlist(new_id, profile_id=owner)
         if not new_playlist:
             raise RuntimeError('could not copy the playlist')
         # an uploaded cover points at the old playlist's serve endpoint, so

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 import threading
+import time
 from typing import List, Optional
 
 import requests as http_requests
@@ -472,6 +473,46 @@ class QBittorrentAdapter:
         if resp is not None and resp.status_code == 404:
             resp = self._call('POST', v4_path, data={'hashes': torrent_id})
         return bool(resp and resp.ok)
+
+    async def set_wanted_files(self, torrent_id: str, keep: List[str], *,
+                               only: bool = True) -> bool:
+        """``only``: download just ``keep`` (the rest is skipped). Otherwise
+        only switch ``keep`` back on, leaving every other file as it was."""
+        return await run_control(self._set_wanted_files_sync, torrent_id, keep, only)
+
+    def _set_wanted_files_sync(self, torrent_id: str, keep: List[str], only: bool) -> bool:
+        from core.downloads.torrent_file_pick import same_file
+        files = None
+        # a just-added torrent can list no files for a moment
+        for _ in range(10):
+            resp = self._call('GET', '/api/v2/torrents/files', params={'hash': torrent_id})
+            if resp is not None and resp.ok:
+                try:
+                    files = resp.json()
+                except ValueError:
+                    files = None
+            if files:
+                break
+            time.sleep(0.5)
+        if not files:
+            return False
+        on, off = [], []
+        for pos, f in enumerate(files):
+            index = f.get('index', pos)
+            wanted = any(same_file(f.get('name') or '', k) for k in keep)
+            if wanted and (only or f.get('priority') == 0):
+                on.append(index)
+            elif only and not wanted:
+                off.append(index)
+        if not any(same_file(f.get('name') or '', k) for f in files for k in keep):
+            return False
+        ok = True
+        for ids, prio in ((off, 0), (on, 1)):
+            if ids:
+                resp = self._call('POST', '/api/v2/torrents/filePrio', data={
+                    'hash': torrent_id, 'id': '|'.join(str(i) for i in ids), 'priority': prio})
+                ok = ok and bool(resp is not None and resp.ok)
+        return ok
 
     async def set_share_limits(self, torrent_id: str, ratio_limit: float,
                                seeding_time_limit: int) -> bool:

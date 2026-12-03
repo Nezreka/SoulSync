@@ -875,6 +875,23 @@
     color: #fff; transform: translateY(-1px);
 }
 
+/* what each variable means, folded under the chips */
+.automations-builder-view .variable-help {
+    margin-top: 6px; font-size: 11px; color: var(--text-3);
+}
+.automations-builder-view .variable-help summary {
+    cursor: pointer; width: max-content;
+}
+.automations-builder-view .variable-help dl {
+    display: grid; grid-template-columns: max-content 1fr; gap: 3px 10px;
+    margin: 6px 0 0; max-height: 180px; overflow-y: auto;
+}
+.automations-builder-view .variable-help dt {
+    font-family: 'SF Mono', ui-monospace, Menlo, Consolas, monospace;
+    color: rgba(var(--accent-light-rgb), 0.85);
+}
+.automations-builder-view .variable-help dd { margin: 0; }
+
 /* ── Families ──
    Sections were bare headers over a grid: no order, no organisation, and a
    collapsed one told you nothing. Same container chassis as the tools page's

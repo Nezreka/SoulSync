@@ -121,3 +121,61 @@ def test_missing_entry_is_a_404(client):
     r = client.delete('/api/quarantine/nope?siblings=1')
     assert r.status_code == 404
     assert r.get_json()['success'] is False
+
+
+# ── the review menu's "Delete all <group>": exactly the listed ids ──────────
+
+
+def test_listed_ids_go_and_nothing_else(client):
+    """The page confirms a count and sends those ids. An entry quarantined
+    after the confirm (here: not listed) must stay."""
+    for i in range(3):
+        _entry(client.quarantine_dir, f'2026_n{i}', 'Sly', f'Song {i}')
+    late = _entry(client.quarantine_dir, '2026_late', 'Sly', 'Song 9')
+
+    body = client.post('/api/quarantine/delete',
+                       json={'ids': ['2026_n0', '2026_n1', '2026_n2']}).get_json()
+    assert body == {'success': True, 'deleted': 3, 'missing': 0}
+    assert _ids(client) == {late}
+
+
+def test_an_id_already_gone_counts_as_missing(client):
+    _entry(client.quarantine_dir, '2026_here', 'Sly', 'Song')
+    body = client.post('/api/quarantine/delete',
+                       json={'ids': ['2026_here', '2026_gone']}).get_json()
+    assert body['deleted'] == 1 and body['missing'] == 1
+
+
+def test_an_id_is_never_a_path(client, tmp_path):
+    """The sidecar is <id>.json: an id with a separator must not reach a file
+    outside the quarantine folder."""
+    outside = tmp_path / 'config.json'
+    outside.write_text('{}')
+    body = client.post('/api/quarantine/delete',
+                       json={'ids': ['../config', '..', '', 7]}).get_json()
+    assert body['deleted'] == 0 and body['missing'] == 4
+    assert outside.exists()
+
+
+def test_ids_must_be_a_list(client):
+    r = client.post('/api/quarantine/delete', json={'ids': '2026_x'})
+    assert r.status_code == 400
+    assert client.post('/api/quarantine/delete').status_code == 400
+
+
+def test_a_big_delete_reads_the_folder_once(client, monkeypatch):
+    """one listing for the whole request: per-id lookups listed the folder
+    once per id, so deleting a few thousand read it a few thousand times."""
+    for i in range(5):
+        _entry(client.quarantine_dir, f'2026_b{i}', 'Sly', f'Song {i}')
+    calls = []
+    real = os.listdir
+    monkeypatch.setattr(os, 'listdir', lambda p: calls.append(p) or real(p))
+    body = client.post('/api/quarantine/delete',
+                       json={'ids': [f'2026_b{i}' for i in range(5)]}).get_json()
+    assert body == {'success': True, 'deleted': 5, 'missing': 0}
+    assert len(calls) == 1
+
+
+def test_a_body_that_is_not_an_object_is_a_400(client):
+    assert client.post('/api/quarantine/delete', json=['2026_x']).status_code == 400

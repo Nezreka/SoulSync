@@ -340,6 +340,8 @@ def _download_remote_artwork(
             if response.status_code != 200:
                 _note_fetch_failure(
                     asked, f"The site refused the download (HTTP {response.status_code}).")
+                if response.status_code in (404, 410):
+                    _gone_urls.add(asked)
                 return None
             content_type = str(response.headers.get("Content-Type") or "").lower()
             if not content_type.startswith("image/"):
@@ -608,6 +610,122 @@ def _folder_art_for_artist(conn, config_manager, artist_id: int) -> Optional[byt
     return None
 
 
+# remote art that answered 404 / 410: gone for good, not a hiccup (#2383)
+_gone_urls: set = set()
+
+
+def _forget_dead_image_url(conn, kind: str, entity_id: int, url: str) -> None:
+    """the stored picture will never load again: stop offering it, so the
+    provider walk runs and nothing claims the album has art it doesn't"""
+    table = {"artist": "lib2_artists", "album": "lib2_albums"}.get(kind)
+    if not table:
+        return
+    try:
+        conn.execute(f"UPDATE {table} SET image_url=NULL WHERE id=? AND image_url=?", (entity_id, url))
+        conn.commit()
+        logger.info("artwork: %s %s's stored picture is gone (%s), looking elsewhere", kind, entity_id, url)
+    except Exception as e:  # noqa: BLE001
+        logger.debug("could not clear dead image url (%s %s): %s", kind, entity_id, e)
+
+
+def _caa_release_group_art(conn, album_id: int, url: str) -> Optional[bytes]:
+    """a Cover Art Archive release with no art of its own (bootlegs often have
+    none): its release group's cover, when it has one. stored in place of the
+    dead link so the library and the next re-tag use it"""
+    import re as _re
+    m = _re.search(r"coverartarchive\.org/release/([0-9a-fA-F-]{36})", url)
+    if not m:
+        return None
+    try:
+        row = conn.execute("SELECT musicbrainz_release_group_id FROM lib2_albums WHERE id=?",
+                           (album_id,)).fetchone()
+        group = (row[0] if row else None) or None
+    except Exception:  # noqa: BLE001 - an older schema: ask musicbrainz
+        group = None
+    if not group:
+        try:
+            from core.musicbrainz_service import get_musicbrainz_service
+            group = get_musicbrainz_service().lookup_release_group(m.group(1))
+        except Exception as e:  # noqa: BLE001
+            logger.debug("release group lookup failed for %s: %s", m.group(1), e)
+            return None
+    if not group:
+        return None
+    group_url = f"https://coverartarchive.org/release-group/{group}/front-1200"
+    try:
+        data = _download_remote_artwork(group_url)
+    except Exception as e:  # noqa: BLE001
+        logger.debug("release group art failed (%s): %s", group_url, e)
+        return None
+    if data:
+        try:
+            conn.execute("UPDATE lib2_albums SET image_url=? WHERE id=? AND image_url=?", (group_url, album_id, url))
+            conn.commit()
+        except Exception as e:  # noqa: BLE001
+            logger.debug("could not store release group art url (%s): %s", album_id, e)
+    return data
+
+
+def _heal_media_server_cover(conn, album_id: int, url: str) -> Optional[bytes]:
+    """the media server's stored cover id is stale (navidrome gives an album a
+    new id when its tags change): find the album there again by title and
+    artist, store the new reference, fetch it (#2383)"""
+    try:
+        from core.media_server.engine import get_media_server_engine
+        client = get_media_server_engine().active_client()
+        finder = getattr(client, "find_album_cover_ref", None)
+        if not callable(finder):
+            return None
+        row = conn.execute(
+            "SELECT al.title, ar.name FROM lib2_albums al "
+            "LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id WHERE al.id=?", (album_id,)).fetchone()
+        if not row or not row[0]:
+            return None
+        fresh = finder(row[1] or "", row[0])
+        if not fresh or fresh == url:
+            return None
+        data = _media_server_image(client, fresh, "album", album_id)
+        if data:
+            conn.execute("UPDATE lib2_albums SET image_url=? WHERE id=? AND image_url=?", (fresh, album_id, url))
+            conn.commit()
+            logger.info("artwork: album %s's media server cover moved, now %s", album_id, fresh)
+        return data
+    except Exception as e:  # noqa: BLE001
+        logger.debug("media server cover heal failed (%s): %s", album_id, e)
+        return None
+
+
+def _media_server_image(client, url: str, kind: str, entity_id: int) -> Optional[bytes]:
+    """an image from the media server, or None. a subsonic server answers a
+    missing cover with 200 and an error body, so only an image counts"""
+    hook = getattr(client, "image_fetch_url", None)
+    if not callable(hook):
+        hook = getattr(client, "image_url", None)
+    absolute = hook(url) if callable(hook) else None
+    if not absolute or not str(absolute).startswith(("http://", "https://")):
+        return None
+    try:
+        import requests
+        response = requests.get(absolute, timeout=10, stream=True)  # the user's own media server
+        if response.status_code != 200:
+            return None
+        headers = getattr(response, "headers", None) or {}
+        if not str(headers.get("Content-Type") or "image/").lower().startswith("image/"):
+            # subsonic's "Artwork not found" (70) is a final answer
+            try:
+                err = ((response.json() or {}).get("subsonic-response") or {}).get("error") or {}
+                if str(err.get("code")) == "70":
+                    _gone_urls.add(url)
+            except Exception:  # noqa: BLE001 - an xml body, or no body: not sure, keep it
+                logger.debug("media server cover answer unreadable for %s", url)
+            return None
+        data = response.raw.read(MAX_REMOTE_ARTWORK_BYTES + 1, decode_content=True)
+        return data if data and len(data) <= MAX_REMOTE_ARTWORK_BYTES else None
+    except Exception as e:  # noqa: BLE001
+        logger.debug("media-server image fetch failed (%s %s): %s", kind, entity_id, e)
+        return None
+
+
 def _stored_image(conn, kind: str, entity_id: int) -> Optional[bytes]:
     """The picture the library already had for this row: a media server's own
     image (fetched through the configured server, token and all) or a
@@ -627,34 +745,36 @@ def _stored_image(conn, kind: str, entity_id: int) -> Optional[bytes]:
         return None
     if url.startswith("http") and _public_remote_artwork_url(url):
         try:
-            return _download_remote_artwork(url)
+            data = _download_remote_artwork(url)
         except Exception as e:  # noqa: BLE001
             logger.debug("stored image download failed (%s %s): %s", kind, entity_id, e)
             return None
+        if data or url not in _gone_urls:
+            return data
+        # gone for good (404): a cover art archive release with no art of
+        # its own may have its release group's; else stop offering the link
+        if kind == "album":
+            data = _caa_release_group_art(conn, entity_id, url)
+            if data:
+                return data
+        _forget_dead_image_url(conn, kind, entity_id, url)
+        return None
     try:
         from core.media_server.engine import get_media_server_engine
         client = get_media_server_engine().active_client()
-        # the server's own download address when it has one: image_url may
-        # be a link for the browser only (navidrome's cover proxy, #2293)
-        hook = getattr(client, "image_fetch_url", None)
-        if not callable(hook):
-            hook = getattr(client, "image_url", None)
-        absolute = hook(url) if callable(hook) else None
     except Exception as e:  # noqa: BLE001
-        logger.debug("media-server image url failed (%s %s): %s", kind, entity_id, e)
+        logger.debug("media-server client unavailable (%s %s): %s", kind, entity_id, e)
         return None
-    if not absolute or not absolute.startswith(("http://", "https://")):
-        return None
-    try:
-        import requests
-        response = requests.get(absolute, timeout=10, stream=True)  # the user's own media server
-        if response.status_code != 200:
-            return None
-        data = response.raw.read(MAX_REMOTE_ARTWORK_BYTES + 1, decode_content=True)
-        return data if data and len(data) <= MAX_REMOTE_ARTWORK_BYTES else None
-    except Exception as e:  # noqa: BLE001
-        logger.debug("media-server image fetch failed (%s %s): %s", kind, entity_id, e)
-        return None
+    # the server's own download address when it has one: image_url may be a
+    # link for the browser only (navidrome's cover proxy, #2293)
+    data = _media_server_image(client, url, kind, entity_id)
+    if data or kind != "album":
+        return data
+    # the stored cover id may be stale: find the album on the server again
+    data = _heal_media_server_cover(conn, entity_id, url)
+    if data is None and url in _gone_urls:
+        _forget_dead_image_url(conn, kind, entity_id, url)
+    return data
 
 
 def _provider_art_url(

@@ -1,6 +1,7 @@
 import requests
 from typing import Dict, List, Optional, Any
 from utils.logging_config import get_logger
+from core.outage import call as outage_call, guard_session
 from core.settings import config_manager
 import time
 from urllib.parse import quote
@@ -35,6 +36,7 @@ class ListenBrainzClient:
         self.session.headers.update({
             'User-Agent': 'SoulSync/1.0'
         })
+        guard_session(self.session, 'listenbrainz')
 
         if self.token:
             # Validate token and get username
@@ -138,6 +140,11 @@ class ListenBrainzClient:
             }
             if listen.get('album'):
                 track_metadata['release_name'] = listen['album']
+            # who sent it, and the ids that pin it to one recording when the
+            # caller knows them for sure
+            info = {k: v for k, v in (listen.get('additional_info') or {}).items() if v not in (None, '', [])}
+            info['submission_client'] = 'SoulSync'
+            track_metadata['additional_info'] = info
 
             payload_listens.append({
                 'listened_at': ts,
@@ -531,7 +538,7 @@ class ListenBrainzClient:
             if self.token:
                 headers['Authorization'] = f'Token {self.token}'
 
-            response = requests.get(url, headers=headers, params=params, timeout=10)
+            response = outage_call('listenbrainz', requests.get, url, headers=headers, params=params, timeout=10)
 
             if response.status_code == 200:
                 data = response.json()

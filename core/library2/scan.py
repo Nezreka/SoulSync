@@ -175,7 +175,8 @@ def _persist_missing_observation(
             conn.close()
 
 
-def _persist_verification_observation(conn, file_id: int, file_tags: Dict[str, Any]) -> None:
+def _persist_verification_observation(conn, file_id: int, file_tags: Dict[str, Any],
+                                      current: Any = ...) -> bool:
     """Adopt the file's own ``SOULSYNC_VERIFICATION`` tag into the catalogue.
 
     Every file the download pipeline finalizes gets this tag written
@@ -191,18 +192,29 @@ def _persist_verification_observation(conn, file_id: int, file_tags: Dict[str, A
     - a file without the tag never clears a status the catalogue already has;
     - ``human_verified`` is a person's decision and outranks any machine
       state stamped into the file, so it is never overwritten.
+
+    ``current`` is the stored status when the caller already read it. Returns
+    whether it wrote.
     """
     from core.matching.verification_status import ALL_STATUSES, HUMAN_VERIFIED
 
     status = str(file_tags.get("verification_status") or "").strip()
     if status not in ALL_STATUSES:
-        return
-    conn.execute(
+        return False
+    if current is not ...:
+        if (current or "") in (status, HUMAN_VERIFIED):
+            return False  # read first: a no-op update still takes the write lock
+    cur = conn.execute(
         """UPDATE lib2_track_files
               SET verification_status=?, updated_at=CURRENT_TIMESTAMP
             WHERE id=? AND COALESCE(verification_status,'') NOT IN (?, ?)""",
         (status, int(file_id), status, HUMAN_VERIFIED),
     )
+    return cur.rowcount > 0
+
+
+#: the quality columns a probe measures, in the order they're compared
+_QUALITY_COLUMNS = ("format", "bitrate", "sample_rate", "bit_depth", "size", "quality_tier")
 
 
 def _persist_present_observation(
@@ -218,59 +230,67 @@ def _persist_present_observation(
 ) -> Dict[str, bool]:
     """Persist one completed file observation in a short transaction.
 
-    Returns ``{"updated": ..., "recovered": ...}`` — whether the measured
-    quality columns were written, and whether this file came back from a
-    missing state.
+    Returns ``{"updated": ..., "recovered": ...}``: whether anything about the
+    file changed in the catalogue, and whether it came back from a missing
+    state.
+
+    everything is read before the first write, and a column is only written
+    when its value changes. a rescan of a file nobody touched writes nothing
+    and takes no write lock (an UPDATE that matches nothing still takes it).
 
     See ``_persist_missing_observation`` for why ``conn`` exists (PERF-10).
     """
-    from core.library2.tag_cache import persist_tag_cache
+    from core.library2.tag_cache import persist_tag_cache_changed
     from core.library2.track_files import set_file_state
+    from core.library2.validation import warm_finding_links
 
     owned = conn is None
     conn = database._get_connection() if owned else conn
     try:
         row = conn.execute(
-            "SELECT file_state FROM lib2_track_files WHERE id=?", (int(file_id),)
+            "SELECT file_state, missing_scan_count, missing_since, verification_status, "
+            f"{', '.join(_QUALITY_COLUMNS)} FROM lib2_track_files WHERE id=?", (int(file_id),)
         ).fetchone()
         if not row:
             return {"updated": False, "recovered": False}
+        row = dict(row)
+        warm_finding_links(conn)
+        changed = False
         recovered = row["file_state"] in ("missing_suspected", "missing_confirmed")
         if recovered:
             set_file_state(conn, int(file_id), "active")
-        conn.execute(
-            """UPDATE lib2_track_files
-                  SET missing_scan_count=0, missing_since=NULL
-                WHERE id=? AND (missing_scan_count<>0 OR missing_since IS NOT NULL)""",
-            (int(file_id),),
-        )
-        persist_tag_cache(conn, int(file_id), file_tags, source=source)
-        _persist_verification_observation(conn, int(file_id), file_tags)
-        if size is not None:
-            conn.execute('UPDATE lib2_track_files SET size=? WHERE id=?', (size, int(file_id)))
-        if quality is not None:
+            changed = True
+        if int(row["missing_scan_count"] or 0) != 0 or row["missing_since"] is not None:
             conn.execute(
-                """UPDATE lib2_track_files SET
-                       format = COALESCE(?, format),
-                       bitrate = COALESCE(?, bitrate),
-                       sample_rate = COALESCE(?, sample_rate),
-                       bit_depth = COALESCE(?, bit_depth),
-                       size = COALESCE(?, size),
-                       quality_tier = ?,
-                       updated_at = CURRENT_TIMESTAMP
-                   WHERE id = ?""",
-                (
-                    quality.format,
-                    quality.bitrate,
-                    quality.sample_rate,
-                    quality.bit_depth,
-                    size,
-                    tier,
-                    int(file_id),
-                ),
+                "UPDATE lib2_track_files SET missing_scan_count=0, missing_since=NULL WHERE id=?",
+                (int(file_id),),
             )
+            changed = True
+        changed |= persist_tag_cache_changed(conn, int(file_id), file_tags, source=source)[1]
+        changed |= _persist_verification_observation(conn, int(file_id), file_tags,
+                                                     row["verification_status"])
+        if quality is not None:
+            # same as the old COALESCE update: a measurement the probe didn't
+            # get keeps what was there, the tier is always the new one
+            new = {
+                "format": quality.format, "bitrate": quality.bitrate,
+                "sample_rate": quality.sample_rate, "bit_depth": quality.bit_depth,
+                "size": size,
+            }
+            want = {k: (row[k] if v is None else v) for k, v in new.items()}
+            want["quality_tier"] = tier
+            if any(want[k] != row[k] for k in _QUALITY_COLUMNS):
+                conn.execute(
+                    f"UPDATE lib2_track_files SET {', '.join(f'{k}=?' for k in _QUALITY_COLUMNS)}, "
+                    "updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                    (*[want[k] for k in _QUALITY_COLUMNS], int(file_id)),
+                )
+                changed = True
+        elif size is not None and size != row["size"]:
+            conn.execute('UPDATE lib2_track_files SET size=? WHERE id=?', (size, int(file_id)))
+            changed = True
         conn.commit()
-        return {"updated": quality is not None, "recovered": recovered}
+        return {"updated": changed, "recovered": recovered}
     finally:
         if owned:
             conn.close()
@@ -331,7 +351,8 @@ def rescan_files(
     minute apart are not the two scans the confirmation waits for. The next
     library scan confirms.
 
-    Returns a stats dict: ``scanned``/``updated`` for files that were there,
+    Returns a stats dict: ``scanned`` for files that were there, ``updated``
+    for the ones whose catalogue row changed (an unchanged file writes nothing),
     ``missing`` for paths that did not resolve, ``path_drift``/``path_repointed``
     for renames spotted and repaired, ``missing_suspected``/``missing_confirmed``
     for lifecycle transitions written, and ``recovered`` for files that came
@@ -424,11 +445,14 @@ def _flush_observations(database, pending, stats, presence=None,
     """
     if not pending:
         return
+    touched: List[int] = []
     with closing(database._get_connection()) as conn:
         for kind, track_id, payload in pending:
             if kind == "missing":
                 state, changed = _persist_missing_observation(
                     database, conn=conn, **payload)
+                if state:
+                    touched.append(int(payload["file_id"]))
                 if state:
                     stats[state] = stats.get(state, 0) + 1
                 if changed and state == "missing_confirmed":
@@ -438,14 +462,18 @@ def _flush_observations(database, pending, stats, presence=None,
                         confirmed.append(int(payload["file_id"]))
                 continue
             outcome = _persist_present_observation(database, conn=conn, **payload)
+            if outcome["updated"] or outcome["recovered"]:
+                touched.append(int(payload["file_id"]))
             if outcome["updated"]:
                 stats["updated"] += 1
             if outcome["recovered"]:
                 stats["recovered"] += 1
                 if presence is not None and track_id:
                     presence.append(int(track_id))
-    from core.library2.validation import notify_changes
-    notify_changes([payload['file_id'] for _, _, payload in pending])
+    if touched:
+        # only what changed: open pages refetch for every id they're told about
+        from core.library2.validation import notify_changes
+        notify_changes(touched)
     pending.clear()
 
 

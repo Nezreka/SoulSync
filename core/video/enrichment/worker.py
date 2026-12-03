@@ -13,11 +13,17 @@ import threading
 import time
 
 from utils.logging_config import get_logger
+from core.item_clock import ItemClock
+from utils.log_context import with_job
+from core.video.enrichment.match_guard import match_args
 
 logger = get_logger("video_enrichment.worker")
 
 
 class VideoEnrichmentWorker:
+    # timed, for the tasks view (core/item_clock.py)
+    current_item = ItemClock()
+
     def __init__(self, db, service, client, display_name=None, interval=2.0, retry_days=30):
         self.db = db
         self.service = service
@@ -110,6 +116,7 @@ class VideoEnrichmentWorker:
                 self.current_item = None
                 self._stop.wait(10.0)                # nothing to do — back off
 
+    @with_job("video-enrich", lambda self, *a, **k: getattr(self, "service", ""))
     def process_one(self) -> bool:
         """Process a single item. Returns True if one was processed."""
         if self.is_ratings:
@@ -129,8 +136,11 @@ class VideoEnrichmentWorker:
         try:
             # Prefer the provider id the server already gave us (enrich BY ID, no
             # re-search); the client falls back to a title/year search if it's None.
-            result = self.client.match(item["kind"], item["title"], item.get("year"),
-                                       known_id=item.get("known_id"))
+            # the row's own imdb/tvdb id and its file names' year go along, so
+            # a name search can't take the most popular title with that name
+            year, hints = match_args(item["kind"], item)
+            result = self.client.match(item["kind"], item["title"], year,
+                                       known_id=item.get("known_id"), **hints)
         except Exception:
             logger.exception("video enrichment %s match failed for %s", self.service, item["title"])
             self.stats["errors"] += 1

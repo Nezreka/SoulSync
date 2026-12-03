@@ -241,15 +241,28 @@ table in the credit kernel, the same for every caller:
 | Separator | Cuts | Kept whole by |
 |---|---|---|
 | `feat.`, `ft.`, `featuring`, a spaced lowercase `x`, `×`, `;`, a spaced `\|` or `/` | always | a provider list, the user's keep-whole name, or a name the context vouches for spanning it; a library row by the whole name is no proof (old name matches gave ghost rows ids) |
-| `,`, `&`, `+`, an unspaced `/` | when evidence makes up the pieces: a provider list, a name the context vouches for, an identified act, or (where the caller opts in, `min_runs`) library artists | anything that names the whole as one act |
-| a spelled-out `and`, `with`, `w/`, `vs.`, `pres.`, `meets` | only when every piece is an artist by evidence (a provider list, a vouched name, an identified act); a library row by a piece's name is none ("Penny and Sparrow" next to a solo "Penny") | as above |
+| `,`, `&`, `+`, an unspaced `/` | when evidence makes up the pieces: a provider list, a name the context vouches for, an identified act, or (where the caller opts in, `min_runs`) two library artists | anything that names the whole as one act |
+| a spelled-out `and`, `with`, `w/`, `vs.`, `pres.`, `meets` | only when every piece is an artist by evidence: a provider list on the track, a vouched name, a keep-whole name, or a library artist ("Penny and Sparrow" next to a solo "Penny" stays whole) | as above |
 | an unspaced `\|`, a capital `X`, `Λ` | never: part of the name ("M\|O\|O\|N", "Lil Nas X") | |
+
+A **library artist** is one the Library page lists: a release of its own on
+disk, a watch, or a wanted release of its own
+(`sql_util.library_index_member_sql`, the page's own rule). A row that only
+exists as a credit is none, and neither is an id on it: old splits left rows
+like "Penny" and "Sparrow", and a match by name gave some of them ids.
+Every automatic decision (the folder's first-listed rule, the release
+repair) asks `collab_artist.library_has_artist`, which is that rule. Split
+Artists only proposes from the library and splits what a provider list
+confirms, so an identified row may raise its proposal.
 
 A caller passes what it holds at the level it is: a provider's stored lists
 as `evidence`, names its own context vouches for (the download's artist) as
-`known`, the library's rows through `is_act` / `is_artist`. The catalogue's
-own track credits are library knowledge, never vouched names: they may be
-what an old split left, and would prove the very split they came from.
+`known`, library artists through `is_artist`, identified acts through
+`is_act`. The catalogue's own track credits are library knowledge, never
+vouched names: they may be what an old split left, and would prove the very
+split they came from. A track's contributor list says who plays on the
+track, never whose album it is ("Angus", "Julia Stone" on an Angus & Julia
+Stone song).
 
 ## Existing migration boundary
 

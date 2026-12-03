@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createSettingsStore } from '../settings-store';
 import { AppearanceTab } from './appearance-tab';
-import { MonitorSpecialsRow, VideoPagesCard } from './library-video-prefs';
+import { MonitorSpecialsRow, VideoPagesCard, VideoTitlesCard } from './library-video-prefs';
 import { videoDownloads } from './video-downloads';
 import { videoPrefs } from './video-prefs';
 
@@ -58,6 +58,7 @@ const section = () =>
   render(
     <>
       <VideoPagesCard />
+      <VideoTitlesCard />
       <MonitorSpecialsRow />
     </>,
   );
@@ -72,6 +73,8 @@ describe('Video pages and Monitor Specials', () => {
     expect(el('video-watch-region').closest('[data-stg-new="appearance"]')).not.toBeNull();
     const card = el('video-watch-region').closest('[data-video-only]')!;
     expect(card.textContent).toContain('Video pages');
+    // which title the library shows moved to Library > Naming (#2407)
+    expect(el('video-library-title')).toBeNull();
   });
 
   it('reads both configs the first time the Library tab is shown', async () => {
@@ -100,6 +103,26 @@ describe('Video pages and Monitor Specials', () => {
       watch_region: 'DE',
     });
     expect(shell.showToast).toHaveBeenCalledWith('Preferences saved', 'success');
+  });
+
+  it('which title the library shows (#2367): read first, then saved with the rest', async () => {
+    answers['GET /api/video/enrichment/config'] = {
+      billboard_autoplay: false,
+      watch_region: 'US',
+      library_title: 'FR',
+    };
+    section();
+    // unread, it can't post a default over what was saved
+    expect(el('video-library-title').disabled).toBe(true);
+    await act(() => videoPrefs.load());
+    expect(el('video-library-title').value).toBe('FR');
+    fireEvent.change(el('video-library-title'), { target: { value: 'original' } });
+    await waitFor(() => expect(posts('/api/video/enrichment/config')).toHaveLength(1));
+    expect(posts('/api/video/enrichment/config')[0]).toEqual({
+      billboard_autoplay: false,
+      watch_region: 'US',
+      library_title: 'original',
+    });
   });
 
   it('Monitor Specials posts its one key to the downloads config', async () => {

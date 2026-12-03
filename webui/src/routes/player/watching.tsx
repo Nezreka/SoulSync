@@ -19,6 +19,7 @@ import type { ProgressMeta } from './-player.types';
 import { clock } from './-engine/timeline';
 import { MEDIA_KIND, type ItemType } from './-engine/types';
 import { remoteImage } from './-lib/images';
+import { youtubeVideoHref } from './-lib/rails';
 import {
   playerSettingsQuery,
   togetherQuery,
@@ -139,7 +140,7 @@ function CinemaNowCard({
         : x.item_type === 'audiobook'
           ? `/player/audiobooks/${x.item_id}`
           : x.item_type === 'youtube'
-            ? '/player/youtube'
+            ? (youtubeVideoHref(x.item_id, x.meta.parent_id) ?? '/player/youtube')
             : null);
 
   return (
@@ -356,7 +357,7 @@ function SharedTitleCard({
             <button
               type="button"
               className={`${wp.glassBtn} ${wp.glassBtnPrimary}`}
-              onClick={() => playItems([item])}
+              onClick={() => playItems([item], 0, { from: 'saved' })}
             >
               <PlayIcon />
               Resume

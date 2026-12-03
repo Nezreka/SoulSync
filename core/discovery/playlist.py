@@ -182,6 +182,14 @@ def run_playlist_discovery_worker(playlists, automation_id=None, deps: PlaylistD
             deps.update_automation_progress(automation_id,
                 log_line=f'{len(undiscovered_tracks)} tracks to discover', log_type='info')
 
+            # apple's /lookup takes 50 ids a call: fetch the playlist's ids in
+            # one go so each track's direct match below is a cache read (#2377)
+            from core.discovery.direct_match import prefetch_direct_matches
+            prefetch_direct_matches(
+                source, discovery_source, use_spotify,
+                [t.get('source_track_id') for t in undiscovered_tracks],
+                fallback_client=itunes_client_instance)
+
             for i, track in enumerate(undiscovered_tracks):
                 # Check for cancellation
                 if automation_id and automation_id in deps.playlist_discovery_cancelled:

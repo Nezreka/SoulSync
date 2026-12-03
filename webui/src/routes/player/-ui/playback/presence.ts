@@ -135,6 +135,7 @@ export function usePlayerSync() {
       getEngine().configure({
         autoplayNext: s.autoplay_next,
         stillWatchingAfter: s.still_watching_after,
+        askResume: s.ask_resume ?? false,
       });
       getEngine().configureLevelling(levelPrefsFrom(s));
     }

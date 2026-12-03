@@ -301,6 +301,8 @@ _INDEXES = (
     "CREATE INDEX IF NOT EXISTS idx_lib2_albums_type ON lib2_albums(album_type)",
     "CREATE INDEX IF NOT EXISTS idx_lib2_albums_legacy ON lib2_albums(legacy_album_id)",
     "CREATE INDEX IF NOT EXISTS idx_lib2_albums_origin ON lib2_albums(origin)",
+    # the release calendar reads a window of days (core/library2/release_calendar)
+    "CREATE INDEX IF NOT EXISTS idx_lib2_albums_release_date ON lib2_albums(release_date)",
     # imports on the soulsync media server look the album up by these, once
     # per track inside the import transaction (album_grouping, side_effects):
     # unindexed that was a full table scan per downloaded track
@@ -1712,6 +1714,31 @@ def ensure_library_v2_schema(connection: Any, *, run_backfills: bool = True) -> 
     logger.debug("Library schema ensured")
 
 
+def repair_object_labels(cursor: Any) -> int:
+    """labels stored as a provider's object, qobuz's ``{'name': ..., 'id': ...}``
+    written as text: back to the name. scoped by the broken shape, so a healthy
+    library finds nothing"""
+    import ast
+    fixed = 0
+    for table in ("lib2_albums", "lib2_artists"):
+        try:
+            rows = cursor.execute(
+                f"SELECT id, label FROM {table} WHERE label LIKE '{{''name'':%'").fetchall()  # noqa: S608
+        except Exception:  # noqa: BLE001 - a table from before the column
+            continue
+        for row in rows:
+            row_id, raw = row[0], row[1]
+            try:
+                parsed = ast.literal_eval(raw)
+            except (ValueError, SyntaxError):
+                continue
+            name = parsed.get("name") if isinstance(parsed, dict) else None
+            name = name.strip() if isinstance(name, str) else ""
+            cursor.execute(f"UPDATE {table} SET label = ? WHERE id = ?", (name or None, row_id))  # noqa: S608
+            fixed += 1
+    return fixed
+
+
 def run_library_v2_backfills(connection: Any, *, commit: bool = False,
                              batch_size: int = 500,
                              progress: Optional[Callable[[str, int, int], None]] = None,
@@ -1748,6 +1775,16 @@ def run_library_v2_backfills(connection: Any, *, commit: bool = False,
     def _report(stage: str, done: int, total: int) -> None:
         if progress is not None:
             progress(stage, done, total)
+
+    if not _stopped():
+        try:
+            fixed = repair_object_labels(cursor)
+            stats["object_labels"] = fixed
+            if fixed:
+                logger.info("Repaired %d record labels stored as a provider object", fixed)
+            _commit()
+        except Exception as e:  # noqa: BLE001
+            logger.error("record label repair failed (will retry next start): %s", e)
 
     if not _stopped():
         try:

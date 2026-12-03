@@ -26,7 +26,10 @@ def artist_credit_list(entity: Any) -> Optional[List[Dict[str, str]]]:
     return out or None
 from urllib.parse import urljoin, urlsplit, urlunsplit
 from core.http_error_status import http_error_status
+from core.outage import get as outage_breaker, guard_session, is_paused_error
 from utils.logging_config import get_logger
+
+_UUID_RE = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
 
 logger = get_logger("musicbrainz_client")
 
@@ -149,6 +152,9 @@ def _int_setting(env_name: str, config_key: str, default: int) -> int:
 
 
 def _is_transient_musicbrainz_error(exc: Exception) -> bool:
+    # a paused musicbrainz fails at once. retrying it is the wait the pause saves
+    if is_paused_error(exc):
+        return False
     if isinstance(exc, MusicBrainzBusyError):
         return True
     if isinstance(exc, (requests.exceptions.ReadTimeout, requests.exceptions.Timeout, requests.exceptions.ConnectionError)):
@@ -311,6 +317,7 @@ class MusicBrainzClient:
             'User-Agent': self.user_agent,
             'Accept': 'application/json'
         })
+        guard_session(self.session, 'musicbrainz')
 
         self.read_timeout = _float_setting('SOULSYNC_MUSICBRAINZ_READ_TIMEOUT', 'musicbrainz.read_timeout', DEFAULT_READ_TIMEOUT)
         self.connect_timeout = _float_setting('SOULSYNC_MUSICBRAINZ_CONNECT_TIMEOUT', 'musicbrainz.connect_timeout', DEFAULT_CONNECT_TIMEOUT)
@@ -333,6 +340,8 @@ class MusicBrainzClient:
                 request_url = url
                 request_params = params
                 for redirect_count in range(MAX_REDIRECTS + 1):
+                    # a paused musicbrainz fails here, before the queue for a slot
+                    outage_breaker('musicbrainz').check()
                     with _adaptive_inflight if interval == 0 else nullcontext():
                         _wait_for_musicbrainz_slot(interval, base_url)
                         started = time.monotonic()
@@ -805,6 +814,23 @@ class MusicBrainzClient:
         except Exception as e:
             logger.error(f"Error browsing releases for recording {recording_mbid}: {e}")
             return []
+
+    def search_release_groups_by_artists(self, artist_mbids, first_date: str, last_date: str,
+                                         *, limit: int = 100, offset: int = 0) -> Dict[str, Any]:
+        """Albums, EPs and singles by any of ``artist_mbids`` first released
+        between two days (YYYY-MM-DD), one search for many artists (the music
+        release calendar). ``{count, release-groups}``; raises on a failed
+        request so a sweep can tell "nothing out" from "couldn't ask"."""
+        ids = [str(m).strip().lower() for m in (artist_mbids or []) if _UUID_RE.match(str(m).strip().lower())]
+        if not ids:
+            return {"count": 0, "release-groups": []}
+        query = (f"arid:({' OR '.join(ids)}) AND firstreleasedate:[{first_date} TO {last_date}] "
+                 "AND (primarytype:album OR primarytype:ep OR primarytype:single)")
+        response = self._get("/release-group", params={
+            "query": query, "fmt": "json", "limit": max(1, min(int(limit), 100)), "offset": max(0, int(offset))})
+        response.raise_for_status()
+        data = response.json() or {}
+        return {"count": int(data.get("count") or 0), "release-groups": data.get("release-groups") or []}
 
     def search_labels(self, label_name: str, limit: int = 10) -> List[Dict[str, Any]]:
         """Search record labels by name (labels feature). Each hit has `id`

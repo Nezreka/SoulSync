@@ -60,6 +60,22 @@ def _profile() -> int:
         return 1
 
 
+def _display_titles(db, lib_kind, items) -> None:
+    """each item's display_title, the name Settings picks to show (#2367).
+    title stays the server's: a grab searches with it"""
+    if not items:
+        return
+    kind = "show" if str(lib_kind).startswith("show") else "movie"
+    from core.video import display_titles
+    conn = db._get_connection()
+    try:
+        display_titles.annotate(conn, kind, items)
+    except Exception:   # noqa: BLE001 - the page loads with the server's titles
+        logger.debug("display titles failed", exc_info=True)
+    finally:
+        conn.close()
+
+
 def register_routes(bp):
     @bp.route("/library", methods=["GET"])
     def video_library():
@@ -89,8 +105,10 @@ def register_routes(bp):
                                 "pagination": {"page": 1, "total_pages": 1, "total_count": 0,
                                                "has_next": False, "has_prev": False}})
             if rating_capped(cap, lib_kind):
-                return jsonify(_capped_library(get_video_db(), cap, resolve_video_server()))
-            return jsonify(get_video_db().query_library(
+                capped = _capped_library(get_video_db(), cap, resolve_video_server())
+                _display_titles(get_video_db(), lib_kind, capped.get("items"))
+                return jsonify(capped)
+            out = get_video_db().query_library(
                 request.args.get("kind", "movies"),
                 search=request.args.get("search") or None,
                 letter=request.args.get("letter") or None,
@@ -104,7 +122,9 @@ def register_routes(bp):
                 watcher=current_watcher().rows,
                 # the video library its files sit in (#2029)
                 video_library=request.args.get("video_library") or None,
-            ))
+            )
+            _display_titles(get_video_db(), lib_kind, out.get("items"))
+            return jsonify(out)
         except Exception:
             logger.exception("Failed to query video library")
             return jsonify({"error": "Failed to load video library"}), 500

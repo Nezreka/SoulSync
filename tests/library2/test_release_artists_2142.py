@@ -422,7 +422,9 @@ def test_a_guest_credit_line_goes_to_its_lead_never_to_its_ghost(imported_conn):
 
 def test_a_band_named_like_a_list_still_gets_its_release(imported_conn):
     """the evidence that keeps a band whole moves its release: an identified
-    "Above & Beyond", a provider list crediting "Simon & Garfunkel" as one"""
+    "Above & Beyond". A track's contributor list is no evidence of whose
+    album it is, so "Simon & Garfunkel" credited as one on a track but known
+    nowhere as an act stays where it is filed"""
     from core.library2.release_artist_repair import rehome_track_lead_releases
     _artist(imported_conn, "Above & Beyond", spotify_id="sp-ab")
     bayer = _artist(imported_conn, "Andrew Bayer")
@@ -442,8 +444,50 @@ def test_a_band_named_like_a_list_still_gets_its_release(imported_conn):
     owners = dict(imported_conn.execute(
         "SELECT al.id, ar.name FROM lib2_albums al JOIN lib2_artists ar"
         " ON ar.id = al.primary_artist_id WHERE al.id IN (?, ?)", (first, second)).fetchall())
-    assert stats["albums_moved"] == 2
-    assert owners == {first: "Above & Beyond", second: "Simon & Garfunkel"}
+    assert stats["albums_moved"] == 1
+    assert owners == {first: "Above & Beyond", second: "Paul Simon"}
+
+
+@pytest.mark.parametrize("act,members,identified", [
+    ("Angus & Julia Stone", ["Angus", "Julia Stone"], True),
+    ("Jonathan Tyler & The Northern Lights", ["Jonathan Tyler", "The Northern Lights"], False),
+    ("Jess Gallo & Samson", ["Jess Gallo", "Samson"], False),
+])
+def test_an_act_its_members_are_listed_for_keeps_its_releases(imported_conn, act, members,
+                                                              identified):
+    """Nezreka's review of #2372, 1: Deezer lists the members on the tracks,
+    the files tag the act. A track's contributor list names who plays, not
+    whose album it is, and a whole-credit row only ever goes to an artist
+    the Library page lists: no new "Angus", nothing moves"""
+    from core.library2.release_artist_repair import plan_rehomes
+    act_id = _artist(imported_conn, act, **({"spotify_id": "sp-act"} if identified else {}))
+    album = _album(imported_conn, act_id, "An Album")
+    track = _track(imported_conn, album, "A Song", [(act_id, "primary")], album_artist_tag=act)
+    for pos, member in enumerate(members):
+        imported_conn.execute("INSERT INTO lib2_provider_credits(entity_type, entity_id, source,"
+                              " position, name, source_artist_id) VALUES('track', ?, 'deezer',"
+                              " ?, ?, ?)", (track, pos, member, f"dz{pos}"))
+    imported_conn.commit()
+    assert plan_rehomes(imported_conn) == []
+
+
+def test_an_alias_target_files_under_its_canonical_artist(imported_conn):
+    """Nezreka's review of #2372: a target that is an alias row files under
+    the artist it was folded into, not the alias"""
+    from core.library2.artist_aliases import link_artist_alias
+    from core.library2.release_artist_repair import rehome_track_lead_releases
+    real = _artist(imported_conn, "16BL")
+    alias = _artist(imported_conn, "Sixteen BL")
+    link_artist_alias(imported_conn, alias, real)
+    rampa = _artist(imported_conn, "Rampa")
+    split = _album(imported_conn, rampa, "Anjunadeep Open Air Prague")
+    _track(imported_conn, split, "Tell Me Are We", [(rampa, "primary")],
+           album_artist_tag="Sixteen BL")
+    imported_conn.commit()
+
+    rehome_track_lead_releases(imported_conn, fetch_snapshot=None)
+    assert imported_conn.execute("SELECT primary_artist_id FROM lib2_albums WHERE id=?",
+                                 (split,)).fetchone()[0] == real
 
 
 def test_the_start_runs_the_repair_every_time_after_the_import(legacy_db, imported_conn,

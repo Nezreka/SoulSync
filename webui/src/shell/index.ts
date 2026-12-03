@@ -37,6 +37,7 @@ import { installBuildCheck } from './build-check';
 import { patchChatMessages } from './chat-morph';
 import { refreshDiscoverInboxBadge, startDiscoverInboxBadge } from './discover-inbox-badge';
 import { installFeatures } from './features';
+import { initGuestSignIn } from './guest-signin';
 import {
   _handoffLibrarySearchToEnhancedSearch,
   _updateSidebarLibraryBreadcrumb,
@@ -66,9 +67,6 @@ import {
 import { installMyPermissions } from './my-permissions';
 import { initOidcOnlyAdmin, refreshOidcOnlySettingsStatus } from './oidc-only';
 import { initOidcAdminStatus, initOidcSignIn } from './oidc-signin';
-import './download-modal-library';
-import './library-switch';
-import './server-activity';
 import {
   closeDownloadOriginsModal,
   deleteSelectedOriginEntries,
@@ -79,7 +77,11 @@ import {
   toggleOriginEntry,
   toggleOriginGroup,
 } from './origin-history';
+import './download-modal-library';
+import './library-switch';
+import './server-activity';
 import { initPlexSignIn } from './plex-signin';
+import { initProxyLink } from './proxy-link';
 import {
   closeServiceSwitchModal,
   openServiceSwitchModal,
@@ -94,6 +96,7 @@ import {
   setWeatherPreview,
   weatherPreviewPresets,
 } from './sidebar-weather';
+import { installStepUp } from './step-up';
 import { closeTrackDetail, openTrackDetail } from './track-detail';
 import {
   closeWatchlistHistoryModal,
@@ -193,6 +196,10 @@ export const SHELL_WINDOW_EXPORTS = {
 Object.assign(window, SHELL_WINDOW_EXPORTS);
 // window.SoulSyncFeatures (#1909): what this profile chose to see
 installFeatures();
+// window.SoulSyncStepUp: confirm it's you before the big actions, then retry
+installStepUp();
+// once a profile is in: offer to link the auth proxy's name to it
+window.addEventListener('ss:webui-profile-context-changed', () => void initProxyLink());
 // a tab left open across a server update offers a reload (never forces one)
 installBuildCheck();
 // window.SoulSyncPerms (#2166): what this profile may do, from the server
@@ -204,6 +211,7 @@ initSidebarWeather();
 const onReady = () => {
   initWeatherPreviewSettings();
   void initPlexSignIn();
+  void initGuestSignIn();
   void initOidcSignIn();
   initOidcAdminStatus();
   initOidcOnlyAdmin();

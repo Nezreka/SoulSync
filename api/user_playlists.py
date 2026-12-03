@@ -8,14 +8,20 @@ mirrored-playlist routes, because a user playlist is a mirrored playlist.
 these are the owner's own lists, so every by-id route is scoped to the
 active profile, admin included: an admin adding a song from search should
 never land it in someone else's playlist.
+
+a playlist can be shared with other profiles (core/playlists/collab.py). the
+by-id routes ask the profile's role on it: songs need editor, everything
+else about the playlist needs the owner, and a profile with no role gets a
+404 exactly like a playlist that isn't there.
 """
 
 import os
 
-from flask import Blueprint, jsonify, request, send_file
+from flask import Blueprint, g, jsonify, request, send_file
 from core.connect.device_access import device_playback
 
 from core.playlists import auto_identify
+from core.playlists import collab
 from core.playlists import user_playlists as up
 from core.profile_context import get_current_profile_id
 from utils.logging_config import get_logger
@@ -48,6 +54,23 @@ def _own_user_playlist(database, playlist_id):
     a foreign or non-user playlist reads exactly like a missing one."""
     playlist = database.get_mirrored_playlist(playlist_id, profile_id=get_current_profile_id())
     return playlist if up.is_user_playlist(playlist) else None
+
+
+def _playlist_for(database, playlist_id, need):
+    """(playlist, role, None) when the active profile may do ``need`` ('read',
+    'edit' or 'own') on this user playlist, else (None, role, error response).
+    not a member: 404, like a missing playlist. a member without the role: 403."""
+    playlist = database.get_mirrored_playlist(playlist_id)
+    if not up.is_user_playlist(playlist):
+        return None, None, _not_found()
+    role = collab.role_of(database, playlist, get_current_profile_id())
+    if role is None:
+        return None, None, _not_found()
+    if not collab.allows(role, need):
+        message = ("Only the owner can change that" if need == 'own'
+                   else "You can play this playlist but not change it")
+        return None, role, (jsonify({"error": message, "role": role}), 403)
+    return playlist, role, None
 
 
 def _own_playlist_for_cover(database, playlist_id):
@@ -111,6 +134,7 @@ def create_user_playlist():
         if data.get('tracks'):
             result.update(up.add_tracks(
                 database, _own_user_playlist(database, playlist_id), data['tracks'],
+                actor=get_current_profile_id(),
             ))
             _identify_soon(playlist_id)
         return jsonify(result)
@@ -128,14 +152,15 @@ def add_user_playlist_tracks(playlist_id):
     data = request.get_json(silent=True) or {}
     try:
         database = get_database()
-        playlist = _own_user_playlist(database, playlist_id)
-        if not playlist:
-            return _not_found()
+        playlist, _role, refused = _playlist_for(database, playlist_id, 'edit')
+        if refused:
+            return refused
         tracks = data.get('tracks')
         if not isinstance(tracks, list):
             return jsonify({"error": "tracks must be a list"}), 400
         result = up.add_tracks(
             database, playlist, tracks, allow_duplicates=data.get('allow_duplicates') is True,
+            actor=get_current_profile_id(),
         )
         if result.get('added'):
             _identify_soon(playlist_id)
@@ -163,10 +188,11 @@ def remove_matching_user_playlist_tracks(playlist_id):
         return jsonify({"error": "tracks must be a list"}), 400
     try:
         database = get_database()
-        playlist = _own_user_playlist(database, playlist_id)
-        if not playlist:
-            return _not_found()
-        return jsonify({"success": True, **up.remove_matching(database, playlist, tracks)})
+        playlist, _role, refused = _playlist_for(database, playlist_id, 'edit')
+        if refused:
+            return refused
+        return jsonify({"success": True, **up.remove_matching(
+            database, playlist, tracks, actor=get_current_profile_id())})
     except up.UserPlaylistError as e:
         return jsonify({"error": str(e)}), 400
     except Exception as e:
@@ -260,10 +286,10 @@ def copy_mirror_to_user_playlist(mirror_id):
 def remove_user_playlist_track(playlist_id, position):
     try:
         database = get_database()
-        playlist = _own_user_playlist(database, playlist_id)
-        if not playlist:
-            return _not_found()
-        count = up.remove_track(database, playlist, position)
+        playlist, _role, refused = _playlist_for(database, playlist_id, 'edit')
+        if refused:
+            return refused
+        count = up.remove_track(database, playlist, position, actor=get_current_profile_id())
         return jsonify({"success": True, "track_count": count})
     except up.UserPlaylistError as e:
         return jsonify({"error": str(e)}), 400
@@ -278,13 +304,13 @@ def reorder_user_playlist(playlist_id):
     data = request.get_json(silent=True) or {}
     try:
         database = get_database()
-        playlist = _own_user_playlist(database, playlist_id)
-        if not playlist:
-            return _not_found()
+        playlist, _role, refused = _playlist_for(database, playlist_id, 'edit')
+        if refused:
+            return refused
         order = data.get('order')
         if not isinstance(order, list):
             return jsonify({"error": "order must be a list"}), 400
-        up.reorder_tracks(database, playlist, order)
+        up.reorder_tracks(database, playlist, order, actor=get_current_profile_id())
         return jsonify({"success": True})
     except up.UserPlaylistError as e:
         return jsonify({"error": str(e)}), 400
@@ -302,9 +328,9 @@ def update_user_playlist(playlist_id):
         return jsonify({"error": "Nothing to update"}), 400
     try:
         database = get_database()
-        playlist = _own_user_playlist(database, playlist_id)
-        if not playlist:
-            return _not_found()
+        playlist, _role, refused = _playlist_for(database, playlist_id, 'own')
+        if refused:
+            return refused
         description = up.set_description(database, playlist, data.get('description'))
         return jsonify({"success": True, "description": description})
     except up.UserPlaylistError as e:
@@ -317,14 +343,16 @@ def update_user_playlist(playlist_id):
 @bp.route('/api/user-playlists/<int:playlist_id>/duplicate', methods=['POST'])
 @requires("music.access")
 def duplicate_user_playlist(playlist_id):
+    """a copy of your own, or of one shared with you: the copy is yours."""
     data = request.get_json(silent=True) or {}
     try:
         database = get_database()
-        playlist = _own_user_playlist(database, playlist_id)
-        if not playlist:
-            return _not_found()
+        playlist, _role, refused = _playlist_for(database, playlist_id, 'read')
+        if refused:
+            return refused
         result = up.duplicate_playlist(
             database, playlist, data.get('name'), base_dir=_cover_base_dir(),
+            profile_id=get_current_profile_id(),
         )
         _identify_soon(result['id'])
         return jsonify({"success": True, **result})
@@ -422,3 +450,146 @@ def get_user_playlist_cover(playlist_id):
     except Exception as e:
         logger.error(f"Error serving cover for user playlist {playlist_id}: {e}")
         return jsonify({"error": "Failed to load cover"}), 500
+
+
+# ── sharing (core/playlists/collab.py) ───────────────────────────────────
+
+
+def _lists_other_profiles():
+    """may this viewer see who else is on the server? not a member in login
+    mode (#2162): there they add someone by typing the profile's name."""
+    try:
+        if bool(getattr(g, "is_admin", False)):
+            return True
+    except RuntimeError:
+        return True
+    try:
+        login_mode = bool(config_manager.get('security.require_login', False)) if config_manager else False
+    except Exception:  # noqa: BLE001 - can't tell, so don't list
+        return False
+    return not login_mode
+
+
+def _sharing_payload(database, playlist, role):
+    pid = get_current_profile_id()
+    out = {
+        "success": True,
+        "me": pid,
+        "role": role,
+        "refusal": collab.share_refusal(playlist),
+        "private_plays": bool(playlist.get('private_plays')),
+        **collab.members(database, playlist),
+        "activity": collab.recent_activity(database, playlist, viewer=pid),
+    }
+    if role == collab.OWNER and out["refusal"] is None:
+        listed = _lists_other_profiles()
+        out["lists_profiles"] = listed
+        out["candidates"] = collab.candidates(database, playlist) if listed else []
+    return out
+
+
+@bp.route('/api/user-playlists/<int:playlist_id>/members', methods=['GET'])
+@requires("music.access")
+def user_playlist_members(playlist_id):
+    """who has this playlist and what changed lately. anyone on it may look."""
+    try:
+        database = get_database()
+        playlist, role, refused = _playlist_for(database, playlist_id, 'read')
+        if refused:
+            return refused
+        return jsonify(_sharing_payload(database, playlist, role))
+    except Exception as e:
+        logger.error(f"Error reading members of user playlist {playlist_id}: {e}")
+        return jsonify({"error": "Failed to load who has this playlist"}), 500
+
+
+def _target_profile(database, data, listed):
+    """{profile_id} from the list, or {name} where the list is private (an id
+    there would let a member walk the ids to see who is on the server)."""
+    if listed and data.get('profile_id') is not None:
+        return data.get('profile_id')
+    name = str(data.get('name') or '').strip()
+    if not name:
+        return None
+    found = database.get_profile_by_name(name) if hasattr(database, 'get_profile_by_name') else None
+    return (found or {}).get('id')
+
+
+@bp.route('/api/user-playlists/<int:playlist_id>/members', methods=['POST'])
+@requires("music.access")
+def add_user_playlist_member(playlist_id):
+    """the owner adds a profile: {profile_id or name, role: editor|viewer}."""
+    data = request.get_json(silent=True) or {}
+    try:
+        database = get_database()
+        playlist, role, refused = _playlist_for(database, playlist_id, 'own')
+        if refused:
+            return refused
+        listed = _lists_other_profiles()
+        target = _target_profile(database, data, listed)
+        if target is None:
+            return jsonify({"error": "No profile by that name"}), 400
+        try:
+            collab.add_member(database, playlist, get_current_profile_id(), target,
+                              data.get('role') or collab.EDITOR)
+        except collab.NotAllowed:
+            raise
+        except collab.CollabError as e:
+            # where the profile list is private, a refusal mustn't say more
+            # about someone than "not by that name" does
+            if not listed:
+                return jsonify({"error": "No profile by that name"}), 400
+            raise e
+        return jsonify(_sharing_payload(database, playlist, role))
+    except collab.NotAllowed as e:
+        return jsonify({"error": str(e)}), 403
+    except collab.CollabError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        logger.error(f"Error sharing user playlist {playlist_id}: {e}")
+        return jsonify({"error": "Failed to share the playlist"}), 500
+
+
+@bp.route('/api/user-playlists/<int:playlist_id>/members/<int:member_id>', methods=['PATCH'])
+@requires("music.access")
+def set_user_playlist_member_role(playlist_id, member_id):
+    data = request.get_json(silent=True) or {}
+    try:
+        database = get_database()
+        playlist, role, refused = _playlist_for(database, playlist_id, 'own')
+        if refused:
+            return refused
+        collab.set_role(database, playlist, get_current_profile_id(), member_id, data.get('role'))
+        return jsonify(_sharing_payload(database, playlist, role))
+    except collab.NotAllowed as e:
+        return jsonify({"error": str(e)}), 403
+    except collab.CollabError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        logger.error(f"Error changing a member of user playlist {playlist_id}: {e}")
+        return jsonify({"error": "Failed to change their role"}), 500
+
+
+@bp.route('/api/user-playlists/<int:playlist_id>/members/<int:member_id>', methods=['DELETE'])
+@requires("music.access")
+def remove_user_playlist_member(playlist_id, member_id):
+    """the owner takes someone off. your own id is leaving."""
+    try:
+        database = get_database()
+        me = get_current_profile_id()
+        leaving = int(member_id) == int(me or 1)
+        playlist, role, refused = _playlist_for(database, playlist_id, 'read' if leaving else 'own')
+        if refused:
+            return refused
+        if not collab.remove_member(database, playlist, me, member_id):
+            return jsonify({"error": "That profile isn't on this playlist"}), 404
+        if leaving:
+            return jsonify({"success": True, "left": True})
+        return jsonify(_sharing_payload(database, playlist, role))
+    except collab.NotAllowed as e:
+        return jsonify({"error": str(e)}), 403
+    except collab.CollabError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        logger.error(f"Error removing a member of user playlist {playlist_id}: {e}")
+        return jsonify({"error": "Failed to update the playlist"}), 500

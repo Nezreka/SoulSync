@@ -10,15 +10,20 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
+import type { PlayItem } from '../-engine/types';
 import type { DownloadItemType } from '../-lib/downloads';
+import type { ShareItem } from '../-player.types';
 
+import { resumeFrom } from '../-engine/resume';
 import { GROUP_OF, offlineSettingsQuery, type GroupType } from '../-lib/offline';
 import { albumItems, bookItem, episodeItems, movieItem } from '../-lib/play-items';
+import { backdropUrl } from '../-lib/rails';
 import {
   addToWatchlist,
   albumQuery,
   booksQuery,
   movieDetailQuery,
+  progressLookupQuery,
   removeFromWatchlist,
   showDetailQuery,
   type InfoItemType,
@@ -34,14 +39,19 @@ import {
   MoreIcon,
   PlayIcon,
   PlusIcon,
+  SendIcon,
   ShuffleIcon,
   WatchlistIcon,
   XIcon,
 } from './icons';
 import { openItemInfo } from './item-info';
 import { openAddToPlaylist } from './music/add-to-playlist';
-import { getEngine, playItems } from './playback/use-player';
+import { StartOverIcon } from './playback/icons';
+import { getEngine, playFromStart, playItems } from './playback/use-player';
+import { openRateSheet, RATEABLE } from './ratings/rate-sheet';
 import { FlagIcon, ReportIssueDialog, type ReportTarget } from './report-issue';
+import { shareArtwork, SHAREABLE, useSocial } from './social/reactions';
+import { openSendSheet } from './social/send-store';
 import { inPlayer } from './trailer';
 
 export interface ContextMenuExtraAction {
@@ -99,6 +109,50 @@ export interface ContextMenuTarget {
   info?: { type: InfoItemType; id: string } | null;
   /** a page's own ⋯: its hero already plays, queues and keeps a watchlist */
   page?: boolean;
+  /** how far through it is (a card's progress line, 0 to 1) */
+  progress?: number;
+}
+
+/** what a target saves its place as (its progress row), when it's one thing that does */
+export function progressItemFor(target: ContextMenuTarget): { type: string; id: string } | null {
+  if (!target.id || target.page || target.owned === false) return null;
+  if (
+    target.kind === 'movie' ||
+    target.kind === 'episode' ||
+    target.kind === 'audiobook' ||
+    target.kind === 'youtube'
+  )
+    return { type: target.kind, id: target.id };
+  if (target.kind === 'podcast' && target.info?.type === 'podcast_episode')
+    return { type: 'podcast_episode', id: target.id };
+  return null;
+}
+
+/**
+ * "Play from beginning": only for something partway through (its card's
+ * progress line, or its saved place) that this menu can play
+ */
+export function offersFromStart(
+  target: ContextMenuTarget,
+  saved: { position_seconds?: number | null; finished?: boolean | null } | null | undefined,
+): boolean {
+  if (target.page || target.owned === false) return false;
+  const playable =
+    !!target.onPlay ||
+    target.kind === 'movie' ||
+    target.kind === 'show' ||
+    target.kind === 'audiobook';
+  if (!playable) return false;
+  const partway = target.progress !== undefined && target.progress > 0 && target.progress < 1;
+  return partway || resumeFrom(saved) !== null;
+}
+
+/** which play a "from beginning" applies to: that item, or a show's episode */
+function fromStartMatch(target: ContextMenuTarget): (item: PlayItem) => boolean {
+  const own = progressItemFor(target);
+  if (own) return (item) => item.type === own.type && String(item.id) === own.id;
+  if (target.kind === 'show') return (item) => item.type === 'episode';
+  return () => true;
 }
 
 /** the Info sheet's item for a menu target: its own, else its kind and id */
@@ -142,6 +196,7 @@ export function inferContextTargetFromCard(
     source?: { itemType: string; itemId: string };
     preview?: { kind: 'movie' | 'show'; id: number };
     play?: { kind: string; id?: number | string };
+    progress?: number;
   },
   opts?: {
     onOpen?: () => void;
@@ -239,6 +294,7 @@ export function inferContextTargetFromCard(
     downloadId,
     extraActions: opts?.extraActions,
     info,
+    progress: card.progress,
   };
 }
 
@@ -304,6 +360,14 @@ export function ContextMenuHost() {
   const qc = useQueryClient();
   const offline = useQuery({ ...offlineSettingsQuery(), retry: false });
   const downloadsOff = !!offline.data && !offline.data.allow_downloads && !offline.data.is_admin;
+  const social = useSocial();
+  // its saved place, for "Play from beginning"
+  const own = target ? progressItemFor(target) : null;
+  const saved = useQuery({
+    ...progressLookupQuery(own?.type ?? 'movie', own ? [own.id] : []),
+    enabled: !!own,
+  });
+  const savedRow = own ? saved.data?.[own.id] : undefined;
 
   useEffect(() => {
     const fn: Listener = (next) => {
@@ -384,7 +448,7 @@ export function ContextMenuHost() {
     }
     menu.style.left = `${Math.max(EDGE, Math.min(left, vw - w - EDGE))}px`;
     menu.style.top = `${Math.max(EDGE, Math.min(top, vh - h - EDGE))}px`;
-  }, [target, busyMsg, statusNote]);
+  }, [target, busyMsg, statusNote, savedRow]);
 
   useEffect(() => {
     if (target) menuItems(menuRef.current)[0]?.focus();
@@ -405,6 +469,8 @@ export function ContextMenuHost() {
         title={sheet.title}
         subtitle={sheet.subtitle}
         positionSec={sheet.positionSec}
+        part={sheet.part}
+        copies={sheet.copies}
         onClose={() => setSheet(null)}
       />
     )
@@ -578,6 +644,16 @@ export function ContextMenuHost() {
       keepOpen: true,
     });
   }
+  if (canPlayDirect && offersFromStart(target, savedRow)) {
+    const match = fromStartMatch(target);
+    items.push({
+      key: 'from-start',
+      label: 'Play from beginning',
+      icon: <StartOverIcon />,
+      run: () => playFromStart(match, () => runPlay(false)),
+      keepOpen: true,
+    });
+  }
   if (!target.page && isOwned && target.kind === 'album') {
     items.push({
       key: 'shuffle',
@@ -639,6 +715,25 @@ export function ContextMenuHost() {
           subtitle: target.subtitle ?? '',
           artwork: target.artwork ?? null,
         }),
+    });
+  }
+  const send = social && isOwned ? shareFor(target, info) : null;
+  if (send) {
+    items.push({
+      key: 'send',
+      label: 'Send to…',
+      icon: <SendIcon />,
+      run: () => openSendSheet({ item: send }),
+    });
+  }
+  // a title page has its own Rate with the main buttons: its ⋯ doesn't repeat it
+  const rate = social && !target.page ? rateFor(target, info) : null;
+  if (rate) {
+    items.push({
+      key: 'rate',
+      label: 'Rate…',
+      icon: <RateStarIcon />,
+      run: () => openRateSheet(rate),
     });
   }
   if (!isOwned && target.onRequest) {
@@ -800,6 +895,97 @@ export function ContextMenuHost() {
       )}
     </>
   );
+}
+
+/**
+ * a menu target as something to rate: a song or an album (same stars as
+ * the music apps), or anything else the player rates. the guest gets none
+ * (the menu only offers it with the social side on)
+ */
+export function rateFor(
+  target: ContextMenuTarget,
+  info: { type: InfoItemType; id: string } | null,
+): Parameters<typeof openRateSheet>[0] | null {
+  const kind =
+    target.kind === 'podcast'
+      ? info?.type === 'podcast_episode'
+        ? 'podcast_episode'
+        : null
+      : RATEABLE.has(target.kind)
+        ? target.kind
+        : null;
+  const id = kind === 'podcast_episode' ? info?.id : target.id;
+  if (!kind || !id || target.owned === false) return null;
+  // the music apps' ids and seasons are numbers; a menu's "5:2" season isn't one
+  if ((kind === 'track' || kind === 'album' || kind === 'season') && !/^\d+$/.test(id)) return null;
+  return {
+    kind: kind as Parameters<typeof openRateSheet>[0]['kind'],
+    id,
+    meta: {
+      title: target.title,
+      subtitle: target.subtitle ?? null,
+      artwork: shareArtwork(target.artwork),
+      href: target.href ?? undefined,
+    },
+  };
+}
+
+function RateStarIcon() {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 3.2l2.7 5.6 6.1.8-4.5 4.2 1.2 6.1L12 17l-5.5 2.9 1.2-6.1-4.5-4.2 6.1-.8z" />
+    </svg>
+  );
+}
+
+/** a menu target as something to send, when it can be sent */
+export function shareFor(
+  target: ContextMenuTarget,
+  info: { type: InfoItemType; id: string } | null,
+): ShareItem | null {
+  const kind =
+    target.kind === 'podcast'
+      ? info?.type === 'podcast_episode'
+        ? 'podcast_episode'
+        : null
+      : SHAREABLE.has(target.kind)
+        ? target.kind
+        : null;
+  const id = kind === 'podcast_episode' ? info?.id : target.id;
+  if (!kind || !id) return null;
+  const href = target.href ?? '';
+  const parent =
+    kind === 'episode'
+      ? href.match(/\/player\/tv\/(\d+)/)?.[1]
+      : kind === 'track'
+        ? href.match(/\/player\/music\/album\/(\d+)/)?.[1]
+        : kind === 'podcast_episode'
+          ? href.match(/\/player\/podcasts\/([^/?#]+)/)?.[1]
+          : kind === 'youtube'
+            ? href.match(/\/player\/youtube\/([^/?#]+)/)?.[1]
+            : undefined;
+  const wide =
+    (kind === 'movie' || kind === 'show') && /^\d+$/.test(id)
+      ? backdropUrl(kind, Number(id), 780)
+      : null;
+  return {
+    item_type: kind,
+    item_id: id,
+    title: target.title,
+    subtitle: target.subtitle ?? null,
+    artwork: shareArtwork(wide ?? target.artwork),
+    parent_id: parent ? decodeURIComponent(parent) : null,
+  };
 }
 
 function QueueIcon() {

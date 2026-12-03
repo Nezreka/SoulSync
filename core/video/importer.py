@@ -696,8 +696,21 @@ def run_import(dl: dict, src_path: str, *, fs: Any, prober: Callable | None = No
                 (recycle or fs.remove)(replace_path)
             except Exception:   # noqa: BLE001 - a failed pre-recycle falls through to copy error/manual import
                 pass
+        linked = False
         if move_mode:
             fs.move(src_path, dest["path"])
+        elif is_torrent and settings.get("torrent_hardlinks", True) and hasattr(fs, "link"):
+            # the library and the seeding torrent share one file on disk
+            # (radarr's hardlinks). safe because nothing writes into a library
+            # video in place: renames and moves keep the link. a link can't
+            # cross drives or every share: then it's a copy, as before.
+            try:
+                fs.link(src_path, dest["path"])
+                linked = True
+            except OSError as e:
+                logger.info("video import: couldn't hardlink %s (%s), copying it",
+                            os.path.basename(str(src_path)), e)
+                fs.copy(src_path, dest["path"])
         else:
             fs.copy(src_path, dest["path"])
         if settings.get("carry_subtitles", True):
@@ -715,6 +728,9 @@ def run_import(dl: dict, src_path: str, *, fs: Any, prober: Callable | None = No
         return {"status": "import_failed", "progress": 100.0, "error": "Import failed: " + str(e),
                 "dest_path": src_path}
 
+    if linked:
+        logger.info("video import: hardlinked %s into the library (the torrent seeds the same file)",
+                    os.path.basename(str(dest["path"])))
     patch = {"status": "completed", "progress": 100.0, "dest_path": dest["path"],
              "quality_label": plan.get("quality_label") or dl.get("quality_label"),
              # transient (underscore = stripped by update_video_download): lets the
@@ -820,6 +836,28 @@ def atomic_verified_copy(src: str, dst: str) -> None:
         raise
 
 
+def atomic_hardlink(src: str, dst: str) -> None:
+    """Hardlink ``src`` at ``dst``: the same file under a second name, no
+    bytes copied. Linked under a temp name then renamed, so an existing copy
+    at ``dst`` (an upgrade in place) is replaced in one step. Raises OSError
+    when the two can't share a file (different drives, a share or file
+    system without links); the caller copies instead."""
+    d = str(dst)
+    os.makedirs(os.path.dirname(d) or ".", exist_ok=True)
+    tmp = os.path.join(os.path.dirname(d) or ".",
+                       os.path.basename(d) + ".tmp." + uuid.uuid4().hex[:8])
+    os.link(str(src), tmp)
+    try:
+        ensure_accessible_mode(tmp)
+        os.replace(tmp, d)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def atomic_verified_move(src: str, dst: str) -> None:
     """Move with the same guarantees as ``atomic_verified_copy``.
 
@@ -867,6 +905,10 @@ class _RealFS:
     @staticmethod
     def move(src, dst):
         atomic_verified_move(src, dst)
+
+    @staticmethod
+    def link(src, dst):
+        atomic_hardlink(src, dst)
 
     @staticmethod
     def save_url(url, dst):

@@ -50,7 +50,12 @@ vi.mock('../../-player.api', () => ({
   playerSettingsQuery: () => ({
     queryKey: ['player-settings-test'],
     queryFn: async () => ({
-      settings: { share_activity: false, autoplay_next: true, still_watching_after: 3 },
+      settings: {
+        share_activity: false,
+        autoplay_next: true,
+        still_watching_after: 3,
+        ask_resume: true,
+      },
     }),
   }),
 }));
@@ -94,6 +99,15 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+describe("the profile's settings", () => {
+  it('hand the engine the ask resume or start over choice', async () => {
+    mount();
+    await waitFor(() =>
+      expect(engine.configure).toHaveBeenCalledWith(expect.objectContaining({ askResume: true })),
+    );
+  });
 });
 
 describe('the heartbeat', () => {

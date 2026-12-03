@@ -1,0 +1,47 @@
+manifestVersion: 1
+id: soulsync
+category: media
+name: SoulSync
+version: "3.7.0"
+tagline: Your music, movies and shows, found, tagged and filed
+description: >-
+  SoulSync keeps your library complete. Follow artists and shows, mirror your Spotify,
+  Tidal, Deezer and YouTube playlists, and it finds what's missing, downloads it, tags
+  it properly and files it where Plex, Jellyfin or Navidrome can see it.
+
+
+  Features:
+
+  - Music: watchlists, wishlists, playlist mirroring, daily mixes and discovery
+
+  - Downloads from Soulseek, HiFi, Tidal, Qobuz, Deezer, YouTube, usenet and torrents
+
+  - Clean tags and artwork from MusicBrainz, Spotify, Deezer and more
+
+  - Movies and shows with calendars, quality upgrades and subtitles
+
+  - Its own player app for phone and TV, with offline downloads
+
+  - Works with Plex, Jellyfin and Navidrome, or on its own
+
+
+  On Umbrel, music lands in Storage > Downloads > music, the same folder Navidrome reads,
+  so new albums show up there by themselves.
+developer: BoulderBadgeDad
+website: https://github.com/Nezreka/SoulSync
+dependencies: []
+repo: https://github.com/Nezreka/SoulSync
+support: https://github.com/Nezreka/SoulSync/issues
+port: 8108
+gallery:
+  - 1.jpg
+  - 2.jpg
+  - 3.jpg
+path: ""
+defaultUsername: ""
+defaultPassword: ""
+permissions:
+  - STORAGE_DOWNLOADS
+releaseNotes: ""
+submitter: BoulderBadgeDad
+submission: ""

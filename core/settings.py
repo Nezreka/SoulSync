@@ -649,6 +649,7 @@ class ConfigManager:
                 "hybrid_primary": "soulseek",  # Legacy: primary source for hybrid mode
                 "hybrid_secondary": "youtube",  # Legacy: fallback source for hybrid mode
                 "hybrid_order": [],  # Ordered list of sources for hybrid mode (overrides primary/secondary)
+                "album_hybrid_order": [],  # Whole albums: the same sources rearranged; empty = hybrid_order
                 "stream_source": "youtube",  # Options: "youtube" (instant, default), "active" (use download source; falls back to youtube if soulseek), "deezer_preview" (30s deezer clip, youtube when there is none)
                 # Album-bundle (torrent / usenet single-source) poll tuning.
                 # Downloader is polled every N seconds until the release
@@ -1478,6 +1479,13 @@ class ConfigManager:
         if getattr(self, '_batch_depth', 0) > 0:
             self._batch_dirty = True
             return
+
+        # the read-only library folders take effect the moment they're saved
+        try:
+            from core.library.read_only import reload_if_installed
+            reload_if_installed(self)
+        except Exception as e:  # noqa: BLE001 - the last folders stay guarded
+            logger.debug("read-only folders not reloaded: %s", e)
 
         # A session that could not READ the stored row must never WRITE
         # over it — the row probably still holds the user's real config.

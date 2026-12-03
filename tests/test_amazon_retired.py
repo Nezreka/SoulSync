@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from core.amazon_outage import amazon_enrichment_should_run, amazon_host_configured
+from core.amazon_client import amazon_enrichment_should_run, amazon_host_configured
 
 _ROOT = Path(__file__).resolve().parents[1]
 

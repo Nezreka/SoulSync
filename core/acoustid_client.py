@@ -67,6 +67,30 @@ ACOUSTID_ERROR_TOO_MANY_REQUESTS = 14
 # from 1 january 2027: a lookup without the user's own key (#2318)
 ACOUSTID_ERROR_USER_KEY_REQUIRED = acoustid_account.ACOUSTID_ERROR_USER_KEY_REQUIRED
 
+# a rate limited lookup tries again after these waits (seconds) before the
+# file is given up on. acoustid's limit is per second, so a short wait clears
+# it; every import used to go in unverified on the first refusal (#2390)
+RATE_LIMIT_RETRY_WAITS = (1.0, 2.0, 4.0)
+
+
+def is_rate_limited(response: Any) -> bool:
+    """an acoustid error answer that says slow down (code 14)."""
+    if not isinstance(response, dict) or response.get('status') == 'ok':
+        return False
+    err = response.get('error') if isinstance(response.get('error'), dict) else {}
+    try:
+        code = int(err.get('code') or 0)
+    except (TypeError, ValueError):
+        code = 0
+    message = str(err.get('message') or '').lower()
+    return code == ACOUSTID_ERROR_TOO_MANY_REQUESTS or 'rate limit' in message
+
+
+def _rate_limit_pause(seconds: float) -> None:
+    import random
+    import time
+    time.sleep(seconds + random.uniform(0, 0.5))
+
 
 def is_invalid_key_error(code: Any, message: Optional[str]) -> bool:
     """True when an AcoustID error means the API key itself was rejected.
@@ -481,18 +505,30 @@ class AcoustIDClient:
             # Try to get raw parsed JSON response first if pyacoustid supports parse_lookup_result,
             # so we can inspect error codes instead of losing them to pyacoustid's bare "status: error".
             raw_response = None
+            raw_lookup = None
             if user_key:
                 # pyacoustid can't send a user key, so the fingerprint is
                 # looked up here with both keys (#2318)
                 duration, fp = acoustid.fingerprint_file(audio_file)
-                raw_response = acoustid_account.lookup(fp, duration, self.api_key, user_key)
+
+                def raw_lookup():
+                    return acoustid_account.lookup(fp, duration, self.api_key, user_key)
             elif hasattr(acoustid, 'parse_lookup_result'):
-                try:
-                    raw_response = acoustid.match(self.api_key, audio_file, parse=False)
-                except (acoustid.NoBackendError, acoustid.FingerprintGenerationError):
-                    raise
-                except Exception:
-                    raw_response = None
+                def raw_lookup():
+                    try:
+                        return acoustid.match(self.api_key, audio_file, parse=False)
+                    except (acoustid.NoBackendError, acoustid.FingerprintGenerationError):
+                        raise
+                    except Exception:
+                        return None
+            if raw_lookup is not None:
+                raw_response = raw_lookup()
+                for wait in RATE_LIMIT_RETRY_WAITS:
+                    if not is_rate_limited(raw_response):
+                        break
+                    logger.info("AcoustID rate limit, trying again in %.0fs: %s", wait, audio_file)
+                    _rate_limit_pause(wait)
+                    raw_response = raw_lookup()
 
             if isinstance(raw_response, dict):
                 if raw_response.get('status') != 'ok':
@@ -513,7 +549,13 @@ class AcoustIDClient:
                             err_msg, err_code
                         )
                     elif 'rate' in err_msg.lower() or 'limit' in err_msg.lower() or err_code == ACOUSTID_ERROR_TOO_MANY_REQUESTS:
-                        logger.warning("Rate limited by AcoustID — will retry later: %s", err_msg)
+                        logger.warning(
+                            "AcoustID still rate limited after %d tries, this file is not checked now "
+                            "(the AcoustID Scanner checks it later): %s",
+                            len(RATE_LIMIT_RETRY_WAITS) + 1, err_msg)
+                        return {'status': 'error', 'recordings': [], 'invalid_key': False,
+                                'rate_limited': True,
+                                'error': f'AcoustID API error (code {err_code}): {err_msg}'}
                     return {'status': 'error', 'recordings': [], 'invalid_key': invalid,
                             'error': f'AcoustID API error (code {err_code}): {err_msg}'}
                 match_results = parse_lookup_with_duration(raw_response)
@@ -575,7 +617,8 @@ class AcoustIDClient:
             if invalid:
                 logger.error("AcoustID API key appears to be invalid — check your AcoustID settings")
             elif 'rate' in error_str or 'limit' in error_str:
-                logger.warning("Rate limited by AcoustID — will retry later")
+                logger.warning("Rate limited by AcoustID, this file is not checked now "
+                               "(the AcoustID Scanner checks it later)")
             return {'status': 'error', 'recordings': [], 'invalid_key': invalid,
                     'error': f'AcoustID API error: {e}'}
         except Exception as e:

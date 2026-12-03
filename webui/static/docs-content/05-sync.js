@@ -232,9 +232,28 @@ On Plex, an admin also gets **Tag in Plex**: it adds a mood (the playlist's name
 
 **Open editor** is also on a mirrored playlist and on its card in the source tab it came from. For a playlist that hasn't synced yet there is no server playlist to edit, so the editor shows each song next to the library track it will sync as instead. Swap any of them for another version you have (the extended mix over the radio edit), pick one for a song it didn't find, or mark one as *not this one* so the sync downloads it. Your picks are used when you sync.
 
+- **Your playlist's order goes to the server**: drag songs in one of **My Playlists**, or sort it (Title, Artist, **Shuffled** and the rest) and press **Save as playlist order**, then sync. In Reconcile mode the server playlist is put in that order too, songs added on the server stay at the end. A mirrored playlist does the same with its source's order, so a Spotify playlist that gets re-ordered comes out in the new order on the server after its next sync
 - **Adopt into My Playlists**: a playlist made on the server instead of in SoulSync offers to be adopted. It becomes one of your playlists under the same name, each track stays paired with the server track it came from (so a sync never drops one it can't match), and syncing it updates that same server playlist
 - Smart playlists, and any playlist the server won't let you edit, are never offered for adoption. The server builds those, so they stay as they are
 - On Jellyfin, a playlist SoulSync makes is private to the account it syncs as. To share one with everyone, open it in Jellyfin and turn on public there: later syncs update it in place and leave that alone. Playlists older versions made are public; change them the same way if you want them private
+
+## Shared playlists
+
+One of **My Playlists** can be shared with other profiles on this server. Open it and press **Share**, pick a profile and what they can do:
+
+- **Can edit**: they add, remove and reorder songs. The playlist shows up in their **My Playlists** and in the add-to-playlist picker
+- **Can play**: they play it, shuffle it and can keep a copy of their own (**Copy to My Playlists**)
+- Only you (the owner) rename it, change its cover, description and settings, sync it to your server or delete it. You can change anyone's role or take them off in **Share**
+- Each song shows a small face for who added it, and the line under the title says what changed last (**Sam added 3 songs**). Open it to see who's on it and the last few changes
+- Someone it was shared with can **Leave playlist** from its ⋯ menu or its card. Songs they added stay
+- If your profile is deleted, the playlist goes to the editor who joined first. With no editor, it goes with your profile
+- Mirrored playlists follow their source, so they can't be shared; copy one to My Playlists first. Liked Songs and request lists can't be shared either
+- A kids profile on a shared playlist doesn't see your explicit songs, and a profile with its own library plays its own copies, never yours
+- When login is required, a member can't see who else is on the server, so they add people by typing the profile name
+
+## Don't count plays from this playlist
+
+A switch in any playlist's **Settings** (yours or mirrored). Songs you play from that playlist in SoulSync's player stay out of your listening history, so they never reach your stats, Daily Mixes, recommendations, blends or Last.fm and ListenBrainz scrobbles. Good for a sleep playlist or the kids' songs. It works like a **Private session**, only for the one playlist, and it counts for everyone the playlist is shared with. Plays from a music app or the phone and TV app still count, because those don't say which playlist they came from
 
 ## Cover art
 
@@ -246,7 +265,7 @@ To put your own cover on any playlist (mirrored, yours, or a request list), open
 - **Restore original cover** (in the same menu, the **⋯** menu, or the playlist's **Settings**) puts the source's artwork back, and the next sync sends it to your server. A playlist with no source artwork goes back to its collage
 - A request list made from a playlist keeps that playlist's cover and its original
 
-Pick **Generate cover art** from a playlist card's **⋯** menu, or the **⋯** inside an open playlist. SoulSync reads the playlist's genres, mood and era from your library (and the playlist's name) and asks [Pollinations](https://pollinations.ai) for an image.
+Pick **Generate cover art** from a playlist card's **⋯** menu, or the **⋯** inside an open playlist. Two styles: **From the album art** (the default) is made right here from the playlist's own album covers, the four it uses most in a grid washed in their colour, at once, offline and with no mark. **AI image** reads the playlist's genres, mood and era from your library (and the playlist's name) and asks [Pollinations](https://pollinations.ai) for an image.
 
 - It opens as a preview. **Try another** paints it again in a different style; **Use this cover** keeps it
 - The playlist's name and where it's from ("Tidal playlist") go across the top. **Show name on cover** in the preview takes them off or puts them back without making a new image
@@ -265,6 +284,8 @@ Some playlists change on their own: a weekly chart, a discovery mix, a Beatport 
 - **Rotating keep played** in the cleaner's settings decides whether listening keeps a song. It is on by default. Turn it off and a song that left the playlist is removed however often you played it. Favourites, ratings and other playlists still keep it
 - **Rotating playlist wait** in the cleaner's settings is how long a song must be gone before it is removed. The default is one day, so a sync that came back short can't cost you files
 - Works on mirrored playlists and on **My Playlists**, where removing a song by hand counts as leaving. Request lists and Liked Songs can't be rotating
+- Personalized playlists (Daily Mixes, Hidden Gems, Time Machine and the rest) synced by the **Personalized playlist pipeline** automation: tick **Rotating** in that automation, and each playlist it syncs cleans up after itself the same way. One you imported into your mirrored playlists uses its own Settings switch instead
+- A song still in one of your personalized playlists is kept by it, rotating or not, so the cleaner's retention window never removes a song a mix is still playing you
 - Use **Reconcile** or **Replace** sync mode with Rotating. **Append only** keeps every song in the server playlist, and a song in a server playlist is kept while curation signals are on
 
 ## Bootlegs, edits and unofficial remixes
@@ -334,6 +355,8 @@ For non-Spotify playlists (YouTube, Tidal, Deezer links, files), tracks need to 
 3. SoulSync matches each track to official metadata — results are cached globally, so a track discovered once never needs re-matching
 4. **Sync** the playlist — only discovered tracks are included; unmatched tracks are skipped
 :::
+
+When the playlist comes from the same service as your metadata source, discovery skips the search and looks each track up by its own id: a **Deezer** playlist with Deezer as the source, a **Spotify** playlist with Spotify, and an **Apple Music** (iTunes link) playlist with iTunes. The id is the exact track, so the search can't miss it or pick the wrong version. Apple Music ids are looked up 50 at a time in your **Storefront country** (Settings → Connections → iTunes / Apple Music); a track that store doesn't carry falls back to the normal search.
 
 A track identification couldn't find is skipped by a download too. **Download Missing Tracks** says so first when some aren't identified: **Retry, then download** tries just those again (a lookup that failed earlier often works the second time) and carries on into the download, and **Download the rest** downloads what's identified now. **Sync & download** retries them on every run by itself.
 

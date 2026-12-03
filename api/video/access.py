@@ -397,6 +397,10 @@ def is_get_action(path: str, method: str) -> bool:
         return False
     if _p(path, GET_PREFIXES):
         return True
+    # following a person from their page is the watchlist's person follow:
+    # it wishes their new work, so it needs the same right
+    if path.startswith("/api/video/person/") and path.endswith("/follow"):
+        return True
     return path.startswith("/api/video/youtube/channel/") and path.endswith("/settings")
 
 

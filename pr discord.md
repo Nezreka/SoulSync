@@ -1,17 +1,19 @@
-**SoulSync 3.7.1 is out** :musical_note:
+**SoulSync 3.7.2 is out** :musical_note:
 
-**Live TV & DVR.** Connect HDHomeRun tuners, M3U/IPTV playlists and XMLTV guides with a shared HLS relay, timeshift pause/rewind buffer, and DVR recording rules that land straight in your library.
+**Ratings and reviews.** Half stars and reviews on anything the player plays, shared with your server: the server's score on title pages, spoilers blurred, replies and reactions. Rate sits beside Watchlist, and a quick "how was it?" shows at the credits.
 
-**Hardware transcoding, HLS VOD & Trickplay.** Real GPU probing (NVENC, VAAPI, QSV, VideoToolbox) with CPU fallback, segmented HLS VOD quality switching (Original down to 360p), automatic HDR tonemapping, chapter thumbnails, skip intro/recap/credits/commercials, and `.trickplay` seek previews.
+**The player.** Resume or Start over, YouTube watched bars and autoplay into the channel's next video, richer person pages, collections as their own Home and Guide rows, Report issue on title pages, and one music queue across your devices.
 
-**AI Subtitles & Music Analysis.** Dedicated Whisper subtitle queue, ffsubsync auto-sync and translation. Music gets waveforms, BPM/key, Sweet Fades, Sonic Radio and ReplayGain volume levelling everywhere.
+**Discover, Charts and News.** One row up top: your country's charts with how each song moved, music news matched to your artists, concerts near you, Further out, blocked genres, smarter mix recipes and a release calendar.
 
-**Player & Big-Library Speed.** Auto-play next episode/collection movie, Video Playlists, in-app trailers, two-way Plex/Jellyfin Continue Watching & watched sync, Live Channels & Playlists in search, Holiday Music in-season routing (#2332), and big SQLite index + cache speedups (~120-250ms Discover playlists).
+**Remote access behind CGNAT.** Settings > Devices says in plain words why the outside can't reach you, with guided Tailscale and Cloudflare Tunnel setup. The app now works remotely without waiting on Let's Encrypt.
 
-**SoulSync Player App 0.5.5.** Brings the HLS VOD quality picker, Trickplay scrub previews, real Live TV in the Guide, in-app trailers, Video Playlists, AI subtitles, watched offline auto-delete (#2340), Music Playlists hub overhaul, and TV D-pad Back-focus restoration to Android & Shield TV.
-Release 0.5.5: <https://github.com/Nezreka/soulsync-mobile-app/releases/tag/v0.5.5>
-Latest APK: <https://github.com/Nezreka/soulsync-mobile-app/releases/latest>
+**Backups, Tasks and Problems.** The whole server in one backup file with a checked restore, every background worker in one list with stuck detection, outside services that pause cleanly when they go down, and a Problems view in Help.
 
-**Downloads & Library.** Multiple download client instances with per-library routing (#2336), whole-album quality upgrades, Subsonic on-the-fly streaming (#2341), opt-in MusicBrainz/AcoustID give-back (#2335), native rating badges (#2327), and fixes across #2328 to #2344.
+**Security.** Confirm it's you for sensitive changes, your own API keys per profile, auth proxy profiles and OIDC sign-out. Sign-in can be turned on with the Guest profile around.
+
+**Library and downloads.** Coming from Lidarr, read-only library folders, shared playlists, a fix for rescans on every file read, hardlinked seeding torrents, and single songs from album torrents. Thanks @fuzzcrash (#2384) and @Beehtrix (#2394).
+
+**Fixes.** #2387 to #2411, including download clients per library (#2336), AcoustID keys (#2390, #2404, #2411), wrong movie matches and settings cleanups.
 
 Full notes on GitHub.

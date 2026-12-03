@@ -106,10 +106,21 @@ export type PlaylistPlayMode = 'play' | 'shuffle' | 'queue';
  * play / shuffle / queue a playlist's tracks. says what happened in a toast and
  * returns whether anything reached the player.
  */
+/** every row says which playlist it was started from, so the player can tell
+ *  the server (a playlist set to "don't count plays" keeps them out) */
+export function withPlayContext(
+  rows: Record<string, unknown>[],
+  playlistId: number | undefined,
+): Record<string, unknown>[] {
+  if (!playlistId) return rows;
+  return rows.map((row) => ({ ...row, play_context: { type: 'playlist', id: playlistId } }));
+}
+
 export async function playPlaylist(
   tracks: readonly PlaylistTrackLike[],
   name: string,
   mode: PlaylistPlayMode = 'play',
+  playlistId?: number,
 ): Promise<boolean> {
   if (mode !== 'queue' && typeof window.playTrackList !== 'function') {
     window.showToast?.('The player is not available on this page', 'error');
@@ -124,7 +135,8 @@ export async function playPlaylist(
     window.showToast?.('Could not check your library right now', 'error');
     return false;
   }
-  const rows = mode === 'shuffle' ? shuffled(res.rows) : res.rows;
+  const tagged = withPlayContext(res.rows, playlistId);
+  const rows = mode === 'shuffle' ? shuffled(tagged) : tagged;
   const waiting = rows.length - res.owned;
   if (mode === 'queue') {
     if (typeof window.addTracksToQueue === 'function') window.addTracksToQueue(rows);

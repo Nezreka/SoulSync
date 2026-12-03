@@ -624,3 +624,36 @@ a.fromName:hover {
     transition: none;
   }
 }
+
+/* resting: no input for a while as music plays. the controls fade, the
+   visual, the cover and the title stay; any input brings them back */
+.view .top,
+.view .seek,
+.view .transport,
+.view .panel,
+.view .meta > :not(.titles) {
+  transition: opacity 0.8s ease;
+}
+
+.view[data-resting='true'] {
+  cursor: none;
+}
+
+.view[data-resting='true'] .top,
+.view[data-resting='true'] .seek,
+.view[data-resting='true'] .transport,
+.view[data-resting='true'] .panel,
+.view[data-resting='true'] .meta > :not(.titles) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .view .top,
+  .view .seek,
+  .view .transport,
+  .view .panel,
+  .view .meta > :not(.titles) {
+    transition: none;
+  }
+}

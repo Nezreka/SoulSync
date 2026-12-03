@@ -61,6 +61,7 @@ import { ConcertsSection } from './concerts-section';
 import { DiscographyFilters } from './discography-filters';
 import { DiscographySection } from './discography-section';
 import { EnhancedView } from './enhanced-view';
+import { NewsSection } from './news-section';
 import { SimilarArtistsSection } from './similar-artists-section';
 
 const BUCKETS: DiscographyBucket[] = ['albums', 'eps', 'singles'];
@@ -569,6 +570,7 @@ export function ArtistDetailPage() {
             artistName={String(payload?.artist?.name || '')}
             mbid={String(payload?.artist?.musicbrainz_id || '')}
           />
+          <NewsSection artistName={String(payload?.artist?.name || '')} />
 
           <SimilarArtistsSection />
         </div>

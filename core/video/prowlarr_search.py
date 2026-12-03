@@ -112,7 +112,7 @@ def _as_int(v: Any) -> Optional[int]:
 
 
 # extra names one search may add (see build_strategies)
-_MAX_ALT_TITLES = 2
+_MAX_ALT_TITLES = 4   # english + original, and up to two regional names (#2367)
 
 
 def build_strategies(scope: str, title: Any, *, year: Any = None, season: Any = None,
@@ -128,8 +128,9 @@ def build_strategies(scope: str, title: Any, *, year: Any = None, season: Any = 
 
     ``alt_titles`` are the title's other names (TMDB's english name, the
     original-language one, #2021). Each adds ONE text search in the scene's
-    format, never another structured one (the ids already name the title), and
-    at most two are used, so a search costs at most two more requests."""
+    format, never another structured one (the ids already name the title).
+    search_titles hands at most two, or four with the regional names you
+    picked (#2367), so a search costs only a few more requests."""
     from core.video.slskd_search import build_query
     t = str(title or "").strip()
     scope = str(scope or "movie").lower()
@@ -192,6 +193,10 @@ def build_strategies(scope: str, title: Any, *, year: Any = None, season: Any = 
             extra.append(("imdbid", imdb))
         strat.append(("tvsearch", t, extra))
         strat.append(("search", build_query("season", t, season=season), []))
+        # the title alone, as the whole-show search sends it: a pack named the
+        # way its language names a season ("Saison 1", "Staffel 1") never
+        # matches "Title S01", and the evaluator keeps only this season (#2368)
+        strat.append(("search", t, []))
     else:   # series / whole show
         extra = []
         if tvdb:
@@ -211,6 +216,8 @@ def build_strategies(scope: str, title: Any, *, year: Any = None, season: Any = 
                             absolute=absolute, series_type=series_type)
         elif scope == "season":
             q = build_query("season", o, season=season)
+            strat.append(("search", q, []))
+            q = o   # and the name alone, as for the primary title
         elif scope == "movie":
             q = build_query("movie", o, year=year)
         else:

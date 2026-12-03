@@ -735,3 +735,52 @@ def test_route_access_for_the_new_routes():
     assert route_access("/api/video/subtitles/whisper/models/tiny", "DELETE") == ("admin", None)
     assert route_access("/api/video/subtitles/whisper/download/cancel", "POST") == ("admin", None)
     assert route_access("/api/video/subtitles/ai/jobs", "GET")[0] == "perm"
+
+
+# ── a gpu without int8_float16 runs the model on the gpu anyway ──
+
+def _fake_whisper(monkeypatch, refuse=()):
+    import sys
+    import types
+    from core.video.subtitles.ai import engine, hardware
+    asked = []
+
+    class _Model:
+        def __init__(self, model_dir, device, compute_type, **kw):
+            asked.append((device, compute_type))
+            if (device, compute_type) in refuse:
+                raise ValueError(f"Requested {compute_type} compute type, but the target device does not support it")
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=_Model))
+    monkeypatch.setattr(hardware, "detect", lambda: {"cuda": True})
+    engine.unload_model()
+    return engine, asked
+
+
+def test_a_gpu_without_int8_float16_takes_the_next_precision(monkeypatch):
+    engine, asked = _fake_whisper(monkeypatch, refuse={("cuda", "int8_float16")})
+    monkeypatch.setattr(engine, "_cuda_compute_types", lambda: list(engine.CUDA_COMPUTE_ORDER))
+    _model, device = engine.load_model("m")
+    assert device == "cuda" and asked == [("cuda", "int8_float16"), ("cuda", "float16")]
+    engine.unload_model()
+
+
+def test_only_what_the_card_supports_is_tried(monkeypatch):
+    import sys
+    import types
+    engine, asked = _fake_whisper(monkeypatch)
+    monkeypatch.setitem(sys.modules, "ctranslate2", types.SimpleNamespace(
+        get_supported_compute_types=lambda dev: {"float32", "int8", "int8_float32"}))
+    # an older card (no float16): int8 weights with float32 maths, on the gpu
+    assert engine._cuda_compute_types() == ["int8_float32", "int8", "float32"]
+    engine.load_model("m")
+    assert asked == [("cuda", "int8_float32")]
+    engine.unload_model()
+
+
+def test_no_gpu_precision_loads_the_cpu_takes_it(monkeypatch):
+    engine, asked = _fake_whisper(monkeypatch, refuse={("cuda", c) for c in ("int8_float16", "float16", "int8_float32", "int8", "float32")})
+    monkeypatch.setattr(engine, "_cuda_compute_types", lambda: list(engine.CUDA_COMPUTE_ORDER))
+    _model, device = engine.load_model("m")
+    assert device == "cpu" and asked[-1] == ("cpu", "int8") and len(asked) == 6
+    engine.unload_model()

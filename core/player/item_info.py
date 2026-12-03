@@ -611,6 +611,25 @@ def episode(item_id: Any, admin: bool) -> Info:
     return info
 
 
+def episode_context(item_id: Any) -> dict:
+    """{show_id, season_number, episode_number} of a library episode the
+    profile may watch"""
+    check("episode")
+    eid = _int_id(item_id)
+    db = _video_db()
+    conn = db._get_connection()
+    try:
+        e = _first(conn, "SELECT show_id, season_number, episode_number FROM episodes WHERE id = ?", (eid,))
+        s = _first(conn, "SELECT id, content_rating FROM shows WHERE id = ?", (e["show_id"],)) if e else None
+    finally:
+        conn.close()
+    if not e or not s:
+        raise Refused(404, "not_found", "That isn't in your library.")
+    _video_allowed(db, "show", s.get("content_rating"), int(s["id"]))
+    return {"show_id": int(s["id"]), "season_number": e.get("season_number"),
+            "episode_number": e.get("episode_number")}
+
+
 def home(item_id: Any, admin: bool) -> Info:
     check("home")
     from core.player import home_access

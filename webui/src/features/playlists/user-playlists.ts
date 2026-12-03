@@ -33,6 +33,10 @@ export interface UserPlaylistSummary {
   cover_tiles?: string[];
   /** the profile's Liked Songs, pinned first. */
   liked?: boolean;
+  /** someone else's playlist you can edit (shared with you) */
+  shared?: boolean;
+  /** whose it is, when shared */
+  owner_name?: string | null;
 }
 
 export interface AddTracksResult {
@@ -243,4 +247,96 @@ export async function setPlaylistCoverFromTrack(
 /** back to no cover: the views fall back to track art. */
 export async function clearPlaylistCover(playlistId: number): Promise<void> {
   await send(`/api/user-playlists/${playlistId}/cover`, { method: 'DELETE' });
+}
+
+// ── sharing (core/playlists/collab.py) ───────────────────────────────────
+
+/** what a profile may do on a playlist. owner: everything; editor: the
+ *  songs; viewer: play it. */
+export type PlaylistRole = 'owner' | 'editor' | 'viewer';
+
+export interface ProfileFace {
+  id: number;
+  name: string | null;
+  avatar_color?: string | null;
+  avatar_url?: string | null;
+}
+
+export interface PlaylistMember extends ProfileFace {
+  role: 'editor' | 'viewer';
+  joined_at?: string;
+}
+
+export interface PlaylistActivity {
+  actor_id: number | null;
+  actor: string | null;
+  actor_face?: ProfileFace | null;
+  action: string;
+  count: number;
+  /** "Sam added 3 songs", "You left" */
+  text: string;
+  at: string;
+}
+
+/** the share sheet's payload. candidates and lists_profiles are the owner's only. */
+export interface PlaylistSharing {
+  me?: number;
+  role: PlaylistRole;
+  /** why it can't be shared (a mirror, Liked Songs), or null */
+  refusal?: string | null;
+  owner: ProfileFace;
+  members: PlaylistMember[];
+  activity: PlaylistActivity[];
+  /** false in login mode for a member: they add people by name */
+  lists_profiles?: boolean;
+  candidates?: ProfileFace[];
+}
+
+/** a row's role on it: absent means it's yours (or an admin looking after it) */
+export function playlistRole(row: { my_role?: string | null } | null | undefined): PlaylistRole {
+  const role = row?.my_role;
+  return role === 'editor' || role === 'viewer' ? role : 'owner';
+}
+
+/** shared with you by someone else */
+export function isSharedWithMe(row: { my_role?: string | null } | null | undefined): boolean {
+  return playlistRole(row) !== 'owner';
+}
+
+export async function fetchPlaylistSharing(playlistId: number): Promise<PlaylistSharing> {
+  return send(`/api/user-playlists/${playlistId}/members`);
+}
+
+/** add someone: by id from the list, or by name where the list is private */
+export async function addPlaylistMember(
+  playlistId: number,
+  who: { profile_id: number } | { name: string },
+  role: 'editor' | 'viewer',
+): Promise<PlaylistSharing> {
+  return send(`/api/user-playlists/${playlistId}/members`, json('POST', { ...who, role }));
+}
+
+export async function setPlaylistMemberRole(
+  playlistId: number,
+  profileId: number,
+  role: 'editor' | 'viewer',
+): Promise<PlaylistSharing> {
+  return send(`/api/user-playlists/${playlistId}/members/${profileId}`, json('PATCH', { role }));
+}
+
+/** the owner takes someone off; your own id is leaving */
+export async function removePlaylistMember(
+  playlistId: number,
+  profileId: number,
+): Promise<PlaylistSharing & { left?: boolean }> {
+  return send(`/api/user-playlists/${playlistId}/members/${profileId}`, { method: 'DELETE' });
+}
+
+/** "don't count plays from this playlist": plays started from it stay out of
+ *  history, stats, taste and scrobbles. works on mirrors too. */
+export async function setPrivatePlays(playlistId: number, on: boolean): Promise<void> {
+  await send(
+    `/api/mirrored-playlists/${playlistId}/preferences`,
+    json('PATCH', { private_plays: on }),
+  );
 }

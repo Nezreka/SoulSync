@@ -46,6 +46,8 @@ import {
   chainUses,
   sourcesModel,
 } from '../sources-model';
+import { AlbumOrder } from './album-order';
+import { DownloadClients } from './download-clients';
 import {
   KIND_WORD,
   changeText,
@@ -455,6 +457,11 @@ export function SourcesView({
         </div>
       </div>
 
+      {/* whole albums can take the music sources in their own order */}
+      <div hidden={kind !== 'music'}>
+        <AlbumOrder store={store} music={state.music} />
+      </div>
+
       {/* where books come from, besides the order (DESIGN 3.3: from Library) */}
       <div hidden={kind !== 'audiobooks'} data-audiobook-options="">
         <SectionLabel title="Audiobook download options" hint="Only books use these" />
@@ -516,6 +523,9 @@ export function SourcesView({
           </Row>
         </More>
       </Card>
+
+      {/* more than one client, and which library goes where (#2336) */}
+      <DownloadClients onOpenDefault={(kind) => model.openModal(kind)} />
     </>
   );
 }

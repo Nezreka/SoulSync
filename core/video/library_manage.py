@@ -203,6 +203,21 @@ def _title_extras(db, kind: str, item_id: int) -> list:
     return extras.public(extras.title_extras(db, kind, item_id))
 
 
+def language_miss(profile: Dict[str, Any], languages: Any) -> Optional[list]:
+    """the profile's audio languages when a file has none of them, else None
+    (#2366). only when the profile asks for languages (prefer or require), and
+    only for a file whose tracks were read and named a language: an untagged
+    track says nothing, so it's never called a miss. 'pt-br' counts as 'pt'."""
+    mode = str((profile or {}).get("audio_language_mode") or "off").lower()
+    wanted = [str(c).lower() for c in ((profile or {}).get("audio_languages") or []) if c]
+    if mode not in ("prefer", "require") or not wanted or not languages:
+        return None
+    have = {str(c).lower().split("-")[0] for c in languages if c}
+    if not have or have & {w.split("-")[0] for w in wanted}:
+        return None
+    return wanted
+
+
 def movie_library(db, movie_id: int, *, disk: Optional[_Disk] = None,
                   watcher=None) -> Optional[Dict[str, Any]]:
     """the whole tab for one movie (every file gets the disk checks).
@@ -216,9 +231,11 @@ def movie_library(db, movie_id: int, *, disk: Optional[_Disk] = None,
     best = _best(files)
     for f in files:
         f["best"] = best is not None and f["id"] == best["id"]
-    cutoff = _profile(db, detail.get("quality_profile_id"))["profile"].get("cutoff_resolution")
+    profile = _profile(db, detail.get("quality_profile_id"))["profile"]
+    cutoff = profile.get("cutoff_resolution")
     for f in files:
         f["below_cutoff"] = bool(cutoff) and resolution_rank(f.get("resolution")) < resolution_rank(cutoff)
+        f["language_miss"] = language_miss(profile, f.get("audio_languages"))
     _attach_sources(db, "movie", ident.get("tmdb_id"), files)
     return {
         "kind": "movie", "id": movie_id, "title": ident.get("title"), "year": ident.get("year"),
@@ -399,6 +416,7 @@ def show_library(db, show_id: int, *, season: Optional[int] = None,
     cutoff = prof["profile"].get("cutoff_resolution")
     for f in all_files:
         f["below_cutoff"] = bool(cutoff) and resolution_rank(f.get("resolution")) < resolution_rank(cutoff)
+        f["language_miss"] = language_miss(prof["profile"], f.get("audio_languages"))
     for s_ in season_list:
         s_["below_cutoff"] = sum(1 for e in s_["episodes"] for f in e["files"] if f.get("below_cutoff"))
         s_["extra_copies"] = _extras(e["files"] for e in s_["episodes"])

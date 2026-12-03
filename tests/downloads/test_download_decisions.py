@@ -80,6 +80,9 @@ def env(monkeypatch):
     slsk = _Slsk()
     monkeypatch.setattr(validation, 'matching_engine', MusicMatchingEngine())
     monkeypatch.setattr(validation, 'download_orchestrator', _Orch(slsk))
+    # the alias rescue asks musicbrainz for an artist's other names; offline
+    # here, or one slow lookup holds a test past its 180s timeout on ci
+    monkeypatch.setattr(validation, '_artist_aliases', lambda _name: [])
     state = {'targets': [], 'fallback': True, 'max_q': 0, 'cap': 0}
     monkeypatch.setattr('core.quality.selection.load_profile_targets',
                         lambda: (state['targets'], state['fallback']))
@@ -351,6 +354,14 @@ def test_too_large(env):
     d = _decision_for(evaluate_candidates([huge], WANT, 'q'), huge)
     assert d.code == 'too_large'
     assert d.detail == '90 MB, over the 10 MB/min limit'
+
+
+def test_too_small_for_lossless(env):
+    # a "flac" of 238 s in 2 MB is 67 kbit/s: no real lossless file is that small
+    stub = _row(username='erin', size=2_000_000)
+    d = _decision_for(evaluate_candidates([stub], WANT, 'q'), stub)
+    assert d.code == 'too_small' and d.stage == 'quality'
+    assert d.detail.startswith('claims FLAC but its size is only 67 kbit/s')
 
 
 # ---------------------------------------------------------------------------

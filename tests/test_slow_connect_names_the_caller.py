@@ -17,8 +17,17 @@ def test_slow_connect_warning_names_the_caller_and_thread(tmp_path, monkeypatch)
     monkeypatch.setattr(mdb.logger, "warning", lambda msg, *a, **k: warned.append(msg % a))
 
     real_connect = sqlite3.connect
-    clock = iter([0.0, 0.001] + [0.5] * 50)
-    monkeypatch.setattr(mdb.time, "perf_counter", lambda: next(clock))
+    # only the job's own thread sees the fake clock: mdb.time is the time
+    # module, and a worker another test left running took these values
+    real_perf = mdb.time.perf_counter
+    ticks = iter([0.0, 0.001])
+
+    def clock():
+        if threading.current_thread().name != "watchlist-scan":
+            return real_perf()
+        return next(ticks, 0.5)
+
+    monkeypatch.setattr(mdb.time, "perf_counter", clock)
     monkeypatch.setattr(mdb.sqlite3, "connect", lambda *a, **k: real_connect(*a, **k))
 
     mdb.connection_pool.discard(db.database_path)   # a reused connection opens nothing, so nothing is slow

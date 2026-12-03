@@ -279,8 +279,8 @@ def _owner_named(conn: Any, tagged: str, album_id: int) -> str:
     they name no one artist. the credit kernel decides from what the library
     holds (``_credit_knowledge``): a credit line proven a list goes to its
     first artist, the folder's first-listed rule (#2240); a name evidence
-    calls one artist (no separator, a provider list, an identified act, the
-    user's keep-whole name) is the owner; a line nothing explains ("Marc
+    calls one artist (no separator, an identified act, the user's
+    keep-whole name) is the owner; a line nothing explains ("Marc
     Streitenfeld, Ben Frost") names no one, and the album stays where it is
     filed: an artist made from a credit line is the ghost #2153 stops"""
     from core.imports.compilation import is_various_artists_name
@@ -290,7 +290,7 @@ def _owner_named(conn: Any, tagged: str, album_id: int) -> str:
     lead = _credit_lead(conn, tagged, album_id)
     if lead:
         return lead
-    decision = decide_credit(tagged, **_credit_knowledge(conn, album_id))
+    decision = decide_credit(tagged, **_credit_knowledge(conn))
     return tagged if not decision.split and decision.via != "whole" else ""
 
 
@@ -310,6 +310,12 @@ def _whole_credit_proposal(conn, album, tagged, resolve_alias_group, find_artist
         return None
     if any(name_key(name) not in (name_key(artist_name), name_key(lead)) for name in tagged):
         return None  # the files name someone else: the track-lead rule decides those
+    # the row is dissolved into an artist the library holds (one the Library
+    # page lists), never into a new one or a leftover row: what the line
+    # names first may be a member a list happened to hold ("Angus" of
+    # Angus & Julia Stone)
+    if not _library_has(conn)(lead):
+        return None
     old_group = _old_group(conn, album, resolve_alias_group)
     if not _not_already_theirs(conn, lead, old_group, find_artist):
         return None
@@ -328,6 +334,10 @@ def _apply(conn: Any, proposal: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     conn.execute("SAVEPOINT rehome_release")
     try:
         target_id = _find_or_create_artist(conn, proposal["target"])
+        if target_id is not None:
+            # an alias row ("Marc Streitenfeld, Ben Frost" folded into its
+            # artist) files nothing: its canonical artist does (§40)
+            target_id = (resolve_alias_group(conn, int(target_id)) or [target_id])[0]
         if target_id is None or int(target_id) in old_group:
             conn.execute("ROLLBACK TO rehome_release")
             conn.execute("RELEASE rehome_release")
@@ -381,48 +391,31 @@ def rehome_track_lead_releases(
 
 
 def _library_has(conn: Any) -> Callable[[str], bool]:
-    def has(name: str) -> bool:
-        from core.library2.artist_lookup import artist_ids_named
-        return bool(artist_ids_named(conn, name))
-    return has
+    """the library's artists (the ones the Library page lists), on this connection"""
+    from core.imports.collab_artist import library_has_artist
+    return lambda name: library_has_artist(name, conn)
 
 
 def _credit_lead(conn: Any, credit: str, album_id: int) -> str:
     """the first artist of ``credit`` when it is a whole credit line, by the
     folder's first-listed rule (``credit_lead_artist``); '' when it is one
     artist's name (Earth, Wind & Fire). the repair has no context of its
-    own: what it knows is the catalogue, and it hands that over as what it
-    is. the provider credit lists stored for the album's tracks are
-    evidence; its artist rows are library knowledge (identified ones as
-    acts), never names a context vouches for: the old filing split credit
-    lines into rows ("Penny" and "Sparrow" on "Penny and Sparrow"'s track),
-    and as vouched names those would prove the very split they came from."""
+    own and decides whose album it is: it hands the kernel the library's
+    artists at their level (``_credit_knowledge``), never as names a context
+    vouches for, and no track's contributor list: that names who plays on a
+    track ("Angus", "Julia Stone"), not whose album it is"""
     from core.imports.collab_artist import credit_lead_artist
-    knowledge = _credit_knowledge(conn, album_id)
-    return credit_lead_artist(credit, (), knowledge["is_artist"], knowledge["is_act"],
-                              evidence=knowledge["evidence"])
+    knowledge = _credit_knowledge(conn)
+    return credit_lead_artist(credit, (), knowledge["is_artist"], knowledge["is_act"])
 
 
-def _credit_knowledge(conn: Any, album_id: int) -> Dict[str, Any]:
-    """what the library holds about an album's credits, at the level the
-    credit kernel takes it: the provider lists stored for its tracks as
-    evidence, identified artists as acts, artist rows as library artists"""
+def _credit_knowledge(conn: Any) -> Dict[str, Any]:
+    """what the library holds about whose album a release is, at the level
+    the credit kernel takes it: identified artists as acts, the Library
+    page's artists as library artists"""
     from core.imports.collab_artist import library_has_identified_artist
-    return {"evidence": album_credit_lists(conn, album_id),
-            "is_act": lambda name: library_has_identified_artist(name, conn),
+    return {"is_act": lambda name: library_has_identified_artist(name, conn),
             "is_artist": _library_has(conn)}
-
-
-def album_credit_lists(conn: Any, album_id: int) -> List[Any]:
-    """the provider credit lists stored for an album's tracks, most trusted
-    first per track (``stored_track_credits`` without the catalogue's own)"""
-    from core.matching.artist_credit import stored_track_credits
-    lists: List[Any] = []
-    for (track_id,) in conn.execute("SELECT id FROM lib2_tracks WHERE album_id=?",
-                                    (int(album_id),)).fetchall():
-        lists.extend(e for e in stored_track_credits(conn, track_id)
-                     if not e[0].endswith(":split"))
-    return lists
 
 
 __all__ = ["plan_rehomes", "rehome_track_lead_releases"]

@@ -46,6 +46,45 @@ def player_up_next(item_type: str, item_id: int):
     return jsonify({"success": True, **res})
 
 
+def _youtube_capped() -> bool:
+    """a rating cap keeps youtube from playing on by itself: a video has no
+    rating to hold it to, so kids fail closed (the same rule as api/video/kids)"""
+    from api.video.kids import VideoCap, video_cap
+    cap = video_cap()
+    if cap is None:
+        return False
+    return not (isinstance(cap, VideoCap) and cap.movie is None and cap.show is None)
+
+
+@bp.route("/api/player/up-next/youtube/<video_id>", methods=["GET"])
+@device_playback
+@requires_any(*VIDEO_SECTIONS)
+def player_up_next_youtube(video_id: str):
+    """the next video in this one's channel for this profile (core/player/youtube.up_next)"""
+    from core.player import playable
+    from core.player import progress
+    from core.player import youtube as YT
+    try:
+        playable.check("youtube")
+    except playable.Refused as exc:
+        return jsonify({"success": False, "error": exc.message}), exc.status
+    if not video_id or len(video_id) > 64:
+        return jsonify({"success": False, "error": "unknown video"}), 400
+    if _youtube_capped():
+        return jsonify({"success": True, "reason": "none", "items": []})
+    try:
+        limit = int(request.args.get("limit", 20))
+    except (TypeError, ValueError):
+        limit = 20
+    watched = progress.finished_ids(_pdb(), _pid(), "youtube")
+    conn = _vdb()._get_connection()
+    try:
+        res = YT.up_next(conn, video_id, watched, limit=limit)
+    finally:
+        conn.close()
+    return jsonify({"success": True, **res})
+
+
 # ── Video Playlists CRUD ─────────────────────────────────────────────────
 
 @bp.route("/api/player/video-playlists", methods=["GET"])

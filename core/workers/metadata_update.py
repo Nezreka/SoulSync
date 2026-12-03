@@ -29,8 +29,12 @@ def init(state):
 class WebMetadataUpdateWorker:
     """Web-based metadata update worker - EXACT port of dashboard.py MetadataUpdateWorker"""
 
-    def __init__(self, artists, media_client, spotify_client, server_type, refresh_interval_days=30):
+    def __init__(self, artists, media_client, spotify_client, server_type, refresh_interval_days=30,
+                 photo_source='hd'):
         self.artists = artists
+        # which artist photo goes first: 'hd' (fanart.tv, TheAudioDB, Deezer,
+        # #1957) or 'spotify' (what it was before #1957). the other is the fallback
+        self.photo_source = 'spotify' if photo_source == 'spotify' else 'hd'
         self.media_client = media_client  # Can be plex_client or jellyfin_client
         self.spotify_client = spotify_client
         self.server_type = server_type  # "plex" or "jellyfin"
@@ -293,9 +297,13 @@ class WebMetadataUpdateWorker:
             # HD artwork first (#1957): a big square photo and a wide background
             # from fanart.tv / TheAudioDB / Deezer, tied to the artist by id.
             # Spotify's 640px square stays the photo fallback below.
-            if needs_photo or needs_background:
+            # with Spotify first, the HD pass only does the background here; the
+            # photo comes from Spotify below and HD is its fallback
+            photo_source = getattr(self, 'photo_source', 'hd')
+            hd_photo = needs_photo and (photo_source == 'hd' or self.spotify_client is None)
+            if hd_photo or needs_background:
                 photo_done, art_changes = self._apply_hd_artwork(
-                    artist, db_artist, needs_photo, needs_background)
+                    artist, db_artist, hd_photo, needs_background)
                 changes_made += art_changes
                 if photo_done:
                     needs_photo = False
@@ -359,11 +367,16 @@ class WebMetadataUpdateWorker:
 
                     spotify_artist = best_match
 
-            # Update photo (always from Spotify — DB only has media server paths)
+            # Update photo from Spotify (DB only has media server paths)
             if needs_photo and spotify_artist:
                 photo_updated = self.update_artist_photo(artist, spotify_artist)
                 if photo_updated:
                     changes_made.append("photo")
+                    needs_photo = False
+            if needs_photo and getattr(self, 'photo_source', 'hd') == 'spotify':
+                # Spotify first had nothing: the HD sources are the fallback
+                photo_done, art_changes = self._apply_hd_artwork(artist, db_artist, True, False)
+                changes_made += art_changes
 
             # Update genres — use DB if available, otherwise Spotify
             if needs_genres:

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { EngineDeps, Playable, SavedPosition, TrackPick } from './engine';
 import type { Tracks } from './tracks';
@@ -541,6 +541,40 @@ describe('louder than full, and audio sync', () => {
     await t.flush();
     expect(asked.at(-1)).toBe(0);
   });
+
+  it('audio sync is kept per file: another copy of the same movie starts at 0', async () => {
+    const asked: { part?: string; delay?: number }[] = [];
+    const t = setup({
+      playable: (i, _q, pick) => (
+        asked.push({ part: i.part, delay: pick?.delay }),
+        { url: '/s', duration: 100, file_id: i.part ? Number(i.part) : 10 }
+      ),
+    });
+    // the default copy (file 10, picked by the server)
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    t.media.video!.tick(30);
+    t.engine.setAudioDelay(-200);
+    await t.flush();
+    expect(asked.at(-1)).toEqual({ part: undefined, delay: -200 });
+    // the 4k copy (file 11) of the same movie: its own sync, none yet
+    t.engine.playItems([{ ...movie('1'), part: '11' }]);
+    await t.flush();
+    expect(asked.at(-1)).toEqual({ part: '11', delay: 0 });
+    t.engine.setAudioDelay(300);
+    await t.flush();
+    // back to the default copy: its -200 comes back, asked once more once the server names the file
+    asked.length = 0;
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    expect(asked.at(-1)).toEqual({ part: undefined, delay: -200 });
+    expect(t.engine.getState().audioDelay).toBe(-200);
+    // and the 4k copy picked by name keeps its 300 from the first ask
+    asked.length = 0;
+    t.engine.playItems([{ ...movie('1'), part: '11' }]);
+    await t.flush();
+    expect(asked).toEqual([{ part: '11', delay: 300 }]);
+  });
 });
 
 describe('watched', () => {
@@ -557,6 +591,20 @@ describe('watched', () => {
     t.media.video!.tick(95);
     expect(marked).toEqual(['1']);
     expect(t.engine.getState().watchedKey).toBe('movie:1');
+  });
+
+  it('marks a youtube video watched at the same mark, mid-play', async () => {
+    const marked: string[] = [];
+    const t = setup({ playable: () => ({ url: '/s', duration: 100 }) });
+    (t.engine as unknown as { deps: EngineDeps }).deps.watched = (i) => marked.push(i.id);
+    t.engine.playItems([{ ...movie('yt1'), type: 'youtube' as const }]);
+    await t.flush();
+    t.media.video!.duration = 100;
+    t.media.video!.tick(91);
+    expect(marked).toEqual([]);
+    t.media.video!.tick(93);
+    expect(marked).toEqual(['yt1']);
+    expect(t.engine.getState().watchedKey).toBe('youtube:yt1');
   });
 });
 
@@ -731,6 +779,30 @@ describe("the profile's playback settings", () => {
     }
     expect(t.engine.getState().stillWatching).toBe(false);
     expect(t.engine.getState().queue.index).toBe(5);
+  });
+
+  it("a youtube video plays on into its channel's next one, and autoplay off stops it", async () => {
+    const yt = (id: string) => ({ ...movie(id), type: 'youtube' as const, parentId: 'UCa' });
+    const t = setup({});
+    t.engine.playItems([yt('a2')]);
+    // what up next (core/player/youtube.up_next) queues after it
+    t.engine.append([yt('a3')]);
+    await t.flush();
+    t.media.video!.finish();
+    await t.flush();
+    expect(t.engine.getState().item?.id).toBe('a3');
+    expect(t.engine.getState().status).not.toBe('ended');
+
+    const off = setup({});
+    off.engine.configure({ autoplayNext: false });
+    off.engine.playItems([yt('a2')]);
+    off.engine.append([yt('a3')]);
+    await off.flush();
+    off.media.video!.finish();
+    await off.flush();
+    // stops on it: the end screen offers a3 instead
+    expect(off.engine.getState().status).toBe('ended');
+    expect(off.engine.getState().item?.id).toBe('a2');
   });
 });
 
@@ -1026,3 +1098,219 @@ describe('volume levelling', () => {
 function settle() {
   return new Promise((resolve) => setTimeout(resolve, 400));
 }
+
+describe('resume or start over', () => {
+  const ep = (id: string): PlayItem => ({ type: 'episode', id, title: id });
+
+  it('a resume from the saved place shows the chip, with where it picked up', async () => {
+    const t = setup({
+      saved: { position: 2530, finished: false },
+      playable: () => ({ url: '/s', duration: 6000 }),
+    });
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    expect(t.media.video!.currentTime).toBe(2530);
+    expect(t.engine.getState().resumed).toMatchObject({ at: 2530, key: 'movie:1' });
+  });
+
+  it('no chip for a resume under 30 seconds, an explicit start, or a start over', async () => {
+    const small = setup({ saved: { position: 20, finished: false } });
+    small.engine.playItems([movie('1')]);
+    await small.flush();
+    expect(small.media.video!.currentTime).toBe(20);
+    expect(small.engine.getState().resumed).toBeNull();
+
+    const party = setup({ saved: { position: 500, finished: false } });
+    party.engine.playItems([movie('1')], 0, { startAt: 40 });
+    await party.flush();
+    expect(party.engine.getState().resumed).toBeNull();
+
+    const over = setup({ saved: { position: 500, finished: false } });
+    over.engine.playItems([movie('1')], 0, { from: 'start' });
+    await over.flush();
+    expect(over.media.video!.currentTime).toBe(0);
+    expect(over.engine.getState().resumed).toBeNull();
+  });
+
+  it('start over goes back to 0 on the same item, keeping its audio sync, and drops the chip', async () => {
+    const t = setup({
+      saved: { position: 900, finished: false },
+      playable: () => ({ url: '/s', duration: 6000 }),
+    });
+    t.engine.playItems([ep('7')]);
+    await t.flush();
+    t.engine.setAudioDelay(250);
+    await t.flush();
+    const el = t.media.video!;
+    el.tick(905);
+    const src = el.src;
+    t.engine.startOver();
+    expect(el.currentTime).toBe(0);
+    expect(el.src).toBe(src);
+    const st = t.engine.getState();
+    expect(st.item?.id).toBe('7');
+    expect(st.audioDelay).toBe(250);
+    expect(st.resumed).toBeNull();
+  });
+
+  it("a start over you leave after a few seconds keeps the old place; two minutes in, it's yours", async () => {
+    const t = setup({
+      saved: { position: 900, finished: false },
+      playable: () => ({ url: '/s', duration: 6000 }),
+    });
+    t.engine.playItems([ep('7')]);
+    await t.flush();
+    const el = t.media.video!;
+    t.engine.startOver();
+    const before = t.saves.length;
+    el.tick(2);
+    t.every10s();
+    t.engine.saveNow();
+    t.engine.stop();
+    expect(t.saves.slice(before)).toEqual([]);
+
+    const u = setup({
+      saved: { position: 900, finished: false },
+      playable: () => ({ url: '/s', duration: 6000 }),
+    });
+    u.engine.playItems([ep('7')], 0, { from: 'start' });
+    await u.flush();
+    u.media.video!.tick(60);
+    u.every10s();
+    expect(u.saves).toEqual([]);
+    u.media.video!.tick(125);
+    u.every10s();
+    expect(u.saves).toEqual([{ id: '7', position: 125, finished: false }]);
+  });
+
+  it('a short old place lets go once you pass it, and finishing is never held', async () => {
+    const t = setup({
+      saved: { position: 60, finished: false },
+      playable: () => ({ url: '/s', duration: 100 }),
+    });
+    t.engine.playItems([movie('1')], 0, { from: 'start' });
+    await t.flush();
+    t.media.video!.tick(50);
+    t.every10s();
+    expect(t.saves).toEqual([]);
+    t.media.video!.tick(61);
+    t.every10s();
+    expect(t.saves).toEqual([{ id: '1', position: 61, finished: false }]);
+
+    const f = setup({
+      saved: { position: 90, finished: false },
+      playable: () => ({ url: '/s', duration: 100 }),
+    });
+    f.engine.playItems([movie('1')], 0, { from: 'start' });
+    await f.flush();
+    f.media.video!.finish();
+    expect(f.saves).toContainEqual({ id: '1', position: 0, finished: true });
+  });
+
+  it('asks first when the profile wants it, and plays the answer', async () => {
+    const t = setup({
+      saved: { position: 900, finished: false },
+      playable: () => ({ url: '/s', duration: 6000 }),
+    });
+    t.engine.configure({ askResume: true });
+    t.engine.playItems([ep('7')]);
+    await t.flush();
+    expect(t.engine.getState().resumeAsk).toEqual({ at: 900, key: 'episode:7' });
+    expect(t.media.video?.src ?? '').toBe('');
+    t.engine.answerResume('start');
+    await t.flush();
+    expect(t.engine.getState().resumeAsk).toBeNull();
+    expect(t.media.video!.currentTime).toBe(0);
+    // they just chose: no chip on top of it
+    expect(t.engine.getState().resumed).toBeNull();
+    t.media.video!.tick(30);
+    t.every10s();
+    expect(t.saves).toEqual([]);
+
+    const r = setup({
+      saved: { position: 900, finished: false },
+      playable: () => ({ url: '/s', duration: 6000 }),
+    });
+    r.engine.configure({ askResume: true });
+    r.engine.playItems([ep('7')]);
+    await r.flush();
+    r.engine.answerResume('resume');
+    await r.flush();
+    expect(r.media.video!.currentTime).toBe(900);
+    expect(r.engine.getState().resumed).toBeNull();
+  });
+
+  it("an explicit choice, a watch party's start, or nothing saved never asks", async () => {
+    for (const opts of [{ from: 'saved' as const }, { from: 'start' as const }, { startAt: 12 }]) {
+      const t = setup({ saved: { position: 900, finished: false } });
+      t.engine.configure({ askResume: true });
+      t.engine.playItems([movie('1')], 0, opts);
+      await t.flush();
+      expect(t.engine.getState().resumeAsk).toBeNull();
+      expect(t.engine.getState().status).toBe('playing');
+    }
+    const fresh = setup({ saved: null });
+    fresh.engine.configure({ askResume: true });
+    fresh.engine.playItems([movie('1')]);
+    await fresh.flush();
+    expect(fresh.engine.getState().resumeAsk).toBeNull();
+  });
+
+  it('another item picked while it asks drops the question', async () => {
+    const t = setup({
+      saved: { position: 900, finished: false },
+      playable: () => ({ url: '/s', duration: 6000 }),
+    });
+    t.engine.configure({ askResume: true });
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    t.engine.playItems([movie('2')], 0, { from: 'saved' });
+    await t.flush();
+    expect(t.engine.getState().resumeAsk).toBeNull();
+    expect(t.engine.getState().item?.id).toBe('2');
+    expect(t.media.video!.currentTime).toBe(900);
+  });
+
+  describe('autoplay into one partway through', () => {
+    afterEach(() => vi.useRealTimers());
+    const long = { playable: () => ({ url: '/s', duration: 6000 }) };
+
+    it('resumes from its saved place, with the chip', async () => {
+      const t = setup({ saved: { position: 900, finished: false }, ...long });
+      t.engine.playItems([ep('1'), ep('2')], 0, { startAt: 0 });
+      await t.flush();
+      t.media.video!.finish();
+      await t.flush();
+      expect(t.engine.getState().item?.id).toBe('2');
+      expect(t.media.video!.currentTime).toBe(900);
+      expect(t.engine.getState().resumed).toMatchObject({ at: 900, key: 'episode:2' });
+    });
+
+    it('asking: nobody answers in 10 seconds, it resumes on its own and the run goes on', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const t = setup({ saved: { position: 900, finished: false }, ...long });
+      t.engine.configure({ askResume: true });
+      t.engine.playItems([ep('1'), ep('2')], 0, { startAt: 0 });
+      await vi.advanceTimersByTimeAsync(0);
+      t.media.video!.finish();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(t.engine.getState().resumeAsk).toMatchObject({ key: 'episode:2', auto: true });
+      await vi.advanceTimersByTimeAsync(9_000);
+      expect(t.engine.getState().resumeAsk).not.toBeNull();
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(t.engine.getState().resumeAsk).toBeNull();
+      expect(t.media.video!.currentTime).toBe(900);
+      expect(t.engine.getState().resumed).toMatchObject({ at: 900 });
+    });
+
+    it("a person's own play waits for the answer", async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const t = setup({ saved: { position: 900, finished: false }, ...long });
+      t.engine.configure({ askResume: true });
+      t.engine.playItems([ep('2')]);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(t.engine.getState().resumeAsk).toMatchObject({ key: 'episode:2' });
+      expect(t.engine.getState().resumeAsk?.auto).toBeUndefined();
+    });
+  });
+});

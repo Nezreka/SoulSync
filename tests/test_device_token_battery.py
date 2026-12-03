@@ -43,6 +43,10 @@ OPTED_IN = {
     "player_tracks.loudness": A.PLAYBACK,
     # the info sheet (api/player_info.py): what the app shows under "Info"
     "player_info.item_info": A.PLAYBACK,
+    # the panel under the picture: where an episode sits
+    "player_info.episode_context": A.PLAYBACK,
+    # "Play version": every copy of a title
+    "player_info.title_versions": A.PLAYBACK,
     # full /player app routes (caller profile playback/browse state only)
     "player.get_progress": A.PLAYBACK,
     "player.put_progress": A.PLAYBACK,
@@ -100,6 +104,10 @@ OPTED_IN = {
     "stats.stats_recent": A.PLAYBACK,
     "stats.stats_resolve_track": A.PLAYBACK,
     "lib2_artist_your_plays": A.PLAYBACK,
+    # the player's search box: names you own, in one quick read
+    "lib2_quick_search": A.PLAYBACK,
+    # home's Recently Added Music
+    "lib2_recent_albums": A.PLAYBACK,
     "player.maker_titles": A.PLAYBACK,
     "player.title_logos": A.PLAYBACK,
     "player.keyword_titles": A.PLAYBACK,
@@ -168,7 +176,15 @@ OPTED_IN = {
     "video_api.video_backdrop": A.PLAYBACK,
     "video_api.video_show_detail": A.PLAYBACK,
     "video_api.video_movie_detail": A.PLAYBACK,
+    # a title not in the library, opened from the apps: the page you request
+    # it from, like plex's
+    "video_api.video_tmdb_detail": A.PLAYBACK,
+    "video_api.video_tmdb_season": A.PLAYBACK,
     "video_api.video_person_detail": A.PLAYBACK,
+    # the person page's local half, and following them from it (the video
+    # gate still holds the follow to the profile's download right)
+    "video_api.video_person_library": A.PLAYBACK,
+    "video_api.video_person_follow": A.PLAYBACK,
     "video_api.video_detail_extras": A.PLAYBACK,
     "video_api.video_episode_extra": A.PLAYBACK,
     "video_api.video_calendar": A.PLAYBACK,
@@ -177,6 +193,43 @@ OPTED_IN = {
     "video_api.video_issues_create": A.PLAYBACK,
     "lib2_list_albums": A.PLAYBACK,
     "lib2_list_songs": A.PLAYBACK,
+    "lib2_shuffle_songs": A.PLAYBACK,
+    "player_remote.remote_targets": A.PLAYBACK,
+    "player_remote.remote_inbox": A.PLAYBACK,
+    "player_remote.remote_command": A.PLAYBACK,
+    # one music queue across devices (api/player_queue.py): the app continues from here
+    "player_queue.save_queue": A.PLAYBACK,
+    "player_queue.queue_elsewhere": A.PLAYBACK,
+    "player_social.social_home": A.PLAYBACK,
+    "player_social.social_prefs": A.PLAYBACK,
+    "player_social.social_moments": A.PLAYBACK,
+    "player_social.social_react": A.PLAYBACK,
+    "player_social.social_react_note": A.PLAYBACK,
+    "player_social.social_people": A.PLAYBACK,
+    "player_social.social_send": A.PLAYBACK,
+    "player_social.social_inbox": A.PLAYBACK,
+    "player_social.social_sent": A.PLAYBACK,
+    "player_social.social_share": A.PLAYBACK,
+    "player_social.social_seen": A.PLAYBACK,
+    "player_social.social_reply": A.PLAYBACK,
+    "player_social.social_hide": A.PLAYBACK,
+    # ratings and reviews (api/player_reviews.py): the caller's own stars and words
+    "player_reviews.rating_get": A.PLAYBACK,
+    "player_reviews.rating_put": A.PLAYBACK,
+    "player_reviews.rating_clear": A.PLAYBACK,
+    "player_reviews.rating_lookup": A.PLAYBACK,
+    "player_reviews.ratings_mine": A.PLAYBACK,
+    "player_reviews.rating_prompt": A.PLAYBACK,
+    "player_reviews.reviews_list": A.PLAYBACK,
+    "player_reviews.review_put": A.PLAYBACK,
+    "player_reviews.review_get": A.PLAYBACK,
+    "player_reviews.review_delete": A.PLAYBACK,
+    "player_reviews.review_helpful": A.PLAYBACK,
+    "player_reviews.review_reply": A.PLAYBACK,
+    "player_reviews.review_react": A.PLAYBACK,
+    "player_reviews.reviews_recent": A.PLAYBACK,
+    "player_reviews.review_settings_get": A.PLAYBACK,
+    "player_reviews.review_settings_put": A.PLAYBACK,
     "lib2_list_artists": A.PLAYBACK,
     "lib2_get_artist": A.PLAYBACK,
     "lib2_get_album": A.PLAYBACK,
@@ -205,6 +258,8 @@ OPTED_IN = {
     "player.post_watch_party_chat": A.PLAYBACK,
     "player.delete_watch_party": A.PLAYBACK,
     "player.collection_poster": A.PLAYBACK,
+    # an admin's phone or tv switches a collection's home row and channel (admin checked inside)
+    "player.collection_placement": A.PLAYBACK,
     "player.get_commercials_config": A.PLAYBACK,
     "player.put_commercials_config": A.PLAYBACK,
     "player.get_commercials_status": A.PLAYBACK,
@@ -223,6 +278,7 @@ OPTED_IN = {
     "video_api.subtitles_ai_enqueue": A.PLAYBACK,
     "video_api.subtitles_ai_cancel": A.PLAYBACK,
     "player_video_playlists_api.player_up_next": A.PLAYBACK,
+    "player_video_playlists_api.player_up_next_youtube": A.PLAYBACK,
     "player_video_playlists_api.video_playlists_list": A.PLAYBACK,
     "player_video_playlists_api.video_playlists_create": A.PLAYBACK,
     "player_video_playlists_api.video_playlists_get": A.PLAYBACK,

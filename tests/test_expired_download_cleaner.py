@@ -503,3 +503,36 @@ def test_a_finding_filed_as_a_track_before_the_fix_becomes_a_download(tmp_path):
     got = dict(conn.execute("SELECT finding_type, entity_type FROM repair_findings"))
     conn.close()
     assert got == {"expired_download": "download", "missing_file": "track"}
+
+
+# ── #2382: wishlist batch labels written before #1932 ──
+
+@pytest.mark.parametrize("label", [
+    "Wishlist (Auto - Singles)",
+    "Wishlist (Auto - Albums)",
+    "Wishlist (Auto - Album: Signs)",
+    "Wishlist (Album: Signs)",
+    "Wishlist (Residual)",
+    "  wishlist (auto - singles) ",
+])
+def test_a_wishlist_batch_label_from_before_1932_is_kept(label):
+    db = _DB([_cand(1, ctx=label, created=OLD)], synced=[])
+    findings = []
+    ExpiredDownloadCleanerJob().scan(_ctx(db, {"playlist_retention": "1w"}, findings))
+    assert findings == []
+
+
+@pytest.mark.parametrize("name", ["Wishlist (2024)", "My Wishlist (Auto - Singles)", "Wishlist"])
+def test_a_real_playlist_that_reads_like_a_wishlist_label_still_ages_out(name):
+    db = _DB([_cand(1, ctx=name, created=OLD)], synced=[])
+    findings = []
+    ExpiredDownloadCleanerJob().scan(_ctx(db, {"playlist_retention": "1w"}, findings))
+    assert len(findings) == 1
+
+
+def test_a_wishlist_batch_label_is_never_a_playlist_origin():
+    from core.downloads.origin import derive_download_origin
+    ctx = {"track_info": {"source_info": {"playlist_name": "Wishlist (Auto - Singles)", "playlist_id": "wl_1"}}}
+    assert derive_download_origin(ctx) == (None, "")
+    real = {"track_info": {"source_info": {"playlist_name": "Road Trip", "playlist_id": "37i9"}}}
+    assert derive_download_origin(real) == ("playlist", "Road Trip")

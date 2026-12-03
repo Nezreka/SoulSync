@@ -43,7 +43,12 @@ def _artist_keys(*names: Any) -> List[str]:
 
 
 def _candidate_sql(extra: str, where: str, link: str = "NULL") -> str:
-    """one preferred live file per recording, the row the player gets"""
+    """one preferred live file per recording, the row the player gets. only a
+    file in the asker's own library counts (#1199): a playlist shared by a
+    profile with its own library names that library's tracks, and a member
+    plays their own copy or waits for it, never the owner's file."""
+    from core.library2.sql_util import owner_clause
+    scope = owner_clause(column="preferred.owner_profile_id")
     return f"""
         SELECT t.id, t.title, t.duration, {extra}
                f.path AS file_path,
@@ -69,7 +74,7 @@ def _candidate_sql(extra: str, where: str, link: str = "NULL") -> str:
             WHERE preferred.track_id = t.id
               AND preferred.path IS NOT NULL
               AND TRIM(preferred.path) != ''
-              AND COALESCE(preferred.file_state, 'active') = 'active'
+              AND COALESCE(preferred.file_state, 'active') = 'active'{scope}
             ORDER BY preferred.is_primary DESC, preferred.id
             LIMIT 1
         )

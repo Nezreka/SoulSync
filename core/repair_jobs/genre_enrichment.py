@@ -33,6 +33,10 @@ class GenreEnrichmentJob(RepairJob):
         except (TypeError, ValueError): out['max_genres'] = 5
         for key in ('include_artists', 'include_albums', 'allow_live_calls'):
             if not isinstance(out[key], bool): out[key] = self.default_settings[key]
+        # the one Max genres (#2373); an install that only had this job's own
+        # limit keeps it (genre_tree.max_genres falls back to it)
+        from core.genre_tree import max_genres
+        out['max_genres'] = max_genres(context.config_manager)
         return out
 
     def scan(self, context: JobContext) -> JobResult:
@@ -43,6 +47,8 @@ class GenreEnrichmentJob(RepairJob):
             if context.report_progress: context.report_progress(phase='Skipped — genre whitelist is disabled', log_type='info')
             return result
         whitelist = whitelist_from_config(cfg)
+        from core.genre_tree import parents_for, roll_up_enabled
+        rollup_parents = parents_for(cfg) if roll_up_enabled(cfg) else None
         if not whitelist:
             result.skipped = 1
             if context.report_progress: context.report_progress(phase='Skipped — genre whitelist is empty', log_type='info')
@@ -102,7 +108,8 @@ class GenreEnrichmentJob(RepairJob):
                     live, live_calls, live_failures = self._live_candidates(context, row, kind)
                     stats['live_calls'] += live_calls
                     stats['live_call_failures'] += live_failures
-                proposal = propose_genres(existing, local + cached + live, whitelist, settings['max_genres'], context.metadata_cache, run_cache)
+                proposal = propose_genres(existing, local + cached + live, whitelist, settings['max_genres'], context.metadata_cache, run_cache,
+                                          parents=rollup_parents)
                 for value in proposal['translations']:
                     if value.get('cache_hit'): stats['translation_cache_hits'] += 1
                     else: stats['translation_cache_misses'] += 1

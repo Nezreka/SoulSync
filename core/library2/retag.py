@@ -511,19 +511,23 @@ def _db_data_for_row(conn, row: Any) -> Dict[str, Any]:
     if not data["genres"] and _genres_list(row["album_artist_genres"]):
         # The import's order (artist genres, then album, core/metadata/source.py):
         # an album with none fills an EMPTY tag from its artist (build_tag_diff).
-        data.update(genres=_genres_list(row["album_artist_genres"])[:2], genres_from_artist=True)
+        # all of them: the one Max genres cut comes after roll-up (#2373)
+        data.update(genres=_genres_list(row["album_artist_genres"]), genres_from_artist=True)
     if data.get("genres") and "genres" not in manual:
         # #1057: the strict whitelist applies at the tag write too, so Write
         # Tags cleans genres stored before it was on (media-server genres, the
         # artist fallback). 3.6.1 filtered here; v2 wrote them unfiltered.
         # strict off is a no-op; a genre the user set by hand is theirs
         from core.genre_filter import filter_genres
+        from core.genre_tree import max_genres
         from core.metadata.common import get_config_manager
+        cfg = get_config_manager()
+        # roll-up, then the one Max genres (#2373), before Holiday below
         data["genres"] = filter_genres(
             list(data["genres"]),
-            get_config_manager(),
+            cfg,
             artist_names=[data.get("artist_name"), data.get("track_artist")],
-        )
+        )[:max_genres(cfg)]
     # #2332: the "Holiday" genre (setting on, holiday music): a retag keeps it
     from core.holiday_music import tag_genres
     holiday = tag_genres(data.get("genres") or [], {
@@ -942,6 +946,12 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
     changes = stats.setdefault('changes', []) if record_changes else None
     selected = set(file_ids) if file_ids is not None else None
     covers = {}
+    # #2408: with "Apply ReplayGain tags" on, a file the loudness check
+    # measured gets that ReplayGain too. never over what the file has
+    from core.library2 import loudness_worker as loud
+    from core.metadata.common import get_config_manager
+    fill_replaygain = loud.writes_on(get_config_manager())
+    rg_keys = None
     from core.library2 import locks
     with closing(database._get_connection()) as conn:
         rows = track_contexts(conn, track_ids, lyrics=policy['lyrics'] == 'fetch')
@@ -985,6 +995,13 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                             # counted apart, like a lock: a caller can say why
                             stats['hand_tagged'] = stats.get('hand_tagged', 0) + 1
                             continue
+                    rg_written = False
+                    if fill_replaygain:
+                        if rg_keys is None:
+                            rg_keys = hand_tagged_path_keys(database)
+                        rg_written = loud.write_stored(database, file['id'], row['id'], file['path'],
+                                                       local=path, keys=rg_keys)
+                        stats['replaygain'] = stats.get('replaygain', 0) + int(rg_written)
                     tags = read_tag_snapshot(path)
                     if tags.get('error') and not legacy:
                         raise ValueError(tags['error'])
@@ -1010,7 +1027,7 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                     if legacy:
                         if not legacy_changed and not cover and index == 0:
                             _persist_file_tags(database, file['id'], tags)
-                            stats['skipped'] += 1
+                            stats['written' if rg_written else 'skipped'] += 1
                             continue
                         result = write_tags_to_file(path, data, embed_cover=bool(cover), cover_data=cover)
                         if result.get('success'):
@@ -1043,7 +1060,7 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                             fields[key] = value
                     if not fields and not cover:
                         _persist_file_tags(database, file['id'], tags)
-                        stats['skipped'] += 1
+                        stats['written' if rg_written else 'skipped'] += 1
                         continue
                     result = write_tag_fields(path, fields, cover_data=cover)
                     if not result.get('success'):

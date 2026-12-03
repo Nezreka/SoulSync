@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import time
 import xml.etree.ElementTree as ET
 from uuid import uuid4
 
@@ -35,6 +36,8 @@ def _client(pid=None):
         s.clear()
         if pid is not None:
             s["profile_id"] = pid
+            # a browser that just confirmed it's them (core/security/step_up.py)
+            s["reauth_at"], s["reauth_pid"] = time.time(), pid
     return c
 
 
@@ -572,6 +575,48 @@ def test_daily_mixes_are_read_only_playlists(lib, env, db, monkeypatch):
     assert body(call("getPlaylist", a, id="mx-9"))["error"]["code"] == 70
 
 
+def _one_mix(lib, env, db, monkeypatch):
+    mixes = {"mixes": [{"name": "Daily Mix 1", "subtitle": "x", "tracks": [
+        {"name": "Song Two %s" % env.tag, "artists": [{"name": "Artist %s" % env.tag}], "owned": True,
+         "lib2_track_id": lib["t2"]}]}]}
+    real = db.get_curated_playlist
+    monkeypatch.setattr(db, "get_curated_playlist",
+                        lambda key, pid=1: mixes if pid == lib["pid"] else real(key, pid))
+
+
+def test_daily_mixes_can_be_left_out_of_music_apps(lib, env, db, monkeypatch):
+    """#2376 (gzetk on discord): no playlists on soulsync, yet the daily mixes
+    showed in the subsonic app, and syncing them to the server showed them
+    twice. the admin can turn the built-in mixes off."""
+    _one_mix(lib, env, db, monkeypatch)
+    cfg = {}
+    real_get = web_server.config_manager.get
+    monkeypatch.setattr(web_server.config_manager, "get", lambda k, d=None: cfg[k] if k in cfg else real_get(k, d))
+    monkeypatch.setattr(web_server.config_manager, "set", lambda k, v: cfg.__setitem__(k, v))
+    a = key(lib["app"])
+    assert "mx-1" in {p["id"] for p in body(call("getPlaylists", a))["playlists"]["playlist"]}
+    c = _client(1)
+    assert c.get("/api/devices/music-apps").get_json()["show_daily_mixes"] is True
+    r = c.put("/api/devices/music-apps/settings", json={"show_daily_mixes": False})
+    assert r.status_code == 200 and r.get_json()["show_daily_mixes"] is False
+    assert cfg["music_apps.show_daily_mixes"] is False
+    lists = body(call("getPlaylists", a))["playlists"].get("playlist", [])
+    assert not [p for p in lists if p["id"].startswith("mx-")]
+    assert body(call("getPlaylist", a, id="mx-1"))["error"]["code"] == 70
+
+
+def test_a_mix_kept_as_a_playlist_of_its_name_shows_once(lib, env, db, monkeypatch):
+    """#2376: the profile's own "Daily Mix 1" and the built-in one were two
+    rows of the same name in the app."""
+    _one_mix(lib, env, db, monkeypatch)
+    db.mirror_playlist(source="spotify", source_playlist_id="dm_%s" % env.tag, name="Daily Mix 1",
+                       tracks=[{"track_name": "Song Two %s" % env.tag, "artist_name": "Artist %s" % env.tag,
+                                "album_name": "", "duration_ms": 0}], profile_id=lib["pid"])
+    lists = body(call("getPlaylists", key(lib["app"])))["playlists"]["playlist"]
+    named = [p["id"] for p in lists if p["name"] == "Daily Mix 1"]
+    assert len(named) == 1 and named[0].startswith("pl-")
+
+
 def test_liked_songs_and_mirrored_playlists_are_read_only(lib, env, db):
     a = key(lib["app"])
     body(call("star", a, id="tr-%d" % lib["t1"]))
@@ -654,3 +699,99 @@ def test_the_slot_setting_saves_and_reaches_the_stream(env, monkeypatch):
     monkeypatch.setattr(X, "open_stream", lambda path, plan, offset=0, **kw: seen.append(kw) or iter([b"converted"]))
     assert call("stream", key(app), id="tr-%d" % tid, maxBitRate=64).data == b"converted"
     assert seen[0]["max_jobs"] == 2
+
+
+# ── your plays stay yours, and top songs by id ──────────────────────────────
+
+def _own_pile(db, pid):
+    from core.listening_import.spotify_export import ensure_schema
+    from core.listening_scope import HISTORY_IMPORT_COLUMN
+    with db._get_connection() as conn:
+        ensure_schema(conn)
+        conn.execute(f"UPDATE profiles SET {HISTORY_IMPORT_COLUMN} = 1 WHERE id = ?", (pid,))
+        conn.commit()
+
+
+def _played(db, tid, pid, times=1):
+    db.insert_listening_events([{"track_id": f"p{tid}-{pid}-{n}", "title": "x", "artist": "y",
+                                 "played_at": f"2026-11-0{n + 1} 10:00:00", "duration_ms": 1,
+                                 "server_source": "soulsync", "profile_id": pid, "lib2_track_id": tid}
+                                for n in range(times)])
+
+
+def test_frequent_albums_are_from_your_own_plays_only(env, db):
+    me, _ = env.profile()
+    them, _ = env.profile()
+    _own_pile(db, me)
+    _own_pile(db, them)
+    mine, my_album = env.track("Mine")
+    theirs, their_album = env.track("Theirs", album=None)
+    _played(db, mine, me)
+    _played(db, theirs, them, times=3)
+    got = body(call("getAlbumList2", key(env.app(me)), type="frequent", size=50))
+    ids = [a["id"] for a in got["albumList2"].get("album", [])]
+    assert L.sid(L.ALBUM, my_album) in ids
+    assert L.sid(L.ALBUM, their_album) not in ids, "another profile's plays never order your albums"
+
+
+def test_top_songs_by_artist_id_put_your_own_plays_first(env, db, monkeypatch):
+    import core.lastfm_fallback as F
+    monkeypatch.setattr(F, "artist_top_tracks", lambda name, limit=50: ([], None))
+    me, _ = env.profile()
+    _own_pile(db, me)
+    a, album = env.track("Alpha")
+    b, _ = env.track("Beta", album=album)
+    _played(db, b, me, times=2)
+    app = env.app(me)
+    artist = db._get_connection().execute("SELECT primary_artist_id FROM lib2_albums WHERE id = ?",
+                                          (album,)).fetchone()[0]
+    got = body(call("getTopSongs", key(app), id=L.sid(L.ARTIST, artist)))
+    assert [s["title"] for s in got["topSongs"]["song"]][:2] == ["Beta", "Alpha"]
+    ext = body(call("getOpenSubsonicExtensions", key(app)))
+    assert "topSongsByArtistId" in [e["name"] for e in ext["openSubsonicExtensions"]]
+    assert body(call("getTopSongs", key(app), id=L.sid(L.ARTIST, 999_999_9)))["status"] == "failed"
+
+
+# ── one queue: by index, and shared with the web player ─────────────────────
+
+def test_the_queue_by_index_knows_which_of_two_copies_plays(env, db):
+    me, _ = env.profile()
+    app = env.app(me)
+    a, _ = env.track("A")
+    b, _ = env.track("B")
+    ta, tb = L.sid(L.TRACK, a), L.sid(L.TRACK, b)
+    assert body(call("savePlayQueueByIndex", key(app), id=[ta, tb, ta], currentIndex=2,
+                     position=1500))["status"] == "ok"
+    q = body(call("getPlayQueueByIndex", key(app)))["playQueueByIndex"]
+    assert [e["id"] for e in q["entry"]] == [ta, tb, ta] and q["position"] == 1500
+    assert q["currentIndex"] == 2, "the second copy, not the first"
+    assert "_index" not in body(call("getPlayQueue", key(app)))["playQueue"]
+    assert body(call("savePlayQueueByIndex", key(app), id=[ta], currentIndex=5))["status"] == "failed"
+    ext = body(call("getOpenSubsonicExtensions", key(app)))
+    assert "indexBasedQueue" in [e["name"] for e in ext["openSubsonicExtensions"]]
+
+
+def test_a_phone_apps_queue_can_be_continued_in_the_browser(env, db):
+    me, _ = env.profile()
+    app = env.app(me)
+    a, _ = env.track("Phone Song")
+    b, _ = env.track("Next One")
+    from core.subsonic import store as S
+    S.save_queue(db, me, int(app["device_id"]) if "device_id" in app else 777, [L.sid(L.TRACK, a), L.sid(L.TRACK, b)],
+                 L.sid(L.TRACK, b), 61000, changed_by="Pixel 8")
+    web = _client(me)
+    got = web.get("/api/player/queue/elsewhere?device_key=browser-key-1").get_json()["queue"]
+    assert got["device"] == "Pixel 8" and [r["track_title"] for r in got["rows"]] == ["Phone Song", "Next One"]
+    assert got["index"] == 1 and got["position_ms"] == 61000
+    # the browser saves its own queue: it never offers itself back
+    assert web.put("/api/player/queue", json={"device_key": "browser-key-1", "track_ids": [a],
+                                              "current_id": a, "position_ms": 5000}).get_json()["success"]
+    got = web.get("/api/player/queue/elsewhere?device_key=browser-key-1").get_json()["queue"]
+    assert got["device"] == "Pixel 8"
+    # and a music app picks the browser's up (its own queue is older)
+    other = web.get("/api/player/queue/elsewhere?device_key=browser-key-2").get_json()["queue"]
+    assert other["device"].startswith("Web player") and [r["track_title"] for r in other["rows"]] == ["Phone Song"]
+    assert web.put("/api/player/queue", json={"track_ids": [a]}).status_code == 400, "needs its device key"
+    # another profile never sees it
+    them, _ = env.profile()
+    assert _client(them).get("/api/player/queue/elsewhere?device_key=x-browser-9").get_json()["queue"] is None

@@ -161,7 +161,13 @@ def test_the_owner_is_still_the_admin_whatever_the_settings():
 
 def test_the_settings_save_and_the_route_reads_them(monkeypatch):
     from core.settings import config_manager
-    r = web_server.app.test_client().post('/api/settings', json={'security': {
+    import time
+    c = web_server.app.test_client()
+    with c.session_transaction() as s:
+        # a security change asks you to confirm it's you: this browser just did
+        s['profile_id'] = 1
+        s['reauth_at'], s['reauth_pid'] = time.time(), 1
+    r = c.post('/api/settings', json={'security': {
         'signup_sides': 'both', 'signup_request_limit': 3, 'signup_request_limit_days': 10,
     }})
     assert r.status_code == 200, r.get_data(as_text=True)

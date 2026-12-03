@@ -277,6 +277,18 @@ async function findEl(selector: string): Promise<Element> {
   });
 }
 
+/**
+ * an open menu's item by its text. getByRole over the whole page costs
+ * seconds a call here, and the picks test blew its timeout on ci.
+ */
+function menuItem(name: string): HTMLElement {
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+    (el) => el.textContent?.trim() === name,
+  );
+  if (!item) throw new Error(`no menu item: ${name}`);
+  return item;
+}
+
 const posts = (path: string) => calls.filter((c) => c.method === 'POST' && c.path === path);
 const gets = (path: string) => calls.filter((c) => c.method === 'GET' && c.path === path);
 
@@ -307,7 +319,8 @@ afterEach(() => {
   delete window.SoulSyncWebShellBridge;
 });
 
-describe('movies', () => {
+// whole routes render here, and on a busy ci runner one test can pass 15s
+describe('movies', { timeout: 45_000 }, () => {
   it('filters by video library once the kind has two (#2029)', async () => {
     libraryNames = [
       { id: 1, name: 'Movies', kind: 'movie' },
@@ -450,7 +463,7 @@ describe('movies', () => {
       ),
     );
     fireEvent.click(screen.getByRole('button', { name: 'More wishlist actions' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Clear all' }));
+    fireEvent.click(menuItem('Clear all'));
     await waitFor(() => expect(posts('video/wishlist/clear')).toHaveLength(1));
     expect(posts('video/wishlist/clear')[0].body).toEqual({ kind: 'movie' });
     expect(window.showConfirmDialog).toHaveBeenCalledWith(
@@ -464,7 +477,7 @@ describe('movies', () => {
     window.showConfirmDialog = vi.fn(async () => false);
     renderRoute('/wishlist?media=movies');
     fireEvent.click(await screen.findByRole('button', { name: 'More wishlist actions' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Clear all' }));
+    fireEvent.click(menuItem('Clear all'));
     await waitFor(() => expect(window.showConfirmDialog).toHaveBeenCalled());
     expect(posts('video/wishlist/clear')).toHaveLength(0);
   });
@@ -519,7 +532,7 @@ describe('movies', () => {
   });
 });
 
-describe('tv', () => {
+describe('tv', { timeout: 45_000 }, () => {
   it('files shows under their worst episode and opens the panel', async () => {
     renderRoute('/wishlist?media=tv');
     await waitFor(() => expect(document.querySelectorAll('.wl-orb-group')).toHaveLength(2));
@@ -531,7 +544,7 @@ describe('tv', () => {
     );
 
     fireEvent.click(document.querySelector('[data-show="1399"] .wl-orb')!);
-    const panel = screen.getByRole('complementary', { name: 'Shogun on the wishlist' });
+    const panel = (await findEl('[aria-label="Shogun on the wishlist"]')) as HTMLElement;
     expect(within(panel).getByRole('note')).toHaveTextContent('Nothing found');
     // owned show: synopsis + cast come from the library detail
     expect(await within(panel).findByText('A shipwrecked sailor.')).toBeTruthy();
@@ -541,7 +554,7 @@ describe('tv', () => {
   it('search at show, season and episode level sends what the old page sent', async () => {
     renderRoute('/wishlist?media=tv');
     fireEvent.click(await findEl('[data-show="1399"] .wl-orb'));
-    const panel = screen.getByRole('complementary', { name: 'Shogun on the wishlist' });
+    const panel = (await findEl('[aria-label="Shogun on the wishlist"]')) as HTMLElement;
 
     fireEvent.click(within(panel).getByRole('button', { name: 'Search all 3 now' }));
     await waitFor(() => expect(posts('video/wishlist/search')).toHaveLength(1));
@@ -568,11 +581,11 @@ describe('tv', () => {
   it('the picks, the retry and the removes send what the old page sent', async () => {
     renderRoute('/wishlist?media=tv');
     fireEvent.click(await findEl('[data-show="1399"] .wl-orb'));
-    const panel = screen.getByRole('complementary', { name: 'Shogun on the wishlist' });
+    const panel = (await findEl('[aria-label="Shogun on the wishlist"]')) as HTMLElement;
 
     // the stuck episode's ⋯: manual pick + retry with all sources
     fireEvent.click(within(panel).getByRole('button', { name: 'More for Anjin' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Pick a release' }));
+    fireEvent.click(menuItem('Pick a release'));
     expect(window.VideoDownload!.manualSearch).toHaveBeenCalledWith({
       title: 'Shogun',
       scope: 'episode',
@@ -582,7 +595,7 @@ describe('tv', () => {
       poster: '/api/video/poster/show/3',
     });
     fireEvent.click(within(panel).getByRole('button', { name: 'More for Anjin' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Retry with all sources' }));
+    fireEvent.click(menuItem('Retry with all sources'));
     await waitFor(() => expect(posts('video/wishlist/retry')).toHaveLength(1));
     expect(posts('video/wishlist/retry')[0].body).toEqual({
       scope: 'episode',
@@ -593,7 +606,7 @@ describe('tv', () => {
 
     // season pick
     fireEvent.click(within(panel).getByRole('button', { name: 'More for Season 1' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Pick a release' }));
+    fireEvent.click(menuItem('Pick a release'));
     expect(window.VideoDownload!.manualSearch).toHaveBeenLastCalledWith(
       expect.objectContaining({ scope: 'season', season: 1, episode: null }),
     );
@@ -617,7 +630,7 @@ describe('tv', () => {
   it('opens an episode in place: synopsis, guest cast, and the stuck one says why', async () => {
     renderRoute('/wishlist?media=tv');
     fireEvent.click(await findEl('[data-show="1399"] .wl-orb'));
-    const panel = screen.getByRole('complementary', { name: 'Shogun on the wishlist' });
+    const panel = (await findEl('[aria-label="Shogun on the wishlist"]')) as HTMLElement;
     const row = within(panel).getByText('Anjin').closest('button')!;
     fireEvent.click(row);
     expect(await within(panel).findByText('Guest Star')).toBeTruthy();
@@ -662,7 +675,7 @@ describe('tv', () => {
   });
 });
 
-describe('youtube', () => {
+describe('youtube', { timeout: 45_000 }, () => {
   it('channels are orbs; the panel downloads and removes by video, year and channel', async () => {
     renderRoute('/wishlist?media=youtube');
     await waitFor(() => expect(document.querySelectorAll('.wl-orb-group')).toHaveLength(1));
@@ -746,7 +759,7 @@ describe('youtube', () => {
   });
 });
 
-describe('the page around the tabs', () => {
+describe('the page around the tabs', { timeout: 45_000 }, () => {
   it('switching tabs clears the filter and remembers the tab for the sidebar', async () => {
     const { router } = renderRoute('/wishlist?media=movies&q=dune');
     const tabs = await screen.findByRole('tablist', { name: 'Video wishlist' });

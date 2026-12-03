@@ -149,7 +149,8 @@ def test_rescan_refreshes_tag_and_gap_cache_independently_of_quality(
         """SELECT tags_json, missing_tags_json, metadata_gaps_json
              FROM lib2_track_files WHERE path='/m/a.flac'"""
     ).fetchone()
-    assert stats == _stats(scanned=1)
+    # the tags changed, so the row did: updated counts changes, not probes
+    assert stats == _stats(scanned=1, updated=1)
     assert json.loads(row["tags_json"])["title"] == "Album One"
     assert json.loads(row["missing_tags_json"]) == ["genre", "cover"]
     assert json.loads(row["metadata_gaps_json"]) == ["genre", "cover", "artwork_database", "artwork_sidecar"]
@@ -203,7 +204,8 @@ def test_rescan_closes_snapshot_connection_before_file_io(
 
     stats = rescan_files(_Shim(), album_ids=[album_ids[0]])
 
-    assert stats == _stats(scanned=1)
+    # the unreadable file cleared the cached tags: a change
+    assert stats == _stats(scanned=1, updated=1)
     # Still exactly two connections: nothing resolved to a miss, so the drift
     # reconcile phase never opens one.
     assert state == {"active": 0, "opened": 2}

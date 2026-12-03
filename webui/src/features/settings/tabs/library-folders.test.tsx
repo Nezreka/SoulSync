@@ -207,6 +207,30 @@ describe('the card', () => {
     expect(saved().library).toEqual({ music_paths: ['/archive'] });
   });
 
+  it('an extra folder can be read-only, and leaves that list when it is removed', async () => {
+    act(() =>
+      store.hydrate({
+        library: { music_paths: ['/nas', '/archive'], read_only_paths: ['/archive'] },
+      }),
+    );
+    card();
+    const sw = (path: string) =>
+      document.querySelector<HTMLInputElement>(`[data-read-only-path="${path}"]`)!;
+    await waitFor(() => expect(sw('/nas')).not.toBeNull());
+    expect(sw('/nas').checked).toBe(false);
+    expect(sw('/archive').checked).toBe(true);
+    fireEvent.click(sw('/nas'));
+    await waitFor(() => expect(store.hasPending()).toBe(false));
+    expect(saved().library?.read_only_paths).toEqual(['/archive', '/nas']);
+    // taking the folder out takes its read-only mark with it
+    fireEvent.click(
+      document.querySelector('#music-paths-list button[aria-label="Remove /archive"]')!,
+    );
+    await waitFor(() => expect(store.hasPending()).toBe(false));
+    expect(saved().library?.read_only_paths).toEqual(['/nas']);
+    expect(saved().library?.music_paths).toEqual(['/nas']);
+  });
+
   it('rebuild playlist folders reports what it did', async () => {
     vi.stubGlobal(
       'fetch',

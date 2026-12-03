@@ -193,3 +193,56 @@ def test_the_artist_lookup_carries_the_ids_artwork_is_tied_to(tmp_path):
                  ('Tycho', 'tycho', 'mb-tycho', json.dumps({'deezer': '1234'})))
     found = find_artists_by_name(conn, 'Tycho')[0]
     assert (found['musicbrainz_id'], found['deezer_id']) == ('mb-tycho', '1234')
+
+
+# ── lilbob's report: wrong artist photos, and Spotify first back as a choice ──
+
+def test_audiodb_never_takes_a_photo_on_a_name_alone(monkeypatch):
+    """the first TheAudioDB artist with the same name put a stranger's photo on
+    the artist (two bands called Bush). without a MusicBrainz id: nothing"""
+    import core.audiodb_client as adb
+    searched = []
+
+    class _Client:
+        def lookup_artist_by_mbid(self, mbid):
+            return None
+
+        def search_artist(self, name):
+            searched.append(name)
+            return {'strArtist': 'Bush', 'strArtistThumb': 'someone-else', 'strMusicBrainzID': 'other-mb'}
+
+    monkeypatch.setattr(adb, 'AudioDBClient', lambda: _Client())
+    assert art.audiodb_images('Bush', '') == {'photos': [], 'backgrounds': []}
+    assert searched == []
+    # with an id, a name hit has to carry that same id
+    assert art.audiodb_images('Bush', 'mb-bush')['photos'] == []
+    _Client.search_artist = lambda self, name: {'strArtist': 'Bush', 'strArtistThumb': 'right', 'strMusicBrainzID': 'mb-bush'}
+    assert art.audiodb_images('Bush', 'mb-bush')['photos'] == ['right']
+
+
+class _Spotify:
+    def __init__(self, image):
+        self.image = image
+
+    def get_artist(self, sid):
+        return {'name': 'Tycho', 'id': sid, 'images': [{'url': self.image}] if self.image else [],
+                'genres': [], 'popularity': 50, 'followers': {'total': 1}}
+
+
+@pytest.mark.parametrize("spotify_image,expect", [("sp.jpg", "spotify"), (None, "hd")])
+def test_spotify_first_takes_spotify_and_falls_back_to_hd(hd, monkeypatch, spotify_image, expect):
+    server = _Server()
+    w = _worker(server, spotify=_Spotify(spotify_image))
+    w.photo_source = 'spotify'
+    w._check_db_artist = lambda name: ({'musicbrainz_id': 'mb-1', 'deezer_id': '9', 'genres': ['x']}, True, 'sp-1')
+    used = []
+    w.update_artist_photo = lambda artist, sa: (used.append('spotify') or True) if sa.image_url else False
+    artist = SimpleNamespace(title='Tycho', thumb=None, art=None, genres=['Electronic'])
+    ok, details = w.update_artist_metadata(artist)
+    assert ok
+    if expect == "spotify":
+        assert used == ['spotify'] and 'HD photo' not in details and 'photo' in details
+    else:
+        assert used == [] and 'HD photo (fanart.tv)' in details
+    # the background still comes from the HD sources either way
+    assert server.backgrounds == ['Tycho']

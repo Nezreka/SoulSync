@@ -198,12 +198,8 @@ async function settle(page: Page) {
       timeout: 15_000,
     })
     .not.toBe('');
-  // helper.js badges the help button 2.5s after load; wait it out so the
-  // badge is in every shot rather than in some.
-  // The generous timeout covers a loaded machine running every shot at once.
-  await expect(page.locator('#helper-float-btn')).toHaveClass(/\bhas-badge\b/, {
-    timeout: 15_000,
-  });
+  // (the help button's 2.5s badge, which this used to wait for, went with the
+  // old helper modes on Nov 17: acb7f7473. waiting for it failed every shot.)
   await page.waitForLoadState('networkidle');
   // networkidle only covers the first quiet moment. On a loaded machine a
   // page's own fetch can start after it, and the shot catches a loading state.

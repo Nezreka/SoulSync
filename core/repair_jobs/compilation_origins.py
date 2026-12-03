@@ -272,6 +272,7 @@ def describe_moves(moves: List[Dict[str, Any]], shown: int = 4) -> str:
 @register_job
 class CompilationOriginsJob(RepairJob):
     job_id = 'compilation_origins'
+    outage_services = ('musicbrainz',)
     display_name = 'Compilation Songs to Original Albums'
     description = 'Finds where each song on a greatest hits or best-of album first came out, so it can be filed under that album'
     help_text = (

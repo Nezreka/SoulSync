@@ -123,6 +123,21 @@ _model_lock = threading.Lock()
 _loaded: Dict[str, Any] = {"key": None, "model": None, "device": None, "used": 0.0}
 
 
+CUDA_COMPUTE_ORDER = ("int8_float16", "float16", "int8_float32", "int8", "float32")
+
+
+def _cuda_compute_types() -> list:
+    """the gpu precisions to try, fastest first: the ones ctranslate2 says
+    this card supports, or all of them when it can't say"""
+    try:
+        import ctranslate2  # noqa: PLC0415 - optional dep
+        have = set(ctranslate2.get_supported_compute_types("cuda"))
+    except Exception:  # noqa: BLE001
+        return list(CUDA_COMPUTE_ORDER)
+    picked = [c for c in CUDA_COMPUTE_ORDER if c in have]
+    return picked or list(CUDA_COMPUTE_ORDER)
+
+
 def load_model(model_dir: str, device_pref: str = "auto", threads: int = 0):
     """(model, device). cuda when asked for (or auto) and ctranslate2 sees a
     gpu; a cuda load that fails falls back to the cpu and says why in the
@@ -139,12 +154,21 @@ def load_model(model_dir: str, device_pref: str = "auto", threads: int = 0):
     model = None
     device = "cpu"
     if want_cuda:
-        try:
-            model = WhisperModel(model_dir, device="cuda", compute_type="int8_float16")
-            device = "cuda"
-        except Exception:  # noqa: BLE001
-            logger.warning("ai subtitles: the gpu wouldn't load the model, using the cpu", exc_info=True)
-            model = None
+        # not every card does int8_float16 (older and some consumer gpus
+        # don't): the fastest precision this one has, before the cpu
+        tried = []
+        for compute in _cuda_compute_types():
+            try:
+                model = WhisperModel(model_dir, device="cuda", compute_type=compute)
+                device = "cuda"
+                if tried:
+                    logger.info("ai subtitles: the gpu runs the model in %s", compute)
+                break
+            except Exception as e:  # noqa: BLE001
+                tried.append(f"{compute}: {e}")
+                model = None
+        if model is None:
+            logger.warning("ai subtitles: the gpu wouldn't load the model, using the cpu (%s)", "; ".join(tried))
     if model is None:
         model = WhisperModel(model_dir, device="cpu", compute_type="int8", cpu_threads=threads)
     with _model_lock:

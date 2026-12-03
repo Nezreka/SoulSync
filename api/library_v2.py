@@ -1793,6 +1793,69 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         _song_payload(result["songs"])
         return jsonify({"success": True, **result})
 
+    @_route("/api/library/v2/songs/shuffle")
+    @device_playback
+    def lib2_shuffle_songs():
+        """songs from all over the library in a random order: "shuffle my
+        library" (the app's home screen widget). ?count= up to 500"""
+        from core.library2 import queries as Q
+        try:
+            count = int(request.args.get("count", 150))
+        except (TypeError, ValueError):
+            return _fail("count must be an integer")
+        if not 1 <= count <= 500:
+            return _fail("count must be between 1 and 500")
+        with closing(_conn()) as conn:
+            songs = Q.song_rows(conn, Q.shuffle_song_ids(conn, count=count))
+        _song_payload(songs)
+        return jsonify({"success": True, "songs": songs})
+
+    @_route("/api/library/v2/recent-albums")
+    @device_playback
+    def lib2_recent_albums():
+        """the newest albums you own, for home's Recently Added Music: the album
+        list (sort=added) took 17s cold on a big library, this walks the added
+        index and stops (core/library2/quick_search.py recent_albums)"""
+        from core.library2.quick_search import recent_albums
+        try:
+            limit = max(1, min(200, int(request.args.get("limit", 50))))
+        except (TypeError, ValueError):
+            limit = 50
+        with closing(_conn()) as conn:
+            albums = recent_albums(conn, limit)
+        for a in albums:
+            _apply_artwork_urls(a, "album")
+        return jsonify({"success": True, "albums": albums})
+
+    @_route("/api/library/v2/quick-search")
+    @device_playback
+    def lib2_quick_search():
+        """The search box's music answer in one quick read: the top artists,
+        albums and songs for ``q``, in the shapes the artist, album and song
+        lists return. the player asked those three page readers instead,
+        11s, 5s and 2s on the live library for a dozen names
+        (core/library2/quick_search.py)."""
+        from core.library2.quick_search import quick_search
+
+        def _n(key: str, default: int) -> int:
+            try:
+                return max(0, min(50, int(request.args.get(key, default))))
+            except (TypeError, ValueError):
+                return default
+
+        q = (request.args.get("q") or "").strip()[:200]
+        with closing(_conn()) as conn:
+            result = quick_search(conn, q, artists=_n("artists", 12), albums=_n("albums", 12),
+                                  songs=_n("songs", 20))
+        for a in result["artists"]:
+            _apply_artwork_urls(a, "artist")
+        for a in result["albums"]:
+            _apply_artwork_urls(a, "album")
+        _song_payload(result["songs"])
+        from core.library2.song_search import refresh_in_background
+        refresh_in_background(get_database())
+        return jsonify({"success": True, "query": q, **result})
+
     @_route("/api/library/v2/songs/ids")
     @device_playback
     def lib2_list_song_ids():
@@ -2702,6 +2765,16 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             try:
                 database = get_database()
                 worker_conn = database._get_connection()
+                # flagged first, so a crash mid-resolve leaves it set: safe,
+                # the in-flight guard is per-process and the next open
+                # reschedules it
+                try:
+                    worker_conn.execute(
+                        "UPDATE lib2_albums SET tracklist_status='pending' WHERE id=?",
+                        (album_id,))
+                    worker_conn.commit()
+                except Exception as e:  # noqa: BLE001 - the resolve still runs
+                    logger.debug("tracklist pending flag failed (%s): %s", album_id, e)
                 from core.library2.completeness import load_album_catalogue
                 from core.library2.mirror_outbox import drain_since, queue_mark
                 # the landed tracks queue a member's wish for their wishlist
@@ -2792,16 +2865,12 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                     # every other request with "database is locked". The client
                     # gets what exists now plus `tracklist_sync.status`, and
                     # refetches when the build lands.
-                    # Flag it before answering so this very response already
-                    # says "pending" and the client starts polling instead of
-                    # rendering a partial list as if it were final. A crash
-                    # mid-resolve leaves the flag set, which is safe: the
-                    # in-flight guard is per-process, so the next open
-                    # reschedules it.
-                    conn.execute(
-                        "UPDATE lib2_albums SET tracklist_status='pending' WHERE id=?",
-                        (album_id,))
-                    conn.commit()
+                    # This response says "pending" (the in-flight check below)
+                    # so the client polls instead of taking a partial list as
+                    # final. The stored flag is written by the resolve itself:
+                    # written here, a read waited on SQLite's write lock behind
+                    # whatever else was writing, and an album took 22-36s to
+                    # open from the TV's Recently Added Music row.
                     _schedule_tracklist_resolve(album_id)
             data = Q.get_album(conn, album_id)
         if data is None:
@@ -3752,6 +3821,32 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             started = drain_soon(db)
             return jsonify({"success": True, "retried": retried, "draining": True,
                             "started": started, **outbox_status(conn)})
+
+    def _release_sweep(force: bool = False) -> bool:
+        from core.library2.release_sweep import start_if_stale
+        from core.musicbrainz_service import get_musicbrainz_service
+        return start_if_stale(_conn, lambda: get_musicbrainz_service().mb_client, force=force)
+
+    @_route("/api/library/v2/release-calendar", methods=["GET"])
+    def lib2_release_calendar():
+        """Your artists' releases in a window of days (core/library2/release_calendar).
+        Opening it starts the day's MusicBrainz sweep when the last is old."""
+        from core.library2.release_calendar import read_window
+        from core.library2.release_sweep import status
+        started = _release_sweep()
+        with closing(_conn()) as conn:
+            payload = read_window(conn, start=request.args.get("start"),
+                                  days=request.args.get("days", 7),
+                                  scope=str(request.args.get("scope") or "all"))
+            sweep = status(conn)
+        if started:
+            sweep["running"] = True
+        return jsonify({"success": True, **payload, "sweep": sweep})
+
+    @_route("/api/library/v2/release-calendar/refresh", methods=["POST"])
+    def lib2_release_calendar_refresh():
+        """Ask MusicBrainz about your artists now."""
+        return jsonify({"success": True, "started": _release_sweep(force=True)})
 
     @_route("/api/library/v2/<entity>/<int:eid>/monitor", methods=["POST"])
     def lib2_set_monitored(entity, eid):

@@ -30,6 +30,7 @@ from core.library2.duplicate_review import NEEDS_YOU_SQL as _NEEDS_YOU_SQL
 from core.repair_jobs import get_all_jobs
 from core.repair_jobs.base import JobContext, JobResult, RepairJob
 from utils.logging_config import get_logger
+from utils.log_context import with_job
 
 logger = get_logger("repair_worker")
 
@@ -1736,6 +1737,7 @@ class RepairWorker:
                 'job_id': self._current_job_id,
                 'display_name': self._current_job_name,
                 'progress': job_progress,
+                'started_at': getattr(self, '_current_job_started', None),
             }
             # Include per-job progress in the overall progress for tooltip display
             if job_progress.get('total', 0) > 0:
@@ -1825,6 +1827,7 @@ class RepairWorker:
 
         logger.info("Repair worker thread finished")
 
+    @with_job("repair", lambda self, job_id, *a, **k: job_id)
     def _run_job(self, job_id: str, forced: bool = False, background: bool = False,
                  run_scope: Optional[dict] = None):
         """Execute a single job and record the run.
@@ -1841,6 +1844,8 @@ class RepairWorker:
 
         self._current_job_id = job_id
         self._current_job_name = job.display_name
+        # the tasks view reads how long this run has gone (core/tasks.py)
+        self._current_job_started = time.time()
         self._current_progress = {'scanned': 0, 'total': 0, 'percent': 0}
         self._cancel_current_job.clear()   # fresh per run — a prior stop must not leak here
 
@@ -1979,6 +1984,7 @@ class RepairWorker:
                 scanned, total, report=_report_progress),
             report_progress=_report_progress,
             report_change=_report_change,
+            outage_services=tuple(getattr(job, 'outage_services', ()) or ()),
         )
 
         start_time = time.time()
@@ -2441,6 +2447,14 @@ class RepairWorker:
                     ``findings_created`` on True, so the badge and scan log
                     report REAL new findings.
         """
+        # a file in a read-only library folder: a fix that changes it can never
+        # be applied (core/library/read_only.py), so it isn't raised
+        try:
+            from core.library.read_only import skips_finding
+            if skips_finding(finding_type, file_path):
+                return False
+        except Exception as e:  # noqa: BLE001 - the guard still refuses the write
+            logger.debug("read-only finding check failed: %s", e)
         conn = None
         try:
             conn = self.db._get_connection()
@@ -6741,12 +6755,21 @@ class RepairWorker:
         try:
             from core.replaygain import (analyze_track, write_replaygain_tags,
                                          is_ffmpeg_available, get_target_lufs)
-            if not is_ffmpeg_available():
-                return {'success': False, 'error': 'ffmpeg not available — cannot analyze ReplayGain'}
-            lufs, peak_dbfs = analyze_track(resolved)
-            # same formula as the import pipeline; target honours #1060's setting
-            gain_db = get_target_lufs(self._config_manager) - lufs
-            ok = write_replaygain_tags(resolved, gain_db, peak_dbfs)
+            target = get_target_lufs(self._config_manager)
+            # #2408: the background loudness check may have measured this file
+            # already. use that, ffmpeg on the whole file again buys nothing
+            stored = self._stored_loudness(details, raw_path, resolved, target)
+            if stored:
+                gain_db = stored['track_gain']
+                ok = write_replaygain_tags(resolved, gain_db, stored['track_peak_db'],
+                                           stored['album_gain'], stored['album_peak_db'])
+            else:
+                if not is_ffmpeg_available():
+                    return {'success': False, 'error': 'ffmpeg not available — cannot analyze ReplayGain'}
+                lufs, peak_dbfs = analyze_track(resolved)
+                # same formula as the import pipeline; target honours #1060's setting
+                gain_db = target - lufs
+                ok = write_replaygain_tags(resolved, gain_db, peak_dbfs)
         except Exception as e:
             logger.error("ReplayGain fix failed for %s: %s", os.path.basename(raw_path), e)
             return {'success': False, 'error': str(e)}
@@ -6756,6 +6779,27 @@ class RepairWorker:
             self._refresh_lib2_tag_cache(details, resolved)
         return {'success': True, 'action': 'applied_replaygain',
                 'message': f'Wrote ReplayGain ({gain_db:+.2f} dB)'}
+
+    def _stored_loudness(self, details, raw_path, resolved, target):
+        """what the loudness worker measured for this file, at ``target``, or
+        None. the row goes when the file changes, so it's this file's"""
+        file_id = (details.get('library_v2') or {}).get('file_id')
+        try:
+            from core.library2.loudness_worker import stored_measurement
+            conn = self.db._get_connection()
+            try:
+                if not file_id:
+                    row = conn.execute(
+                        "SELECT id FROM lib2_track_files WHERE path IN (?, ?) "
+                        "AND COALESCE(file_state, 'active') = 'active' LIMIT 1",
+                        (raw_path, resolved)).fetchone()
+                    file_id = row[0] if row else None
+                return stored_measurement(conn, int(file_id), target) if file_id else None
+            finally:
+                conn.close()
+        except Exception as e:  # noqa: BLE001 - nothing stored: measure it
+            logger.debug("stored loudness lookup failed for %s: %s", os.path.basename(raw_path), e)
+            return None
 
     def _fix_zero_length_mp4(self, entity_type, entity_id, file_path, details):
         """Remux an AAC file that reads no length into a plain MP4 and put its

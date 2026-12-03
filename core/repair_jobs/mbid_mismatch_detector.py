@@ -328,6 +328,7 @@ def _resolved_path(subject, context: JobContext) -> Optional[str]:
 @register_job
 class MbidMismatchDetectorJob(RepairJob):
     job_id = 'mbid_mismatch_detector'
+    outage_services = ('musicbrainz',)
     display_name = 'MBID Mismatch Detector'
     description = 'Finds tracks with wrong MusicBrainz IDs that cause media server mismatches'
     help_text = (
@@ -392,7 +393,8 @@ class MbidMismatchDetectorJob(RepairJob):
         for i, subject in enumerate(subjects):
             if context.check_stop():
                 return result
-            if i % 100 == 0 and context.wait_if_paused():
+            # and on any item while musicbrainz is paused, not 99 items later
+            if (i % 100 == 0 or context.waiting_on_outage()) and context.wait_if_paused():
                 return result
             if context.update_progress and (i + 1) % 50 == 0:
                 context.update_progress(i + 1, total)
