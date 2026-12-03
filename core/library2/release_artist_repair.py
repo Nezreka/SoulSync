@@ -243,6 +243,22 @@ def _old_group(conn: Any, album: Any, resolve_alias_group: Callable) -> List[int
         int(album["primary_artist_id"])]
 
 
+def _canonical_name(conn: Any, name: str, find_artist: Callable) -> str:
+    """the name of the artist ``name`` files under: an alias row ("Marc
+    Streitenfeld, Ben Frost" folded into Ben Frost) files nothing, its
+    canonical artist does (§40). the plan names that artist, so a release
+    already under it is no move"""
+    from core.library2.artist_aliases import resolve_alias_group
+    found = find_artist(conn, name, create=False)
+    if found is None:
+        return name
+    canonical = (resolve_alias_group(conn, int(found)) or [int(found)])[0]
+    if canonical == int(found):
+        return name
+    row = conn.execute("SELECT name FROM lib2_artists WHERE id=?", (canonical,)).fetchone()
+    return str(row[0]) if row and row[0] else name
+
+
 def _not_already_theirs(conn: Any, target: str, old_group: List[int],
                         find_artist: Callable) -> bool:
     existing = find_artist(conn, target, create=False)
@@ -264,6 +280,7 @@ def _track_lead_proposal(conn, album, names, aliases, resolve_alias_group, find_
     target = _owner_named(conn, sorted(names)[0])
     if not target:
         return None  # a credit line that names no one artist: it stays
+    target = _canonical_name(conn, target, find_artist)
     if same_act(artist_name, target, aliases):
         return None  # the filed artist leads the credit
     old_group = _old_group(conn, album, resolve_alias_group)
@@ -316,6 +333,7 @@ def _whole_credit_proposal(conn, album, tagged, resolve_alias_group, find_artist
     # Angus & Julia Stone)
     if not _library_has(conn)(lead):
         return None
+    lead = _canonical_name(conn, lead, find_artist)
     old_group = _old_group(conn, album, resolve_alias_group)
     if not _not_already_theirs(conn, lead, old_group, find_artist):
         return None

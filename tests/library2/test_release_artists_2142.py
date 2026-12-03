@@ -485,9 +485,13 @@ def test_an_alias_target_files_under_its_canonical_artist(imported_conn):
            album_artist_tag="Sixteen BL")
     imported_conn.commit()
 
+    from core.library2.release_artist_repair import plan_rehomes
+    assert [p["target"] for p in plan_rehomes(imported_conn)] == ["16BL"]
     rehome_track_lead_releases(imported_conn, fetch_snapshot=None)
     assert imported_conn.execute("SELECT primary_artist_id FROM lib2_albums WHERE id=?",
                                  (split,)).fetchone()[0] == real
+    # already under the canonical artist: the plan proposes nothing
+    assert plan_rehomes(imported_conn) == []
 
 
 def test_the_start_runs_the_repair_every_time_after_the_import(legacy_db, imported_conn,
