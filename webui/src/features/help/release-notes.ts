@@ -146,8 +146,13 @@ export const RELEASES: Release[] = [
         anchor: 'shell.open-player',
       },
       {
+        title: 'Download pacing per source',
+        desc: 'Give Qobuz, Tidal, Deezer or another streaming source a cooldown between song starts (off by default). In hybrid mode the next source takes over while one cools, and a song only that source has waits in line and starts by itself.',
+        page: 'settings',
+      },
+      {
         title: 'Fixes',
-        desc: "Download clients per library (#2336), AcoustID keys (#2390, #2404, #2411), Feishin's jukebox error (#2412), private torrents downloaded whole, wrong movie matches, rescans on every file read, and settings cleanups across #2387 to #2412.",
+        desc: "Download clients per library (#2336), AcoustID keys (#2390, #2404, #2411), Feishin's jukebox error (#2412), private torrents downloaded whole, wrong movie matches, rescans on every file read, and settings cleanups across #2387 to #2414.",
         page: 'library',
       },
     ],
