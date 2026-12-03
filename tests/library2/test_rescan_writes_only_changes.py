@@ -145,3 +145,19 @@ def test_the_finding_map_is_built_before_the_write_transaction(scan_env, monkeyp
     scan_env.tags["title"] = "Changed"
     _rescan(scan_env)
     assert seen and seen[0] is False
+
+
+def test_open_pages_hear_only_about_files_that_changed(scan_env, monkeypatch):
+    """every id sent makes open Library pages refetch. the folder watcher and
+    the backfill told them about every file they read"""
+    from core.library2 import validation
+
+    _rescan(scan_env)
+    _rescan(scan_env)
+    told = []
+    monkeypatch.setattr(validation, "notify_changes", lambda ids=(): told.append(list(ids)))
+    _rescan(scan_env)
+    assert told == []
+    scan_env.tags["title"] = "Changed"
+    _rescan(scan_env)
+    assert told == [[scan_env.file_id]]

@@ -445,11 +445,14 @@ def _flush_observations(database, pending, stats, presence=None,
     """
     if not pending:
         return
+    touched: List[int] = []
     with closing(database._get_connection()) as conn:
         for kind, track_id, payload in pending:
             if kind == "missing":
                 state, changed = _persist_missing_observation(
                     database, conn=conn, **payload)
+                if state:
+                    touched.append(int(payload["file_id"]))
                 if state:
                     stats[state] = stats.get(state, 0) + 1
                 if changed and state == "missing_confirmed":
@@ -459,14 +462,18 @@ def _flush_observations(database, pending, stats, presence=None,
                         confirmed.append(int(payload["file_id"]))
                 continue
             outcome = _persist_present_observation(database, conn=conn, **payload)
+            if outcome["updated"] or outcome["recovered"]:
+                touched.append(int(payload["file_id"]))
             if outcome["updated"]:
                 stats["updated"] += 1
             if outcome["recovered"]:
                 stats["recovered"] += 1
                 if presence is not None and track_id:
                     presence.append(int(track_id))
-    from core.library2.validation import notify_changes
-    notify_changes([payload['file_id'] for _, _, payload in pending])
+    if touched:
+        # only what changed: open pages refetch for every id they're told about
+        from core.library2.validation import notify_changes
+        notify_changes(touched)
     pending.clear()
 
 
