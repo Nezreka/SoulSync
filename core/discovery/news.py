@@ -1341,10 +1341,19 @@ def groups(database) -> List[Dict[str, Any]]:
     return [{"id": g, "label": label, "feeds": have[g]} for g, label in GROUPS.items() if g in have]
 
 
-def failing_feeds(database) -> List[str]:
+QUIET_FAILS = 3              # a hiccup or two stays quiet
+STALE_AFTER_S = 24 * 3600    # unless its last good answer is a day old
+
+
+def failing_feeds(database, now: Optional[float] = None) -> List[str]:
+    """feeds worth a note on the page: down a few times running, or not
+    heard from for a day. one timeout (the cached stories are fresh) says nothing"""
+    now = time.time() if now is None else now
     with _conn(database) as conn:
         return [r[0] for r in conn.execute(
-            "SELECT name FROM news_feeds WHERE enabled = 1 AND fails > 0 ORDER BY name COLLATE NOCASE")]
+            "SELECT name FROM news_feeds WHERE enabled = 1 AND fails > 0 "
+            "AND (fails >= ? OR ok_at IS NULL OR ok_at < ?) ORDER BY name COLLATE NOCASE",
+            (QUIET_FAILS, now - STALE_AFTER_S))]
 
 
 def add_feed(database, url: str, name: str = "", group: str = "custom") -> Tuple[Optional[Dict[str, Any]], str]:
