@@ -87,6 +87,21 @@ export const RECOVERY_QUESTIONS = [
   'What was the make of your first car?',
 ];
 
+/** the built-in Guest profile (core/guest.py): on or off, never a password */
+type GuestProfile = { id: number; name: string; disabled: boolean };
+
+/** the house yes/no, or the browser's when the shell isn't there */
+async function ask(opts: {
+  title: string;
+  message: string;
+  confirmText: string;
+  cancelText: string;
+}) {
+  const dialog = window.showConfirmDialog;
+  if (typeof dialog === 'function') return dialog(opts);
+  return window.confirm(`${opts.title}\n\n${opts.message}`);
+}
+
 type AdminProfile = {
   has_pin?: boolean;
   has_password?: boolean;
@@ -235,15 +250,28 @@ export function SecurityView({ store }: { store: SettingsStore }) {
 
   // ── the admin profile: PIN, password, recovery question ──
   const [admin, setAdmin] = useState<AdminProfile | null>(null);
+  const [guest, setGuest] = useState<GuestProfile | null>(null);
   useEffect(() => {
     if (!loads) return;
     void (async () => {
       try {
         const data = (await (await fetch('/api/profiles')).json()) as {
-          profiles?: Array<AdminProfile & { is_admin?: boolean }>;
+          profiles?: Array<
+            AdminProfile & {
+              id?: number;
+              name?: string;
+              is_admin?: boolean;
+              is_guest?: boolean;
+              disabled?: boolean;
+            }
+          >;
         };
         const found = (data.profiles || []).find((p) => p.is_admin) || {};
         setAdmin(found);
+        const g = (data.profiles || []).find((p) => p.is_guest && typeof p.id === 'number');
+        setGuest(
+          g ? { id: g.id as number, name: g.name || 'Guest', disabled: g.disabled === true } : null,
+        );
         // the saved question shows in the picker, a custom one in its box
         const question = found.has_recovery ? found.recovery_question || '' : '';
         if (question) {
@@ -406,6 +434,46 @@ export function SecurityView({ store }: { store: SettingsStore }) {
   const pinOn = on('require_pin_on_launch') && !pinLocked;
   const loginLocked = admin !== null && !hasPassword;
   const loginOn = on('require_login') && !loginLocked;
+
+  // the guest follows sign-in (core/guest.py follow_login_mode): the save
+  // turns it off with sign-in on, so say so first. with sign-in off, offer it back
+  async function toggleLogin(checked: boolean) {
+    if (checked && guest && !guest.disabled) {
+      const ok = await ask({
+        title: 'Turn on sign-in?',
+        message: `${guest.name} turns off too, so nobody gets in without signing in. You can turn ${guest.name} back on in Manage Profiles if you want a "Continue as guest" button.`,
+        confirmText: `Turn off ${guest.name} and require sign-in`,
+        cancelText: 'Cancel',
+      });
+      if (!ok) return;
+      set('require_login', true);
+      setGuest({ ...guest, disabled: true });
+      return;
+    }
+    set('require_login', checked);
+    if (checked || !guest || !guest.disabled) return;
+    const back = await ask({
+      title: `Turn ${guest.name} back on?`,
+      message: `Sign-in is off, so people without a profile can come in as ${guest.name}. They can watch and listen, and nothing they do is saved.`,
+      confirmText: `Turn on ${guest.name}`,
+      cancelText: 'Leave it off',
+    });
+    // sign-in off lands first, so the guest never opens a door sign-in still guards
+    if (!back || !(await store.flush())) return;
+    try {
+      const response = await fetch(`/api/profiles/${guest.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ disabled: false }),
+      });
+      const data = (await response.json()) as { success?: boolean; error?: string };
+      if (!data.success) throw new Error(data.error || 'failed');
+      setGuest({ ...guest, disabled: false });
+      shell().showToast?.(`${guest.name} is on`, 'success');
+    } catch {
+      shell().showToast?.(`Couldn't turn ${guest.name} on. Try it from Manage Profiles.`, 'error');
+    }
+  }
   const plex = on('plex_signin');
   const oidcOnly = on('oidc_only');
   const proxy = on('trust_reverse_proxy');
@@ -628,7 +696,7 @@ export function SecurityView({ store }: { store: SettingsStore }) {
               id="security-require-login"
               checked={loginOn}
               disabled={loginLocked}
-              onChange={(event) => set('require_login', event.target.checked)}
+              onChange={(event) => void toggleLogin(event.target.checked)}
             />
           </Row>
 
