@@ -24,6 +24,12 @@ const FOCUSABLE = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(',');
 
+/** on <body> while any sheet is open: the page behind stops scrolling and the
+ *  floating buttons (activity, bell, help) step aside, they sit right where the
+ *  foot's Save is (style.css). every sheet gets it, not only the ones that ask:
+ *  the download client sheet never asked and its Add client was covered (#2409) */
+export const SHEET_OPEN_CLASS = 'src-modal-open';
+
 function focusable(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
     (el) => !el.closest('[hidden]') && el.getAttribute('aria-hidden') !== 'true',
@@ -57,7 +63,7 @@ export function Sheet({
   status?: ReactNode;
   foot?: ReactNode;
   bodyId?: string;
-  /** on <body> while open (the page's own scroll lock) */
+  /** on <body> while open, beside SHEET_OPEN_CLASS */
   bodyClass?: string;
   /** what takes focus on open, inside the body; the sheet itself otherwise */
   focusFirst?: string;
@@ -72,6 +78,7 @@ export function Sheet({
     const node = sheet.current;
     if (!open || !node) return;
     const previous = document.activeElement as HTMLElement | null;
+    document.body.classList.add(SHEET_OPEN_CLASS);
     if (bodyClass) document.body.classList.add(bodyClass);
     // after the open thing's content is in the body
     const focus = setTimeout(() => {
@@ -107,7 +114,12 @@ export function Sheet({
       clearTimeout(focus);
       node.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('keydown', onDocKey);
-      if (bodyClass) document.body.classList.remove(bodyClass);
+      // a sheet still open (one opened from this one) keeps the class
+      const others = Array.from(
+        document.querySelectorAll<HTMLElement>('[data-settings-sheet]:not([hidden])'),
+      ).some((other) => other !== node);
+      if (!others) document.body.classList.remove(SHEET_OPEN_CLASS);
+      if (bodyClass && bodyClass !== SHEET_OPEN_CLASS) document.body.classList.remove(bodyClass);
       const active = document.activeElement;
       if (previous?.isConnected && (!active || active === document.body || node.contains(active)))
         previous.focus({ preventScroll: true });
@@ -122,6 +134,7 @@ export function Sheet({
         id={id}
         className={s.sheet}
         hidden={!open}
+        data-settings-sheet=""
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

@@ -31,7 +31,7 @@ import {
   TextField,
   Tile,
 } from './parts';
-import { Sheet, SheetField } from './sheet';
+import { SHEET_OPEN_CLASS, Sheet, SheetField } from './sheet';
 
 describe('Btn', () => {
   it('is a button that does not submit, and is off while busy', () => {
@@ -553,5 +553,39 @@ describe('Sheet', () => {
     expect(document.activeElement).not.toBe(done);
     fireEvent.click(document.querySelector('[data-sheet-scrim]') as HTMLElement);
     expect(dialog().hidden).toBe(true);
+  });
+
+  // #2409: a sheet that never asked for the body class still gets it, so the
+  // floating buttons step off its foot (the download client sheet never asked)
+  function Two() {
+    const [outer, setOuter] = useState(false);
+    const [inner, setInner] = useState(false);
+    return (
+      <>
+        <button onClick={() => setOuter(true)}>outer</button>
+        <button onClick={() => setInner(true)}>inner</button>
+        <Sheet open={outer} onClose={() => setOuter(false)} title="Outer" titleId="o-title">
+          <button onClick={() => setOuter(false)}>close outer</button>
+        </Sheet>
+        <Sheet open={inner} onClose={() => setInner(false)} title="Inner" titleId="i-title">
+          <button onClick={() => setInner(false)}>close inner</button>
+        </Sheet>
+      </>
+    );
+  }
+
+  it('every sheet clears the floating buttons while it is open, asked or not', () => {
+    render(<Two />);
+    const on = () => document.body.classList.contains(SHEET_OPEN_CLASS);
+    expect(SHEET_OPEN_CLASS).toBe('src-modal-open');
+    expect(on()).toBe(false);
+    fireEvent.click(screen.getByText('outer'));
+    expect(on()).toBe(true);
+    // a second sheet over it, then closed: the first still has the class
+    fireEvent.click(screen.getByText('inner'));
+    fireEvent.click(screen.getByText('close inner'));
+    expect(on()).toBe(true);
+    fireEvent.click(screen.getByText('close outer'));
+    expect(on()).toBe(false);
   });
 });

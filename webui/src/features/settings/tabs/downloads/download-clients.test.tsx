@@ -101,6 +101,7 @@ describe('Download clients', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     Reflect.deleteProperty(window, 'showConfirmDialog');
+    document.body.classList.remove('src-modal-open');
   });
 
   const ready = async () => {
@@ -154,6 +155,18 @@ describe('Download clients', () => {
     await waitFor(() =>
       expect(calls.some((c) => c.url.endsWith('/instances/torrent/stand-up-qbit/test'))).toBe(true),
     );
+  });
+
+  // #2409: the activity, bell and help buttons sat on Add client
+  it('the floating buttons step off the client sheet and the routing sheet', async () => {
+    await ready();
+    const on = () => document.body.classList.contains('src-modal-open');
+    fireEvent.click(screen.getByRole('button', { name: 'Torrent client' }));
+    expect(on()).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(on()).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Change where Movies 4K downloads' }));
+    expect(on()).toBe(true);
   });
 
   it('a client needs a name and an address', async () => {
