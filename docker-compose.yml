@@ -34,6 +34,9 @@ services:
       - "8888:8888"   # Spotify OAuth callback — keep in sync with SOULSYNC_SPOTIFY_CALLBACK_PORT above
       - "8889:8889"   # Tidal OAuth callback   — keep in sync with SOULSYNC_TIDAL_CALLBACK_PORT above
       - "8443:8443"   # SoulSync Player app (remote streaming). forward this port, or turn on automatic remote access in Settings > Devices
+      # only when SoulSync runs slskd for you (Settings > Downloads > Soulseek): the
+      # Soulseek peer port, so other people can connect to you. forward it on your router too
+      # - "50300:50300"
     volumes:
       # Persistent data volumes
       - ./config:/app/config

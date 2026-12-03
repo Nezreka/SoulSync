@@ -21,6 +21,7 @@ database/*.db-wal*
 database/*.db.backup_*
 database/*.histbak
 database/backups/
+database/slskd/
 database/api_call_history.json
 database/connect_cert_*.pem
 database/connect_acme_account_key.pem

@@ -537,9 +537,39 @@ def _analysis_child(now: float) -> List[Dict[str, Any]]:
     return [row]
 
 
+def _managed_slskd(now: float) -> List[Dict[str, Any]]:
+    """the slskd SoulSync runs, when the person chose that"""
+    from core.slskd_managed import runner
+    inst = runner.get()
+    if inst is None or not inst.enabled():
+        return []
+    st = inst.status()
+    base = '/api/soulseek/managed'
+    row = _row(id='slskd-managed', label='Soulseek (slskd)', side='music', group='Processes',
+               started_at=st.get('started_at') if st['state'] == 'installing' else None,
+               memory_bytes=inst.memory_bytes())
+    net = st.get('network') or {}
+    if st['state'] == 'running':
+        if net.get('logged_in'):
+            detail = f"slskd {st.get('version')}, on the Soulseek network as {st.get('username')}"
+        else:
+            detail = f"slskd {st.get('version')}, not on the network: {net.get('why') or 'connecting'}"
+        row.update(state='running', detail=detail,
+                   controls=[_control('Restart', f'{base}/restart'), _control('Stop', f'{base}/stop')])
+    elif st['state'] in ('installing', 'starting', 'updating'):
+        row.update(state='running', detail=st.get('detail') or st['state'],
+                   controls=[_control('Stop', f'{base}/stop')])
+    elif st['state'] == 'error':
+        row.update(state='failed', detail=st.get('detail') or st.get('error') or 'failed',
+                   controls=[_control('Restart', f'{base}/restart'), _control('Stop', f'{base}/stop')])
+    else:
+        row.update(state='paused', detail='stopped', controls=[_control('Start', f'{base}/start')])
+    return [row]
+
+
 _SOURCES = (
     _music_enrichment, _simple_workers, _music_repair, _automations, _flags,
-    _database_update, _metadata_update, _analysis_child,
+    _database_update, _metadata_update, _analysis_child, _managed_slskd,
     _video_enrichment, _youtube_dates, _video_repair, _markers, _video_scan, _ai_subtitles,
 )
 

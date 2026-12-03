@@ -3509,6 +3509,12 @@ def _shutdown_runtime_components():
     cleanup_monitor()
 
     _stop_component(web_scan_manager, "web scan manager")
+    # the slskd SoulSync runs, when it runs one: its own shutdown, then terminate
+    try:
+        from core.slskd_managed import runner as _slskd_runner
+        _slskd_runner.shutdown()
+    except Exception as e:
+        logger.error(f"Error stopping the managed slskd: {e}")
     _stop_component(automation_engine, "automation engine")
     try:
         from core.library import folder_watch as _folder_watch
@@ -25108,6 +25114,19 @@ _configure_tasks_api(
 )
 app.register_blueprint(_create_tasks_blueprint())
 
+
+def _reload_soulseek_connection():
+    """the managed slskd moved soulseek.slskd_url / api_key: the clients
+    read them again"""
+    if download_orchestrator:
+        download_orchestrator.reload_settings()
+
+
+# the slskd SoulSync runs for the person, off unless chosen (api/slskd_managed.py)
+from api.slskd_managed import configure as _configure_slskd_managed, create_blueprint as _create_slskd_managed_blueprint
+_configure_slskd_managed(config=config_manager, on_connection_change=_reload_soulseek_connection)
+app.register_blueprint(_create_slskd_managed_blueprint())
+
 # Artist-watchlist endpoints - lifted to api/artist_watchlist.py. Getters for
 # the two boot objects that can be rebound (Spotify client, automation engine).
 from api.artist_watchlist import configure as _configure_watchlist_api, create_blueprint as _create_watchlist_blueprint
@@ -26971,6 +26990,18 @@ def start_runtime_services():
         # to fire at module import, which started the 30s loop in every
         # importer — tests, workers, CLI tools.)
         start_batch_healing_timer()
+
+        # the slskd SoulSync runs for the person: only when they chose "Let
+        # SoulSync run it"; the person's own slskd is never touched
+        try:
+            from core.slskd_managed import runner as _slskd_runner
+            from core.slskd_managed.setup import resolve_path as _slskd_resolve
+            _slskd_runner.boot(
+                config_manager, on_connection_change=_reload_soulseek_connection,
+                download_path=lambda: _slskd_resolve(
+                    config_manager.get('soulseek.download_path', './downloads'), './downloads'))
+        except Exception as _slskd_err:  # noqa: BLE001
+            logger.error(f"could not start the managed slskd: {_slskd_err}")
 
         # #2335: give back to acoustid and musicbrainz, slowly. the thread
         # only sleeps until a Give back switch is on

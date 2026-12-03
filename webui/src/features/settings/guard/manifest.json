@@ -971,6 +971,17 @@
       "asked": "",
       "shows": ["soulseek.preferred_version"]
     },
+    "#soulseek-run-mode": {
+      "sel": "#soulseek-run-mode",
+      "kind": "radiogroup",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "self",
+      "to": "managed",
+      "saves": null,
+      "asked": "managed",
+      "noSave": "picking Let SoulSync run it only shows the Soulseek login form; it is saved by its own Set it up button (POST /api/soulseek/managed/setup), and switching back asks first, then POSTs /api/soulseek/managed/disable"
+    },
     "#soulseek-url": {
       "sel": "#soulseek-url",
       "kind": "text",
@@ -13662,17 +13673,31 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
-    "#soulseek-settings-container \"Auto-detect\"": {
-      "label": "Auto-detect",
+    "#soulseek-settings-container \"More about this setting\"": {
+      "label": "More about this setting",
       "anchor": "soulseek-settings-container",
+      "count": 8,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#soulseek-run-mode \"I run slskd myself\"": {
+      "label": "I run slskd myself",
+      "anchor": "soulseek-run-mode",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
     },
-    "#soulseek-settings-container \"More about this setting\"": {
-      "label": "More about this setting",
+    "#soulseek-run-mode \"Let SoulSync run it\"": {
+      "label": "Let SoulSync run it",
+      "anchor": "soulseek-run-mode",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#soulseek-settings-container \"Auto-detect\"": {
+      "label": "Auto-detect",
       "anchor": "soulseek-settings-container",
-      "count": 7,
+      "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
     },

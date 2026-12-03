@@ -41,6 +41,7 @@ import {
 import { Icon } from '../ui/icons';
 import { checkQobuzAuthStatus, onQobuzAuth, type QobuzAuthState } from './connections';
 import { REDACTED_SECRET_SENTINEL, useDraft } from './parts';
+import { SlskdRunChoice } from './soulseek-managed';
 import { SOURCE_CONFIG_ID_BY_SRC, type SourcesModel, sourcesModel } from './sources-model';
 
 export function useSettings(store: SettingsStore) {
@@ -1112,28 +1113,35 @@ export function SoulseekPanel({ store }: { store: SettingsStore }) {
 
   return (
     <Panel id="soulseek-settings-container">
-      <SheetGroup title="Connection" />
-      <SheetField label="slskd URL" htmlFor="soulseek-url">
-        <FieldLine>
-          <TextField
-            full
-            type="url"
-            id="soulseek-url"
-            placeholder="http://localhost:5030"
-            value={text(s.slskd_url)}
-            onChange={(event) => set('slskd_url', event.target.value)}
-          />
-          <Btn onClick={() => void detect()}>Auto-detect</Btn>
-        </FieldLine>
-      </SheetField>
-      <SheetField label="API key" htmlFor="soulseek-api-key" help={secretNote(key)}>
-        <SecretField
-          id="soulseek-api-key"
-          placeholder="Slskd API Key"
-          value={key}
-          onChange={(value) => set('api_key', value)}
-        />
-      </SheetField>
+      <SlskdRunChoice
+        store={store}
+        mode={s.run_mode === 'managed' ? 'managed' : 'self'}
+        own={
+          <>
+            <SheetField label="slskd URL" htmlFor="soulseek-url">
+              <FieldLine>
+                <TextField
+                  full
+                  type="url"
+                  id="soulseek-url"
+                  placeholder="http://localhost:5030"
+                  value={text(s.slskd_url)}
+                  onChange={(event) => set('slskd_url', event.target.value)}
+                />
+                <Btn onClick={() => void detect()}>Auto-detect</Btn>
+              </FieldLine>
+            </SheetField>
+            <SheetField label="API key" htmlFor="soulseek-api-key" help={secretNote(key)}>
+              <SecretField
+                id="soulseek-api-key"
+                placeholder="Slskd API Key"
+                value={key}
+                onChange={(value) => set('api_key', value)}
+              />
+            </SheetField>
+          </>
+        }
+      />
 
       <SheetGroup title="Searching" />
       <Row

@@ -499,6 +499,26 @@ The `rate-monitor:update` push carries the same: an `outage` on each gauge's ent
 
 A service is paused after five failures in a row (can't connect, timed out, or a 5xx without `Retry-After`) spread over at least ten seconds. A 4xx, a 429 or a 5xx with `Retry-After` never counts, and MusicBrainz's and the Cover Art Archive's 503 ("slow down") neither. While paused, calls to it fail at once. The pause starts at 30 seconds, doubles each time the check call fails, and stops at 15 minutes (Amazon Music 30).
 
+### The slskd SoulSync runs (web UI routes, admins only)
+
+Settings > Downloads > Soulseek, **Let SoulSync run it**. Off unless chosen; with **I run slskd myself** none of these start anything.
+
+- `GET /api/soulseek/managed`: `{success, status}`. `status` is `{enabled, state (off|installing|starting|running|stopped|updating|error), detail, error, version, installed, verified, sha256, pid, started_at, uptime, restarts, failures, retry_in, last_exit, install_progress {bytes,total}, network {connected, logged_in, state, why, why_code}, update {latest, checked_at, result, waiting}, auto_update, http_port, listen_port, expose_web, username, has_password, url, folder, downloads, shares}`. `why_code` is `bad_login`, `banned`, `kicked`, `port`, `unreachable` or `another_slskd`. No password or key is ever in it.
+- `POST /api/soulseek/managed/setup` `{username, password}`: switches it on. Keeps your own `soulseek.slskd_url` and key aside, downloads slskd when it isn't there yet, starts it and points `soulseek.slskd_url` and `soulseek.api_key` at it. `400` with `error` for a missing or odd login.
+- `POST /api/soulseek/managed/disable`: stops it and puts your own address and key back. `{success, status, connection {slskd_url, api_key_set}}`.
+- `POST /api/soulseek/managed/account` `{username, password}`: a new Soulseek login, then a restart. The masked password sent back keeps the saved one.
+- `POST /api/soulseek/managed/options` `{listen_port, http_port, expose_web, web_password, auto_update}`, any of them. Ports are 1024 to 65535. `expose_web` opens slskd's page to your network (user name `slskd`, the page password); the API key still works from this machine only.
+- `POST /api/soulseek/managed/start`, `/stop`, `/restart`: `{success, status}`. `400` while SoulSync isn't running slskd.
+- `POST /api/soulseek/managed/update`: looks for a new slskd now and updates when nothing is downloading or uploading.
+- `GET /api/soulseek/managed/log?lines=200`: `{success, lines, file}`, slskd's console with passwords and keys as `[hidden]`.
+- `GET /api/soulseek/managed/shares`: `{success, shares: [{path, bytes, files, complete, exists}]}`. `complete: false` means "at least this much" (big folders are counted for a few seconds).
+- `POST /api/soulseek/managed/shares` `{paths: [...]}`: what to share, the whole list. `[]` shares nothing. SoulSync's data and config folders and whole drives are refused.
+- `POST /api/soulseek/managed/folder-size` `{path}`: a folder's size before sharing it, `{success, path, bytes, files, complete}`.
+
+What's checked about the download: the release list comes from `api.github.com` for `slskd/slskd`, the asset is `slskd-<version>-<os>-<cpu>.zip` served from `github.com/slskd/slskd/releases/download/`, and its sha256 and size have to match what GitHub publishes for that asset. slskd publishes no signature, so this proves the file is the one on slskd's release, not who built it. The program's sha256 is checked again before every start.
+
+The tasks list (`GET /api/system/tasks`) has it as `slskd-managed` in the `Processes` group while it's on.
+
 ### Paired devices: listen anywhere (web UI and app routes)
 
 Settings > Devices pairs music apps with this server. A device gets its own token, never an API key. The admin routes are `@admin_only`; the device's own routes take the token in `X-Device-Token: sdt_...` (or `Authorization: Bearer sdt_...`) and no cookie. A request may carry a device token or an API key, not both (`400 device_one_credential`).

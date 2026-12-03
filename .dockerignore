@@ -43,6 +43,8 @@ logs/*
 database/*.db
 database/*.db-shm
 database/*.db-wal
+# the slskd SoulSync downloads when asked to run it (core/slskd_managed): never in the image
+database/slskd/
 config/config.json
 !config/config.example.json
 downloads/*

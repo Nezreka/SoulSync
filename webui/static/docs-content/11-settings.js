@@ -18,7 +18,7 @@ Settings save themselves a moment after you change them. The status at the top r
 ## Service list
 
 - **Spotify** — Client ID, Client Secret, and Redirect URI (from the Spotify Developer Dashboard). Powers metadata, discovery, and playlist sync. Redirect URIs must be **HTTPS** for anything that isn't a loopback address (NAS, Docker, remote host) — see [Connecting services](#gs-connecting).
-- **slskd** — slskd URL and API key, entered in the Soulseek sheet (Downloads › Sources). Powers Soulseek downloading.
+- **slskd** — slskd URL and API key, entered in the Soulseek sheet (Downloads › Sources), or just your Soulseek login when you let SoulSync run slskd for you (see Downloads). Powers Soulseek downloading.
 - **Tidal** — Client ID, Client Secret, and Redirect URI. Log in with the Authenticate button — it opens Tidal's authorization page in the browser, and the callback is just a success page: close the window and you're connected.
 - **Last.fm** — API key, API secret, and your username. Powers scrobbling, similar artists, and listening-history import. From 1 December 2026 a Last.fm API key needs a **Last.fm Pro** subscription; a key without one is refused, and the card says so. SoulSync then fills in from free sources: top tracks from ListenBrainz (needs a connected ListenBrainz account) or Deezer, similar artists from ListenBrainz or Deezer, similar tracks and Radio from Deezer, Your Artists from ListenBrainz or your own plays. Artist pages still get a bio, tags and numbers: the bio from TheAudioDB or Wikipedia, tags from MusicBrainz, ListenBrainz listeners and Deezer fans, with a small note under the bio saying where it came from. Answers are kept for a while and Last.fm data you already have is kept, so a key that lapses keeps what it already knew. The refused key is tried again every few hours, so subscribing puts Last.fm first again on its own (or click **Test**). History import has no stand-in: import from ListenBrainz instead.
 - **Genius** — Client access token for lyrics.
@@ -122,6 +122,22 @@ For **Usenet**, SoulSync downloads each NZB from Prowlarr itself and hands SABnz
 **Where Lidarr's tracks land.** Lidarr already keeps the whole album in its own root folder. If that folder is also your library, the copy SoulSync imports is a second one: set **Lidarr imports folder** in the Lidarr settings to send SoulSync's copies somewhere else. **Lidarr download folder** is where SoulSync copies a track out of Lidarr before importing it (empty uses the Soulseek download folder).
 
 The order lives on **Downloads › Sources**: one list per kind (Music, Video, Audiobooks), tried top to bottom. Drag a row by its grip, or use its **⋯** menu (move it up or down, or stop using it) or the arrow keys. Sources you are not using sit under **Not used**; **Use** adds one at the bottom. One source in the order means "that source only"; two or more means hybrid. Click a source to open its sheet and set it up; a source that is not set up yet is skipped until it is.
+
+## Let SoulSync run slskd
+
+At the top of the Soulseek sheet (Downloads › Sources › Soulseek) you pick who runs slskd. **I run slskd myself** is the URL and API key, as it always was. **Let SoulSync run it** asks only for your Soulseek username and password.
+
+- SoulSync downloads the official slskd for your system from its GitHub releases and checks it against the sha256 GitHub publishes for that file. slskd has no signature, so that proves the file is the one on slskd's release page, not who built it. The program is checked again before every start.
+- It lives in SoulSync's data folder, in **slskd** (in Docker, \`/app/data/slskd\`). Downloads land in your download folder. Nothing goes in a temp folder or a music folder.
+- slskd's page and API answer on this machine only, with a key SoulSync makes. Your password and the key are kept encrypted, never written to slskd's settings file and never shown in a log.
+- The sheet says whether it's running, its version, and whether it's on the Soulseek network and why not: a wrong username or password, a ban, the same login signed in somewhere else, the port taken. **Start**, **Stop** and **Restart** are there and in System › Tasks.
+- It starts again by itself after a crash, waiting a little longer each time. It stops cleanly when SoulSync stops.
+- Once a day it looks for a new slskd and updates only when nothing is downloading or uploading. A new version that doesn't start is swapped back for the old one and skipped. **Check now** under More options looks straight away.
+- **Sharing**: nothing is shared until you add a folder. Each folder shows its size before you share it. Anyone on Soulseek can browse and download what you share, and some people only let you download from them if you share something. SoulSync's own data folder can't be shared.
+- **Soulseek port** (50300 by default): forward it on your router, and in Docker map it (\`50300:50300\`), so other people can connect to you. It works without, with fewer people.
+- **Open the slskd page to your network** is off by default. On, slskd's own page answers on your network; sign in as **slskd** with the page password.
+- slskd runs one copy per computer. If you already run slskd on the same machine, keep **I run slskd myself**; the sheet says so if it hits this. Docker containers don't have the limit.
+- Switching back to **I run slskd myself** stops it and puts your old slskd address and key back. Its files stay where they are.
 
 ## Paths
 

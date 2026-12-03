@@ -187,6 +187,10 @@
   ],
   "noSave": [
     {
+      "match": "^#soulseek-run-mode$",
+      "why": "picking Let SoulSync run it only shows the Soulseek login form; it is saved by its own Set it up button (POST /api/soulseek/managed/setup), and switching back asks first, then POSTs /api/soulseek/managed/disable"
+    },
+    {
       "match": "^#security-oidc-admin-groups$",
       "why": "the admin groups box is off until Admins by group is on: it saves once that switch is"
     },

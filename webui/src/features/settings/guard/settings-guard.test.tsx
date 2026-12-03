@@ -77,5 +77,6 @@ describe.skipIf(WRITE)('settings guard', () => {
 
   it('the music side saves and shows what the manifest says (part 1 of 3)', async () => {
     expect(await checkScenario(SCENARIOS[0], { index: 0, of: 3 })).toEqual([]);
-  }, 240_000);
+    // ~230 s alone on a busy windows machine on dev; 240 left no room
+  }, 360_000);
 });

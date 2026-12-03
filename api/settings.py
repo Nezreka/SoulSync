@@ -36,6 +36,16 @@ _SENSITIVE_KEYS = {
 }
 
 
+def _all_sensitive_keys():
+    """this list, and every secret the config keeps encrypted: a secret added
+    there (the managed slskd's Soulseek password, say) is never sent here"""
+    try:
+        from core.settings import ConfigManager
+        return _SENSITIVE_KEYS | set(ConfigManager._SENSITIVE_PATHS)
+    except Exception:  # noqa: BLE001
+        return _SENSITIVE_KEYS
+
+
 def register_routes(bp):
 
     # ---- Settings ----
@@ -198,7 +208,7 @@ def _redact_sensitive(config, prefix=""):
     result = {}
     for key, value in config.items():
         full_key = f"{prefix}.{key}" if prefix else key
-        if any(full_key.startswith(s) for s in _SENSITIVE_KEYS):
+        if any(full_key == s or full_key.startswith(s + ".") for s in _all_sensitive_keys()):
             result[key] = "***REDACTED***"
         elif isinstance(value, dict):
             result[key] = _redact_sensitive(value, full_key)

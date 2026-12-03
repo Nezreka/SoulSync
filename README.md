@@ -98,7 +98,7 @@ docker compose up -d
 First-run setup finds your media server and download clients on its own. You don't need any of them to start: SoulSync Standalone runs without a media server, and HiFi, YouTube and Deezer need no extra software. Then press **Open the player** at the top of the sidebar. Unraid, plain Python and the release channels are under [Installation](#installation).
 
 > [!IMPORTANT]
-> If you use Soulseek, **share files in slskd** (`http://localhost:5030/shares`), music you own. Leechers get banned by the network.
+> If you use Soulseek, **share files in slskd** (`http://localhost:5030/shares`, or the Sharing part of the Soulseek sheet when SoulSync runs slskd for you), music you own. Leechers get banned by the network.
 
 ## The ecosystem
 
@@ -1074,7 +1074,7 @@ cd webui && npm ci && npm run dev
 | | |
 |---|---|
 | **Nothing else, to start** | SoulSync Standalone works without a media server, and HiFi, YouTube and Deezer need no extra software. |
-| **slskd** | Only if you want Soulseek. [Releases](https://github.com/slskd/slskd/releases). |
+| **slskd** | Only if you want Soulseek. Run your own ([releases](https://github.com/slskd/slskd/releases)), or let SoulSync run it for you. |
 | **Spotify API credentials** | Optional, but the best source for discovery ([dashboard](https://developer.spotify.com/dashboard)). Without them SoulSync uses Spotify's public data, Apple Music and Deezer. |
 | **A media server** | Optional: Plex, Jellyfin or Navidrome. |
 | **Prowlarr** | Plus a torrent or usenet client, for the torrent / usenet sources and the video side. |
@@ -1083,9 +1083,25 @@ cd webui && npm ci && npm run dev
 
 ### 1. Connect slskd (optional)
 
+Two ways, picked at the top of **Settings → Downloads → Sources → Soulseek**.
+
+**I run slskd myself** (what it always was):
+
 1. Add an API key in slskd's `settings.yml` under `web > authentication > api_keys`, then restart slskd.
 2. In SoulSync: **Settings → Downloads → Sources → Soulseek**, paste the URL and key (or use **Auto-detect**).
 3. **Share some files in slskd.** Leechers get banned by the network.
+
+**Let SoulSync run it**: type your Soulseek username and password, and that's it.
+
+- SoulSync downloads the official slskd for your system from its GitHub releases, checks it against the sha256 GitHub publishes for that file, and unpacks it into SoulSync's data folder (`<data folder>/slskd`, `/app/data/slskd` in Docker). The Docker image doesn't grow: it's downloaded the first time you pick this.
+- slskd's page and API listen on this machine only (`127.0.0.1`), on a free port, with a key SoulSync makes. Your password and the key never go into slskd's settings file or any log; they're kept encrypted in SoulSync's settings.
+- Downloads land in your download folder, as before. Unfinished files wait in `<data folder>/slskd/incomplete`.
+- It starts with SoulSync, starts again if it crashes (waiting a little longer each time), and stops cleanly when SoulSync stops. Its status, Start, Stop and Restart are in the Soulseek sheet and in **Settings → System → Tasks**.
+- It updates itself once a day, only when nothing is downloading or uploading. If a new version doesn't start, the old one comes back and that version is skipped.
+- Sharing is your call: nothing is shared until you add a folder in the sheet, and each folder's size shows before you share it. SoulSync's own data folder can't be shared.
+- slskd runs one copy per machine. If you already run slskd on the same computer, keep **I run slskd myself** (Docker containers don't have this limit).
+- In Docker, map the Soulseek port (`50300:50300`, in `docker-compose.yml`) and forward it on your router so other people can connect to you. Downloads work without it, from fewer people.
+- Switching back to **I run slskd myself** puts your old slskd address and key back.
 
 ### 2. Connect Spotify (optional)
 

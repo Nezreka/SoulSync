@@ -108,6 +108,13 @@ class ConfigManager:
         'music_assistant.token',
         # Download sources
         'soulseek.api_key',
+        # the slskd SoulSync runs (core/slskd_managed): the Soulseek login, the
+        # key SoulSync talks to it with, its page password, and the person's
+        # own slskd key kept aside while it runs
+        'soulseek.managed.password',
+        'soulseek.managed.api_key',
+        'soulseek.managed.web_password',
+        'soulseek.managed.prev_api_key',
         'deezer_download.arl',
         'soundcloud_download.oauth_token',
         'lidarr_download.api_key',
