@@ -129,3 +129,27 @@ def test_a_stuck_opener_does_not_stall_everyone(tmp_path, monkeypatch):
     finally:
         gate.release()
         cp.discard(path)
+
+
+def test_an_opener_gives_back_the_gate_it_took_even_if_it_was_swapped(tmp_path, monkeypatch):
+    """a thread that took the old gate must not release a gate swapped in
+    meanwhile (a leaked opener over-released the test's gate in CI)"""
+    path = str(tmp_path / "g.db")
+    sqlite3.connect(path).close()
+    cp.discard(path)
+    old = threading.BoundedSemaphore(1)
+    new = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(cp, "_open_gate", old)
+
+    def opener(_reuse):
+        cp._open_gate = new  # swapped while this opener holds the old one
+        return sqlite3.connect(path, check_same_thread=False)
+    try:
+        c = cp.acquire(path, opener)
+        c.close()
+        assert old.acquire(blocking=False), "the old gate was never given back"
+        old.release()
+        assert new.acquire(blocking=False)
+        new.release()
+    finally:
+        cp.discard(path)

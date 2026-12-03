@@ -430,7 +430,9 @@ def acquire(path: Any, opener: Callable[[bool], sqlite3.Connection]):
     # together took 660 ms each on average and managed half the opens a
     # second of two at a time (#2253). so only a few open at once, and a
     # thread that waited takes a connection someone gave back meanwhile.
-    gated = _open_gate.acquire(timeout=OPEN_GATE_WAIT)
+    # the gate it took is the one it gives back, even if the module's was swapped
+    gate = _open_gate
+    gated = gate.acquire(timeout=OPEN_GATE_WAIT)
     try:
         if gated:
             _drain_deferred()
@@ -443,7 +445,7 @@ def acquire(path: Any, opener: Callable[[bool], sqlite3.Connection]):
         raw = opener(False)
     finally:
         if gated:
-            _open_gate.release()
+            gate.release()
     return PooledConnection(_Slot(raw, ident), p)
 
 
