@@ -528,9 +528,11 @@ class DeezerDownloadClient(DownloadSourcePlugin):
                     return {"success": False, "error": "Deezer rejected the playlist update"}
                 playlist_id = existing_id
             else:
+                # deezer's gw takes `status` (0 public, 1 private, 2 collaborative),
+                # not is_public: an unknown field got INTERNAL_ERROR back (#2419)
                 res = self._gw_call("playlist.create", {
-                    "title": name, "description": description,
-                    "is_public": bool(public), "songs": songs,
+                    "title": name, "description": description or "",
+                    "status": 0 if public else 1, "songs": songs,
                 })
                 if res is None:
                     return {"success": False, "error": "Deezer rejected the playlist create"}
