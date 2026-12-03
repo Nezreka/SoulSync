@@ -351,7 +351,7 @@ Whether a profile may download at all is set per person on the player's **Users 
             id: 'pconv-admin',
             title: 'Converting and the GPU (Admin)',
             needs: 'admin',
-            lede: 'Video a screen can\'t play is converted as it streams, on the GPU when there is one. Free, no subscription.',
+            lede: 'Video a screen can\'t play is converted as it streams, on the GPU when there is one, and songs a browser can\'t play are converted once and kept. Free, no subscription.',
             body: `
 In the player's **Settings**, under **Converting**:
 
@@ -365,6 +365,13 @@ Only what has to change is converted. A picture a screen plays is copied, so an 
 On a GPU the file is decoded, scaled and encoded on the card. HDR tone mapping and drawn-in subtitles still run on the CPU, with the GPU decoding and encoding. If the GPU fails before a stream starts, that stream runs again on the CPU at once and you only see a slower start. The server tests the GPU again; one that fails is off until you press **Test GPU**, with the reason under **Fell back to the CPU** and on the stream in **Server Activity**. A file the GPU can't decode (10-bit H.264 on NVIDIA) decodes on the CPU from then on, still encoding on the GPU.
 
 **Docker**: Intel and AMD need the card passed in: \`devices: - /dev/dri:/dev/dri\` in docker-compose.yml. The image has the drivers and joins the card's group itself. NVIDIA needs the NVIDIA Container Toolkit on the host and \`runtime: nvidia\` (or the \`deploy\` GPU block); both are in the compose file, commented. On a Raspberry Pi 5 there is no hardware encoder: copies and sound-only conversions are cheap, full conversions are slow.
+
+**Songs a browser can't play**: ALAC, AIFF, WMA, APE, WavPack, DSD and the like are converted once and kept, so they play and seek like any song and start at once next time. Lossless stays lossless (FLAC, same sample rate and bit depth). An AAC .m4a, MP3, FLAC, Opus or WAV is never touched. The first play says **Getting the song ready** for a second or two, and the next songs in the queue are got ready ahead.
+
+- **Songs converted for browsers** says how many are kept and how much room they take. Pick the most it may use (5 GB to start); the songs played longest ago go first.
+- **Empty it** removes every converted song. Each is converted again the next time it plays.
+
+The copies are kept in \`player-cache/songs\` next to SoulSync's databases, never in your music folders, so a read only library is fine. Music apps and the phone app still get the file itself.
 `
         },
         {

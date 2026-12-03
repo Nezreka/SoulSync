@@ -6,6 +6,8 @@ the player's own session and a paired device's token alike.
     GET /api/player/playable/<item_type>/<item_id>   how to play it (and how
                                                       long finding it took)
     GET /api/player/stream/<item_type>/<item_id>     its bytes, Range/206
+                                                      (a song with ?convert=1:
+                                                      what a browser plays)
     GET /api/player/transcode/<item_type>/<item_id>  a video converted for a
                                                       browser as it streams
                                                       (?t= start, ?q= quality)
@@ -14,6 +16,10 @@ the player's own session and a paired device's token alike.
     GET|PUT /api/player/converting/settings          slots, GPU on/off/auto (admin)
     POST    /api/player/converting/test              find the GPU again, run a
                                                       real clip through it (admin)
+    POST    /api/player/converting/song-cache/clear  empty the converted songs (admin)
+
+a song a browser can't play (alac, aiff, wma...) is converted once into a
+cache and served from there with ranges (core/player/song_convert.py).
 
 ``?part=`` picks a video's file version (a media file id) or an audiobook's
 part (0 based). item types: track, movie, episode, youtube, home, audiobook.
@@ -170,12 +176,48 @@ def playable(item_type, item_id):
     if item_type in VIDEO_TYPES:
         _offer_transcode(out, source, item_type, item_id, part, request.args.get("q") or "original",
                          _int_arg("audio") or 0, _int_arg("burn"), _int_arg("delay") or 0)
+    elif item_type == "track" and out["mode"] == "stream":
+        _offer_song_conversion(out, source)
     # how loud it is, so the player can level it (null: not known yet)
     if item_type == "track":
         out["loudness"] = _track_loudness(source, bump=True)
     elif item_type in VIDEO_TYPES:
         out["loudness"] = _video_loudness(source)
     return jsonify({"success": True, **out})
+
+
+def _song_for_browser(source):
+    """a song file a browser can't play as it is (alac, aiff, wma...): its
+    conversion (core/player/song_convert). None for everything else, and
+    for a song from the media server (not a file here)"""
+    if source.mode != "file" or not source.path:
+        return None
+    try:
+        from core.player import song_convert as SC
+        song = SC.look(source.path)
+    except Exception:  # noqa: BLE001 - can't tell: the file as it is, as before
+        logger.debug("couldn't check whether %s plays in a browser", source.path, exc_info=True)
+        return None
+    return song if song.plan.needed else None
+
+
+def _offer_song_conversion(out, source):
+    """a song a browser can't play: the url of its converted copy, started
+    now in the background so it's ready (or nearly) when the player asks.
+    no ffmpeg: the player says so"""
+    from core.player import song_convert as SC
+    song = _song_for_browser(source)
+    if song is None:
+        return
+    if not SC.available():
+        out["verdict"] = {"verdict": "no", "audio": song.plan.source,
+                          "reasons": [f"{song.plan.source} doesn't play in a browser"]}
+        out["transcode_unavailable"] = "SoulSync can't find ffmpeg, so it can't convert this song."
+        return
+    ready = SC.kick(song)
+    out["url"] = out["url"] + ("&" if "?" in out["url"] else "?") + "convert=1"
+    out["mime"] = song.plan.mime
+    out["converted"] = song.plan.public(ready)
 
 
 def _track_loudness(source, bump=False):
@@ -262,9 +304,20 @@ def stream(item_type, item_id):
         logger.exception("stream failed for %s %s", item_type, item_id)
         return jsonify({"success": False, "error": "failed"}), 500
     if source.mode == "file":
+        path, mime = source.path, source.mime
+        if item_type == "track" and request.args.get("convert"):
+            # a browser asked: a song it can't play comes from its converted
+            # copy, made now if it isn't yet (the player says it's getting it ready)
+            song = _song_for_browser(source)
+            if song is not None:
+                from core.player import song_convert as SC
+                try:
+                    path, mime = str(SC.ready_path(song)), song.plan.mime
+                except SC.Failed as e:
+                    return jsonify({"success": False, "error": "convert_failed", "message": str(e)}), 503
         try:
             # conditional: Range requests get 206, so the player can seek
-            resp = send_file(source.path, mimetype=source.mime, conditional=True, as_attachment=False)
+            resp = send_file(path, mimetype=mime, conditional=True, as_attachment=False)
             if item_type == "track" and not request.headers.get("Range"):
                 # a whole song fetched ahead (the web player's pre-cache) carries
                 # its loudness, so it's levelled without asking again
@@ -483,6 +536,14 @@ def create_cast_token():
     else:
         stream_path = f"/api/player/cast-stream/{item_type}/{quote(item_id, safe='')}?ct={quote(ct, safe='')}"
         content_type = "video/mp4" if needs_tx else (source.mime or "application/octet-stream")
+        song = _song_for_browser(source) if item_type == "track" else None
+        if song is not None:
+            # a chromecast plays flac, aac and mp3, not alac, aiff or wma: it
+            # gets the converted copy (a real file, so it seeks as usual).
+            # started now so it's likely ready when the cast asks
+            from core.player import song_convert as SC
+            SC.kick(song)
+            content_type = song.plan.mime
     return jsonify({
         "success": True,
         "token": ct,
@@ -637,8 +698,17 @@ def cast_stream(item_type, item_id):
             )
             return _add_cast_cors(resp)
     if source.mode == "file":
+        path, mime = source.path, source.mime
+        song = _song_for_browser(source) if item_type == "track" else None
+        if song is not None:
+            from core.player import song_convert as SC
+            try:
+                path, mime = str(SC.ready_path(song)), song.plan.mime
+            except SC.Failed as e:
+                return _add_cast_cors(jsonify({"success": False, "error": "convert_failed",
+                                               "message": str(e)})), 503
         try:
-            resp = send_file(source.path, mimetype=source.mime, conditional=True, as_attachment=False)
+            resp = send_file(path, mimetype=mime, conditional=True, as_attachment=False)
             return _add_cast_cors(resp)
         except OSError:
             return _add_cast_cors(jsonify({"success": False, "error": "no_file"})), 404
@@ -736,9 +806,14 @@ def transcode_start(item_type, item_id):
 
 def _converting_status(**more):
     from core.player import hwaccel
+    from core.player import song_convert as SC
     from core.player import transcode as T
     out = hwaccel.status(T.ffmpeg_path())
     out["in_use"] = getattr(T._slots, "in_use", None)
+    try:
+        out["song_cache"] = SC.usage()
+    except Exception:  # noqa: BLE001 - the rest of the settings still show
+        logger.debug("song cache usage unreadable", exc_info=True)
     return jsonify({"success": True, **out, **more})
 
 
@@ -758,10 +833,24 @@ def converting_settings_put():
     if not isinstance(body, dict) or not body:
         return jsonify({"success": False, "error": "bad_settings", "message": "expected one or more settings"}), 400
     try:
-        hwaccel.save_settings({k: body[k] for k in ("slots", "gpu", "device") if k in body})
+        video = {k: body[k] for k in ("slots", "gpu", "device") if k in body}
+        if "song_cache_gb" in body:
+            from core.player import song_convert as SC
+            SC.save_cap_gb(body["song_cache_gb"])
+        if video:
+            hwaccel.save_settings(video)
     except ValueError as e:
         return jsonify({"success": False, "error": "bad_settings", "message": str(e)}), 400
     return _converting_status()
+
+
+@bp.route("/api/player/converting/song-cache/clear", methods=["POST"])
+@admin_only
+def converting_song_cache_clear():
+    """every converted song goes; each is made again the next time it plays"""
+    from core.player import song_convert as SC
+    gone = SC.clear()
+    return _converting_status(cleared=gone)
 
 
 @bp.route("/api/player/converting/test", methods=["POST"])

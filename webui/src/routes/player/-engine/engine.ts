@@ -71,6 +71,19 @@ export interface TranscodeInfo {
   encoder?: string | null;
 }
 
+/**
+ * a song a browser can't play as it is (alac, aiff, wma): the server
+ * converts it once into a file it can (core/player/song_convert.py)
+ */
+export interface ConvertedInfo {
+  /** what the file is: 'ALAC', 'AIFF', 'WMA' */
+  from: string;
+  /** what the browser gets: 'FLAC', 'AAC' */
+  to: string;
+  /** converted already (a later play): it starts at once */
+  ready: boolean;
+}
+
 export type Quality = 'original' | '1080p' | '720p' | '480p';
 export const QUALITIES: Quality[] = ['original', '1080p', '720p', '480p'];
 
@@ -82,6 +95,8 @@ export interface Playable {
   fallback_url?: string;
   /** why a file that needs converting can't be (no ffmpeg) */
   transcode_unavailable?: string;
+  /** a song converted for this browser: the url is its converted copy (a real file, it seeks) */
+  converted?: ConvertedInfo | null;
   /** where the bytes come from: 'disk', or the media server ('plex', 'jellyfin', 'navidrome') */
   via?: string;
   /** how long the server took to find the file (a sleeping drive shows here) */
@@ -246,6 +261,8 @@ export interface SourceInfo {
   fileId?: number | null;
   file?: FileFacts | null;
   mime?: string | null;
+  /** a song converted for this browser (alac to flac): what, and whether it was ready */
+  converted?: ConvertedInfo | null;
 }
 
 export interface FileFacts {
@@ -1066,6 +1083,7 @@ export class PlayerEngine {
         fileId: playable.file_id ?? null,
         file: playable.file ?? null,
         mime: playable.mime ?? null,
+        converted: playable.converted ?? null,
       },
       transcode: playable.transcode ?? null,
     });
@@ -1210,7 +1228,9 @@ export class PlayerEngine {
       }
       this.set({
         status: 'error',
-        error: "This couldn't be played. The file may be gone or unreadable.",
+        error: p?.converted
+          ? "This song couldn't be converted for this browser. Try again, or check the server's log."
+          : "This couldn't be played. The file may be gone or unreadable.",
       });
     });
   }

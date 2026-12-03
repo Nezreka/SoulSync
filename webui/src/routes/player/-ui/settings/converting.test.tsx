@@ -13,6 +13,7 @@ const api = vi.hoisted(() => ({
   status: null as unknown as ConvertingStatus,
   saved: [] as unknown[],
   tested: 0,
+  cleared: 0,
 }));
 
 vi.mock('../../-lib/converting', async (orig) => {
@@ -27,6 +28,11 @@ vi.mock('../../-lib/converting', async (orig) => {
       api.saved.push(changes);
       api.status = { ...api.status, ...changes };
       if (changes.gpu === 'off') api.status.using = { key: 'cpu', label: 'CPU', device: null };
+      return api.status;
+    },
+    clearSongCache: async () => {
+      api.cleared += 1;
+      api.status = { ...api.status, song_cache: { ...api.status.song_cache!, bytes: 0, songs: 0 } };
       return api.status;
     },
     testGpu: async () => {
@@ -80,9 +86,30 @@ function mount() {
 afterEach(() => {
   api.saved = [];
   api.tested = 0;
+  api.cleared = 0;
 });
 
 describe('Converting settings', () => {
+  it('the song cache says what it holds, takes a size and empties', async () => {
+    api.status = {
+      ...base(),
+      song_cache: { bytes: 340 * 1024 * 1024, songs: 12, gb: 5, gb_range: [1, 500] },
+    };
+    mount();
+    expect(await screen.findByText(/12 songs, 340 MB of 5 GB\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: '20 GB' }));
+    await waitFor(() => expect(api.saved).toEqual([{ song_cache_gb: 20 }]));
+    fireEvent.click(screen.getByRole('button', { name: 'Empty it' }));
+    await waitFor(() => expect(api.cleared).toBe(1));
+  });
+
+  it('no song cache row when the server does not say', async () => {
+    api.status = base();
+    mount();
+    await screen.findByText('NVIDIA GPU.');
+    expect(screen.queryByText('Songs converted for browsers')).toBeNull();
+  });
+
   it('says what converts and offers only GPUs the server found', async () => {
     api.status = base();
     mount();

@@ -179,9 +179,9 @@ const SERVER: SectionInfo[] = [
     group: 'server',
     icon: <CamcorderIcon />,
     title: 'Converting',
-    inside: 'GPU, how many at once',
+    inside: 'GPU, how many at once, song cache',
     description:
-      "Video a screen can't play is converted as it streams. Pick the GPU, how many run at once, and test it.",
+      "Video a screen can't play is converted as it streams. Pick the GPU, how many run at once, and test it. Songs a browser can't play are converted once and kept.",
     scope: 'Admin',
   },
   {

@@ -1,7 +1,8 @@
 /**
- * the server's video converting, for admins: how many at once, the GPU on,
- * off or auto, what it found, and the test button.
- * /api/player/converting/settings and /test (api/player_stream.py).
+ * the server's converting, for admins: how many videos at once, the GPU on,
+ * off or auto, what it found, the test button, and the cache of songs
+ * converted for browsers (alac, aiff, wma).
+ * /api/player/converting/settings, /test and /song-cache/clear (api/player_stream.py).
  */
 
 import { queryOptions } from '@tanstack/react-query';
@@ -37,6 +38,14 @@ export interface ConvertingTest {
   note?: string;
 }
 
+/** songs converted for browsers, kept so they play at once next time */
+export interface SongCache {
+  bytes: number;
+  songs: number;
+  gb: number;
+  gb_range: [number, number];
+}
+
 export interface ConvertingStatus {
   slots: number;
   gpu: GpuMode;
@@ -52,6 +61,8 @@ export interface ConvertingStatus {
   last_fallback: { at: number; backend: string; what: string; reason: string } | null;
   devices: string[];
   test?: ConvertingTest;
+  song_cache?: SongCache;
+  cleared?: number;
 }
 
 export const GPU_NAMES: Record<GpuMode, string> = {
@@ -97,11 +108,20 @@ export const convertingQuery = () =>
   });
 
 export function saveConverting(
-  changes: Partial<Pick<ConvertingStatus, 'slots' | 'gpu' | 'device'>>,
+  changes: Partial<Pick<ConvertingStatus, 'slots' | 'gpu' | 'device'>> & {
+    song_cache_gb?: number;
+  },
 ) {
   return call(
     () => apiClient.put('player/converting/settings', { json: changes }).json<ConvertingStatus>(),
     "Couldn't save that setting.",
+  );
+}
+
+export function clearSongCache() {
+  return call(
+    () => apiClient.post('player/converting/song-cache/clear').json<ConvertingStatus>(),
+    "Couldn't empty the song cache.",
   );
 }
 

@@ -1,12 +1,14 @@
 /**
- * this server's video converting, admins only: how many conversions run at
+ * this server's converting, admins only: how many video conversions run at
  * once, the GPU (auto, off, or one named backend), what the server found and
- * why anything is off, and a test that runs a real clip through the GPU.
+ * why anything is off, a test that runs a real clip through the GPU, and how
+ * big the cache of songs converted for browsers may get.
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import {
+  clearSongCache,
   convertingKey,
   convertingQuery,
   GPU_NAMES,
@@ -20,6 +22,19 @@ import { Card, Choices, Row, useSaved } from './kit';
 import p from './settings.module.css';
 
 const SLOTS = [1, 2, 3, 4, 6, 8];
+const CACHE_GB = [1, 2, 5, 10, 20, 50];
+
+/** "1.2 GB" / "340 MB" */
+export function sizeWords(bytes: number): string {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+  return `${Math.round(bytes / 1024 ** 2)} MB`;
+}
+
+/** "12 songs, 340 MB of 5 GB" */
+export function songCacheWords(c: NonNullable<ConvertingStatus['song_cache']>): string {
+  const n = `${c.songs} song${c.songs === 1 ? '' : 's'}`;
+  return `${n}, ${sizeWords(c.bytes)} of ${c.gb} GB.`;
+}
 const withNow = (choices: number[], v: number) =>
   choices.includes(v) ? choices : [...choices, v].sort((a, b) => a - b);
 
@@ -54,6 +69,14 @@ export function ConvertingSection() {
     mutationFn: testGpu,
     onSuccess: put,
     onError: notifyError("Couldn't run the test"),
+  });
+  const clear = useMutation({
+    mutationFn: clearSongCache,
+    onSuccess: (next) => {
+      put(next);
+      onSaved();
+    },
+    onError: notifyError("Couldn't empty the song cache"),
   });
   const s = test.data ?? q.data;
   if (q.isPending) return <p className={p.quiet}>Loading…</p>;
@@ -138,6 +161,42 @@ export function ConvertingSection() {
           </button>
         </div>
       </Row>
+      {s.song_cache ? (
+        <Row
+          stacked
+          label="Songs converted for browsers"
+          help={`ALAC, AIFF, WMA and other songs a browser can't play are converted once and kept, so they start at once next time. The songs played longest ago go first. ${songCacheWords(s.song_cache)}`}
+        >
+          <Choices
+            label="Song cache size"
+            options={withNow(CACHE_GB, s.song_cache.gb).map((n) => ({
+              value: n,
+              label: `${n} GB`,
+            }))}
+            value={s.song_cache.gb}
+            disabled={save.isPending}
+            onPick={(song_cache_gb) => save.mutate({ song_cache_gb })}
+          />
+        </Row>
+      ) : null}
+      {s.song_cache ? (
+        <Row
+          label="Empty the song cache"
+          help="Every converted song goes. Each is converted again the next time it plays."
+        >
+          <div className={p.buttons}>
+            <button
+              type="button"
+              className={p.pill}
+              disabled={clear.isPending || !s.song_cache.songs}
+              onClick={() => clear.mutate()}
+              data-nav
+            >
+              {clear.isPending ? 'Emptying…' : 'Empty it'}
+            </button>
+          </div>
+        </Row>
+      ) : null}
       {s.tried.length ? (
         <Row
           stacked

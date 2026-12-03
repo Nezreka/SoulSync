@@ -52,7 +52,8 @@ if _XDIST_WORKER and 'soulsync-test-saimages-' in _os.environ.get('SOULSYNC_SA_I
 if _XDIST_WORKER and 'soulsync-test-audiobooks-' in _os.environ.get('AUDIOBOOK_DATABASE_PATH', ''):
     _os.environ.pop('AUDIOBOOK_DATABASE_PATH', None)
 for _var, _mark in (('SOULSYNC_PLAYLIST_COVER_DIR', 'soulsync-test-covers-'),
-                    ('SOULSYNC_AVATAR_DIR', 'soulsync-test-avatars-')):
+                    ('SOULSYNC_AVATAR_DIR', 'soulsync-test-avatars-'),
+                    ('SOULSYNC_SONG_CACHE_DIR', 'soulsync-test-songcache-')):
     if _XDIST_WORKER and _mark in _os.environ.get(_var, ''):
         _os.environ.pop(_var, None)
 
@@ -89,6 +90,14 @@ if not _os.environ.get('SOULSYNC_SA_IMAGE_DIR'):
     _TEST_SA_IMAGE_DIR = _tempfile.mkdtemp(prefix='soulsync-test-saimages-')
     _os.environ['SOULSYNC_SA_IMAGE_DIR'] = _TEST_SA_IMAGE_DIR
     _atexit.register(lambda: _shutil.rmtree(_TEST_SA_IMAGE_DIR, ignore_errors=True))
+
+# songs converted for browsers (core/player/song_convert.py) live beside the
+# music database; a test file that sets its own DATABASE_PATH must still not
+# write converted songs next to the developer's live databases
+if not _os.environ.get('SOULSYNC_SONG_CACHE_DIR'):
+    _TEST_SONG_CACHE_DIR = _tempfile.mkdtemp(prefix='soulsync-test-songcache-')
+    _os.environ['SOULSYNC_SONG_CACHE_DIR'] = _TEST_SONG_CACHE_DIR
+    _atexit.register(lambda: _shutil.rmtree(_TEST_SONG_CACHE_DIR, ignore_errors=True))
 
 # the logs too: web_server and acoustid_client log to logging.path, which the
 # test config leaves at the default logs/app.log in the checkout. every run
