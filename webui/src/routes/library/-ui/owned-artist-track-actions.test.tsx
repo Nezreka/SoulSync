@@ -74,7 +74,7 @@ describe('owned artist track extras', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'More for Glory Box' }));
-    expect(screen.getByRole('menuitem', { name: 'Move a track here…' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Use a file I have…' })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: 'Copy a track here…' })).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: 'Play next' })).not.toBeInTheDocument();
   });

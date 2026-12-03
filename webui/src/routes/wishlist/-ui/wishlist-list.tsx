@@ -19,6 +19,7 @@ import {
   type WishlistZone,
 } from '../-wishlist.helpers';
 import { openWishlistSearch } from '../../library/-ui/interactive-search-host';
+import { mayUseFile, openWishlistUseFile } from '../../library/-ui/use-file-host';
 import { NebulaZoneHead } from './nebula-parts';
 import { WishlistCover } from './wishlist-cover';
 
@@ -157,6 +158,18 @@ function TrackRow({
         >
           🔍
         </button>
+        {/* upgrades already have a file; a missing track can take one you have */}
+        {!track.upgrade && mayUseFile() ? (
+          <button
+            type="button"
+            className="wl-list-btn"
+            title="Use a file I have"
+            aria-label={`Use a file I have for ${track.track}`}
+            onClick={() => void openWishlistUseFile(track)}
+          >
+            📂
+          </button>
+        ) : null}
         <button
           type="button"
           className="wl-list-btn wl-list-btn--x"
