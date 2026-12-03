@@ -19,7 +19,6 @@ import {
   compareVersions,
   currentRelease,
   installReleaseNotes,
-  modalSections,
   releasedNotes,
   type Release,
 } from './release-notes';
@@ -70,6 +69,10 @@ describe('the notes themselves', () => {
     }
   });
 
+  it('give every item a glyph for the release modal', () => {
+    for (const item of release.items) expect(item.icon, item.title).toBeTruthy();
+  });
+
   it('hide a release still above the running build', () => {
     RELEASES.push({ ...release, version: '99.0.0', items: [] });
     try {
@@ -89,45 +92,53 @@ describe('the notes themselves', () => {
   });
 });
 
-describe('the version modal’s sections', () => {
-  it('lead with the release in the modal’s style, then one Earlier in section', () => {
-    const sections = modalSections('3.7.2');
-    expect(sections).toHaveLength(2);
-    expect(sections[0].title).toBe(
-      '3.7.2: ratings and reviews, music news, charts, concerts near you and Resume or Start over',
-    );
-    expect(sections[0].description).toBe(release.summary);
-    expect(sections[0].features).toEqual(release.features);
-    expect(sections[1]).toEqual({
-      title: 'Earlier in 3.7.1',
-      description: release.earlier!.summary,
-      features: [],
-    });
-  });
-
-  it('showVersionInfo builds the modal from window.SoulSyncReleaseNotes and marks the version seen', async () => {
-    document.body.innerHTML = '<button class="version-button">v3.7.2</button>';
-    installReleaseNotes();
-    const populate = vi.fn();
+describe('the version button', () => {
+  function runShowVersionInfo(open: (options?: unknown) => void, toast = vi.fn()) {
+    window.SoulSyncReleaseModal = { open, close: vi.fn(), isOpen: () => false };
     // eslint-disable-next-line @typescript-eslint/no-implied-eval
     const fn = new Function(
-      'populateVersionModal',
       'showToast',
       `${extractFunction('showVersionInfo', DOWNLOADS)}\nreturn showVersionInfo;`,
-    )(populate, vi.fn()) as () => Promise<void>;
-    await fn();
-    expect(populate).toHaveBeenCalledTimes(1);
-    const [data] = populate.mock.calls[0];
-    expect(data.version).toBe('3.7.2');
-    expect(data.sections).toEqual(modalSections('3.7.2'));
-    expect(data.subtitle).not.toMatch(/[–—]/);
+    )(toast) as () => Promise<void>;
+    return fn();
+  }
+
+  afterEach(() => {
+    delete window.SoulSyncReleaseModal;
+  });
+
+  it('showVersionInfo opens the React release modal at the button’s version and marks it seen', async () => {
+    document.body.innerHTML = '<button class="version-button">v3.7.2</button>';
+    const open = vi.fn();
+    await runShowVersionInfo(open);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open).toHaveBeenCalledWith({ version: '3.7.2', update: null });
     expect(localStorage.getItem('soulsync_helper_version_seen')).toBe('3.7.2');
   });
 
-  it('showVersionInfo has no notes of its own to fall back on', () => {
+  it('showVersionInfo says so when the bundle never loaded', async () => {
+    document.body.innerHTML = '<button class="version-button">v3.7.2</button>';
+    const toast = vi.fn();
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    window.SoulSyncReleaseModal = undefined;
+    // eslint-disable-next-line @typescript-eslint/no-implied-eval
+    const fn = new Function(
+      'showToast',
+      `${extractFunction('showVersionInfo', DOWNLOADS)}\nreturn showVersionInfo;`,
+    )(toast) as () => Promise<void>;
+    await fn();
+    spy.mockRestore();
+    expect(toast).toHaveBeenCalledWith('Failed to load version information', 'error');
+  });
+
+  it('showVersionInfo has no notes or markup of its own', () => {
     const body = extractFunction('showVersionInfo', DOWNLOADS);
-    expect(body).toContain('window.SoulSyncReleaseNotes');
+    expect(body).toContain('window.SoulSyncReleaseModal');
     expect(body).not.toContain('VERSION_MODAL_SECTIONS');
+    expect(body).not.toContain('populateVersionModal');
+    expect(DOWNLOADS).not.toMatch(/function (populateVersionModal|closeVersionModal)\b/);
+    const html = readFileSync(resolve(process.cwd(), 'index.html'), 'utf8');
+    expect(html).not.toContain('version-modal-overlay');
   });
 });
 
@@ -142,15 +153,15 @@ describe('the window bridge', () => {
     // typed again: tsc narrows the property to never after the delete
     const bridge = window.SoulSyncReleaseNotes as ReleaseNotesBridge | undefined;
     expect(bridge?.latestVersion()).toBe('3.7.2');
-    expect(bridge?.modalSections()).toEqual(modalSections('3.7.2'));
   });
 
-  it('importing the module publishes nothing: mountHelpHost installs it', () => {
+  it('importing the module publishes nothing: mountHelpHost installs it and the modal', () => {
     const src = readFileSync(resolve(process.cwd(), 'src/features/help/release-notes.ts'), 'utf8');
     expect(src).not.toMatch(/^installReleaseNotes\(\);/m);
     const host = readFileSync(resolve(process.cwd(), 'src/features/help/host.tsx'), 'utf8');
     const mount = host.slice(host.indexOf('export function mountHelpHost'));
     expect(mount).toContain('installReleaseNotes();');
+    expect(mount).toContain('installReleaseModal();');
     expect(mount).toContain('installTours();');
   });
 });

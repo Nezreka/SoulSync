@@ -1132,10 +1132,6 @@
         overflow-y: auto;
     }
 
-    .version-modal {
-        width: 95vw;
-    }
-
     .add-to-wishlist-modal {
         width: 100%;
         max-width: 100%;
