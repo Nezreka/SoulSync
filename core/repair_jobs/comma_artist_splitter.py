@@ -624,6 +624,10 @@ class CommaArtistSplitterJob(RepairJob):
                 stored = list(_ghost_credit_evidence(conn, artist_id))
             finally:
                 conn.close()
+            # identified rows stand in for library artists here: this only
+            # proposes, and a split needs a provider list to confirm it
+            # (split_confirmed), so a leftover row with an id raises a
+            # finding to review, never a change
             return decide_credit(name, evidence=stored, known=anchors, is_act=act,
                                  is_artist=known, config=context.config_manager)
 
