@@ -1838,13 +1838,12 @@ def _clear_wrong_id_collab_artists(conn, split_artist_credits, normalize_name) -
     discography) and the name goes the way of any ghost, its credits moved
     to the parts. Returns how many were cleared.
     """
-    from core.library2.sql_util import ANY_OWNER, library_index_member_sql
+    from core.library2.sql_util import ANY_OWNER, owned_sql
 
-    # the library's artists, by the one rule the credit lookups use too
     owners: Dict[str, int] = {}
     for aid, name in conn.execute(
             "SELECT a.id, a.name FROM lib2_artists a WHERE a.canonical_artist_id IS NULL "
-            f"AND {library_index_member_sql('a', scope=ANY_OWNER)}"):
+            f"AND {owned_sql('release_artist', 'a', scope=ANY_OWNER)}"):
         key = normalize_name(name or "")
         if key:
             owners.setdefault(key, int(aid))

@@ -206,7 +206,7 @@ def rehome_track_lead_releases(
 
 
 def _library_has(conn: Any) -> Callable[[str], bool]:
-    """the library's artists (the ones the Library page lists), on this connection"""
+    """the library's artists (a release of their own on disk), on this connection"""
     from core.imports.collab_artist import library_has_artist
     return lambda name: library_has_artist(name, conn)
 
@@ -216,7 +216,7 @@ def _credit_lead(conn: Any, credit: str) -> str:
     folder's first-listed rule (``credit_lead_artist``); '' when it is one
     artist's name (Earth, Wind & Fire). the repair has no context of its
     own and decides whose album it is: it hands the kernel the library's
-    artists at their level (the Library page's artists as parts, identified
+    artists at their level (artists with a release on disk as parts, identified
     ones as acts), never as names a context vouches for, and no track's
     contributor list: that names who plays on a track ("Angus", "Julia
     Stone"), not whose album it is"""

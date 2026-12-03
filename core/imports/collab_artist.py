@@ -86,7 +86,7 @@ def split_credit_primary(album_artist: str, known_names=(), library_has=None,
     The kernel's two library questions stay apart: ``library_knows(name)``
     is "is this whole name one act" (a provider identified it, or the user
     keeps it whole), ``library_has(name)`` is "is this part an artist" (one
-    the Library page lists; an id alone answers neither). A
+    with a release of its own on disk; an id alone answers neither). A
     row named after the whole credit answers the second, never the first:
     3.6.8 made such rows out of credit lines (#2240), so "12th Planet,
     BARELY ALIVE & PhaseOne" next to "12th Planet" and "PhaseOne" is a
@@ -107,8 +107,8 @@ def split_credit_primary(album_artist: str, known_names=(), library_has=None,
         return _safe_lookup(library_knows, name)
 
     def is_artist(name):
-        # an artist the Library page lists; an id alone proves no part (a
-        # match by name gave old split leftovers ids)
+        # an artist with a release of its own on disk; an id alone proves
+        # no part (a match by name gave old split leftovers ids)
         return library_has is not None and _safe_lookup(library_has, name)
 
     decision = decide_credit(combined, known=known,
@@ -127,13 +127,13 @@ def _safe_lookup(lookup, name) -> bool:
 
 
 def library_has_artist(name: str, conn=None) -> bool:
-    """does the library hold an artist by this name: one the Library page
-    lists (a release of its own on disk, a watch, a wanted release of its
-    own: ``sql_util.library_index_member_sql``), in any profile's library:
-    who an artist is does not depend on who asks. A row that only exists as a
-    credit is none, whatever id it carries: old splits left such rows
-    ("Penny", "Sparrow"), and a match by name gave some of them ids. False
-    on any doubt."""
+    """does the library hold an artist by this name: one with a release of
+    its own on disk (``owned_sql('release_artist')``, the rule the Artists
+    list and the ghost heal use), in any profile's library: who an artist is
+    does not depend on who asks. Nothing a fetch or a match can make counts:
+    not a row that only exists as a credit, not an id on it (old splits left
+    rows like "Penny" and "Sparrow", a match by name gave some ids), not a
+    catalogue fetched for it. False on any doubt."""
     name = str(name or "").strip()
     if not name:
         return False
@@ -142,11 +142,12 @@ def library_has_artist(name: str, conn=None) -> bool:
         if own:
             from database.music_database import get_database
             conn = get_database()._get_connection()
-        from core.library2.sql_util import ANY_OWNER, library_index_member_sql
+        from core.library2.sql_util import ANY_OWNER, owned_sql
         # LOWER(name) has its own index; the lowering goes on the value side
         row = conn.execute(
             "SELECT 1 FROM lib2_artists a WHERE LOWER(a.name) = LOWER(?) "
-            f"AND {library_index_member_sql('a', scope=ANY_OWNER)} LIMIT 1", (name,)).fetchone()
+            f"AND {owned_sql('release_artist', 'a', scope=ANY_OWNER)} LIMIT 1",
+            (name,)).fetchone()
         return row is not None
     except Exception:  # noqa: BLE001 - naming never fails over a lookup
         return False
