@@ -491,10 +491,12 @@ def _ask(check: Optional[Callable[[str], Any]], name: str) -> bool:
         return False
 
 
-def _runs(names: List[str], seps: List[Tuple[str, str]], known: Callable[[str], bool],
-          skip_whole: bool = True, stop_at: Sequence[str] = ()) -> List[Tuple[int, int]]:
+def _runs(names: List[str], seps: List[Tuple[str, str]], known: Callable[..., bool],
+          skip_whole: bool = True, stop_at: Sequence[str] = (),
+          span: bool = False) -> List[Tuple[int, int]]:
     """the longest runs of names (left to right) whose text ``known`` holds.
-    A run never crosses a separator whose kind is in ``stop_at``."""
+    A run never crosses a separator whose kind is in ``stop_at``. ``span``:
+    ``known`` is asked ``(i, j, text)``, to weigh the separators around it."""
     found = []
     i, n = 0, len(names)
     while i < n:
@@ -505,7 +507,8 @@ def _runs(names: List[str], seps: List[Tuple[str, str]], known: Callable[[str], 
         for j in range(last, i - 1, -1):
             if skip_whole and i == 0 and j == n - 1:
                 continue
-            if known(_join(names, seps, i, j)):
+            text = _join(names, seps, i, j)
+            if known(i, j, text) if span else known(text):
                 hit = j
                 break
         if hit is None:
@@ -531,7 +534,8 @@ def _pieces(names, seps, runs) -> List[Tuple[str, bool]]:
 
 
 class _Segment:
-    def __init__(self, known_keys, is_act, is_artist, min_runs, credited=None, acts=frozenset()):
+    def __init__(self, known_keys, is_act, is_artist, min_runs, credited=None, acts=frozenset(),
+                 is_named=None):
         # the user's keep-whole names, read once
         self.acts = acts
         # every name a provider credited on this track, by key -> the list
@@ -541,6 +545,7 @@ class _Segment:
         self.known_keys = known_keys
         self.is_act = is_act
         self.is_artist = is_artist
+        self.is_named = is_named
         self.min_runs = min_runs
 
     def act(self, text: str) -> bool:
@@ -574,16 +579,25 @@ class _Segment:
         return (any(kind in SURE for kind, _raw in inner) and self._x_only(inner)
                 and _ask(self.is_artist, text))
 
-    def _one_piece(self, text: str, word: bool) -> bool:
+    def _one_piece(self, names, seps, i: int, j: int, text: str, word: bool) -> bool:
         """a run of the parts step: a span the library knows as one act
         stands as one piece wherever it is ("Krept & Konan, Abra Cadabra",
         the whole-name rule of #2131 for a span), else a library artist
-        (across a word conjunction: the stronger evidence)"""
+        (across a word conjunction: the stronger evidence). A part only
+        commas bound, inside and around ("Eminem, Ed Sheeran"), is proven by
+        any row of that name too: a comma is a list in all but a few acts
+        the library knows whole, while "&", "and" and "x" sit inside band
+        names, where a leftover row of an old split ("Mumford", "Sons",
+        "Sparrow") proves nothing"""
         if len(tokens(text)[0]) > 1 and self.act(text):
             return True
         if word:
             return self.evidenced(text)
-        return name_key(text) in self.acts or _ask(self.is_artist, text)
+        if name_key(text) in self.acts or _ask(self.is_artist, text):
+            return True
+        around = [seps[k] for k in range(max(i - 1, 0), min(j + 1, len(seps)))]
+        return (all(kind == "comma" for kind, _raw in around)
+                and _ask(self.is_named, text))
 
     def decide(self, text: str, in_list: bool) -> Tuple[List[str], str]:
         names, seps = tokens(text)
@@ -648,9 +662,10 @@ class _Segment:
             return [clean_credit(text)], "act"
         # 5. names the library or the caller knows make it up; a keep-whole
         # name is an artist for this too
-        if self.is_artist is not None or self.acts:
+        if self.is_artist is not None or self.is_named is not None or self.acts:
             word = _word_joined(seps)
-            runs = _runs(names, seps, lambda t: self._one_piece(t, word))
+            runs = _runs(names, seps, lambda i, j, t: self._one_piece(names, seps, i, j, t, word),
+                         span=True)
             covered = sum(j - i + 1 for i, j in runs) == len(names)
             enough = covered if self.min_runs is None or word else len(runs) >= self.min_runs
             if runs and (covered or enough) and (len(runs) >= 2 or not covered):
@@ -684,6 +699,7 @@ class _Segment:
 def decide_credit(credit: Any, *, evidence: Iterable[Evidence] = (),
                   known: Iterable[Any] = (), is_act: Optional[Callable[[str], Any]] = None,
                   is_artist: Optional[Callable[[str], Any]] = None,
+                  is_named: Optional[Callable[[str], Any]] = None,
                   min_runs: Optional[int] = None, config: Any = None) -> CreditDecision:
     """the artists ``credit`` names, by the chain in the module docstring.
 
@@ -694,6 +710,8 @@ def decide_credit(credit: Any, *, evidence: Iterable[Evidence] = (),
     - ``is_artist(name)``: does the library hold this as an artist, for the
       parts: one with a release of its own on disk, never a row that only
       exists as a credit, whatever id it carries
+    - ``is_named(name)``: does the library hold any row by this name (a
+      guest, a credit); proof for a part only where commas alone bound it
     - ``min_runs``: parts ``is_artist`` must know to split; None means they
       must make up the whole segment
     - ``config``: where the user's keep-whole names are read (default the
@@ -723,7 +741,8 @@ def decide_credit(credit: Any, *, evidence: Iterable[Evidence] = (),
         for name in _names_of(names_):
             credited.setdefault(name_key(name), via)
     known_keys = {name_key(n) for n in _names_of(known)} - {""}
-    segment = _Segment(known_keys, is_act, is_artist, min_runs, credited, known_act_keys(config))
+    segment = _Segment(known_keys, is_act, is_artist, min_runs, credited, known_act_keys(config),
+                       is_named)
     found, via = segment.decide(text, in_list=False)
     return CreditDecision(_dedupe(found), via)
 

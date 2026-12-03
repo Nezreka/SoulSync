@@ -643,6 +643,9 @@ def test_a_hostile_library_cuts_no_word_joined_band(band):
     # the release repair's and the folder's first-listed rule
     assert split_credit_primary(band, [first], artist, identified) == ""
     assert split_credit_primary(band, (), artist, identified) == ""
+    # a row for every piece proves nothing across "and", "&", "x"
+    assert split_credit_primary(band, (), artist, identified,
+                                lambda n: n.casefold() in rows) == ""
 
 
 
@@ -797,3 +800,20 @@ def test_a_lead_is_one_artist_never_a_list_fragment(credit, artists, acts, lead)
     stays as the source wrote it"""
     from core.imports.collab_artist import split_credit_primary
     assert split_credit_primary(credit, (), _lib(*artists), _lib(*acts)) == lead
+
+
+@pytest.mark.parametrize("credit,lead", [
+    ("Eminem, Ed Sheeran", "Eminem"),
+    ("Charlie Puth, Selena Gomez", "Charlie Puth"),
+    ("Mumford & Sons", ""),
+    ("Charlie Puth & Selena Gomez", ""),
+])
+def test_a_guest_row_proves_a_part_only_between_commas(credit, lead):
+    """the user's library: Ed Sheeran and Selena Gomez are identified guests
+    with no release of their own. Between commas such a row proves a part
+    (a comma is a list but for a few acts known whole), as on dev; next to
+    "&" it does not (leftover "Mumford" and "Sons" rows)"""
+    from core.imports.collab_artist import split_credit_primary
+    real = _lib("Eminem", "Charlie Puth")
+    rows = _lib("Eminem", "Ed Sheeran", "Charlie Puth", "Selena Gomez", "Mumford", "Sons")
+    assert split_credit_primary(credit, (), real, _lib(), rows) == lead

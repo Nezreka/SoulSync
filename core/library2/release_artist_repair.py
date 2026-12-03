@@ -425,16 +425,19 @@ def _credit_lead(conn: Any, credit: str) -> str:
     track ("Angus", "Julia Stone"), not whose album it is"""
     from core.imports.collab_artist import credit_lead_artist
     knowledge = _credit_knowledge(conn)
-    return credit_lead_artist(credit, (), knowledge["is_artist"], knowledge["is_act"])
+    return credit_lead_artist(credit, (), knowledge["is_artist"], knowledge["is_act"],
+                              library_names=knowledge["is_named"])
 
 
 def _credit_knowledge(conn: Any) -> Dict[str, Any]:
     """what the library holds about whose album a release is, at the level
-    the credit kernel takes it: identified artists as acts, the Library
-    page's artists as library artists"""
-    from core.imports.collab_artist import library_has_identified_artist
+    the credit kernel takes it: identified artists as acts, artists with a
+    release on disk as artists, any row by a name as the proof of a part
+    commas alone bound"""
+    from core.imports.collab_artist import library_has_identified_artist, library_has_name
     return {"is_act": lambda name: library_has_identified_artist(name, conn),
-            "is_artist": _library_has(conn)}
+            "is_artist": _library_has(conn),
+            "is_named": lambda name: library_has_name(name, conn)}
 
 
 __all__ = ["plan_rehomes", "rehome_track_lead_releases"]
