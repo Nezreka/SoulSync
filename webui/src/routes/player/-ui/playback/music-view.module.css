@@ -463,6 +463,31 @@ a.fromName:hover {
   color: var(--white-a25);
 }
 
+/* the translation (or romanisation) on the same stamp, under its line */
+.lyricsSub {
+  display: block;
+  margin-top: calc(var(--u) * 0.2);
+  font-size: 0.62em;
+  font-weight: 600;
+  opacity: 0.75;
+}
+
+.lyricsSubToggle {
+  margin-left: calc(var(--u) * 0.8);
+  padding: calc(var(--u) * 0.3) calc(var(--u) * 0.8);
+  border: 1px solid var(--white-a12);
+  border-radius: 999px;
+  background: var(--white-a06);
+  color: var(--pl-text-3);
+  font: inherit;
+  font-size: calc(var(--u) * 0.78);
+  cursor: pointer;
+}
+
+.lyricsSubToggle:hover {
+  color: var(--white-a85);
+}
+
 .lyricsPlain {
   display: flex;
   flex-direction: column;
