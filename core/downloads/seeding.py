@@ -114,7 +114,12 @@ def sweep() -> Dict[str, Any]:
                     "checked": 0, "released": 0, "seeding": 0}
         _running = True
     try:
-        return _sweep_inner()
+        music_res = _sweep_inner()
+        try:
+            sweep_audiobooks()
+        except Exception:   # noqa: BLE001 - audiobook sweep never disturbs music sweep
+            logger.debug("seeding: audiobook sweep failed", exc_info=True)
+        return music_res
     finally:
         with _lock:
             _running = False
@@ -164,6 +169,90 @@ def _sweep_inner() -> Dict[str, Any]:
         else:
             seeding += 1   # removal failed → try again next sweep
     return {"status": "completed", "checked": len(rows),
+            "released": released, "seeding": seeding}
+
+
+def _load_audiobook_cfg() -> Dict[str, Any]:
+    """Read + normalize audiobook seeding goals (#2415). Defaults to 0 (seed forever)."""
+    from core.settings import config_manager
+    return {
+        "seed_ratio_goal": _coerce_ratio(config_manager.get("audiobooks.seed_ratio_goal", 0)),
+        "seed_time_goal_hours": _coerce_hours(config_manager.get("audiobooks.seed_time_goal_hours", 0)),
+        "seed_remove_data": bool(config_manager.get("audiobooks.seed_remove_data", True)),
+        "seed_mode": str(config_manager.get("audiobooks.seed_mode", "soulsync") or "soulsync").strip().lower(),
+    }
+
+
+_released_ab_hashes: set = set()
+
+
+def sweep_audiobooks() -> Dict[str, Any]:
+    """One pass over completed audiobook torrent downloads when SoulSync enforces
+    ``audiobooks.seed_ratio_goal`` / ``audiobooks.seed_time_goal_hours`` (#2415).
+    No-op unless goals > 0 and ``audiobooks.seed_mode != 'client'``."""
+    cfg = _load_audiobook_cfg()
+    if cfg.get("seed_mode") == "client" or (
+        not float(cfg.get("seed_ratio_goal") or 0) and not int(cfg.get("seed_time_goal_hours") or 0)
+    ):
+        return {"status": "skipped", "reason": "no_goals_set",
+                "checked": 0, "released": 0, "seeding": 0}
+
+    from core.audiobook_database import get_audiobook_db
+    from core.torrent_clients import get_adapter_for_client, get_adapter_for_library
+    from utils.async_helpers import run_async
+
+    ab_db = get_audiobook_db()
+    rows = []
+    try:
+        all_rows = ab_db.get_downloads(active_only=False)
+        rows = [
+            r for r in all_rows
+            if r.get("status") == "completed"
+            and str(r.get("source") or "").lower() == "torrent"
+            and str(r.get("client_id") or "").strip()
+        ][:200]
+    except Exception:   # noqa: BLE001
+        return {"status": "skipped", "reason": "db_unavailable",
+                "checked": 0, "released": 0, "seeding": 0}
+
+    default_adapter = get_adapter_for_library("audiobooks")
+    if default_adapter is None:
+        return {"status": "skipped", "reason": "no_torrent_client",
+                "checked": 0, "released": 0, "seeding": 0}
+
+    checked = released = seeding = 0
+    for row in rows:
+        ref = str(row.get("client_id") or "").strip()
+        if not ref or ref in _released_ab_hashes:
+            continue
+        checked += 1
+        adapter = default_adapter
+        inst = str(row.get("client_instance") or "").strip()
+        if inst:
+            adapter = get_adapter_for_client(inst) or default_adapter
+        try:
+            status = run_async(adapter.get_status(ref))
+        except Exception:   # noqa: BLE001 - transient error: retry next sweep
+            seeding += 1
+            continue
+        if status is None:
+            _released_ab_hashes.add(ref)
+            released += 1
+            continue
+        comp_ts = row.get("completed_at")
+        dl_meta = {"completed_at": datetime.fromtimestamp(float(comp_ts), tz=timezone.utc).isoformat()
+                   if isinstance(comp_ts, (int, float)) and comp_ts > 0 else comp_ts}
+        reason = goals_met(status, dl_meta, cfg)
+        if not reason:
+            seeding += 1
+            continue
+        if _remove(adapter, ref, bool(cfg.get("seed_remove_data", True))):
+            _released_ab_hashes.add(ref)
+            released += 1
+            logger.info("seeding (audiobooks): released '%s' — %s", row.get("title") or ref[:8], reason)
+        else:
+            seeding += 1
+    return {"status": "completed", "checked": checked,
             "released": released, "seeding": seeding}
 
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 from core import torrent_clients as TC
 from core import usenet_clients as UC
 from core.downloads import routing as R
@@ -121,3 +123,87 @@ def test_routing_preserves_video_library_metadata_and_effective_options(monkeypa
     assert v4k["effective"]["torrent_save_path"] == "/downloads/4k"
     assert v4k["effective"]["prowlarr_indexer_ids"] == [5]
     assert v4k["effective"]["download_source_priority"] == ["torrent", "usenet"]
+
+
+def test_disjoint_global_and_library_indexers_never_fall_back_to_all():
+    from core.audiobook_release_search import _configured_indexer_ids
+    from core.download_plugins.torrent import _effective_music_indexer_ids
+
+    def _disjoint_ab(key, default=None):
+        if key == "download_routing.libraries":
+            return {"audiobooks": {"prowlarr_indexer_ids": [3]}}
+        if key == "prowlarr.indexer_ids":
+            return "2,5"
+        return default
+
+    with patch("core.settings.config_manager.get", side_effect=_disjoint_ab):
+        assert _configured_indexer_ids() == []
+
+    def _disjoint_music(key, default=None):
+        if key == "download_routing.libraries":
+            return {"music": {"prowlarr_indexer_ids": [3]}}
+        if key == "prowlarr.indexer_ids":
+            return "2,5"
+        return default
+
+    with patch("core.download_plugins.torrent.config_manager.get", side_effect=_disjoint_music):
+        assert _effective_music_indexer_ids() == []
+
+
+def test_audiobook_soulsync_seeding_sweep_respects_opt_in_default():
+    from core.downloads import seeding
+
+    with patch("core.settings.config_manager.get", side_effect=lambda k, d=None: d):
+        res = seeding.sweep_audiobooks()
+        assert res["status"] == "skipped"
+        assert res["reason"] == "no_goals_set"
+
+
+def test_audiobook_soulsync_seeding_sweep_releases_met_goal():
+    from core.downloads import seeding
+
+    seeding._released_ab_hashes.clear()
+    removed = []
+
+    from types import SimpleNamespace
+
+    class _FakeAdapter:
+        async def get_status(self, ref):
+            return SimpleNamespace(ratio=2.5, seeding_time=7200)
+
+        async def remove(self, ref, delete_files=True):
+            removed.append((ref, delete_files))
+            return True
+
+    class _FakeAbDb:
+        def get_downloads(self, active_only=False):
+            return [
+                {
+                    "download_id": "dl-1",
+                    "title": "Project Hail Mary",
+                    "source": "torrent",
+                    "status": "completed",
+                    "client_id": "hash-abc-123",
+                    "client_instance": "ab-qbit",
+                    "completed_at": 1700000000.0,
+                }
+            ]
+
+    cfg = {
+        "audiobooks.seed_mode": "soulsync",
+        "audiobooks.seed_ratio_goal": 1.5,
+        "audiobooks.seed_time_goal_hours": 0,
+        "audiobooks.seed_remove_data": True,
+    }
+    adapter = _FakeAdapter()
+    with (
+        patch("core.settings.config_manager.get", side_effect=lambda k, d=None: cfg.get(k, d)),
+        patch("core.audiobook_database.get_audiobook_db", return_value=_FakeAbDb()),
+        patch("core.torrent_clients.get_adapter_for_library", return_value=adapter),
+        patch("core.torrent_clients.get_adapter_for_client", return_value=adapter) as by_client,
+    ):
+        res = seeding.sweep_audiobooks()
+        assert res == {"status": "completed", "checked": 1, "released": 1, "seeding": 0}
+        assert removed == [("hash-abc-123", True)]
+        by_client.assert_called_once_with("ab-qbit")
+    seeding._released_ab_hashes.clear()

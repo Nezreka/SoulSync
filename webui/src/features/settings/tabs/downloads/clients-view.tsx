@@ -21,7 +21,6 @@ import {
   More,
   Note,
   Row,
-  SectionLabel,
   Select,
   Sheet,
   SheetField,
@@ -353,8 +352,6 @@ export function ClientsView({
           </Card>
         </div>
       )}
-
-      <SectionLabel title="" />
 
       <Sheet
         open={!!draft}

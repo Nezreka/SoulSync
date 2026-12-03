@@ -123,6 +123,7 @@ async function refreshReadiness(store: SettingsStore, model: SourcesModel) {
   } catch {
     // the next settings load says it
   }
+  void downloadRoutingStore.loadRouting();
 }
 
 // ── the sheet ──
@@ -168,14 +169,10 @@ export function SourceSheet({
   }
 
   function close() {
-    const closingId = model.getState().open;
     model.closeModal();
     // then ask the server again whether it is set up, so "Needs setup" goes
     // without a reload
     void land().then(() => refreshReadiness(store, model));
-    if (closingId === 'torrent' || closingId === 'usenet') {
-      void land().then(() => downloadRoutingStore.loadRouting());
-    }
   }
 
   async function test() {

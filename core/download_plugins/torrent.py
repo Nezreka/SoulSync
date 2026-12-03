@@ -1486,8 +1486,14 @@ async def _prowlarr_search_query_with_variants(
     # result — this is the value the `usable` comparison below is made against
     # (`indexer_ids_for_protocol` normalizes its own argument).
     protocol = canonical_protocol(protocol)
+    effective_ids = _effective_music_indexer_ids()
+    if effective_ids is not None and len(effective_ids) == 0:
+        logger.warning(
+            "Music Prowlarr search skipped: library indexer selection has no overlap with global prowlarr.indexer_ids"
+        )
+        return []
     indexer_ids = prowlarr.indexer_ids_for_protocol(
-        _parse_indexer_id_filter(), protocol,
+        effective_ids or [], protocol,
     )
     # #1151: fan the search out per indexer. Prowlarr answers ONE aggregated
     # request for every indexer at once, so a single slow or unreachable one
@@ -1585,10 +1591,13 @@ async def _prowlarr_search_query_with_variants(
     return []
 
 
-def _parse_indexer_id_filter() -> List[int]:
-    """Read the permitted Prowlarr indexer IDs for music, combining the global
-    ``prowlarr.indexer_ids`` allowlist with any per-library ``music`` override
-    in ``download_routing.libraries`` (#2415). Empty list = all enabled indexers."""
+def _effective_music_indexer_ids() -> Optional[List[int]]:
+    """Permitted Prowlarr indexer IDs for Music, combining global
+    ``prowlarr.indexer_ids`` with ``download_routing.libraries.music.prowlarr_indexer_ids`` (#2415).
+
+    Returns ``None`` when unrestricted, a non-empty list when restricted, or
+    ``[]`` when both lists are non-empty and disjoint (caller must skip search).
+    """
     raw = (config_manager.get('prowlarr.indexer_ids', '') or '').strip()
     global_ids: List[int] = []
     if raw:
@@ -1617,7 +1626,14 @@ def _parse_indexer_id_filter() -> List[int]:
     if lib_ids and global_ids:
         gset = set(global_ids)
         return [i for i in lib_ids if i in gset]
-    return lib_ids or global_ids
+    return lib_ids or global_ids or None
+
+
+def _parse_indexer_id_filter() -> List[int]:
+    """Read the permitted Prowlarr indexer IDs for music, combining the global
+    ``prowlarr.indexer_ids`` allowlist with any per-library ``music`` override
+    in ``download_routing.libraries`` (#2415). Empty list = all enabled indexers."""
+    return _effective_music_indexer_ids() or []
 
 
 def _music_torrent_overrides() -> Tuple[Optional[str], Optional[str]]:

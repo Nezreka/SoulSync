@@ -1197,7 +1197,14 @@ def deduplicate(releases: Sequence[AudiobookRelease]) -> List[AudiobookRelease]:
 
 def _configured_indexer_ids() -> Optional[List[int]]:
     """Permitted Prowlarr indexer IDs for audiobooks, intersected with any global
-    Prowlarr allowlist (#2415). None means search every globally allowed indexer."""
+    Prowlarr allowlist (#2415).
+
+    Returns:
+      - ``None`` when neither global nor audiobook-library restrictions are set (all enabled).
+      - Non-empty ``List[int]`` of permitted indexer IDs.
+      - Empty ``[]`` when both global and library restrictions are set and are disjoint
+        (the caller must skip searching Prowlarr rather than bypassing both lists).
+    """
     try:
         from core.settings import config_manager
         table = config_manager.get("download_routing.libraries", {}) or {}
@@ -1215,7 +1222,7 @@ def _configured_indexer_ids() -> Optional[List[int]]:
 
         if lib_ids and global_ids:
             gset = set(global_ids)
-            return [i for i in lib_ids if i in gset] or None
+            return [i for i in lib_ids if i in gset]
         return lib_ids or global_ids or None
     except Exception:                                       # noqa: BLE001
         return None
@@ -1373,6 +1380,11 @@ def iter_prowlarr_releases(
 
     categories = _configured_categories()
     indexer_ids = _configured_indexer_ids()
+    if indexer_ids is not None and len(indexer_ids) == 0:
+        logger.warning(
+            "Audiobook Prowlarr search skipped: library indexer selection has no overlap with global prowlarr.indexer_ids"
+        )
+        return
     collected: List[AudiobookRelease] = []
     first_error: Optional[Exception] = None
     answered = 0
