@@ -44,6 +44,17 @@ class FakeTM:
 AREA = {"label": "Portland, Oregon", "lat": 45.5234, "lon": -122.6762, "radius_km": 80, "country_code": "US"}
 
 
+@pytest.fixture(autouse=True)
+def _fresh_module_state():
+    # the search slots and the artist cache live in the module: one test's
+    # leftovers would make the next one wait or read the wrong artists
+    N._running.clear()
+    N.forget_artists()
+    yield
+    N._running.clear()
+    N.forget_artists()
+
+
 @pytest.fixture()
 def db(tmp_path):
     d = MusicDatabase(str(tmp_path / "m.db"))
@@ -149,6 +160,10 @@ def client(db, monkeypatch):
     monkeypatch.setattr(routes, 'get_current_profile_id', lambda: 1)
     monkeypatch.setattr(routes, '_ticketmaster_key', lambda: "KEY")
     monkeypatch.setattr(N, 'refresh_if_stale', lambda *a, **k: False)
+    from core.discovery import inbox
+    inbox_refreshes = []
+    monkeypatch.setattr(inbox, 'refresh_in_background', lambda d, pid: inbox_refreshes.append(pid) or True)
+    web_server.app.inbox_refreshes = inbox_refreshes
     web_server.app.config['TESTING'] = True
     return web_server.app.test_client()
 
@@ -165,6 +180,10 @@ def test_the_routes(client, db, monkeypatch):
         conn.commit()
     body = client.get('/api/discover/shows').get_json()
     assert {s["artist_name"] for s in body["shows"]} == {"Tool", "Soen"}
+    assert client.get('/api/discover/shows.ics').data.count(b"BEGIN:VEVENT") == 2
+    one = client.get('/api/discover/shows.ics?id=1')
+    assert one.data.count(b"BEGIN:VEVENT") == 1 and b"Tool live" in one.data, "one show's own calendar file"
+    assert client.get('/api/discover/shows.ics?id=nope').data.count(b"BEGIN:VEVENT") == 0
     db.add_blocklist_entry(1, 'artist', 'Soen')
     assert {s["artist_name"] for s in client.get('/api/discover/shows').get_json()["shows"]} == {"Tool"}
     cal = client.get('/api/discover/shows.ics')
@@ -172,3 +191,99 @@ def test_the_routes(client, db, monkeypatch):
     monkeypatch.setattr(N, 'geocode', lambda q, http=None: [{"label": q, "lat": 1, "lon": 2, "country_code": "US"}])
     assert client.get('/api/discover/shows/places?q=97201').get_json()["places"][0]["label"] == "97201"
     assert client.put('/api/discover/shows/area', json={"area": None}).get_json()["area"] is None
+
+
+def _cache(db, area, events, *, error=None, age_s=0):
+    with db._get_connection() as conn:
+        N.ensure_tables(conn)
+        conn.execute("INSERT OR REPLACE INTO concert_area_events (area_key, fetched_at, events_json, error) "
+                     "VALUES (?, ?, ?, ?)", (N.area_key(area), N.time.time() - age_s,
+                                             json.dumps([N._event(e, area["lat"], area["lon"]) for e in events]),
+                                             error))
+        conn.commit()
+
+
+def test_the_page_doesnt_rescan_your_library_on_every_ask(db, monkeypatch):
+    # boulder's owned-artist read takes 3-5 s, and the page asks every few
+    # seconds while a search runs. it was run on every one of them
+    N.set_area(db, 1, AREA)
+    _cache(db, AREA, [_ev("1", "2026-12-10", "Tool")])
+    calls = []
+    real = N.your_artists
+    monkeypatch.setattr(N, "your_artists", lambda d, pid, **k: calls.append(pid) or real(d, pid, **k))
+    for _ in range(3):
+        out = N.for_profile(db, 1, "KEY")
+    assert [s["artist_name"] for s in out["shows"]] == ["Tool"]
+    assert calls == [1], "read once, then kept"
+    monkeypatch.setattr(N.time, "time", lambda: 10**10)
+    N.artists_for(db, 1)
+    assert calls == [1, 1], "half an hour later it reads again"
+
+
+def test_the_inbox_waits_for_the_running_search_instead_of_asking_twice(db, monkeypatch):
+    import threading
+    from core import concerts_client
+    from core.discovery import inbox
+    monkeypatch.setattr(concerts_client, "_cfg", lambda path, default="": "KEY" if "ticketmaster" in path else default)
+    N.set_area(db, 1, AREA)
+    asked = []
+    release = threading.Event()
+
+    def slow_refresh(database, area, key, http=None):
+        asked.append(key)
+        release.wait(5)
+        _cache(database, area, [_ev("1", "2026-12-10", "Tool")])
+        return True
+    monkeypatch.setattr(N, "refresh", slow_refresh)
+    assert N.refresh_if_stale(db, AREA, "KEY") is True
+    got = []
+    # the page's search is running when the inbox refresh comes along
+    waiter = threading.Thread(target=lambda: got.append(inbox.collect_concerts(db, 1)))
+    waiter.start()
+    release.set()
+    waiter.join(10)
+    for t in threading.enumerate():
+        if t.name.startswith("nearby-shows-"):
+            t.join(10)
+    assert asked == ["KEY"], "one ticketmaster search, not two"
+    assert got == [1], "and the inbox got what that search found"
+    assert not N.is_running(AREA)
+
+
+def test_setting_an_area_clears_the_old_nationwide_concerts_from_the_inbox(db, monkeypatch):
+    from core import concerts_client
+    from core.discovery import inbox
+    monkeypatch.setattr(concerts_client, "_cfg", lambda path, default="": "KEY" if "ticketmaster" in path else default)
+    # what the per-artist lookup left before the area: vancouver, a saved one
+    inbox.upsert(db, 1, 'concert', inbox.item_key("Tool", "2026-12-03", "Rogers Arena"),
+                 title="Rogers Arena · Vancouver", artist_name="Tool", item_date="2026-12-03")
+    kept = inbox.upsert(db, 1, 'concert', inbox.item_key("Tool", "2026-12-05", "Intuit Dome"),
+                        title="Intuit Dome · Inglewood", artist_name="Tool", item_date="2026-12-05")
+    inbox.set_state(db, 1, kept, 'saved')
+    N.set_area(db, 1, AREA)
+    _cache(db, AREA, [_ev("1", "2026-12-10", "Tool")])
+    assert inbox.collect_concerts(db, 1) == 1
+    with db._get_connection() as conn:
+        rows = conn.execute("SELECT title, state FROM discovery_inbox WHERE kind = 'concert' "
+                            "ORDER BY item_date").fetchall()
+    assert [tuple(r) for r in rows] == [("Intuit Dome · Inglewood", "saved"), ("Crystal Ballroom · Portland", "unread")]
+
+
+def test_saving_an_area_says_the_search_is_on_and_brings_the_inbox_along(client, db, monkeypatch):
+    import web_server
+    monkeypatch.setattr(N, 'refresh_if_stale', lambda *a, **k: True)
+    body = client.put('/api/discover/shows/area', json=AREA).get_json()
+    assert body["refreshing"] is True and body["configured"] is True
+    assert web_server.app.inbox_refreshes == [1]
+
+
+def test_saving_an_area_without_a_key_says_so(client, db, monkeypatch):
+    import api.discover_routes as routes
+    import web_server
+    monkeypatch.setattr(routes, '_ticketmaster_key', lambda: None)
+    body = client.put('/api/discover/shows/area', json=AREA).get_json()
+    assert body["area"]["label"] == "Portland, Oregon"
+    assert body["configured"] is False and body["refreshing"] is False
+    assert web_server.app.inbox_refreshes == []
+    shows = client.get('/api/discover/shows').get_json()
+    assert shows["configured"] is False and shows["area"]["label"] == "Portland, Oregon"

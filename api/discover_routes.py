@@ -2545,10 +2545,14 @@ def discover_set_show_area():
         from core.discovery import nearby_shows as N
         body = request.get_json(silent=True) or {}
         area = None if body.get('area', True) is None else body
-        saved = N.set_area(get_database(), get_current_profile_id(), area)
-        if saved and _ticketmaster_key():
-            N.refresh_if_stale(get_database(), saved, _ticketmaster_key())
-        return jsonify({"success": True, "area": saved})
+        db, pid, key = get_database(), get_current_profile_id(), _ticketmaster_key()
+        saved = N.set_area(db, pid, area)
+        refreshing = bool(saved and key and (N.refresh_if_stale(db, saved, key) or N.is_running(saved)))
+        if key:
+            # the inbox (and discover's poster) read the same area: bring them along now
+            from core.discovery import inbox
+            inbox.refresh_in_background(db, pid)
+        return jsonify({"success": True, "area": saved, "configured": bool(key), "refreshing": refreshing})
     except ValueError as e:
         return jsonify({"success": False, "error": str(e)}), 400
     except Exception as e:
@@ -2575,7 +2579,8 @@ def discover_refresh_shows():
 @requires("music.discover")
 @_hide_blocked({'shows': ARTISTS})
 def discover_shows_calendar():
-    """the shows as a calendar file. ?reason=watchlist,library limits them"""
+    """the shows as a calendar file. ?reason=watchlist,library limits them,
+    ?id=<show id> (repeatable) is just those shows"""
     try:
         from flask import Response
         from core.discovery import nearby_shows as N
@@ -2588,8 +2593,12 @@ def discover_shows_calendar():
         wanted = {r for r in str(request.args.get('reason') or '').split(',') if r in N.REASONS}
         if wanted:
             shows = [s for s in shows if s.get('reason') in wanted]
+        ids = {i for i in request.args.getlist('id') if i}
+        if ids:
+            shows = [s for s in shows if str(s.get('id')) in ids]
+        name = "concert.ics" if len(ids) == 1 else "upcoming-concerts.ics"
         return Response(N.ics(shows), mimetype='text/calendar',
-                        headers={"Content-Disposition": 'attachment; filename="shows-near-you.ics"'})
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
     except Exception as e:
         logger.error(f"Error building the shows calendar: {e}")
         return jsonify({"success": False, "error": str(e)}), 500

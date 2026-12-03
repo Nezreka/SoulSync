@@ -39,6 +39,7 @@ describe('the section order', () => {
       'sin-charts',
       'top-charts',
       'music-news',
+      'upcoming-concerts',
       'recent-releases',
       'cache-genre-releases',
       'seasonal-albums-section',

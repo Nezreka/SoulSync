@@ -34,9 +34,9 @@ function makeWrapper() {
 }
 
 describe('defaultDiscoverLayout', () => {
-  it('is the current page order: 24 sections, all enabled', () => {
+  it('is the current page order: 25 sections, all enabled', () => {
     const entries = defaultDiscoverLayout();
-    expect(entries).toHaveLength(24);
+    expect(entries).toHaveLength(25);
     expect(entries.every((e) => e.enabled)).toBe(true);
     expect(entries.map((e) => e.id)).toEqual([
       'your-mixes-section',
@@ -49,6 +49,7 @@ describe('defaultDiscoverLayout', () => {
       'sin-charts',
       'top-charts',
       'music-news',
+      'upcoming-concerts',
       'recent-releases',
       'cache-genre-releases',
       'seasonal-albums-section',
@@ -83,6 +84,7 @@ describe('layoutSectionsByZone', () => {
       'sin-charts',
       'top-charts',
       'music-news',
+      'upcoming-concerts',
       'recent-releases',
       'cache-genre-releases',
       'seasonal-albums-section',
