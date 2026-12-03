@@ -260,6 +260,13 @@ A profile with fewer than five taste seeds (artists played at least twice, watch
 - `POST /api/discover/starter/picks` `{artists: [{name, deezer_id, image_url}]}`: keep them as this profile's picked artists and fetch their similar artists in the background (`build` reports progress). An empty list is a `400`.
 - While a profile is new and has no recommendations, `GET /api/discover/similar-artists` answers chart picks with `starter: true`, each with `explanation: {kind: "trending", seeds: [{name: "Deezer's Rock chart"}]}`, and the hero does the same. Recommendations from picked artists carry `explanation.kind: "picked"`.
 
+### The page shell's first calls (web UI route)
+
+A cold page load asks for the shell's small status calls (sidebar badges, auth probes, worker status) in one request instead of thirty. The page starts it from `<head>` (`webui/static/early-data.js`), for a signed-in admin.
+
+- `GET /api/batch?u=<path>&u=<path>...`: answers `application/x-ndjson`, one line per url as soon as that url is ready: `{url, status, type, body}`, where `body` is the url's own answer as text. `status: 0` means it couldn't be carried here (ask for it directly). Each url runs as its own GET with your session, so it gets exactly the answer or refusal it would get on its own.
+- Only the shell's own read-only paths are run (`SHELL_PATHS` in `api/early_batch.py`); any other url gets no line. At most 40 urls; the stream ends after 10 s whatever is left.
+
 ### Release calendar (web UI routes)
 
 Your artists' releases around today: every artist with something in your library, plus your watchlist. Needs **Library** (`music.library`).

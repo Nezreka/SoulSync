@@ -540,6 +540,9 @@ from core.download_plugins.base import DownloadSourcePlugin
 
 _JS_RUNTIME_WARNED = False
 
+# how long a found ffmpeg is trusted before _check_ffmpeg looks again
+_FFMPEG_FOUND_TTL_S = 300.0
+
 
 def _warn_if_no_js_runtime():
     """One-time startup check: YouTube gates downloadable formats behind JS
@@ -1038,6 +1041,20 @@ class YouTubeClient(DownloadSourcePlugin):
 
     def _check_ffmpeg(self) -> bool:
         """Check if ffmpeg is available (system PATH or auto-download to tools folder)"""
+        # is_configured() lands here, and the settings page, the download
+        # source status and every hybrid check ask that: shutil.which walks
+        # PATH x PATHEXT on windows (about 200 stats), which was most of what
+        # GET /api/settings spent. a positive answer holds for a while; a
+        # missing ffmpeg is always looked for again.
+        found_at = getattr(self, '_ffmpeg_found_at', 0.0)
+        if found_at and time.monotonic() - found_at < _FFMPEG_FOUND_TTL_S:
+            return True
+        found = self._check_ffmpeg_uncached()
+        if found:
+            self._ffmpeg_found_at = time.monotonic()
+        return found
+
+    def _check_ffmpeg_uncached(self) -> bool:
         import shutil
         import urllib.request
         import zipfile

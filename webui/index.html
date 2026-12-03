@@ -102,6 +102,26 @@
             };
         })();
     </script>
+    <script>
+        // what profile-api-gate.js holds before a profile is picked (#1763)
+        window.SOULSYNC_PROFILE_GATE = {{ profile_gate_rules | tojson }};
+        // the signed-in profile, so the sidebar shows only their pages from
+        // the first frame (#2156). null when the server knows nobody yet
+        // (picker, sign-in, launch pin). anyone but an admin starts with the
+        // nav hidden: profile-nav.js is a separate file under the nav, and
+        // chrome paints the half-loaded page while it fetches, so the full nav
+        // showed for a frame. it shows again only once a real profile has cut
+        // it down.
+        window.SOULSYNC_BOOT_PROFILE = {{ boot_profile | tojson }};
+        (function (p) {
+            if (!p || !(p.is_admin || String(p.id) === '1')) document.documentElement.classList.add('nav-pending');
+        })(window.SOULSYNC_BOOT_PROFILE);
+    </script>
+    <!-- Starts the page's first api calls now, while the stylesheets and
+         scripts below download; the page picks the answers up when it asks.
+         Inline and before every stylesheet: a script after a stylesheet waits
+         for it. See static/early-data.js. -->
+    <script>{% include 'static/early-data.js' %}</script>
     <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png', v=static_v) }}">
     <link rel="manifest" href="{{ url_for('static', filename='manifest.json', v=static_v) }}">
     <meta name="theme-color" content="{{ initial_accent_color }}">
@@ -194,18 +214,8 @@
         window._workerOrbsEnabled = {{ initial_worker_orbs_enabled | tojson }};
         window._reduceEffectsActive = {{ initial_reduce_effects | tojson }};
         window._maxPerfActive = {{ initial_max_performance | tojson }};
-        // what profile-api-gate.js holds before a profile is picked (#1763)
-        window.SOULSYNC_PROFILE_GATE = {{ profile_gate_rules | tojson }};
-        // the signed-in profile, so the sidebar shows only their pages from
-        // the first frame (#2156). null when the server knows nobody yet
-        // (picker, sign-in). anyone but an admin starts with the nav hidden:
-        // profile-nav.js is a separate file under the nav, and chrome paints
-        // the half-loaded page while it fetches, so the full nav showed for a
-        // frame. it shows again only once a real profile has cut it down.
-        window.SOULSYNC_BOOT_PROFILE = {{ boot_profile | tojson }};
-        (function (p) {
-            if (!p || !(p.is_admin || String(p.id) === '1')) document.documentElement.classList.add('nav-pending');
-        })(window.SOULSYNC_BOOT_PROFILE);
+        // SOULSYNC_PROFILE_GATE and SOULSYNC_BOOT_PROFILE (and nav-pending)
+        // are set at the top of <head>, for early-data.js.
         // Side-access flash guard: the profile arrives over fetch, so on a
         // reload the Music↔Video switcher would render for a beat before the
         // single-side hiding kicks in. The last profile-apply cached its sides
