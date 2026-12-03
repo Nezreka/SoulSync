@@ -2021,6 +2021,13 @@ class YouTubeClient(DownloadSourcePlugin):
         if not config_manager.get('download_source.youtube_album_bundle', False):
             result['error'] = 'YouTube album download is not enabled'
             return result
+        # a whole album streams track after track. with a download cooldown
+        # on YouTube (#2414) the album goes one track at a time instead, each
+        # start paced by the cooldown
+        from core.downloads.source_cooldown import interval_seconds
+        if interval_seconds('youtube') > 0:
+            result['error'] = 'YouTube has a download cooldown, fetching the album track by track'
+            return result
 
         def _emit(state: str, **extra) -> None:
             if progress_callback:

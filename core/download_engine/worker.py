@@ -93,6 +93,12 @@ class BackgroundDownloadWorker:
         self._delays: Dict[str, float] = {}
         self._last_download_at: Dict[str, float] = {}
         self._config_lock = threading.Lock()
+        # download cooldowns (#2414): download_id -> the claim its start took,
+        # until the worker knows whether its stream started. empty while no
+        # source has a cooldown, so the engine's progress path skips it.
+        self.claims_pending: Dict[str, str] = {}
+        self._stream_started: set = set()
+        self._claims_lock = threading.Lock()
 
     # ------------------------------------------------------------------
     # Per-source rate-limit configuration
@@ -176,7 +182,16 @@ class BackgroundDownloadWorker:
             download_id (UUID4 string). The orchestrator polls via
             ``engine.get_download_status(download_id)`` for progress.
         """
+        # a cooled source (#2414): take its one start slot before anything
+        # runs. raises SourceCoolingDown when it can't; the candidate walk
+        # moves on and the track waits for the source instead of failing.
+        from core.downloads import source_cooldown
+        claim_token = source_cooldown.claim(source_name)
+
         download_id = str(uuid.uuid4())
+        if claim_token:
+            with self._claims_lock:
+                self.claims_pending[download_id] = claim_token
 
         record: Dict[str, Any] = {
             'id': download_id,
@@ -193,7 +208,11 @@ class BackgroundDownloadWorker:
         if extra_record_fields:
             record.update(extra_record_fields)
 
-        self._engine.add_record(source_name, download_id, record)
+        try:
+            self._engine.add_record(source_name, download_id, record)
+        except Exception:
+            self._finish_claim(download_id, started=False)
+            raise
 
         call_context = contextvars.copy_context()
         thread = threading.Thread(
@@ -209,9 +228,58 @@ class BackgroundDownloadWorker:
             daemon=True,
             name=thread_name,
         )
-        thread.start()
+        try:
+            thread.start()
+        except Exception:
+            self._finish_claim(download_id, started=False)
+            raise
 
         return download_id
+
+    # ------------------------------------------------------------------
+    # Download cooldowns (#2414)
+    # ------------------------------------------------------------------
+
+    def note_stream_progress(self, download_id: str, patch: Dict[str, Any]) -> None:
+        """a progress write from the plugin. a size (the stream answered with
+        its length), bytes or a percentage means the stream started."""
+        try:
+            started = (
+                'size' in patch
+                or float(patch.get('transferred') or 0) > 0
+                or float(patch.get('progress') or 0) > 0
+            )
+        except (TypeError, ValueError):
+            started = True
+        if not started:
+            return
+        token = None
+        with self._claims_lock:
+            if download_id in self.claims_pending and download_id not in self._stream_started:
+                self._stream_started.add(download_id)
+                token = self.claims_pending[download_id]
+        if token:
+            # the interval runs from the stream's real start, not from when
+            # the download was handed to the worker (it may have queued)
+            from core.downloads import source_cooldown
+            source_cooldown.mark_started(token)
+
+    def _finish_claim(self, download_id: str, *, started: Optional[bool] = None) -> None:
+        """settle a pending claim: kept when the stream started, given back
+        when it never did. ``started=None`` asks whether progress came in."""
+        with self._claims_lock:
+            token = self.claims_pending.pop(download_id, None)
+            saw_stream = download_id in self._stream_started
+            self._stream_started.discard(download_id)
+        if not token:
+            return
+        from core.downloads import source_cooldown
+        if started is None:
+            started = saw_stream
+        if started:
+            source_cooldown.settle(token)
+        else:
+            source_cooldown.release(token)
 
     # ------------------------------------------------------------------
     # Worker thread — the lifted boilerplate
@@ -257,6 +325,7 @@ class BackgroundDownloadWorker:
                         "%s download %s was cancelled while queued — skipping",
                         source_name, download_id,
                     )
+                    self._finish_claim(download_id, started=False)
                     return
 
                 self._engine.update_record(source_name, download_id, {
@@ -280,9 +349,12 @@ class BackgroundDownloadWorker:
                         source_name, download_id,
                         success=False, error=str(exc),
                     )
+                    self._finish_claim(download_id)
                     return
 
                 self._last_download_at[source_name] = time.time()
+                # a file came back: whatever the plugin reported, it streamed
+                self._finish_claim(download_id, started=True if file_path else None)
 
                 if file_path:
                     # Atomic write — preserve Cancelled if user cancelled
@@ -342,6 +414,9 @@ class BackgroundDownloadWorker:
                 source_name, download_id,
                 success=False, error=f'worker crash: {exc}',
             )
+        finally:
+            # every exit settles the claim; a no-op when one already did
+            self._finish_claim(download_id)
 
     def _mark_terminal(self, source_name: str, download_id: str,
                        success: bool, error: Optional[str] = None) -> None:

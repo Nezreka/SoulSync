@@ -256,6 +256,10 @@ class DownloadEngine:
             if existing is None:
                 return
             existing.update(patch)
+        # a cooled source's claim waits for the first sign its stream started
+        # (#2414). an empty dict when no cooldown is on: one lookup, no lock
+        if self.worker.claims_pending and download_id in self.worker.claims_pending:
+            self.worker.note_stream_progress(download_id, patch)
 
     def update_record_unless_state(self, source_name: str, download_id: str,
                                    patch: DownloadRecord,

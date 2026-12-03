@@ -460,6 +460,8 @@ Use one, or build a **hybrid chain** in the order you prefer. If a source can't 
 > [!NOTE]
 > Amazon Music is retired as a download source. The public proxy it relied on is gone, and saved chains drop it on their own.
 
+**Download pacing.** Some services watch how much an account streams. Qobuz, Tidal, Deezer, HiFi, SoundCloud and YouTube can each start at most one track every N minutes (a source's settings, then **Download pacing**). Off by default. A search, or a track that fails before it starts streaming, doesn't count; once a stream starts, the wait stands even if it fails. In a hybrid chain the next source takes the track while one cools down; in best-quality mode the track waits for the better file unless another source has one as good. A track only that source has waits for it and starts by itself when the time is up, oldest first, through a restart too. Waiting tracks show on the Downloads page with when they start, and cancel from there.
+
 ### Downloads page
 
 Live batches with speed and ETA, "download this next", and a step-by-step detail sheet on every download (found, downloaded, verified, imported).

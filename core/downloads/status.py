@@ -795,6 +795,7 @@ _STATUS_PRIORITY = {
     'queued': 3, 'pending': 3,
     'completed': 4, 'skipped': 5, 'already_owned': 5,
     'not_found': 6, 'failed': 7, 'cancelled': 8,
+    'waiting': 3, 'waiting_source': 6,
 }
 
 _PERSISTENT_HISTORY_TAIL_LIMIT = 50
@@ -933,6 +934,9 @@ def build_unified_downloads_response(limit: int, deps: StatusDeps) -> dict:
     batch_positions = {}
     with tasks_lock:
         for task_id, task in download_tasks.items():
+            if task.get('status') == 'waiting_source':
+                # its waiting row below speaks for it, with its place in line
+                continue
             track_info = task.get('track_info') or {}
             batch_id = task.get('batch_id', '')
             batch = download_batches.get(batch_id, {})
@@ -1021,6 +1025,15 @@ def build_unified_downloads_response(limit: int, deps: StatusDeps) -> dict:
             _attach_live_detail(item, task, live_info)
             items.append(item)
 
+    # --- Tracks waiting for a cooled source (#2414), from the database ---
+    try:
+        from core.downloads.source_waits import download_rows as _waiting_rows
+        for item in _waiting_rows():
+            items.append(item)
+            live_identities.add(download_identity(item.get('title'), item.get('artist'), item.get('album')))
+    except Exception as exc:  # noqa: BLE001 - the list still shows without them
+        logger.debug("[Downloads] waiting rows failed: %s", exc)
+
     # --- Unverified history (unconditional, no limit) ---
     # Always load every library_history row that still needs human confirmation
     # (verification_status IN ('unverified', 'force_imported')).  This is NOT
@@ -1103,6 +1116,7 @@ def build_unified_downloads_response(limit: int, deps: StatusDeps) -> dict:
                 'total': len(queue),
                 'completed': sum(1 for s in statuses if s in ('completed', 'skipped', 'already_owned')),
                 'failed': sum(1 for s in statuses if s in ('failed', 'not_found', 'cancelled')),
+                'waiting': sum(1 for s in statuses if s == 'waiting_source'),
                 'active': sum(1 for s in statuses if s in ('downloading', 'searching', 'post_processing')),
                 'queued': sum(1 for s in statuses if s in ('queued', 'pending')),
             }

@@ -17285,6 +17285,10 @@ def _downloads_for_member(body, pid):
     with tasks_lock:
         owners = {bid: b.get('profile_id') for bid, b in download_batches.items()}
     def mine(row):
+        waiting = row.get('waiting')
+        if isinstance(waiting, dict):
+            # a track waiting for a cooled source has no batch any more (#2414)
+            return _batch_visible_to({'profile_id': waiting.get('profile_id')}, pid, False)
         return _batch_visible_to({'profile_id': owners.get(row.get('batch_id'))}, pid, False)
 
     out = dict(body or {})
@@ -17969,7 +17973,9 @@ def _cancel_one_batch(batch_id):
     for task_id in download_batches[batch_id].get('queue', []):
         if task_id in download_tasks:
             task = download_tasks[task_id]
-            if task['status'] not in ['completed', 'failed', 'not_found', 'cancelled']:
+            # a track waiting for a cooled source (#2414) is out of the batch
+            # already; it is cancelled from its own row
+            if task['status'] not in ['completed', 'failed', 'not_found', 'cancelled', 'waiting_source']:
                 task['status'] = 'cancelled'
                 cancelled_count += 1
 
@@ -25120,6 +25126,18 @@ _configure_tasks_api(
 )
 app.register_blueprint(_create_tasks_blueprint())
 
+# Download cooldowns for streaming sources (#2414): the status and the cancel
+# of a waiting track (api/source_cooldowns.py), and what a waiting track's
+# retry needs to start as a batch (core/downloads/source_waits.py).
+from api.source_cooldowns import create_blueprint as _create_cooldowns_blueprint
+from core.downloads import source_waits as _source_waits
+_source_waits.configure(_source_waits.RetryDeps(
+    start_monitoring=lambda batch_id: download_monitor.start_monitoring(batch_id),
+    start_next_batch_of_downloads=lambda batch_id: _start_next_batch_of_downloads(batch_id),
+    pinned_deps=lambda: _pinned_batch_deps(),
+))
+app.register_blueprint(_create_cooldowns_blueprint())
+
 # Artist-watchlist endpoints - lifted to api/artist_watchlist.py. Getters for
 # the two boot objects that can be rebound (Spotify client, automation engine).
 from api.artist_watchlist import configure as _configure_watchlist_api, create_blueprint as _create_watchlist_blueprint
@@ -27209,6 +27227,8 @@ def start_runtime_services():
         defer_or_call(_repair_staged_paths, get_database(), "staged-path repair")
 
         defer_or_call(start_simple_background_monitor, get_database(), "download monitor")
+        # tracks waiting for a cooled source retry on their own (#2414)
+        defer_or_call(lambda: _source_waits.start(), get_database(), "source waits")
         if usenet_acquisition_monitor is not None:
             defer_or_call(usenet_acquisition_monitor.start, get_database(), "acquisition monitor")
 

@@ -230,15 +230,20 @@ def dispatch_pinned_batch(batch_id: str, task_ids: List[str], deps: PinnedBatchD
 
 
 def _run_pinned_task(task_id: str, batch_id: str, deps: PinnedBatchDeps) -> None:
+    from core.downloads.source_cooldown import wait_ticket
     with tasks_lock:
         task = download_tasks.get(task_id)
         if not task or task.get('status') == 'cancelled':
             return
         candidate = dict(task.get('_pinned_candidate') or {})
         track_info = task.get('track_info') or {}
+        wait_id = task.get('_source_wait_id')
+        task['_cooldown_blocked'] = []
     try:
-        started = deps.attempt_download_with_candidates(
-            task_id, [_track_result(candidate)], track_object(track_info), batch_id)
+        # a retry of a pick that waited for a cooled source runs as that wait
+        with wait_ticket(wait_id):
+            started = deps.attempt_download_with_candidates(
+                task_id, [_track_result(candidate)], track_object(track_info), batch_id)
     except Exception as exc:  # noqa: BLE001 - one bad file must not wedge the batch
         logger.error("[Pinned] task %s failed to start: %s", task_id, exc, exc_info=True)
         started = False
@@ -249,6 +254,13 @@ def _run_pinned_task(task_id: str, batch_id: str, deps: PinnedBatchDeps) -> None
             if task_id in download_tasks:
                 download_tasks[task_id]['error_message'] = str(exc)
     if started:
+        return
+    # the picked file's source has a download cooldown (#2414): this exact
+    # file waits for it and starts by itself when the source is free
+    from core.downloads.source_waits import blocked_sources, park
+    waiting_on = blocked_sources(task_id)
+    if waiting_on and park(task_id, batch_id, waiting_on[0], candidate=candidate):
+        deps.on_download_completed(batch_id, task_id, success=False)
         return
     # attempt_download_with_candidates already failed the task and freed its
     # slot when it could; make sure the task is terminal and the batch hears

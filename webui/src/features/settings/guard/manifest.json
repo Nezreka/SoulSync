@@ -1192,6 +1192,25 @@
       "asked": "own",
       "shows": ["soulseek.cleanup_scope"]
     },
+    "#tidal-cooldown-minutes": {
+      "sel": "#tidal-cooldown-minutes",
+      "kind": "number",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "0",
+      "to": "1",
+      "saves": {
+        "settings": {
+          "download_source": {
+            "cooldown_minutes": {
+              "tidal": 1
+            }
+          }
+        }
+      },
+      "asked": "1",
+      "shows": ["download_source.cooldown_minutes.tidal"]
+    },
     "#qobuz-email": {
       "sel": "#qobuz-email",
       "kind": "text",
@@ -1255,6 +1274,25 @@
       "asked": "guard-secret",
       "click": ["#qobuz-download-token-btn"]
     },
+    "#qobuz-cooldown-minutes": {
+      "sel": "#qobuz-cooldown-minutes",
+      "kind": "number",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "0",
+      "to": "1",
+      "saves": {
+        "settings": {
+          "download_source": {
+            "cooldown_minutes": {
+              "qobuz": 1
+            }
+          }
+        }
+      },
+      "asked": "1",
+      "shows": ["download_source.cooldown_minutes.qobuz"]
+    },
     "#hifi-new-instance": {
       "sel": "#hifi-new-instance",
       "kind": "text",
@@ -1274,6 +1312,25 @@
       "asked": "http://guard.example:4321",
       "click": ["Add"]
     },
+    "#hifi-cooldown-minutes": {
+      "sel": "#hifi-cooldown-minutes",
+      "kind": "number",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "0",
+      "to": "1",
+      "saves": {
+        "settings": {
+          "download_source": {
+            "cooldown_minutes": {
+              "hifi": 1
+            }
+          }
+        }
+      },
+      "asked": "1",
+      "shows": ["download_source.cooldown_minutes.hifi"]
+    },
     "#deezer-download-arl": {
       "sel": "#deezer-download-arl",
       "kind": "text",
@@ -1291,6 +1348,25 @@
       "asked": "guard-secret",
       "shows": ["deezer_download.arl"]
     },
+    "#deezer-cooldown-minutes": {
+      "sel": "#deezer-cooldown-minutes",
+      "kind": "number",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "0",
+      "to": "1",
+      "saves": {
+        "settings": {
+          "download_source": {
+            "cooldown_minutes": {
+              "deezer": 1
+            }
+          }
+        }
+      },
+      "asked": "1",
+      "shows": ["download_source.cooldown_minutes.deezer"]
+    },
     "#soundcloud-download-oauth-token": {
       "sel": "#soundcloud-download-oauth-token",
       "kind": "text",
@@ -1307,6 +1383,25 @@
       },
       "asked": "guard-secret",
       "shows": ["soundcloud_download.oauth_token"]
+    },
+    "#soundcloud-cooldown-minutes": {
+      "sel": "#soundcloud-cooldown-minutes",
+      "kind": "number",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "0",
+      "to": "1",
+      "saves": {
+        "settings": {
+          "download_source": {
+            "cooldown_minutes": {
+              "soundcloud": 1
+            }
+          }
+        }
+      },
+      "asked": "1",
+      "shows": ["download_source.cooldown_minutes.soundcloud"]
     },
     "#lidarr-url": {
       "sel": "#lidarr-url",
@@ -1539,6 +1634,25 @@
       "saves": null,
       "asked": "stable",
       "noSave": "local state: which yt-dlp channel the status line and the Update button are for"
+    },
+    "#youtube-cooldown-minutes": {
+      "sel": "#youtube-cooldown-minutes",
+      "kind": "number",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "0",
+      "to": "1",
+      "saves": {
+        "settings": {
+          "download_source": {
+            "cooldown_minutes": {
+              "youtube": 1
+            }
+          }
+        }
+      },
+      "asked": "1",
+      "shows": ["download_source.cooldown_minutes.youtube"]
     },
     "#prowlarr-url": {
       "sel": "#prowlarr-url",
@@ -13686,12 +13800,19 @@
     "#tidal-download-settings-container \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "tidal-download-settings-container",
-      "count": 1,
+      "count": 2,
       "sides": ["music", "video"],
       "scenario": "music"
     },
     "#tidal-download-auth-btn": {
       "id": "tidal-download-auth-btn",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#tidal-download-settings-container \"Download pacing· off, for accounts that watch how much they stream\"": {
+      "label": "Download pacing· off, for accounts that watch how much they stream",
+      "anchor": "tidal-download-settings-container",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
@@ -13726,12 +13847,19 @@
     "#qobuz-settings-container \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "qobuz-settings-container",
-      "count": 1,
+      "count": 2,
       "sides": ["music", "video"],
       "scenario": "music"
     },
     "#qobuz-download-token-btn": {
       "id": "qobuz-download-token-btn",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#qobuz-settings-container \"Download pacing· off, for accounts that watch how much they stream\"": {
+      "label": "Download pacing· off, for accounts that watch how much they stream",
+      "anchor": "qobuz-settings-container",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
@@ -13803,15 +13931,36 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#hifi-download-settings-container \"Download pacing· off, for accounts that watch how much they stream\"": {
+      "label": "Download pacing· off, for accounts that watch how much they stream",
+      "anchor": "hifi-download-settings-container",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#hifi-download-settings-container \"More about this setting\"": {
+      "label": "More about this setting",
+      "anchor": "hifi-download-settings-container",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#deezer-download-settings-container \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "deezer-download-settings-container",
-      "count": 1,
+      "count": 2,
       "sides": ["music", "video"],
       "scenario": "music"
     },
     "#deezer-download-test-btn": {
       "id": "deezer-download-test-btn",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#deezer-download-settings-container \"Download pacing· off, for accounts that watch how much they stream\"": {
+      "label": "Download pacing· off, for accounts that watch how much they stream",
+      "anchor": "deezer-download-settings-container",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
@@ -13824,6 +13973,13 @@
     },
     "#soundcloud-download-settings-container \"More about this setting\"": {
       "label": "More about this setting",
+      "anchor": "soundcloud-download-settings-container",
+      "count": 2,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#soundcloud-download-settings-container \"Download pacing· off, for accounts that watch how much they stream\"": {
+      "label": "Download pacing· off, for accounts that watch how much they stream",
       "anchor": "soundcloud-download-settings-container",
       "count": 1,
       "sides": ["music", "video"],
@@ -13839,7 +13995,7 @@
     "#youtube-settings-container \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "youtube-settings-container",
-      "count": 6,
+      "count": 7,
       "sides": ["music", "video"],
       "scenario": "music"
     },
@@ -13852,6 +14008,13 @@
     },
     "#ytdlp-update-btn": {
       "id": "ytdlp-update-btn",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#youtube-settings-container \"Download pacing· off, for accounts that watch how much they stream\"": {
+      "label": "Download pacing· off, for accounts that watch how much they stream",
+      "anchor": "youtube-settings-container",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"

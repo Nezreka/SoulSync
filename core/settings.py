@@ -650,6 +650,10 @@ class ConfigManager:
                 "hybrid_secondary": "youtube",  # Legacy: fallback source for hybrid mode
                 "hybrid_order": [],  # Ordered list of sources for hybrid mode (overrides primary/secondary)
                 "album_hybrid_order": [],  # Whole albums: the same sources rearranged; empty = hybrid_order
+                # Download cooldowns (#2414): {source: minutes}. A source listed
+                # here starts at most one track every N minutes; a track only it
+                # has waits for it. Empty = no cooldowns (the default).
+                "cooldown_minutes": {},
                 "stream_source": "youtube",  # Options: "youtube" (instant, default), "active" (use download source; falls back to youtube if soulseek), "deezer_preview" (30s deezer clip, youtube when there is none)
                 # Album-bundle (torrent / usenet single-source) poll tuning.
                 # Downloader is polled every N seconds until the release

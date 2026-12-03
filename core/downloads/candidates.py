@@ -277,16 +277,30 @@ def dedupe_cross_source_pool(ranked):
     recording on a second source. Rows without a usable identity are always
     kept. Ordering otherwise untouched.
     """
-    seen, out = set(), []
+    from core.downloads import source_cooldown
+
+    def _cooling(row) -> bool:
+        name = source_cooldown.canonical(getattr(row, 'username', None))
+        return bool(name) and source_cooldown.blocked(name) is not None
+
+    # key -> whether the sighting kept for it is on a cooling source (#2414).
+    # then the next sighting from a free source is kept too: the walk takes it
+    # when it is as good, instead of the track waiting for the cooling one
+    seen, out = {}, []
     for row in dedupe_release_candidates(ranked):
         if _candidate_source_name(row) in ('torrent', 'usenet'):
             out.append(row)
             continue
         key = _identity_key(row)
-        if key is None or key not in seen:
+        if key is None:
             out.append(row)
-            if key is not None:
-                seen.add(key)
+            continue
+        if key not in seen:
+            out.append(row)
+            seen[key] = _cooling(row)
+        elif seen[key] and not _cooling(row):
+            out.append(row)
+            seen[key] = False
     return out
 
 
@@ -519,6 +533,31 @@ class CandidatesDeps:
 _UNSET_BASIS = object()
 
 
+def _cooldown_quality_rank(row, targets) -> tuple:
+    """how good a file is for the best-quality hold below (#2414): higher is
+    better. no profile targets ranks every file the same, so nothing waits."""
+    if not targets:
+        return (0, 0.0)
+    try:
+        from core.quality.model import rank_candidate
+        index, tier = rank_candidate(getattr(row, 'audio_quality', None), targets)
+    except Exception:  # noqa: BLE001 - a file with no stated quality ranks last
+        index, tier = len(targets), 0.0
+    return (-index, float(tier or 0.0))
+
+
+def _hold_for_cooled(task_id, rank) -> None:
+    """best-quality mode: the best file is on a cooling source. remember how
+    good it was, so nothing worse is taken instead and the track waits"""
+    with tasks_lock:
+        task = download_tasks.get(task_id)
+        if task is None:
+            return
+        held = task.get('_cooldown_hold')
+        if held is None or tuple(rank) > tuple(held):
+            task['_cooldown_hold'] = tuple(rank)
+
+
 def _note_start_failure(task_id, why):
     """Why a matched candidate didn't start, kept on the task (#1981): the row
     said "No specific failure reason was recorded" because nothing was. The
@@ -645,7 +684,17 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
                 # Don't call _on_download_completed for cancelled tasks as it can stop monitoring
                 return False
             download_tasks[task_id]['current_candidate_index'] = candidate_index
-            
+            _held = download_tasks[task_id].get('_cooldown_hold') if quality_first else None
+
+        # best-quality mode (#2414): a better file waits on a cooling source.
+        # an equal or better one elsewhere may go now; a worse one may not,
+        # the track waits for the better file instead
+        if _held is not None and _cooldown_quality_rank(candidate, quality_targets) < tuple(_held):
+            logger.info("[Modal Worker] Not taking %s: a better file waits on a cooling source",
+                        getattr(candidate, 'filename', '?'))
+            _note_start_failure(task_id, 'a better file waits on a cooling source')
+            return False
+
         release_id = candidate_release_id(candidate)
         endpoint_id = candidate_endpoint_id(candidate)
         with tasks_lock:
@@ -717,6 +766,21 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
             if refusal:
                 logger.info("[Modal Worker] Skipping %s for the upgrade: %s", source_key, refusal)
                 _note_start_failure(task_id, refusal)
+                continue
+
+        # a source with a download cooldown that can't start a track now
+        # (#2414): skip it without spending the candidate. the task remembers
+        # the source, so it can wait for it when nothing else has the track.
+        from core.downloads import source_cooldown
+        _cooled = source_cooldown.canonical(getattr(candidate, 'username', None))
+        if _cooled:
+            _refusal = source_cooldown.blocked(_cooled)
+            if _refusal is not None:
+                from core.downloads.source_waits import note_blocked
+                logger.info("[Modal Worker] Skipping %s: %s", source_key, _refusal.describe())
+                note_blocked(task_id, _cooled, _refusal)
+                if quality_first:
+                    _hold_for_cooled(task_id, _cooldown_quality_rank(candidate, quality_targets))
                 continue
 
         evidence = getattr(candidate, 'soulseek_match_evidence', None)
@@ -1223,6 +1287,21 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
                 continue
                 
         except Exception as e:
+            from core.downloads.source_cooldown import SourceCoolingDown
+            if isinstance(e, SourceCoolingDown):
+                # another worker took the source between the look above and
+                # the claim at dispatch. the candidate was never tried: give
+                # it back, so a later run can still use it
+                from core.downloads.source_waits import note_blocked
+                logger.info("[Modal Worker] %s: %s", source_key, e.describe())
+                note_blocked(task_id, e.source, e)
+                if quality_first:
+                    _hold_for_cooled(task_id, _cooldown_quality_rank(candidate, quality_targets))
+                with tasks_lock:
+                    if task_id in download_tasks:
+                        download_tasks[task_id].get('used_sources', set()).discard(source_key)
+                        download_tasks[task_id]['status'] = 'searching'
+                continue
             import traceback
             logger.error(f"[Modal Worker] Error attempting download for '{candidate.filename}': {e}")
             _note_start_failure(task_id, f"{getattr(candidate, 'username', '?')}: {str(e)[:120]}")

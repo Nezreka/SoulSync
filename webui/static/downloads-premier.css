@@ -442,6 +442,12 @@
     white-space: normal;
 }
 
+/* a track waiting for a cooled source (#2414): when it starts and its
+   place in line read whole, a phone wraps it instead of cutting it off */
+.dlc-sub-wait {
+    white-space: normal;
+}
+
 /* meta */
 .dlc-meta {
     display: flex;
