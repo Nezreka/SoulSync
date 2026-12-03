@@ -341,6 +341,16 @@ export function recentAlbumCards(albums: readonly LibAlbum[], limit = 20): RailC
   }));
 }
 
+/** a youtube card's bar: part watched only, a finished one gets the check instead */
+export function youtubeProgress(v: {
+  position_seconds?: number;
+  duration_seconds: number | null;
+  watched?: boolean;
+}): number | undefined {
+  if (v.watched || !v.position_seconds) return undefined;
+  return fraction(v.position_seconds, v.duration_seconds);
+}
+
 export function recentYoutubeCards(videos: readonly CatalogYoutube[], limit = 20): RailCard[] {
   return videos.slice(0, limit).map((v) => ({
     key: `youtube:${v.id}`,
@@ -354,6 +364,7 @@ export function recentYoutubeCards(videos: readonly CatalogYoutube[], limit = 20
     href: youtubeVideoHref(v.id, v.channel_id) ?? '/player/youtube',
     shape: (v.season_poster ? 'poster' : 'wide') as 'poster' | 'wide',
     badge: v.duration_seconds ? clockDurationShort(v.duration_seconds) : undefined,
+    progress: youtubeProgress(v),
   }));
 }
 
@@ -404,7 +415,9 @@ export function ytVideoCard(v: YtVideo, showChannel = true): RailCard {
     href: youtubeVideoHref(v.id, v.channel_id),
     shape: 'wide',
     badge: v.duration_seconds ? clockDurationShort(v.duration_seconds) : undefined,
-    have: v.downloaded ? 'Downloaded: plays from your library' : undefined,
+    progress: youtubeProgress(v),
+    // watched wins the check, the way the home rows use it
+    have: v.watched ? 'Watched' : v.downloaded ? 'Downloaded: plays from your library' : undefined,
   };
 }
 

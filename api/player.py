@@ -642,6 +642,10 @@ def video_catalog():
             )
         except Exception:  # noqa: BLE001 - cards without checks, never a broken catalog
             logger.debug("watched overlay unreadable", exc_info=True)
+        # and where it is in each youtube video, for the bar on the card. the
+        # rows are the shared cache's, so the profile's fields go on copies
+        out["youtube"] = [dict(y) if isinstance(y, dict) else y for y in out.get("youtube", [])]
+        _youtube_progress(_profile(), [y for y in out["youtube"] if isinstance(y, dict)])
         return jsonify({"success": True, **out})
     except Exception:  # noqa: BLE001
         logger.exception("player video catalog failed")
@@ -765,6 +769,16 @@ def collections():
         return jsonify({"success": False, "error": "Could not read collections"}), 500
 
 
+def _youtube_progress(pid, videos):
+    """this profile's place in each video (core/player/youtube.with_progress).
+    cards without a bar, never a broken page"""
+    from core.player import youtube
+    try:
+        youtube.with_progress(player_db(), pid, videos)
+    except Exception:  # noqa: BLE001
+        logger.debug("youtube progress unreadable", exc_info=True)
+
+
 def _youtube_gate():
     """the video side's own rule for youtube: any video access at all."""
     from api.video import access
@@ -789,9 +803,11 @@ def youtube_home():
     try:
         conn = get_video_db()._get_connection()
         try:
-            return jsonify({"success": True, **youtube.home(conn, pid)})
+            data = youtube.home(conn, pid)
         finally:
             conn.close()
+        _youtube_progress(pid, data["latest"] + data["downloads"])
+        return jsonify({"success": True, **data})
     except Exception:  # noqa: BLE001
         logger.exception("player youtube home failed")
         return jsonify({"success": False, "error": "Could not read YouTube"}), 500
@@ -821,6 +837,7 @@ def youtube_channel(channel_id):
         return jsonify({"success": False, "error": "Could not read this channel"}), 500
     if data is None:
         return jsonify({"success": False, "error": "Channel not found"}), 404
+    _youtube_progress(pid, data["videos"])
     return jsonify({"success": True, **data})
 
 

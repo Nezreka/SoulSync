@@ -275,6 +275,22 @@ def channel(conn, channel_id: str, profile_id: int) -> Optional[Dict[str, Any]]:
     }
 
 
+def with_progress(player_db: Any, profile_id: Optional[int], videos: List[Dict[str, Any]]) -> None:
+    """where this profile is in each video, so a card can draw its bar like a
+    movie's: position_seconds while it's part watched (0 otherwise) and
+    watched once it's finished. one read for the whole list. a video the
+    catalog has no length for takes the one the player saved."""
+    from core.player import progress
+    found = progress.positions(player_db, profile_id, "youtube", [v.get("id") for v in videos])
+    for v in videos:
+        row = found.get(str(v.get("id")))
+        done = bool(row and row["finished"])
+        v["watched"] = done
+        v["position_seconds"] = 0 if not row or done else round(row["position_seconds"], 1)
+        if row and not v.get("duration_seconds") and row["duration_seconds"]:
+            v["duration_seconds"] = int(row["duration_seconds"])
+
+
 def video_href(video_id: str, channel_id: Optional[str]) -> Optional[str]:
     """where a youtube video opens in the player: its channel, on that video.
     there's no page for a video on its own, so no channel means no link."""

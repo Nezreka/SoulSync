@@ -93,6 +93,9 @@ export interface CatalogYoutube {
   added_at: string | null;
   /** the year's season poster soulsync wrote next to the download (api/player.py) */
   season_poster?: string | null;
+  /** where this profile is in it, 0 when not started or finished (core/player/youtube.with_progress) */
+  position_seconds?: number;
+  watched?: boolean;
 }
 
 /**
@@ -576,6 +579,9 @@ export interface YtVideo {
   views: number | null;
   downloaded: boolean;
   downloaded_at?: string | null;
+  /** where this profile is in it, 0 when not started or finished; none from an older server */
+  position_seconds?: number;
+  watched?: boolean;
 }
 
 // ── tmdb extras (the video side's own: trailers, gallery, collection…) ─
