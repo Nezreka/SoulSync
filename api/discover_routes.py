@@ -2604,7 +2604,13 @@ def discover_charts():
     """the latest snapshot of a chart (kind songs|albums) for the profile's
     country (or ?region=), each row with its movement, peak, days at #1 and
     whether you own it. a chart older than 5 h is fetched again in the
-    background; the answer says so (refreshing)"""
+    background; the answer says so (refreshing). ?refresh=1 fetches now (the
+    page's try again).
+
+    a chart we've never fetched is fetched as interactive (deezer doesn't keep
+    a person waiting behind the scanners) and this waits a few seconds for it,
+    so the first answer usually has the rows. it never waits longer: the page
+    asks again while refreshing"""
     try:
         from core.discovery import charts as C
         db = get_database()
@@ -2614,9 +2620,18 @@ def discover_charts():
         region = str(request.args.get('region') or C.profile_region(db, get_current_profile_id())).lower()
         if region not in C.COUNTRIES:
             return jsonify({"success": False, "error": "unknown region"}), 400
-        started = C.refresh_if_stale(db, region, kind)
+        force = request.args.get('refresh') in ('1', 'true')
         with db._get_connection() as conn:
             out = C.read(conn, region, kind)
+        cold = not out["rows"] and not C.fetched(region, kind)
+        started = C.refresh_if_stale(db, region, kind, force=force, interactive=cold or force)
+        if cold and (started or C.is_running(region, kind)):
+            C.wait_for_rows(region, kind)
+            started = False  # it may have finished (or failed) while we waited
+            with db._get_connection() as conn:
+                out = C.read(conn, region, kind)
+        if not out["rows"]:
+            out = C.fetched(region, kind) or out
         out["country"] = C.COUNTRIES[region]
         out["refreshing"] = started or C.is_running(region, kind)
         out["can_save"] = kind == 'songs' and out.get("source") == 'deezer' and bool(out.get("playlist_id"))
