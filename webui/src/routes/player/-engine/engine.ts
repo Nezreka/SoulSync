@@ -1143,7 +1143,9 @@ export class PlayerEngine {
   private checkWatched(position: number) {
     const item = this.state.item;
     const duration = this.state.duration;
-    if (!item || (item.type !== 'movie' && item.type !== 'episode')) return;
+    // a youtube video too: its card and the app go by the same mark
+    if (!item || (item.type !== 'movie' && item.type !== 'episode' && item.type !== 'youtube'))
+      return;
     if (this.state.live && item.type !== 'movie') return;
     if (!duration) return;
     // the credits starting counts as watched, when a marker says where they start

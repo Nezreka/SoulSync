@@ -75,6 +75,7 @@ import { playItems } from './-ui/playback/use-player';
 import { ReviewedRow } from './-ui/ratings/home-row';
 import { useSections } from './-ui/sections';
 import { SentToYouRow } from './-ui/social/sent-row';
+import { useYoutubeCardActions } from './-ui/youtube-watched';
 
 export const Route = createFileRoute('/player/')({
   validateSearch: (search: Record<string, unknown>): { customize?: boolean } =>
@@ -217,6 +218,8 @@ function PlayerHome() {
     onSettled: refresh,
     onError: notifyError("Couldn't mark it finished"),
   });
+  // home's youtube row: watched or not from the card's menu, like the youtube page
+  const youtubeActions = useYoutubeCardActions();
   const continueActions = (card: RailCard): CardAction[] =>
     card.source
       ? [
@@ -612,7 +615,11 @@ function PlayerHome() {
           cards={row.cards}
           more={row.more}
           actionsFor={
-            r.id === 'continue' || r.id.startsWith('lib-continue:') ? continueActions : undefined
+            r.id === 'continue' || r.id.startsWith('lib-continue:')
+              ? continueActions
+              : r.id === 'youtube'
+                ? youtubeActions
+                : undefined
           }
           onOpen={r.id === MEMORIES_ROW ? playMemory : undefined}
         />,

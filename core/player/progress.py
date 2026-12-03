@@ -101,11 +101,22 @@ def clean_meta(value: Any) -> Optional[Dict[str, str]]:
     return out or None
 
 
-def is_effectively_finished(position: float, duration: Optional[float]) -> bool:
+# a youtube video is watched this far in, the players' own mark for a movie
+# or episode (WATCHED_AT in the web engine, 92% in the app). its watched state
+# lives only here, so a save past the mark must not reopen it
+VIDEO_WATCHED_AT = 0.92
+WATCHED_AT_TYPES = frozenset({"youtube"})
+
+
+def is_effectively_finished(position: float, duration: Optional[float],
+                            item_type: Optional[str] = None) -> bool:
     """close enough to the end to count as done: the last 5%, but never more
-    than five minutes of it (a 20 hour book isn't done an hour early)."""
+    than five minutes of it (a 20 hour book isn't done an hour early).
+    youtube goes by the players' 92% mark instead."""
     if not duration or duration <= 0:
         return False
+    if item_type in WATCHED_AT_TYPES and position >= duration * VIDEO_WATCHED_AT:
+        return True
     tail = min(duration * 0.05, 300.0)
     return position >= duration - tail
 
@@ -217,7 +228,7 @@ def save(db: Any, profile_id: int, item_type: Any, item_id: Any, position: Any,
             duration = old["duration_seconds"]
         if duration:
             position = min(position, duration)
-        done = is_effectively_finished(position, duration) if finished is None else bool(finished)
+        done = is_effectively_finished(position, duration, item_type) if finished is None else bool(finished)
         meta_json = json.dumps(meta) if meta else (old["meta_json"] if old is not None else None)
         conn.execute(
             f"""INSERT INTO {TABLE} (profile_id, item_type, item_id, position_seconds,
@@ -261,6 +272,40 @@ def remove(db: Any, profile_id: int, item_type: Any, item_id: Any) -> bool:
             (int(profile_id), item_type, item_id))
         conn.commit()
         return bool(cur.rowcount)
+
+
+def mark_many(db: Any, profile_id: int, item_type: Any, item_ids: Iterable[Any],
+              watched: bool, *, now: Optional[float] = None) -> int:
+    """mark a whole channel or year watched (or not) in one transaction.
+    watched works like finish() on each: the place goes to the end when the
+    length is known, the length and meta stay. unwatched drops the row like
+    remove(), so the video starts over. returns how many ids it took."""
+    item_type = clean_item_type(item_type)
+    ids = list(dict.fromkeys(clean_item_id(i) for i in item_ids))
+    if not ids:
+        return 0
+    ensure_schema(db)
+    stamp = time.time() if now is None else float(now)
+    with db._get_connection() as conn:
+        for start in range(0, len(ids), 500):
+            chunk = ids[start:start + 500]
+            if watched:
+                conn.executemany(
+                    f"""INSERT INTO {TABLE} (profile_id, item_type, item_id, position_seconds,
+                            duration_seconds, finished, meta_json, updated_at)
+                        VALUES (?, ?, ?, 0, NULL, 1, NULL, ?)
+                        ON CONFLICT(profile_id, item_type, item_id) DO UPDATE SET
+                            position_seconds = COALESCE({TABLE}.duration_seconds, 0),
+                            finished = 1,
+                            updated_at = excluded.updated_at""",
+                    [(int(profile_id), item_type, i, stamp) for i in chunk])
+            else:
+                conn.execute(
+                    f"DELETE FROM {TABLE} WHERE profile_id = ? AND item_type = ? AND item_id IN (%s)"
+                    % ",".join("?" for _ in chunk),
+                    [int(profile_id), item_type, *chunk])
+        conn.commit()
+    return len(ids)
 
 
 def finished_ids(db: Any, profile_id: int, item_type: Any) -> List[str]:

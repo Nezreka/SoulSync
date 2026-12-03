@@ -565,6 +565,8 @@ export interface YtChannel {
   video_count?: number;
   downloaded_count: number;
   latest_at?: string | null;
+  /** how many of its videos this profile hasn't finished; none from an older server */
+  unwatched_count?: number;
   description?: string | null;
 }
 
