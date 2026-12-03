@@ -587,7 +587,24 @@ def sanitize_filename(filename: str) -> str:
         sanitized = "_" + sanitized
     # M8: truncate by UTF-8 BYTES (filesystem limits are byte-based), never
     # splitting a code point. Plain [:200] kept 200 CJK chars = 600 bytes.
-    return _truncate_utf8_bytes(sanitized, 200)
+    return _shorten(sanitized, _NAME_MAX_BYTES)
+
+
+_NAME_MAX_BYTES = 200
+
+
+def _shorten(name: str, max_bytes: int) -> str:
+    """``name`` when it fits, else cut and given a short hash of the whole name:
+    two long names that start the same (a 12 part classical title, a remix
+    list) used to cut to one name and land on each other. the same name always
+    gets the same hash, so a re-import finds its own file. the cut never ends
+    in a space or dot (windows drops those)."""
+    if len(name.encode("utf-8")) <= max_bytes:
+        return name
+    import hashlib
+    tag = " ~" + hashlib.sha1(name.encode("utf-8")).hexdigest()[:6]
+    head = _truncate_utf8_bytes(name, max_bytes - len(tag)).rstrip(". ")
+    return (head or "_") + tag
 
 
 def sanitize_context_values(context: dict) -> dict:
