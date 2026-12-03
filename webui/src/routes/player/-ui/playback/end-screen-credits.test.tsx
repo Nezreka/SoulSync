@@ -22,6 +22,11 @@ vi.mock('../../-player.api', () => ({
     queryFn: async () => ({ settings: settings.value }),
   }),
   continueQuery: () => ({ queryKey: ['end-credits-continue'], queryFn: async () => [] }),
+  // the stars at the credits have their own tests (rate-at-end.test.tsx)
+  socialQuery: () => ({
+    queryKey: ['end-credits-social'],
+    queryFn: async () => ({ enabled: false, prefs: {} }),
+  }),
 }));
 
 import { EndScreen } from './end-screen';

@@ -346,6 +346,12 @@ describe('rate it?', () => {
           detail: { item: { type: 'home', id: '8', title: 'Beach day' }, queue: [] },
         }),
       );
+      // a youtube video never asks: the server isn't even called
+      window.dispatchEvent(
+        new CustomEvent(FINISHED_EVENT, {
+          detail: { item: { type: 'youtube', id: 'abc', title: 'A video' }, queue: [] },
+        }),
+      );
       window.dispatchEvent(
         new CustomEvent(FINISHED_EVENT, {
           detail: { item: { type: 'episode', id: '5', title: 'Pilot' }, queue: [] },
@@ -455,6 +461,8 @@ describe('Rate… in the menu', () => {
     expect(rateFor({ ...base, kind: 'track', id: '100', owned: false }, null)).toBeNull();
     expect(rateFor({ ...base, kind: 'season', id: '5:2' }, null)).toBeNull();
     expect(rateFor({ ...base, kind: 'other', id: '1' }, null)).toBeNull();
+    // youtube has no rating anywhere: no Rate… in its menu
+    expect(rateFor({ ...base, kind: 'youtube', id: 'abc' }, null)).toBeNull();
     expect(rateFor({ ...base, kind: 'podcast', id: '9' }, null)).toBeNull();
     expect(
       rateFor({ ...base, kind: 'podcast', id: '9' }, { type: 'podcast_episode', id: 'ep-1' })?.id,
@@ -494,17 +502,17 @@ describe('the rate-it card says what you finished', () => {
     wrap(<RatePromptHost />);
     act(() =>
       showRatePrompt({
-        item_type: 'youtube',
-        item_id: 'abc',
+        item_type: 'podcast_episode',
+        item_id: 'ep-9',
         title: 'The making of Heat',
         subtitle: 'Behind the scenes',
         artwork: null,
-        href: '/player/youtube/UCx',
+        href: '/player/podcasts/4',
       }),
     );
     expect(screen.getByText('You just finished · Behind the scenes')).toBeTruthy();
     const link = screen.getByText('Rate The making of Heat?').closest('a');
-    expect(link?.getAttribute('href')).toBe('/player/youtube/UCx');
+    expect(link?.getAttribute('href')).toBe('/player/podcasts/4');
   });
 });
 

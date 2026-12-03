@@ -32,7 +32,6 @@ export const RATEABLE: ReadonlySet<string> = new Set([
   'track',
   'audiobook',
   'podcast_episode',
-  'youtube',
 ]);
 
 let pending: RateAskSheet | null = null;

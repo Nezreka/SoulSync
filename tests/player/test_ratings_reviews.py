@@ -471,9 +471,36 @@ def test_rate_it_asks_once_and_only_when_finished(client, db):
     client.put("/api/player/social/prefs", json={"rate_prompt": True})
     assert ask(i="9")["ask"] is True
     assert ask("track", "100")["ask"] is False         # a song is too short to ask about
+    progress.save(db, 2, "youtube", "yt1", 590, 600, finished=True)
+    assert ask("youtube", "yt1")["ask"] is False       # a youtube video has no rating anywhere
     assert ask("album", "10")["ask"] is True           # the app says the album finished
     progress.save(db, 2, "movie", "secret", 5990, 6000, finished=True)
     assert ask(i="secret")["ask"] is False
+
+
+def test_the_end_screen_asks_at_the_credits(client, db):
+    from core.player import progress
+    _as(client, 2)
+    ask = lambda i="7", **kw: client.post(  # noqa: E731
+        "/api/player/ratings/prompt", json={"item_type": "movie", "item_id": i, **kw}).json
+    # into the credits: the saves there keep finished at 0
+    progress.save(db, 2, "movie", "7", 5400, 6000)
+    assert ask()["ask"] is False                       # the corner card still waits for the end
+    assert ask(at_end=True)["ask"] is True             # the end screen asks now
+    assert ask(at_end=True)["ask"] is False            # once per title, the corner card too
+    assert ask()["ask"] is False
+    # jumped straight to the credits: not watched, not asked
+    progress.save(db, 2, "movie", "8", 900, 6000)
+    assert ask("8", at_end=True)["ask"] is False
+    # never played here at all
+    assert ask("9", at_end=True)["ask"] is False
+    # an audiobook has no end screen: at_end means nothing for it
+    progress.save(db, 2, "audiobook", "5", 5400, 6000)
+    assert client.post("/api/player/ratings/prompt",
+                       json={"item_type": "audiobook", "item_id": "5", "at_end": True}).json["ask"] is False
+    _as(client, GUEST)
+    progress.save(db, GUEST, "movie", "7", 5400, 6000)
+    assert ask(at_end=True)["ask"] is False
 
 
 # ── Home: reviewed on your server ────────────────────────────────────────

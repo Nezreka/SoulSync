@@ -234,10 +234,13 @@ export const rateEdits = {
       "That reaction didn't save.",
     ),
   /** something just finished: should we ask "rate it?" */
-  prompt: async (kind: string, id: string, meta?: RateMeta) => {
+  prompt: async (kind: string, id: string, meta?: RateMeta, opts?: { atEnd?: boolean }) => {
     try {
       return await apiClient
-        .post('player/ratings/prompt', { json: { item_type: kind, item_id: id, meta } })
+        .post('player/ratings/prompt', {
+          // at_end: the player's end screen asks, at the credits or the end
+          json: { item_type: kind, item_id: id, meta, ...(opts?.atEnd ? { at_end: true } : {}) },
+        })
         .json<
           { ask: false } | ({ ask: true; item_type: RateKind; item_id: string } & TitleDress)
         >();

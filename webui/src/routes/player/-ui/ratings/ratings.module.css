@@ -498,6 +498,97 @@
   color: var(--pl-text);
 }
 
+/* ── "how was it?" on the end screen ───────────────────────────────── */
+
+.endRate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--u) * 0.4) calc(var(--u) * 0.9);
+  margin-top: calc(var(--u) * 0.6);
+  padding-top: calc(var(--u) * 1.1);
+  border-top: 1px solid var(--white-a12);
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.85);
+  animation: promptIn 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+/* beside up next: a small glass row the width of the card */
+.endRate[data-small='true'] {
+  justify-content: flex-start;
+  width: min(90vw, calc(var(--u) * 28));
+  margin-top: 0;
+  padding: calc(var(--u) * 0.45) calc(var(--u) * 0.8);
+  border: 1px solid var(--white-a15);
+  border-radius: var(--radius-lg);
+  background: var(--black-a80);
+  backdrop-filter: blur(12px);
+  font-size: calc(var(--u) * 0.78);
+}
+
+/* ran out with nobody using it: it fades, then it's gone */
+.endRate[data-leaving='true'],
+.prompt[data-leaving='true'] {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 400ms ease;
+}
+
+.endAsk {
+  overflow: hidden;
+  max-width: calc(var(--u) * 16);
+  color: var(--pl-text);
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.endGave {
+  padding: calc(var(--u) * 0.2) calc(var(--u) * 0.5);
+  border: none;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--pl-text-2);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.endGave:hover,
+.endGave:focus-visible {
+  background: var(--white-a08);
+  color: var(--pl-text);
+}
+
+.endGaveStar {
+  color: var(--gold);
+}
+
+.endReview {
+  margin-left: auto;
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.76);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.endRate:not([data-small='true']) .endReview {
+  margin-left: 0;
+}
+
+.endReview:hover,
+.endReview:focus-visible {
+  color: var(--pl-text);
+  text-decoration: underline;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .endRate {
+    animation: none;
+  }
+}
+
 /* ── your ratings ──────────────────────────────────────────────────── */
 
 .filters {
