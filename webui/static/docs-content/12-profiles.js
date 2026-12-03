@@ -629,6 +629,14 @@ Nothing is opened on your router unless you ask. Pick one:
 > [!WARNING]
 > A remote address that starts with **http://** gets a loud warning. Over plain http, passwords, tokens and everything you play cross the internet readable by anyone on the way. Use https.
 
+## Remote access certificates
+
+Home pairing works right away. Until your server has its public certificate it serves a local one it made itself, and the app is fine with that: it doesn't trust a certificate because a CA signed it, it pins exactly the one your server's signed answer names, and keeps trusting that key when the public certificate shows up.
+
+Remote access through SoulSync Connect needs a public certificate from Let's Encrypt. Let's Encrypt only hands out so many new certificates a week for one domain, and every SoulSync server gets its name under the shared ssync.net, so some servers may wait a while. SoulSync waits it out by itself and Settings > Devices says how long. Renewals don't count against it, so once a server has its certificate it keeps it.
+
+The fix (each server counts on its own) is waiting on the Public Suffix List: [publicsuffix/list#3703](https://github.com/publicsuffix/list/pull/3703). Until then, Tailscale or a Cloudflare Tunnel work for remote access.
+
 ## Check reachability
 
 **Check reachability** makes a one-time link on this server and fetches it through the remote address. An answer that carries the link's secret back proves the address leads to this very server. It runs from the server itself, so it can't prove the wider internet gets in: some routers loop their own public address back inside and some don't.

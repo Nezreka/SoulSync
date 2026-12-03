@@ -331,6 +331,14 @@ In Docker, publish the port as well (`- "8443:8443"` under `ports:`); the defaul
 
 **Check reachability** in Settings > Devices fetches a one-time link through your remote address, and shows the same link as a QR to open on your phone with Wi-Fi off, so you see it reach the server from outside. If your internet provider gives you no public address of your own (CGNAT), no port forward will work; a tunnel or Tailscale (below) still does for browsers and music apps.
 
+## Remote access certificates
+
+Home pairing works right away. Until your server has its public certificate it serves a local one it made itself, and the app is fine with that: it doesn't trust a certificate because a CA signed it, it pins exactly the one your server's signed answer names, and keeps trusting that key when the public certificate shows up.
+
+Remote access through SoulSync Connect needs a public certificate from Let's Encrypt. Let's Encrypt only hands out so many new certificates a week for one domain, and every SoulSync server gets its name under the shared ssync.net, so some servers may wait a while. SoulSync waits it out by itself and Settings > Devices says how long. Renewals don't count against it, so once a server has its certificate it keeps it.
+
+The fix (each server counts on its own) is waiting on the Public Suffix List: [publicsuffix/list#3703](https://github.com/publicsuffix/list/pull/3703). Until then, Tailscale or a Cloudflare Tunnel work for remote access.
+
 ## Browsers and music apps
 
 The web player and the manager are ordinary web pages, so outside your home they need an address you give them:

@@ -119,6 +119,12 @@ export interface PairingStatus {
   listening: boolean;
   listener_error: string | null;
   tls_port: number | null;
+  /** a phone at home can pair right now, straight to this server */
+  home_ready?: boolean;
+  /** what the https port serves: the public certificate, or the local one until it's issued */
+  certificate?: 'public' | 'local' | null;
+  /** while a Let's Encrypt (or pairing service) rate limit is waited out: when it asks again */
+  public_wait_until?: number | null;
   targets: PairingTarget[];
   upnp?: UpnpStatus;
 }
@@ -177,6 +183,8 @@ export interface UpnpStatus {
   external_ip: string | null;
   external_port: number | null;
   internal_port: number;
+  /** turned on, but the router port waits for the public certificate */
+  waiting_for_certificate?: boolean;
 }
 
 export interface ServerInfo extends ServerIdentity {
