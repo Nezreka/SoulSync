@@ -792,6 +792,17 @@ How the player, and paired apps, play something. Both routes take the signed-in 
 - `playable` for a movie or episode adds `loudness: {integrated_lufs, true_peak_db, lra, audio_stream}` once the video Loudness maintenance job has measured its file (the first audio track), else `null`.
 - The profile's player settings hold `loudness_mode` (`off`, `track`, `album`, `smart`; smart is album gain while an album plays in order, track gain otherwise), `loudness_target` (LUFS, -24 to -10, default -18), `loudness_preamp` (dB, -12 to 12), `loudness_prevent_clipping` and `video_loudness`. The rule every player applies is in `core/loudness.level_db`.
 
+#### Songs a browser can't play
+
+A song whose codec no browser plays (ALAC, AIFF, WMA, APE, WavPack, TTA, DSD and the like) is converted once by ffmpeg into a file a browser plays, and kept. It's decided by the real codec, read once with ffprobe and remembered: an `.m4a` is ALAC or AAC. MP3, AAC, FLAC, Opus, Vorbis and WAV are never converted. Lossless becomes FLAC at the same sample rate and bit depth (32 bit and float become 24 bit, DSD becomes 88.2 kHz 24 bit), lossy a browser can't play becomes 256k AAC, and audio a browser plays in a box it doesn't open (Opus in `.mka`) is copied out untouched. The copy is a real file, so `Range` and seeking work.
+
+The copies live in `player-cache/songs` beside the music database (`SOULSYNC_SONG_CACHE_DIR` moves it), never beside your music. Each is keyed by the file's path, size and modified time, so an edited file is converted again and its old copy goes. The same song asked for twice at once is converted once. The cache keeps under `player.song_cache.gb` (5 GB by default), songs played longest ago going first. Paired apps and music apps are unchanged: they get the file itself.
+
+- `playable` for such a track says `converted: {from, to, ready}` (`ALAC`, `FLAC`), with `url` ending `?convert=1` and `mime` the copy's. `ready` is false while it's converting (it starts the moment `playable` is asked). Without ffmpeg there's no `converted`: `verdict` is `no` and `transcode_unavailable` says why.
+- `GET /api/player/stream/track/<id>?convert=1`: the bytes a browser plays. A song that needs it comes from its converted copy, made first if it isn't yet (the request waits); anything else is the file. A `HEAD` gets a song ready without sending it. `503 convert_failed` when ffmpeg couldn't.
+- `POST /api/player/cast-token` for such a track gives `content_type` of the copy, and `cast-stream` sends it.
+- The converting settings below carry `song_cache: {bytes, songs, gb, gb_range}`; `PUT` takes `song_cache_gb` (1-500). `POST /api/player/converting/song-cache/clear` (admin) empties it and answers like the GET, plus `cleared`.
+
 Refusals are `{error, message}`: `403 restricted` for something over the profile's limits, `404` for something not in the library or without a file. Podcast episodes don't come here: they stream from the feed's host through the podcast side's audio proxy.
 
 #### Converting video for a browser

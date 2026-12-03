@@ -12718,7 +12718,7 @@ def _proxy_stream_url_with_range(stream_url):
     return Response(_gen(), status=upstream.status_code, headers=passthrough)
 
 
-def _serve_audio_file_with_range(file_path, mimetype_override=None):
+def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=False):
     """Serve an on-disk audio file with HTTP range support (HTML5 seeking).
 
     Shared by /stream/audio (current track) and /stream/library-audio (the
@@ -12731,6 +12731,18 @@ def _serve_audio_file_with_range(file_path, mimetype_override=None):
     """
     if not os.path.exists(file_path):
         return jsonify({"error": "Audio file not found"}), 404
+
+    if for_browser and not mimetype_override:
+        # a song a browser can't play (alac, aiff, wma...) goes out as its
+        # converted copy (core/player/song_convert.py), made once and kept.
+        # music apps (subsonic) never ask for this: they get the file
+        from core.player import song_convert as _song_convert
+        try:
+            file_path, converted_mime = _song_convert.for_browser(file_path)
+        except _song_convert.Failed as e:
+            return jsonify({"error": str(e)}), 503
+        if converted_mime:
+            mimetype_override = converted_mime
 
     file_ext = os.path.splitext(file_path)[1].lower()
     mimetype = mimetype_override or _AUDIO_MIME_TYPES.get(file_ext, 'audio/mpeg')
@@ -12822,7 +12834,7 @@ def stream_audio():
         if file_path != _LAST_SERVED_AUDIO.get('path'):
             _LAST_SERVED_AUDIO['path'] = file_path
             logger.info(f"Serving audio file: {os.path.basename(file_path)}")
-        return _serve_audio_file_with_range(file_path, mimetype_override=mimetype_override)
+        return _serve_audio_file_with_range(file_path, mimetype_override=mimetype_override, for_browser=True)
     except Exception as e:
         logger.error(f"Error serving audio file: {e}")
         return jsonify({"error": str(e)}), 500
@@ -12852,7 +12864,7 @@ def stream_library_audio():
             if stream_url:
                 return _proxy_stream_url_with_range(stream_url)
             return jsonify({"error": _get_file_not_found_error(raw_path)}), 404
-        return _serve_audio_file_with_range(resolved)
+        return _serve_audio_file_with_range(resolved, for_browser=True)
     except Exception as e:
         logger.error(f"Error serving library audio file: {e}")
         return jsonify({"error": str(e)}), 500
