@@ -26187,6 +26187,36 @@ def _library_v2_profile_page_allowed(page_id):
 
 from core.library2.match_status import set_configured_services_getter
 set_configured_services_getter(_library_v2_configured_match_services)
+def _use_file_import(album_id, source_path, expected, *, target_track_id=None,
+                     context_extra=None):
+    """"use a file I have": a folder file through the same import "Copy a
+    track here" runs (staged copy, post-processing, the catalogue row)"""
+    from core.library.missing_track_import import (
+        MissingTrackImportDeps,
+        import_file_into_album_slot,
+    )
+    deps = MissingTrackImportDeps(
+        database=get_database(),
+        config_manager=config_manager,
+        post_process_fn=_post_process_matched_download,
+        resolve_library_file_path_fn=_resolve_library_file_path,
+        docker_resolve_path_fn=docker_resolve_path,
+        sync_tracks_to_server_fn=_sync_tracks_to_server,
+        service_id_columns=_SERVICE_ID_COLUMNS,
+    )
+    return import_file_into_album_slot(album_id, source_path, expected, deps,
+                                       target_track_id=target_track_id,
+                                       context_extra=context_extra,
+                                       task_id=f"use_my_file_{target_track_id}")
+
+
+def _use_file_media_scan(reason):
+    """tell the media server a linked file is there"""
+    if web_scan_manager:
+        return web_scan_manager.request_scan(reason=reason)
+    return None
+
+
 _register_library_v2_routes(
     app,
     get_database=get_database,
@@ -26209,6 +26239,8 @@ _register_library_v2_routes(
     integrity_report_runner=_run_library_v2_integrity_report,
     sync_tracks_to_server_fn=_sync_tracks_to_server,
     media_server_engine_getter=lambda: media_server_engine,
+    use_file_import_fn=_use_file_import,
+    media_scan_fn=_use_file_media_scan,
 )
 
 # Clients-tab music matches waiting on their download: resume following them at

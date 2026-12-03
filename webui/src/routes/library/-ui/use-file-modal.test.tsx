@@ -9,12 +9,14 @@ import { createShellBridge } from '@/test/shell-bridge';
 import { candidateQuality, tagValue } from '../-library-v2.slot-move';
 import { lib2Track } from '../-library-v2.test-fixtures';
 import pageStyles from './library-v2-page.module.css';
-import { isIdTag } from './move-track-here-modal';
-import modalCss from './move-track-here-modal.module.css?raw';
 import { OwnedTrackMoreMenu } from './owned-artist-track-actions';
+import { isIdTag } from './use-file-modal';
+import modalCss from './use-file-modal.module.css?raw';
 
-// #2193: a missing album track takes a track you already have. the file
-// moves, nothing is copied, and the move is previewed first.
+// use a file I have (was move a track here, #2193): a missing album track
+// takes a file you already have. a library track is relinked (its file
+// moves, nothing is copied), a folder file is imported, and every pick is
+// fingerprinted and previewed first.
 
 function wrap(node: React.ReactNode) {
   return render(<QueryClientProvider client={createTestQueryClient()}>{node}</QueryClientProvider>);
@@ -78,6 +80,37 @@ const preview = {
   source_album_left_empty: true,
 };
 
+function checkOf(move: unknown, extra: Record<string, unknown> = {}) {
+  return {
+    success: true,
+    plan: 'relink',
+    read_only: false,
+    folder: 'Library',
+    verdict: 'match',
+    heard: { title: 'Punkrocker', artist: 'Teddybears', score: 0.96 },
+    needs_override: false,
+    source_track_id: 41,
+    target: {
+      id: 90,
+      title: 'Punkrocker',
+      artist: 'OST',
+      album_title: 'The Crabjoys',
+      duration_ms: 166000,
+    },
+    file: {
+      path: song.file_path,
+      name: '32 Punkrocker (radio edit).mp3',
+      format: 'MP3',
+      bitrate: 246,
+      duration_ms: 165000,
+      size: 5_000_000,
+    },
+    duration: { delta_s: -1, close: true },
+    move,
+    ...extra,
+  };
+}
+
 function tagRows(panel: HTMLElement): string[][] {
   const table = within(panel).getByRole('table', { name: 'Tags that change' });
   return [...table.querySelectorAll('tbody tr')].map((row) =>
@@ -91,10 +124,10 @@ function openMove(trackId: number | null = 90) {
     <OwnedTrackMoreMenu track={track} albumId={50} albumTitle="The Crabjoys" artistName="OST" />,
   );
   fireEvent.click(screen.getByRole('button', { name: 'More for Punkrocker' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Move a track here…' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Use a file I have…' }));
 }
 
-describe('move a track here (#2193)', () => {
+describe('use a file I have: from the library (#2193)', () => {
   beforeEach(() => {
     window.SoulSyncWebShellBridge = createShellBridge();
     window.showToast = vi.fn();
@@ -107,7 +140,7 @@ describe('move a track here (#2193)', () => {
     const owned = lib2Track({ id: 5, title: 'Roads' });
     wrap(<OwnedTrackMoreMenu track={owned} albumId={9} albumTitle="Dummy" artistName="P" />);
     fireEvent.click(screen.getByRole('button', { name: 'More for Roads' }));
-    expect(screen.queryByRole('menuitem', { name: 'Move a track here…' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Use a file I have…' })).not.toBeInTheDocument();
   });
 
   it('searches the library prefilled with the missing title and shows each candidate', async () => {
@@ -125,7 +158,7 @@ describe('move a track here (#2193)', () => {
     expect(screen.getByText('Teddybears · Punkrocker (radio edit)')).toBeInTheDocument();
     expect(screen.getByText('MP3 · 246 kbps')).toBeInTheDocument();
     expect(screen.getByText('2:46')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Move here' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Use this file' })).toBeDisabled();
   });
 
   it('previews what moves and which tags change, then moves on confirm', async () => {
@@ -133,15 +166,17 @@ describe('move a track here (#2193)', () => {
     const onMove = vi.fn();
     server.use(
       http.get('/api/library/v2/songs', () => HttpResponse.json({ success: true, songs: [song] })),
-      http.post('/api/library/v2/tracks/90/move-into/preview', async ({ request }) => {
+      http.post('/api/library/v2/tracks/90/use-file/check', async ({ request }) => {
         posts.push({ url: request.url, body: await request.json() });
-        return HttpResponse.json(preview);
+        return HttpResponse.json(checkOf(preview));
       }),
-      http.post('/api/library/v2/tracks/90/move-into', async ({ request }) => {
+      http.post('/api/library/v2/tracks/90/use-file', async ({ request }) => {
         posts.push({ url: request.url, body: await request.json() });
         onMove();
         return HttpResponse.json({
           success: true,
+          plan: 'relink',
+          read_only: false,
           track_id: 90,
           removed_track_id: 41,
           moved_file_ids: [77],
@@ -166,7 +201,10 @@ describe('move a track here (#2193)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Move here' }));
     await waitFor(() => expect(onMove).toHaveBeenCalled());
-    expect(posts.map((p) => p.body)).toEqual([{ source_track_id: 41 }, { source_track_id: 41 }]);
+    expect(posts.map((p) => p.body)).toEqual([
+      { source_track_id: 41 },
+      { source_track_id: 41, use_anyway: false, keep_original: false },
+    ]);
     await waitFor(() =>
       expect(window.showToast).toHaveBeenCalledWith(
         expect.stringContaining('Moved "Punkrocker (radio edit)" into The Crabjoys'),
@@ -180,13 +218,13 @@ describe('move a track here (#2193)', () => {
     const onMove = vi.fn();
     server.use(
       http.get('/api/library/v2/songs', () => HttpResponse.json({ success: true, songs: [song] })),
-      http.post('/api/library/v2/tracks/90/move-into/preview', () =>
+      http.post('/api/library/v2/tracks/90/use-file/check', () =>
         HttpResponse.json(
           { success: false, error: 'This album is locked. Unlock it to move a track' },
           { status: 423 },
         ),
       ),
-      http.post('/api/library/v2/tracks/90/move-into', () => {
+      http.post('/api/library/v2/tracks/90/use-file', () => {
         onMove();
         return HttpResponse.json({ success: true });
       }),
@@ -194,7 +232,7 @@ describe('move a track here (#2193)', () => {
     openMove();
     fireEvent.click(await screen.findByText(song.file_path));
     expect(await screen.findByRole('alert')).toHaveTextContent('This album is locked');
-    expect(screen.getByRole('button', { name: 'Move here' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Use this file' })).toBeDisabled();
     expect(onMove).not.toHaveBeenCalled();
   });
 
@@ -207,9 +245,9 @@ describe('move a track here (#2193)', () => {
         return HttpResponse.json({ success: true, track_id: 91, created: true });
       }),
       http.get('/api/library/v2/songs', () => HttpResponse.json({ success: true, songs: [song] })),
-      http.post('/api/library/v2/tracks/:id/move-into/preview', ({ params }) => {
+      http.post('/api/library/v2/tracks/:id/use-file/check', ({ params }) => {
         previewed = String(params.id);
-        return HttpResponse.json(preview);
+        return HttpResponse.json(checkOf(preview));
       }),
     );
     openMove(null);
@@ -223,7 +261,7 @@ describe('move a track here (#2193)', () => {
 // #2241: the dialog mounted inside the album table's actions cell and took
 // its right align and nowrap and the missing row's italic, and the What
 // happens block used a class no sheet defined. long lines ran off the edge.
-describe('move a track here layout (#2241)', () => {
+describe('use a file I have layout (#2241)', () => {
   const longPath =
     '/app/Transfer/Compilations/Mercury - Acts 1 & 2/Disc 1/01 - Enemy (from the series Arcane League of Legends).flac';
   const withIds = {
@@ -244,7 +282,9 @@ describe('move a track here layout (#2241)', () => {
       http.get('/api/library/v2/songs', () =>
         HttpResponse.json({ success: true, songs: [{ ...song, file_path: longPath }] }),
       ),
-      http.post('/api/library/v2/tracks/90/move-into/preview', () => HttpResponse.json(withIds)),
+      http.post('/api/library/v2/tracks/90/use-file/check', () =>
+        HttpResponse.json(checkOf(withIds)),
+      ),
     );
   });
   afterEach(() => {
@@ -272,19 +312,19 @@ describe('move a track here layout (#2241)', () => {
       </QueryClientProvider>,
     );
     fireEvent.click(screen.getByRole('button', { name: 'More for Punkrocker' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Move a track here…' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Use a file I have…' }));
   }
 
   it('renders outside the album table, so the row and cell styles cannot reach it', async () => {
     openInTable();
-    const dialog = await screen.findByRole('dialog', { name: 'Move a track here' });
+    const dialog = await screen.findByRole('dialog', { name: 'Use a file I have' });
     expect(dialog.closest('td, tr, table')).toBeNull();
     expect(screen.getByTestId('actions-cell')).not.toContainElement(dialog);
   });
 
   it('sets its own left aligned, upright, wrapping text', async () => {
     openInTable();
-    const dialog = await screen.findByRole('dialog', { name: 'Move a track here' });
+    const dialog = await screen.findByRole('dialog', { name: 'Use a file I have' });
     const style = getComputedStyle(dialog);
     expect(style.textAlign).toBe('left');
     expect(style.fontStyle).toBe('normal');
@@ -314,12 +354,12 @@ describe('move a track here layout (#2241)', () => {
   it('every class it uses is defined, so nothing falls back to a parent', async () => {
     openInTable();
     fireEvent.click(await screen.findByText(longPath));
-    const dialog = await screen.findByRole('dialog', { name: 'Move a track here' });
+    const dialog = await screen.findByRole('dialog', { name: 'Use a file I have' });
     await within(dialog).findByTestId('move-track-preview');
     const used = new Set(
       [dialog, ...dialog.querySelectorAll('*')].flatMap((el) => [...el.classList]),
     );
-    const globals = new Set(['btn', 'btn--sm', 'btn--primary', 'btn--secondary']);
+    const globals = new Set(['btn', 'btn--sm', 'btn--primary', 'btn--secondary', 'btn--danger']);
     for (const name of used) {
       if (globals.has(name)) continue;
       // css modules hash each class as _<name>_<hash>
@@ -361,5 +401,226 @@ describe('slot move helpers', () => {
     );
     expect(tagValue(['a', 'b'])).toBe('a, b');
     expect(tagValue('')).toBe('—');
+  });
+});
+
+describe('use a file I have: from your folders', () => {
+  const roots = [
+    { key: 'library', label: 'Library', path: '/music', name: 'music', read_only: false },
+    { key: 'import', label: 'Import', path: '/import', name: 'import', read_only: false },
+    { key: 'music1', label: 'Music folder', path: '/nas', name: 'nas', read_only: true },
+  ];
+  const loose = { name: 'punkrocker.flac', path: '/import/rips/punkrocker.flac', size: 31_000_000 };
+
+  function folderCheck(extra: Record<string, unknown> = {}) {
+    return {
+      success: true,
+      plan: 'import',
+      read_only: false,
+      folder: 'Import',
+      verdict: 'match',
+      heard: { title: 'Punkrocker', artist: 'Teddybears', score: 0.97 },
+      needs_override: false,
+      target: {
+        id: 90,
+        title: 'Punkrocker',
+        artist: 'OST',
+        album_title: 'The Crabjoys',
+        duration_ms: 166000,
+      },
+      file: {
+        path: loose.path,
+        name: loose.name,
+        format: 'FLAC',
+        bit_depth: 16,
+        sample_rate: 44100,
+        duration_ms: 166500,
+        size: loose.size,
+      },
+      duration: { delta_s: 0, close: true },
+      ...extra,
+    };
+  }
+
+  beforeEach(() => {
+    window.SoulSyncWebShellBridge = createShellBridge();
+    window.showToast = vi.fn();
+    server.use(
+      http.get('/api/library/v2/songs', () => HttpResponse.json({ success: true, songs: [] })),
+      http.get('/api/library/v2/use-file/browse', ({ request }) => {
+        const path = new URL(request.url).searchParams.get('path');
+        if (!path)
+          return HttpResponse.json({
+            success: true,
+            roots,
+            path: null,
+            parent: null,
+            dirs: [],
+            files: [],
+          });
+        if (path === '/import')
+          return HttpResponse.json({
+            success: true,
+            roots,
+            path: '/import',
+            parent: null,
+            read_only: false,
+            dirs: [{ name: 'rips', path: '/import/rips' }],
+            files: [],
+          });
+        return HttpResponse.json({
+          success: true,
+          roots,
+          path: '/import/rips',
+          parent: '/import',
+          read_only: false,
+          dirs: [],
+          files: [loose],
+        });
+      }),
+    );
+  });
+  afterEach(() => {
+    window.SoulSyncWebShellBridge = undefined;
+    window.showConfirmDialog = undefined;
+  });
+
+  async function openFolderFile() {
+    openMove();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Your folders' }));
+    expect(await screen.findByText('Music folder')).toBeInTheDocument();
+    expect(screen.getByText('read-only')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Import/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /rips/ }));
+    fireEvent.click(await screen.findByText(loose.path));
+  }
+
+  it('browses the folders, checks the pick and imports it on confirm', async () => {
+    const posts: unknown[] = [];
+    server.use(
+      http.post('/api/library/v2/tracks/90/use-file/check', async ({ request }) => {
+        posts.push(await request.json());
+        return HttpResponse.json(folderCheck());
+      }),
+      http.post('/api/library/v2/tracks/90/use-file', async ({ request }) => {
+        posts.push(await request.json());
+        return HttpResponse.json({
+          success: true,
+          plan: 'import',
+          track_id: 90,
+          read_only: false,
+          kept_original: true,
+        });
+      }),
+    );
+    await openFolderFile();
+    const panel = await screen.findByTestId('use-file-check');
+    expect(panel).toHaveTextContent("It's this song");
+    expect(panel).toHaveTextContent('AcoustID heard "Punkrocker" by Teddybears');
+    expect(panel).toHaveTextContent('FLAC · 16/44');
+    expect(panel).toHaveTextContent('imported like a download');
+    fireEvent.click(within(panel).getByRole('checkbox', { name: /Keep the original/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Import here' }));
+    await waitFor(() =>
+      expect(window.showToast).toHaveBeenCalledWith(
+        expect.stringContaining('Imported "punkrocker.flac" as "Punkrocker"'),
+        'success',
+      ),
+    );
+    expect(posts).toEqual([
+      { path: loose.path },
+      { path: loose.path, use_anyway: false, keep_original: true },
+    ]);
+  });
+
+  it('names what it heard on a mismatch and links only after "use it anyway"', async () => {
+    const links: unknown[] = [];
+    const confirm = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    window.showConfirmDialog = confirm;
+    server.use(
+      http.post('/api/library/v2/tracks/90/use-file/check', () =>
+        HttpResponse.json(
+          folderCheck({
+            verdict: 'mismatch',
+            needs_override: true,
+            heard: { title: 'Cobrastyle', artist: 'Teddybears' },
+          }),
+        ),
+      ),
+      http.post('/api/library/v2/tracks/90/use-file', async ({ request }) => {
+        links.push(await request.json());
+        return HttpResponse.json({
+          success: true,
+          plan: 'import',
+          track_id: 90,
+          read_only: false,
+          overridden: true,
+        });
+      }),
+    );
+    await openFolderFile();
+    const panel = await screen.findByTestId('use-file-check');
+    expect(panel).toHaveTextContent('Sounds like another song');
+    expect(panel).toHaveTextContent('AcoustID heard "Cobrastyle" by Teddybears, not "Punkrocker"');
+    const button = screen.getByRole('button', { name: 'Use it anyway…' });
+    fireEvent.click(button);
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(confirm.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ confirmText: 'Use it anyway', destructive: true }),
+    );
+    expect(links).toEqual([]);
+    fireEvent.click(button);
+    await waitFor(() => expect(links).toHaveLength(1));
+    expect(links[0]).toEqual(expect.objectContaining({ use_anyway: true }));
+  });
+
+  it('says a read-only file is linked where it is', async () => {
+    server.use(
+      http.post('/api/library/v2/tracks/90/use-file/check', () =>
+        HttpResponse.json(
+          folderCheck({ plan: 'link_in_place', read_only: true, folder: 'Music folder' }),
+        ),
+      ),
+    );
+    await openFolderFile();
+    const panel = await screen.findByTestId('use-file-check');
+    expect(panel).toHaveTextContent("It's in a read-only folder, so it's linked where it is");
+    expect(within(panel).queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Link here' })).toBeEnabled();
+  });
+
+  it('shows a refusal (outside the folders) and links nothing', async () => {
+    server.use(
+      http.post('/api/library/v2/tracks/90/use-file/check', () =>
+        HttpResponse.json(
+          { success: false, error: "That's outside your music folders" },
+          { status: 403 },
+        ),
+      ),
+    );
+    await openFolderFile();
+    expect(await screen.findByRole('alert')).toHaveTextContent("That's outside your music folders");
+    expect(screen.getByRole('button', { name: 'Use this file' })).toBeDisabled();
+  });
+
+  it('searches the folders by file name', async () => {
+    let asked = '';
+    server.use(
+      http.get('/api/library/v2/use-file/search', ({ request }) => {
+        asked = new URL(request.url).searchParams.get('q') ?? '';
+        return HttpResponse.json({
+          success: true,
+          files: [{ ...loose, folder: 'Import' }],
+          truncated: false,
+        });
+      }),
+    );
+    openMove();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Your folders' }));
+    const input = await screen.findByLabelText('Search your folders by file name');
+    fireEvent.change(input, { target: { value: 'punkrocker' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(await screen.findByText(loose.path)).toBeInTheDocument();
+    expect(asked).toBe('punkrocker');
   });
 });

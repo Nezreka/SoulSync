@@ -283,6 +283,8 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                                repair_worker_getter: Optional[Callable[[], Any]] = None,
                                sync_tracks_to_server_fn=None,
                                media_server_engine_getter=None,
+                               use_file_import_fn=None,
+                               media_scan_fn=None,
                                ) -> None:
     """Attach the Library v2 routes to ``app``.
 
@@ -5964,6 +5966,105 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             logger.error("slot move failed (%s → %s): %s", source_id, track_id, e, exc_info=True)
             return _fail(str(e), 500)
         return jsonify(result)
+
+    # -- use a file I already have ------------------------------------------
+    # fill a wanted or missing track from a file you have: a library track
+    # (relinked, never duplicated) or a file in a configured folder (imported,
+    # or linked in place when its folder is read-only). the folder routes read
+    # the disk, so even their GETs are the admin's (writes already are, _guard).
+
+    def _use_file_admin():
+        if not _is_admin():
+            return _fail("Linking files is for the admin profile", 403)
+        return None
+
+    def _use_file_fail(e):
+        body = {"success": False, "error": str(e)}
+        if getattr(e, "code", None):
+            body["code"] = e.code
+        return jsonify(body), getattr(e, "status", 400)
+
+    def _use_file_pick(body):
+        body = body if isinstance(body, dict) else {}
+        source_id = _slot_move_source(body)
+        path = body.get("path") if isinstance(body.get("path"), str) else None
+        return source_id, path
+
+    @_route("/api/library/v2/use-file/browse")
+    def lib2_use_file_browse():
+        """the configured folders, or one folder's subfolders and audio files"""
+        refused = _use_file_admin()
+        if refused:
+            return refused
+        from core.library2.use_my_file import UseFileError, browse
+        try:
+            return jsonify(browse(config_manager, request.args.get("path") or None))
+        except UseFileError as e:
+            return _use_file_fail(e)
+
+    @_route("/api/library/v2/use-file/search")
+    def lib2_use_file_search():
+        """audio files in the configured folders whose name holds the words"""
+        refused = _use_file_admin()
+        if refused:
+            return refused
+        from core.library2.use_my_file import search_files
+        return jsonify(search_files(config_manager, request.args.get("q") or ""))
+
+    @_route("/api/library/v2/use-file/wishlist-target", methods=["POST"])
+    def lib2_use_file_wishlist_target():
+        """the catalogue track behind a wishlist row (made when it has none)"""
+        body = request.get_json(silent=True) or {}
+        wish = str(body.get("wishlist_track_id") or "").strip()
+        if not wish:
+            return _fail("wishlist_track_id required")
+        from core.library2.use_my_file import UseFileError, wishlist_target
+        try:
+            return jsonify({"success": True,
+                            "track_id": wishlist_target(get_database(), wish, _profile())})
+        except UseFileError as e:
+            return _use_file_fail(e)
+
+    @_route("/api/library/v2/tracks/<int:track_id>/use-file/check", methods=["POST"])
+    def lib2_use_file_check(track_id):
+        """is the picked file really this song, and what linking it would do.
+        changes nothing."""
+        source_id, path = _use_file_pick(request.get_json(silent=True))
+        if not source_id and not path:
+            return _fail("Pick a file: path or source_track_id")
+        from core.library2.use_my_file import UseFileError, check
+        try:
+            return jsonify(check(get_database(), track_id, path=path, source_track_id=source_id,
+                                 config_manager=config_manager))
+        except UseFileError as e:
+            return _use_file_fail(e)
+        except Exception as e:  # noqa: BLE001
+            logger.error("use-file check failed for track %s: %s", track_id, e, exc_info=True)
+            return _fail(str(e), 500)
+
+    @_route("/api/library/v2/tracks/<int:track_id>/use-file", methods=["POST"])
+    def lib2_use_file_link(track_id):
+        """link the picked file to this track. a file the check heard as
+        another recording needs use_anyway."""
+        body = request.get_json(silent=True) or {}
+        source_id, path = _use_file_pick(body)
+        if not source_id and not path:
+            return _fail("Pick a file: path or source_track_id")
+        from core.library2.track_slot_move import SlotMoveError
+        from core.library2.use_my_file import UseFileError, link
+        try:
+            return jsonify(link(get_database(), track_id, path=path, source_track_id=source_id,
+                                use_anyway=body.get("use_anyway") is True,
+                                keep_original=body.get("keep_original") is True,
+                                config_manager=config_manager, profile_id=_intent_profile(),
+                                import_fn=use_file_import_fn, scan_fn=media_scan_fn))
+        except UseFileError as e:
+            return _use_file_fail(e)
+        except SlotMoveError as e:
+            return _fail(str(e), e.status)
+        except Exception as e:  # noqa: BLE001
+            logger.error("use-file link failed for track %s: %s", track_id, e, exc_info=True)
+            return _fail(str(e), 500)
 
     @_route("/api/library/v2/artists/<int:artist_id>/history")
     def lib2_artist_history(artist_id):

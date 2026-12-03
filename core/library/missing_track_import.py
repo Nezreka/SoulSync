@@ -140,6 +140,54 @@ def import_existing_track_for_album_slot(album_id: str, payload: dict, deps: Mis
     if not source_path:
         raise MissingTrackImportError(_file_not_found_message(source_track.get("file_path")), 404)
 
+    return import_file_into_album_slot(
+        album_id, source_path, expected, deps, album_data=album_data,
+        source_track=source_track, payload=payload,
+        task_id=f"existing_import_{source_track_id}")
+
+
+def import_file_into_album_slot(
+    album_id,
+    source_path: str,
+    expected: dict,
+    deps: MissingTrackImportDeps,
+    *,
+    album_data: Optional[dict] = None,
+    source_track: Optional[dict] = None,
+    payload: Optional[dict] = None,
+    target_track_id: Optional[int] = None,
+    context_extra: Optional[dict] = None,
+    task_id: Optional[str] = None,
+) -> dict:
+    """Copy ``source_path`` to staging and run the copy through the normal
+    post-processing pipeline as the album's slot: tags, the naming template,
+    the move into the library, the catalogue row. The file at ``source_path``
+    is never touched. "Copy a track here" hands a library track's file;
+    "Use a file I have" hands a file from a configured folder and the exact
+    catalogue track it fills (``target_track_id``)."""
+    database = deps.database
+    payload = payload or {}
+    source_track = source_track or {}
+    if album_data is None:
+        album_data = _load_album(database, album_id)
+
+    # #917: "I have this" rebuilds the destination path from album metadata. When the album row
+    # has no year, the rebuilt path drops the $year and the copied file lands in a NEW, yearless
+    # directory instead of the album's existing folder. Recover the year from a sibling track so
+    # the import reuses the same directory.
+    if not album_data.get("year"):
+        recovered_year = _existing_album_year_from_sibling(
+            database, album_id, deps.resolve_library_file_path_fn,
+            int(expected.get("disc_number") or 1), int(expected.get("track_number") or 1),
+        )
+        if recovered_year:
+            album_data["year"] = recovered_year
+            logger.info("[I Have This] recovered album year %s from existing folder for album %s",
+                        recovered_year, album_id)
+
+    if not source_path or not os.path.isfile(source_path):
+        raise MissingTrackImportError(_file_not_found_message(source_path), 404)
+
     staging_path = _copy_source_to_staging(source_path, album_id, expected, deps)
     metadata_source = (expected.get("source") or payload.get("source") or "").strip().lower() or "library"
     expected_title = expected.get("title") or expected.get("name") or "Unknown Track"
@@ -147,13 +195,21 @@ def import_existing_track_for_album_slot(album_id: str, payload: dict, deps: Mis
     album_source_id = _album_source_id(payload, expected, album_data, album_id)
 
     api_track = _build_api_track(expected, expected_title, expected_track_id, album_source_id, metadata_source, album_data)
-    context = _build_context(payload, album_data, source_path, source_track_id, api_track, album_source_id, metadata_source)
+    context = _build_context(payload, album_data, source_path,
+                             task_id or f"existing_import_{uuid.uuid4().hex[:8]}",
+                             api_track, album_source_id, metadata_source)
+    if context_extra:
+        context.update(context_extra)
 
     context_key = f"existing_import_{album_id}_{api_track['disc_number']}_{api_track['track_number']}_{uuid.uuid4().hex[:8]}"
     deps.post_process_fn(context_key, context, staging_path)
     final_path = context.get("_final_processed_path")
     if not final_path or not os.path.exists(final_path):
-        raise MissingTrackImportError("Post-processing did not produce a final file", 500)
+        _discard_staged_copy(staging_path)
+        reason = _rejection_reason(context)
+        raise MissingTrackImportError(
+            f"The import stopped: {reason}" if reason
+            else "Post-processing did not produce a final file", 500)
 
     ensure_tracks_disc_number_column(database)
     copy_album_identity_from_target_sibling(
@@ -176,6 +232,7 @@ def import_existing_track_for_album_slot(album_id: str, payload: dict, deps: Mis
         expected_track_id,
         metadata_source,
         api_track,
+        target_track_id=target_track_id,
     )
     _sync_imported_track(deps, target_track_id, expected_title, album_data)
 
@@ -184,6 +241,39 @@ def import_existing_track_for_album_slot(album_id: str, payload: dict, deps: Mis
         "final_path": final_path,
         "artist_id": album_data.get("target_artist_id"),
     }
+
+
+def _discard_staged_copy(staging_path: str) -> None:
+    """the staged copy of a failed import: the original was never touched"""
+    try:
+        if staging_path and os.path.isfile(staging_path):
+            os.remove(staging_path)
+    except OSError as exc:
+        logger.debug("could not remove staged copy %s: %s", staging_path, exc)
+
+
+def _rejection_reason(context: dict) -> str:
+    try:
+        from core.imports.pipeline import import_rejection_reason
+        return str(import_rejection_reason(context) or "")
+    except Exception:  # noqa: BLE001 - the generic message stands
+        return ""
+
+
+def _load_album(database, album_id) -> dict:
+    with database._get_connection() as conn:
+        row = conn.execute(
+            """
+            SELECT al.*, ar.name AS artist_name, ar.id AS target_artist_id
+            FROM lib2_albums al
+            JOIN lib2_artists ar ON ar.id = al.primary_artist_id
+            WHERE al.id = ?
+            """,
+            (album_id,),
+        ).fetchone()
+    if not row:
+        raise MissingTrackImportError("Album not found", 404)
+    return _album_fields(dict(row))
 
 
 def _load_album_and_source_track(database, album_id: str, source_track_id: str) -> tuple[dict, dict]:
@@ -283,7 +373,7 @@ def _build_context(
     payload: dict,
     album_data: dict,
     source_path: str,
-    source_track_id: str,
+    task_id: str,
     api_track: dict,
     album_source_id: str,
     metadata_source: str,
@@ -311,7 +401,7 @@ def _build_context(
     context["explicit_album_context"] = True
     context["from_existing_library_track"] = True
     context["batch_id"] = f"existing_import_{album_data.get('id')}_{uuid.uuid4().hex[:8]}"
-    context["task_id"] = f"existing_import_{source_track_id}"
+    context["task_id"] = task_id
     return context
 
 
@@ -326,6 +416,7 @@ def _upsert_target_track(
     expected_track_id: str,
     metadata_source: str,
     api_track: dict,
+    target_track_id=None,
 ):
     file_size, bitrate = _read_file_stats(final_path, source_track)
     server_source = album_data.get("server_source") or source_track.get("server_source") or deps.config_manager.get_active_media_server()
@@ -351,7 +442,17 @@ def _upsert_target_track(
         )
         existing_target = cursor.fetchone()
 
-        if existing_by_path and existing_by_path["track_id"]:
+        if target_track_id:
+            # the caller named the catalogue track this file fills. a row the
+            # pipeline registered for the same path under another track joins it
+            target_track_id = int(target_track_id)
+            if existing_by_path and existing_by_path["track_id"] \
+                    and int(existing_by_path["track_id"]) != target_track_id:
+                cursor.execute(
+                    "UPDATE lib2_track_files SET track_id=?, updated_at=CURRENT_TIMESTAMP"
+                    " WHERE path=? AND track_id=?",
+                    (target_track_id, final_path, existing_by_path["track_id"]))
+        elif existing_by_path and existing_by_path["track_id"]:
             target_track_id = existing_by_path["track_id"]
             cursor.execute(
                 """

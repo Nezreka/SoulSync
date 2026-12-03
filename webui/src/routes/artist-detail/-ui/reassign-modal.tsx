@@ -378,7 +378,7 @@ export function ReassignModal({
           <div className="reid-footer">
             <span className="reid-replace-text">
               The files move to the new release, nothing is copied. For one song that belongs on an
-              album you already have, use Move a track here on that album&apos;s missing row.
+              album you already have, pick Use a file I have on that album&apos;s missing row.
             </span>
             <div className="reid-footer-actions">
               {step !== 'artist' ? (

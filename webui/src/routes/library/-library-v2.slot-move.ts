@@ -50,6 +50,8 @@ export interface SlotMovePreview {
     reason?: string | null;
   };
   organize: boolean;
+  /** its file is in a read-only folder: linked where it is, no tags, no move */
+  read_only?: boolean;
   source_album_left_empty: boolean;
 }
 

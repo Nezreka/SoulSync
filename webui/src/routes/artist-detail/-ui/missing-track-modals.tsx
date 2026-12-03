@@ -121,7 +121,7 @@ export function MissingTrackManageModal({
 
 /**
  * "Copy a track here" (was "I Have This", openHaveMissingTrackModal,
- * library.js:4954; renamed for #2241 next to "Move a track here"): pick an existing
+ * library.js:4954; renamed for #2241 next to "Move a track here", now "Use a file I have"): pick an existing
  * library file; SoulSync copies it, writes the missing track's tags, and
  * places the copy in this album. Closing is blocked while the import runs.
  */
