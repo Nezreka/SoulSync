@@ -91,7 +91,7 @@ def _yt_skip_reason(state) -> str | None:
     return "%d failed attempt%s — will try again on the next run" % (
         attempts, "" if attempts == 1 else "s")
 
-SCHEMA_VERSION = 85   # v85: collection_definitions.show_on_home + show_in_guide (a collection's own home row and guide channel, NULL = the default) and the chart presets named by kind; v84: collection_members (each collection's library members, resolved ahead for the player); v83: video_downloads.client_id + routing_key (the download client instance a grab went to, and the library routing its completed path is read by, #2336); v82: video_title_names (the names a title is known by, for the display title, #2367); v81: subtitle_ai_jobs (the ai subtitle queue) + subtitle_delays (a profile's delay per subtitle file); v80: video_file_loudness (each file's measured loudness, for the player's video levelling); v79: skip markers (video_segments, suppressions, audio fingerprints, analysis state, written .edl sidecars; existing libraries don't write .edl until switched on); v78: seerr_request_links (seerr in front, soulsync behind it in place of radarr and sonarr, #2324); v77: home_videos (a player library of clips from a camera or phone, never looked up); v76: video_requests.acquisition + video_wishlist.awaiting_selection (an approved request held for a release pick, #2199); v75: video_request_log.kind (music, movies and TV each have their own request limit); v74: quality_profiles.media_type (movie | tv | NULL = both, #2168); v73: video_request_log (the request limit counts asks, not surviving rows) + video_downloads/video_download_history.profile_id (who started a grab); v72: idx_episodes_summary (the library manager sums a show up from the index alone); v71: video_title_freshness (when each source was last asked about a title, for the detail page refresh); v70: video_file_changes (file history and undo) + movies/shows.hands_off (the padlock: automation leaves the title and its files alone); v69: episode_scene_numbers (a lumped anime season the server numbers TMDB's way is searched by its split numbers) + re-sync those shows; v68: re-sync anime whose split the anime map's stale or early entries held back (Dandadan, Apothecary Diaries, Tokyo Revengers); v67: video_wishlist.filed_library_id (the library a wish files into, for the wanted list's library filter, #2029); v66: second copies in another library (video_title_copies, video_library_id on wishlist / downloads / movies / shows, the movie wishlist unique per library, #2029); v65: video_libraries + video_title_libraries (#2029, the main and 4K folders become libraries); v64: re-sync anime TMDB lumped that AniList splits; v63: video_title_profiles (a quality profile picked for a title before it lands); v62: video_watch_state (per-profile watch state, #1941); v61: anime layer (anime_id_map, video_anime, anilist by id, on for everyone once); v60: media_files audio/subtitle languages (#Thibs language tags); v59: re-sync shows left with day-apart lumped-season rows; v58: video_airing_offers (airing auto-wishlist receipts); v57: video_repair_findings.last_error + video_repair_job_runs.error_text (findings parity); v56: re-sync shows TMDB lumped into one season (tvdb regroup); v54: shows.library_name + show_type_hints (anime by library); v53: tvdb_episode_cache (scene numbering); v52: subtitle_overrides ("Replace Bazarr" Phase 3); v51: subtitle_fetch_history + subtitle_quota ("Replace Bazarr" Phase 2); v50: subtitle_wanted ("Replace Bazarr" subtitle wanted queue); v49: per-profile video_watchlist/video_wishlist isolation; v48: video_manual_matches ("I have this" manual library links); v47: video_extto_cache (Fresh Releases match cache); v46: media_files format facts (channels/HDR/Atmos badges); v45: per-episode watch state + resume offsets (Continue Watching); v44: video_wishlist.search_attempts/last_search_at
+SCHEMA_VERSION = 86   # v86: video_requests metadata (source, requested_seasons, target_library_id/name, approved_by_name, modified_by/name/at) + video_request_events timeline (#2416); v85: collection_definitions.show_on_home + show_in_guide (a collection's own home row and guide channel, NULL = the default) and the chart presets named by kind; v84: collection_members (each collection's library members, resolved ahead for the player); v83: video_downloads.client_id + routing_key (the download client instance a grab went to, and the library routing its completed path is read by, #2336); v82: video_title_names (the names a title is known by, for the display title, #2367); v81: subtitle_ai_jobs (the ai subtitle queue) + subtitle_delays (a profile's delay per subtitle file); v80: video_file_loudness (each file's measured loudness, for the player's video levelling); v79: skip markers (video_segments, suppressions, audio fingerprints, analysis state, written .edl sidecars; existing libraries don't write .edl until switched on); v78: seerr_request_links (seerr in front, soulsync behind it in place of radarr and sonarr, #2324); v77: home_videos (a player library of clips from a camera or phone, never looked up); v76: video_requests.acquisition + video_wishlist.awaiting_selection (an approved request held for a release pick, #2199); v75: video_request_log.kind (music, movies and TV each have their own request limit); v74: quality_profiles.media_type (movie | tv | NULL = both, #2168); v73: video_request_log (the request limit counts asks, not surviving rows) + video_downloads/video_download_history.profile_id (who started a grab); v72: idx_episodes_summary (the library manager sums a show up from the index alone); v71: video_title_freshness (when each source was last asked about a title, for the detail page refresh); v70: video_file_changes (file history and undo) + movies/shows.hands_off (the padlock: automation leaves the title and its files alone); v69: episode_scene_numbers (a lumped anime season the server numbers TMDB's way is searched by its split numbers) + re-sync those shows; v68: re-sync anime whose split the anime map's stale or early entries held back (Dandadan, Apothecary Diaries, Tokyo Revengers); v67: video_wishlist.filed_library_id (the library a wish files into, for the wanted list's library filter, #2029); v66: second copies in another library (video_title_copies, video_library_id on wishlist / downloads / movies / shows, the movie wishlist unique per library, #2029); v65: video_libraries + video_title_libraries (#2029, the main and 4K folders become libraries); v64: re-sync anime TMDB lumped that AniList splits; v63: video_title_profiles (a quality profile picked for a title before it lands); v62: video_watch_state (per-profile watch state, #1941); v61: anime layer (anime_id_map, video_anime, anilist by id, on for everyone once); v60: media_files audio/subtitle languages (#Thibs language tags); v59: re-sync shows left with day-apart lumped-season rows; v58: video_airing_offers (airing auto-wishlist receipts); v57: video_repair_findings.last_error + video_repair_job_runs.error_text (findings parity); v56: re-sync shows TMDB lumped into one season (tvdb regroup); v54: shows.library_name + show_type_hints (anime by library); v53: tvdb_episode_cache (scene numbering); v52: subtitle_overrides ("Replace Bazarr" Phase 3); v51: subtitle_fetch_history + subtitle_quota ("Replace Bazarr" Phase 2); v50: subtitle_wanted ("Replace Bazarr" subtitle wanted queue); v49: per-profile video_watchlist/video_wishlist isolation; v48: video_manual_matches ("I have this" manual library links); v47: video_extto_cache (Fresh Releases match cache); v46: media_files format facts (channels/HDR/Atmos badges); v45: per-episode watch state + resume offsets (Continue Watching); v44: video_wishlist.search_attempts/last_search_at
 
 _DEFAULT_DB_PATH = "database/video_library.db"
 
@@ -609,6 +609,16 @@ _COLUMN_MIGRATIONS = [
     # upgrade
     ("video_requests", "acquisition", "TEXT"),
     ("video_wishlist", "awaiting_selection", "INTEGER NOT NULL DEFAULT 0"),
+    # v86 (#2416): request metadata + history visibility (source, requested seasons,
+    # target library, approver name, last modified tracking)
+    ("video_requests", "source", "TEXT DEFAULT 'soulsync'"),
+    ("video_requests", "requested_seasons", "TEXT"),
+    ("video_requests", "target_library_id", "INTEGER"),
+    ("video_requests", "target_library_name", "TEXT"),
+    ("video_requests", "approved_by_name", "TEXT"),
+    ("video_requests", "modified_by", "INTEGER"),
+    ("video_requests", "modified_by_name", "TEXT"),
+    ("video_requests", "modified_at", "TIMESTAMP"),
 ]
 
 
@@ -13629,11 +13639,25 @@ class VideoDatabase:
                           year=None, poster_url=None, note=None, monitor="future",
                           quality_profile_id=None, season_number=None,
                           episode_number=None, youtube_id=None,
-                          channel_youtube_id=None, channel_title=None):
+                          channel_youtube_id=None, channel_title=None,
+                          source="soulsync", requested_seasons=None,
+                          target_library_id=None, target_library_name=None):
         """File a request. One PENDING request per identity — (profile, kind,
         tmdb) for movies/shows, (profile, kind, tmdb, season, episode) for
         episodes, (profile, kind, youtube_id) for youtube. Re-asking returns
         the existing id ('already'). Returns (id, created)."""
+        src = str(source or "soulsync").strip().lower() or "soulsync"
+        seasons_json = None
+        if requested_seasons is not None:
+            if isinstance(requested_seasons, str):
+                seasons_json = requested_seasons.strip() or None
+            else:
+                try:
+                    clean_seasons = sorted({int(s) for s in requested_seasons if int(s) >= 0})
+                    if clean_seasons:
+                        seasons_json = json.dumps(clean_seasons)
+                except (TypeError, ValueError):
+                    seasons_json = None
         conn = self._get_connection()
         try:
             if kind == "episode":
@@ -13657,8 +13681,9 @@ class VideoDatabase:
             cur = conn.execute(
                 "INSERT INTO video_requests (profile_id, requester_name, kind, tmdb_id, title, "
                 "year, poster_url, note, monitor, quality_profile_id, season_number, "
-                "episode_number, youtube_id, channel_youtube_id, channel_title) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "episode_number, youtube_id, channel_youtube_id, channel_title, "
+                "source, requested_seasons, target_library_id, target_library_name) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (int(profile_id), requester_name, kind, int(tmdb_id), title, year,
                  poster_url, note, monitor or "future",
                  int(quality_profile_id) if quality_profile_id else None,
@@ -13666,12 +13691,21 @@ class VideoDatabase:
                  int(episode_number) if episode_number is not None else None,
                  str(youtube_id) if youtube_id else None,
                  str(channel_youtube_id) if channel_youtube_id else None,
-                 str(channel_title) if channel_title else None))
+                 str(channel_title) if channel_title else None,
+                 src, seasons_json,
+                 int(target_library_id) if target_library_id else None,
+                 str(target_library_name).strip()[:120] if target_library_name else None))
+            rid = cur.lastrowid
             # the request limit counts from this log, which outlives the row
             conn.execute("INSERT OR IGNORE INTO video_request_log (profile_id, request_id, kind) "
-                         "VALUES (?, ?, ?)", (int(profile_id), cur.lastrowid, kind))
+                         "VALUES (?, ?, ?)", (int(profile_id), rid, kind))
+            conn.execute(
+                "INSERT INTO video_request_events "
+                "(request_id, event_type, actor_id, actor_name, source, details) "
+                "VALUES (?, 'submitted', ?, ?, ?, ?)",
+                (rid, int(profile_id), requester_name, src, note))
             conn.commit()
-            return cur.lastrowid, True
+            return rid, True
         except sqlite3.Error:
             logger.exception("add_video_request failed")
             return None, False
@@ -13746,6 +13780,8 @@ class VideoDatabase:
         try:
             cur = conn.execute(
                 "DELETE FROM video_requests WHERE " + " AND ".join(where), args)
+            if cur.rowcount > 0:
+                conn.execute("DELETE FROM video_request_events WHERE request_id=?", (int(request_id),))
             conn.commit()
             return cur.rowcount > 0
         except sqlite3.Error:
@@ -13809,6 +13845,10 @@ class VideoDatabase:
         conn = self._get_connection()
         try:
             cur = conn.execute("DELETE FROM video_requests WHERE " + where, args)
+            if cur.rowcount > 0:
+                conn.execute(
+                    "DELETE FROM video_request_events WHERE request_id NOT IN (SELECT id FROM video_requests)"
+                )
             conn.commit()
             return cur.rowcount
         except sqlite3.Error:
@@ -13886,7 +13926,8 @@ class VideoDatabase:
 
     def claim_video_requests(self, kind, tmdb_id, *, resolved_by, admin_response=None,
                              status="approved", season_number=None,
-                             episode_number=None, youtube_id=None) -> list:
+                             episode_number=None, youtube_id=None,
+                             resolved_by_name=None, event_details=None) -> list:
         """take every PENDING request for one title (several people may have
         asked) to ``status`` in one statement, and return the rows taken.
         claiming before acquiring is what keeps a deny that lands mid-approve
@@ -13895,6 +13936,7 @@ class VideoDatabase:
         episodes (or videos) are different titles."""
         if status not in ("approved", "denied"):
             return []
+        actor_name = str(resolved_by_name).strip()[:120] if resolved_by_name else None
         conn = self._get_connection()
         try:
             where = "kind=? AND tmdb_id=? AND status='pending'"
@@ -13913,15 +13955,26 @@ class VideoDatabase:
             ph = ",".join("?" * len(ids))
             cur = conn.execute(
                 f"UPDATE video_requests SET status=?, admin_response=?, resolved_by=?, "
-                f"resolved_at=datetime('now') WHERE status='pending' AND id IN ({ph})",
-                (status, admin_response, int(resolved_by), *ids))
-            conn.commit()
+                f"approved_by_name=?, modified_by=?, modified_by_name=?, "
+                f"resolved_at=datetime('now'), modified_at=datetime('now') "
+                f"WHERE status='pending' AND id IN ({ph})",
+                (status, admin_response, int(resolved_by), actor_name,
+                 int(resolved_by), actor_name, *ids))
             if cur.rowcount != len(ids):
                 # someone else resolved part of it between the read and the write
                 taken = {r[0] for r in conn.execute(
                     f"SELECT id FROM video_requests WHERE id IN ({ph}) AND status=? "
                     f"AND resolved_by=?", (*ids, status, int(resolved_by))).fetchall()}
                 rows = [r for r in rows if r["id"] in taken]
+            ev_type = "approved" if status == "approved" else "declined"
+            ev_detail = event_details if event_details is not None else admin_response
+            for r in rows:
+                conn.execute(
+                    "INSERT INTO video_request_events "
+                    "(request_id, event_type, actor_id, actor_name, source, details) "
+                    "VALUES (?, ?, ?, ?, 'soulsync', ?)",
+                    (int(r["id"]), ev_type, int(resolved_by), actor_name, ev_detail))
+            conn.commit()
             return rows
         except (sqlite3.Error, TypeError, ValueError):
             logger.exception("claim_video_requests failed")
@@ -13939,7 +13992,11 @@ class VideoDatabase:
         try:
             cur = conn.execute(
                 f"UPDATE video_requests SET status='pending', admin_response=NULL, resolved_by=NULL, "
-                f"resolved_at=NULL WHERE status='approved' AND id IN ({ph})", ids)
+                f"resolved_at=NULL, approved_by_name=NULL, modified_by=NULL, modified_by_name=NULL, "
+                f"modified_at=NULL WHERE status='approved' AND id IN ({ph})", ids)
+            conn.execute(
+                f"DELETE FROM video_request_events WHERE event_type='approved' AND request_id IN ({ph})",
+                ids)
             conn.commit()
             return cur.rowcount
         except sqlite3.Error:
@@ -14165,9 +14222,22 @@ class VideoDatabase:
         ph = ",".join("?" * len(ids))
         conn = self._get_connection()
         try:
+            pending_ids = [r[0] for r in conn.execute(
+                f"SELECT id FROM video_requests WHERE available_at IS NULL AND id IN ({ph})",
+                ids).fetchall()]
+            if not pending_ids:
+                return 0
+            pph = ",".join("?" * len(pending_ids))
             cur = conn.execute(
-                f"UPDATE video_requests SET available_at=datetime('now') "
-                f"WHERE available_at IS NULL AND id IN ({ph})", ids)
+                f"UPDATE video_requests SET available_at=datetime('now'), "
+                f"modified_by=NULL, modified_by_name='System', modified_at=datetime('now') "
+                f"WHERE available_at IS NULL AND id IN ({pph})", pending_ids)
+            for rid in pending_ids:
+                conn.execute(
+                    "INSERT INTO video_request_events "
+                    "(request_id, event_type, actor_id, actor_name, source, details) "
+                    "VALUES (?, 'available', NULL, 'System', 'system', 'Arrived in library')",
+                    (int(rid),))
             conn.commit()
             return cur.rowcount
         except sqlite3.Error:
@@ -14175,6 +14245,363 @@ class VideoDatabase:
             return 0
         finally:
             conn.close()
+
+    def record_video_request_event(self, request_ids, event_type: str, *,
+                                   actor_id=None, actor_name=None,
+                                   source="soulsync", details=None,
+                                   touch_modified: bool = False) -> int:
+        """Append a lifecycle event for one or more video requests (#2416)."""
+        ids = [int(i) for i in (request_ids if isinstance(request_ids, (list, tuple, set)) else [request_ids]) if i]
+        if not ids or not event_type:
+            return 0
+        name = str(actor_name).strip()[:120] if actor_name else None
+        conn = self._get_connection()
+        try:
+            for rid in ids:
+                conn.execute(
+                    "INSERT INTO video_request_events "
+                    "(request_id, event_type, actor_id, actor_name, source, details) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (rid, str(event_type), int(actor_id) if actor_id is not None else None,
+                     name, str(source or "soulsync"), details))
+            if touch_modified:
+                ph = ",".join("?" * len(ids))
+                conn.execute(
+                    f"UPDATE video_requests SET modified_by=?, modified_by_name=?, "
+                    f"modified_at=datetime('now') WHERE id IN ({ph})",
+                    (int(actor_id) if actor_id is not None else None, name, *ids))
+            conn.commit()
+            return len(ids)
+        except sqlite3.Error:
+            logger.exception("record_video_request_event failed")
+            return 0
+        finally:
+            conn.close()
+
+    def update_video_requests_metadata(self, ids, *, quality_profile_id=None,
+                                       monitor=None, target_library_id=None,
+                                       target_library_name=None) -> int:
+        """Update resolved metadata fields (e.g. approver overrides) on requests (#2416)."""
+        ids = [int(i) for i in ids or []]
+        if not ids:
+            return 0
+        sets, args = [], []
+        if quality_profile_id is not None:
+            sets.append("quality_profile_id=?")
+            args.append(int(quality_profile_id) if quality_profile_id else None)
+        if monitor is not None:
+            sets.append("monitor=?")
+            args.append(str(monitor))
+        if target_library_id is not None:
+            sets.append("target_library_id=?")
+            args.append(int(target_library_id) if target_library_id else None)
+        if target_library_name is not None:
+            sets.append("target_library_name=?")
+            args.append(str(target_library_name).strip()[:120] or None)
+        if not sets:
+            return 0
+        ph = ",".join("?" * len(ids))
+        conn = self._get_connection()
+        try:
+            cur = conn.execute(
+                f"UPDATE video_requests SET {', '.join(sets)} WHERE id IN ({ph})",
+                (*args, *ids))
+            conn.commit()
+            return cur.rowcount
+        except sqlite3.Error:
+            logger.exception("update_video_requests_metadata failed")
+            return 0
+        finally:
+            conn.close()
+
+    def annotate_request_enrichment(self, rows, *, profiles_by_id: dict | None = None) -> None:
+        """Stamp video request rows with full UX metadata + history (#2416):
+        user avatars, approver/modifier names & timestamps, quality profile
+        name, resolved target library, request source (SoulSync / Seerr),
+        requested seasons list, and chronological event history."""
+        if not rows:
+            return
+        profiles = profiles_by_id or {}
+
+        def _prof(pid):
+            if pid is None:
+                return None
+            try:
+                return profiles.get(int(pid))
+            except (TypeError, ValueError):
+                return None
+
+        # 1. Quality profiles map + kind defaults
+        qp_by_id: dict[int, dict] = {}
+        try:
+            for qp in self.list_named_quality_profiles() or []:
+                if qp.get("id") is not None:
+                    qp_by_id[int(qp["id"])] = qp
+        except Exception:  # noqa: BLE001
+            pass
+
+        kind_default_qp: dict[str, dict | None] = {}
+        try:
+            from core.video.quality_profile import kind_default_id
+            for k in ("movie", "show"):
+                did = kind_default_id(self, k)
+                kind_default_qp[k] = qp_by_id.get(int(did)) if did else None
+        except Exception:  # noqa: BLE001
+            pass
+
+        # 2. Batch DB reads: seerr_request_links, video_request_events, libraries, downloads
+        rids = [int(r["id"]) for r in rows if r.get("id") is not None]
+        seerr_by_rid: dict[int, dict] = {}
+        events_by_rid: dict[int, list] = {}
+        downloads_by_key: dict[tuple, list] = {}
+        lib_by_id: dict[int, dict] = {}
+        try:
+            from core.video import libraries as vlibs
+            for lib in vlibs.list_libraries(self) or []:
+                if lib.get("id") is not None:
+                    lib_by_id[int(lib["id"])] = lib
+        except Exception:  # noqa: BLE001
+            vlibs = None
+
+        conn = self._get_connection()
+        try:
+            if rids:
+                ph = ",".join("?" * len(rids))
+                try:
+                    for sr in conn.execute(
+                        f"SELECT soulsync_request_id, seerr_request_id, seasons, all_seasons, "
+                        f"is4k, requester, outcome, created_at FROM seerr_request_links "
+                        f"WHERE soulsync_request_id IN ({ph})", rids
+                    ).fetchall():
+                        sr_d = dict(sr)
+                        if sr_d.get("soulsync_request_id") is not None:
+                            seerr_by_rid[int(sr_d["soulsync_request_id"])] = sr_d
+                except sqlite3.Error:
+                    pass
+                try:
+                    for ev in conn.execute(
+                        f"SELECT id, request_id, event_type, actor_id, actor_name, source, "
+                        f"details, created_at FROM video_request_events "
+                        f"WHERE request_id IN ({ph}) ORDER BY created_at ASC, id ASC", rids
+                    ).fetchall():
+                        ev_d = dict(ev)
+                        events_by_rid.setdefault(int(ev_d["request_id"]), []).append(ev_d)
+                except sqlite3.Error:
+                    pass
+
+            # Active + completed downloads by (movie|show, tmdb_id) for download_started milestone
+            tmdb_ids = sorted({int(r["tmdb_id"]) for r in rows
+                               if r.get("tmdb_id") and r.get("kind") in ("movie", "show", "episode")})
+            if tmdb_ids:
+                tph = ",".join("?" * len(tmdb_ids))
+                for tbl, ts_col in (("video_downloads", "added_at"), ("video_download_history", "started_at")):
+                    try:
+                        cols = {c[1] for c in conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
+                        if not cols:
+                            continue
+                        time_col = ts_col if ts_col in cols else ("created_at" if "created_at" in cols else "completed_at" if "completed_at" in cols else None)
+                        if not time_col or "media_id" not in cols or "kind" not in cols:
+                            continue
+                        title_col = "release_title" if "release_title" in cols else ("title" if "title" in cols else "NULL")
+                        for dl in conn.execute(
+                            f"SELECT kind, media_id, {title_col} AS rel, {time_col} AS ts "
+                            f"FROM {tbl} WHERE CAST(media_id AS INTEGER) IN ({tph}) "
+                            f"AND {time_col} IS NOT NULL ORDER BY {time_col} ASC",
+                            tmdb_ids
+                        ).fetchall():
+                            dk = "movie" if str(dl["kind"] or "") == "movie" else "show"
+                            try:
+                                tid = int(dl["media_id"])
+                            except (TypeError, ValueError):
+                                continue
+                            downloads_by_key.setdefault((dk, tid), []).append(
+                                {"release": dl["rel"], "at": dl["ts"]}
+                            )
+                    except sqlite3.Error:
+                        pass
+        finally:
+            conn.close()
+
+        # 3. Enrich each row
+        for r in rows:
+            rid = int(r["id"]) if r.get("id") is not None else None
+            kind = str(r.get("kind") or "movie")
+            seerr = seerr_by_rid.get(rid) if rid is not None else None
+
+            # Source
+            src = str(r.get("source") or "").strip().lower()
+            if seerr:
+                src = "seerr"
+            elif not src:
+                src = "soulsync"
+            r["source"] = src
+            r["source_label"] = "Seerr" if src == "seerr" else "SoulSync"
+
+            # Requested seasons (int list when specific seasons asked, else None)
+            seasons_list = None
+            raw_seasons = r.get("requested_seasons") or (seerr.get("seasons") if seerr else None)
+            if isinstance(raw_seasons, list):
+                seasons_list = sorted({int(s) for s in raw_seasons if str(s).isdigit()}) or None
+            elif isinstance(raw_seasons, str) and raw_seasons.strip():
+                try:
+                    parsed = json.loads(raw_seasons)
+                    if isinstance(parsed, list):
+                        seasons_list = sorted({int(s) for s in parsed if int(s) >= 0}) or None
+                except (ValueError, TypeError):
+                    pass
+            r["requested_seasons"] = seasons_list
+
+            # Requester profile & avatar
+            req_p = _prof(r.get("profile_id"))
+            if not r.get("requester_name") and req_p:
+                r["requester_name"] = req_p.get("name")
+            r["requester_avatar_url"] = (req_p or {}).get("avatar_url")
+            r["requester_avatar_color"] = (req_p or {}).get("avatar_color") or "#6366f1"
+
+            # Approver / Decliner
+            res_p = _prof(r.get("resolved_by"))
+            approved_name = r.get("approved_by_name") or (res_p.get("name") if res_p else None)
+            if not approved_name and r.get("resolved_by") is not None:
+                approved_name = "Admin" if int(r["resolved_by"]) == 1 else f"User #{r['resolved_by']}"
+            r["approved_by_name"] = approved_name
+            r["approved_by_avatar_url"] = (res_p or {}).get("avatar_url")
+            r["approved_by_avatar_color"] = (res_p or {}).get("avatar_color") or "#6366f1"
+
+            # Last modified
+            mod_at = r.get("modified_at") or r.get("available_at") or r.get("resolved_at")
+            mod_p = _prof(r.get("modified_by"))
+            mod_name = r.get("modified_by_name")
+            if not mod_name and mod_at:
+                if r.get("available_at") and mod_at == r.get("available_at"):
+                    mod_name = "System"
+                else:
+                    mod_name = (mod_p.get("name") if mod_p else None) or approved_name
+            r["last_modified_at"] = mod_at
+            r["last_modified_by_name"] = mod_name
+            r["last_modified_by_avatar_url"] = (mod_p or {}).get("avatar_url") if mod_name != "System" else None
+            r["last_modified_by_avatar_color"] = ((mod_p or {}).get("avatar_color") or "#6366f1") if mod_name != "System" else None
+
+            # Quality profile name
+            qp_id = r.get("quality_profile_id")
+            qp_obj = qp_by_id.get(int(qp_id)) if qp_id else None
+            if qp_obj:
+                r["quality_profile_name"] = qp_obj.get("name") or "Default"
+            elif kind == "youtube":
+                r["quality_profile_name"] = None
+            else:
+                def_qp = kind_default_qp.get("movie" if kind == "movie" else "show")
+                r["quality_profile_name"] = (def_qp.get("name") if def_qp else None) or "Default"
+
+            # Target library
+            lib_name = r.get("target_library_name")
+            lib_id = r.get("target_library_id")
+            if not lib_name and lib_id and int(lib_id) in lib_by_id:
+                lib_name = lib_by_id[int(lib_id)].get("name")
+            if not lib_name:
+                if kind == "youtube":
+                    lib_name = "YouTube"
+                elif vlibs is not None:
+                    try:
+                        # Read profile's target library ('main' | '4k') from its normalized blob
+                        prof_lib = None
+                        if qp_obj:
+                            blob = qp_obj.get("profile")
+                            if isinstance(blob, str):
+                                try:
+                                    blob = json.loads(blob)
+                                except (ValueError, TypeError):
+                                    blob = None
+                            if isinstance(blob, dict) and str(blob.get("library") or "").lower() == "4k":
+                                prof_lib = "4k"
+                            elif str(qp_obj.get("library") or "").lower() == "4k":
+                                prof_lib = "4k"
+                        chosen = vlibs.choose(
+                            self, "movie" if kind == "movie" else "show",
+                            tmdb_id=r.get("tmdb_id"),
+                            explicit_id=lib_id,
+                            profile_library=prof_lib,
+                            title=r.get("title"),
+                        )
+                        if chosen:
+                            lib_id = chosen.get("id")
+                            lib_name = chosen.get("name")
+                    except Exception:  # noqa: BLE001
+                        pass
+                if not lib_name:
+                    lib_name = "Movies" if kind == "movie" else "TV Shows"
+            r["target_library_id"] = lib_id
+            r["target_library_name"] = lib_name
+
+            # Chronological event history (recorded + synthesized for legacy rows)
+            raw_events = list(events_by_rid.get(rid, [])) if rid is not None else []
+            have_types = {e["event_type"] for e in raw_events}
+            if "submitted" not in have_types and r.get("created_at"):
+                raw_events.append({
+                    "event_type": "submitted",
+                    "actor_id": r.get("profile_id"),
+                    "actor_name": r.get("requester_name"),
+                    "source": src,
+                    "details": r.get("note"),
+                    "created_at": r.get("created_at"),
+                })
+            if r.get("status") == "approved" and "approved" not in have_types and r.get("resolved_at"):
+                raw_events.append({
+                    "event_type": "approved",
+                    "actor_id": r.get("resolved_by"),
+                    "actor_name": approved_name,
+                    "source": "soulsync",
+                    "details": r.get("admin_response"),
+                    "created_at": r.get("resolved_at"),
+                })
+            if r.get("status") == "denied" and "declined" not in have_types and r.get("resolved_at"):
+                raw_events.append({
+                    "event_type": "declined",
+                    "actor_id": r.get("resolved_by"),
+                    "actor_name": approved_name,
+                    "source": "soulsync",
+                    "details": r.get("admin_response"),
+                    "created_at": r.get("resolved_at"),
+                })
+            if r.get("status") == "approved" and "download_started" not in have_types and r.get("tmdb_id"):
+                dk = "movie" if kind == "movie" else "show"
+                dls = downloads_by_key.get((dk, int(r["tmdb_id"]))) or []
+                ref_ts = str(r.get("resolved_at") or r.get("created_at") or "")
+                matching_dl = next((d for d in dls if str(d.get("at") or "") >= ref_ts), None) or (dls[0] if dls else None)
+                if matching_dl and matching_dl.get("at"):
+                    raw_events.append({
+                        "event_type": "download_started",
+                        "actor_id": None,
+                        "actor_name": "System",
+                        "source": "system",
+                        "details": matching_dl.get("release"),
+                        "created_at": matching_dl.get("at"),
+                    })
+            if r.get("available_at") and "available" not in have_types:
+                raw_events.append({
+                    "event_type": "available",
+                    "actor_id": None,
+                    "actor_name": "System",
+                    "source": "system",
+                    "details": f"Available in {lib_name}" if lib_name else "Arrived in library",
+                    "created_at": r.get("available_at"),
+                })
+
+            _order_rank = {"submitted": 0, "approved": 1, "declined": 1, "modified": 2, "download_started": 3, "available": 4}
+            raw_events.sort(key=lambda e: (str(e.get("created_at") or ""), _order_rank.get(e.get("event_type"), 5)))
+            enriched_events = []
+            for e in raw_events:
+                ap = _prof(e.get("actor_id"))
+                enriched_events.append({
+                    "event_type": e.get("event_type"),
+                    "actor_id": e.get("actor_id"),
+                    "actor_name": e.get("actor_name") or (ap.get("name") if ap else None),
+                    "actor_avatar_url": (ap or {}).get("avatar_url"),
+                    "actor_avatar_color": (ap or {}).get("avatar_color") or ("#6366f1" if e.get("actor_id") else None),
+                    "source": e.get("source"),
+                    "details": e.get("details"),
+                    "created_at": e.get("created_at"),
+                })
+            r["history"] = enriched_events
 
     def count_video_requests_since(self, profile_id, days, kinds=None) -> int | None:
         """how many requests a profile filed in the last ``days`` days (any
