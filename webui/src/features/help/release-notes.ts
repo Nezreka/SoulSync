@@ -3,13 +3,13 @@
  *
  *   - What's new in the help sheet (whats-new.tsx): `items`, newest first,
  *     each with Show me when it has a page or an anchor.
- *   - The version modal behind the sidebar's version button (downloads.js
- *     showVersionInfo): the highlight sections built by modalSections().
+ *   - The release modal behind the sidebar's version button
+ *     (release-modal.tsx, opened by downloads.js showVersionInfo): the
+ *     headline, summary, items as highlights, every feature line, earlier.
  *
- * The vanilla side reads them from window.SoulSyncReleaseNotes, which
+ * The vanilla side can read them from window.SoulSyncReleaseNotes, which
  * installReleaseNotes() publishes (and announces with ss:release-notes-ready).
- * mountHelpHost() calls it as the bundle starts, so the version button can be
- * clicked before anyone opens the help sheet.
+ * mountHelpHost() calls it as the bundle starts.
  *
  * At release time, edit only this file:
  *   1. Replace RELEASES[0] with the new version: its month, headline,
@@ -24,31 +24,28 @@
  * No em or en dashes in the copy.
  */
 
+import type { IconName } from './icons';
+
 export interface ReleaseItem {
   title: string;
   desc: string;
+  /** the release modal's glyph for it (icons.tsx); a spark when left out */
+  icon?: IconName;
   /** a page id (help/page.ts), e.g. 'library', 'video-discover': Show me opens it */
   page?: string;
   /** a data-tour anchor (tours/anchors.ts): Show me spotlights it */
   anchor?: string;
 }
 
-export interface ModalSection {
-  title: string;
-  description: string;
-  features: string[];
-  usage_note?: string;
-}
-
 export interface Release {
   version: string;
   /** "November 2026" */
   month: string;
-  /** one line, sentence case: the What's new header and the modal's first title */
+  /** one line, sentence case: the What's new header and the modal's title */
   headline: string;
   /** the modal's paragraph under the headline */
   summary: string;
-  /** the modal's bullets */
+  /** the modal's full list, behind Every change */
   features: string[];
   usage_note?: string;
   /** What's new, one per shipped thing */
@@ -57,7 +54,7 @@ export interface Release {
   earlier?: {
     /** What's new's last row */
     desc: string;
-    /** the modal's last section, "Earlier in 3.6.6" */
+    /** the modal's last row, "Earlier in 3.6.6" */
     version: string;
     summary: string;
   };
@@ -88,70 +85,84 @@ export const RELEASES: Release[] = [
     items: [
       {
         title: 'Ratings and reviews',
+        icon: 'star',
         desc: 'Half stars and reviews on movies, shows, episodes, albums, songs and audiobooks, shared with your server. Rate sits beside Watchlist, title pages show the server score and how the stars fall, and your ratings shape your music taste.',
         anchor: 'shell.open-player',
       },
       {
         title: 'Resume or Start over',
+        icon: 'refresh',
         desc: 'A title you are partway through offers Resume and Start over side by side. Start over keeps your old spot until you have really moved on, and a profile setting can ask every time.',
         anchor: 'shell.open-player',
       },
       {
         title: 'YouTube that plays on',
+        icon: 'play',
         desc: "YouTube cards show how far you got, videos and whole channels can be marked watched, and a finished video plays on into the channel's next one.",
       },
       {
         title: 'Person pages, collections and Report issue',
+        icon: 'user',
         desc: 'Person pages show everything about someone, each collection can be its own Home row or Guide channel, and any title page can report an issue with the copy it is about.',
         anchor: 'shell.open-player',
       },
       {
         title: 'Discover, Charts and News',
+        icon: 'chart',
         desc: "One row up top: your country's most played with how each moved, music news matched to your artists, and concerts near you by artists you watch, own or play.",
         page: 'discover',
       },
       {
         title: 'Further out, blocked genres and mix recipes',
+        icon: 'compass',
         desc: 'Artists one step past your recommendations, genres you never want recommended, and mix recipes with deep cuts, new releases, charts and a set day and hour.',
         page: 'discover',
       },
       {
         title: 'Remote access behind CGNAT',
+        icon: 'globe',
         desc: "A redesigned Settings > Devices says in one line whether your devices can reach this server from outside, and if not why and what to do, with guided Tailscale and Cloudflare Tunnel setup. The app now works remotely without waiting on Let's Encrypt.",
         page: 'settings',
       },
       {
         title: 'One-file backups, Tasks and Problems',
+        icon: 'archive',
         desc: 'Back up the whole server to one file and restore it with every file checked, see every background worker in Settings > System > Tasks, and find grouped warnings in Help > Problems.',
         page: 'settings',
       },
       {
         title: "Confirm it's you and your own API keys",
+        icon: 'shield',
         desc: 'Sensitive changes ask for your password or PIN once every 15 minutes, each profile can make its own API keys, and auth proxy and OIDC sign-in grow up.',
         page: 'settings',
       },
       {
         title: 'Shared playlists and library tools',
+        icon: 'list',
         desc: 'Share a playlist with other profiles, skip counting plays from a sleep playlist, bring in a Lidarr setup, keep folders read-only, and revert a cover to its original.',
         page: 'library',
       },
       {
         title: 'Use a file I have, and edition retags',
+        icon: 'tag',
         desc: 'Link a file you already have to a wanted or missing song, checked by its fingerprint before anything moves. Switching an album to another edition shows the tag changes per file, writes them, and can be undone.',
         page: 'library',
       },
       {
         title: 'Every song plays in the browser',
+        icon: 'music',
         desc: "ALAC, AIFF, WMA and other files a browser can't decode are converted once and kept, so seeking works and the next play starts at once. Bilingual lyrics show the translation under each line.",
         anchor: 'shell.open-player',
       },
       {
         title: 'Download pacing per source',
+        icon: 'pulse',
         desc: 'Give Qobuz, Tidal, Deezer or another streaming source a cooldown between song starts (off by default). In hybrid mode the next source takes over while one cools, and a song only that source has waits in line and starts by itself.',
         page: 'settings',
       },
       {
         title: 'Fixes',
+        icon: 'wrench',
         desc: "Download clients per library (#2336), AcoustID keys (#2390, #2404, #2411), Feishin's jukebox error (#2412), private torrents downloaded whole, wrong movie matches, rescans on every file read, and settings cleanups across #2387 to #2414.",
         page: 'library',
       },
@@ -206,35 +217,6 @@ export function buildVersionFromPage(): string | null {
   return /^v?\d/.test(text) ? text.replace(/^v/i, '') : null;
 }
 
-// ── the version modal's sections ────────────────────────────────────────
-
-/** "Settings in React, ..." → "3.6.7: settings in React, ..." (the modal's style) */
-export function modalTitle(release: Release): string {
-  const h = release.headline;
-  return `${release.version}: ${h.charAt(0).toLowerCase()}${h.slice(1)}`;
-}
-
-export function modalSections(build?: string | null): ModalSection[] {
-  const release = currentRelease(build);
-  if (!release) return [];
-  const sections: ModalSection[] = [
-    {
-      title: modalTitle(release),
-      description: release.summary,
-      features: [...release.features],
-      ...(release.usage_note ? { usage_note: release.usage_note } : {}),
-    },
-  ];
-  if (release.earlier) {
-    sections.push({
-      title: `Earlier in ${release.earlier.version}`,
-      description: release.earlier.summary,
-      features: [],
-    });
-  }
-  return sections;
-}
-
 // ── the window bridge ───────────────────────────────────────────────────
 
 export const RELEASE_NOTES_READY = 'ss:release-notes-ready';
@@ -243,8 +225,6 @@ export interface ReleaseNotesBridge {
   releases: Release[];
   /** the newest release at or below the build (the button's version when omitted) */
   latestVersion: (build?: string | null) => string | null;
-  /** the version modal's sections */
-  modalSections: (build?: string | null) => ModalSection[];
 }
 
 declare global {
@@ -259,7 +239,6 @@ export function installReleaseNotes(): void {
   window.SoulSyncReleaseNotes = {
     releases: RELEASES,
     latestVersion: (b) => currentRelease(build(b))?.version ?? null,
-    modalSections: (b) => modalSections(build(b)),
   };
   window.dispatchEvent(new CustomEvent(RELEASE_NOTES_READY));
 }
