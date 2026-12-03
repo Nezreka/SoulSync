@@ -55,7 +55,7 @@ that knows:
    d. names ``is_artist`` knows make up the piece (split)
    Across a spelled-out "and" or a joining word (with, vs., meets) every
    piece needs evidence for b and d: a provider list on the track, a vouched
-   name, a keep-whole name, or an artist the Library page lists.
+   name, a keep-whole name, or an artist with a release of its own on disk.
    An identified row is none: "Penny" and "Sparrow" rows an old split left,
    given ids by a match by name, leave "Penny and Sparrow" whole
    e. otherwise it stays whole; in a piece of a proven list, commas split,
@@ -520,7 +520,7 @@ class _Segment:
         """a piece of a word-joined credit that is an artist by evidence: a
         provider credits it on this track, the caller vouches for it, the
         user keeps it whole, or the library holds it as an artist
-        (``is_artist``: one the Library page lists). An id on a row by that
+        (``is_artist``: a release of its own on disk). An id on a row by that
         name is none: old splits left "Penny" and "Sparrow" rows, and a
         match by name gave them ids"""
         key = name_key(text)
@@ -633,9 +633,8 @@ def decide_credit(credit: Any, *, evidence: Iterable[Evidence] = (),
       the artist a download is for, a provider's partial list)
     - ``is_act(name)``: is this whole name one act (library, provider)
     - ``is_artist(name)``: does the library hold this as an artist, for the
-      parts: one the Library page lists (a release of its own on disk, a
-      watch, a wanted release), never a row that only exists as a credit,
-      whatever id it carries
+      parts: one with a release of its own on disk, never a row that only
+      exists as a credit, whatever id it carries
     - ``min_runs``: parts ``is_artist`` must know to split; None means they
       must make up the whole segment
     - ``config``: where the user's keep-whole names are read (default the

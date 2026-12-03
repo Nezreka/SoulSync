@@ -409,7 +409,7 @@ def rehome_track_lead_releases(
 
 
 def _library_has(conn: Any) -> Callable[[str], bool]:
-    """the library's artists (the ones the Library page lists), on this connection"""
+    """the library's artists (a release of their own on disk), on this connection"""
     from core.imports.collab_artist import library_has_artist
     return lambda name: library_has_artist(name, conn)
 

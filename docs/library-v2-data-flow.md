@@ -245,12 +245,12 @@ table in the credit kernel, the same for every caller:
 | a spelled-out `and`, `with`, `w/`, `vs.`, `pres.`, `meets` | only when every piece is an artist by evidence: a provider list on the track, a vouched name, a keep-whole name, or a library artist ("Penny and Sparrow" next to a solo "Penny" stays whole) | as above |
 | an unspaced `\|`, a capital `X`, `Λ` | never: part of the name ("M\|O\|O\|N", "Lil Nas X") | |
 
-A **library artist** is one the Library page lists: a release of its own on
-disk, a watch, or a wanted release of its own
-(`sql_util.library_index_member_sql`, the page's own rule). A row that only
-exists as a credit is none, and neither is an id on it: old splits left rows
-like "Penny" and "Sparrow", and a match by name gave some of them ids.
-Every automatic decision (the folder's first-listed rule, the release
+A **library artist** is one with a release of its own on disk, in any
+profile's library (`owned_sql('release_artist')`, the rule the Artists list
+and the ghost heal use). Only a file makes it: not a row that only exists as
+a credit, not an id on it (old splits left rows like "Penny" and "Sparrow",
+and a match by name gave some of them ids), not a catalogue a fetch filed
+under it, not a watch. Every automatic decision (the folder's first-listed rule, the release
 repair) asks `collab_artist.library_has_artist`, which is that rule. Split
 Artists only proposes from the library and splits what a provider list
 confirms, so an identified row may raise its proposal.

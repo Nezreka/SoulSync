@@ -291,11 +291,15 @@ def test_a_solo_artist_named_like_the_first_piece_moves_nothing(imported_conn, b
                                          ("Joey Valence and Brae", ("Joey Valence", "Brae"))])
 def test_identified_leftover_pieces_prove_no_list(imported_conn, band, pieces):
     """Nezreka's 3rd review of #2153: an old split left both pieces as rows,
-    a match by name gave them ids (an mbid, a deezer id), they hold no
-    releases. Across an "and" only a real artist proves a piece"""
+    a match by name gave them ids (an mbid, a deezer id) and the id fetched
+    a discography, but no file of theirs is on disk. Only a release of its
+    own on disk proves a piece is an artist"""
     for n, piece in enumerate(pieces):
+        piece_id = _artist(imported_conn, piece)
         imported_conn.execute("UPDATE lib2_artists SET musicbrainz_id=? WHERE id=?",
-                              (f"mbid-{n}", _artist(imported_conn, piece)))
+                              (f"mbid-{n}", piece_id))
+        # the id fetched a discography: catalogue rows, no file on disk
+        _album(imported_conn, piece_id, f"{piece}: fetched discography")
     album = _album(imported_conn, _artist(imported_conn, band), "Band Record", album_type="album")
     track = _track(imported_conn, album, "Song", list(pieces), album_artist_tag=band)
     _repair(imported_conn)
