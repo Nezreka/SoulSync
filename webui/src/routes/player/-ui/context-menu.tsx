@@ -26,6 +26,7 @@ import {
   progressLookupQuery,
   removeFromWatchlist,
   showDetailQuery,
+  watchlistQuery,
   type InfoItemType,
   type SongRef,
 } from '../-player.api';
@@ -368,6 +369,8 @@ export function ContextMenuHost() {
     enabled: !!own,
   });
   const savedRow = own ? saved.data?.[own.id] : undefined;
+  // whether it's on the watchlist: the menu offers add or remove, never both
+  const watchlist = useQuery({ ...watchlistQuery(), enabled: !!target });
 
   useEffect(() => {
     const fn: Listener = (next) => {
@@ -746,22 +749,32 @@ export function ContextMenuHost() {
       run: fn,
     });
   }
-  if (!target.page && (target.kind === 'movie' || target.kind === 'show') && target.id && isOwned) {
+  if (
+    !target.page &&
+    (target.kind === 'movie' || target.kind === 'show') &&
+    target.id &&
+    isOwned &&
+    watchlist.data
+  ) {
+    const onList = watchlist.data.some(
+      (w) => w.item_type === target.kind && String(w.item_id) === String(target.id),
+    );
     items.push(
-      {
-        key: 'watchlist-add',
-        label: 'Add to Watchlist',
-        icon: <WatchlistIcon />,
-        run: () => runWatchlist(true),
-        keepOpen: true,
-      },
-      {
-        key: 'watchlist-remove',
-        label: 'Remove from Watchlist',
-        icon: <XIcon />,
-        run: () => runWatchlist(false),
-        keepOpen: true,
-      },
+      onList
+        ? {
+            key: 'watchlist-remove',
+            label: 'Remove from Watchlist',
+            icon: <XIcon />,
+            run: () => runWatchlist(false),
+            keepOpen: true,
+          }
+        : {
+            key: 'watchlist-add',
+            label: 'Add to Watchlist',
+            icon: <WatchlistIcon />,
+            run: () => runWatchlist(true),
+            keepOpen: true,
+          },
     );
   }
   if (download) {
