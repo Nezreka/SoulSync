@@ -240,8 +240,9 @@ table in the credit kernel, the same for every caller:
 
 | Separator | Cuts | Kept whole by |
 |---|---|---|
-| `feat.`, `ft.`, `featuring`, a spaced lowercase `x`, `×`, `;`, a spaced `\|` or `/` | always | a provider list, the user's keep-whole name, or a name the context vouches for spanning it; a library row by the whole name is no proof (old name matches gave ghost rows ids) |
-| `,`, `&`, `+`, an unspaced `/` | when evidence makes up the pieces: a provider list, a name the context vouches for, an identified act, or (where the caller opts in, `min_runs`) two library artists | anything that names the whole as one act |
+| `feat.`, `ft.`, `featuring`, `;`, a spaced `\|` or `/` | always, and they apply to all that stands before them ("Tyler, The Creator feat. Kali Uchis": the main act keeps its comma) | a provider list, the user's keep-whole name, or a name the context vouches for spanning it; a library row by the whole name is no proof (old name matches gave ghost rows ids) |
+| a spaced lowercase `x`, `×` | yes, between the two names beside it; never into a piece that holds a comma ("Marshmello, SOB x RBE" is Marshmello and SOB x RBE; next to a comma the x is left to the evidence) | as above, and a library artist: x sits inside acts' names ("A1 x J1") |
+| `,`, `&`, `+`, an unspaced `/` | when evidence makes up the pieces: a provider list, a name the context vouches for, an identified act, or (where the caller opts in, `min_runs`) two library artists | anything that names the whole as one act; inside a list, a span the library knows as one act stays one piece ("Krept & Konan, Abra Cadabra" next to library artists Krept and Konan) |
 | a spelled-out `and`, `with`, `w/`, `vs.`, `pres.`, `meets` | only when every piece is an artist by evidence: a provider list on the track, a vouched name, a keep-whole name, or a library artist ("Penny and Sparrow" next to a solo "Penny" stays whole) | as above |
 | an unspaced `\|`, a capital `X`, `Λ` | never: part of the name ("M\|O\|O\|N", "Lil Nas X") | |
 

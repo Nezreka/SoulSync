@@ -169,6 +169,19 @@ CORPUS = [
     ("Blackstreet feat. Dr. Dre & Queen Pen",
      {"evidence": [("spotify credits", ["Blackstreet feat. Dr. Dre & Queen Pen"])]},
      ["Blackstreet feat. Dr. Dre & Queen Pen"], "a provider list still wins"),
+    # a span the library knows as one act is one piece in a list, its
+    # halves never cut it (#2131's whole-name rule, for a span)
+    ("Krept & Konan, Abra Cadabra",
+     {"identified": _lib("Krept & Konan"), "library": _lib("Krept", "Konan", "Abra Cadabra"),
+      "min_runs": 2}, ["Krept & Konan", "Abra Cadabra"], "Nezreka's 4th review of #2153, 1"),
+    # an x sits inside acts' names: a library artist holds across it, never
+    # across feat.
+    ("A1 x J1", {"library": _lib("A1 x J1", "A1", "J1")}, ["A1 x J1"],
+     "Nezreka's 4th review of #2153, 2"),
+    ("Marshmello, SOB x RBE", {"library": _lib("Marshmello", "SOB x RBE"), "min_runs": 2},
+     ["Marshmello", "SOB x RBE"], "Nezreka's 4th review of #2153, 2"),
+    ("Calvin Harris x Dua Lipa", {"library": _lib("Calvin Harris", "Dua Lipa")},
+     ["Calvin Harris", "Dua Lipa"], "an x between two artists still cuts"),
     # an unspaced pipe is part of the name, like the unspaced x
     ("M|O|O|N", {}, ["M|O|O|N"], "Nezreka's 2nd review of #2153, 2"),
     ("FUJI||||||||||TA", {}, ["FUJI||||||||||TA"], "Nezreka's 2nd review of #2153, 2"),
@@ -652,6 +665,11 @@ def test_a_hostile_library_cuts_no_word_joined_band(band):
     ("MAN WITH A MISSION", ["MAN WITH A MISSION"]),
     ("Bear vs. Shark", ["Bear vs. Shark"]),
     ("Tyler, The Creator feat. Kali Uchis", ["Tyler, The Creator", "Kali Uchis"]),
+    # an x never makes a piece that holds a comma (Nezreka's 4th review, 2)
+    ("Marshmello, SOB x RBE", ["Marshmello, SOB x RBE"]),
+    ("Zhu, partywithray, Truth x Lies", ["Zhu, partywithray, Truth x Lies"]),
+    ("Calvin Harris x Dua Lipa, Future", ["Calvin Harris x Dua Lipa, Future"]),
+    ("A, B; C x D", ["A, B", "C", "D"]),
 ])
 def test_the_import_cuts_only_sure_separators(credit, expected):
     from core.library2.importer import _credit_names_for_import
@@ -742,3 +760,40 @@ def test_a_confirmation_in_the_other_spelling_confirms(typed, plain):
     from core.matching.artist_credit import credits_confirm
 
     assert credits_confirm((typed, "Conan Gray"), [("spotify credits", [plain, "Conan Gray"])])
+
+
+# ── a known act leads a list, a lead is one artist (Nezreka's 4th review) ──
+
+LEADING_DUOS = ('Krept & Konan', 'Dimitri Vegas & Like Mike', 'Walker & Royce',
+                'Macklemore & Ryan Lewis', 'Faul & Wad', 'Above & Beyond', 'Chase & Status',
+                'Axwell & Ingrosso', 'Mike & The Mechanics')
+
+
+@pytest.mark.parametrize("duo", LEADING_DUOS)
+def test_an_identified_act_leading_a_list_is_the_lead(duo):
+    """old splits filed the act's albums under its halves: the halves hold
+    releases, the act only its id. It still leads the list as one artist"""
+    from core.imports.collab_artist import split_credit_primary
+    credit = f"{duo}, Abra Cadabra"
+    halves = tokens(duo)[0]
+    artist = _lib(*halves, "Abra Cadabra")
+    act = _lib(duo)
+    assert split_credit_primary(credit, (), artist, act) == duo
+    assert decide_credit(credit, is_act=act, is_artist=artist, min_runs=2).names == (
+        duo, "Abra Cadabra")
+
+
+@pytest.mark.parametrize("credit,artists,acts,lead", [
+    ("Marshmello, SOB x RBE", ("Marshmello", "SOB x RBE"), (), "Marshmello"),
+    ("Marshmello, SOB x RBE", ("Marshmello",), (), ""),
+    ("Zhu, partywithray, Truth x Lies", ("Zhu",), (), ""),
+    ("Tyler, The Creator feat. Kali Uchis", (), ("Tyler, The Creator",), "Tyler, The Creator"),
+    ("A1 x J1", ("A1 x J1", "A1", "J1"), (), ""),
+    ("A1 x J1", ("A1", "J1"), (), "A1"),
+])
+def test_a_lead_is_one_artist_never_a_list_fragment(credit, artists, acts, lead):
+    """Nezreka's 4th review, 2: a lead never comes back with a comma nothing
+    explains ("Marshmello, SOB"): such a name exists nowhere. The credit then
+    stays as the source wrote it"""
+    from core.imports.collab_artist import split_credit_primary
+    assert split_credit_primary(credit, (), _lib(*artists), _lib(*acts)) == lead

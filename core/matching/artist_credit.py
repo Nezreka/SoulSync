@@ -169,21 +169,52 @@ def _word_joined(seps: Sequence[Tuple[str, str]]) -> bool:
                for kind, raw in seps)
 
 
+def _joins_equals(raw: str) -> bool:
+    """a spaced lowercase x or ×: it joins two names as equals and sits
+    inside acts' own names ("A1 x J1", "SOB x RBE"), unlike feat., ";" or
+    " | ", which never do"""
+    return raw.strip() in ("x", "×")
+
+
+def _sure_cuts(seps: Sequence[Tuple[str, str]]) -> List[int]:
+    """where the sure separators cut. feat., ";" and " | " apply to all that
+    stands before them ("Tyler, The Creator feat. Kali Uchis": the main act
+    keeps its comma). An x joins only the two names beside it, so it never
+    makes a piece that holds a comma: "Marshmello, SOB x RBE" is never
+    "Marshmello, SOB" and RBE, "Calvin Harris x Dua Lipa, Future" never
+    Calvin Harris and "Dua Lipa, Future". Between two other sure cuts, an x
+    next to a comma is left to the evidence, like an &"""
+    blocks: List[List[int]] = [[]]
+    for k, (kind, raw) in enumerate(seps):
+        if kind in SURE and not _joins_equals(raw):
+            blocks.append([k])
+            blocks.append([])
+        else:
+            blocks[-1].append(k)
+    out: List[int] = []
+    for block in blocks:
+        comma = any(seps[k][0] == "comma" for k in block)
+        out.extend(k for k in block if seps[k][0] in SURE
+                   and (not comma or not _joins_equals(seps[k][1])))
+    return sorted(out)
+
+
 def _strength(kind: str) -> int:
     return {"hard": 4, "marker": 3, "comma": 2, "amp": 1, "link": 1, "slash": 0}.get(kind, 0)
 
 
 def sure_parts(credit: Any) -> List[str]:
     """the pieces a credit's sure separators make (feat., ft., featuring, a
-    spaced lowercase x, ×, ;, a spaced |), each as written. Commas, ampersands,
-    slashes and joining words stay inside their piece for the evidence to
-    decide."""
+    spaced lowercase x, ×, ;, a spaced |), each as written, by the same
+    grammar as the decision (``_sure_cuts``: an x never cuts off a piece
+    that holds a comma). Commas, ampersands, slashes and joining words stay
+    inside their piece for the evidence to decide."""
     names, seps = tokens(credit)
     if not names:
         return []
     out, start = [], 0
-    for k, (kind, raw) in enumerate(seps):
-        if kind in SURE and raw.strip() not in ("/", "／"):
+    for k in _sure_cuts(seps):
+        if seps[k][1].strip() not in ("/", "／"):
             out.append(_join(names, seps, start, k))
             start = k + 1
     out.append(_join(names, seps, start, len(names) - 1))
@@ -527,6 +558,33 @@ class _Segment:
         return (key in self.credited or key in self.known_keys or key in self.acts
                 or _ask(self.is_artist, text))
 
+    @staticmethod
+    def _x_only(seps) -> bool:
+        """every sure separator among ``seps`` is an x"""
+        return all(_joins_equals(raw) for kind, raw in seps if kind in SURE)
+
+    def _holds(self, text: str) -> bool:
+        """a span the sure separators may not cut: a name a provider credits,
+        the caller vouches for or the user keeps whole; across an x also a
+        library artist ("SOB x RBE" inside "Marshmello, SOB x RBE")"""
+        key = name_key(text)
+        if key in self.credited or key in self.known_keys or key in self.acts:
+            return True
+        inner = tokens(text)[1]
+        return (any(kind in SURE for kind, _raw in inner) and self._x_only(inner)
+                and _ask(self.is_artist, text))
+
+    def _one_piece(self, text: str, word: bool) -> bool:
+        """a run of the parts step: a span the library knows as one act
+        stands as one piece wherever it is ("Krept & Konan, Abra Cadabra",
+        the whole-name rule of #2131 for a span), else a library artist
+        (across a word conjunction: the stronger evidence)"""
+        if len(tokens(text)[0]) > 1 and self.act(text):
+            return True
+        if word:
+            return self.evidenced(text)
+        return name_key(text) in self.acts or _ask(self.is_artist, text)
+
     def decide(self, text: str, in_list: bool) -> Tuple[List[str], str]:
         names, seps = tokens(text)
         if len(names) < 2:
@@ -547,23 +605,25 @@ class _Segment:
         # Syntax proposes boundaries; stored identity spans veto boundaries
         # inside an artist. The very same decision function handles the whole
         # credit and every smaller piece, with identical evidence precedence.
-        if any(kind in SURE for kind, _raw in seps):
-            # a guest marker, a ";", " | " or " / " is never inside an act's
-            # name: across one, only a provider's credit list or the user's
-            # keep-whole name holds it together (the spans below). A library
-            # row by the whole name is no proof: an old match by name gave
-            # ghosts like "Blackstreet feat. Dr. Dre & Queen Pen" an id
+        cutting = _sure_cuts(seps)
+        if cutting:
+            # feat., ";", " | " or " / " is never inside an act's name: across
+            # one, only a provider's credit list, a vouched name or the
+            # user's keep-whole name holds it together (the spans below). A
+            # library row by the whole name is no proof: an old match by
+            # name gave ghosts like "Blackstreet feat. Dr. Dre & Queen Pen"
+            # an id. An x is inside acts' names ("A1 x J1"): across an x, a
+            # library artist (a release of its own on disk) holds too
             if (not runs and not any(kind == "hard" for kind, _raw in seps)
-                    and key in self.acts):
+                    and (key in self.acts or (self._x_only(seps) and _ask(self.is_artist, text)))):
                 return [clean_credit(text)], "act"
             protected = set()
-            spans = _runs(names, seps, lambda t: name_key(t) in self.credited
-                          or name_key(t) in self.known_keys or name_key(t) in self.acts)
+            spans = _runs(names, seps, self._holds)
             for i, j in spans:
                 protected.update(range(i, j))
             pieces, start = [], 0
-            for k, (kind, _raw) in enumerate(seps):
-                if kind in SURE and k not in protected:
+            for k in cutting:
+                if k not in protected:
                     pieces.append(_join(names, seps, start, k))
                     start = k + 1
             pieces.append(_join(names, seps, start, len(names) - 1))
@@ -590,8 +650,7 @@ class _Segment:
         # name is an artist for this too
         if self.is_artist is not None or self.acts:
             word = _word_joined(seps)
-            runs = _runs(names, seps, self.evidenced if word else (
-                lambda t: name_key(t) in self.acts or _ask(self.is_artist, t)))
+            runs = _runs(names, seps, lambda t: self._one_piece(t, word))
             covered = sum(j - i + 1 for i, j in runs) == len(names)
             enough = covered if self.min_runs is None or word else len(runs) >= self.min_runs
             if runs and (covered or enough) and (len(runs) >= 2 or not covered):
