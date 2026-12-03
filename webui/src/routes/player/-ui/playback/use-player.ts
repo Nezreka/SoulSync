@@ -13,7 +13,7 @@ import { browserDeps } from '../../-engine/browser';
 import { PlayerEngine } from '../../-engine/engine';
 import { installQueueSync } from '../../-engine/queue-sync';
 import { MEDIA_KIND } from '../../-engine/types';
-import { fetchUpNext } from '../../-lib/video-playlists';
+import { fetchUpNext, upNextFor } from '../../-lib/video-playlists';
 
 let engine: PlayerEngine | null = null;
 
@@ -59,9 +59,9 @@ export function useVideoOpen(): [boolean, (open: boolean) => void] {
 }
 
 /** play these from ``start``; a video opens full screen.
- * For manual single-item episode or collection-movie playback (never Guide/live),
- * automatically appends subsequent episodes or collection movies so playback
- * continues seamlessly when the current title finishes. */
+ * one episode, collection movie or youtube video played on its own (never the
+ * guide) gets what comes after it from the server: the next episodes, the
+ * rest of the collection, the channel's next video. */
 export function playItems(items: PlayItem[], start = 0, options?: PlayOptions) {
   if (!items.length) return;
   const eng = getEngine();
@@ -69,13 +69,10 @@ export function playItems(items: PlayItem[], start = 0, options?: PlayOptions) {
   const first = items[Math.min(start, items.length - 1)];
   setVideoOpen(MEDIA_KIND[first.type] === 'video');
 
-  if (
-    !options?.live &&
-    items.length === 1 &&
-    (first.type === 'episode' || first.type === 'movie')
-  ) {
-    const startedType = first.type;
-    const startedId = String(first.id);
+  const follow = upNextFor(items, options?.live);
+  if (follow) {
+    const startedType = follow.type;
+    const startedId = follow.id;
     void fetchUpNext(startedType, startedId)
       .then((res) => {
         if (!res.items.length) return;

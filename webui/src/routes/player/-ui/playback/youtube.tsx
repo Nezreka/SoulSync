@@ -17,8 +17,9 @@ import { playItems } from './use-player';
 type PlayYoutube = (videos: YtVideo[], start?: number) => void;
 
 /**
- * a video card's click: play that video, the list's downloaded ones after
- * it. (its href is the channel, which is the page you may already be on.)
+ * a video card's click: play that video. the server picks what plays after
+ * it, the channel's next one, the way an episode leads to the next. (its href
+ * is the channel, which is the page you may already be on.)
  */
 export function openVideoFrom(play: PlayYoutube, videos: YtVideo[]): CardOpen {
   return (card) => {
@@ -36,9 +37,9 @@ export function useYoutubePlay(): [PlayYoutube, ReactNode] {
       setEmbed(first);
       return;
     }
-    // the downloaded ones from here on, in order, play on into each other
-    const queue = youtubeItems(videos.slice(start));
-    playItems(queue);
+    // on its own: up next follows its channel, never the rest of this row
+    // (a row of latest uploads mixes channels)
+    playItems(youtubeItems([first]));
   };
   const dialog = embed ? (
     <VideoDialog videoKey={embed.id} title={embed.title} onClose={() => setEmbed(null)} />

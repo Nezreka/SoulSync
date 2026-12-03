@@ -766,6 +766,30 @@ describe("the profile's playback settings", () => {
     expect(t.engine.getState().stillWatching).toBe(false);
     expect(t.engine.getState().queue.index).toBe(5);
   });
+
+  it("a youtube video plays on into its channel's next one, and autoplay off stops it", async () => {
+    const yt = (id: string) => ({ ...movie(id), type: 'youtube' as const, parentId: 'UCa' });
+    const t = setup({});
+    t.engine.playItems([yt('a2')]);
+    // what up next (core/player/youtube.up_next) queues after it
+    t.engine.append([yt('a3')]);
+    await t.flush();
+    t.media.video!.finish();
+    await t.flush();
+    expect(t.engine.getState().item?.id).toBe('a3');
+    expect(t.engine.getState().status).not.toBe('ended');
+
+    const off = setup({});
+    off.engine.configure({ autoplayNext: false });
+    off.engine.playItems([yt('a2')]);
+    off.engine.append([yt('a3')]);
+    await off.flush();
+    off.media.video!.finish();
+    await off.flush();
+    // stops on it: the end screen offers a3 instead
+    expect(off.engine.getState().status).toBe('ended');
+    expect(off.engine.getState().item?.id).toBe('a2');
+  });
 });
 
 /** a promise the test resolves by hand */
