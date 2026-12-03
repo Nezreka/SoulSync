@@ -5,6 +5,8 @@
 
 import { useQuery } from '@tanstack/react-query';
 
+import { appURL } from '@/platform/url-base';
+
 import { chartQuery } from '../-charts.api';
 import { DiscoverSection } from '../../discover/-ui/discover-section';
 import { ChartRowView } from './chart-row';
@@ -36,7 +38,7 @@ export function TopChartsShelf() {
             : 'No chart for this country yet'
       }
       actions={
-        <a className="discover-build-mix-btn" href="/charts" data-full-chart="">
+        <a className="discover-build-mix-btn" href={appURL('/charts')} data-full-chart="">
           Full chart
         </a>
       }

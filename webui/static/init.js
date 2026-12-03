@@ -3085,7 +3085,9 @@ function pfLimitsLine(p) {
 // the switches worth showing a profile with these sides and pages. mirrors
 // ui_features.offered so the list follows the form before it's saved
 function pfFeaturesOffered(features, sides, allowedPages) {
-    return (features || []).filter(f => {
+    const out = (features || []).filter(f => {
+        // charts and news ride on discover's permission, checked below
+        if (f.parent) return true;
         // a video-only profile can't hide its only side
         if (f.id === 'video' && sides === 'video') return false;
         const pages = f.pages.filter(pg => sides === 'both' || profilePageSide(pg) === sides);
@@ -3094,6 +3096,8 @@ function pfFeaturesOffered(features, sides, allowedPages) {
         if (Array.isArray(allowedPages) && pages.length && !pages.some(pg => allowedPages.includes(pg))) return false;
         return true;
     }).map(f => f.id);
+    const parentOf = Object.fromEntries((features || []).filter(f => f.parent).map(f => [f.id, f.parent]));
+    return out.filter(id => !parentOf[id] || out.includes(parentOf[id]));
 }
 
 // "Simple, locked" / "Everything" / "3 parts hidden"
@@ -3132,15 +3136,18 @@ function pfFeatureChooser(payload, fst, { offered = null, lockTitle = 'Lock it',
         (payload.groups || []).forEach(group => {
             const rows = (payload.features || []).filter(f => f.group === group.id
                 && (!shown || shown.includes(f.id))
-                // the video side's own switches mean nothing while it's off
-                && !(f.group === 'video' && fst.off.includes('video')));
+                // the video side's own switches mean nothing while it's off,
+                // same for charts and news while discover is
+                && !(f.group === 'video' && fst.off.includes('video'))
+                && !(f.parent && fst.off.includes(f.parent)));
             if (!rows.length) return;
             box.append(pfEl('div', { class: 'pf-pages-group', text: group.label }));
             box.append(pfEl('div', { class: 'pf-group' }, rows.map(f => pfSwitch({
                 title: f.label, desc: f.desc, checked: !fst.off.includes(f.id),
                 onChange: (on) => {
                     fst.off = on ? fst.off.filter(x => x !== f.id) : fst.off.concat(f.id);
-                    changed(f.id === 'video');
+                    // a parent's switch redraws, its children come and go with it
+                    changed(f.id === 'video' || (payload.features || []).some(c => c.parent === f.id));
                 },
             }).row)));
         });

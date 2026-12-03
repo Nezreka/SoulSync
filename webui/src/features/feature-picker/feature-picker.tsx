@@ -138,12 +138,14 @@ export function FeaturePicker() {
     if (!locked) save({ reset: true }, off);
   };
 
-  // the video side's own switches mean nothing while the whole side is off
+  // the video side's own switches mean nothing while the whole side is off,
+  // same for charts and news while discover is
   const offered = data?.offered;
   const features = (data?.features ?? []).filter(
     (f) =>
       (offered ? offered.includes(f.id) : reachable(f)) &&
-      !(f.group === 'video' && off.includes('video')),
+      !(f.group === 'video' && off.includes('video')) &&
+      !(f.parent && off.includes(f.parent)),
   );
   const presetNow =
     data?.presets.find((p) => p.off.length === off.length && p.off.every((x) => off.includes(x)))

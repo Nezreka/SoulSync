@@ -6,6 +6,8 @@
 
 import { useQuery } from '@tanstack/react-query';
 
+import { appURL } from '@/platform/url-base';
+
 import { newsQuery } from '../-news.api';
 import { DiscoverSection } from '../../discover/-ui/discover-section';
 import s from './news.module.css';
@@ -43,7 +45,7 @@ export function NewsShelf() {
               : 'No stories yet'
       }
       actions={
-        <a className="discover-build-mix-btn" href="/news" data-all-news="">
+        <a className="discover-build-mix-btn" href={appURL('/news')} data-all-news="">
           All news
         </a>
       }
