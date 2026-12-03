@@ -283,6 +283,62 @@ describe('Settings > Devices', () => {
     expect(queryByText('Turn on automatic remote access')).toBeNull();
   });
 
+  it('says home pairing works on the local certificate while the public one waits', async () => {
+    connect = {
+      ...NOT_CONNECTED,
+      state: 'setting_up',
+      ready: false,
+      home_ready: true,
+      certificate: 'local',
+      listening: true,
+      public_wait_until: 1_900_000_000,
+      error: "Let's Encrypt rate limit: too many certificates",
+      words:
+        'Home pairing works now. It uses a local certificate until the public one is issued. ' +
+        'The app works from anywhere now. Browser access from outside waits for the public certificate ' +
+        '(until then a browser shows a certificate warning). ' +
+        "Let's Encrypt's weekly limit for new ssync.net certificates was reached, so SoulSync asks again in about 5 hours (2030-03-17 17:46 UTC). It does that by itself.",
+    };
+    const { findByText, getByText, getByTestId, queryByText } = tab();
+    await findByText('Car');
+    await act(async () => {
+      fireEvent.click(getByText('Add a device'));
+    });
+    const ready = getByTestId('pairing-readiness');
+    expect(ready.textContent).toContain('Home pairing ready');
+    expect(ready.textContent).toContain('uses a local certificate until the public one is issued');
+    expect(ready.textContent).toContain('about 5 hours');
+    // the wait already says it in words, no raw error on top
+    expect(ready.textContent).not.toContain('Last error');
+    expect(queryByText(/can't find this server yet/)).toBeNull();
+  });
+
+  it('connected on the local certificate: the app works anywhere, says what a browser still needs', async () => {
+    connect = {
+      ...NOT_CONNECTED,
+      state: 'connected',
+      ready: true,
+      error: null,
+      home_ready: true,
+      certificate: 'local',
+      listening: true,
+      browser_ready: false,
+      words:
+        'Connected to the pairing service. The app works from anywhere now. ' +
+        'To use a browser from outside, turn on Require sign-in in Settings > Security.',
+    };
+    const { findByText, getByText, getByTestId } = tab();
+    await findByText('Car');
+    await act(async () => {
+      fireEvent.click(getByText('Add a device'));
+    });
+    const ready = getByTestId('pairing-readiness');
+    expect(ready.textContent).toContain('Connected for pairing');
+    expect(ready.textContent).toContain('The app works from anywhere now.');
+    expect(ready.textContent).toContain('turn on Require sign-in in Settings > Security');
+    expect(ready.textContent).not.toContain('Connected to the pairing service.');
+  });
+
   it('says when no home address is known', async () => {
     connect = { ...NOT_CONNECTED, ready: true, state: 'connected', targets: [] };
     const { findByText, getByText, getByTestId } = tab();

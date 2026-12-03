@@ -395,8 +395,10 @@ export function PairingReadiness({
     toast(
       r.data.upnp?.active
         ? `Remote access open on port ${r.data.upnp.external_port}`
-        : `Turned on, but no router answered. Forward TCP ${port} yourself.`,
-      r.data.upnp?.active ? 'info' : 'error',
+        : r.data.upnp?.waiting_for_certificate
+          ? 'Turned on. The router port opens once the public certificate is issued.'
+          : `Turned on, but no router answered. Forward TCP ${port} yourself.`,
+      r.data.upnp?.active || r.data.upnp?.waiting_for_certificate ? 'info' : 'error',
     );
     onChanged();
   };
@@ -404,13 +406,30 @@ export function PairingReadiness({
   return (
     <div className={css.stack} data-testid="pairing-readiness">
       {connect.ready ? (
-        <StatusWords tone="ok" live>
-          Connected for pairing
-        </StatusWords>
+        <>
+          <StatusWords tone="ok" live>
+            Connected for pairing
+          </StatusWords>
+          {connect.certificate === 'local' || connect.browser_ready === false ? (
+            <div className={itemClass.dim}>
+              {connect.words.replace(/^Connected to the pairing service\. ?/, '')}
+            </div>
+          ) : null}
+        </>
+      ) : connect.home_ready ? (
+        <>
+          <StatusWords tone="ok" live>
+            Home pairing ready
+          </StatusWords>
+          <Note>
+            {connect.words}
+            {connect.error && !connect.public_wait_until ? ` Last error: ${connect.error}.` : ''}
+          </Note>
+        </>
       ) : (
         <Note>
           <b>The app can&apos;t find this server yet.</b> {connect.words}
-          {connect.error ? ` Last error: ${connect.error}.` : ''}
+          {connect.error && !connect.public_wait_until ? ` Last error: ${connect.error}.` : ''}
         </Note>
       )}
       {connect.ready && !connect.listening ? (

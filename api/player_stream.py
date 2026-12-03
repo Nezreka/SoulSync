@@ -442,6 +442,14 @@ def _cast_lan_http_origin() -> str | None:
         return None
 
 
+def _connect_tls_kind() -> str:
+    try:
+        from core.connect import rendezvous
+        return rendezvous.serving_kind()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 @bp.route("/api/player/cast-token", methods=["POST"])
 @requires_any(*SECTIONS)
 @device_playback
@@ -486,6 +494,10 @@ def create_cast_token():
         "transcoded": needs_tx,
         "hls": use_hls,
         "expires_in": _CAST_TOKEN_TTL,
+        # "local" while the connect port serves the self-signed certificate: a
+        # chromecast checks CA trust and can't stream from it, so the app
+        # casts from stream_url (the home http origin) instead
+        "connect_tls": _connect_tls_kind(),
     })
 
 
