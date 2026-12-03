@@ -14337,8 +14337,8 @@ class VideoDatabase:
             for qp in self.list_named_quality_profiles() or []:
                 if qp.get("id") is not None:
                     qp_by_id[int(qp["id"])] = qp
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("video requests: list_named_quality_profiles failed: %s", exc)
 
         kind_default_qp: dict[str, dict | None] = {}
         try:
@@ -14346,8 +14346,8 @@ class VideoDatabase:
             for k in ("movie", "show"):
                 did = kind_default_id(self, k)
                 kind_default_qp[k] = qp_by_id.get(int(did)) if did else None
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("video requests: kind_default_id lookup failed: %s", exc)
 
         # 2. Batch DB reads: seerr_request_links, video_request_events, libraries, downloads
         rids = [int(r["id"]) for r in rows if r.get("id") is not None]
@@ -14525,8 +14525,8 @@ class VideoDatabase:
                         if chosen:
                             lib_id = chosen.get("id")
                             lib_name = chosen.get("name")
-                    except Exception:  # noqa: BLE001
-                        pass
+                    except Exception as exc:  # noqa: BLE001
+                        logger.debug("video requests: target library resolution failed: %s", exc)
                 if not lib_name:
                     lib_name = "Movies" if kind == "movie" else "TV Shows"
             r["target_library_id"] = lib_id

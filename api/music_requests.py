@@ -212,8 +212,8 @@ def _music_quality_label(db=None) -> str:
             profiles = db.list_quality_profiles() or []
             if profiles and isinstance(profiles[0], dict) and profiles[0].get("name"):
                 return str(profiles[0]["name"])
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("audio requests: list_quality_profiles failed: %s", exc)
     try:
         from core.settings import config_manager
         qp = config_manager.get("quality_profile") or {}
@@ -221,8 +221,8 @@ def _music_quality_label(db=None) -> str:
             name = qp.get("name") or qp.get("preset")
             if name:
                 return str(name)
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("audio requests: quality_profile config lookup failed: %s", exc)
     return "Default"
 
 
