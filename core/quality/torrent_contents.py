@@ -96,6 +96,22 @@ def torrent_info_hash(payload: Optional[bytes]) -> Optional[str]:
     return None
 
 
+def torrent_is_private(payload: Optional[bytes]) -> bool:
+    """True when the .torrent says ``private=1`` in its info dict (a private
+    tracker's torrent). those trackers count a partial download as a hit and
+    run, so such a torrent is never narrowed to some of its files. False when
+    it can't be read: nothing to go on, and the pick only saves disk."""
+    if not payload or not isinstance(payload, (bytes, bytearray)) or len(payload) > MAX_TORRENT_BYTES:
+        return False
+    try:
+        meta, _ = _decode(bytes(payload), 0)
+    except Exception as e:
+        logger.debug("could not decode .torrent: %s", e)
+        return False
+    info = meta.get(b'info') if isinstance(meta, dict) else None
+    return isinstance(info, dict) and info.get(b'private') == 1
+
+
 def torrent_file_entries(payload: Optional[bytes]) -> Optional[List[Tuple[str, int]]]:
     """Every file inside a .torrent as ``(name, size_bytes)``, or None.
 

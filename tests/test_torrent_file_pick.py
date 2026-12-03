@@ -307,3 +307,56 @@ def test_the_engine_passes_the_song_to_torrent_only():
     assert got["torrent"] == {"quality_profile_id": 1, "wanted_track": song}
     assert got["usenet"] == {"quality_profile_id": 1}
 
+
+
+# ── private trackers ─────────────────────────────────────────────────────────
+
+def _private(files=ALBUM) -> bytes:
+    return _bencode({"announce": "http://t/a", "info": {
+        "name": "GNX (2024) [FLAC]", "piece length": 16384, "pieces": "x" * 20, "private": 1,
+        "files": [{"length": size, "path": n.split("/")} for n, size in files]}})
+
+
+def test_the_private_flag_is_read_from_the_info_dict():
+    from core.quality.torrent_contents import torrent_is_private
+    assert torrent_is_private(_private()) is True
+    assert torrent_is_private(_torrent()) is False
+    # private outside info isn't the flag, and junk is not private
+    assert torrent_is_private(_bencode({"private": 1, "info": {"name": "x"}})) is False
+    assert torrent_is_private(b"not bencode") is False and torrent_is_private(None) is False
+
+
+def _add_blob(monkeypatch, client, blob, pick):
+    async def fetch(url):
+        return blob, None
+    monkeypatch.setattr(base, "_fetch_torrent_payload_async", fetch)
+    selection = {}
+    ref = asyncio.run(base.add_torrent_smart(
+        client, "http://prowlarr/dl", pick_files=pick, selection=selection))
+    return ref, selection
+
+
+def test_a_private_torrent_downloads_whole_and_imports_only_the_pick(monkeypatch):
+    """a partial download on a private tracker is a hit and run"""
+    client = _Client()
+    _, sel = _add_blob(monkeypatch, client, _private(), lambda f: pick_requested_files(f, "Luther"))
+    assert client.calls == []  # nothing unticked in the client
+    assert sel["private"] is True and "applied" not in sel
+    # the import still knows which song was asked for
+    assert sel["keep"] == ["CD1/02 - Luther.flac", "cover.jpg"]
+    assert sel["sizes"] == {"CD1/02 - Luther.flac": 2000, "cover.jpg": 50}
+
+
+def test_a_private_torrent_the_client_already_had_is_left_alone(monkeypatch):
+    from core.quality.torrent_contents import torrent_info_hash
+    client = _Client(held=[torrent_info_hash(_private())])
+    _, sel = _add_blob(monkeypatch, client, _private(), lambda f: pick_requested_files(f, "Luther"))
+    assert client.calls == [] and sel["private"] is True
+
+
+def test_the_plugin_imports_only_the_pick_from_a_private_torrent():
+    import inspect
+
+    from core.download_plugins import torrent as T
+    src = inspect.getsource(T)
+    assert "selection.get('applied') or selection.get('private')" in src

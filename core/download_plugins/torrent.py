@@ -474,7 +474,9 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
             if not cancelled:
                 row['torrent_hash'] = torrent_hash
                 row['state'] = 'InProgress, Downloading'
-                if selection.get('applied') and selection.get('keep'):
+                # narrowed in the client, or a private torrent downloaded
+                # whole: either way only the picked files are imported
+                if selection.get('keep') and (selection.get('applied') or selection.get('private')):
                     row['picked_files'] = dict(selection.get('sizes') or {})
         if cancelled:
             # review 5 W2-WC-5: cancelled while the add was in flight, so the
