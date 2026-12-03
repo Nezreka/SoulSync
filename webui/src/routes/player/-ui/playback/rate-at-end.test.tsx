@@ -52,6 +52,7 @@ vi.mock('@/app/api-client', () => ({
 }));
 
 import { FINISHED_EVENT } from '../../-engine/browser';
+import { PROMPT_FADE_MS, PROMPT_LIFE_MS, resetPromptLives } from '../ratings/prompt-life';
 import { askedAtEnd, rateMoment, resetAskedAtEnd } from '../ratings/rate-at-end';
 import { RatePromptHost } from '../ratings/rate-prompt';
 import { EndScreen } from './end-screen';
@@ -105,6 +106,7 @@ const prompts = () => api.post.mock.calls.filter((c) => c[0] === 'player/ratings
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   resetAskedAtEnd();
+  resetPromptLives();
   setActiveWatchPartyId(null);
   Object.values(engine).forEach((f) => f.mockClear());
   server.social = { enabled: true, prefs: { rate_prompt: true } };
@@ -293,6 +295,51 @@ describe('how was it?', () => {
     view.rerender(ui(episode({ position: 1330 })));
     expect(screen.queryByText(/Up next/)).toBeNull();
     expect(await screen.findByText('How was Pilot?')).toBeTruthy();
+  });
+});
+
+describe('30 seconds, then "not now"', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('fades after 30 seconds nobody used it and is not asked again at the end', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const view = render(ui(state()));
+    expect(await screen.findByText('How was Heat?')).toBeTruthy();
+    await act(async () => vi.advanceTimersByTime(PROMPT_LIFE_MS - 1_000));
+    expect(screen.getByText('How was Heat?')).toBeTruthy();
+    await act(async () => vi.advanceTimersByTime(1_000 + PROMPT_FADE_MS + 50));
+    expect(screen.queryByText('How was Heat?')).toBeNull();
+    // it ends: still "not now" for this one, and the server isn't asked again
+    view.rerender(ui(state({ position: 1400, status: 'ended' })));
+    await act(async () => vi.advanceTimersByTime(200));
+    expect(screen.queryByText('How was Heat?')).toBeNull();
+    expect(screen.queryByText(/You gave it/)).toBeNull();
+    expect(prompts()).toHaveLength(1);
+  });
+
+  it('the pointer on it holds it; it carries on from where it was', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(ui(state()));
+    await screen.findByText('How was Heat?');
+    const strip = screen.getByRole('group');
+    await act(async () => vi.advanceTimersByTime(20_000));
+    fireEvent.pointerEnter(strip);
+    await act(async () => vi.advanceTimersByTime(60_000));
+    expect(screen.getByText('How was Heat?')).toBeTruthy();
+    fireEvent.pointerLeave(strip);
+    await act(async () => vi.advanceTimersByTime(8_000));
+    expect(screen.getByText('How was Heat?')).toBeTruthy();
+    await act(async () => vi.advanceTimersByTime(2_500 + PROMPT_FADE_MS));
+    expect(screen.queryByText('How was Heat?')).toBeNull();
+  });
+
+  it('never goes from under the focus on its stars', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(ui(state()));
+    await screen.findByText('How was Heat?');
+    act(() => screen.getByRole('slider', { name: 'Rate Heat' }).focus());
+    await act(async () => vi.advanceTimersByTime(PROMPT_LIFE_MS * 3));
+    expect(screen.getByRole('slider', { name: 'Rate Heat' })).toBe(document.activeElement);
   });
 });
 

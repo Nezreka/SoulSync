@@ -11,7 +11,8 @@
  * a profile that can't rate, or "Don't ask me".
  *
  * a title asked here is noted, so the corner card (rate-prompt.tsx) doesn't
- * ask again when it finishes.
+ * ask again when it finishes. it lives 30 seconds unless someone's using it
+ * (prompt-life.ts); running out counts as "not now" for that title.
  */
 
 import { useQuery } from '@tanstack/react-query';
@@ -24,6 +25,7 @@ import { creditsStart } from '../../-engine/timeline';
 import { socialQuery } from '../../-player.api';
 import { PlayerLink } from '../kit';
 import { useActiveWatchPartyId } from '../playback/party-reactions';
+import { usePromptLife } from './prompt-life';
 import { rateEdits, ratingQuery, starsText } from './ratings-api';
 import r from './ratings.module.css';
 import { StarPicker } from './stars';
@@ -35,6 +37,8 @@ export const END_KINDS: ReadonlySet<string> = new Set(['movie', 'episode']);
 const askedHere = new Set<string>();
 /** titles the server said yes to: a yes holds even when the end asks again */
 const saidYes = new Set<string>();
+/** ran out with nobody using it: "not now", not asked again this sitting */
+const timedOut = new Set<string>();
 
 /** the end screen asked about this one: the corner card stays out of it */
 export function askedAtEnd(kind: string, id: string): boolean {
@@ -45,6 +49,7 @@ export function askedAtEnd(kind: string, id: string): boolean {
 export function resetAskedAtEnd() {
   askedHere.clear();
   saidYes.clear();
+  timedOut.clear();
 }
 
 /**
@@ -131,7 +136,14 @@ export function RateAtEnd({ state, small }: { state: PlayerState; small?: boolea
   useEffect(() => {
     if (changing) starsBox.current?.querySelector<HTMLElement>('[role=slider]')?.focus();
   }, [changing]);
-  if (!item || !mode) return null;
+  const key = `${kind}:${id}`;
+  const [, gone] = useState(0);
+  const showing = !!item && !!mode && !timedOut.has(key);
+  const life = usePromptLife(showing ? key : null, () => {
+    timedOut.add(key);
+    gone((n) => n + 1);
+  });
+  if (!item || !mode || !showing) return null;
   const pick = (v: number | null) => {
     if (!v) return;
     setJustRated(true);
@@ -145,7 +157,13 @@ export function RateAtEnd({ state, small }: { state: PlayerState; small?: boolea
       </PlayerLink>
     ) : null;
   return (
-    <div className={r.endRate} data-small={small ? 'true' : undefined} role="group">
+    <div
+      className={r.endRate}
+      data-small={small ? 'true' : undefined}
+      data-leaving={life.leaving ? 'true' : undefined}
+      role="group"
+      {...life.handlers}
+    >
       {stars && !asking && !changing ? (
         <button
           type="button"

@@ -546,6 +546,14 @@
   font-size: calc(var(--u) * 0.78);
 }
 
+/* ran out with nobody using it: it fades, then it's gone */
+.endRate[data-leaving='true'],
+.prompt[data-leaving='true'] {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 400ms ease;
+}
+
 .endAsk {
   overflow: hidden;
   max-width: calc(var(--u) * 16);

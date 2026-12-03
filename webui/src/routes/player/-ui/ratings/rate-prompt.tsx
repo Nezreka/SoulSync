@@ -1,10 +1,11 @@
 /**
  * "rate it?": a small card in the corner after a film, an episode, a book
  * or a whole album was played through. never a modal, never in the way:
- * it goes by itself, "Not now" closes it, "Don't ask me" turns it off for
- * good (Settings, Reactions and sharing, puts it back). the server decides
- * whether to ask (played through, not rated yet, once per title, the guest
- * never), so every screen asks the same way.
+ * it fades by itself after 30 seconds nobody's using it (prompt-life.ts),
+ * "Not now" closes it, "Don't ask me" turns it off for good (Settings,
+ * Reactions and sharing, puts it back). the server decides whether to ask
+ * (played through, not rated yet, once per title, the guest never), so
+ * every screen asks the same way.
  */
 
 import { useQueryClient } from '@tanstack/react-query';
@@ -18,15 +19,13 @@ import { remoteImage } from '../../-lib/images';
 import { saveSocialPrefs, socialQuery } from '../../-player.api';
 import { PlayerLink } from '../kit';
 import { notifyError } from '../notice';
+import { usePromptLife } from './prompt-life';
 import { askedAtEnd } from './rate-at-end';
 import { rateEdits, starsText } from './ratings-api';
 import r from './ratings.module.css';
 import { StarPicker } from './stars';
 import { Thumb } from './thumb';
 import { invalidateRatings } from './title-rating';
-
-/** a card nobody touched goes after this long */
-export const PROMPT_MS = 25_000;
 
 const ASK_KINDS = new Set(['movie', 'episode', 'audiobook', 'podcast_episode', 'youtube']);
 
@@ -124,9 +123,14 @@ export function RatePromptHost() {
   useEffect(() => {
     setRated(null);
     stopTimer();
-    if (asked) timer.current = window.setTimeout(() => showRatePrompt(null), PROMPT_MS);
     return stopTimer;
   }, [asked]);
+  // 30 seconds unless someone's using it; running out is "not now" (the
+  // server asks once per title, so it won't come back for this one)
+  const life = usePromptLife(
+    asked && rated === null ? `${asked.item_type}:${asked.item_id}` : null,
+    () => showRatePrompt(null),
+  );
 
   if (!asked) return null;
   const art = remoteImage(asked.artwork, 'card');
@@ -163,8 +167,8 @@ export function RatePromptHost() {
       role="status"
       aria-live="polite"
       aria-label={`Rate ${asked.title}`}
-      onPointerEnter={stopTimer}
-      onFocus={stopTimer}
+      data-leaving={life.leaving ? 'true' : undefined}
+      {...life.handlers}
     >
       <Thumb className={r.promptArt} src={art} />
       <div className={r.promptText}>
