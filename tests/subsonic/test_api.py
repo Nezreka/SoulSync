@@ -804,3 +804,47 @@ def test_jukebox_is_not_offered_with_the_generic_code_2412(env):
     err = body(call("jukeboxControl", creds, action="status"))["error"]
     assert err["code"] == 0 and "Jukebox" in err["message"]
     assert body(call("getUser", creds))["user"]["jukeboxRole"] is False
+
+
+def test_a_compilation_song_is_its_performers_and_opens_them(env):
+    """a various artists album's song: artistId and artists are the song's own
+    credits, and getArtist on that performer opens the albums they're on"""
+    pid, _ = env.profile()
+    creds = key(env.app(pid))
+    va = env._x("INSERT INTO lib2_artists (name) VALUES (?)", ("Various Artists %s" % env.tag,))
+    singer = env._x("INSERT INTO lib2_artists (name) VALUES (?)", ("Singer %s" % env.tag,))
+    guest = env._x("INSERT INTO lib2_artists (name) VALUES (?)", ("Guest %s" % env.tag,))
+    env.lib2["lib2_artists"] += [va, singer, guest]
+    comp = env._x("INSERT INTO lib2_albums (primary_artist_id, title, year, album_type) VALUES (?, ?, 2001, 'compilation')",
+                  (va, "Hits %s" % env.tag))
+    env.lib2["lib2_albums"].append(comp)
+    tid, _ = env.track("Song %s" % env.tag, album=comp)
+    env._x("UPDATE lib2_tracks SET track_artist = ? WHERE id = ?", ("Singer %s feat. Guest" % env.tag, tid))
+    env._x("INSERT INTO lib2_track_artists (track_id, artist_id, role, position) VALUES (?, ?, 'featured', 1)",
+           (tid, guest))
+    env._x("INSERT INTO lib2_track_artists (track_id, artist_id, role, position) VALUES (?, ?, 'primary', 0)",
+           (tid, singer))
+    try:
+        song = body(call("getSong", creds, id=L.sid(L.TRACK, tid)))["song"]
+        assert song["artistId"] == L.sid(L.ARTIST, singer)
+        assert [a["id"] for a in song["artists"]] == [L.sid(L.ARTIST, singer), L.sid(L.ARTIST, guest)]
+        assert song["albumId"] == L.sid(L.ALBUM, comp)
+        # the performer opens, with the compilation they're on
+        artist = body(call("getArtist", creds, id=L.sid(L.ARTIST, singer)))["artist"]
+        assert [a["id"] for a in artist["album"]] == [L.sid(L.ALBUM, comp)]
+        assert artist["albumCount"] == 1 and artist["roles"] == ["artist"]
+        # someone on no album this profile sees is still not found
+        nobody = env._x("INSERT INTO lib2_artists (name) VALUES (?)", ("Nobody %s" % env.tag,))
+        env.lib2["lib2_artists"].append(nobody)
+        assert body(call("getArtist", creds, id=L.sid(L.ARTIST, nobody)))["error"]["code"] == 70
+    finally:
+        env._x("DELETE FROM lib2_track_artists WHERE track_id = ?", (tid,))
+
+
+def test_a_plain_album_song_still_names_its_album_artist(env):
+    pid, _ = env.profile()
+    creds = key(env.app(pid))
+    tid, album = env.track("Plain %s" % env.tag)
+    song = body(call("getSong", creds, id=L.sid(L.TRACK, tid)))["song"]
+    assert song["artistId"] is not None and len(song["artists"]) == 1
+    assert song["artists"][0]["id"] == song["artistId"]
