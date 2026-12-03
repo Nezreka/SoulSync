@@ -179,6 +179,8 @@ export function useAdventurousness(initial: number): AdventurousnessController {
           await Promise.all([
             queryClient.refetchQueries({ queryKey: ['discover', 'listening-recs'] }),
             queryClient.refetchQueries({ queryKey: ['discover', 'similar-artists'] }),
+            // further out: the dial sets its reach too
+            queryClient.refetchQueries({ queryKey: ['discover', 'further-out'] }),
           ]);
         } catch {
           if (mine !== revision.current) return;

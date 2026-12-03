@@ -604,6 +604,15 @@ function isPageAllowed(pageId) {
         if (!ap) return true;
         return ap.includes('library') || ap.includes('search');
     }
+    // the music release calendar reads the library's catalogue and opens its
+    // pages, so it goes with the library
+    if (normalizedPageId === 'releases') return isPageAllowed('library');
+    // the charts page goes with discover (its shelf lives there)
+    if (normalizedPageId === 'charts') return isPageAllowed('discover');
+    // shows near you go with discover too (concerts are discovery)
+    if (normalizedPageId === 'shows') return isPageAllowed('discover');
+    // music news goes with discover too (its shelf and the inbox live there)
+    if (normalizedPageId === 'news') return isPageAllowed('discover');
     if (normalizedPageId === 'label-detail') {
         const ap = normalizeProfilePageList(currentProfile.allowed_pages);
         if (!ap) return true;
@@ -805,8 +814,18 @@ async function submitLogin() {
 }
 
 async function soulsyncLogout() {
-    try { await fetch('/api/auth/logout', { method: 'POST' }); } catch (e) { /* reload anyway */ }
-    window.location.reload();
+    let next = null;
+    try {
+        const res = await fetch('/api/auth/logout', { method: 'POST' });
+        const data = await res.json().catch(() => ({}));
+        // signing out at the auth proxy or the oidc provider too, so it
+        // doesn't sign this browser straight back in
+        if (data && typeof data.logout_url === 'string' && /^(https?:\/\/|\/(?!\/))/i.test(data.logout_url)) {
+            next = data.logout_url;
+        }
+    } catch (e) { /* reload anyway */ }
+    if (next) window.location.assign(next);
+    else window.location.reload();
 }
 
 function showLoginRecovery() {
@@ -1058,6 +1077,7 @@ function pfNoDownloads(p) { return !!p && !p.is_admin && (p.can_download === fal
 // carry id/name/avatar/is_admin/has_pin/has_password, so everything past
 // that is optional.
 function profileMetaLine(p) {
+    if (p.is_guest) return 'Watch and listen';
     const bits = [];
     if (pfIsOwner(p)) bits.push('Owner');
     else if (p.is_admin) bits.push('Admin');
@@ -1362,8 +1382,10 @@ function showProfilePicker(profiles, canCancel = false) {
 
     grid.innerHTML = '';
     pfPickerNote('');
-    // a turned-off profile is only there for admins, dimmed, to turn back on
-    _pfProfilesCache.filter(p => !p.disabled || isAdmin).forEach(p => {
+    // a turned-off profile is only there for admins, dimmed, to turn back on.
+    // the Guest is always the last tile
+    _pfProfilesCache.filter(p => !p.disabled || isAdmin)
+        .sort((a, b) => (a.is_guest ? 1 : 0) - (b.is_guest ? 1 : 0)).forEach(p => {
         const meta = p.disabled ? 'Off' : profileMetaLine(p);
         const isCurrent = !!(currentProfile && currentProfile.id === p.id);
         const tile = pfEl('button', {
@@ -1445,6 +1467,13 @@ async function handleProfileClick(profile, profileCount = 0) {
     // the server says no to a turned-off profile (admins still get in)
     if (profile.disabled && !profile.is_admin) {
         pfPickerNote('This profile is turned off');
+        return;
+    }
+    if (profile.is_guest) {
+        // never a pin or password: the admin turning it on was the yes
+        const ok = await selectProfile(profile.id);
+        if (ok) window.location.reload();
+        else pfPickerNote('Guest is turned off');
         return;
     }
     if (profileLoginMode && currentProfile) {
@@ -2116,8 +2145,16 @@ function _pfSidesOf(p) {
 }
 
 function _pfRoleLine(p) {
+    if (p.is_guest) return 'Built-in';
     if (pfIsOwner(p)) return 'Owner';
     return p.is_admin ? 'Admin' : 'Member';
+}
+
+// the Guest's card: who it's for, and that it leaves no trace
+function isOffGuestWords(p) {
+    return p.disabled
+        ? 'Off. Turn it on to let people without a profile watch and listen.'
+        : 'For people without a profile. Watches and listens, records nothing, no PIN.';
 }
 
 function _pfSummary(p, loginMode) {
@@ -2309,7 +2346,9 @@ function _pfManageCard(p, loginMode) {
     const isSelf = me.id === p.id;
     // profile 1 is only ever changed by itself
     const canEdit = !pfIsOwner(p) || pfIsOwner(me);
-    const summary = _pfSummary(p, loginMode && !p.is_admin);
+    const summary = p.is_guest
+        ? { text: isOffGuestWords(p) }
+        : _pfSummary(p, loginMode && !p.is_admin);
     const isOff = !!p.disabled;
     const role = pfEl('span', { class: 'pf-card-role' }, [
         _pfRoleLine(p),
@@ -2334,15 +2373,16 @@ function _pfManageCard(p, loginMode) {
 
     const items = [];
     if (canEdit) items.push({ label: 'Edit', icon: PF_ICONS.edit, run: () => openProfileEditor({ mode: isSelf ? 'self' : 'edit', profile: p }) });
-    if (!isSelf && !pfIsOwner(p) && p.has_pin) items.push({ label: 'Reset PIN', run: () => resetProfilePin(p) });
-    if (!isSelf && !p.is_admin) items.push({ label: p.has_password ? 'Change login password' : 'Set login password', run: () => openProfilePasswordModal(p) });
+    if (!isSelf && !pfIsOwner(p) && p.has_pin && !p.is_guest) items.push({ label: 'Reset PIN', run: () => resetProfilePin(p) });
+    if (!isSelf && !p.is_admin && !p.is_guest) items.push({ label: p.has_password ? 'Change login password' : 'Set login password', run: () => openProfilePasswordModal(p) });
     items.push({ label: 'Devices', icon: PF_ICONS.devices, run: () => openProfileDevices(p) });
     if (canEdit) items.push({ label: isSelf ? 'Sign out other devices' : 'Sign out everywhere', icon: PF_ICONS.signout, run: () => signOutProfileEverywhere(p) });
     // the owner and yourself can't be turned off: that would lock the door
     if (!isSelf && !pfIsOwner(p)) {
         items.push({ label: isOff ? 'Turn back on' : 'Turn off', icon: PF_ICONS.power, run: () => setProfileDisabled(p, !isOff) });
     }
-    if (!isSelf && !pfIsOwner(p)) {
+    // the Guest is turned off, never deleted
+    if (!isSelf && !pfIsOwner(p) && !p.is_guest) {
         if (items.length) items.push('sep');
         items.push({ label: 'Delete', danger: true, run: () => deleteProfile(p) });
     }
@@ -3045,7 +3085,9 @@ function pfLimitsLine(p) {
 // the switches worth showing a profile with these sides and pages. mirrors
 // ui_features.offered so the list follows the form before it's saved
 function pfFeaturesOffered(features, sides, allowedPages) {
-    return (features || []).filter(f => {
+    const out = (features || []).filter(f => {
+        // charts and news ride on discover's permission, checked below
+        if (f.parent) return true;
         // a video-only profile can't hide its only side
         if (f.id === 'video' && sides === 'video') return false;
         const pages = f.pages.filter(pg => sides === 'both' || profilePageSide(pg) === sides);
@@ -3054,6 +3096,8 @@ function pfFeaturesOffered(features, sides, allowedPages) {
         if (Array.isArray(allowedPages) && pages.length && !pages.some(pg => allowedPages.includes(pg))) return false;
         return true;
     }).map(f => f.id);
+    const parentOf = Object.fromEntries((features || []).filter(f => f.parent).map(f => [f.id, f.parent]));
+    return out.filter(id => !parentOf[id] || out.includes(parentOf[id]));
 }
 
 // "Simple, locked" / "Everything" / "3 parts hidden"
@@ -3092,15 +3136,18 @@ function pfFeatureChooser(payload, fst, { offered = null, lockTitle = 'Lock it',
         (payload.groups || []).forEach(group => {
             const rows = (payload.features || []).filter(f => f.group === group.id
                 && (!shown || shown.includes(f.id))
-                // the video side's own switches mean nothing while it's off
-                && !(f.group === 'video' && fst.off.includes('video')));
+                // the video side's own switches mean nothing while it's off,
+                // same for charts and news while discover is
+                && !(f.group === 'video' && fst.off.includes('video'))
+                && !(f.parent && fst.off.includes(f.parent)));
             if (!rows.length) return;
             box.append(pfEl('div', { class: 'pf-pages-group', text: group.label }));
             box.append(pfEl('div', { class: 'pf-group' }, rows.map(f => pfSwitch({
                 title: f.label, desc: f.desc, checked: !fst.off.includes(f.id),
                 onChange: (on) => {
                     fst.off = on ? fst.off.filter(x => x !== f.id) : fst.off.concat(f.id);
-                    changed(f.id === 'video');
+                    // a parent's switch redraws, its children come and go with it
+                    changed(f.id === 'video' || (payload.features || []).some(c => c.parent === f.id));
                 },
             }).row)));
         });

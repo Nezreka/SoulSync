@@ -14,6 +14,14 @@ import { FeaturePicker, reachable } from './feature-picker';
 
 const FEATURES = [
   { id: 'discover', label: 'Discover', desc: 'Picks.', group: 'music', pages: ['discover'] },
+  {
+    id: 'charts',
+    label: 'Charts',
+    desc: 'Top songs.',
+    group: 'music',
+    pages: ['charts'],
+    parent: 'discover',
+  },
   { id: 'music_videos', label: 'Music videos', desc: 'Videos.', group: 'music', pages: [] },
   { id: 'podcasts', label: 'Podcasts', desc: 'Shows.', group: 'more', pages: ['podcasts'] },
   { id: 'video', label: 'Movies & TV', desc: 'Video.', group: 'more', pages: ['video-dashboard'] },
@@ -129,6 +137,15 @@ describe('the feature picker', () => {
     fireEvent.click(switchFor('Tools'));
     await screen.findByText(/didn't save/);
     expect(switchFor('Tools')).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('offers charts only while discover is on, it lives under discover', async () => {
+    await openPicker();
+    expect(switchFor('Charts')).toBeInTheDocument();
+    fireEvent.click(switchFor('Discover'));
+    await waitFor(() => expect(screen.queryByRole('switch', { name: 'Charts' })).toBeNull());
+    fireEvent.click(switchFor('Discover'));
+    await screen.findByRole('switch', { name: 'Charts' });
   });
 
   it("offers the video side's own switches only while the side is on", async () => {

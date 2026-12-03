@@ -29,9 +29,11 @@ import {
   type LimitKind,
   requestLimit,
 } from '@/platform/shell/my-permissions-core';
+import { confirmThenGo } from '@/platform/step-up';
 import { appURL } from '@/platform/url-base';
 
 import { escapeHtml, toast } from './html';
+import { type MyKeys, makeKey, myKeysSection, revokeKey } from './my-api-keys';
 import { PERMS_CHANGED_EVENT, getMyPermissions, loadMyPermissions } from './my-permissions';
 
 type ServiceId = 'spotify' | 'tidal' | 'listenbrainz' | 'lastfm';
@@ -216,6 +218,9 @@ const _ma: {
   features: { requestable: { key: string; label: string }[]; pending: string[] } | null;
   open: string | null;
   poll: ReturnType<typeof setTimeout> | null;
+  /** your own api keys, and a key just made (shown once) */
+  keys: MyKeys | null;
+  madeKey: string | null;
 } = {
   data: null,
   server: null,
@@ -229,6 +234,8 @@ const _ma: {
   features: null,
   open: null,
   poll: null,
+  keys: null,
+  madeKey: null,
 };
 
 function _maProfile(): { id: number; name: string; color: string; avatar: string } {
@@ -351,15 +358,18 @@ async function _maJson<T>(url: string): Promise<T | null> {
 }
 
 async function _maLoad(): Promise<void> {
-  const [data, server, oidc, scrobbling, weather, privacy] = await Promise.all([
+  const [data, server, oidc, scrobbling, weather, privacy, keys] = await Promise.all([
     _maJson<MaConnections>('/api/profiles/me/connections'),
     _maLoadServer(),
     _maJson<OidcStatus>('/api/profiles/me/oidc'),
     _maJson<MaScrobbling>('/api/profiles/me/scrobbling'),
     _maJson<MaWeather>('/api/weather'),
     _maJson<MaPrivacy>('/api/profiles/me/listening-privacy'),
+    _maJson<MyKeys>('/api/profiles/me/api-keys'),
     _maLoadCanDo(),
   ]);
+  _ma.keys = keys;
+  _ma.madeKey = null;
   _ma.data = data || { connections: {}, is_admin: false };
   _ma.server = server;
   _ma.oidc = oidc;
@@ -544,7 +554,7 @@ function _maRender(): void {
   const body = document.getElementById('ma-body');
   if (!body || !_ma.data) return;
   if (_ma.data.is_admin) {
-    body.innerHTML = `<div class="ma-empty">Your accounts are the app's own. They're set up in Settings.</div>${_maPrivacySection()}${_maSignInSection()}`;
+    body.innerHTML = `<div class="ma-empty">Your accounts are the app's own. They're set up in Settings.</div>${_maPrivacySection()}${_maSignInSection()}${myKeysSection(_ma.keys, _ma.madeKey)}`;
     return;
   }
   body.innerHTML = `
@@ -561,6 +571,7 @@ function _maRender(): void {
     ${_maPrivacySection()}
     ${_maWeatherSection()}
     ${_maSignInSection()}
+    ${myKeysSection(_ma.keys, _ma.madeKey)}
     <p class="ma-foot">The app's own accounts are set up by the admin in Settings. Anything you change here only affects you.</p>`;
   for (const s of ['listenbrainz', 'lastfm'] as const) _maPaintImport(s);
   const focus = body.querySelector<HTMLElement>('.ma-row.is-open input, .ma-row.is-open select');
@@ -1289,10 +1300,17 @@ function _maOnClick(e: Event): void {
     case 'oidc-connect':
       // a page navigation: the provider sends the browser back here after.
       // appURL: location.assign gets no sub-path from url-base.js
-      window.location.assign(appURL(OIDC_CONNECT_URL));
+      // connecting asks you to confirm it's you first (src/shell/step-up.ts)
+      void confirmThenGo(appURL(OIDC_CONNECT_URL));
       break;
     case 'oidc-disconnect':
       void _maServerCall('/api/profiles/me/oidc', 'DELETE', null, 'Disconnected');
+      break;
+    case 'key-make':
+      void _maMakeKey();
+      break;
+    case 'key-revoke':
+      void _maRevokeKey(id);
       break;
     case 'plex-unlink':
       void _maServerCall(
@@ -1520,6 +1538,38 @@ export async function disconnectMyAccount(serviceId: string): Promise<void> {
   } catch {
     toast('Disconnect failed', 'error');
   }
+}
+
+async function _maReloadKeys(): Promise<void> {
+  _ma.keys = await _maJson<MyKeys>('/api/profiles/me/api-keys');
+  _maRender();
+}
+
+async function _maMakeKey(): Promise<void> {
+  const label = _maValue('ma-key-label');
+  const scope = _maValue('ma-key-scope');
+  if (!scope) return;
+  const raw = await makeKey(label, scope, toast);
+  if (!raw) return;
+  _ma.madeKey = raw;
+  await _maReloadKeys();
+  document.getElementById('ma-key-made')?.focus();
+}
+
+async function _maRevokeKey(id: string): Promise<void> {
+  if (!id) return;
+  const ok =
+    typeof window.showConfirmDialog === 'function'
+      ? await window.showConfirmDialog({
+          title: 'Revoke this key?',
+          message: 'Anything using it stops working right away.',
+          confirmText: 'Revoke',
+          destructive: true,
+        })
+      : true;
+  if (!ok || !(await revokeKey(id, toast))) return;
+  _ma.madeKey = null;
+  await _maReloadKeys();
 }
 
 async function _maSyncNow(service: 'listenbrainz' | 'lastfm'): Promise<void> {

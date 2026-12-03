@@ -23,6 +23,9 @@ ALLOWED_ITEM_TYPES = frozenset({
     "audiobook",
     "music_video",
     "commercial",
+    # reported from a title page, not while playing: no file of its own
+    "show",
+    "season",
 })
 
 ALLOWED_CATEGORIES = frozenset({
@@ -67,13 +70,13 @@ def _ensure(db) -> None:
         conn.commit()
 
 
-def _resolve_file_path(item_type: str, item_id: str) -> str:
+def _resolve_file_path(item_type: str, item_id: str, part: Any = None) -> str:
     """where the admin should look: the file on disk, or which kind of source.
     a relayed or external url is never stored: a media server's carries its
     token (?api_key=, ?X-Plex-Token=), and this row goes back to the reporter."""
     try:
         from core.player.playable import resolve
-        src = resolve(item_type, item_id, None)
+        src = resolve(item_type, item_id, part)
         if src.mode == "file" and src.path:
             return str(src.path)[:1000]
         return f"({src.mode} stream)" if src.mode else ""
@@ -121,6 +124,7 @@ def create_issue(
     category: str = "playback",
     note: str = "",
     position_sec: int = 0,
+    part: Any = None,
 ) -> Dict[str, Any]:
     _ensure(db)
     itype = str(item_type or "").strip().lower()
@@ -134,7 +138,9 @@ def create_issue(
     clean_sub = str(subtitle or "").strip()[:240]
     clean_note = str(note or "").strip()[:1000]
     pos = max(0, int(position_sec or 0))
-    file_path = _resolve_file_path(itype, iid)
+    # which copy: a title with several files says which one, else the main one
+    copy = str(part).strip()[:40] if part not in (None, "") else None
+    file_path = _resolve_file_path(itype, iid, copy)
     now = int(time.time())
     with db._get_connection() as conn:
         cur = conn.execute(

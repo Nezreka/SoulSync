@@ -100,6 +100,35 @@
     "success": true,
     "codes": []
   },
+  "/api/devices/remote-access": {
+    "success": true,
+    "verdict": {
+      "state": "blocked",
+      "title": "No, not from outside your home",
+      "words": "Your internet provider shares one public address between many homes (CGNAT).",
+      "reasons": [{ "id": "cgnat", "words": "CGNAT" }],
+      "via": []
+    },
+    "router": { "ip": "100.72.18.4", "method": "upnp", "kind": "cgnat" },
+    "public_ip": "81.2.69.160",
+    "upnp": { "enabled": false, "active": false, "internal_port": 8443 },
+    "tailscale": {
+      "state": "missing",
+      "ips": [],
+      "dns_name": "",
+      "source": "none",
+      "cli": false,
+      "peers": [],
+      "peer_count": 0,
+      "urls": []
+    },
+    "tunnel": { "url": "", "check": null },
+    "require_login": false,
+    "env": { "docker": true, "os": "linux" },
+    "web_port": 8008,
+    "tls_port": 8443,
+    "probe": null
+  },
   "/api/devices/server": {
     "success": true,
     "lookup_id": "ae0396a668c30000000000000000000000000000000000000000000000000000",
@@ -3707,6 +3736,56 @@
   "/api/profiles/me/server-library": {
     "navidrome_username": "listener",
     "success": true
+  },
+  "/api/download-clients/routing": {
+    "libraries": [
+      {
+        "key": "music",
+        "media_type": "music",
+        "name": "Music",
+        "overrides": {}
+      },
+      {
+        "key": "audiobooks",
+        "media_type": "audiobooks",
+        "name": "Audiobooks",
+        "overrides": {}
+      },
+      {
+        "key": "video_library:2",
+        "media_type": "video",
+        "name": "Movies 4K",
+        "overrides": {
+          "torrent_client_id": "deluge-4k"
+        }
+      }
+    ],
+    "success": true,
+    "torrent": [
+      {
+        "id": "default",
+        "is_default": true,
+        "name": "Default (qbittorrent)",
+        "type": "qbittorrent",
+        "url": "http://qbit:8080"
+      },
+      {
+        "id": "deluge-4k",
+        "is_default": false,
+        "name": "4K Deluge",
+        "type": "deluge",
+        "url": "http://deluge:8112"
+      }
+    ],
+    "usenet": [
+      {
+        "id": "default",
+        "is_default": true,
+        "name": "Default (sabnzbd)",
+        "type": "sabnzbd",
+        "url": "http://sab:8080"
+      }
+    ]
   },
   "/api/prowlarr/indexers": {
     "indexers": [

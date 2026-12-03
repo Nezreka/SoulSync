@@ -306,6 +306,29 @@ def _json_file_links(conn):
     return links
 
 
+def warm_finding_links(conn):
+    """build the file -> finding map now, before the caller writes anything.
+    rebuilt inside a write transaction it parsed every pending finding with
+    the write lock held: 7-10 s per file under the folder watcher on dec 2."""
+    try:
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE name='repair_findings'").fetchone():
+            _json_file_links(conn)
+    except Exception:  # noqa: BLE001 - the reader builds it later if this can't
+        logging.getLogger(__name__).debug('warming finding links failed', exc_info=True)
+
+
+def same_validation(a, b):
+    """two validation results say the same thing. ``checked_at`` is when, not
+    what, so a rescan that found nothing new doesn't rewrite the row for it"""
+    def _strip(value):
+        if isinstance(value, dict):
+            return {k: _strip(v) for k, v in value.items() if k != 'checked_at'}
+        if isinstance(value, list):
+            return [_strip(v) for v in value]
+        return value
+    return _strip(a) == _strip(b)
+
+
 def _note_own_finding(conn, finding_id, file_id):
     """Keep the links cache current across a finding this module just wrote.
 
@@ -497,14 +520,20 @@ def persist_validation(conn, file_id, validation):
         elif issues:
             required = finding['details'].get('required_fields') or [k for k, v in (finding['details']['validation'].get('checks') or {}).items() if v in ('missing', 'mismatch')]
             details = {**finding['details'], 'validation': validation, 'required_fields': sorted(set(required) | set(issues))}
+            encoded = json.dumps(details)
+            if same_validation(json.loads(encoded), finding['details']):
+                continue  # nothing new: no write, no lock
             conn.execute('UPDATE repair_findings SET details_json=?, updated_at=CURRENT_TIMESTAMP WHERE id=?',
-                         (json.dumps(details), finding['id']))  # merge: keeps diff, manual flags, owner
+                         (encoded, finding['id']))  # merge: keeps diff, manual flags, owner
     for finding in findings:
         if finding in current or finding.get('file_path') != file['path']:
             continue
         if finding_verified(conn, finding, [file]):
             conn.execute("UPDATE repair_findings SET status='resolved', user_action='validated', "
                          "resolved_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP WHERE id=?", (finding['id'],))
+    from core.library.read_only import skips_finding
+    if issues and skips_finding('library_retag', file['path']):
+        issues = {}   # a read-only folder: a re-tag can never be applied there
     if issues and not current and not any(f['finding_type'] == 'library_retag' for f in findings) and conn.execute("SELECT 1 FROM sqlite_master WHERE name='repair_findings'").fetchone():
         dismissed = conn.execute("SELECT 1 FROM repair_findings WHERE finding_type='library_retag' AND file_path=? AND status='dismissed'", (file['path'],)).fetchone()
         if not dismissed:
@@ -644,6 +673,22 @@ def _tag_now_matches(tags, key, wanted) -> bool:
         return False
 
 
+def _no_cover_to_give(conn, file) -> bool:
+    """the file's album has no stored picture and no cover picked by hand,
+    so a re-tag has no cover to embed or write next to it"""
+    if conn is None or not file.get('track_id'):
+        return False
+    try:
+        row = conn.execute("SELECT al.id, al.image_url FROM lib2_tracks t JOIN lib2_albums al ON al.id = t.album_id "
+                           "WHERE t.id=?", (int(file['track_id']),)).fetchone()
+        if not row or str(row[1] or '').strip():
+            return False
+        from core.library2.artwork import manual_art_override_url
+        return not manual_art_override_url(conn, 'album', int(row[0]))
+    except Exception:  # noqa: BLE001 - not sure: the finding stays open
+        return False
+
+
 def finding_verified(conn, finding, files):
     """Only close a supported issue on positive evidence, never on a skipped read."""
     kind = finding['finding_type']
@@ -675,6 +720,11 @@ def finding_verified(conn, finding, files):
                     # way, by what is in the file now.
                     if not _tag_now_matches(tags, k, _diff_rows(details)[k].get('db_value')):
                         return False
+                    continue
+                if state == 'missing' and k in ('cover', 'artwork_sidecar') and _no_cover_to_give(conn, file):
+                    # #2383: the album has no picture anywhere (its link was
+                    # dead and nothing replaced it): nothing to write, so the
+                    # row can't hold the finding open
                     continue
                 if state not in ('correct', 'not_required', 'differs'):
                     return False

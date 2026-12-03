@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import tempfile
+import time
 from typing import Callable, Optional
 
 _WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
@@ -46,11 +47,109 @@ def _probe_writable(folder: str) -> bool:
         return False
 
 
+def _runs_as() -> Optional[tuple]:
+    """(uid, gid) soulsync runs as, None where there's no such thing (windows)"""
+    try:
+        return os.getuid(), os.getgid()
+    except AttributeError:
+        return None
+
+
+def _owner(path: str) -> Optional[tuple]:
+    try:
+        st = os.stat(path)
+        return st.st_uid, st.st_gid
+    except (OSError, AttributeError):
+        return None
+
+
+def _can_change(st, uid: int, gid: int) -> bool:
+    """write bits only, no probe: whether this user may change the entry"""
+    if uid == 0:
+        return True
+    if st.st_uid == uid:
+        return bool(st.st_mode & 0o200)
+    if st.st_gid == gid:
+        return bool(st.st_mode & 0o020)
+    return bool(st.st_mode & 0o002)
+
+
+# the check runs as someone types a path, so the look is small and remembered
+SAMPLE_ENTRIES = 2000      # files and folders looked at inside a folder
+SAMPLE_SECONDS = 0.75
+CACHE_SECONDS = 120.0
+_stuck_cache: dict = {}
+
+
+def stuck_files(folder: str, who: tuple, *, limit: int = SAMPLE_ENTRIES,
+                seconds: float = SAMPLE_SECONDS, clock=time.monotonic) -> Optional[dict]:
+    """files and folders inside ``folder`` soulsync can't change (another
+    owner, no write bit), from a capped look: a library half owned by root
+    lets soulsync write new albums but fails every retag, move and delete on
+    the old ones. None when everything looked at is fine"""
+    uid, gid = who
+    deadline = clock() + seconds
+    looked = stuck = 0
+    owners: dict = {}
+    example = ""
+    full_stop = False
+    try:
+        for root, dirs, files in os.walk(folder):
+            dirs[:] = [d for d in dirs if not d.startswith(".")]
+            for name in dirs + files:
+                if looked >= limit or clock() > deadline:
+                    full_stop = True
+                    break
+                looked += 1
+                full = os.path.join(root, name)
+                try:
+                    st = os.lstat(full)
+                except OSError:
+                    continue
+                if _can_change(st, uid, gid):
+                    continue
+                stuck += 1
+                key = (st.st_uid, st.st_gid)
+                owners[key] = owners.get(key, 0) + 1
+                if not example:
+                    example = full
+            if full_stop:
+                break
+    except OSError:
+        return None
+    if not stuck:
+        return None
+    top = max(owners, key=owners.get)
+    return {"count": stuck, "looked": looked, "owner": "%s:%s" % top, "example": example,
+            "partial": full_stop}
+
+
+def cached_stuck_files(folder: str, who: tuple, *, clock=time.monotonic) -> Optional[dict]:
+    key = (folder, who)
+    hit = _stuck_cache.get(key)
+    if hit and clock() - hit[0] < CACHE_SECONDS:
+        return hit[1]
+    found = stuck_files(folder, who)
+    if len(_stuck_cache) > 64:
+        _stuck_cache.clear()
+    _stuck_cache[key] = (clock(), found)
+    return found
+
+
+def _owner_label(owner: Optional[tuple]) -> str:
+    if not owner:
+        return "another user"
+    return "%s:%s%s" % (owner[0], owner[1], " (root)" if owner[0] == 0 else "")
+
+
 def check_path(path: str, *, docker: bool,
                isdir: Callable[[str], bool] = os.path.isdir,
                exists: Callable[[str], bool] = os.path.exists,
                writable: Callable[[str], bool] = _probe_writable,
-               disk_usage: Callable[[str], object] = shutil.disk_usage) -> dict:
+               disk_usage: Callable[[str], object] = shutil.disk_usage,
+               runs_as: Callable[[], Optional[tuple]] = _runs_as,
+               owner_of: Callable[[str], Optional[tuple]] = _owner,
+               scan_stuck: Optional[Callable[[str, tuple], Optional[dict]]] = cached_stuck_files) -> dict:
     """{state, message, free_bytes, resolved}. state is ok, create (missing but
     its parent is writable, soulsync makes it on first use) or problem"""
     raw = (path or "").strip()
@@ -81,11 +180,16 @@ def check_path(path: str, *, docker: bool,
 
     if isdir(resolved):
         out["free_bytes"] = free(resolved)
+        who = runs_as()
         if not writable(resolved):
-            out["message"] = ("SoulSync can't write here. Check the folder's owner, "
-                              "or PUID and PGID in Docker")
+            out["message"] = _cant_write(who, owner_of(resolved), docker)
             return out
         out["state"] = "ok"
+        if who is not None and scan_stuck is not None:
+            stuck = scan_stuck(resolved, who)
+            if stuck:
+                out["stuck"] = stuck
+                out["note"] = _stuck_note(stuck, who)
         return out
 
     parent = _nearest_existing_parent(resolved, isdir)
@@ -98,6 +202,29 @@ def check_path(path: str, *, docker: bool,
     out["state"] = "create"
     out["message"] = "Doesn't exist yet. SoulSync creates it on first use"
     return out
+
+
+def _cant_write(who: Optional[tuple], owner: Optional[tuple], docker: bool) -> str:
+    if who is None or owner is None:
+        return ("SoulSync can't write here. Check the folder's owner, "
+                "or PUID and PGID in Docker")
+    me = "%s:%s" % who
+    chown = "sudo chown -R %s <the folder on the host>" % me
+    if docker and owner[0] != 0:
+        fix = "set PUID=%s and PGID=%s in Docker, or run %s" % (owner[0], owner[1], chown)
+    else:
+        fix = "run %s" % chown
+    return ("SoulSync runs as %s and this folder belongs to %s, so it can't write here. "
+            "To fix it, %s" % (me, _owner_label(owner), fix))
+
+
+def _stuck_note(stuck: dict, who: tuple) -> str:
+    me = "%s:%s" % who
+    owner = tuple(int(x) for x in stuck["owner"].split(":"))
+    count = "%s%s" % (stuck["count"], "+" if stuck.get("partial") else "")
+    return ("%s files or folders in here belong to %s and SoulSync (%s) can't change them, "
+            "so retagging, moving or deleting them fails. To fix it, run sudo chown -R %s "
+            "<the folder on the host>" % (count, _owner_label(owner), me, me))
 
 
 def _unescape_mount(field: str) -> str:

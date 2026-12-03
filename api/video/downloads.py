@@ -949,6 +949,34 @@ def _evaluate_hits(raw, profile, scope, want_season, want_episode, blocked=None,
     return out
 
 
+def _manual_results(raw, profile, scope, want_season, want_episode, body) -> dict:
+    """a manual search's results, without the releases that are named for
+    another title (#2399).
+
+    an indexer answering a season search casts a wide net: a tvsearch it can't
+    match by id comes back with any show's season 1. those were listed as
+    rejects, with this show's "you have 9 of 12" on them, and read like the
+    shows you searched before. a release for another title is never this one,
+    so it's left out and counted. typing the name a release uses in the box
+    makes it a name for this title (#2234), so it shows again."""
+    raw = list(raw or [])
+    other = 0
+    if body.get("tmdb_id") and not body.get("basic"):
+        from core.video.quality_eval import names_other_title
+        from core.video.release_parse import parse_release
+        want, year = _want_titles(body), body.get("year")
+        kept = []
+        for hit in raw:
+            if names_other_title(parse_release(_parse_text(hit)), want, year):
+                other += 1
+            else:
+                kept.append(hit)
+        raw = kept
+    return {"results": _evaluate_hits(raw, profile, scope, want_season, want_episode,
+                                      **_judge_kwargs(body, scope)),
+            "other_titles": other}
+
+
 def _same_show(download, title, media_id=None, media_source=None, year=None) -> bool:
     """is this download for the show being grabbed? a title is not a show: the
     office (2005) in flight made every episode of the office (2001) read as
@@ -1924,8 +1952,7 @@ def register_routes(bp):
             raw = mock_search(scope, title, year=body.get("year"), season=want_season,
                               episode=want_episode, season_end=season_end, source=source)
         payload = {"scope": scope, "live": live, "queries": queries,
-                   "results": _evaluate_hits(raw, profile, scope, want_season, want_episode,
-                                             **_judge_kwargs(body, scope))}
+                   **_manual_results(raw, profile, scope, want_season, want_episode, body)}
         # One half of the lane was down but the other answered: show the results
         # AND say what is missing, rather than silently returning a short list.
         if partial_note:
@@ -1972,8 +1999,7 @@ def register_routes(bp):
             if eres.get("error"):
                 return jsonify({"queries": queries, "error": "EXT.to: " + str(eres["error"])})
             return jsonify({"id": None, "live": True, "complete": True, "queries": queries,
-                            "results": _evaluate_hits(eres["hits"], profile, scope, want_season, want_episode,
-                                                      **_judge_kwargs(body, scope))})
+                            **_manual_results(eres["hits"], profile, scope, want_season, want_episode, body)})
         if source in ("torrent", "usenet"):
             # Prowlarr is synchronous — like the old mock, results come back in one shot
             # (no polling id), so the client renders immediately. Shares the lane
@@ -1984,8 +2010,7 @@ def register_routes(bp):
             if hard_error:
                 return jsonify({"queries": queries, "error": hard_error})
             out = {"id": None, "live": True, "complete": True, "queries": queries,
-                   "results": _evaluate_hits(hits, profile, scope, want_season, want_episode,
-                                             **_judge_kwargs(body, scope))}
+                   **_manual_results(hits, profile, scope, want_season, want_episode, body)}
             if note:
                 out["note"] = note
             return jsonify(out)
@@ -1999,8 +2024,7 @@ def register_routes(bp):
         raw = mock_search(scope, title, year=body.get("year"), season=want_season,
                           episode=want_episode, season_end=season_end, source=source)
         return jsonify({"id": None, "live": False, "complete": True, "queries": queries,
-                        "results": _evaluate_hits(raw, profile, scope, want_season, want_episode,
-                                                  **_judge_kwargs(body, scope))})
+                        **_manual_results(raw, profile, scope, want_season, want_episode, body)})
 
     @bp.route("/downloads/search/poll", methods=["GET"])
     def video_downloads_search_poll():
@@ -2019,8 +2043,7 @@ def register_routes(bp):
         profile, _pid = _profile_for_request(get_video_db(), args)
         polled = poll_search(sid)
         return jsonify({"live": True, "total_files": polled["total_files"],
-                        "results": _evaluate_hits(polled["hits"], profile, scope, want_season, want_episode,
-                                                  **_judge_kwargs(args, scope))})
+                        **_manual_results(polled["hits"], profile, scope, want_season, want_episode, args)})
 
     @bp.route("/downloads/grab", methods=["POST"])
     def video_downloads_grab():
@@ -2118,14 +2141,15 @@ def register_routes(bp):
             # torrent / usenet — hand the magnet/NZB to the SHARED download client; the monitor
             # tracks progress + completion by client_ref. No Soulseek-style alternate requery.
             from core.video.client_grab import grab
-            from core.video.libraries import client_category
-            # the category / label of the library it files into (#2029)
-            cat = client_category(db, target, source)
-            res = grab(source, body.get("download_url"),
-                       fallback_magnet=body.get("magnet_uri"), **({"category": cat} if cat else {}))
+            from core.video.libraries import client_routing
+            # the client instance, save path and category of the library it
+            # files into (#2029, #2336)
+            route = client_routing(db, target, body.get("kind"), source)
+            res = grab(source, body.get("download_url"), fallback_magnet=body.get("magnet_uri"),
+                       **{k: route[k] for k in ("category", "save_path", "client_id") if route.get(k)})
             if not res.get("ok"):
                 return jsonify({"ok": False, "error": res.get("error") or "The download client refused it."}), 502
-            dl_id = _add_client_row(db, common, body, source, res["ref"])
+            dl_id = _add_client_row(db, common, body, source, res["ref"], route)
         _grab_started(common, ctx, source)
         ensure_started(get_video_db)
         return jsonify({"ok": True, "id": dl_id})
@@ -2163,11 +2187,15 @@ def register_routes(bp):
                 common["video_library_id"] = vlib
         return common, ctx
 
-    def _add_client_row(db, common, body, source, client_ref):
+    def _add_client_row(db, common, body, source, client_ref, route=None):
         """A torrent / usenet row: the monitor tracks progress and completion by
-        client_ref. No Soulseek-style alternate requery."""
+        client_ref (on the client instance in ``route``, #2336). No
+        Soulseek-style alternate requery."""
         import json as _json
+        route = route or {}
         return db.add_video_download({**common, "source": source,
+                                      "client_id": route.get("client_id"),
+                                      "routing_key": route.get("routing_key"),
                                       "username": body.get("username"),   # indexer name (display only)
                                       # the id is the stable key, that's what the seeding
                                       # sweep looks this tracker's seed goal up by
@@ -2544,7 +2572,8 @@ def register_routes(bp):
             # the client kept downloading a cancelled grab to the end, and
             # nothing would ever import it. unfinished, so its files go too
             from core.video.client_grab import remove as remove_client_job
-            remove_client_job(dl.get("source"), dl.get("client_ref"), delete_files=True)
+            remove_client_job(dl.get("source"), dl.get("client_ref"), delete_files=True,
+                              client_id=dl.get("client_id"))
         else:
             cancel_download(dl.get("username"), dl.get("filename"))   # best-effort; mark regardless
         import time
@@ -2633,7 +2662,8 @@ def register_routes(bp):
                 if dl.get("source") in ("torrent", "usenet") and dl.get("client_ref"):
                     try:
                         from core.video.client_grab import remove as remove_client_job
-                        remove_client_job(dl.get("source"), dl.get("client_ref"), delete_files=True)
+                        remove_client_job(dl.get("source"), dl.get("client_ref"), delete_files=True,
+                                          client_id=dl.get("client_id"))
                     except Exception:
                         pass
                 dest = str(dl.get("dest_path") or "").strip()

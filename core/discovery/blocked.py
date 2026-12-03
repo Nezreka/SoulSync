@@ -52,10 +52,17 @@ class BlockedArtists:
     names: frozenset = frozenset()
     ids: Dict[str, frozenset] = field(default_factory=dict)
     works: frozenset = frozenset()
+    # blocked genres (normalized, core/discovery/genre_blocks), and the genres
+    # of the artists in the payload being filtered (filled per response)
+    genres: frozenset = frozenset()
+    artist_genres: Dict[str, set] = field(default_factory=dict)
+    # where an artist not primed is looked up (one indexed query, cached)
+    database: Any = field(default=None, repr=False, compare=False)
 
     @property
     def is_empty(self) -> bool:
-        return not self.names and not any(self.ids.values()) and not self.works
+        return (not self.names and not any(self.ids.values()) and not self.works
+                and not self.genres)
 
     @classmethod
     def load(cls, database, profile_id) -> 'BlockedArtists':
@@ -71,12 +78,13 @@ class BlockedArtists:
         except Exception as exc:  # noqa: BLE001 - never take a page down
             logger.warning("blocklist read failed, serving unfiltered: %s", exc)
         from core.discovery.feedback import Taste
+        from core.discovery.genre_blocks import blocked_terms
         taste = Taste.load(database, profile_id)
         names |= taste.snoozed_artists
         for source, snoozed in taste.snoozed_artist_ids.items():
             ids.setdefault(source, set()).update(snoozed)
         return cls(frozenset(names), {k: frozenset(v) for k, v in ids.items()},
-                   taste.snoozed_works)
+                   taste.snoozed_works, blocked_terms(database, profile_id), {}, database)
 
     def fingerprint(self) -> str:
         """Changes whenever the blocks do: a stored generation keyed on it
@@ -84,7 +92,7 @@ class BlockedArtists:
         import hashlib
         parts = sorted(self.names) + sorted(
             f"{source}:{i}" for source, ids in self.ids.items() for i in ids) + sorted(
-            f"w:{a}>{t}" for a, t in self.works)
+            f"w:{a}>{t}" for a, t in self.works) + sorted(f"g:{g}" for g in self.genres)
         return hashlib.sha1("\n".join(parts).encode("utf-8")).hexdigest()[:16]
 
     def blocks_name(self, name: Any) -> bool:
@@ -131,6 +139,92 @@ class BlockedArtists:
         return False
 
 
+    def blocks_genre(self, item: Any, work: bool = False) -> bool:
+        """An artist or a work of a blocked genre: its own genres, or its
+        artists'. Music you own never goes (a genre block shapes what's
+        suggested, not your library)."""
+        if not self.genres or not isinstance(item, dict):
+            return False
+        from core.discovery.genre_blocks import is_owned, item_genres, matches
+        if is_owned(item):
+            return False
+        genres = set(item_genres(item))
+        for name in _item_artist_names(item, work):
+            genres |= self.genres_of(name)
+        return any(matches(term, g) for term in self.genres for g in genres)
+
+    def genres_of(self, name: str) -> set:
+        """An artist's genres: primed for the page, else looked up once."""
+        key = name.casefold()
+        if key not in self.artist_genres and self.database is not None:
+            from core.discovery.genre_blocks import artist_genres
+            try:
+                self.artist_genres.update(artist_genres(self.database, [name]))
+            except Exception as exc:  # noqa: BLE001 - unknown genres: not blocked
+                logger.debug("artist genre lookup failed for %r: %s", name, exc)
+            self.artist_genres.setdefault(key, set())
+        return self.artist_genres.get(key, set())
+
+    def prime(self, names: Iterable[str]) -> None:
+        """Look up many artists' genres in one go (a page, a mix's pool)."""
+        if not self.genres or self.database is None:
+            return
+        todo = [n for n in names if isinstance(n, str) and n.strip()
+                and n.casefold() not in self.artist_genres]
+        if not todo:
+            return
+        from core.discovery.genre_blocks import artist_genres
+        try:
+            self.artist_genres.update(artist_genres(self.database, todo))
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("artist genre lookup failed: %s", exc)
+
+    def hides(self, item: Any) -> bool:
+        """A suggested track or album that must not be shown: a blocked or
+        snoozed artist or work, or a blocked genre."""
+        return self.blocks_work(item) or self.blocks_genre(item, work=True)
+
+
+def _item_artist_names(item: dict, work: bool = False) -> Iterable[str]:
+    """Every artist name an item names: itself (an artist card) or its
+    artists (a track or album, whose own name is its title)."""
+    if not work:
+        for key in _ARTIST_NAME_KEYS:
+            if isinstance(item.get(key), str) and item.get(key).strip():
+                yield item[key]
+        return
+    for artist in _work_artists(item):
+        if isinstance(artist, str):
+            yield artist
+        elif isinstance(artist, dict):
+            name = artist.get('artist_name') or artist.get('name')
+            if isinstance(name, str) and name.strip():
+                yield name
+
+
+def payload_artist_names(payload: Any, spec: Dict[str, str]) -> List[str]:
+    """The artist names in the lists ``spec`` filters: the ones whose genres
+    a genre block needs."""
+    names: List[str] = []
+    if not isinstance(payload, dict):
+        return names
+    for path, kind in spec.items():
+        if kind == NAMES:
+            continue
+        for container, key, _owner in _walk(payload, path.split('.')):
+            for item in container.get(key) or []:
+                if isinstance(item, dict):
+                    names.extend(_item_artist_names(item, kind == WORKS))
+    return names
+
+
+def prime_genres(blocked: 'BlockedArtists', payload: Any, spec: Dict[str, str]) -> None:
+    """Look up the genres of the payload's artists, for a profile with
+    blocked genres (indexed queries for the names on the page)."""
+    if blocked.genres:
+        blocked.prime(payload_artist_names(payload, spec))
+
+
 def _work_artists(item: dict) -> Iterable[Any]:
     for key in _WORK_ARTIST_KEYS:
         value = item.get(key)
@@ -162,7 +256,8 @@ def _hide_graph(payload: dict, key: str, blocked: BlockedArtists) -> int:
     if not isinstance(nodes, list):
         return 0
     gone = {n.get('id') for n in nodes
-            if isinstance(n, dict) and n.get('type') != 'center' and blocked.blocks_artist(n)}
+            if isinstance(n, dict) and n.get('type') != 'center'
+            and (blocked.blocks_artist(n) or blocked.blocks_genre(n))}
     if not gone:
         return 0
     payload[key] = [n for n in nodes if not (isinstance(n, dict) and n.get('id') in gone)]
@@ -225,8 +320,8 @@ def hide_blocked(payload: Any, spec: Dict[str, str], blocked: BlockedArtists,
             top_level_removed += gone
             continue
         test: Callable[[Any], bool] = {
-            ARTISTS: blocked.blocks_artist,
-            WORKS: blocked.blocks_work,
+            ARTISTS: lambda i: blocked.blocks_artist(i) or blocked.blocks_genre(i),
+            WORKS: blocked.hides,
             NAMES: blocked.blocks_artist,  # plain names, or {name, id} dicts
         }[kind]
         if not holiday_off and _holiday_path(path, kind):
@@ -310,6 +405,7 @@ def _filter_response(response, spec, holiday=True):
     if blocked.is_empty and season is None:
         return response
     payload = body.get_json(silent=True)
+    prime_genres(blocked, payload, spec)
     if hide_blocked(payload, spec, blocked, season):
         body.set_data(json.dumps(payload))
     return response

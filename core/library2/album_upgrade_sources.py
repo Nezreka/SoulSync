@@ -68,6 +68,9 @@ def enabled_sources(config_get: Callable[..., Any]) -> List[str]:
     if mode == "hybrid":
         order = config_get("download_source.hybrid_order", None) or [
             config_get("download_source.hybrid_primary", "")]
+        # a whole album: the album order, when one is set
+        from core.downloads.source_policy import album_source_order
+        order = album_source_order(order, config_get)
     else:
         order = [mode]
     out: List[str] = []

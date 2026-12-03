@@ -892,6 +892,8 @@ CREATE TABLE IF NOT EXISTS collection_definitions (
     window_start     TEXT,                            -- seasonal window 'MM-DD' (with window_end):
     window_end       TEXT,                            --   in-window syncs; out-of-window removes ours
     collection_mode  TEXT,                            -- Plex library behavior: default|hide|hideItems|showItems (NULL = leave alone)
+    show_on_home     INTEGER,                         -- its own row on the player home (NULL = the default, core/player/collections.placement)
+    show_in_guide    INTEGER,                         -- a live channel in the tv guide (NULL = the default)
     created_at       TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at       TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -920,6 +922,21 @@ CREATE TABLE IF NOT EXISTS collection_sync (
     members_sig    TEXT,                             -- signature of resolved members + settings
     member_count   INTEGER NOT NULL DEFAULT 0,
     synced_at      TEXT
+);
+
+-- what each collection holds in the library, resolved ahead of time for the
+-- player. home used to resolve 400 collections on the request (list ones fetch
+-- a remote chart) inside a 12s budget, so only the first few ever made it.
+-- the nightly sync and a background refresh write here, the player only reads.
+CREATE TABLE IF NOT EXISTS collection_members (
+    definition_id  INTEGER PRIMARY KEY REFERENCES collection_definitions(id) ON DELETE CASCADE,
+    media_type     TEXT NOT NULL DEFAULT 'movie',
+    member_ids     TEXT NOT NULL DEFAULT '[]',       -- library ids (movies.id / shows.id), resolve order
+    missing        INTEGER NOT NULL DEFAULT 0,       -- list members not in the library
+    def_updated_at TEXT,                             -- the definition's updated_at this was resolved from
+    library_sig    TEXT,                             -- the library's shape when resolved (smart ones redo on change)
+    error          TEXT,                             -- last resolve error (the members kept are the last good ones)
+    resolved_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 -- ── Library Maintenance: jobs & findings (mirrors the music repair standard) ──
@@ -1350,6 +1367,18 @@ CREATE TABLE IF NOT EXISTS video_title_freshness (
     source      TEXT NOT NULL,            -- server | metadata | ratings
     checked_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (kind, item_id, source)
+);
+
+-- the names a title is known by, for the library's display title (#2367):
+-- the original-language one and each country's. filled from tmdb in the
+-- background; the server's own title stays in movies/shows.title
+CREATE TABLE IF NOT EXISTS video_title_names (
+    kind        TEXT NOT NULL,            -- movie | show
+    tmdb_id     INTEGER NOT NULL,
+    original    TEXT,
+    regional    TEXT,                     -- JSON {"FR": ["Dragons", ...]}
+    fetched_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (kind, tmdb_id)
 );
 
 -- ── Shelf Life ──

@@ -78,7 +78,11 @@ describe('CoverArtSheet', () => {
     expect(img).toHaveAttribute('src', '/api/mirrored-playlists/3/cover-art/preview?v=1');
     expect(screen.getByText('Made from synthwave, electronic, dreamy, 1980s')).toBeInTheDocument();
     expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
-    expect(JSON.parse(calls[0].body ?? '{}')).toEqual({ attempt: 0, show_name: true });
+    expect(JSON.parse(calls[0].body ?? '{}')).toEqual({
+      attempt: 0,
+      show_name: true,
+      style: 'local',
+    });
   });
 
   it('strict mode still makes only one: a second free call inside 45s is refused', async () => {
@@ -146,10 +150,32 @@ describe('CoverArtSheet', () => {
     expect(calls.some((c) => c.url.endsWith('/apply'))).toBe(false);
   });
 
-  it('the free tier wait is a countdown on the button, not a dead end', async () => {
-    mockFetch({ [GEN]: [PREVIEW] });
+  it('the album art cover comes at once, with no wait and no mark', async () => {
+    mockFetch({ [GEN]: [{ ...PREVIEW, body: { ...PREVIEW.body, style: 'local' } }] });
     renderSheet();
     await screen.findByAltText('Generated cover preview');
+    expect(screen.getByRole('button', { name: 'From the album art' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByRole('button', { name: 'Try another' })).toBeEnabled();
+    expect(screen.queryByText(/Free images carry a small Pollinations mark/)).toBeNull();
+  });
+
+  it('the free tier wait is a countdown on the button, not a dead end', async () => {
+    const calls = mockFetch({
+      [GEN]: [PREVIEW, { ...PREVIEW, body: { ...PREVIEW.body, style: 'ai' } }],
+    });
+    renderSheet();
+    await screen.findByAltText('Generated cover preview');
+    fireEvent.click(screen.getByRole('button', { name: 'AI image' }));
+    await waitFor(() =>
+      expect(calls.filter((c) => `${c.method} ${c.url}` === GEN)).toHaveLength(2),
+    );
+    expect(
+      JSON.parse(calls.filter((c) => `${c.method} ${c.url}` === GEN)[1].body ?? '{}').style,
+    ).toBe('ai');
+    await screen.findByRole('button', { name: /Try another in \d+s/ });
     const again = screen.getByRole('button', { name: /Try another in \d+s/ });
     expect(again).toBeDisabled();
     expect(screen.getByText(/Free images carry a small Pollinations mark/)).toBeInTheDocument();
@@ -195,7 +221,11 @@ describe('CoverArtSheet', () => {
     renderSheet();
     await screen.findByAltText('Generated cover preview');
     expect(screen.getByRole('switch', { name: 'Show name on cover' })).toBeChecked();
-    expect(JSON.parse(calls[0].body ?? '{}')).toEqual({ attempt: 0, show_name: true });
+    expect(JSON.parse(calls[0].body ?? '{}')).toEqual({
+      attempt: 0,
+      show_name: true,
+      style: 'local',
+    });
   });
 
   it('flipping show name redraws the same image instead of making a new one', async () => {
@@ -239,7 +269,11 @@ describe('CoverArtSheet', () => {
       expect(calls.filter((c) => `${c.method} ${c.url}` === GEN)).toHaveLength(2),
     );
     const second = calls.filter((c) => `${c.method} ${c.url}` === GEN)[1];
-    expect(JSON.parse(second.body ?? '{}')).toEqual({ attempt: 1, show_name: false });
+    expect(JSON.parse(second.body ?? '{}')).toEqual({
+      attempt: 1,
+      show_name: false,
+      style: 'local',
+    });
   });
 
   it('a failed redraw puts the switch back and says why', async () => {

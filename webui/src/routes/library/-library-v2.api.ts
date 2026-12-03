@@ -3238,3 +3238,28 @@ export async function setLibraryV2Holiday(
     'Could not save holiday music',
   );
 }
+
+// ── the original cover, kept when one is first picked (core/library/art_backup.py) ──
+
+export type ArtKind = 'album' | 'artist';
+
+export async function fetchArtOriginal(kind: ArtKind, id: number): Promise<{ kept: boolean }> {
+  const data = await readJson<{ success?: boolean; kept?: boolean }>(
+    apiClient.get(`${kind}/${id}/art/original`),
+  );
+  return { kept: Boolean(data.kept) };
+}
+
+export async function revertArtToOriginal(
+  kind: ArtKind,
+  id: number,
+): Promise<{ restored: number; server_updated: boolean }> {
+  const data = await readJson<{
+    success?: boolean;
+    error?: string;
+    restored?: number;
+    server_updated?: boolean;
+  }>(apiClient.post(`${kind}/${id}/art/revert`, { throwHttpErrors: false }));
+  if (!data.success) throw new Error(data.error || "Couldn't put the original back");
+  return { restored: data.restored ?? 0, server_updated: Boolean(data.server_updated) };
+}

@@ -191,7 +191,10 @@ function save(item: PlayItem, position: number, duration: number | null, finishe
       body: JSON.stringify({ item_type: item.type, item_id: item.id, meta }),
       keepalive: true,
       credentials: 'same-origin',
-    }).catch(() => undefined);
+    })
+      // saved as finished: now "rate it?" can ask (the server checks it was)
+      .then((res) => res.ok && announceFinished(item, []))
+      .catch(() => undefined);
     return;
   }
   const payload = progressPayload(item.type, item.id, position, duration, meta);
@@ -370,6 +373,7 @@ async function listened(item: PlayItem, duration: number | null): Promise<number
           album: item.parentTitle ?? '',
         },
         duration_ms: duration ? Math.round(duration * 1000) : 0,
+        ...(item.playlistId ? { context: { type: 'playlist', id: item.playlistId } } : {}),
       },
     })
     .json<{ play_id?: number | null }>();
@@ -378,6 +382,18 @@ async function listened(item: PlayItem, duration: number | null): Promise<number
 
 function counted(playId: number) {
   void apiClient.post('library/log-play/eligible', { json: { play_id: playId } }).catch(() => {});
+}
+
+/** the "rate it?" question (-ui/ratings/rate-prompt.tsx) listens for this */
+export const FINISHED_EVENT = 'soulsync-player-finished';
+
+function announceFinished(item: PlayItem, queue: readonly PlayItem[]) {
+  window.dispatchEvent(new CustomEvent(FINISHED_EVENT, { detail: { item, queue } }));
+}
+
+/** a song played to its end: its album may just have been listened through */
+function ended(item: PlayItem, queue: readonly PlayItem[]) {
+  if (item.type === 'track') announceFinished(item, queue);
 }
 
 export function browserDeps(): EngineDeps {
@@ -394,6 +410,7 @@ export function browserDeps(): EngineDeps {
     subtitle,
     saveSubtitleDelay,
     save,
+    ended,
     watched,
     listened,
     counted,

@@ -299,6 +299,13 @@ function AdminGetHelp() {
       <Label>Get help</Label>
       <List label="Get help">
         <Row
+          icon="pulse"
+          title="Problems"
+          sub="The log's errors grouped, and a prompt for an AI helper"
+          end="chev"
+          onClick={() => push({ view: 'problems' })}
+        />
+        <Row
           icon="bug"
           title="Report a problem"
           sub="With diagnostics you can read first, secrets removed"

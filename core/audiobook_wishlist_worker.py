@@ -248,6 +248,7 @@ def process_one(row: Dict[str, Any], db: Any = None, auto_grab: bool = True) -> 
                 # The wishlist row already holds everything the import needs, so
                 # nothing has to be asked of the catalogue again later.
                 book=book,
+                client_instance=str(result.get("client_instance") or ""),
             )
         if not ref:
             # "grabbed" hands the row to the download monitor. With no ref there

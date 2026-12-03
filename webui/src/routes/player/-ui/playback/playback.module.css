@@ -987,6 +987,79 @@ a.nowTitle:hover {
   cursor: pointer;
 }
 
+/* "Resumed at 42:10 · Start over", for a few seconds after a resume */
+.resumeChip {
+  position: absolute;
+  left: calc(var(--u) * 2);
+  bottom: calc(var(--u) * 9);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.8);
+  padding: calc(var(--u) * 0.45) calc(var(--u) * 0.5) calc(var(--u) * 0.45) calc(var(--u) * 1.1);
+  border: 1px solid var(--white-a15);
+  border-radius: var(--radius-pill);
+  background: var(--black-a80);
+  color: var(--pl-text-2);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  backdrop-filter: blur(14px);
+  animation: fullIn var(--dur-moderate) var(--pl-ease) both;
+}
+
+/* over the transport bar, for a book or a podcast */
+.resumeChip[data-place='bar'] {
+  bottom: calc(100% + var(--u) * 0.8);
+  left: calc(var(--u) * 1.2);
+}
+
+/* resume or start over, for a profile that asks every time */
+.askChoices {
+  display: grid;
+  gap: calc(var(--u) * 0.6);
+  padding-top: calc(var(--u) * 0.4);
+}
+
+.askChoice {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.7);
+  height: calc(var(--u) * 3);
+  padding: 0 calc(var(--u) * 1.2);
+  border: 1px solid var(--white-a12);
+  border-radius: var(--radius-pill);
+  background: var(--white-a06);
+  color: var(--pl-text);
+  font: inherit;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--pl-ease),
+    color var(--dur-fast) var(--pl-ease);
+}
+
+.askChoice svg {
+  width: calc(var(--u) * 1.1);
+  height: calc(var(--u) * 1.1);
+}
+
+.askChoice[data-primary='true'] {
+  border-color: transparent;
+  background: var(--pl-text);
+  color: var(--pl-bg);
+}
+
+.askChoice:hover,
+.askChoice:focus-visible {
+  background: var(--white-a16);
+}
+
+.askChoice[data-primary='true']:hover,
+.askChoice[data-primary='true']:focus-visible {
+  background: var(--white-a85);
+}
+
 /* skip markers on the seek bar: quiet accent bands */
 .seekSpan {
   position: absolute;
@@ -2127,6 +2200,72 @@ a.nowTitle:hover {
   font-weight: 800;
   letter-spacing: 0.06em;
   text-transform: uppercase;
+}
+
+/* the heat: where people reacted, a soft ridge sitting on the bar */
+.heat {
+  position: absolute;
+  right: 0;
+  bottom: 50%;
+  left: 0;
+  width: 100%;
+  height: calc(var(--u) * 2);
+  overflow: visible;
+  opacity: 0.8;
+  pointer-events: none;
+  transition: opacity var(--dur-moderate) ease;
+}
+
+.seek[data-size='small'] .heat {
+  height: calc(var(--u) * 0.9);
+}
+
+.seekTrack:hover .heat,
+.seekTrack:focus-visible .heat,
+.seekTrack[data-dragging='true'] .heat {
+  opacity: 1;
+}
+
+.heatTop {
+  stop-color: var(--accent-light);
+  stop-opacity: 0.8;
+}
+
+.heatBottom {
+  stop-color: var(--accent);
+  stop-opacity: 0.08;
+}
+
+.heatLine {
+  fill: none;
+  stroke: var(--accent-light);
+  stroke-opacity: 0.85;
+  stroke-width: 1.4;
+}
+
+/* the moments people reacted to most: an emoji over the ridge, click to jump */
+.peak {
+  position: absolute;
+  bottom: calc(50% + var(--u) * 1.9);
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  padding: calc(var(--u) * 0.15);
+  border: none;
+  border-radius: var(--radius-circle);
+  background: none;
+  cursor: pointer;
+  transform: translateX(-50%);
+  transform-origin: 50% 100%;
+  transition: transform var(--dur-fast) var(--pl-ease);
+}
+
+.peak:hover {
+  transform: translateX(-50%) scale(1.35);
+}
+
+.seek[data-size='small'] .peak {
+  display: none;
 }
 
 .markForm {

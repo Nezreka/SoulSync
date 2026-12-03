@@ -215,6 +215,12 @@ export const WatchlistIcon = () => (
   </Icon>
 );
 
+export const StarIcon = () => (
+  <Icon>
+    <path d="M12 3.2l2.7 5.6 6.1.8-4.5 4.2 1.2 6.1L12 17l-5.5 2.9 1.2-6.1-4.5-4.2 6.1-.8z" />
+  </Icon>
+);
+
 export const PlaylistIcon = () => (
   <Icon>
     <path d="M3 6h12M3 11h12M3 16h7" />
@@ -311,5 +317,31 @@ export const BellIcon = () => (
   <Icon>
     <path d="M6 9a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4S6 14 6 9" />
     <path d="M10 19a2 2 0 0 0 4 0" />
+  </Icon>
+);
+
+/** send to someone: a paper plane */
+export const SendIcon = () => (
+  <Icon>
+    <path d="M21 3 10.5 13.5" />
+    <path d="m21 3-6.5 18-4-7.5L3 9.5z" />
+  </Icon>
+);
+
+/** react: a smile with a plus */
+export const ReactIcon = () => (
+  <Icon>
+    <path d="M20.6 10.2A9 9 0 1 1 13.8 3.2" />
+    <path d="M8.5 14.5a4.5 4.5 0 0 0 7 0" />
+    <path d="M9 9.5h.01M15 9.5h.01" />
+    <path d="M19 2.5v5M16.5 5h5" />
+  </Icon>
+);
+
+/** reply: an arrow turning back */
+export const ReplyIcon = () => (
+  <Icon>
+    <path d="M9 14 4 9l5-5" />
+    <path d="M4 9h10.5A5.5 5.5 0 0 1 20 14.5V20" />
   </Icon>
 );

@@ -196,7 +196,7 @@ def may_cancel_download(owner_profile_id, actor_id, actor_is_admin: bool) -> boo
 
 # what anyone may see about another profile: enough to draw the picker card
 PUBLIC_PROFILE_FIELDS = ("id", "name", "avatar_color", "avatar_url", "is_admin",
-                         "has_pin", "has_password", "disabled")
+                         "has_pin", "has_password", "disabled", "is_guest")
 
 
 def profile_view_for(profile: Dict[str, Any], *, viewer_id, viewer_is_admin: bool) -> Dict[str, Any]:

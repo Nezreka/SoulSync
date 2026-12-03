@@ -133,7 +133,7 @@ def test_worker_emits_needs_attention_with_the_reason():
     cand = FolderCandidate(path='/s/x', name='x', audio_files=['/s/x/1.flac', '/s/x/2.flac'], folder_hash='h')
     w._emit_needs_attention(cand, 'pending_review', {'album_name': 'A', 'artist_name': 'B'}, '82% match', 0.82)
     assert emitted == [('import_needs_attention', {
-        'folder_name': 'x', 'status': 'pending_review', 'reason': '82% match',
+        'folder_name': 'x', 'path': '/s/x', 'status': 'pending_review', 'reason': '82% match',
         'album_name': 'A', 'artist': 'B', 'confidence': '82%', 'track_count': '2'})]
 
     w._automation_engine = None
@@ -145,7 +145,8 @@ def test_needs_attention_is_a_registered_trigger():
 
     trigger = next(t for t in TRIGGERS if t['type'] == 'import_needs_attention')
     assert trigger['available'] is True
-    assert set(trigger['variables']) == {'folder_name', 'status', 'reason', 'album_name', 'artist', 'confidence', 'track_count'}
+    assert set(trigger['variables']) == {'folder_name', 'path', 'status', 'reason', 'album_name', 'artist',
+                                         'confidence', 'track_count'}
 
 
 # ---- fingerprint on demand ----

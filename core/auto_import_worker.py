@@ -923,6 +923,7 @@ class AutoImportWorker:
             ident = identification or {}
             self._automation_engine.emit('import_needs_attention', {
                 'folder_name': candidate.name,
+                'path': str(getattr(candidate, 'path', '') or ''),
                 'status': status,
                 'reason': reason,
                 'album_name': ident.get('album_name') or '',
@@ -2701,10 +2702,13 @@ class AutoImportWorker:
             try:
                 # staged files with no owner breadcrumb are the install's
                 from core.automation.owners import owned
+                from core.notify.variables import import_vars
+                where = import_vars(reid_final_paths)
                 self._automation_engine.emit('import_completed', owned({
                     'track_count': str(processed),
                     'album_name': album_name,
                     'artist': artist_name,
+                    **where,
                 }, import_owners))
                 self._automation_engine.emit('batch_complete', owned({
                     'playlist_name': f'Import: {album_name}',
@@ -2712,6 +2716,7 @@ class AutoImportWorker:
                     'total_tracks': str(len(match_result.get('matches', []))),
                     'completed_tracks': str(processed),
                     'failed_tracks': str(len(errors)),
+                    **where,
                 }, import_owners))
             except Exception as e:
                 logger.debug("automation emit failed: %s", e)

@@ -87,6 +87,21 @@ export const RECOVERY_QUESTIONS = [
   'What was the make of your first car?',
 ];
 
+/** the built-in Guest profile (core/guest.py): on or off, never a password */
+type GuestProfile = { id: number; name: string; disabled: boolean };
+
+/** the house yes/no, or the browser's when the shell isn't there */
+async function ask(opts: {
+  title: string;
+  message: string;
+  confirmText: string;
+  cancelText: string;
+}) {
+  const dialog = window.showConfirmDialog;
+  if (typeof dialog === 'function') return dialog(opts);
+  return window.confirm(`${opts.title}\n\n${opts.message}`);
+}
+
 type AdminProfile = {
   has_pin?: boolean;
   has_password?: boolean;
@@ -116,7 +131,7 @@ const post = async (url: string, body: unknown) => {
 /** the admin's OIDC connect button, as the markup had it: the shell replaces
  *  it with the connection's status once it knows the admin (oidc-signin.ts) */
 const CONNECT_HTML =
-  '<button type="button" class="auth-button" onclick="window.location.assign(window.SoulSyncURL.resolve(\'/api/profiles/me/oidc-connect/start\'))">Connect my admin account</button>';
+  '<button type="button" class="auth-button" onclick="(window.SoulSyncStepUp ? window.SoulSyncStepUp.ensure() : Promise.resolve(true)).then(function (ok) { if (ok) window.location.assign(window.SoulSyncURL.resolve(\'/api/profiles/me/oidc-connect/start\')); })">Connect my admin account</button>';
 
 /** a security.* text field: shows what is typed, saves it trimmed (_cfgStr
  *  with trim), empty before the settings load */
@@ -139,6 +154,69 @@ function useTrimmedField(store: SettingsStore, key: string) {
 const CONNECT_BOX = { __html: CONNECT_HTML };
 const EMPTY_BOX = { __html: '' };
 
+type GroupRow = { group: string; template_id: number };
+
+/** the saved group-to-template list, junk rows dropped */
+export function groupRows(raw: unknown): GroupRow[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((r): r is GroupRow => !!r && typeof r === 'object')
+    .map((r) => ({ group: String(r.group ?? ''), template_id: Number(r.template_id) }))
+    .filter((r) => Number.isInteger(r.template_id));
+}
+
+/** a group name and the template a new proxy profile in it starts on */
+function GroupTemplates({
+  rows,
+  templates,
+  onChange,
+}: {
+  rows: GroupRow[];
+  templates: Array<{ id: number; name: string }>;
+  onChange: (rows: GroupRow[]) => void;
+}) {
+  const put = (i: number, row: GroupRow) => onChange(rows.map((r, j) => (j === i ? row : r)));
+  return (
+    <div id="security-auth-proxy-group-templates">
+      {rows.map((r, i) => (
+        <FieldLine wrap key={i}>
+          <TextField
+            mono
+            aria-label="Group"
+            placeholder="Group"
+            autoComplete="off"
+            value={r.group}
+            onChange={(event) => put(i, { ...r, group: event.target.value })}
+          />
+          <Select
+            aria-label="Template"
+            value={String(r.template_id)}
+            onChange={(event) => put(i, { ...r, template_id: Number(event.target.value) })}
+          >
+            {templates.map((t) => (
+              <option key={t.id} value={String(t.id)}>
+                {t.name}
+              </option>
+            ))}
+          </Select>
+          <Btn small kind="ghost" onClick={() => onChange(rows.filter((_, j) => j !== i))}>
+            Remove
+          </Btn>
+        </FieldLine>
+      ))}
+      <Btn
+        small
+        disabled={!templates.length}
+        onClick={() => onChange([...rows, { group: '', template_id: templates[0]?.id ?? 0 }])}
+      >
+        Add a group
+      </Btn>
+    </div>
+  );
+}
+
+export const STEP_UP_CHOICES = [5, 10, 15, 30, 60];
+
 export function SecurityView({ store }: { store: SettingsStore }) {
   const settings = useSettings(store);
   const loads = useLoads(store);
@@ -148,6 +226,7 @@ export function SecurityView({ store }: { store: SettingsStore }) {
 
   // ── who new sign-ups start as (#2166): a template under People ──
   const [signupTemplate, setSignupTemplate] = useState<string | null>(null);
+  const [templates, setTemplates] = useState<Array<{ id: number; name: string }>>([]);
   useEffect(() => {
     if (!loads) return;
     fetch('/api/permissions/templates')
@@ -161,6 +240,7 @@ export function SecurityView({ store }: { store: SettingsStore }) {
         ) => {
           const t = (d?.templates || []).find((x) => x.id === d?.signup_template_id);
           setSignupTemplate(t ? t.name : null);
+          setTemplates(d?.templates || []);
         },
       )
       .catch(() => {
@@ -170,15 +250,28 @@ export function SecurityView({ store }: { store: SettingsStore }) {
 
   // ── the admin profile: PIN, password, recovery question ──
   const [admin, setAdmin] = useState<AdminProfile | null>(null);
+  const [guest, setGuest] = useState<GuestProfile | null>(null);
   useEffect(() => {
     if (!loads) return;
     void (async () => {
       try {
         const data = (await (await fetch('/api/profiles')).json()) as {
-          profiles?: Array<AdminProfile & { is_admin?: boolean }>;
+          profiles?: Array<
+            AdminProfile & {
+              id?: number;
+              name?: string;
+              is_admin?: boolean;
+              is_guest?: boolean;
+              disabled?: boolean;
+            }
+          >;
         };
         const found = (data.profiles || []).find((p) => p.is_admin) || {};
         setAdmin(found);
+        const g = (data.profiles || []).find((p) => p.is_guest && typeof p.id === 'number');
+        setGuest(
+          g ? { id: g.id as number, name: g.name || 'Guest', disabled: g.disabled === true } : null,
+        );
         // the saved question shows in the picker, a custom one in its box
         const question = found.has_recovery ? found.recovery_question || '' : '';
         if (question) {
@@ -312,6 +405,14 @@ export function SecurityView({ store }: { store: SettingsStore }) {
   const redirect = useTrimmedField(store, 'oidc_redirect_uri');
   const authHeader = useTrimmedField(store, 'auth_proxy_header');
   const proxyTrusted = useTrimmedField(store, 'auth_proxy_trusted');
+  const proxyGroups = useTrimmedField(store, 'auth_proxy_groups_header');
+  const proxyAdminGroups = useTrimmedField(store, 'auth_proxy_admin_groups');
+  const proxyLogout = useTrimmedField(store, 'auth_proxy_logout_url');
+  const oidcAdminGroups = useTrimmedField(store, 'oidc_admin_groups');
+  const oidcPublic = on('oidc_public_client');
+  const oidcAdminByGroup = on('oidc_admin_groups_enabled');
+  // where the provider sends people back after signing out there
+  const signOutReturn = window.location.origin + (shell().SoulSyncURL?.resolve('/') ?? '/');
 
   // cors: saved trimmed; a malformed entry gets saveSettings' warning once the
   // typing stops, as it did on the save that followed
@@ -333,6 +434,46 @@ export function SecurityView({ store }: { store: SettingsStore }) {
   const pinOn = on('require_pin_on_launch') && !pinLocked;
   const loginLocked = admin !== null && !hasPassword;
   const loginOn = on('require_login') && !loginLocked;
+
+  // the guest follows sign-in (core/guest.py follow_login_mode): the save
+  // turns it off with sign-in on, so say so first. with sign-in off, offer it back
+  async function toggleLogin(checked: boolean) {
+    if (checked && guest && !guest.disabled) {
+      const ok = await ask({
+        title: 'Turn on sign-in?',
+        message: `${guest.name} turns off too, so nobody gets in without signing in. You can turn ${guest.name} back on in Manage Profiles if you want a "Continue as guest" button.`,
+        confirmText: `Turn off ${guest.name} and require sign-in`,
+        cancelText: 'Cancel',
+      });
+      if (!ok) return;
+      set('require_login', true);
+      setGuest({ ...guest, disabled: true });
+      return;
+    }
+    set('require_login', checked);
+    if (checked || !guest || !guest.disabled) return;
+    const back = await ask({
+      title: `Turn ${guest.name} back on?`,
+      message: `Sign-in is off, so people without a profile can come in as ${guest.name}. They can watch and listen, and nothing they do is saved.`,
+      confirmText: `Turn on ${guest.name}`,
+      cancelText: 'Leave it off',
+    });
+    // sign-in off lands first, so the guest never opens a door sign-in still guards
+    if (!back || !(await store.flush())) return;
+    try {
+      const response = await fetch(`/api/profiles/${guest.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ disabled: false }),
+      });
+      const data = (await response.json()) as { success?: boolean; error?: string };
+      if (!data.success) throw new Error(data.error || 'failed');
+      setGuest({ ...guest, disabled: false });
+      shell().showToast?.(`${guest.name} is on`, 'success');
+    } catch {
+      shell().showToast?.(`Couldn't turn ${guest.name} on. Try it from Manage Profiles.`, 'error');
+    }
+  }
   const plex = on('plex_signin');
   const oidcOnly = on('oidc_only');
   const proxy = on('trust_reverse_proxy');
@@ -555,7 +696,7 @@ export function SecurityView({ store }: { store: SettingsStore }) {
               id="security-require-login"
               checked={loginOn}
               disabled={loginLocked}
-              onChange={(event) => set('require_login', event.target.checked)}
+              onChange={(event) => void toggleLogin(event.target.checked)}
             />
           </Row>
 
@@ -640,7 +781,25 @@ export function SecurityView({ store }: { store: SettingsStore }) {
             <Row sub field label="Client ID" htmlFor="security-oidc-client-id">
               <TextField wide mono id="security-oidc-client-id" autoComplete="off" {...clientId} />
             </Row>
-            <Row sub field label="Client secret" htmlFor="security-oidc-client-secret">
+            <Row
+              sub
+              label="No client secret"
+              htmlFor="security-oidc-public-client"
+              help="For a public client at your provider. SoulSync then relies on PKCE alone, so it only works with a provider that supports S256."
+            >
+              <Switch
+                id="security-oidc-public-client"
+                checked={oidcPublic}
+                onChange={(event) => set('oidc_public_client', event.target.checked)}
+              />
+            </Row>
+            <Row
+              sub
+              field
+              off={oidcPublic}
+              label="Client secret"
+              htmlFor="security-oidc-client-secret"
+            >
               <SecretField
                 wide
                 id="security-oidc-client-secret"
@@ -677,7 +836,10 @@ export function SecurityView({ store }: { store: SettingsStore }) {
                 onChange={(event) => set('oidc_signin_auto_create', event.target.checked)}
               />
             </Row>
-            <More count={5} names="icon, required group, groups claim, scopes, callback override">
+            <More
+              count={8}
+              names="icon, required group, groups claim, scopes, callback override, admin groups, sign-out"
+            >
               <Row
                 sub
                 field
@@ -755,6 +917,56 @@ export function SecurityView({ store }: { store: SettingsStore }) {
                   autoComplete="off"
                   {...redirect}
                 />
+              </Row>
+              <Row
+                sub
+                label="Admins by group"
+                htmlFor="security-oidc-admin-groups-enabled"
+                help="Off: nobody becomes an admin from the provider. On: someone in an admin group gets an admin profile the first time they sign in."
+                more="Only when their profile is made. A later sign-in never changes what a profile can do, and leaving the group doesn't remove admin: do that in People."
+              >
+                <Switch
+                  id="security-oidc-admin-groups-enabled"
+                  checked={oidcAdminByGroup}
+                  onChange={(event) => set('oidc_admin_groups_enabled', event.target.checked)}
+                />
+              </Row>
+              <Row
+                sub
+                field
+                off={!oidcAdminByGroup}
+                label="Admin groups"
+                htmlFor="security-oidc-admin-groups"
+                help="Comma separated, exactly as the groups claim says them."
+              >
+                <TextField
+                  wide
+                  mono
+                  id="security-oidc-admin-groups"
+                  autoComplete="off"
+                  disabled={!oidcAdminByGroup}
+                  {...oidcAdminGroups}
+                />
+              </Row>
+              <Row
+                sub
+                label="Sign out at the provider too"
+                htmlFor="security-oidc-logout-at-provider"
+                help="Signing out of SoulSync also ends your session at the provider, so the sign-in button doesn't let you straight back in."
+              >
+                <Switch
+                  id="security-oidc-logout-at-provider"
+                  checked={loads ? sec.oidc_logout_at_provider !== false : true}
+                  onChange={(event) => set('oidc_logout_at_provider', event.target.checked)}
+                />
+              </Row>
+              <Row
+                sub
+                stack
+                label="Sign-out return address"
+                help="Some providers want this registered as a post-logout redirect URI."
+              >
+                <CopyValue id="security-oidc-logout-return" value={signOutReturn} />
               </Row>
             </More>
             {/* the admin's own connection: the shell draws it (oidc-signin.ts) */}
@@ -888,6 +1100,85 @@ export function SecurityView({ store }: { store: SettingsStore }) {
               onChange={proxyTrusted.onChange}
             />
           </Row>
+          <div id="security-auth-proxy-profiles" hidden={!authHeader.value}>
+            <Note>
+              The proxy signs people straight in once their proxy username is linked to a profile.
+              Link one in People, or people link their own: after they sign in once, SoulSync asks
+              for their password or PIN.
+            </Note>
+            <Row
+              sub
+              label="Make profiles for new proxy users"
+              htmlFor="security-auth-proxy-auto-create"
+              help="Off: someone the proxy lets in who isn't linked yet signs in like anyone else. On: they get a new profile on the sign-up template."
+            >
+              <Switch
+                id="security-auth-proxy-auto-create"
+                checked={on('auth_proxy_auto_create')}
+                onChange={(event) => set('auth_proxy_auto_create', event.target.checked)}
+              />
+            </Row>
+            <Row
+              sub
+              field
+              label="Groups header"
+              htmlFor="security-auth-proxy-groups-header"
+              help="The header your proxy puts the person's groups in, comma separated. Only read for new profiles."
+            >
+              <TextField
+                wide
+                mono
+                id="security-auth-proxy-groups-header"
+                placeholder="Remote-Groups"
+                autoComplete="off"
+                {...proxyGroups}
+              />
+            </Row>
+            <Row
+              sub
+              stack
+              label="Templates by group"
+              help="A new profile starts on the first template whose group the person is in. Anyone else gets the sign-up template."
+            >
+              <GroupTemplates
+                rows={groupRows(sec.auth_proxy_group_templates)}
+                templates={templates}
+                onChange={(rows) => set('auth_proxy_group_templates', rows)}
+              />
+            </Row>
+            <Row
+              sub
+              field
+              label="Admin groups"
+              htmlFor="security-auth-proxy-admin-groups"
+              help="Empty: nobody becomes an admin from a group. Someone in one of these gets an admin profile when it's made."
+              more="A profile is never changed by a later header. To make someone an admin later, or take it away, use People."
+            >
+              <TextField
+                wide
+                mono
+                id="security-auth-proxy-admin-groups"
+                autoComplete="off"
+                {...proxyAdminGroups}
+              />
+            </Row>
+            <Row
+              sub
+              field
+              label="Sign-out address"
+              htmlFor="security-auth-proxy-logout-url"
+              help="Your proxy's sign-out page. Without it, signing out of SoulSync signs you straight back in through the proxy."
+            >
+              <TextField
+                wide
+                mono
+                id="security-auth-proxy-logout-url"
+                placeholder="https://auth.example.com/logout"
+                autoComplete="off"
+                {...proxyLogout}
+              />
+            </Row>
+          </div>
           <Row
             stack
             label="Allowed WebSocket origins"
@@ -914,6 +1205,31 @@ export function SecurityView({ store }: { store: SettingsStore }) {
               value={loads ? cors.value : ''}
               onChange={(event) => cors.onChange(event.target.value)}
             />
+          </Row>
+        </Card>
+
+        <Card
+          title="Confirm it's you"
+          hint="Before API keys, invites, backup downloads and restores, deleting a profile or changing these settings, SoulSync asks for your password or PIN again (or a fresh OIDC sign-in)."
+        >
+          <Row
+            label="One confirm lasts"
+            htmlFor="security-step-up-minutes"
+            help="After this, the next big change asks again."
+          >
+            <Select
+              id="security-step-up-minutes"
+              value={String(
+                loads && typeof sec.step_up_minutes === 'number' ? sec.step_up_minutes : 15,
+              )}
+              onChange={(event) => set('step_up_minutes', parseInt(event.target.value, 10))}
+            >
+              {STEP_UP_CHOICES.map((m) => (
+                <option key={m} value={String(m)}>
+                  {m} minutes
+                </option>
+              ))}
+            </Select>
           </Row>
         </Card>
 

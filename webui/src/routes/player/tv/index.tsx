@@ -10,6 +10,7 @@ import { videoCatalogQuery } from '../-player.api';
 import { BrowseTabs, ShowCollections, VideoCategories, VideoForYou } from '../-ui/browse';
 import { CardGrid, Empty, PageTitle, useViewMode, ViewToggle, styles as s } from '../-ui/kit';
 import { NotPartOfProfile } from '../-ui/not-part';
+import { useStarSort } from '../-ui/ratings/use-star-sort';
 import { useSections } from '../-ui/sections';
 import { BrowseToolbar, DecadeChip } from '../-ui/video-parts';
 
@@ -36,6 +37,8 @@ function TvBrowse() {
     [catalog.data, library],
   );
   const genres = useMemo(() => genresOf(shows), [shows]);
+  const ids = useMemo(() => shows.map((x) => x.id), [shows]);
+  const stars = useStarSort('show', ids, sort);
   // new episodes of the shows on this page only
   const recentEpisodes = useMemo(() => {
     const mine = new Set(shows.map((x) => x.id));
@@ -49,8 +52,9 @@ function TvBrowse() {
           (x) => (!genre || x.genres.includes(genre)) && (!decade || decadeOf(x.year) === decade),
         ),
         sort,
+        stars,
       ).map(showCard),
-    [shows, genre, decade, sort],
+    [shows, genre, decade, sort, stars],
   );
 
   if (!sections.tv) return <NotPartOfProfile what="TV shows" />;

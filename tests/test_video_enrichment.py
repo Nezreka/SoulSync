@@ -227,7 +227,8 @@ def test_show_match_info(db):
     sid = db.upsert_show_tree("plex", {"server_id": "s1", "title": "S", "year": 2019,
                                        "tmdb_id": 1396, "seasons": []})
     # tvdb_id is included (the TVDB episode-fallback refresh reads it) — None until enriched.
-    assert db.show_match_info(sid) == {"title": "S", "year": 2019, "tmdb_id": 1396, "tvdb_id": None}
+    assert db.show_match_info(sid) == {"title": "S", "year": 2019, "tmdb_id": 1396, "tvdb_id": None,
+                                       "imdb_id": None, "paths": []}
     assert db.show_match_info(999999) is None
 
 
@@ -559,7 +560,8 @@ def test_refresh_movie_art_backfills_cast_and_genres(db):
 
 def test_movie_match_info(db):
     mid = db.upsert_movie("plex", {"server_id": "m1", "title": "Dune", "year": 2021, "tmdb_id": 438631})
-    assert db.movie_match_info(mid) == {"title": "Dune", "year": 2021, "tmdb_id": 438631}
+    assert db.movie_match_info(mid) == {"title": "Dune", "year": 2021, "tmdb_id": 438631,
+                                         "imdb_id": None, "paths": []}
     assert db.movie_match_info(999999) is None
 
 
@@ -691,7 +693,26 @@ def test_tmdb_extras_featured_review(monkeypatch):
     monkeypatch.setitem(sys.modules, "requests", types.SimpleNamespace(get=lambda u, **k: _Resp(detail)))
     ex = TMDBClient("KEY").extras("movie", 1)
     assert ex["review"] == {"author": "Roger", "content": "A masterpiece.",
-                            "rating": 9, "created": "2021-10-22"}
+                            "rating": 9, "created": "2021-10-22", "avatar": None}
+
+
+def test_tmdb_extras_every_review_newest_first_with_avatars(monkeypatch):
+    # the detail page's Ratings & Reviews row: all of them, not just the first
+    detail = {"reviews": {"results": [
+        {"author": "Old", "content": "First.", "created_at": "2019-01-01T00:00:00Z",
+         "author_details": {"avatar_path": "/https://secure.gravatar.com/avatar/x.jpg"}},
+        {"author": "Empty", "content": "", "created_at": "2025-01-01T00:00:00Z"},
+        {"author": "New", "content": "Latest.", "created_at": "2026-11-01T00:00:00Z",
+         "author_details": {"rating": 8, "avatar_path": "/abc.jpg"}},
+        {"author": "Odd", "content": "Bad path.", "created_at": "2024-01-01T00:00:00Z",
+         "author_details": {"avatar_path": "/http://insecure.example/a.jpg"}}]}}
+    monkeypatch.setitem(sys.modules, "requests", types.SimpleNamespace(get=lambda u, **k: _Resp(detail)))
+    ex = TMDBClient("KEY").extras("movie", 1)
+    assert [r["author"] for r in ex["reviews"]] == ["New", "Odd", "Old"]
+    assert ex["reviews"][0]["avatar"] == "https://image.tmdb.org/t/p/w185/abc.jpg"
+    assert ex["reviews"][1]["avatar"] is None            # plain http is not loaded
+    assert ex["reviews"][2]["avatar"] == "https://secure.gravatar.com/avatar/x.jpg"
+    assert ex["review"]["author"] == "Old"                # older clients: tmdb's first, as before
 
 
 def test_tmdb_extras_tv_full_cast_episode_counts(monkeypatch):
@@ -961,7 +982,8 @@ def test_tvdb_client_refreshes_expired_token(monkeypatch):
         state["calls"] += 1
         if state["calls"] == 1:
             return _Resp(401, {})                      # stale token rejected
-        return _Resp(200, {"data": [{"tvdb_id": 77, "overview": "O"}]})
+        # a search hit counts only as the same name within a year (no top-hit guess)
+        return _Resp(200, {"data": [{"tvdb_id": 77, "name": "Some Show", "year": "2020", "overview": "O"}]})
 
     monkeypatch.setitem(sys.modules, "requests", types.SimpleNamespace(get=fake_get, post=fake_post))
     res = TVDBClient("KEY").match("show", "Some Show", 2020)

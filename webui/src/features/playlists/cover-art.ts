@@ -19,7 +19,11 @@ export interface CoverArtPreview {
   keyed: boolean;
   /** the playlist's name is drawn on the preview */
   show_name: boolean;
+  /** made here from the playlist's album art, or an ai image */
+  style?: CoverArtStyle;
 }
+
+export type CoverArtStyle = 'local' | 'ai';
 
 /** a failed call. retryAfter is set when waiting is the fix (the free tier). */
 export class CoverArtError extends Error {
@@ -58,11 +62,12 @@ export function generateCoverArt(
   playlistId: number,
   attempt = 0,
   showName = true,
+  style: CoverArtStyle = 'local',
 ): Promise<CoverArtPreview> {
   return call<CoverArtPreview>(base(playlistId), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ attempt, show_name: showName }),
+    body: JSON.stringify({ attempt, show_name: showName, style }),
   });
 }
 

@@ -1140,6 +1140,28 @@ def auto_disc_folder(template: str, total_discs: int, disc_number: int, disc_lab
     return f"{disc_label} {disc_number}"
 
 
+def template_keeps_discs_in_one_folder(template: str) -> bool:
+    """Do all discs of an album share one folder under ``template``?
+
+    True when the disc is placed in the file name and in no folder segment, so
+    neither a "$disc" folder nor the auto "Disc N" folder splits the album.
+    Asked of the RAW template, like ``template_uses_disc_variable``.
+    """
+    parts = (template or "").replace("\\", "/").split("/")
+    return (template_uses_disc_variable(parts[-1])
+            and not any(template_uses_disc_variable(p) for p in parts[:-1]))
+
+
+def looks_like_disc_folder(folder: str, disc_label: str = "Disc") -> bool:
+    """is this a per-disc folder ("Disc 1", "CD02", the user's own disc label)?"""
+    name = os.path.basename(os.path.normpath(folder or ""))
+    match = re.match(r"^(.*?)[\s._-]*\d+$", name)
+    if not match:
+        return False
+    labels = {"disc", "disk", "cd", (disc_label or "").strip().casefold()} - {""}
+    return match.group(1).strip().casefold() in labels
+
+
 _ALBUM_QUALITY_PINS: dict = {}
 _ALBUM_QUALITY_PINS_MAX = 2000
 _album_quality_lock = threading.Lock()
@@ -1574,8 +1596,31 @@ def _with_library_names(template_context: dict, context, artist_context) -> None
         template_context[key] = swap_credit(template_context.get(key), names)
 
 
+def exact_upload_path(context, path: str) -> str:
+    """``path`` with ``[<soundcloud id>]`` on its file stem when the import is
+    an exact soundcloud upload (core/wishlist/soundcloud_exact), else as it is.
+    the upload is tagged with the original's names, so every template would
+    otherwise file it on the original's own path. idempotent."""
+    from core.wishlist.soundcloud_exact import exact_id_of, sc_id_of
+    info = get_import_track_info(normalize_import_context(context)) if isinstance(context, dict) else None
+    sc_id = sc_id_of(exact_id_of(info))
+    if not sc_id or not path:
+        return path
+    stem, ext = os.path.splitext(path)
+    suffix = f" [{sc_id}]"
+    return path if stem.endswith(suffix) else f"{stem}{suffix}{ext}"
+
+
 def build_final_path_for_track(context, artist_context, album_info, file_ext, create_dirs: bool = True):
     """Shared path builder used by both post-processing and verification.
+    An exact soundcloud upload's path carries its id (``exact_upload_path``)."""
+    final_path, is_replace = _template_final_path(context, artist_context, album_info, file_ext,
+                                                  create_dirs=create_dirs)
+    return exact_upload_path(context, final_path), is_replace
+
+
+def _template_final_path(context, artist_context, album_info, file_ext, create_dirs: bool = True):
+    """The template destination behind ``build_final_path_for_track``.
 
     ``create_dirs`` gates the directory-creation side effects. The download
     import flow leaves it True (it's about to write the file there). The
@@ -1988,6 +2033,12 @@ def build_final_path_for_track(context, artist_context, album_info, file_ext, cr
         # that one folder is whichever disc landed first, so every later track
         # of a box set would be funneled into it — collapsing all discs into a
         # single disc folder and colliding same-numbered filenames.
+        # That does not hold when the template puts the disc in the FILE NAME
+        # and in no folder ("$album/$cdnum-$track - $title"): every disc then
+        # shares one folder by design, the resolver's one folder is the right
+        # one, and the disc number in the name keeps filenames apart. Skipping
+        # reuse there split the album instead — a missing track whose release
+        # carried another $year (a remaster) got a second album folder.
         # Reorganize disables reuse outright (`_no_album_folder_reuse`): its whole
         # job is to move albums OUT of the folder they currently sit in, and the
         # resolver would answer with exactly that folder — making every reorganize
@@ -1995,7 +2046,11 @@ def build_final_path_for_track(context, artist_context, album_info, file_ext, cr
         # complaint from TheHomeGuy).
         reuse_folder = None
         _multi_disc_album = total_discs > 1 or disc_number > 1
-        if (filename_base and not _multi_disc_album
+        # only when the disc really renders: $cdnum/$disc are empty for an
+        # album that resolved to one disc, so a stray disc 2 keeps the skip.
+        _discs_share_one_folder = (
+            total_discs > 1 and template_keeps_discs_in_one_folder(album_template))
+        if (filename_base and (not _multi_disc_album or _discs_share_one_folder)
                 and raw_album_type not in ("compilation", "compile", "compilations")
                 and not context.get("_no_album_folder_reuse")):
             try:
@@ -2034,6 +2089,13 @@ def build_final_path_for_track(context, artist_context, album_info, file_ext, cr
             except Exception as _reuse_err:
                 logger.debug("[Existing Album Folder] lookup failed: %s", _reuse_err)
                 reuse_folder = None
+        # an album started under an old per-disc layout sits in "Disc 1" with
+        # only disc 1 downloaded. that one folder is not the album's folder,
+        # so a disc 2 track must not go into it.
+        if reuse_folder and _multi_disc_album and looks_like_disc_folder(reuse_folder, disc_label):
+            logger.info("[Existing Album Folder] %s is a disc folder, not reusing it for a "
+                        "one-folder multi-disc template", reuse_folder)
+            reuse_folder = None
         if reuse_folder and filename_base:
             final_path = os.path.join(reuse_folder, filename_base + file_ext)
             _ensure_dir(reuse_folder, exist_ok=True)

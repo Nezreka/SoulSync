@@ -11,6 +11,7 @@ import { mountSettingsHost } from '@/features/settings/host';
 import { mountPersonEditorHost } from '@/features/settings/tabs/people/editor';
 import { mountVideoLibraryTabHost } from '@/features/video-library/host';
 import { mountVideoLibraryManagerHost } from '@/features/video-manager/host';
+import { installErrorReporting } from '@/platform/error-reporting';
 import { bindWindowWebRouter, SHELL_LIBRARY_SCOPE_CHANGED_EVENT } from '@/platform/shell/bridge';
 import { ROUTER_ROOT_ID } from '@/platform/shell/route-controllers';
 import { openDownloadTaskSearch } from '@/routes/library/-ui/interactive-search-host';
@@ -72,6 +73,8 @@ export async function bootstrapApp() {
   return { queryClient, router };
 }
 
+// first, so an error while the rest mounts reaches the server's log
+installErrorReporting();
 // before init.js's DOMContentLoaded handler, which opens it on first run
 mountOnboardingHost();
 mountCandidateInspectorHost();

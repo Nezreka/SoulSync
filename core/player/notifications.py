@@ -55,6 +55,16 @@ KINDS: Tuple[Tuple[str, str, str, bool, Dict[str, Any]], ...] = (
      "A smart download finished on your phone or tablet.", True, {"device": "phone"}),
     ("party_invite", "Watch party invites",
      "Someone asked you to watch with them.", True, {}),
+    ("share", "Sent to you",
+     "Something a person on this server sent you, or a moment in it, with their note.", True, {}),
+    ("share_reply", "What you sent",
+     "When someone watches, listens to or reacts to what you sent them.", True, {}),
+    ("comment_reply", "Replies to your comments",
+     "Someone replied or reacted to something you said.", True, {}),
+    ("review_reply", "Your reviews",
+     "Someone replied to, reacted to or found your review helpful.", True, {}),
+    ("review_of_share", "Reviews of what you sent",
+     "Someone reviewed something you sent them.", True, {}),
     ("admin_message", "Messages from the admin",
      "Notes from whoever runs this server. These always come through.", True, {"locked": True}),
     ("new_music", "New music",
@@ -66,7 +76,7 @@ KIND_IDS = tuple(k[0] for k in KINDS)
 # made by the server itself, never a switch
 SYSTEM_KINDS = ("digest", "test")
 # straight through, whatever the digest says
-NEVER_DIGEST = ("admin_message", "party_invite", "test", "digest")
+NEVER_DIGEST = ("admin_message", "party_invite", "share", "test", "digest")
 # straight through, even in quiet hours
 NEVER_QUIET = ("admin_message", "test")
 

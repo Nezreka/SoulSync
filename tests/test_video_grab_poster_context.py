@@ -30,7 +30,18 @@ def _fn(src, name):
     close enough to pass the wrong assertion."""
     match = re.search(r"function\s+" + re.escape(name) + r"\s*\(", src)
     assert match, name
-    return src[match.start():match.start() + 900]
+    # the whole function, by its braces: a fixed window cut off a function
+    # that grew (grab season's wishlisting, #2369)
+    open_at = src.index("{", match.end())
+    depth = 0
+    for i in range(open_at, len(src)):
+        if src[i] == "{":
+            depth += 1
+        elif src[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return src[match.start():i + 1]
+    return src[match.start():]
 
 
 def test_single_episode_grab_params_carry_the_poster():
@@ -44,8 +55,9 @@ def test_season_grab_carries_the_poster():
 
 
 def test_grab_module_forwards_poster_to_the_backend():
-    # episode(): the grab payload must send poster_url from opts.poster …
-    assert re.search(r"poster_url:\s*opts\.poster", _fn(_GRAB, "episode"))
+    # the grab payload (grabBest, which episode() and the season pack fallback
+    # both use) must send poster_url from opts.poster …
+    assert re.search(r"poster_url:\s*opts\.poster", _fn(_GRAB, "grabBest"))
     # … and the per-episode fan-out (where season() lands when no pack exists)
     # must forward opts.poster into each episode() call.
     assert "poster: opts.poster" in _fn(_GRAB, "perEpisode")

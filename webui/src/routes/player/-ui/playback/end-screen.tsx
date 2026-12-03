@@ -7,6 +7,8 @@
  *     were in the middle of
  *   * a run of episodes nobody touched: "are you still watching?" before
  *     the next one plays
+ * and from the credits (or the end), "how was it?" with small stars
+ * (ratings/rate-at-end.tsx): beside up next, the countdown keeps going.
  */
 
 import type { CSSProperties } from 'react';
@@ -23,6 +25,7 @@ import { remoteImage } from '../../-lib/images';
 import { fraction } from '../../-lib/rails';
 import { continueQuery, playerSettingsQuery } from '../../-player.api';
 import { PlayIcon } from '../icons';
+import { RateAtEnd, rateMoment } from '../ratings/rate-at-end';
 import { usePlayTitle } from './play-title';
 import s from './playback.module.css';
 import { getEngine } from './use-player';
@@ -134,9 +137,9 @@ export function EndScreen({ state }: { state: PlayerState }) {
   const nearEnd = !!state.duration && left <= UP_NEXT_S && left > 0;
   const auto = state.autoplayNext;
   const atCredits = useCreditsUpNext(state, hasNext);
-  const showing =
-    state.stillWatching ||
-    (hasNext ? (nearEnd && !ended) || (ended && !auto) || atCredits.active : ended || nearEnd);
+  const rateNow = rateMoment(state);
+  const card = (nearEnd && !ended) || (ended && !auto) || atCredits.active;
+  const showing = state.stillWatching || (hasNext ? card || rateNow : ended || nearEnd || rateNow);
   const others = useOthers(state, showing);
   if (!showing) return null;
 
@@ -161,6 +164,14 @@ export function EndScreen({ state }: { state: PlayerState }) {
       </div>
     );
   }
+
+  // the up-next card put away (Watch the credits, or the setting off): the stars alone
+  if (hasNext && !card)
+    return (
+      <div className={s.upNextWrap}>
+        <RateAtEnd state={state} small />
+      </div>
+    );
 
   if (hasNext) {
     const next = state.queue.items[to];
@@ -199,6 +210,7 @@ export function EndScreen({ state }: { state: PlayerState }) {
             )}
           </div>
         ) : null}
+        <RateAtEnd state={state} small />
         <div
           className={s.upNext}
           role="status"
@@ -234,9 +246,10 @@ export function EndScreen({ state }: { state: PlayerState }) {
 
   // nothing queued: near the end, a quiet row; at the end, the whole screen
   if (!ended)
-    return others.length ? (
+    return others.length || rateNow ? (
       <div className={s.upNextWrap}>
-        <Others rows={others} label="Keep watching" />
+        {nearEnd ? <Others rows={others} label="Keep watching" /> : null}
+        <RateAtEnd state={state} small />
       </div>
     ) : null;
   return (
@@ -256,6 +269,7 @@ export function EndScreen({ state }: { state: PlayerState }) {
         </button>
       </div>
       <Others rows={others} label="Keep watching" />
+      <RateAtEnd state={state} />
     </div>
   );
 }

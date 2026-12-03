@@ -12,6 +12,7 @@ export type ViewId =
   | 'health'
   | 'report'
   | 'logs'
+  | 'problems'
   | 'whats-new'
   | 'shortcuts';
 
@@ -36,6 +37,7 @@ export const VIEW_META: Record<ViewId, ViewMeta> = {
   health: { title: 'Health', wide: true, admin: true },
   report: { title: 'Report a problem', wide: true, admin: true },
   logs: { title: 'Logs', wide: true, admin: true },
+  problems: { title: 'Problems', wide: true, admin: true },
   'whats-new': { title: "What's new" },
   shortcuts: { title: 'Shortcuts' },
 };

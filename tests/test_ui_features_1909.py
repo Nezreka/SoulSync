@@ -48,7 +48,7 @@ def test_simple_is_what_the_thread_asked_for():
     playlists for plexamp. simple keeps discover, playlist sync and import
     (the inbox unmatched downloads wait in) on top of the core."""
     on = [fid for fid in uf.FEATURE_IDS if fid not in uf.PRESETS['simple']]
-    assert on == ['discover', 'playlists', 'import']
+    assert on == ['discover', 'charts', 'news', 'playlists', 'import']
     assert uf.PRESETS['full'] == []
 
 
@@ -59,6 +59,17 @@ def test_off_list_is_cleaned():
     assert uf.normalize_off(None) == []
     assert uf.normalize_off('not json') == []
     assert uf.normalize_off({'video': True}) == []
+
+
+def test_charts_and_news_hide_on_their_own_and_with_discover():
+    """the pills up top of discover. each one hides on its own, and hiding
+    discover takes all three, they live under it."""
+    assert uf.hidden_pages(['charts']) == ['charts']
+    assert uf.hidden_pages(['news']) == ['news']
+    assert uf.hidden_pages(['discover']) == ['discover', 'charts', 'news']
+    # a music-only setup keeps them, a video-only one drops them with discover
+    assert not {'charts', 'news'} & set(uf.off_from_purposes(['music']))
+    assert {'charts', 'news'} <= set(uf.off_from_purposes(['video']))
 
 
 def test_preset_detection():

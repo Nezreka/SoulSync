@@ -192,6 +192,14 @@ const ACTION_SENTENCES: Record<string, Sentence> = {
     const base = `Refreshed ${plural(refreshed, 'playlist')}`;
     return errors ? `${base}, ${plural(errors, 'error')}` : base;
   },
+  // renewed / failed
+  refresh_mix_recipes: (r) => {
+    const renewed = num(r.renewed);
+    const failed = num(r.failed);
+    if (!renewed && !failed) return 'No mix recipes to renew';
+    const base = `Renewed ${plural(renewed, 'mix', 'mixes')}`;
+    return failed ? `${base}, ${failed} didn't` : base;
+  },
   // artists / albums / tracks
   start_database_update: (r) => {
     const tracks = num(r.tracks);
@@ -515,6 +523,7 @@ const ACTION_LABELS: Record<string, string> = {
   audiobook_scan_library: 'Scan Audiobook Library',
   scan_library: 'Scan Library',
   refresh_mirrored: 'Refresh Mirrored',
+  refresh_mix_recipes: 'Renew Mix Recipes',
   sync_playlist: 'Sync Playlist',
   discover_playlist: 'Identify Playlist Tracks',
   notify_only: 'Notify Only',

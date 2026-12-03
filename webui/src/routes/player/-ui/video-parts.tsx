@@ -3,6 +3,7 @@
 import { Link } from '@tanstack/react-router';
 import { useState, type ReactNode } from 'react';
 
+import type { TitleVersion } from '../-player.api';
 import type { CastMember, VideoFile } from '../-player.types';
 
 import { remoteImage } from '../-lib/images';
@@ -113,6 +114,63 @@ export function VersionPicker({
           </button>
         );
       })}
+    </div>
+  );
+}
+
+/** "4K · Dolby Vision · Atmos 7.1" */
+function copyHeadline(v: TitleVersion): string {
+  const res = (v.height ?? 0) >= 2000 ? '4K' : v.height ? `${v.height}p` : (v.resolution ?? '');
+  const range =
+    v.dynamic_range && v.dynamic_range.toLowerCase() !== 'sdr' ? v.dynamic_range.toUpperCase() : '';
+  const ch = v.audio_channels
+    ? v.audio_channels >= 8
+      ? '7.1'
+      : v.audio_channels >= 6
+        ? '5.1'
+        : ''
+    : '';
+  const audio = v.atmos ? `Atmos ${ch}`.trim() : ch;
+  return [res, range, audio, v.video_codec?.toUpperCase()].filter(Boolean).join(' · ');
+}
+
+/**
+ * the same title's copies in your other libraries (a 4K library keeps its own
+ * row of the film): each plays through its own row. the picker above lists
+ * this row's files
+ */
+export function OtherLibraryCopies({
+  versions,
+  currentId,
+  onPlay,
+}: {
+  versions?: TitleVersion[];
+  currentId: number;
+  onPlay: (v: TitleVersion) => void;
+}) {
+  const others = (versions ?? []).filter((v) => v.item_id !== currentId);
+  if (!others.length) return null;
+  return (
+    <div className={s.picker} role="group" aria-label="In your other libraries">
+      <div className={s.pickerLabel}>In your other libraries</div>
+      {others.map((v) => (
+        <button
+          key={v.file_id}
+          type="button"
+          className={s.version}
+          onClick={() => onPlay(v)}
+          data-nav
+        >
+          <span>
+            <div className={s.versionName}>{copyHeadline(v)}</div>
+            <div className={s.versionSub}>
+              {[v.library, v.size_bytes ? `${(v.size_bytes / 1e9).toFixed(1)} GB` : null, v.edition]
+                .filter(Boolean)
+                .join(' · ')}
+            </div>
+          </span>
+        </button>
+      ))}
     </div>
   );
 }

@@ -366,7 +366,7 @@
         renderTabs();
         var epH = q('.vd-ep-heading');
         if (epH) epH.textContent = d.source === 'youtube' ? 'Videos' : 'Episodes';
-        setText('[data-vd-title]', d.title);
+        setText('[data-vd-title]', d.display_title || d.title);
         renderOverview(d.overview);
 
         // Clearlogo replaces the text title when available (Netflix/Plex feel).
@@ -3341,7 +3341,7 @@
             });
             a.parentNode.insertBefore(chip, a);   // sits above the action buttons (renderActions won't wipe it)
         }
-        var st = dl.status, pct = Math.max(0, Math.min(100, dl.progress || 0));
+        var st = dl.status, pct = Math.round(Math.max(0, Math.min(100, dl.progress || 0)));
         if (st === 'completed') pct = 100;
         chip.className = 'vd-dlchip ' + (st === 'completed' ? 'is-done' : (st === 'failed' ? 'is-fail' : 'is-active'));
         var label = st === 'completed' ? 'Downloaded' : st === 'failed' ? 'Download failed'
@@ -4582,6 +4582,15 @@
             .then(function (src) { return VideoGrab.episode(_grabParams(en, src)); })
             .then(function (res) {
                 if (res && res.ok) { _setEpSynthetic(en, 'grabbing'); startDlTracking(); }
+                else if (res && res.error === 'no release found' && data.tmdb_id) {
+                    // nothing out there yet: on the wishlist, so it's searched
+                    // again until it turns up (#2369)
+                    _setEpSynthetic(en, 'none'); btn.disabled = false;
+                    VideoGrab.wishlistEpisodes(_showIdentity(), [_epMeta(en)]).then(function (ok) {
+                        toast(ok ? 'No release for S' + selectedSeason + 'E' + en + ' yet, added to wishlist'
+                                 : 'No release found for S' + selectedSeason + 'E' + en, ok ? 'info' : 'error');
+                    });
+                }
                 else {
                     _setEpSynthetic(en, 'none'); btn.disabled = false;
                     toast(res && res.error === 'no release found'
@@ -4747,14 +4756,27 @@
         // No pickSource() here: VideoGrab.season spreads the episodes across every
         // configured source. Handing it one source would put the old single-source
         // behaviour back.
+        var s = seasonByNum(selectedSeason);
+        var whole = !!s && !(s.episodes || []).some(function (e) { return e.owned; });
         return VideoGrab.season({ title: data.title, season: selectedSeason,
-            episodes: missing.map(function (e) { return e.episode_number; }),
+            episodes: missing.map(function (e) { return e.episode_number; }), wholeSeason: whole,
             mediaId: (_dataSource() !== 'tmdb' ? data.id : null), mediaSource: _dataSource(), year: data.year,
             tmdbId: data.tmdb_id || null, poster: _showPoster() },
             function (en, state) { _setEpSynthetic(en, state); }
         ).then(function (res) {
             btn.disabled = false; _btnLabel(btn, 'Grab season'); startDlTracking();
-            toast('Grabbing ' + res.grabbed + ' of ' + res.total + ' episode' + (res.total === 1 ? '' : 's'), res.grabbed ? 'success' : 'info');
+            var said = res.pack ? 'Grabbing season ' + selectedSeason + ' as one pack'
+                : 'Grabbing ' + res.grabbed + ' of ' + res.total + ' episode' + (res.total === 1 ? '' : 's');
+            var missed = res.missed || [];
+            // what no source had goes on the wishlist, which keeps searching (#2369)
+            if (!missed.length || !data.tmdb_id) {
+                toast(said, res.grabbed ? 'success' : 'info');
+                return;
+            }
+            return VideoGrab.wishlistEpisodes(_showIdentity(), missed.map(_epMeta)).then(function (ok) {
+                toast(said + (ok ? ', ' + missed.length + ' not out yet added to wishlist' : ''),
+                    res.grabbed ? 'success' : 'info');
+            });
         });
     }
     function wishSeasonInline(btn) {
@@ -4972,7 +4994,7 @@
                 var doneBtns = box.querySelectorAll('.vd-ep-getbtn');
                 for (var b = 0; b < doneBtns.length; b++) doneBtns[b].disabled = false;
             } else if (_dlActive[key]) {
-                var dl = _dlActive[key], pct = Math.max(0, Math.min(100, dl.progress || 0));
+                var dl = _dlActive[key], pct = Math.round(Math.max(0, Math.min(100, dl.progress || 0)));
                 var label = dl.status === 'downloading' ? (pct + '%') : (dl.status === 'searching' ? 'Searching' : 'Queued');
                 box.classList.add('vd-ep-get--busy');
                 if (stEl) stEl.innerHTML = '<span class="vd-ep-dl-bar"><span style="width:' + pct + '%"></span></span>' +

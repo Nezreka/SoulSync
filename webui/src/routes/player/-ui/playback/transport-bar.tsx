@@ -16,6 +16,7 @@ import { PlayerLink } from '../kit';
 import { SongActions } from '../music/song-actions';
 import { ReportIssueButton } from '../report-issue';
 import { RetryImg } from '../retry-img';
+import { useMomentsFor } from '../social/moments';
 import { ChapterMenu, SleepMenu, SpeedMenu, VolumeControl } from './controls';
 import {
   BackSecondsIcon,
@@ -29,6 +30,7 @@ import {
 import { useMarks } from './marks';
 import s from './playback.module.css';
 import { QueuePanel } from './queue-panel';
+import { ResumeChip, StartOverButton } from './resume';
 import { SeekBar } from './seek-bar';
 import { ChannelButtons } from './tuner';
 import { useLoading } from './use-loading';
@@ -36,11 +38,13 @@ import { getEngine, usePlayer, useVideoOpen } from './use-player';
 
 export function TransportBar() {
   const state = usePlayer();
-  const [, setVideoOpen] = useVideoOpen();
+  const [videoOpen, setVideoOpen] = useVideoOpen();
   const [queueOpen, setQueueOpen] = useState(false);
   const loading = useLoading(state);
   const item = current(state.queue);
   const marks = useMarks(item);
+  // a video tucked into the bar keeps its heat line
+  const social = useMomentsFor(item, state);
   if (!item) return null;
   const engine = getEngine();
   const long = LONG_FORM.has(item.type);
@@ -56,7 +60,8 @@ export function TransportBar() {
         : (chapter?.title ?? item.subtitle);
 
   return (
-    <section className={s.bar} aria-label="Now playing">
+    <section className={s.bar} aria-label="Now playing" data-resume-host>
+      {state.kind === 'video' && videoOpen ? null : <ResumeChip state={state} place="bar" />}
       <div className={s.now}>
         <button
           type="button"
@@ -175,11 +180,13 @@ export function TransportBar() {
           buffered={state.buffered}
           chapters={state.chapters}
           marks={marks}
+          heat={social.moments?.heat}
           onSeek={(t) => engine.seek(t)}
         />
       </div>
 
       <div className={s.end}>
+        {long && state.kind !== 'video' ? <StartOverButton state={state} /> : null}
         {long ? <ChapterMenu state={state} /> : null}
         {long ? <SpeedMenu rate={state.rate} /> : null}
         <ChannelButtons state={state} />

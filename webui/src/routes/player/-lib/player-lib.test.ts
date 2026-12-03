@@ -6,7 +6,7 @@ import { decodeCatalog } from './catalog';
 import { autoChannels, decadeOf, isKidSafe, playlistChannel, ruleChannel } from './channels';
 import { remaining, runtime } from './format';
 import { cleanMeta, progressPayload } from './progress';
-import { continueRails, fraction, newestFirst } from './rails';
+import { continueRails, fraction, newestFirst, recentYoutubeCards } from './rails';
 import {
   hashSeed,
   nowAiring,
@@ -506,7 +506,7 @@ describe('round two helpers', () => {
     expect(card.have).toBeUndefined();
     expect(card.badge).toBe('10:00');
     expect(card.subtitle).toBe('Chan · 2M views');
-    expect(card.href).toBe('/player/youtube/UC1');
+    expect(card.href).toBe('/player/youtube/UC1?video=abc');
   });
 });
 
@@ -757,5 +757,21 @@ describe('continue watching joins the media server resume list', () => {
     expect(watching.cards[0].href).toBe('/player/tv/9');
     expect(whenMs('2026-11-20 12:00:00')).toBe(Date.parse('2026-11-20T12:00:00Z'));
     expect(whenMs(null)).toBe(0);
+  });
+});
+
+describe('recently added youtube', () => {
+  it('opens the channel on the video, like an episode opens its season', () => {
+    const [card] = recentYoutubeCards([
+      {
+        id: 'abc123',
+        title: 'Frozen vs. Fast',
+        channel_id: 'UC1',
+        channel_title: 'Good Mythical Morning',
+        thumbnail_url: null,
+        duration_seconds: 900,
+      } as never,
+    ]);
+    expect(card.href).toBe('/player/youtube/UC1?video=abc123');
   });
 });

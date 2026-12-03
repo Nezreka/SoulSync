@@ -183,6 +183,15 @@ def require_api_key(f):
 
     @wraps(f)
     def decorated(*args, **kwargs):
+        # a per-profile key was checked and its profile stamped by the
+        # profile key gate (web_server._profile_key_gate). only an admin
+        # profile's admin key gets this far; anything else stops here too
+        profile_key = getattr(g, "profile_key", None)
+        if profile_key is not None:
+            if profile_key.get("scope") != SCOPE_ADMIN or not getattr(g, "is_admin", False):
+                return api_error("INSUFFICIENT_SCOPE", "This API key can't use /api/v1. "
+                                 "Use an admin key from Settings.", 403)
+            return f(*args, **kwargs)
         api_key = _request_api_key()
         if not api_key:
             return api_error("AUTH_REQUIRED", "API key is required. "
@@ -270,8 +279,14 @@ def request_has_valid_api_key() -> bool:
     ``/api/v1/*`` public API. A valid admin key is admin-minted, so this grants
     no more than the v1 path-prefix exemption already does; a read key is held
     to its narrower scope by :func:`enforce_read_key_scope`, which runs before
-    these gates.
+    these gates. A per-profile key counts once the profile key gate let it
+    through (``g.profile_key``); that gate holds it to its own scope.
     """
+    try:
+        if getattr(g, "profile_key", None) is not None:
+            return True
+    except RuntimeError:
+        pass
     return matched_api_key() is not None
 
 
@@ -290,6 +305,11 @@ def apply_api_key_request_context() -> bool:
     A valid admin key is admin-minted, so this grants no more than the
     ``/api/v1/*`` path-prefix exemption already does.
     """
+    try:
+        if getattr(g, "profile_key", None) is not None:
+            return True   # stamped by the profile key gate, as its profile
+    except RuntimeError:
+        pass
     record = matched_api_key()
     if record is None:
         return False

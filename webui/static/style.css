@@ -61890,6 +61890,16 @@ html[data-features-locked] .sidebar-customize { display: none; }
         max-width: calc(100vw - 32px);
     }
 }
+/* discover, charts and news carry their switcher up top: the note drops
+   under it instead of covering it */
+body:has([data-discover-switcher]) .hidden-page-note {
+    top: 100px;
+}
+@media (max-width: 768px) {
+    body:has([data-discover-switcher]) .hidden-page-note {
+        top: 72px;
+    }
+}
 /* the one-time offer above the button (shell/features.ts renderOffer) */
 .sidebar-customize-offer {
     display: flex;
@@ -69294,6 +69304,47 @@ body.src-modal-open { overflow: hidden; }
     cursor: wait;
 }
 
+/* "continue as guest": quieter than signing in, under everything else */
+.login-guest {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px solid var(--white-a10);
+}
+.login-guest[hidden] {
+    display: none;
+}
+.login-guest-button {
+    padding: 8px 18px;
+    border-radius: 999px;
+    border: 1px solid var(--white-a20);
+    background: transparent;
+    color: var(--white-a80);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+}
+.login-guest-button:hover:not(:disabled) {
+    background: var(--white-a10);
+    border-color: var(--white-a40);
+}
+.login-guest-button:focus-visible {
+    outline: 2px solid rgb(var(--accent-rgb));
+    outline-offset: 2px;
+}
+.login-guest-button:disabled {
+    opacity: 0.6;
+    cursor: wait;
+}
+.login-guest-note {
+    font-size: 12px;
+    color: var(--white-a40);
+}
+
 /* ── playlists: play, shuffle, queue, sort, add songs, liked (oct 2026) ─────
    the detail modal's hero gets a play row (one big accent play, quiet round
    shuffle and queue, pills for add songs / copy to my playlists), the list
@@ -69799,6 +69850,33 @@ body.src-modal-open { overflow: hidden; }
 .cover-art-btn--primary:hover:not(:disabled) { background: rgb(var(--accent-light-rgb)); }
 .cover-art-note { margin: 14px 2px 0; font-size: 11.5px; line-height: 1.5; color: var(--text-3); }
 /* the name on the cover: a quiet switch row, the watchlist panel's switch */
+.cover-art-styles {
+    display: flex;
+    gap: 4px;
+    margin-top: 12px;
+    padding: 4px;
+    border: 1px solid var(--white-a10);
+    border-radius: var(--radius-pill);
+}
+.cover-art-styles button {
+    flex: 1;
+    padding: 7px 12px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: none;
+    color: var(--text-bright);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.cover-art-styles button[aria-pressed='true'] {
+    background: var(--white-a10);
+}
+.cover-art-styles button:disabled {
+    cursor: default;
+    opacity: 0.6;
+}
 .cover-art-name {
     display: flex;
     align-items: center;

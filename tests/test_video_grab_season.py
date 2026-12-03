@@ -288,7 +288,11 @@ def test_the_detail_page_no_longer_pins_the_season_to_one_source():
     js = Path("webui/static/video/video-detail.js").read_text(encoding="utf-8")
     fn = js[js.index("function grabSeasonInline("):js.index("function wishSeasonInline(")]
     assert "VideoGrab.pickSource()" not in fn
-    assert "Looking for a season pack" not in fn and "res.pack" not in fn
+    # episode by episode first (SeadogsBooty): no pack up front. a pack only
+    # when a wholly missing season found nothing episode by episode (#2368),
+    # and VideoGrab.season decides that, told whether the season is whole
+    assert "Looking for a season pack" not in fn
+    assert "wholeSeason: whole" in fn
 
 
 # ── a search that ends badly still ends (SeadogsBooty, MobLand S1) ───────────
@@ -411,6 +415,6 @@ def test_an_errored_episode_search_is_tried_once_more():
 
 def test_the_modal_retries_an_errored_episode_once():
     js = _js()
-    fn = js[js.index("function grabSeason("):js.index("function perEpisode()") + 2000]
+    fn = _grab_season()
     assert "queue.push([en, 1])" in fn and "MAX = 1" in fn
     assert "errored: !!panel._error" in js

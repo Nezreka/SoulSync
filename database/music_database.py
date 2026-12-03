@@ -1757,6 +1757,8 @@ class MusicDatabase:
             self._music_apps_off_for_kids(cursor)
             # paired devices and invite codes (core/connect)
             self._add_connect_tables(cursor)
+            # per-profile api keys, the proxy username link (core/security)
+            self._add_auth_upgrades(cursor)
             # audiobook and podcast episode asks (#2188)
             self._ensure_media_request_schema(cursor)
             self._revoke_stale_device_rows(cursor)
@@ -1905,6 +1907,10 @@ class MusicDatabase:
             # the automations page's Activity view reads a window of days
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_arh_started_at ON automation_run_history(started_at)")
 
+            # every outgoing note, kept until it lands (core/notify/outbox.py)
+            from core.notify.outbox import ensure_schema as _ensure_outbox_schema
+            _ensure_outbox_schema(cursor)
+
             # Playlist pipeline run history table
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS playlist_pipeline_run_history (
@@ -1943,6 +1949,10 @@ class MusicDatabase:
             self._add_mirrored_playlist_track_added_at_column(cursor)
             self._add_mirrored_playlist_request_list_columns(cursor)
             self._add_mirrored_playlist_custom_cover_columns(cursor)
+            # shared playlists: members, who added what, the activity line,
+            # and the don't-count-plays switch (core/playlists/collab.py)
+            from core.playlists.collab import ensure_schema as _ensure_playlist_collab
+            _ensure_playlist_collab(cursor)
 
             # Add notification columns to automations (migration)
             self._add_automation_notify_columns(cursor)
@@ -6007,6 +6017,7 @@ class MusicDatabase:
         ("session_epoch", "INTEGER DEFAULT 0"),        # bump = every signed-in browser signs out
         ("disabled", "INTEGER DEFAULT 0"),             # turned off: kept, but nobody can open it
         ("discover_adventurousness", "REAL DEFAULT NULL"),  # own Discover dial, NULL = the global default
+        ("is_guest", "INTEGER DEFAULT 0"),             # the built-in Guest (core/guest.py)
     )
 
     def _add_profile_controls(self, cursor):
@@ -6078,6 +6089,7 @@ class MusicDatabase:
             'max_rating': val('max_rating', None),
             'session_epoch': int(val('session_epoch', 0) or 0),
             'disabled': bool(val('disabled', 0)),
+            'is_guest': bool(val('is_guest', 0)),
         }
 
     # ── people and permissions (#2166, #2167, #2168) ─────────────────────
@@ -6164,6 +6176,20 @@ class MusicDatabase:
             subsonic_store.ensure_tables(cursor)
         except Exception as e:
             logger.error(f"Error creating paired device tables: {e}")
+
+    def _add_auth_upgrades(self, cursor):
+        """per-profile api keys (core/security/profile_keys.py) and the
+        username an auth proxy signs a profile in as (profiles.proxy_user,
+        core/security/proxy_signin.py). idempotent"""
+        try:
+            from core.security import profile_keys
+            profile_keys.ensure_tables(cursor)
+            cursor.execute("PRAGMA table_info(profiles)")
+            cols = {c[1] for c in cursor.fetchall()}
+            if cols and 'proxy_user' not in cols:
+                cursor.execute("ALTER TABLE profiles ADD COLUMN proxy_user TEXT DEFAULT NULL")
+        except Exception as e:
+            logger.error(f"Error adding the auth tables: {e}")
 
     def _seed_permission_templates(self, cursor):
         """the four built-ins from init.js PROFILE_PRESETS, each with what
@@ -6910,6 +6936,60 @@ class MusicDatabase:
                 return cursor.rowcount > 0
         except Exception as e:
             logger.error(f"Error saving oidc identity for profile {profile_id}: {e}")
+            return False
+
+    def get_profile_by_proxy_user(self, user: str) -> Optional[Dict[str, Any]]:
+        """the profile an auth proxy's username signs in as, or None. an
+        exact match: the proxy said who it is, nothing is guessed.
+        {'id', 'name', 'is_admin', 'disabled', 'is_guest'}. raises on a read
+        error, the caller decides what that means"""
+        if not user:
+            return None
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("PRAGMA table_info(profiles)")
+            cols = {c[1] for c in cursor.fetchall()}
+            if 'proxy_user' not in cols:
+                return None
+            extra = ''.join(f', {c}' for c in ('disabled', 'is_guest') if c in cols)
+            cursor.execute(f"SELECT id, name, is_admin{extra} FROM profiles "
+                           "WHERE proxy_user = ? ORDER BY id LIMIT 1", (str(user),))
+            row = cursor.fetchone()
+        if not row:
+            return None
+        keys = row.keys()
+        return {'id': row['id'], 'name': row['name'], 'is_admin': bool(row['is_admin']),
+                'disabled': bool(row['disabled']) if 'disabled' in keys else False,
+                'is_guest': bool(row['is_guest']) if 'is_guest' in keys else False}
+
+    def get_profile_proxy_user(self, profile_id: int) -> Optional[str]:
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute("PRAGMA table_info(profiles)")
+                if 'proxy_user' not in {c[1] for c in cursor.fetchall()}:
+                    return None
+                cursor.execute("SELECT proxy_user FROM profiles WHERE id = ?", (profile_id,))
+                row = cursor.fetchone()
+            return row['proxy_user'] if row and row['proxy_user'] else None
+        except Exception as e:
+            logger.error(f"Error reading the proxy username for profile {profile_id}: {e}")
+            return None
+
+    def set_profile_proxy_user(self, profile_id: int, user: Optional[str]) -> bool:
+        """link (or with None unlink) the proxy username that signs in as this
+        profile. the caller holds the one-user-one-profile rule"""
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                self._add_auth_upgrades(cursor)
+                cursor.execute(
+                    "UPDATE profiles SET proxy_user = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (str(user) if user else None, profile_id))
+                conn.commit()
+                return cursor.rowcount > 0
+        except Exception as e:
+            logger.error(f"Error saving the proxy username for profile {profile_id}: {e}")
             return False
 
     def profile_sign_in_methods(self, profile_id: int) -> Dict[str, bool]:
@@ -9759,7 +9839,11 @@ class MusicDatabase:
                                               source_title: str,
                                               source_artist: str,
                                               server_source: str = '') -> Optional[Dict[str, Any]]:
-        """Return a manual match by title/artist when provider IDs differ."""
+        """Return a manual match by title/artist when provider IDs differ.
+
+        An exact SoundCloud upload's match (core/wishlist/soundcloud_exact) is
+        found by its id only, so it is left out here: as the newest row for a
+        title/artist it would otherwise shadow a catalogue track's own match."""
         if not source_title or not source_artist:
             return None
         try:
@@ -9771,6 +9855,7 @@ class MusicDatabase:
                       AND source_title = ? COLLATE NOCASE
                       AND source_artist = ? COLLATE NOCASE
                       AND (server_source = ? OR server_source = '')
+                      AND COALESCE(source_track_id, '') NOT GLOB 'soundcloud_exact_[0-9]*'
                     ORDER BY
                         CASE WHEN server_source = ? THEN 0 ELSE 1 END,
                         updated_at DESC
@@ -10238,6 +10323,7 @@ class MusicDatabase:
         ("oidc_identity", "TEXT DEFAULT NULL"),       # the account this browser signed in as
         ("oidc_expires_at", "REAL DEFAULT NULL"),     # unix time the session must be renewed by
         ("oidc_refresh_token", "TEXT DEFAULT NULL"),  # fernet token, NULL when the provider gave none
+        ("oidc_id_token", "TEXT DEFAULT NULL"),       # fernet token, for signing out at the provider
     )
 
     def _add_device_oidc_columns(self, cursor):
@@ -10305,10 +10391,12 @@ class MusicDatabase:
 
     def set_profile_device_oidc(self, device_id: str, *, identity: Optional[str] = None,
                                 expires_at: float, refresh_token: Optional[str] = None,
-                                keep_refresh_token: bool = False) -> bool:
+                                keep_refresh_token: bool = False,
+                                id_token: Optional[str] = None) -> bool:
         """record (or move on) a device's oidc clock. ``identity`` only on the
         sign-in itself; ``keep_refresh_token`` leaves the stored one when the
-        provider didn't rotate it. the token is stored fernet-encrypted."""
+        provider didn't rotate it. ``id_token`` (when given) is kept for
+        signing out at the provider. tokens are stored fernet-encrypted."""
         try:
             from core.settings import config_manager
             enc = None
@@ -10316,6 +10404,13 @@ class MusicDatabase:
                 enc = config_manager._encrypt_value(refresh_token)
                 if not enc:
                     return False
+            enc_id = None
+            if id_token:
+                enc_id = config_manager._encrypt_value(id_token)
+                if not enc_id or enc_id == id_token:
+                    # never keep it in the clear: sign-out at the provider
+                    # just won't have it
+                    enc_id = None
             with self._get_connection() as conn:
                 cursor = conn.cursor()
                 self._add_profile_controls(cursor)
@@ -10328,6 +10423,9 @@ class MusicDatabase:
                 if not keep_refresh_token:
                     sets.append("oidc_refresh_token = ?")
                     args.append(enc)
+                if enc_id:
+                    sets.append("oidc_id_token = ?")
+                    args.append(enc_id)
                 cursor.execute(f"UPDATE profile_devices SET {', '.join(sets)} "
                                "WHERE id = ? AND revoked_at IS NULL", (*args, device_id))
                 conn.commit()
@@ -10367,6 +10465,29 @@ class MusicDatabase:
                 'expires_at': row['oidc_expires_at'], 'refresh_token': token,
                 'has_refresh_token': bool(row['oidc_refresh_token']),
                 'revoked': bool(row['revoked_at']), 'profile_identity': row['profile_identity']}
+
+    def get_profile_device_id_token(self, device_id: str) -> str:
+        """the id token a device signed in (or last renewed) with, decrypted,
+        or "" when there is none or it can't be read. for signing out at the
+        provider; never raises"""
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute("PRAGMA table_info(profile_devices)")
+                if 'oidc_id_token' not in {c[1] for c in cursor.fetchall()}:
+                    return ''
+                cursor.execute("SELECT oidc_id_token FROM profile_devices WHERE id = ?", (device_id,))
+                row = cursor.fetchone()
+            raw = row['oidc_id_token'] if row else None
+            if not raw:
+                return ''
+            from core.settings import config_manager
+            dec = config_manager._decrypt_value(raw)
+            # a key that no longer matches hands the ciphertext back: no token
+            return dec if isinstance(dec, str) and dec != raw else ''
+        except Exception as e:
+            logger.debug("reading a device's id token failed: %s", e)
+            return ''
 
     def count_live_devices_without_oidc(self, days: int = 7) -> int:
         """devices used in the last `days` days whose sign-in wasn't with
@@ -10508,6 +10629,8 @@ class MusicDatabase:
         match, and the profiles table itself is handled separately."""
         if profile_id == 1:
             return False  # Cannot delete the default admin profile
+        if (self.get_profile(profile_id) or {}).get('is_guest'):
+            return False  # the Guest is turned off, never deleted (core/guest.py)
         try:
             with self._get_connection() as conn:
                 cursor = conn.cursor()
@@ -10521,6 +10644,15 @@ class MusicDatabase:
                         logger.info("delete_profile: kept %d open issue(s) for the admin", kept)
                 except Exception as e:  # noqa: BLE001
                     logger.debug("keeping open issues on profile delete failed: %s", e)
+                # a shared playlist goes to its longest-standing editor
+                # before the sweep below takes the owner's playlists
+                try:
+                    from core.playlists.collab import hand_over_on_profile_delete
+                    handed = hand_over_on_profile_delete(cursor, profile_id)
+                    if handed:
+                        logger.info("delete_profile: handed %d shared playlist(s) to an editor", handed)
+                except Exception as e:  # noqa: BLE001
+                    logger.warning("handing shared playlists over on profile delete failed: %s", e)
                 tables = [r[0] for r in cursor.execute(
                     "SELECT name FROM sqlite_master WHERE type='table' "
                     "AND name NOT LIKE 'sqlite_%'").fetchall()]
@@ -17264,9 +17396,14 @@ class MusicDatabase:
                     """, (profile_id,))
 
                     existing_tracks = cursor.fetchall()
+                    from core.wishlist.soundcloud_exact import is_exact_id
 
                     # Check if any existing track has matching name AND artist
                     for existing in existing_tracks:
+                        # an exact soundcloud upload is only a duplicate of itself
+                        # (its own key, found below), whatever the names say
+                        if is_exact_id(existing['spotify_track_id']) or is_exact_id(track_id):
+                            continue
                         try:
                             existing_data = json.loads(existing['spotify_data'])
                             existing_name = existing_data.get('name', '')
@@ -18933,13 +19070,14 @@ class MusicDatabase:
         once on a big wishlist) and log every duplicate on its own line."""
         try:
             from core.settings import config_manager
+            from core.wishlist.soundcloud_exact import is_exact_id
             allow_duplicates = config_manager.get('wishlist.allow_duplicate_tracks', True)
             started = time.monotonic()
 
             with self._get_connection() as conn:
                 cursor = conn.cursor()
                 cursor.execute("""
-                    SELECT id, spotify_data
+                    SELECT id, spotify_track_id, spotify_data
                     FROM wishlist_tracks
                     WHERE profile_id = ?
                     ORDER BY date_added ASC
@@ -18948,9 +19086,13 @@ class MusicDatabase:
                 seen_tracks = {}  # key -> row id kept
                 duplicates_to_remove = []
                 scanned = 0
-                for row_id, spotify_data in cursor:
+                for row_id, track_id, spotify_data in cursor:
                     scanned += 1
-                    key = _wishlist_duplicate_key(spotify_data, allow_duplicates)
+                    if is_exact_id(track_id):
+                        # an exact soundcloud upload is only a duplicate of itself
+                        key = ('exact', track_id)
+                    else:
+                        key = _wishlist_duplicate_key(spotify_data, allow_duplicates)
                     if key is None:
                         logger.warning(f"Error parsing wishlist track {row_id}")
                         continue
@@ -27285,6 +27427,19 @@ class MusicDatabase:
                         old_added_map.setdefault(row['source_track_id'], row['added_at'])
                 except Exception as e:
                     logger.debug("Failed to preserve mirrored playlist added_at: %s", e)
+                # and who put each one there (a shared playlist shows it)
+                old_by_map = {}
+                try:
+                    cursor.execute("""
+                        SELECT source_track_id, added_by_profile_id FROM mirrored_playlist_tracks
+                        WHERE playlist_id = ? AND source_track_id IS NOT NULL
+                          AND added_by_profile_id IS NOT NULL
+                        ORDER BY position
+                    """, (playlist_id,))
+                    for row in cursor.fetchall():
+                        old_by_map.setdefault(row['source_track_id'], row['added_by_profile_id'])
+                except Exception as e:
+                    logger.debug("Failed to preserve mirrored playlist added_by: %s", e)
                 now_utc = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')
 
                 # Replace all tracks
@@ -27303,15 +27458,16 @@ class MusicDatabase:
                     if not extra and sid and sid in old_extra_map:
                         extra = old_extra_map[sid]
                     added_at = t.get('added_at') or (old_added_map.get(sid) if sid else None) or now_utc
+                    added_by = t.get('added_by_profile_id') or (old_by_map.get(sid) if sid else None)
                     cursor.execute("""
                         INSERT INTO mirrored_playlist_tracks
-                            (playlist_id, position, track_name, artist_name, album_name, duration_ms, image_url, source_track_id, extra_data, added_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            (playlist_id, position, track_name, artist_name, album_name, duration_ms, image_url, source_track_id, extra_data, added_at, added_by_profile_id)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, (
                         playlist_id, i + 1,
                         t.get('track_name', ''), t.get('artist_name', ''),
                         t.get('album_name', ''), t.get('duration_ms', 0),
-                        t.get('image_url'), sid or None, extra, added_at
+                        t.get('image_url'), sid or None, extra, added_at, added_by
                     ))
                 conn.commit()
                 logger.info(f"Mirrored playlist '{name}' ({source}) with {len(tracks)} tracks")
@@ -27654,6 +27810,7 @@ class MusicDatabase:
         pl['is_request_list'] = bool(pl.get('is_request_list', 0))
         pl['auto_remove_fulfilled'] = bool(pl.get('auto_remove_fulfilled', 0))
         pl['custom_cover'] = bool(pl.get('custom_cover', 0))
+        pl['private_plays'] = bool(pl.get('private_plays', 0))
         pl['upstream_playlist_id'] = pl.get('upstream_playlist_id') or None
         try:
             pl['source_skipped'] = json.loads(pl['source_skipped']) if pl.get('source_skipped') else None
@@ -27979,6 +28136,7 @@ class MusicDatabase:
         sync_mode: Optional[str] = None,
         rotating: Optional[bool] = None,
         allow_uncatalogued: Optional[bool] = None,
+        private_plays: Optional[bool] = None,
     ) -> str:
         """Atomically update the per-playlist download preferences.
 
@@ -28025,6 +28183,10 @@ class MusicDatabase:
                 if allow_uncatalogued is not None:
                     assignments.append("allow_uncatalogued=?")
                     params.append(1 if allow_uncatalogued else 0)
+
+                if private_plays is not None:
+                    assignments.append("private_plays=?")
+                    params.append(1 if private_plays else 0)
 
                 if not assignments:
                     return 'ok'

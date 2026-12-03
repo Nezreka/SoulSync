@@ -1,7 +1,8 @@
 /**
  * What was Library > Video Preferences (settings-bic phase 4, DESIGN 3.3):
  * Autoplay trailers and the where-to-watch region are what pages show, so
- * Appearance draws them (VideoPagesCard, video-prefs.ts); Monitor Specials is
+ * Appearance draws them (VideoPagesCard, video-prefs.ts); which title the
+ * library shows is Library > Naming's (VideoTitlesCard, #2407); Monitor Specials is
  * an acquisition rule, so Downloads > Behaviour, Video draws it
  * (MonitorSpecialsRow, a key of the video downloads config, posted alone so
  * nothing else there is written back). Each saves when changed, as before.
@@ -85,6 +86,42 @@ export function VideoPagesCard() {
         </Row>
       </Card>
     </div>
+  );
+}
+
+/** Library > Naming, Movies and TV: which title the library shows (#2367).
+ *  it was on Appearance's video pages card, seen only on the video side, so
+ *  from the music side the setting looked missing (#2405); naming is where
+ *  people look for it (#2407), and the Library tab is the same on both
+ *  sides. only what you see changes, files keep their names */
+export function VideoTitlesCard() {
+  const { libraryTitle } = useVideoPrefs();
+  return (
+    <Card
+      title="Titles in your library"
+      hint="Only what you see. File names and searches keep your server's title. Saves at once."
+    >
+      <Row
+        field
+        label="Titles shown as"
+        htmlFor="video-library-title"
+        help="The name movies and shows go by in your library and the player."
+        more="How to Train Your Dragon is “Dragons” in France. The names come from TMDB and fill in over a few minutes; a title without one keeps your server's name. Searches always use your server's title, plus the countries picked under Downloads."
+      >
+        <Select
+          id="video-library-title"
+          data-video-pref="library_title"
+          value={libraryTitle ?? ''}
+          disabled={libraryTitle == null}
+          onChange={(event) => void videoPrefs.change({ libraryTitle: event.target.value })}
+          options={[
+            { value: '', label: 'Your server’s title' },
+            { value: 'original', label: 'Original title' },
+            ...REGIONS.map(([value, label]) => ({ value, label: `The title in ${label}` })),
+          ]}
+        />
+      </Row>
+    </Card>
   );
 }
 

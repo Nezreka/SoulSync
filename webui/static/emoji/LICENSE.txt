@@ -1,0 +1,4 @@
+Noto Animated Emoji by Google, CC BY 4.0, https://googlefonts.github.io/noto-emoji-animation/
+
+the lottie files here are unchanged from that set, named by codepoint.
+license: https://creativecommons.org/licenses/by/4.0/

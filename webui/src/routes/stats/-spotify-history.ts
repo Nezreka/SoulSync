@@ -174,10 +174,13 @@ export async function readZipEntries(
       break;
     }
   }
-  if (end < 0) throw new Error('This is not a zip file Spotify made.');
+  if (end < 0) throw new Error('This is not a zip file.');
   const count = view.getUint16(end + 10, true);
   let offset = view.getUint32(end + 16, true);
-  if (offset === 0xffffffff) throw new Error('This zip is too large to read here.');
+  if (offset === 0xffffffff)
+    throw new Error(
+      'This zip is too large to read here: pick the history json file inside it instead.',
+    );
   const decoder = new TextDecoder('utf-8');
   const out: { name: string; text: string }[] = [];
   for (let n = 0; n < count; n += 1) {

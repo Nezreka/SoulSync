@@ -16,12 +16,17 @@ import json
 import re
 import time
 import threading
-import requests
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 from utils.logging_config import get_logger
+from utils.log_context import with_job
 
 from core.automation.schedule import next_run_at
+from core.notify import channels as _notify_channels
+
+# the notes post through core.notify.channels; requests stays reachable here
+# because plenty of tests patch core.automation_engine.requests.post
+requests = _notify_channels.requests
 
 logger = get_logger("automation_engine")
 
@@ -37,6 +42,19 @@ def _utcnow_str():
 def _utc_after(seconds):
     """Return UTC time N seconds from now as naive string for DB storage."""
     return (datetime.now(timezone.utc) + timedelta(seconds=seconds)).strftime('%Y-%m-%d %H:%M:%S')
+
+
+def _note_sentence(t, outcome):
+    """how one note step went, in words: 'Discord sent', 'Webhook queued,
+    will retry (HTTP 503)', 'ntfy failed: ...'"""
+    label = _notify_channels.LABELS.get(t, t)
+    state = outcome.get('state')
+    why = outcome.get('error') or ''
+    if state == 'sent':
+        return f"{label} sent"
+    if state == 'retrying':
+        return f"{label} queued, will retry ({why})" if why else f"{label} queued, will retry"
+    return f"{label} failed: {why}" if why else f"{label} failed"
 
 
 def _dt_to_db_str(dt: datetime) -> str:
@@ -1050,6 +1068,7 @@ class AutomationEngine:
         self._running = True
         self._event_cache_dirty = True
         self.ensure_system_automations()
+        self.encrypt_saved_note_secrets()
         automations = self.db.get_all_automations()
         scheduled = 0
         event_count = 0
@@ -1064,6 +1083,36 @@ class AutomationEngine:
         # Pre-build event cache
         self._rebuild_event_cache()
         logger.info(f"AutomationEngine started — {scheduled} scheduled, {event_count} event-based")
+
+    def encrypt_saved_note_secrets(self):
+        """encrypt the webhook urls, tokens and header values that are still
+        plain text in saved automations (made before this, or written by
+        something that skipped the api). runs on every start, a no-op once
+        everything is encrypted. returns how many automations changed."""
+        from core.notify import vault
+        changed = 0
+        try:
+            rows = self.db.get_all_automations() or []
+        except Exception as e:
+            logger.warning("could not read automations to encrypt their secrets: %s", e)
+            return 0
+        for auto in rows:
+            try:
+                fields = {}
+                if vault.steps_need_encrypting(auto.get('then_actions')):
+                    fields['then_actions'] = json.dumps(vault.encrypt_steps(auto.get('then_actions')))
+                nt = auto.get('notify_type')
+                if nt:
+                    legacy = [{'type': nt, 'config': json.loads(auto.get('notify_config') or '{}')}]
+                    if vault.steps_need_encrypting(legacy):
+                        fields['notify_config'] = json.dumps(vault.encrypt_steps(legacy)[0]['config'])
+                if fields and self.db.update_automation(auto['id'], **fields):
+                    changed += 1
+            except Exception as e:
+                logger.warning("could not encrypt the secrets of automation %s: %s", auto.get('id'), e)
+        if changed:
+            logger.info("Encrypted note secrets in %d automation(s)", changed)
+        return changed
 
     def pause_for_migration(self):
         """Skip scheduled slots while a Library-v2 migration holds the writer."""
@@ -1554,6 +1603,7 @@ class AutomationEngine:
 
     # --- Schedule Execution (timer-based) ---
 
+    @with_job("auto", lambda self, automation_id, *a, **k: automation_id)
     def run_automation(self, automation_id, skip_delay=False, profile_id=None):
         """Execute: check guard → run action → send notification → update stats → reschedule."""
         if not self._running:
@@ -1992,10 +2042,21 @@ class AutomationEngine:
             'run_count': str(automation.get('run_count', 0) + 1),
             'status': action_result.get('status', 'unknown'),
         }
+        # whose event it was: the event's owner, else the automation's
+        if getattr(self, 'db', None) is not None:
+            from core.notify.variables import profile_vars
+            owner = action_result.get(self.EVENT_OWNER_KEY)
+            variables.update(profile_vars(self.db, owner if owner is not None
+                                          else (automation.get('profile_id') or 1)))
         for k, v in action_result.items():
             if not k.startswith('_'):
                 variables[k] = str(v)
+        # the video events call it dest_path; path is the one name for both sides
+        if variables.get('dest_path') and not variables.get('path'):
+            variables['path'] = variables['dest_path']
 
+        note_types = self._note_senders()
+        notes = []
         for item in then_actions:
             try:
                 t = item.get('type', '')
@@ -2012,18 +2073,12 @@ class AutomationEngine:
                     if not self._evaluate_conditions(gate, variables):
                         logger.debug("Then-action '%s' skipped by its conditions", t)
                         continue
-                if t == 'discord_webhook':
-                    self._send_discord_notification(c, variables, guard=guard)
-                elif t == 'pushbullet':
-                    self._send_pushbullet_notification(c, variables)
-                elif t == 'telegram':
-                    self._send_telegram_notification(c, variables)
-                elif t == 'ntfy':
-                    self._send_ntfy_notification(c, variables, guard=guard)
-                elif t == 'gotify':
-                    self._send_gotify_notification(c, variables, guard=guard)
-                elif t == 'webhook':
-                    self._send_webhook(c, variables, guard=guard)
+                if t in note_types:
+                    outcome = self._send_note(t, c, variables, guard, automation)
+                    notes.append((t, outcome))
+                    if outcome.get('state') != 'sent':
+                        logger.warning("Then-action '%s' for automation %s: %s", t,
+                                       automation.get('id'), _note_sentence(t, outcome))
                 elif t == 'fire_signal':
                     sig = self._sanitize_signal_name(c.get('signal_name', ''))
                     if sig:
@@ -2045,6 +2100,12 @@ class AutomationEngine:
                         handler['handler'](script_config)
             except Exception as e:
                 logger.error(f"Then-action '{item.get('type')}' failed for automation {automation.get('id')}: {e}")
+
+        # the run says how its notes went. all sent says nothing (the run's
+        # own result is the news); anything else is spelled out, a note
+        # waiting to retry is not passed off as sent
+        if notes and any(o.get('state') != 'sent' for _t, o in notes) and isinstance(action_result, dict):
+            action_result['notify'] = '; '.join(_note_sentence(t, o) for t, o in notes)
 
     # --- Signal Cycle Detection ---
 
@@ -2107,255 +2168,78 @@ class AutomationEngine:
                 return cycle
         return None
 
-    @staticmethod
-    def _post(url, guard=False, **kwargs):
-        """requests.post for a notification step. guarded (a member's own
-        automation), the address must be public http or https, checked the
-        way every server fetch is (core.podcast_ingest_guard.check_url), and
-        redirects aren't followed, so a public url can't bounce the post to a
-        private one."""
-        if guard:
-            from core.podcast_ingest_guard import check_url
-            ok, reason = check_url(url)
-            if not ok:
-                # a RuntimeError, so the webhook step reports it instead of
-                # trying its default payload at the same address
-                raise RuntimeError(f"Notes from your own automations go to public addresses only: {reason}")
-            kwargs['allow_redirects'] = False
-        return requests.post(url, **kwargs)
+    # --- Notes (the channels live in core/notify/channels.py) ---
+    #
+    # one implementation shared with video connections and the outbox worker.
+    # these stay as methods so a step's first send goes through the engine
+    # (tests and the test-notify endpoint call them by name).
+
+    _post = staticmethod(_notify_channels.post)
+    _fill = staticmethod(_notify_channels.fill)
+    _render_webhook_template = staticmethod(_notify_channels.render_template)
 
     def _send_discord_notification(self, config, variables, guard=False):
-        """POST to Discord webhook with template variable substitution."""
-        url = config.get('webhook_url', '').strip()
-        if not url:
-            raise ValueError("No webhook URL configured")
+        """POST to a Discord webhook with {variable} substitution."""
+        _notify_channels.send_discord(config, variables, guard)
 
-        message = config.get('message', '{name} completed with status: {status}')
+    def _send_pushbullet_notification(self, config, variables, guard=False):
+        """A push via the Pushbullet API."""
+        _notify_channels.send_pushbullet(config, variables, guard)
 
-        # Substitute all variables
-        for key, value in variables.items():
-            message = message.replace('{' + key + '}', value)
-
-        resp = self._post(url, guard, json={"content": message}, timeout=10)
-        if resp.status_code not in (200, 204):
-            raise RuntimeError(f"Discord webhook returned {resp.status_code}: {resp.text[:200]}")
-
-    def _send_pushbullet_notification(self, config, variables):
-        """Send push notification via Pushbullet API."""
-        token = config.get('access_token', '').strip()
-        if not token:
-            raise ValueError("No Pushbullet access token configured")
-
-        title = config.get('title', '{name}')
-        message = config.get('message', 'Completed with status: {status}')
-
-        for key, value in variables.items():
-            title = title.replace('{' + key + '}', value)
-            message = message.replace('{' + key + '}', value)
-
-        resp = requests.post(
-            'https://api.pushbullet.com/v2/pushes',
-            json={"type": "note", "title": title, "body": message},
-            headers={"Access-Token": token},
-            timeout=10,
-        )
-        if resp.status_code not in (200, 201):
-            raise RuntimeError(f"Pushbullet returned {resp.status_code}: {resp.text[:200]}")
-
-    def _send_telegram_notification(self, config, variables):
-        """Send message via Telegram Bot API."""
-        bot_token = config.get('bot_token', '').strip()
-        chat_id = config.get('chat_id', '').strip()
-        thread_id = config.get('thread_id', '').strip()
-        
-        if not bot_token or not chat_id:
-            raise ValueError("Bot token and chat ID are required for Telegram")
-
-        message = config.get('message', '{name} completed with status: {status}')
-
-        for key, value in variables.items():
-            message = message.replace('{' + key + '}', value)
-
-        payload = {"chat_id": chat_id, "text": message, "parse_mode": "HTML"}
-        if thread_id:
-            try:
-                payload["message_thread_id"] = int(thread_id)
-            except ValueError:
-                pass  # invalid — fall back to main chat
-
-        resp = requests.post(
-            f'https://api.telegram.org/bot{bot_token}/sendMessage',
-            json=payload,
-            timeout=10,
-        )
-        data = resp.json() if resp.status_code == 200 else {}
-        if not data.get('ok'):
-            raise RuntimeError(f"Telegram returned {resp.status_code}: {resp.text[:200]}")
-
-    @staticmethod
-    def _fill(text, variables):
-        """Substitute {name} tags. Shared so a new channel cannot quietly
-        invent its own slightly different templating."""
-        for key, value in variables.items():
-            text = text.replace('{' + key + '}', value)
-        return text
+    def _send_telegram_notification(self, config, variables, guard=False):
+        """A message via the Telegram Bot API."""
+        _notify_channels.send_telegram(config, variables, guard)
 
     def _send_ntfy_notification(self, config, variables, guard=False):
-        """Publish to an ntfy topic.
-
-        Self-hosted by most people who use it, so the server is configurable and
-        only DEFAULTS to ntfy.sh. Auth is optional because a private topic on
-        your own box usually has none; a token wins over user/pass when both are
-        filled in, which is the order ntfy itself resolves them.
-
-        Sent as JSON to the server root rather than as POST /<topic> with header
-        metadata: the header form has to ASCII-encode the title, so an album
-        with an accent in its name arrives mangled.
-        """
-        server = (config.get('server') or 'https://ntfy.sh').strip().rstrip('/')
-        topic = (config.get('topic') or '').strip().lstrip('/')
-        if not topic:
-            raise ValueError("An ntfy topic is required")
-        if not server.startswith(('http://', 'https://')):
-            server = 'https://' + server
-
-        payload = {
-            'topic': topic,
-            'title': self._fill(config.get('title', '{name}'), variables),
-            'message': self._fill(
-                config.get('message', 'Completed with status: {status}'), variables),
-        }
-        try:
-            priority = int(config.get('priority') or 3)
-            payload['priority'] = max(1, min(5, priority))
-        except (TypeError, ValueError):
-            pass    # ntfy's own default (3) is fine
-        tags = (config.get('tags') or '').strip()
-        if tags:
-            payload['tags'] = [t.strip() for t in tags.split(',') if t.strip()]
-        click = (config.get('click') or '').strip()
-        if click:
-            payload['click'] = self._fill(click, variables)
-
-        headers = {}
-        token = (config.get('token') or '').strip()
-        username = (config.get('username') or '').strip()
-        password = config.get('password') or ''
-        auth = None
-        if token:
-            headers['Authorization'] = f'Bearer {token}'
-        elif username:
-            auth = (username, password)
-
-        resp = self._post(server, guard, json=payload, headers=headers, auth=auth, timeout=10)
-        if resp.status_code >= 400:
-            raise RuntimeError(f"ntfy returned {resp.status_code}: {resp.text[:200]}")
+        """Publish to an ntfy topic."""
+        _notify_channels.send_ntfy(config, variables, guard)
 
     def _send_gotify_notification(self, config, variables, guard=False):
-        """Send a message to a Gotify server.
-
-        The token is an APPLICATION token, not a client one, and it goes in the
-        query string because that is the only place Gotify's /message endpoint
-        reads it. Priority is 0-10 here, not ntfy's 1-5 - the two look alike and
-        are not, so they get separate clamps rather than one shared field.
-        """
-        server = (config.get('server') or '').strip().rstrip('/')
-        token = (config.get('token') or '').strip()
-        if not server:
-            raise ValueError("A Gotify server URL is required")
-        if not token:
-            raise ValueError("A Gotify application token is required")
-        if not server.startswith(('http://', 'https://')):
-            server = 'http://' + server
-
-        payload = {
-            'title': self._fill(config.get('title', '{name}'), variables),
-            'message': self._fill(
-                config.get('message', 'Completed with status: {status}'), variables),
-        }
-        try:
-            payload['priority'] = max(0, min(10, int(config.get('priority') or 5)))
-        except (TypeError, ValueError):
-            payload['priority'] = 5
-
-        resp = self._post(f'{server}/message', guard, params={'token': token},
-                          json=payload, timeout=10)
-        if resp.status_code >= 400:
-            raise RuntimeError(f"Gotify returned {resp.status_code}: {resp.text[:200]}")
+        """A message to a Gotify server."""
+        _notify_channels.send_gotify(config, variables, guard)
 
     def _send_webhook(self, config, variables, guard=False):
-        """Send a POST request to a user-configured webhook URL with JSON payload."""
-        url = config.get('url', '').strip()
-        if not url:
-            raise ValueError("No webhook URL configured")
+        """A POST to any url: payload template, or every variable as JSON."""
+        _notify_channels.send_webhook(config, variables, guard)
 
-        # Build headers — always include Content-Type, plus optional custom headers
-        headers = {'Content-Type': 'application/json'}
-        custom_headers = config.get('headers', '').strip()
-        if custom_headers:
-            for line in custom_headers.split('\n'):
-                line = line.strip()
-                if ':' in line:
-                    key, value = line.split(':', 1)
-                    # Substitute variables in header values
-                    for vk, vv in variables.items():
-                        value = value.replace('{' + vk + '}', vv)
-                    headers[key.strip()] = value.strip()
+    def _note_senders(self):
+        """the then-step types that are notes, and the bound sender for each"""
+        return {
+            'discord_webhook': self._send_discord_notification,
+            'pushbullet': self._send_pushbullet_notification,
+            'telegram': self._send_telegram_notification,
+            'ntfy': self._send_ntfy_notification,
+            'gotify': self._send_gotify_notification,
+            'webhook': self._send_webhook,
+        }
 
-        # Custom payload template — the "works with anything" mode. The user
-        # writes the exact body (JSON for gotify/ntfy/Slack/Home Assistant, or
-        # any raw text) with {variable} tags. JSON substitution escapes each
-        # value so a title containing quotes can't break the document. A
-        # template that fails to produce anything sendable falls back to the
-        # default payload below — a bad template must degrade, never drop the
-        # notification.
-        template = (config.get('payload_template') or '').strip()
-        if template:
+    def _send_note(self, t, config, variables, guard, automation):
+        """one note step, through the outbox: written down, tried once here,
+        retried by the outbox worker when it fails for a reason that can clear
+        up. returns how it went ('sent', 'retrying', 'dead' or 'failed') and
+        the reason. a bare engine (unit tests) has no outbox and just sends."""
+        from core.notify import vault
+        config = vault.decrypt_config(t, config or {})
+        sender = self._note_senders()[t]
+        outbox = self._note_outbox()
+        if outbox is None:
             try:
-                body, is_json = self._render_webhook_template(template, variables)
-                if is_json:
-                    resp = self._post(url, guard, json=body, headers=headers, timeout=15)
-                else:
-                    if headers.get('Content-Type') == 'application/json':
-                        headers['Content-Type'] = 'text/plain; charset=utf-8'
-                    resp = self._post(url, guard, data=body.encode('utf-8'), headers=headers, timeout=15)
-                if resp.status_code >= 400:
-                    raise RuntimeError(f"Webhook returned {resp.status_code}: {resp.text[:200]}")
-                return
-            except RuntimeError:
-                raise                       # HTTP failure is real — surface it
-            except Exception as e:          # template itself broke → default body
-                logger.warning("Webhook payload template failed (%s) — sending default payload", e)
+                sender(config, variables, guard=guard)
+                return {'state': 'sent'}
+            except Exception as e:
+                msg = _notify_channels.redact(str(e), vault.config_secrets(t, config))
+                return {'state': 'failed', 'error': msg}
+        side = 'video' if self.automation_side(automation) == 'video' else 'music'
+        return outbox.send_now(
+            t, config, variables,
+            sender=lambda: sender(config, variables, guard=guard),
+            guard=guard, source='automation', source_id=automation.get('id'),
+            source_name=automation.get('name') or '', side=side,
+            profile_id=automation.get('profile_id') or 1)
 
-        # Build JSON payload with all variables
-        payload = dict(variables)
-
-        # Add custom message if configured
-        message = config.get('message', '').strip()
-        if message:
-            for key, value in variables.items():
-                message = message.replace('{' + key + '}', value)
-            payload['message'] = message
-
-        resp = self._post(url, guard, json=payload, headers=headers, timeout=15)
-        if resp.status_code >= 400:
-            raise RuntimeError(f"Webhook returned {resp.status_code}: {resp.text[:200]}")
-
-    @staticmethod
-    def _render_webhook_template(template, variables):
-        """Render a payload template. Returns ``(body, is_json)``.
-
-        JSON-first: substitute each {var} with its JSON-ESCAPED value and try
-        to parse — valid JSON posts as JSON. Anything unparseable posts as raw
-        text with plain substitution (ntfy's plain-text bodies, form-ish
-        payloads, whatever the receiver wants)."""
-        json_sub = template
-        for k, v in variables.items():
-            json_sub = json_sub.replace('{' + k + '}', json.dumps(str(v))[1:-1])
-        try:
-            return json.loads(json_sub), True
-        except (json.JSONDecodeError, ValueError):
-            plain = template
-            for k, v in variables.items():
-                plain = plain.replace('{' + k + '}', str(v))
-            return plain, False
+    def _note_outbox(self):
+        """the app's outbox, once the engine has a real database"""
+        if getattr(self, 'db', None) is None:
+            return None
+        from core.notify.outbox import get_outbox
+        return get_outbox()

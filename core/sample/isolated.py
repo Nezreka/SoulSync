@@ -47,6 +47,10 @@ _LOCK = threading.Lock()
 _CHILD: Optional[subprocess.Popen] = None
 _LAST_USED = 0.0
 _REAPER: Optional[threading.Timer] = None
+# the file the child is on and since when (wall clock), for the tasks view
+_BUSY: Optional[tuple] = None
+_DONE_AT = 0.0
+_LAST_TOOK: Optional[float] = None
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
@@ -110,17 +114,47 @@ def _reap_if_idle() -> None:
             _arm_reaper_locked(IDLE_EXIT_S - idle)
 
 
+def status() -> Dict[str, Any]:
+    """the child as the tasks view shows it. reads without the lock: an
+    analysis holds it for the whole file and this must not wait on that."""
+    child, busy = _CHILD, _BUSY
+    alive = child is not None and child.poll() is None
+    out: Dict[str, Any] = {
+        'alive': alive,
+        'pid': child.pid if alive else None,
+        'rss_bytes': None,
+        'current': busy[0] if busy else None,
+        'started_at': busy[1] if busy else None,
+        'last_done_at': _DONE_AT or None,
+        'last_took': _LAST_TOOK,
+        'idle_exit_seconds': IDLE_EXIT_S,
+    }
+    if alive:
+        try:
+            import psutil
+            out['rss_bytes'] = psutil.Process(child.pid).memory_info().rss
+        except Exception as exc:   # noqa: BLE001 - gone between the two reads, or no psutil
+            logger.debug("analysis process memory unreadable: %s", exc)
+    return out
+
+
 def analyze_track_isolated(file_path: str) -> Dict[str, Any]:
     """``analyze_track`` in the child; raises RuntimeError on its failure or crash."""
-    global _CHILD, _LAST_USED
+    global _CHILD, _LAST_USED, _BUSY, _DONE_AT, _LAST_TOOK
     with _LOCK:
         child = _child()
+        started = time.time()
+        _BUSY = (os.path.basename(str(file_path)), started)
         try:
             child.stdin.write(json.dumps(file_path) + "\n")
             child.stdin.flush()
             line = child.stdout.readline()
         except OSError:
             line = ""
+        finally:
+            _BUSY = None
+            _DONE_AT = time.time()
+            _LAST_TOOK = _DONE_AT - started
         if not line:
             child.kill()
             _CHILD = None

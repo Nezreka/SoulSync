@@ -453,7 +453,6 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     file: 'connections-giveback.tsx',
     hint: 'send fingerprints, ISRCs and missing albums',
     keywords: 'give back contribute musicbrainz acoustid isrc fingerprint submit release add album',
-    side: 'music',
   },
   {
     label: 'TMDB',
@@ -512,7 +511,6 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     file: 'video-row-lists.tsx',
     hint: 'Discord, Telegram, ntfy and more',
     keywords: 'notify discord telegram pushbullet gotify ntfy webhook alerts',
-    side: 'video',
   },
 
   // ── Sources ──
@@ -1004,6 +1002,14 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     keywords: 'collab collaboration album artist',
   },
   {
+    label: 'Titles shown as',
+    tab: 'library',
+    anchor: id('video-library-title'),
+    file: 'library-video-prefs.tsx',
+    hint: 'original or localized movie and show titles',
+    keywords: 'title language original localized translated french country name display',
+  },
+  {
     label: 'Movie naming template',
     tab: 'library',
     anchor: id('vo-movie-template'),
@@ -1255,6 +1261,14 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     keywords: 'workers threads database',
   },
   {
+    label: 'Background tasks',
+    tab: 'advanced',
+    anchor: heading('Outside services'),
+    file: 'system/tasks-view.tsx',
+    hint: 'Tasks: every worker, stuck runs, paused services',
+    keywords: 'tasks workers jobs running stuck paused outage down resume services enrichment',
+  },
+  {
     // the id it had before settings-bic phase 6: recents remember it
     id: 'setting:advanced:database-maintenance',
     label: 'Database maintenance',
@@ -1500,6 +1514,15 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     hint: 'how devices reach this server from outside',
     keywords:
       'remote address domain tunnel port forward reachability reachable outside https tailscale',
+  },
+  {
+    label: 'Reach from anywhere',
+    tab: 'devices',
+    anchor: heading('Reach from anywhere'),
+    file: 'devices/remote-access.tsx',
+    hint: "why the app can't get in from outside, and two free ways around it",
+    keywords:
+      'remote access outside away cgnat carrier nat port forward blocked isp tailscale tailnet magicdns cloudflare tunnel cloudflared reachable',
   },
   {
     id: 'setting:advanced:server-fingerprint',

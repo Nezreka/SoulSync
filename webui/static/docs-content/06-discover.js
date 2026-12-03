@@ -19,6 +19,8 @@ The hero showcases **recommended artists** based on your library. Each slide say
 ![Featured artist hero slider](disc-hero.jpg)
 
 **Adventurousness dial**: drag it from safe to deep cuts and the recommended artists re-rank live. The dial is yours alone: on a shared server, turning it changes your Discover and nobody else's. A profile that never touched it follows the default an admin sets in Settings, Discovery.
+
+**Further out**: artists one step past your recommendations, each labelled with the recommendations that lead there ("Via Soen, Karnivool"). On the safe end of the dial it only shows artists two or more of your recommendations point to; turned up, it reaches into the long tail, least popular first, and shows more. Artists you own, watch or are already recommended never show, and neither do blocked artists or genres. It builds in the background from your strongest recommendations, using the same lookup as the Similar Artists worker (and pauses with it), and refreshes weekly.
 `
         },
         {
@@ -100,6 +102,40 @@ Under the hero, **Your week in music** shows your plays over the last 7 days (an
 
 Further down, a **spotlight** puts one new release from the artist you've played most this week across the full width of the page.
 
+## Charts
+
+**Top in <your country>** on Discover shows the top ten of the country's most played songs today, and **Full chart** opens all 100 (or \`/charts\`). Songs come from Deezer's own chart for the country (Apple Music's when Deezer has none), albums from Apple Music's most played.
+
+The chart page shows the #1 large, 2 to 10 as cards, then the rest as a numbered list (20 at first, **Show all 100** for the rest). Every entry says how it moved since the day before (up, down, **New**, or **Back** for a song returning), its peak, how many of the last 14 days it spent at #1, and a check when it's in your library. The play button on a song starts the chart from there: songs you have play from your library, missing ones only join when the queue's auto-download is on. The chart is fetched again every 5 hours and kept for 30 days, which is where the movement comes from.
+
+A country nobody has opened yet is fetched the moment you pick it, ahead of any background Deezer work, so it shows in a second or two (when Deezer is too busy, Apple Music's list stands in and Deezer's replaces it a few minutes later). If a chart can't be fetched, the page says so with **Try again**.
+
+Pick your country on the chart page; it's kept for your profile only. **Add as playlist · get N missing** keeps a song chart as one of your playlists, kept up to date like any Deezer playlist, and opens it, where you can download only what you don't have. Blocked artists are left out, as everywhere on Discover.
+
+## Music news
+
+**Music news** on Discover shows the newest stories about your artists, and **All news** opens the full page (or \`/news\`). The stories come from 72 music sites' feeds, in groups: Major, Indie, Hip-hop & R&B, Pop, Electronic, Rock & punk, Metal, Country & roots, Jazz, Classical, Latin, Live and Industry.
+
+Every artist page has an **In the news** list with that artist's newest stories (any artist, not only yours), matched with the same rules. **Tell me about artists I watch** on the News page sends you a notification when a new story is about an artist on your watchlist: only stories from the last two days, at most three at a time, off until you turn it on.
+
+**For you** is the stories that name an artist on your Watchlist, one you play a lot, or one in your library (their other names count too). **Top stories** is everything, newest first. Pick a group to see one kind of site. A name that's one word or a common phrase (Tool, Low, The National) only counts when the site tagged the story with it, or the summary clearly means the band, so a story about "the best tool for the job" stays out.
+
+Each story shows its picture, the site, when, the headline, a line of summary and which of your artists it's about. The headline opens the story on the site; SoulSync never copies the article. The bookmark saves it to your inbox. Stories about artists you watch or play a lot land in your inbox on their own, with the site's name. Stories are kept 30 days. Blocked artists never show.
+
+Admins get **Feeds**: music news on or off for the server, each group and feed with how it's doing (answered, or didn't answer and why), **Check now**, and **Add a feed** (any rss or atom address). A feed that stops answering is asked less often, up to once a day, and its stories stay meanwhile; the page says which feeds are showing cached stories. A built-in feed can be turned off, one you added can be removed.
+
+## Blocked genres
+
+The Blocked Artists window (the Blocked artists button at the top of Discover) also holds **Blocked genres**: type one, or pick from the genres your library uses most. A blocked genre is never recommended: shelves, mixes, recipes, stations and generated playlists skip it, and its sub-genres too (blocking metal takes black metal and heavy metal, not metalcore). Music you already own stays everywhere, and playlists made from your own listening (Daily Mixes, your genre playlists) keep theirs. An artist with no genre information isn't caught.
+
+## Release calendar
+
+**Release calendar** (on the New Releases For You shelf, or \`/releases\`, for a profile with the Library) puts every release of your artists, out lately and coming, on a month, week or agenda: the same views as the video calendar. **My artists** is every artist you have something by plus your watchlist; **Watchlist** only the ones you watch.
+
+Each release says where it stands: **Owned**, **Wanted** (it's monitored, so the wishlist gets it, on release day for one that isn't out yet), **Upcoming** or **Missing** (out, and you don't have it). Open one for its cover, date and artist; **Get it when it's out** (or **Want it** for one already out) wants it from there, and **Don't want it** takes that back.
+
+The releases come from your library's catalogue (every library artist's discography) and from MusicBrainz, which is asked once a day about your artists for anything announced or just out, 90 days either way. Opening the calendar starts that day's check when the last one is a day old, and **Check now** asks straight away. Only your artists' MusicBrainz ids are sent. A release only MusicBrainz knows so far links to MusicBrainz; your library adds it when the artist's discography refreshes, and it can be wanted from there.
+
 ## Genre Explorer
 
 A row of genre pills in the **Explore & Build** zone near the bottom of the Discover page. Each pill shows an artist count and whether the genre has been explored — click one to open a **Genre Deep Dive** of that genre's artists.
@@ -119,7 +155,17 @@ Stations turn an artist into endless radio. **Library Radio**, the first card, d
 
 ## Inbox
 
-New & Missing opens with your inbox: new releases from artists you watch, what's coming out, and concerts. Concerts need a Ticketmaster key; set **Concerts near you** in Settings, Connections (the Concerts service) (two letters, like US) to keep them to your country.
+New & Missing opens with your inbox: new releases from artists you watch, what's coming out, concerts, and news about artists you watch or play a lot (see Music news). Concerts need a Ticketmaster key; set **Concerts near you** in Settings, Connections (the Concerts service) (two letters, like US) to keep them to your country.
+
+## Upcoming concerts
+
+**Upcoming concerts** in New & Missing is where concerts live. With your area set it shows the next shows near you, your own artists (the ones you watch or own) first. **See all** opens the full list (/shows): every concert in your area by an artist you care about, the ones you watch, own, play and are recommended. Your artists come first and stand out, the rest follow under More you might like, each soonest first. Every show says why it's there, how far it is, and links to tickets. Filter by reason, add one show to your calendar with its calendar button, or **Add all to calendar** for the whole list.
+
+Set your area once: type a city or postal code, pick the place (or press Enter for the first one), and choose how far you'll go (25 to 400 km). The place and the distance stay at the top of the list, so you can change either any time. Only what you type is looked up (by the Open-Meteo geocoder), never your location or IP address. The area is yours alone on a shared server.
+
+The list always says what's going on: looking up your place, searching Ticketmaster, a missing key (and where to add it), a search that failed (with Try again), or nothing from your artists nearby (with a button to look further out).
+
+SoulSync makes one Ticketmaster search for the whole area (a point and a radius) every 12 hours, in the background, instead of one search per artist, so every artist counts. A show only counts when the artist is on its bill, so tribute nights and festivals that merely mention them stay out. The Discover shelf, the full list and the inbox all read that one search: once you set an area, the inbox's concerts and the poster's "Live near you" come from it too, and the older dates from elsewhere go. Without an area the shelf shows what the inbox found for the artists you watch, like before. Needs a Ticketmaster key (Settings, Connections, the Concerts service).
 
 ## ListenBrainz Playlists
 
@@ -128,15 +174,36 @@ If ListenBrainz is configured, the Discover page also shows personalized playlis
         },
         {
             id: 'disc-build',
-            title: 'Build Custom Playlist',
-            lede: 'Pick 1–5 seed artists and generate a 50-track playlist from albums by similar artists.',
+            title: 'Build a Mix (recipes)',
+            lede: 'A mix you describe once, that renews on its own schedule.',
             body: `
-Search for 1–5 seed artists, select them, and click **Generate**. SoulSync finds similar artists, pulls their albums, and assembles a 50-track playlist mixing your picks with new discoveries. You can then download the generated playlist or sync it to your media server.
+**Build a mix** on Discover opens the recipe editor. A recipe says what the mix is made of; SoulSync builds it, and builds it again when it's due. One song per artist, a source that comes up short hands its share to the others, and spare tracks stand in for any that won't download.
 
 ![The Build a mix modal with seed artists, genres, tags and mix sliders](disc-build-playlist.jpg)
 
+**Start from** cards at the top fill the form in from your own listening: Discover weekly, Release radar, Deep cuts, Recent favourites, Library blend and Top in your country. Change anything before you build it.
+
+What a recipe can hold:
+
+- **Seed artists, genres, tags, related artists**: what it draws on. Tags only let in tracks tagged that way.
+- **Never these**: genres the mix never has. A genre takes its sub-genres too (metal takes black metal, not metalcore). This is never loosened to fill a short mix.
+- **Years**: narrows every source. A mix that can't fill widens the years first, then tags, then genres, and says so on the card.
+- **Deep cuts**: the songs an artist isn't known for. From your library it skips the song of theirs you play most; from discovery it prefers the less popular.
+- **What it's made of**: shares of six sources.
+  - *Your library*: tracks you have.
+  - *Discovery*: new tracks by artists like your seeds.
+  - *Trending*: the most popular new tracks that fit.
+  - *New releases*: out in the last 60 days.
+  - *Recent listening*: artists you've played in the last 30 days, a song of theirs you haven't played lately.
+  - *Charts*: your country's most played today (the chart country is set on the Charts page).
+- **Length and Renews**: every day, every week, or only when you ask. A daily mix can renew at a set hour; a weekly one on a set day (at 06:00 unless you pick an hour). Times are the server's clock.
+
+A recipe built from recent listening or the charts alone needs no seeds.
+
+On a mix card: **New tracks** builds it again now, **Keep this one** saves it as a normal playlist, **Edit mix** reopens the recipe.
+
 > [!TIP]
-> Mixing artists from adjacent genres is a great way to build party or workout playlists that stay coherent but varied.
+> To renew mixes on something other than a clock, use the **Renew Mix Recipes** automation action: after a library scan, after a playlist sync, or any trigger you like.
 `
         },
         {

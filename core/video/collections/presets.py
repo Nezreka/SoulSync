@@ -344,13 +344,13 @@ _CHART_ENTRIES = {
         ("imdb-top", "IMDb Top 250",
          {"source": "imdb_chart", "chart": "top"},
          "The real IMDb Top 250 — no API key needed. Re-resolves on every sync."),
-        ("top",      "Top Rated 250",
+        ("top",      "Top Rated Movies",
          {"source": "tmdb_chart", "chart": "top_movies", "limit": 250},
          "TMDB's top-rated chart. Re-resolves on every sync."),
-        ("popular",  "Most Popular",
+        ("popular",  "Most Popular Movies",
          {"source": "tmdb_chart", "chart": "popular_movies", "limit": 100},
          "The most popular movies right now. Re-resolves on every sync."),
-        ("trending", "Trending This Week",
+        ("trending", "Trending Movies This Week",
          {"source": "tmdb_chart", "chart": "trending_movies", "limit": 20},
          "This week's trending movies. Re-resolves on every sync."),
         ("theaters", "In Theaters",
@@ -361,13 +361,13 @@ _CHART_ENTRIES = {
         ("imdb-top", "IMDb Top 250 TV",
          {"source": "imdb_chart", "chart": "toptv"},
          "The real IMDb Top 250 TV shows — no API key needed. Re-resolves on every sync."),
-        ("top",      "Top Rated 250",
+        ("top",      "Top Rated Shows",
          {"source": "tmdb_chart", "chart": "top_shows", "limit": 250},
          "TMDB's top-rated chart. Re-resolves on every sync."),
-        ("popular",  "Most Popular",
+        ("popular",  "Most Popular Shows",
          {"source": "tmdb_chart", "chart": "popular_shows", "limit": 100},
          "The most popular shows right now. Re-resolves on every sync."),
-        ("trending", "Trending This Week",
+        ("trending", "Trending Shows This Week",
          {"source": "tmdb_chart", "chart": "trending_shows", "limit": 20},
          "This week's trending shows. Re-resolves on every sync."),
         ("air",      "On The Air",
@@ -375,6 +375,51 @@ _CHART_ENTRIES = {
          "Currently airing shows. Re-resolves on every sync."),
     ],
 }
+
+# the chart presets used to share a name across movies and shows ("Trending
+# This Week" twice), so home and the server had two shelves called the same.
+# these are the old names: a collection still called that with the preset's
+# own definition is renamed once (rename_legacy_charts), and applying the pack
+# again still knows it's there
+_LEGACY_CHART_NAMES = {"top": "Top Rated 250", "popular": "Most Popular",
+                       "trending": "Trending This Week"}
+
+
+def _legacy_name(mt: str, name: str) -> Optional[str]:
+    """the old shared name of a chart preset, or None"""
+    for key, new, _d, _b in _CHART_ENTRIES.get(mt) or []:
+        if new == name:
+            return _LEGACY_CHART_NAMES.get(key)
+    return None
+
+
+def rename_legacy_charts(conn) -> int:
+    """once, from the db migration: a chart collection made from the old preset
+    (the old name exactly, the preset's definition exactly, same kind) takes the
+    new name. one someone renamed or changed is left alone. updated_at isn't
+    touched, the next sync pushes the name. returns how many."""
+    import json
+    renamed = 0
+    for mt, rows in _CHART_ENTRIES.items():
+        for key, new, definition, _blurb in rows:
+            old = _LEGACY_CHART_NAMES.get(key)
+            if not old:
+                continue
+            found = conn.execute(
+                "SELECT id, definition FROM collection_definitions "
+                "WHERE name = ? AND media_type = ? AND kind = 'list'", (old, mt)).fetchall()
+            for row in found:
+                try:
+                    body = json.loads(row[1] or "{}")
+                except (TypeError, ValueError):
+                    continue
+                if body != definition:
+                    continue
+                renamed += conn.execute(
+                    "UPDATE collection_definitions SET name = ? WHERE id = ?",
+                    (new, row[0])).rowcount
+    return renamed
+
 
 # (key, name, tmdb keyword, seasonal window MM-DD→MM-DD). The window makes the
 # shelf LIVE: the collection appears on the server when the season starts and
@@ -553,7 +598,9 @@ def expand_pack(db, pack_id: str, media_type: str, fetcher=None) -> List[Dict[st
     except Exception:   # noqa: BLE001 - exists-marking is best-effort
         logger.debug("existing-definition scan failed", exc_info=True)
     for e in entries:
-        e["exists"] = _norm(e["name"]) in existing
+        legacy = _legacy_name(media_type, e["name"])
+        e["exists"] = _norm(e["name"]) in existing or (
+            legacy is not None and _norm(legacy) in existing)
     return entries
 
 

@@ -75,4 +75,13 @@ describe('skip settings', () => {
     fireEvent.click(sw);
     await waitFor(() => expect(saved.calls).toContainEqual({ next_at_credits: false }));
   });
+
+  it('ask resume or start over is off until turned on, and saves with the profile', async () => {
+    mount();
+    const sw = await screen.findByRole('switch', { name: 'Ask to resume or start over' });
+    await waitFor(() => expect(sw.hasAttribute('disabled')).toBe(false));
+    expect(sw.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(sw);
+    await waitFor(() => expect(saved.calls).toContainEqual({ ask_resume: true }));
+  });
 });

@@ -7,6 +7,7 @@ import threading
 from functools import wraps
 from dataclasses import dataclass
 from core.http_error_status import http_error_status
+from core.outage import blocked as outage_blocked, guard_session, is_paused_error
 from utils.logging_config import get_logger
 from core.settings import config_manager
 from core.metadata.artist_album_cache import get_cached_artist_album_items, store_artist_album_items
@@ -413,6 +414,9 @@ def rate_limited(func):
         # returns False and iTunes fallback logic can execute.
         if _is_globally_rate_limited():
             return func(*args, **kwargs)
+        # paused for an outage: same idea, the call inside fails at once
+        if outage_blocked('spotify'):
+            return func(*args, **kwargs)
 
         max_retries = 5
 
@@ -441,6 +445,8 @@ def rate_limited(func):
             except SpotifyRateLimitError:
                 raise  # Don't retry our own ban errors
             except Exception as e:
+                if is_paused_error(e):
+                    raise  # paused, a retry would only wait
                 error_str = str(e).lower()
                 status = http_error_status(e)
                 is_rate_limit = (status == 429 if status is not None
@@ -867,6 +873,7 @@ class SpotifyClient:
             )
             
             self.sp = spotipy.Spotify(auth_manager=auth_manager, retries=0, requests_timeout=15)
+            guard_session(getattr(self.sp, '_session', None), 'spotify')
             # retries=0: prevent spotipy from sleeping for Retry-After duration on 429s
             # (can be hours). Our rate_limited decorator + global ban handle retries instead.
             # requests_timeout=15: prevent any single request from hanging indefinitely.

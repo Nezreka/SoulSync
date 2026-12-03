@@ -299,3 +299,27 @@ def test_get_pending_count_by_job_handles_db_error_gracefully(repair_worker_with
     result = worker._get_pending_count_by_job()
 
     assert result == {}
+
+
+def test_a_fix_on_a_read_only_library_file_is_never_raised(repair_worker_with_temp_db, tmp_path):
+    """#20: a finding whose fix would change a file in a read-only folder
+    could never be applied: it isn't raised. one whose fix happens
+    elsewhere (a missing track downloads into the library) still is"""
+    from core.library import read_only as ro
+    worker, path = repair_worker_with_temp_db
+    shared = tmp_path / "shared"
+    ro.set_roots([str(shared)])
+    try:
+        song = str(shared / "Artist" / "Album" / "01.flac")
+        assert worker._create_finding(job_id='library_retag', finding_type='library_retag', severity='info',
+                                      entity_type='track', entity_id='1', file_path=song,
+                                      title='T', description='D') is False
+        assert worker._create_finding(job_id='album_completeness', finding_type='incomplete_album',
+                                      severity='info', entity_type='album', entity_id='2', file_path=song,
+                                      title='T', description='D') is True
+        conn = sqlite3.connect(path)
+        types = [r[0] for r in conn.execute("SELECT finding_type FROM repair_findings")]
+        conn.close()
+        assert types == ['incomplete_album']
+    finally:
+        ro.set_roots(())

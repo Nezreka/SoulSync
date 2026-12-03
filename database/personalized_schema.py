@@ -146,6 +146,10 @@ def ensure_personalized_schema(connection: Any) -> None:
         except Exception as e:
             logger.debug("is_stale column migration: %s", e)
 
+    # rotating (#2351): the cleaner removes what it downloaded once it leaves
+    from core.personalized.rotation import ensure_column as _ensure_rotating
+    _ensure_rotating(cursor)
+
     logger.debug("Personalized-playlist schema ensured")
 
 

@@ -93,6 +93,10 @@ def is_open_profile_path(path: str, method: str) -> bool:
     # process and the answer is the nonce itself; api/devices.py)
     if method == 'GET' and path.startswith('/api/devices/reachability/'):
         return True
+    # the server proving its address is its own: public and signed, the app
+    # and the tunnel check fetch it with no profile (api/remote_access.py)
+    if method == 'GET' and path == '/api/devices/whoami':
+        return True
     # the video calendar's iCal feed: calendar apps fetch it with no cookie, and
     # the token in the path is the credential (the route refuses unknown ones)
     from core.video.calendar_feed import is_feed_path

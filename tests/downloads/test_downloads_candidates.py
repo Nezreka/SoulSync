@@ -1190,3 +1190,34 @@ def test_wishlist_track_keeps_one_folder_when_the_lookup_fails(monkeypatch):
                                         batch_id=None, deps=deps)
     album = matched_downloads_context["user1::song.flac"]["spotify_album"]
     assert album["artists"] == [{"name": "Auli'i Cravalho"}]
+
+
+def test_a_resting_indexer_is_skipped_for_the_same_release_on_another():
+    """an indexer that turned down a grab with a 429 rests: the same release
+    is taken from the next indexer instead of being asked again."""
+    from core import prowlarr_throttle
+    from core.download_plugins.usenet import UsenetDownloadPlugin
+    from core.prowlarr_client import ProwlarrClient
+    prowlarr_throttle._reset_for_tests()
+    rows = [ProwlarrClient()._parse_result({
+        'guid': str(i), 'indexerId': i, 'protocol': 'usenet', 'size': 1000,
+        'title': 'Artist-Album-WEB-FLAC-2023-GROUPA',
+        'downloadUrl': f'https://indexer-{i}.invalid/release',
+    }) for i in (1, 2)]
+    tracks, _ = UsenetDownloadPlugin()._project_results(rows)
+    root = tracks[0]
+    root.confidence = 0.94
+    walk = [root] + list(root._release_sources)
+    first_indexer = (root._source_metadata or {}).get('indexer_id')
+    try:
+        prowlarr_throttle.note_indexer_rate_limited(first_indexer, 600)
+        _seed_task('release')
+        downloader = _FakeSoulseek()
+        assert dc.attempt_download_with_candidates('release', tracks, _Track(), 'batch',
+                                                   _build_deps(soulseek=downloader), quality_first=True)
+        took = download_tasks['release']['filename']
+        other = [c for c in walk if (c._source_metadata or {}).get('indexer_id') != first_indexer]
+        assert other and took == other[0].filename
+        assert 'its indexer is resting after too many downloads' in download_tasks['release']['start_failures']
+    finally:
+        prowlarr_throttle._reset_for_tests()

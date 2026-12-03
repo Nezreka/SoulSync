@@ -11,7 +11,7 @@ import re
 import threading
 import time
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, g, jsonify, request
 
 from core.connect.device_access import device_playback
 from core.permissions import requires, requires_any, self_only
@@ -68,6 +68,8 @@ def get_progress():
     try:
         row = progress.get(player_db(), pid, request.args.get("item_type"),
                            request.args.get("item_id"))
+        if row:
+            row = _link_youtube([row])[0]
     except progress.ProgressError as e:
         return _bad(e)
     except Exception:  # noqa: BLE001
@@ -102,7 +104,16 @@ def put_progress():
             watched.mark(itype, iid)
         else:
             watched.sync_progress(itype, iid, row.get("position_seconds") or 0, row.get("duration_seconds"))
+    _social_progress(pid, row, body)
     return jsonify({"success": True, "progress": row})
+
+
+def _social_progress(pid, row, body):
+    """what someone sent this profile for the title is opened, or watched"""
+    from api.player_social import after_progress
+    meta = body.get("meta") if isinstance(body.get("meta"), dict) else {}
+    parent = meta.get("parent_id") or ((row.get("meta") or {}).get("parent_id") if isinstance(row, dict) else None)
+    after_progress(pid, body.get("item_type"), body.get("item_id"), bool(row.get("finished")), parent)
 
 
 @bp.route("/api/player/progress/lookup", methods=["POST"])
@@ -138,6 +149,7 @@ def finish_progress():
         return _bad(e)
     except Exception:  # noqa: BLE001
         return _failed("finish")
+    _social_progress(pid, dict(row or {}, finished=True), body)
     return jsonify({"success": True, "progress": row,
                     "watched": _mark_if_allowed(body.get("item_type"), body.get("item_id"))})
 
@@ -167,7 +179,8 @@ def mark_watched():
       and keeps watch_progress in sync.
     - youtube, podcast, podcast_episode, audiobook, etc.: marks finished=1 (or removes
       finished row when watched=false) in watch_progress. Supports single item_id or
-      batch item_ids."""
+      batch item_ids.
+    - youtube_channel: item_id is a channel id, marks every video of it as youtube."""
     pid = _profile()
     if pid is None:
         return _signed_out()
@@ -196,7 +209,6 @@ def mark_watched():
                     else:
                         progress.remove(player_db(), pid, item_type, iid)
                 elif item_type in ("show", "season"):
-                    from api.video import get_video_db
                     vdb = get_video_db()
                     with vdb._get_connection() as conn:
                         if item_type == "show":
@@ -216,16 +228,35 @@ def mark_watched():
                 logger.debug("watched progress sync skipped for %s %s", item_type, iid, exc_info=True)
         return jsonify({"success": True, "watched": ok if is_watched else False, "state": is_watched})
 
-    # Non-video media (youtube, podcast, podcast_episode, audiobook, track, ...)
+    # a whole youtube channel, like a show: every video its page can list,
+    # past the page's cap too. the server knows them, so a card can do it
+    if item_type == "youtube_channel":
+        refused = _youtube_gate()
+        if refused:
+            return refused
+        from core.player import youtube
+        try:
+            conn = get_video_db()._get_connection()
+            try:
+                found = youtube.video_ids_by_channel(conn, ids)
+            finally:
+                conn.close()
+        except Exception:  # noqa: BLE001
+            return _failed("youtube channel watched", "Couldn't read this channel")
+        ids = sorted(set().union(*found.values())) if found else []
+        item_type = "youtube"
+        if not ids:
+            return jsonify({"success": True, "watched": is_watched, "state": is_watched, "count": 0})
+
+    # Non-video media (youtube, podcast, podcast_episode, audiobook, track, ...),
+    # one transaction for the lot (a channel is hundreds of videos)
     try:
-        for iid in ids:
-            if is_watched:
-                progress.finish(player_db(), pid, item_type, iid)
-            else:
-                progress.remove(player_db(), pid, item_type, iid)
+        count = progress.mark_many(player_db(), pid, item_type, ids, is_watched)
     except progress.ProgressError as e:
         return _bad(e)
-    return jsonify({"success": True, "watched": is_watched, "state": is_watched, "count": len(ids)})
+    except Exception:  # noqa: BLE001
+        return _failed("mark watched", "Couldn't save that")
+    return jsonify({"success": True, "watched": is_watched, "state": is_watched, "count": count})
 
 
 def _mark_if_allowed(item_type, item_id, *, watched_flag: bool = True):
@@ -280,6 +311,7 @@ def continue_rail():
             items, get_video_db(), current_watcher().rows, types, request.args.get("limit"),
             finished_here=progress.finished_at(player_db(), pid),
         )
+        items = _link_youtube(items)
     except progress.ProgressError as e:
         return _bad(e)
     except Exception:  # noqa: BLE001
@@ -290,6 +322,24 @@ def continue_rail():
 def get_video_db():
     from api.video import get_video_db as _get
     return _get()
+
+
+def _link_youtube(items):
+    """youtube rows link to their channel, on that video. the app saves a bare
+    /player/youtube, so the server fills it from what it knows. a miss leaves
+    the rows as they were, never fails the list."""
+    if not any(isinstance(i, dict) and i.get("item_type") == "youtube" for i in items):
+        return items
+    from core.player import youtube
+    try:
+        conn = get_video_db()._get_connection()
+        try:
+            return youtube.link_items(conn, items)
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001
+        logger.debug("youtube links skipped", exc_info=True)
+        return items
 
 
 def _video_view():
@@ -355,6 +405,13 @@ _cache: dict = {}
 _cache_lock = threading.Lock()
 
 
+def _youtube_id(row):
+    """a catalog youtube entry's video id: a dict row or a field list (catalog.py)"""
+    if isinstance(row, dict):
+        return row.get("id") or row.get("video_id")
+    return row[0] if row else None
+
+
 def shape_video_catalog(raw, sees_movies, sees_shows, sees_youtube, cap):
     """drop the kinds and ratings this profile can't have. pure, so the
     filtering is tested apart from the db."""
@@ -386,7 +443,10 @@ def shape_video_catalog(raw, sees_movies, sees_shows, sees_youtube, cap):
     }
 
 
-_CACHE_STALE_SECONDS = 600
+# a stale catalog is served (and refreshed behind it) for this long. it was
+# 10 minutes: after that idle, the next page open (search, home) paid a cold
+# 3-7s read. the 30s fresh window still bounds how old a busy server's is
+_CACHE_STALE_SECONDS = 6 * 3600
 _cache_refreshing: set = set()
 _cache_key_locks: dict = {}
 
@@ -588,7 +648,24 @@ def video_catalog():
             # and the clock the day is counted on, so every device seeds the
             # same schedule whatever timezone it is in
             return jsonify({"success": True, **day, "frozen": True, "clock": guide_day.clock()})
-        return jsonify({"success": True, **shaped()})
+        out = shaped()
+        # this profile's watched titles, a small layer over the shared catalog:
+        # the home rows' cards show a check (core/player/watched_overlay.py)
+        try:
+            from core.player.watched_overlay import watched_overlay
+            from core.video.watch_scope import current_watcher
+            out["watched"] = watched_overlay(
+                get_video_db(), player_db(), current_watcher().rows, _profile(),
+                episode_ids=[e.get("id") for e in out.get("recent_episodes", [])],
+                youtube_ids=[_youtube_id(y) for y in out.get("youtube", [])],
+            )
+        except Exception:  # noqa: BLE001 - cards without checks, never a broken catalog
+            logger.debug("watched overlay unreadable", exc_info=True)
+        # and where it is in each youtube video, for the bar on the card. the
+        # rows are the shared cache's, so the profile's fields go on copies
+        out["youtube"] = [dict(y) if isinstance(y, dict) else y for y in out.get("youtube", [])]
+        _youtube_progress(_profile(), [y for y in out["youtube"] if isinstance(y, dict)])
+        return jsonify({"success": True, **out})
     except Exception:  # noqa: BLE001
         logger.exception("player video catalog failed")
         return jsonify({"success": False, "error": "Could not read the video library"}), 500
@@ -644,7 +721,17 @@ def collection_poster(collection_id: int):
     )
 
 
-_collections_cache: dict = {}
+def _collections_data():
+    """every collection's saved members, one query. the members are resolved
+    ahead (nightly sync + a background refresh), never on the request: home
+    used to resolve 400 collections inside a 12s budget and only the first
+    few, the director shelves edited last, ever fit."""
+    from core.player import collections as coll
+    db = get_video_db()
+    data = coll.read(db)
+    if data.get("pending"):
+        coll.refresh_in_background(db)
+    return data
 
 
 @bp.route("/api/player/collections", methods=["GET"])
@@ -653,19 +740,15 @@ _collections_cache: dict = {}
 def collections():
     """the collection studio's collections, each with the members this
     profile can see (it's the catalog's own list, so kinds and the kids cap
-    hold). a collection with nothing visible isn't listed. resolving is
-    cached for half an hour: a list collection may fetch a remote list."""
+    hold). a collection with nothing visible isn't listed. the order is home's:
+    pinned, then a mix of franchises, charts, studios and the rest."""
     from core.player import collections as coll
     try:
         sees_movies, sees_shows, sees_youtube, cap = _video_view()
-        now = time.monotonic()
-        hit = _collections_cache.get("all")
-        if hit and now - hit[0] < 1800:
-            data = hit[1]
-        else:
-            data = coll.read(get_video_db())
-            if not data.get("partial"):
-                _collections_cache["all"] = (now, data)
+        data = _collections_data()
+        # a home row's title is the same on every profile: two rows called
+        # the same get "movies" / "shows" in their title
+        titles = coll.home_titles([c for c in data["collections"] if c.get("home")])
         shaped = shape_video_catalog(_read_catalog(sees_movies, sees_shows, sees_youtube),
                                      sees_movies, sees_shows, sees_youtube, cap)
         visible = {"movie": {r[0] for r in shaped.get("movies") or []},
@@ -674,11 +757,70 @@ def collections():
         for c in data["collections"]:
             members = [m for m in c["members"] if m in visible.get(c["media_type"], set())]
             if members:
-                out.append(dict(c, members=members))
-        return jsonify({"success": True, "collections": out})
+                out.append(dict(c, members=members, home_title=titles.get(c["id"])))
+        # ordered on what this profile sees, so a kids shelf of one is at the back
+        return jsonify({"success": True, "collections": coll.home_order(out),
+                        "pending": int(data.get("pending") or 0),
+                        "home_min": coll.HOME_ROW_MIN,
+                        "can_edit": _is_player_admin()})
     except Exception:  # noqa: BLE001
         logger.exception("player collections failed")
         return jsonify({"success": False, "error": "Could not read collections"}), 500
+
+
+def _youtube_progress(pid, videos):
+    """this profile's place in each video (core/player/youtube.with_progress).
+    cards without a bar, never a broken page"""
+    from core.player import youtube
+    try:
+        youtube.with_progress(player_db(), pid, videos)
+    except Exception:  # noqa: BLE001
+        logger.debug("youtube progress unreadable", exc_info=True)
+
+
+@bp.route("/api/player/collections/<int:collection_id>/placement", methods=["PUT"])
+@device_playback
+@requires_any("movies.access", "tv.access")
+def collection_placement(collection_id: int):
+    """admin: a collection's own home row and guide channel. {home, guide},
+    each true, false or null (null = back to the default for its kind).
+    a key left out isn't touched."""
+    from core.player import collections as coll
+    if not _is_player_admin():
+        return jsonify({"success": False, "error": "admin_required",
+                        "message": "Only an admin can change where a collection shows."}), 403
+    body = request.get_json(silent=True) or {}
+    fields = {}
+    for key, col in (("home", "show_on_home"), ("guide", "show_in_guide")):
+        if key not in body:
+            continue
+        v = body[key]
+        if v is not None and not isinstance(v, bool):
+            return _bad(f"{key} is true, false or null")
+        fields[col] = "default" if v is None else v
+    if not fields:
+        return _bad("send home or guide")
+    db = get_video_db()
+    try:
+        if not db.update_collection_definition(collection_id, **fields):
+            return jsonify({"success": False, "error": "not_found"}), 404
+        row = db.get_collection_definition(collection_id) or {}
+        return jsonify({"success": True, "id": collection_id, **coll.placement(row)})
+    except Exception:  # noqa: BLE001
+        return _failed("collection placement save", "Could not save that.")
+
+
+def _home_collections():
+    """the collections switched to show on home, titled, pinned first: the
+    home layout's collection rows (core/player/home_layout.py)"""
+    from core.player import collections as coll
+    try:
+        cols = [c for c in coll.read(get_video_db())["collections"] if c.get("home")]
+    except Exception:  # noqa: BLE001 - no collection rows is home as it was
+        logger.debug("home layout: collections unreadable", exc_info=True)
+        return []
+    titles = coll.home_titles(cols)
+    return [{"id": c["id"], "title": titles.get(c["id"]) or c.get("name")} for c in cols]
 
 
 def _youtube_gate():
@@ -702,12 +844,21 @@ def youtube_home():
     pid = _profile()
     if pid is None:
         return _signed_out()
+    # what this profile finished, for each channel's unwatched count. the page
+    # still reads without it, just with no counts
+    try:
+        finished = progress.finished_ids(player_db(), pid, "youtube")
+    except Exception:  # noqa: BLE001
+        logger.debug("youtube finished ids unreadable", exc_info=True)
+        finished = None
     try:
         conn = get_video_db()._get_connection()
         try:
-            return jsonify({"success": True, **youtube.home(conn, pid)})
+            data = youtube.home(conn, pid, finished)
         finally:
             conn.close()
+        _youtube_progress(pid, data["latest"] + data["downloads"])
+        return jsonify({"success": True, **data})
     except Exception:  # noqa: BLE001
         logger.exception("player youtube home failed")
         return jsonify({"success": False, "error": "Could not read YouTube"}), 500
@@ -737,6 +888,7 @@ def youtube_channel(channel_id):
         return jsonify({"success": False, "error": "Could not read this channel"}), 500
     if data is None:
         return jsonify({"success": False, "error": "Channel not found"}), 404
+    _youtube_progress(pid, data["videos"])
     return jsonify({"success": True, **data})
 
 
@@ -744,6 +896,47 @@ _music_cache: dict = {}
 # a library's genres move slowly; a cold read is a pass over every owned track
 # (seconds on a 300k-track library), so a profile pays it a few times a day
 _MUSIC_CACHE_SECONDS = 6 * 3600
+_music_disk_lock = threading.Lock()
+
+
+def _music_disk_path():
+    """the music channels kept across restarts: the dev server restarts all
+    day, and a cold read was 13 s every time the guide opened after one"""
+    from core.connect.server_key import state_dir
+    return state_dir() / "player_cache" / "music_channels.json"
+
+
+def _music_disk_get(key):
+    try:
+        import json as _json
+        with _music_disk_lock:
+            data = _json.loads(_music_disk_path().read_text(encoding="utf-8"))
+        hit = data.get(_json.dumps(list(key)))
+        if hit and time.time() - float(hit[0]) < _MUSIC_CACHE_SECONDS:
+            return hit[1]
+    except Exception:  # noqa: BLE001 - no file, or a bad one: read the library
+        return None
+    return None
+
+
+def _music_disk_put(key, channels) -> None:
+    try:
+        import json as _json
+        path = _music_disk_path()
+        with _music_disk_lock:
+            try:
+                data = _json.loads(path.read_text(encoding="utf-8"))
+            except Exception:  # noqa: BLE001
+                data = {}
+            now = time.time()
+            data = {k: v for k, v in data.items() if now - float(v[0]) < _MUSIC_CACHE_SECONDS}
+            data[_json.dumps(list(key))] = [now, channels]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".part")
+            tmp.write_text(_json.dumps(data), encoding="utf-8")
+            tmp.replace(path)
+    except Exception as e:  # noqa: BLE001 - the in-memory copy still serves
+        logger.debug("music channels not kept on disk: %s", e)
 
 
 @bp.route("/api/player/music-channels", methods=["GET"])
@@ -765,6 +958,10 @@ def music_channels():
     hit = _music_cache.get(key)
     if hit and now - hit[0] < _MUSIC_CACHE_SECONDS:
         return jsonify({"success": True, "channels": hit[1]})
+    kept = _music_disk_get(key)
+    if kept is not None:
+        _music_cache[key] = (now, kept)
+        return jsonify({"success": True, "channels": kept})
     try:
         with closing(get_database()._get_connection()) as conn:
             channels = mc.read(conn, hide_explicit=clean)
@@ -772,6 +969,7 @@ def music_channels():
         logger.exception("player music channels failed")
         return jsonify({"success": False, "error": "Could not read the music library"}), 500
     _music_cache[key] = (time.monotonic(), channels)
+    _music_disk_put(key, channels)
     return jsonify({"success": True, "channels": channels})
 
 
@@ -856,7 +1054,7 @@ def get_watchlist():
     if pid is None:
         return _signed_out()
     try:
-        return jsonify({"success": True, "items": watchlist.list_items(player_db(), pid)})
+        return jsonify({"success": True, "items": _link_youtube(watchlist.list_items(player_db(), pid))})
     except Exception:  # noqa: BLE001
         return _failed("watchlist read")
 
@@ -924,8 +1122,9 @@ def get_home_layout():
     try:
         device = home_layout.device(request.args.get("device"))
         libs = _home_libraries()
-        return jsonify({"success": True, **home_layout.get(player_db(), pid, device, libs),
-                        "catalog": home_layout.catalog(libs)})
+        cols = _home_collections()
+        return jsonify({"success": True, **home_layout.get(player_db(), pid, device, libs, cols),
+                        "catalog": home_layout.catalog(libs, cols)})
     except home_layout.LayoutError as e:
         return _bad(e)
     except Exception:  # noqa: BLE001
@@ -946,7 +1145,8 @@ def put_home_layout():
     try:
         device = home_layout.device(body.get("device"))
         db = player_db()
-        saved = home_layout.put(db, pid, body.get("layout"), device, _home_libraries())
+        saved = home_layout.put(db, pid, body.get("layout"), device, _home_libraries(),
+                                _home_collections())
         if device == home_layout.ALL and body.get("from_device"):
             home_layout.reset(db, pid, home_layout.device(body.get("from_device")))
         return jsonify({"success": True, "layout": saved,
@@ -1665,7 +1865,9 @@ def presence_beat():
     body = request.get_json(silent=True)
     shared = _shares(pid)
     try:
-        presence.beat(pid, body, shared=shared, ip=request.remote_addr, client=_beat_client())
+        dev = getattr(g, "device", None) or {}
+        presence.beat(pid, body, shared=shared, ip=request.remote_addr, client=_beat_client(),
+                      device_id=dev.get("id"))
     except presence.PresenceError as e:
         return _bad(e)
     return jsonify({"success": True, "shared": shared,
@@ -1695,6 +1897,7 @@ def presence_list():
     if pid is None:
         return _signed_out()
     rows = presence.visible_to(pid, presence.everyone(), shares=_shares, may_see=_viewer_may_see)
+    rows = _link_youtube(rows)
     who = _profiles_by_id()
     for r in rows:
         r["profile"] = who.get(r["profile_id"], {"name": "Someone"})
@@ -1724,19 +1927,36 @@ def presence_together():
 
 # ── notes: comments on a title, marks on a moment ───────────────────────
 
-NOTE_PERMISSIONS = {"show": ("tv.access",), "album": ("music.access",)}
+NOTE_PERMISSIONS = {"show": ("tv.access",), "season": ("tv.access",), "album": ("music.access",)}
+
+
+def _explicit_hidden(item_type: str, item_id: str) -> bool:
+    """an explicit album or song, for a profile that hides explicit music"""
+    if item_type not in ("album", "track"):
+        return False
+    try:
+        from api.content_guard import _hide_explicit
+        if not _hide_explicit():
+            return False
+        table = "lib2_albums" if item_type == "album" else "lib2_tracks"
+        with get_database()._get_connection() as conn:
+            row = conn.execute(f"SELECT explicit FROM {table} WHERE id = ?", (int(item_id),)).fetchone()  # noqa: S608
+        return bool(row and row[0])
+    except Exception:  # noqa: BLE001 - can't tell: hide it
+        return True
 
 
 def _may_see_title(item_type: str, item_id: str) -> bool:
-    """the viewer may see this title: its media access, and its rating cap
-    for films and shows (an episode answers for its show)"""
+    """the viewer may see this title: its media access, its rating cap for
+    films and shows (an episode or a season answers for its show), and
+    explicit music for a profile that hides it"""
     from core.permissions import map_refuses
     from core.player.presence import KIND_PERMISSIONS
     perms = NOTE_PERMISSIONS.get(item_type) or KIND_PERMISSIONS.get(item_type, ())
     if not perms or all(map_refuses(p) for p in perms):
         return False
-    if item_type not in ("movie", "show", "episode"):
-        return True
+    if item_type not in ("movie", "show", "episode", "season"):
+        return not _explicit_hidden(item_type, item_id)
     try:
         from api.video import get_video_db
         from api.video.kids import library_title_allowed, video_cap
@@ -1744,9 +1964,10 @@ def _may_see_title(item_type: str, item_id: str) -> bool:
         if cap is None:
             return True
         db = get_video_db()
-        if item_type == "episode":
+        if item_type in ("episode", "season"):
+            table = "episodes" if item_type == "episode" else "seasons"
             with db._get_connection() as conn:
-                row = conn.execute("SELECT show_id FROM episodes WHERE id = ?", (int(item_id),)).fetchone()
+                row = conn.execute(f"SELECT show_id FROM {table} WHERE id = ?", (int(item_id),)).fetchone()  # noqa: S608
             if not row:
                 return False
             return library_title_allowed(db, "show", int(row[0]), cap)
@@ -1775,7 +1996,9 @@ def list_notes(item_type, item_id):
     if not _may_see_title(item_type, item_id):
         return jsonify({"success": False, "error": "not_found", "message": "Nothing here."}), 404
     try:
-        return jsonify({"success": True, "notes": _with_people(notes.list_for(player_db(), pid, item_type, item_id))})
+        from core.player import social
+        got = notes.list_for(player_db(), pid, item_type, item_id)
+        return jsonify({"success": True, "notes": _with_people(social.with_reactions(player_db(), pid, got))})
     except notes.NoteError as e:
         return _bad(e)
     except Exception:  # noqa: BLE001
@@ -1796,11 +2019,21 @@ def add_note(item_type, item_id):
     body = request.get_json(silent=True) or {}
     try:
         note = notes.add(player_db(), pid, item_type, item_id, body.get("body"), body.get("at"),
-                         body.get("shared"))
+                         body.get("shared"), parent_id=body.get("parent_id"))
     except notes.NoteError as e:
         return _bad(e)
     except Exception:  # noqa: BLE001
         return _failed("note save", "Couldn't save that.")
+    if note.get("parent_id") is not None:
+        try:
+            from api.player_social import notify_reply
+            with player_db()._get_connection() as conn:
+                parent = notes._get(conn, note["parent_id"])
+            if parent:
+                notify_reply(parent, note, pid)
+        except Exception:  # noqa: BLE001 - the reply stands without its notification
+            logger.exception("notes: couldn't tell the comment's author about a reply")
+    note.update({"reactions": {}, "my_reactions": []})
     return jsonify({"success": True, "note": _with_people([note])[0]})
 
 
@@ -2728,6 +2961,7 @@ def player_issues_create():
             category=body.get("category") or "playback",
             note=body.get("note") or "",
             position_sec=pos,
+            part=body.get("part"),
         )
     except ValueError as e:
         return _bad(e)

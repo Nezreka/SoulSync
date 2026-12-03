@@ -231,6 +231,34 @@ def delete_quarantine_item(entry_id):
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+@bp.route('/api/quarantine/delete', methods=['POST'])
+@admin_only
+def delete_quarantine_items():
+    """Delete the listed entries, and only those.
+
+    The review menu's "Delete all Not confirmed" and the like: the page picks
+    the entries from the full list, shows how many in its confirm, and sends
+    exactly those ids. Anything quarantined in the meantime stays.
+    """
+    body = request.get_json(silent=True)
+    ids = body.get('ids') if isinstance(body, dict) else None
+    if not isinstance(ids, list):
+        return jsonify({"success": False, "error": "ids must be a list"}), 400
+    from core.imports.quarantine import delete_quarantine_entries
+    # an id is a file name in the quarantine folder, never a path
+    safe = [entry_id for entry_id in ids
+            if isinstance(entry_id, str) and entry_id not in ('', '.', '..')
+            and os.path.basename(entry_id) == entry_id]
+    try:
+        deleted, missing = delete_quarantine_entries(_get_quarantine_dir(), safe)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"[Quarantine] Failed deleting listed entries: {exc}")
+        return jsonify({"success": False, "error": str(exc)}), 500
+    missing += len(ids) - len(safe)
+    logger.info(f"[Quarantine] Deleted {deleted} of {len(ids)} listed entries")
+    return jsonify({"success": True, "deleted": deleted, "missing": missing})
+
+
 def _after_approved_import(context, batch):
     """What a finished batch does for its tracks, for one approved later.
 

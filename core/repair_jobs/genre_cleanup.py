@@ -120,6 +120,7 @@ class GenreCleanupJob(RepairJob):
             return result
 
         from core.genre_filter import filter_genres
+        from core.genre_tree import explain_rollup, max_genres
 
         # EVERY artist + album is fetched, not just the ones carrying genres —
         # #1066 (carlosjfcasero): the old genre-carrying-only query made the
@@ -157,11 +158,16 @@ class GenreCleanupJob(RepairJob):
                 no_genres += 1
                 continue
             with_genres += 1
-            kept = filter_genres(list(original), cfgm)
+            # roll-up and the one Max genres (#2373): what each genre became
+            filtered = filter_genres(list(original), cfgm)
+            limit = max_genres(cfgm)
+            kept = filtered[:limit]
             if kept == original:
                 continue
 
             removed = [g for g in original if g not in kept]
+            rolled, dropped = explain_rollup(original, filtered, cfgm)
+            capped = filtered[limit:]
             label = 'artist' if kind == 'artist' else 'album'
             emptied = not kept
             if context.report_progress:
@@ -192,6 +198,9 @@ class GenreCleanupJob(RepairJob):
                             'original_genres': original,
                             'kept_genres': kept,
                             'removed_genres': removed,
+                            'rolled_up': rolled,
+                            'dropped_genres': dropped,
+                            'over_limit': capped,
                             'artist_id': artist_id,
                             'artist_name': artist_name,
                             'artist_thumb_url': artist_thumb or None,

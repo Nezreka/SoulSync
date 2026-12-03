@@ -295,6 +295,67 @@ export function spotifyHistoryQueryOptions() {
   });
 }
 
+// ── YouTube Music history (google takeout, parsed in the browser) ─────────
+// the same calls as spotify's, on the youtube import
+
+export type HistorySource = 'spotify' | 'youtube';
+
+export async function fetchHistory(source: HistorySource): Promise<SpotifyHistorySummary> {
+  return checked(
+    await readJson<SpotifyHistoryResponse>(apiClient.get(`listening-import/${source}`)),
+  );
+}
+
+export async function sendHistoryBatch(
+  source: HistorySource,
+  rows: unknown[],
+  includeInStats: boolean,
+): Promise<SpotifyBatchResult> {
+  const payload = await readJson<SpotifyBatchResult>(
+    apiClient.post(`listening-import/${source}/batch`, {
+      json: { rows, include_in_stats: includeInStats },
+    }),
+  );
+  if (!payload.success) throw new Error(payload.error || 'Could not send these plays');
+  return payload;
+}
+
+export async function finishHistoryImport(source: HistorySource): Promise<SpotifyHistorySummary> {
+  return checked(
+    await readJson<SpotifyHistoryResponse>(apiClient.post(`listening-import/${source}/finish`)),
+  );
+}
+
+export async function setHistoryInStats(
+  source: HistorySource,
+  include: boolean,
+): Promise<SpotifyHistorySummary> {
+  return checked(
+    await readJson<SpotifyHistoryResponse>(
+      apiClient.post(`listening-import/${source}/settings`, {
+        json: { include_in_stats: include },
+      }),
+    ),
+  );
+}
+
+export async function removeHistory(source: HistorySource): Promise<number> {
+  const payload = await readJson<{ success: boolean; error?: string; removed?: number }>(
+    apiClient.delete(`listening-import/${source}`),
+  );
+  if (!payload.success) throw new Error(payload.error || 'Could not remove the import');
+  return payload.removed ?? 0;
+}
+
+export function historyQueryOptions(source: HistorySource) {
+  return source === 'spotify'
+    ? spotifyHistoryQueryOptions()
+    : queryOptions({
+        queryKey: [...STATS_QUERY_KEY, 'youtube-history'],
+        queryFn: () => fetchHistory('youtube'),
+      });
+}
+
 const REPORT_REFRESH_MS = 3000;
 // asks in a row while the server still says refreshing. the server ends a
 // pass (stored or failed) and stops saying so, but a pass that hangs must not

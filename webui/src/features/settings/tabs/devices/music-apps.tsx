@@ -218,7 +218,10 @@ function Serving({ info, onSaved }: { info: MusicApps; onSaved: () => void }) {
           id="music-app-format"
           value={info.transcode_format}
           onChange={(e) => void save({ transcode_format: e.target.value })}
-          options={info.formats.map((f) => ({ value: f, label: f === 'opus' ? 'Opus' : 'MP3' }))}
+          options={info.formats.map((f) => ({
+            value: f,
+            label: f === 'opus' ? 'Opus' : f === 'aac' ? 'AAC (best for iPhone apps)' : 'MP3',
+          }))}
         />
       </Row>
       <Row
@@ -247,6 +250,17 @@ function Serving({ info, onSaved }: { info: MusicApps; onSaved: () => void }) {
           />
         </Row>
       ))}
+      <Row
+        label="Show Daily Mixes as playlists"
+        htmlFor="music-app-daily-mixes"
+        help="Each profile's Daily Mixes from Discover show in its music apps as read-only playlists. Turn this off if you sync them to your media server instead, so they don't show twice."
+      >
+        <Switch
+          id="music-app-daily-mixes"
+          checked={info.show_daily_mixes !== false}
+          onChange={(e) => void save({ show_daily_mixes: e.target.checked })}
+        />
+      </Row>
       <Row
         label="Show unowned songs and stream on the fly"
         htmlFor="music-app-otf-enabled"

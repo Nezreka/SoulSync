@@ -1252,6 +1252,34 @@
   text-overflow: ellipsis;
 }
 
+/* notes that didn't go out: rows don't open anything */
+.automx .automx-notes .automx-tr {
+  grid-template-columns: minmax(160px, 1.2fr) 90px 210px minmax(200px, 2fr) 70px 76px;
+  cursor: default;
+}
+.automx .automx-notes .automx-tr:hover .automx-td-name {
+  color: inherit;
+}
+.automx .automx-replay {
+  justify-self: end;
+  padding: 4px 12px;
+  border: 1px solid var(--automx-line);
+  border-radius: 999px;
+  background: none;
+  color: var(--automx-fg-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.automx .automx-replay:hover:not(:disabled) {
+  border-color: rgba(var(--accent-rgb), 0.5);
+  color: rgb(var(--accent-light-rgb));
+}
+.automx .automx-replay:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 /* the hub is shared with the video side and keeps its own look */
 .automx .automx-guides {
   min-width: 0;

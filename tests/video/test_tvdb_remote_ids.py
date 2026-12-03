@@ -55,7 +55,7 @@ class _Client:
     def __init__(self, result):
         self._result = result
 
-    def match(self, kind, title, year, known_id=None):
+    def match(self, kind, title, year, known_id=None, **ids):
         return self._result
 
 

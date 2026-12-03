@@ -236,6 +236,40 @@ class TransmissionAdapter:
             return None
         return str(torrent.get('hashString') or '') or None
 
+    async def set_wanted_files(self, torrent_id: str, keep: List[str], *,
+                               only: bool = True) -> bool:
+        """``only``: download just ``keep`` (the rest is skipped). Otherwise
+        only switch ``keep`` back on, leaving every other file as it was."""
+        return await run_control(self._set_wanted_files_sync, torrent_id, keep, only)
+
+    def _set_wanted_files_sync(self, torrent_id: str, keep: List[str], only: bool) -> bool:
+        from core.downloads.torrent_file_pick import same_file
+        data = self._rpc('torrent-get', {'ids': [torrent_id], 'fields': ['files', 'wanted']})
+        torrents = (data or {}).get('torrents') or []
+        files = (torrents[0].get('files') or []) if torrents else []
+        if not files:
+            return False
+        flags = list(torrents[0].get('wanted') or [])
+        on, off = [], []
+        for index, f in enumerate(files):
+            wanted = any(same_file(f.get('name') or '', k) for k in keep)
+            was_on = bool(flags[index]) if index < len(flags) else True
+            if wanted and (only or not was_on):
+                on.append(index)
+            elif only and not wanted:
+                off.append(index)
+        if not any(same_file(f.get('name') or '', k) for f in files for k in keep):
+            return False
+        args: dict = {'ids': [torrent_id]}
+        if on:
+            args['files-wanted'] = on
+        if off:
+            args['files-unwanted'] = off
+        if len(args) == 1:
+            return True
+        # a successful torrent-set answers with empty arguments
+        return self._rpc('torrent-set', args) is not None
+
     async def get_status(self, torrent_id: str) -> Optional[TorrentStatus]:
         return await run_control(self._get_status_sync, torrent_id)
 

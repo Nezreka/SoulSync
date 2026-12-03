@@ -27,7 +27,15 @@ FORMATS = {
     # format: (ffmpeg codec, container, mime, default kbps)
     "mp3": ("libmp3lame", "mp3", "audio/mpeg", 192),
     "opus": ("libopus", "ogg", "audio/ogg", 128),
+    # aac in adts: what ios apps stream best
+    "aac": ("aac", "adts", "audio/aac", 192),
+    # lossless, for apps that ask for flac from an alac, wav or aiff file
+    "flac": ("flac", "flac", "audio/flac", 0),
 }
+# what a lower bitrate is converted to by default (flac isn't smaller)
+DEFAULT_CHOICES = ("mp3", "opus", "aac")
+# a lossy file asked for as flac goes out as itself: converting only makes it bigger
+LOSSY = {"mp3", "ogg", "opus", "aac", "m4a", "mp4", "wma"}
 DEFAULT_FORMAT = "mp3"
 MAX_JOBS = 4
 MIN_JOBS, MOST_JOBS = 1, 16
@@ -146,7 +154,13 @@ def decide(*, suffix: str, source_kbps: Optional[int], fmt: str = "", max_kbps: 
         return Plan(raw=True, reason="unknown format")
     if fmt in ("", suffix) and (not max_kbps or (source_kbps and source_kbps <= max_kbps)):
         return Plan(raw=True, reason="fits")
-    target = fmt or (default_fmt if default_fmt in FORMATS else DEFAULT_FORMAT)
+    if fmt == "flac":
+        if suffix in LOSSY or suffix == "flac":
+            return Plan(raw=True, reason="lossy source" if suffix in LOSSY else "fits")
+        if not have_ffmpeg:
+            return Plan(raw=True, reason="no ffmpeg")
+        return Plan(raw=False, fmt="flac", kbps=0, mime=FORMATS["flac"][2], reason="converted")
+    target = fmt or (default_fmt if default_fmt in DEFAULT_CHOICES else DEFAULT_FORMAT)
     if not have_ffmpeg:
         return Plan(raw=True, reason="no ffmpeg")
     codec, _container, mime, default_kbps = FORMATS[target]
@@ -163,8 +177,9 @@ def command(binary: str, path: str, plan: Plan, offset_seconds: int = 0) -> list
     cmd = [binary, "-hide_banner", "-loglevel", "error", "-nostdin"]
     if offset_seconds > 0:
         cmd += ["-ss", str(int(offset_seconds))]
-    cmd += ["-i", path, "-map", "0:a:0", "-vn", "-map_metadata", "-1", "-c:a", codec,
-            "-b:a", "%dk" % plan.kbps]
+    cmd += ["-i", path, "-map", "0:a:0", "-vn", "-map_metadata", "-1", "-c:a", codec]
+    if plan.kbps:
+        cmd += ["-b:a", "%dk" % plan.kbps]
     if plan.fmt == "opus":
         cmd += ["-ar", "48000"]
     cmd += ["-f", container, "pipe:1"]

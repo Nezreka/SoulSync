@@ -199,3 +199,25 @@ describe('Seasonal Albums', () => {
     );
   });
 });
+
+describe('the release calendar link', () => {
+  afterEach(() => {
+    delete (window as { SoulSyncWebShellBridge?: unknown }).SoulSyncWebShellBridge;
+  });
+
+  it('shows only for a profile that may open the calendar', () => {
+    const allowed = vi.fn((page: string) => page === 'releases');
+    (window as { SoulSyncWebShellBridge?: unknown }).SoulSyncWebShellBridge = {
+      isPageAllowed: allowed,
+    };
+    render(<RecentReleasesShelf albums={[recent()]} loaded onOpenAlbum={vi.fn()} />);
+    expect(screen.getByRole('link', { name: 'Release calendar' })).toHaveAttribute(
+      'href',
+      '/releases',
+    );
+    cleanup();
+    allowed.mockReturnValue(false);
+    render(<RecentReleasesShelf albums={[recent()]} loaded onOpenAlbum={vi.fn()} />);
+    expect(screen.queryByRole('link', { name: 'Release calendar' })).toBeNull();
+  });
+});

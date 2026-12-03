@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from core.downloads.history import ALBUM_PREFIXES
-from core.downloads.origin import HAND_PICKED_ID_PREFIXES
+from core.downloads.origin import HAND_PICKED_ID_PREFIXES, is_wishlist_batch_label
 from core.downloads.queued_tracks import pack_tracks
 from core.wishlist.payloads import build_failed_track_wishlist_context
 from core.wishlist.selection import filter_wishlist_tracks_by_category, sanitize_and_dedupe_wishlist_tracks
@@ -809,9 +809,7 @@ def _is_generated_batch_label(name: Any) -> bool:
     folded = name.strip().casefold()
     if not folded or folded in _WISHLIST_PLACEHOLDER_NAMES:
         return True
-    return folded == 'wishlist (residual)' \
-        or folded.startswith('wishlist (auto - ') \
-        or folded.startswith('wishlist (album: ')
+    return is_wishlist_batch_label(folded)
 
 
 def _batch_own_playlist_name(batch: Dict[str, Any]) -> Optional[str]:
@@ -1399,6 +1397,11 @@ def _check_one_owned(wishlist_service, music_database, _mlm, profile_id, track, 
         return 'kept'
 
     try:
+        # an exact soundcloud upload isn't owned because a song by that name is
+        from core.wishlist.soundcloud_exact import is_exact_id
+        if is_exact_id(spotify_track_id):
+            return 'kept'
+
         # Manual match check — skip fuzzy search if user already linked this track.
         manual_match = _mlm.get_match_for_track(match_index or music_database, profile_id, track,
                                                 default_source='wishlist')

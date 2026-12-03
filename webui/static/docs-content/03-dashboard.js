@@ -273,14 +273,14 @@ The background repair worker runs automated jobs on configurable schedules, incl
 | Watchlist & Wishlist Reconcile | Reconciles monitored artists with the Watchlist and monitored tracks that have no file with the Wishlist, and asks for better copies of tracks below their quality profile, a few each run |
 | Empty Folder Cleaner | Finds truly-empty folders (or folders holding only OS junk like .DS_Store) in the library root — never touches a folder containing audio or cover art |
 | Expired Download Cleaner | Proposes deleting watchlist/playlist-sourced downloads past their per-origin retention window; always keeps actively-mirrored playlists, watched artists, and tracks you've played more than once (optional auto-delete). Also cleans up after **Rotating** playlists: a song the playlist downloaded goes once it has left the playlist, with no retention window |
-| Genre Tag Cleanup | Re-applies the strict genre whitelist to genres stored before it was enabled — one finding per artist/album with off-whitelist genres |
+| Genre Tag Cleanup | Re-applies the strict genre whitelist to genres stored before it was enabled — one finding per artist/album with off-whitelist genres. Each finding says what rolled up to a parent (Pop Punk → Punk Rock), what was dropped and what was over **Max genres**; approve it, then run **Write Tags** to rewrite the files |
 | Genre Enrichment | Adds conservatively translated genres from stored metadata and caches |
 | Library Re-tag | Rewrites tags + cover art from a fresh metadata-source pull, in place (no moves, renames, or re-matching) — dry-run findings show old → new for every track. An import fills the tags it left blank from what the library knows (genre, disc total) before it checks the file, so a fresh import doesn't file blanks as findings. Blanks the library learns about later are filled the same way while **Fill empty tags automatically** allows it (see Filled Tags), and only what differs is filed. Two spellings of one artist ("The" and case aside) are one credit |
 | Live/Commentary Cleaner | Finds live performances, commentary, interviews, and spoken-word content in the library |
 | Lossy Converter | Finds lossless files with no lossy copy alongside and converts them with ffmpeg using your configured codec/bitrate |
 | Lyrics Filler | Finds tracks with no \`.lrc\` sidecar, checks LRClib so instrumentals are never flagged, then fetches synced lyrics — writes the \`.lrc\` and embeds them |
 | ReplayGain Filler | Finds tracks with no ReplayGain loudness tag, analyzes them, and writes the tags |
-| Zero-Length AAC Fixer | Finds AAC files that play but show 0:00 and can't seek (Tidal AAC saved by older versions), and fixes them in place: the audio is copied, not re-encoded, and every tag is kept. Fix All does the whole library; rescan your media server after |
+| Zero-Length AAC Fixer | Finds AAC files that play but show 0:00 and can't seek (Tidal AAC saved by older versions), and fixes them in place: the audio is copied, not re-encoded, and every tag is kept. Fix All does the whole library; rescan your media server after. Tags are never written into such a file as it is (writing them could stop it playing): any re-tag, lyrics or ReplayGain write makes it a plain MP4 first the same way, or leaves the file alone if that can't be done |
 | Preview Clip Cleanup | Detects ~30s preview clips (some sources deliver samples instead of full songs), compares against the expected length from the metadata source, and re-fetches the full track |
 | Discography Refresh | Re-fetches watchlist artists' discographies so new releases go on the Wishlist. With **Artists** set to library it also walks every artist you own a release by (the old Discography Backfill) and files a finding for each release you don't have (Add to Wishlist on each, or turn on auto add) |
 | Album Completeness | Finds albums you mostly own and wishlists the missing tracks (Fill Album). A song you already have on its single is never downloaded again |
@@ -329,7 +329,7 @@ The bell sits bottom right on every page. The red count is notes you have not se
 
 ## The panel
 
-- **Health** — a pill in the header counts what is down, what is a warning and what is fine. Click it for **System health**: one row per check, the worst first, with the facts of a healthy check as small labels.
+- **Health** — a pill in the header counts what is down, what is a warning and what is fine. Click it for **System health**: one row per check, the worst first, with the facts of a healthy check as small labels. The **storage checks** really write, flush, read back, rename and delete a small hidden file in each music folder, and time it, so a network share that accepts writes but can't rename, or a slow or sleeping mount, shows up. They also say whether finished downloads move into the library instantly (one drive) or get copied (two drives: slower, and room for both while it runs).
 - **Filters** — **All**, **Problems**, **Warnings**, **Done** and **Info**, each with how many it holds. A kind with nothing in it is not offered.
 - **Running now** — a row for every long job (scans, automations, sync, imports, overlays) with its progress and a link to its page. Three show; the rest fold under "and N more running".
 - **New** — notes that arrived since you last closed the panel, marked with a dot. They stay new until you close it, then move under **Earlier today**, **Yesterday** or **Older**.
@@ -389,6 +389,17 @@ On the Stats page click **Import Spotify history**, then drop the zip Spotify se
 
 The admin's import goes into the shared listening history. Anyone else's goes into their own: importing makes your listening history yours, like connecting your own ListenBrainz does, so your stats and mixes read it and nobody else's do. Who can see it follows **Share my listening** like the rest of your history. Importing needs **Listening stats** in the profile's permissions.
 
+## Import your YouTube Music history
+
+At [takeout.google.com](https://takeout.google.com), deselect everything, pick **YouTube and YouTube Music**, open its options and keep only **history**, and set the history format to **JSON**. Google emails a zip.
+
+On the Stats page click **Import YouTube Music history**, then drop the zip (or the \`watch-history.json\` inside it, quicker for a big export) and click **Import**.
+
+- The file is read in your browser. Only YouTube Music plays are sent (time, title, channel). Plain YouTube videos, searches and videos since removed stay on your device.
+- Titles become a plain song and artist before matching: "Watched Schism" from "Tool - Topic" is Schism by Tool, and "Deftones - Change (Official Music Video)" on the band's own channel is Change by Deftones.
+- Takeout doesn't record how long you listened, so every entry counts as a play.
+- It works like the Spotify import otherwise: its own source in your own history, plays ListenBrainz or Last.fm already have are linked not doubled, the same **Count these plays in Stats and Your Year** switch (each import keeps its own), and **Remove this import** takes it back out without touching the Spotify import.
+
 ## Listening tab
 
 Every section below follows the range picker:
@@ -430,7 +441,7 @@ No data yet? You'll see 📊 **"No Listening Data Yet"** — enable Listening St
 
 **Save your year as a playlist.** On the last slide, pick **Top 50** or **Top 100** and **Save as playlist**. It makes a playlist called **Your 2026** (the year of the story) under your playlists. Saving again updates the same playlist instead of making another one, and a renamed one keeps your name.
 
-**Save video.** Next to Save image, **Save video** records the story as a short video ending on your card, in the card's size and theme. It records in real time (about half a minute), as mp4 where your browser can and webm otherwise, with your soundtrack in it when it's playing.
+**Save video.** Next to Save image, **Save video** records the story as a short video ending on your card, in the card's size and theme. It records in real time (about half a minute), as mp4 where your browser can and webm otherwise, with your soundtrack in it when it's playing. With the soundtrack on, the scenes cut on its beat: the song's tempo comes from its BPM tag when it has one (else it's worked out in your browser), each scene lasts whole bars, and cuts land on bar lines. A song with no clear beat keeps the regular cuts.
 
 **December.** From 1 December to 15 January the dashboard shows **Your 2026 is ready** with a button into the story, and you get one note in your notifications. Hide the banner with **×**; it stays hidden until next year. Each profile has its own.
 
@@ -507,7 +518,7 @@ Bulk: **✔ Approve all**, **🧹 Clean orphaned** (removes dead log rows whose 
 > Approve means "I listened, it's the right track" — the file is marked human-verified and nothing flags it again.
 
 ### 🛡 Quarantine
-Files that **failed** verification and were **not** imported. Trigger badges: **DURATION / INTEGRITY**, **ACOUSTID MISMATCH**, **ACOUSTID UNVERIFIED**, **BIT DEPTH FILTER**. Alternative rejected candidates for the same track fold behind "▾ N more"; **🗑 Delete all N** clears a whole candidate group.
+Files that **failed** verification and were **not** imported. Trigger badges: **DURATION / INTEGRITY**, **ACOUSTID MISMATCH**, **ACOUSTID UNVERIFIED**, **BIT DEPTH FILTER**. Alternative rejected candidates for the same track fold behind "▾ N more"; **🗑 Delete all N** clears a whole candidate group. The ⋯ menu also deletes one kind at a time (in your library, not confirmed, failed integrity check, AcoustID mismatch, bit depth filter), each with its count, so you can clear the noise before going through the rest.
 
 Per-row: Play, Compare, Audit, **✔ Approve** (re-imports this exact file into the library, marked human-verified — nothing is renamed), **⤴ Recover** (legacy sidecars without embedded context go back to Staging for manual import), **🗑 Delete** (permanent).
 
@@ -546,6 +557,10 @@ Clicking a gauge opens the **rate detail modal**:
 
 - **24-Hour Call History** — minute-bucketed canvas chart with a red limit line (data from the API rate-monitor history endpoint; 24h of history persists to \`database/api_call_history.json\`).
 - **Per-Endpoint Breakdown** (Spotify only) — refreshed every second.
+
+## When a service is down
+
+A service that keeps failing (can't be reached, times out, or answers with server errors, five times in a row) is **paused** for a while, so nothing waits on it. The rate detail modal and the worker in **Manage Workers** then say "paused until ..." and why, with a **Resume** button. One call goes through when the pause ends, and the service unpauses when that works; otherwise the pause doubles, up to 15 minutes. 4xx answers and rate limits never count. Every service's state, gauge or not, is under [Settings → System → Tasks](#set-tasks).
 
 ## The limits
 
@@ -818,6 +833,8 @@ Empty state: "No blocked sources. Sources can be blacklisted from the Source Inf
             body: `
 The **Metadata Cache** card ("Cached API responses from Spotify & iTunes") shows stats for **Artists** / **Albums** / **Tracks** / **Hits** — summed over first-party sources only (Spotify + iTunes + Deezer + Beatport). Discogs and MusicBrainz are deliberately excluded here and appear only in Cache Health.
 
+Expired Deezer and iTunes artists, albums and songs are served from the cache at once and renewed in the background (one at a time, gently), so a page never waits on the provider for something it already knows. Far past its time (four times its lifetime) an entry is fetched fresh as before, and Cache Maintenance keeps renewable entries that long. Spotify entries are never renewed in the background.
+
 ![Metadata Cache browser with cached artists, albums, and tracks by source](dash-metadata-cache.jpg)
 
 ## Browse Cache
@@ -886,16 +903,17 @@ The **\<Server\> Metadata Updater** card (e.g. "Plex Metadata Updater") is shown
 
 ![Metadata Updater card pushing fresh artist art and metadata to the media server](dash-metadata-updater.jpg)
 
-- **Artist photo**: a big square photo for artists without one. fanart.tv first, then TheAudioDB, then Deezer, with Spotify's 640px photo as the last resort.
+- **Artist photo**: a big square photo for artists without one. With **Photos: HD first** (the default): fanart.tv, then TheAudioDB, then Deezer, with Spotify's 640px photo as the last resort. With **Photos: Spotify first**: Spotify's photo, with the HD sources as the fallback.
 - **Artist background**: the wide picture Plexamp and the Plex web app (and Jellyfin's backdrop) show behind an artist page, for artists without one. From fanart.tv, then TheAudioDB.
 - Genres from your library, and on Plex, album art.
 - **Biography** (Plex only): an artist with an empty summary gets the Last.fm bio your library already has. A summary with any text in it is left alone.
 
-Pictures are tied to the artist by its MusicBrainz or Deezer id (TheAudioDB by name only on an exact match), so a namesake's photo never lands on the wrong artist, and art the server already has is never replaced. fanart.tv needs a free key: **Settings → Connections → fanart.tv** (the video side's fanart.tv key is used when that's empty). Spotify is optional.
+Pictures are tied to the artist by its MusicBrainz or Deezer id (TheAudioDB only by MusicBrainz id, never by a name alone), so a namesake's photo never lands on the wrong artist, and art the server already has is never replaced. fanart.tv needs a free key: **Settings → Connections → fanart.tv** (the video side's fanart.tv key is used when that's empty). Spotify is optional.
 
 ## Controls
 
 - **Refresh interval** select — **6 months** / **3 months** / **1 month** (default) / **2 weeks** / **1 week** / **Full refresh**. Only artists whose metadata is older than the interval are processed (**Full refresh** = everyone); manually-ignored artists are always skipped. Disabled while running.
+- **Photos** select — **HD first** / **Spotify first**: which source an artist's photo comes from first, the other being the fallback. Remembered between runs.
 - **Begin Update** → **Stop Update** while running → **Stopping…** while it winds down.
 
 ## What it updates

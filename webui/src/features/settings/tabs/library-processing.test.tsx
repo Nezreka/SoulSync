@@ -163,6 +163,21 @@ describe('Tags and artwork, and Import', () => {
     });
   });
 
+  // #2408: the background loudness check can be turned off, and stays
+  // reachable with post-processing off (it isn't a download step)
+  it('the loudness check has its own switch, on until turned off', async () => {
+    act(() => store.hydrate({ metadata_enhancement: { enabled: false } }));
+    cards();
+    const sw = input('loudness-measure-missing');
+    expect(sw.checked).toBe(true);
+    expect(sw.closest('[hidden]')).toBeNull();
+    fireEvent.click(sw);
+    await waitFor(() => expect(store.hasPending()).toBe(false));
+    expect(saved().loudness).toEqual({ measure_missing: false });
+    act(() => store.hydrate({ loudness: { measure_missing: false } }));
+    expect(input('loudness-measure-missing').checked).toBe(false);
+  });
+
   it('the art sources: saved first, connected ones after; moves and switches save the order', async () => {
     act(() => store.hydrate({ metadata_enhancement: { album_art_order: ['caa', 'itunes'] } }));
     cards();

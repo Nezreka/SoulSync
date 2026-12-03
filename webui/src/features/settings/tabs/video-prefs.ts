@@ -20,6 +20,9 @@ export const CONFIG_URL = '/api/video/enrichment/config';
 interface State {
   autoplay: boolean;
   region: string;
+  /** which title the library shows (#2367): '', 'original' or a country.
+   *  null until read, so a save never posts a default over it */
+  libraryTitle: string | null;
 }
 
 const toast = (message: string, type: string) =>
@@ -27,7 +30,7 @@ const toast = (message: string, type: string) =>
 
 function createVideoPrefs() {
   // the markup's own: unticked, the first region
-  let state: State = { autoplay: false, region: 'US' };
+  let state: State = { autoplay: false, region: 'US', libraryTitle: null };
   const listeners = new Set<() => void>();
   const set = (next: Partial<State>) => {
     state = { ...state, ...next };
@@ -38,12 +41,17 @@ function createVideoPrefs() {
     try {
       const r = await fetch(CONFIG_URL, { headers: { Accept: 'application/json' } });
       const d = r.ok
-        ? ((await r.json()) as { billboard_autoplay?: unknown; watch_region?: unknown } | null)
+        ? ((await r.json()) as {
+            billboard_autoplay?: unknown;
+            watch_region?: unknown;
+            library_title?: unknown;
+          } | null)
         : null;
       if (!d) return;
       const next: Partial<State> = {};
       if (d.billboard_autoplay != null) next.autoplay = !!d.billboard_autoplay;
       if (typeof d.watch_region === 'string' && d.watch_region) next.region = d.watch_region;
+      if (typeof d.library_title === 'string') next.libraryTitle = d.library_title;
       set(next);
     } catch {
       // ignore
@@ -55,7 +63,11 @@ function createVideoPrefs() {
       await fetch(CONFIG_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ billboard_autoplay: state.autoplay, watch_region: state.region }),
+        body: JSON.stringify({
+          billboard_autoplay: state.autoplay,
+          watch_region: state.region,
+          ...(state.libraryTitle != null ? { library_title: state.libraryTitle } : {}),
+        }),
       });
       if (!silent) toast('Preferences saved', 'success');
     } catch {
@@ -79,7 +91,7 @@ function createVideoPrefs() {
     },
     /** for tests */
     reset: () => {
-      state = { autoplay: false, region: 'US' };
+      state = { autoplay: false, region: 'US', libraryTitle: null };
     },
   };
 }

@@ -5,6 +5,7 @@ Profile management endpoints — list, create, update, delete profiles.
 from flask import request
 from database.music_database import get_database
 from .auth import require_api_key
+from core.security.step_up import recent_auth
 from .helpers import api_success, api_error
 
 
@@ -25,12 +26,23 @@ def _sweep_player_profile_data(profile_id: int) -> None:
     """Best-effort: clear the deleted profile's player rows (progress,
     favorite channels, home layout) from player.db, a separate file."""
     try:
+        # reviews first: their replies and helpful taps from others go with them
+        from core.player import reviews
+        from database.player_database import get_player_database
+        reviews.forget_profile(get_player_database(), profile_id)
+    except Exception:   # noqa: BLE001 - the sweep below still runs
+        import logging
+        logging.getLogger("api_profiles").debug(
+            "review sweep failed for %s", profile_id, exc_info=True)
+    try:
         from database.player_database import get_player_database
         get_player_database().delete_profile_data(profile_id)
         from core.player import lineup, presence, settings
         lineup.forget_profile(get_player_database(), profile_id)
         settings.forget(profile_id)
         presence.forget_profile(profile_id)
+        from core.player import social
+        social.forget_profile(get_player_database(), profile_id)
     except Exception:   # noqa: BLE001 - sweep is additive, never fatal
         import logging
         logging.getLogger("api_profiles").debug(
@@ -144,6 +156,7 @@ def register_routes(bp):
 
     @bp.route("/profiles/<int:profile_id>", methods=["DELETE"])
     @require_api_key
+    @recent_auth
     def delete_profile(profile_id):
         """Delete a profile and all its data. Cannot delete profile 1 (admin)."""
         if profile_id == 1:
@@ -151,6 +164,8 @@ def register_routes(bp):
 
         try:
             db = get_database()
+            if (db.get_profile(profile_id) or {}).get("is_guest"):
+                return api_error("CONFLICT", "The Guest profile can be turned off, not deleted.", 409)
             ok = db.delete_profile(profile_id)
             if ok:
                 _sweep_video_profile_data(profile_id)

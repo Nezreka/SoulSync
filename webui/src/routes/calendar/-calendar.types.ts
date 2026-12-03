@@ -90,5 +90,23 @@ export interface CalendarPayload {
   movies: CalendarMovie[];
 }
 
+/** A music release on the release calendar (/api/library/v2/release-calendar). */
+export interface CalendarRelease {
+  /** a library album id, or 'mb-<release group>' for one only MusicBrainz has */
+  id: number | string;
+  title: string;
+  /** album | ep | single */
+  type: string;
+  date: string;
+  image_url: string | null;
+  artist_id: number;
+  artist_name: string;
+  on_watchlist: boolean;
+  state: 'owned' | 'wanted' | 'upcoming' | 'missing';
+  /** the calendar's state vocabulary: upcoming is unaired */
+  acq: AcqState;
+  musicbrainz_release_group_id?: string;
+}
+
 export type CalendarView = 'week' | 'agenda' | 'month';
 export type CalendarScope = 'watchlist' | 'all';

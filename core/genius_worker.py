@@ -7,10 +7,12 @@ from typing import Optional, Dict, Any
 from datetime import datetime, timedelta
 from core.text.title_match import numbers_conflict
 from utils.logging_config import get_logger
+from utils.log_context import item_ident, with_job
 from database.music_database import MusicDatabase
 from core.genius_client import GeniusClient
 from core.settings import config_manager
 from core.worker_utils import interruptible_sleep
+from core.item_clock import ItemClock
 
 logger = get_logger("genius_worker")
 
@@ -23,6 +25,9 @@ class GeniusWorker:
       - Tracks: Genius ID, lyrics, description, song art URL
     Note: Genius is song/artist-focused — album enrichment is minimal (ID only from song data).
     """
+
+    # timed, for the tasks view (core/item_clock.py)
+    current_item = ItemClock()
 
     def __init__(self, database: MusicDatabase):
         self.db = database
@@ -229,6 +234,7 @@ class GeniusWorker:
         )
         return similarity >= self.name_similarity_threshold
 
+    @with_job("genius", item_ident)
     def _process_item(self, item: Dict[str, Any]):
         """Process a single item (artist or track)"""
         try:

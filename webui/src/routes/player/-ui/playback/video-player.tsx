@@ -8,8 +8,8 @@
  *
  * keys while full screen: space or k play/pause, j/l or arrows 10 seconds,
  * up/down volume, f full screen, m mute, n next, e episodes, h chapters,
- * i stats, c subtitles, s skips an intro / recap / credits, escape closes
- * what's open, then leaves.
+ * i stats, c subtitles, s skips an intro / recap / credits, r reacts,
+ * escape closes what's open, then leaves.
  */
 
 import { useQueryClient } from '@tanstack/react-query';
@@ -22,6 +22,7 @@ import { current, nextIndex } from '../../-engine/queue';
 import { clock } from '../../-engine/timeline';
 import { NextIcon, PauseIcon, PlayIcon } from '../icons';
 import { ReportIssueButton } from '../report-issue';
+import { MomentsLayer, ReactButton, SendMomentButton, useMomentsFor } from '../social/moments';
 import { inPlayer } from '../trailer';
 import { ChaptersPanel } from './chapters-panel';
 import {
@@ -54,6 +55,7 @@ import {
   setActiveWatchPartyId,
 } from './party-reactions';
 import s from './playback.module.css';
+import { ResumeChip, StartOverButton } from './resume';
 import { SeekBar } from './seek-bar';
 import { SkipButton } from './skip-button';
 import { StatsOverlay } from './stats';
@@ -108,6 +110,7 @@ function FullPlayer({ state, onLeave }: { state: PlayerState; onLeave: () => voi
     chaptersButton.current?.focus({ preventScroll: true });
   }, []);
   const marks = useMarks(item);
+  const social = useMomentsFor(item, state);
   const [finding, setFinding] = useState(false);
   const fit = useFit();
   useEffect(() => {
@@ -219,6 +222,7 @@ function FullPlayer({ state, onLeave }: { state: PlayerState; onLeave: () => voi
       onPointerDown={wake}
       role="dialog"
       aria-label={`Playing ${item.title}`}
+      data-resume-host
     >
       <div
         ref={frame}
@@ -250,7 +254,9 @@ function FullPlayer({ state, onLeave }: { state: PlayerState; onLeave: () => voi
       ) : null}
 
       <PartyReactionsOverlay hudVisible={!idle} />
+      {social.on ? <MomentsLayer state={state} moments={social.moments} /> : null}
       <SkipButton state={state} />
+      <ResumeChip state={state} place="video" />
       <div className={s.fullTop}>
         <button
           type="button"
@@ -280,6 +286,7 @@ function FullPlayer({ state, onLeave }: { state: PlayerState; onLeave: () => voi
           title={item.title}
           subtitle={item.subtitle}
           positionSec={state.position}
+          part={item.part}
           iconOnly
           className={s.ctl}
         />
@@ -328,6 +335,8 @@ function FullPlayer({ state, onLeave }: { state: PlayerState; onLeave: () => voi
           chapters={state.chapters}
           spans={state.tracks?.markers}
           marks={marks}
+          heat={social.moments?.heat}
+          peaks={social.moments?.peaks}
           onSeek={(t) => engine.seek(t)}
         />
         <div className={s.fullRow}>
@@ -361,6 +370,7 @@ function FullPlayer({ state, onLeave }: { state: PlayerState; onLeave: () => voi
             >
               <ForwardSecondsIcon n={10} />
             </button>
+            <StartOverButton state={state} />
             <ChannelButtons state={state} />
             <VolumeControl volume={state.volume} muted={state.muted} />
             <span className={s.fullClock}>
@@ -414,6 +424,12 @@ function FullPlayer({ state, onLeave }: { state: PlayerState; onLeave: () => voi
               >
                 <ChaptersIcon />
               </button>
+            ) : null}
+            {social.on ? (
+              <>
+                <ReactButton item={item} className={s.ctl} />
+                <SendMomentButton item={item} className={s.ctl} />
+              </>
             ) : null}
             <MarkButton item={item} />
             <AudioMenu state={state} />

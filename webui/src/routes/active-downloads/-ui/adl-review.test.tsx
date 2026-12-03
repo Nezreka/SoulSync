@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AdlDeletedEntry, AdlDownload, AdlQuarantineEntry } from '../-adl.types';
 import type { ReviewActionHandlers } from './adl-review';
 
+import { quarantineKinds } from '../-adl.helpers';
 import {
   AdlDeletedRow,
   AdlQuarantineList,
@@ -619,6 +620,62 @@ describe('AdlReviewBanner', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Delete all' }));
     expect(onApproveAll).toHaveBeenCalled();
     expect(onDeleteAll).toHaveBeenCalled();
+  });
+});
+
+describe('deleting one kind of quarantined file', () => {
+  const kinds = (list: Partial<AdlQuarantineEntry>[]) =>
+    quarantineKinds(list.map((over, i) => ({ id: `q${i}`, ...over }) as AdlQuarantineEntry));
+
+  it('counts the kinds the list holds, the copies in the library first', () => {
+    const found = kinds([
+      { trigger: 'acoustid_unverified', library_status: 'present' },
+      { trigger: 'acoustid_unverified' },
+      { trigger: 'integrity', library_status: 'missing' },
+    ]);
+    expect(found.map(({ kind, count }) => [kind.label, count])).toEqual([
+      ['in your library', 1],
+      ['Failed integrity check', 1],
+      ['Not confirmed', 2],
+    ]);
+  });
+
+  it('offers each kind in the menu, without a count while the list is partial', () => {
+    const onKind = vi.fn();
+    const found = kinds([{ trigger: 'acoustid_unverified' }, { trigger: 'integrity' }]);
+    const props = {
+      subView: 'quarantine' as const,
+      acoustidEnabled: true,
+      unverifiedCount: 0,
+      quarantineCount: 2,
+      quarantineLoaded: true,
+      onSubView: vi.fn(),
+      onApproveAll: vi.fn(),
+      onCleanOrphans: vi.fn(),
+      onDeleteAll: vi.fn(),
+      onQuarantineApproveAll: vi.fn(),
+      onQuarantineClearAll: vi.fn(),
+      onQuarantineDeleteKind: onKind,
+      deletedCount: 0,
+      onRestoreAllDeleted: vi.fn(),
+      onEmptyDeleted: vi.fn(),
+    };
+    const { container } = render(<AdlReviewBanner {...props} quarantineKinds={found} />);
+    fireEvent.click(container.querySelector('.dlc-more') as HTMLElement);
+    expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual([
+      'Approve all (2)',
+      'Delete all Failed integrity check (1)',
+      'Delete all Not confirmed (1)',
+      'Delete all',
+    ]);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete all Not confirmed (1)' }));
+    expect(onKind).toHaveBeenCalledWith(found[1].kind);
+    cleanup();
+
+    const partial = found.map(({ kind }) => ({ kind, count: null }));
+    const again = render(<AdlReviewBanner {...props} quarantineKinds={partial} />);
+    fireEvent.click(again.container.querySelector('.dlc-more') as HTMLElement);
+    expect(screen.getByRole('menuitem', { name: 'Delete all Not confirmed' })).toBeInTheDocument();
   });
 });
 

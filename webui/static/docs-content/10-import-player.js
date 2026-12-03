@@ -174,6 +174,10 @@ Add tracks to the queue from the Enhanced Library Manager or download results. M
             title: 'Volume Levelling',
             lede: 'Every song at the same loudness, without flattening albums.',
             body: `
+**One queue across your devices.** The music queue you play in the browser is kept on the server for your profile, the same place music apps keep theirs. Music opens with **Continue from <device>** when another device (a phone app, a car, another browser) left a queue in the last three days: it plays that queue here from the same song and spot. **Not now** hides it until that device's queue changes. Only songs you may play come back. One browser plays one thing: starting music in one tab pauses the others.
+
+While music plays in the player's full-screen now playing, it rests after 45 seconds with no mouse, key or touch: the controls fade away and the visual, the cover and the title stay, like a screen saver. Any input brings them back. With now playing open and something playing, the screen is kept awake (where the browser allows it) and lets the display sleep again once you pause or close it.
+
 The player at \`/player\` levels songs with the ReplayGain SoulSync already measures and writes on import. Set it in the player's **Settings, You, Music** (saved with your profile, so every screen and the Android app follow):
 
 - **Off**: songs play as they were mastered.
@@ -183,7 +187,9 @@ The player at \`/player\` levels songs with the ReplayGain SoulSync already meas
 
 **Target loudness** is where levelled songs land (Standard is -18 LUFS, the ReplayGain reference; Loud matches streaming apps). **Pre-amp** adds or takes a little on top. **Prevent clipping** never turns a song up past the point its loudest moment would distort.
 
-A song whose file has no ReplayGain is measured in the background (one at a time, lowest priority; a scan or sync pauses it), and straight away the first time it's played. Until then it plays a little quieter rather than louder than the rest. With Apply ReplayGain tags on (Settings, Library, Processing), what it measures is also written into the file as ReplayGain tags (R128 for Opus), so other players level it too; a hand-tagged file or album is never touched. Off, nothing is written into your files: the ReplayGain Filler or the library page's ReplayGain buttons do that when you ask.
+A song whose file has no ReplayGain is measured in the background (one at a time, lowest priority; a scan or sync pauses it), and straight away the first time it's played. Until then it plays a little quieter rather than louder than the rest. With Apply ReplayGain tags on (Settings, Library, Processing), what it measures is also written into the file as ReplayGain tags (R128 for Opus), so other players level it too; a hand-tagged file or album is never touched, and a file that already has ReplayGain keeps its own. Turn it on later and what was measured while it was off goes into the files too, without measuring again, and Write Tags adds it as well. Off, nothing is written into your files: the ReplayGain Filler or the library page's ReplayGain buttons do that when you ask, and the Filler uses what was already measured instead of running ffmpeg again.
+
+To stop the background measuring, turn off **Measure loudness in the background** (Settings, Library, Tags and artwork, Loudness). Songs that weren't measured then play a little quieter, as above.
 
 **Level video loudness** does the same for films and videos: the video Loudness maintenance job measures each file's main audio in the background, and very quiet or very loud videos play at one level.
 
@@ -374,6 +380,101 @@ Open **Player → Settings → Live TV** to add a tuner or playlist:
 - **XMLTV guides**: add any \`.xml\` or \`.xml.gz\` guide feed (URL or local file). Channels match automatically by \`tvg-id\`, or you can map them manually.
 
 **Shared tuners**: when several people watch the same channel, SoulSync relays one shared HLS stream instead of taking a second tuner. When the last viewer leaves, the tuner is released automatically.
+`
+        },
+    ]
+});
+
+registerDocsSection({
+    id: 'player-social',
+    needs: 'everyone',
+    title: 'Reactions and Send To',
+    icon: '\u{1F525}',
+    pages: [
+        {
+            id: 'psocial-react',
+            title: 'Reacting While You Watch',
+            lede: 'Tap a reaction at the moment it happens. Everyone else on the server sees it float up when they reach that moment.',
+            body: `
+Press **React** under the picture (or **R** in the web player) and pick one of 18 animated reactions: the quick six, and the rest behind **+**. Yours bursts up the screen and is kept at that moment. A burst of the same reaction is counted once.
+
+- **Other people's reactions** float up the right edge, small, with their name, as playback passes the moment they reacted. Never more than three at once, and never on a jump.
+- **The heat on the seek bar** is a ridge where people reacted. The busiest moments show their reaction above it: click or tap one to go there.
+- **Whose reactions you see**: Settings \u2192 Reactions and sharing: **Everyone's**, **Only mine** or **Off**.
+
+Reactions aren't shown during a watch party (it has its own live ones), on the guide or in trailers. The guest profile takes no part.
+
+Animated emoji: Noto Animated Emoji by Google, CC BY 4.0.
+`
+        },
+        {
+            id: 'psocial-send',
+            title: 'Send To',
+            lede: 'Send someone on this server a title, or one moment in it, with a note.',
+            body: `
+**Send** under the picture sends the moment you're at. **Send to\u2026** in any card's menu sends the whole title (films, shows, episodes, songs, albums, audiobooks, YouTube videos and podcast episodes).
+
+- Pick people, keep **From 1:02:05** or send it **From the start**, add a note (up to 280 characters) and a reaction.
+- It arrives as a notification and on their Home under **Sent to you**. Opening it shows a card with your note and **Play from 1:02:05**. They can send a reaction back.
+- When they play it through you hear about it, unless they turned **Let people know when I've watched what they sent** off.
+- Someone who can't watch it (a rating limit, a hidden library) is left out, and the sheet says so. A kid's profile sends no free text, only the title, the moment and a reaction, and up to 8 sends a day (40 for everyone else). The guest can't send or receive.
+`
+        },
+        {
+            id: 'psocial-comments',
+            title: 'Comments, Replies and Reactions',
+            lede: 'Every title page has a conversation.',
+            body: `
+Comments sit on a title's page, newest first. Each takes reactions (yours is lit; tap one to add or take it back) and replies, one level deep. The author hears about a reply or a reaction. You can delete your own; an admin can take down anyone's. The moments you kept for yourself show under the comments as time chips.
+
+The line above the comments says how many people reacted while watching, with what they reacted most.
+`
+        },
+        {
+            id: 'psocial-reviews',
+            title: 'Ratings and Reviews',
+            lede: 'Half stars on anything you play, and what you thought.',
+            body: `
+**Your rating** is half stars, from \u00bd to 5, on films, shows, seasons, episodes, albums, songs, audiobooks, podcast episodes and YouTube videos. Set it with **Rate** beside **Watchlist** on the title page (it shows your stars once you've rated, \u2605 4\u00bd; click it to change them, arrow keys move half a star, and the rating you gave again takes it back), with **Rate\u2026** in a song's, album's or card's menu, or on the small **Rate it?** card that shows in the corner when you finish something. Songs and albums share their stars with your music apps: rate an album in Symfonium and the player shows the same stars. A music app shows a half star rounded up.
+
+- Point at a bar under the score (or tap it) to read it: \u201c12 people gave 4\u2605\u201d.
+- **On your server** sits beside TMDB, IMDb and the rest: the average of everyone here who rated it. Click it to go to the reviews.
+- **Reviews on your server** is a section on the title page: the score, how the stars fall, your review on top, then everyone else's, **Newest**, **Most helpful** or **Friends first** (people you've sent something to, had something from, or watched a party with).
+- A review is your stars plus words if you like (up to 5000 characters). Tick **Has spoilers** and it stays blurred until someone taps it. Tick **Only me** and nobody else reads it (your stars still count in the server score). You can change it or delete it any time; an edit says so.
+- Reviews take reactions and replies like comments, and a **Helpful** tap from anyone but the author. You hear about replies, reactions and helpful taps, and when someone reviews something you sent them. Both are switches in Settings \u2192 Notifications.
+- **Your ratings** in the sidebar lists everything you rated, newest or by your stars, one kind at a time. Movies and TV sort by **My rating** or **Server rating** too.
+- Home has a quiet **Reviewed on your server** row with what people said lately. It isn't there when nobody reviewed anything.
+- The **Rate it?** card only shows when you played something through, once per title, never when you already rated it, and goes by itself. **Don't ask me** turns it off; Settings \u2192 Reactions and sharing turns it back on.
+- Your high ratings of songs and albums count toward your mixes and recommendations; low ones count against the artist.
+
+Only titles you can see show reviews, the same rules as comments. A kid's profile rates with stars only, unless an admin turns on words for kids. The guest reads reviews but can't rate or write. An admin can take down any shared review.
+`
+        },
+    ]
+});
+
+registerDocsSection({
+    id: 'player-people',
+    needs: 'everyone',
+    title: 'People Pages',
+    icon: '\u{1F3AD}',
+    pages: [
+        {
+            id: 'ppeople-page',
+            title: 'An Actor or Director\u2019s Page',
+            lede: 'Click anyone in a cast or crew row and their page opens, in the browser, on a phone and on a TV.',
+            body: `
+What you have of theirs shows first, then the rest fills in from TMDB.
+
+- **Up next for you**: their titles in your library you haven't finished, the ones you're part way through first.
+- **Known for**, then **Photos**: every photo TMDB has. Click one and it opens full screen; arrows (or left and right on a remote, or a swipe) go through them.
+- **In their films**: scenes they're tagged in on TMDB and the backdrops of their best-known titles you own.
+- **Filmography**: a tab per department (Acting, Directing, Writing, Production\u2026), sorted **Newest**, **Oldest**, **Most popular** or **Best rated**, and filtered to **In your library**, **Not yet**, **Movies** or **TV**. Upcoming titles say when they're coming. A title you don't own has **Request** in its menu, the same request as on its own page, with your profile's rules.
+- **Works often with**: the people on two or more of their titles in your library, each a link to their own page.
+- **Career**: born, age, birthplace, years active, how many movies and shows, their best rated work (on enough votes to mean something) and what's coming up, with links out to IMDb, Wikipedia and their socials.
+- **Follow** puts them on your video Watchlist: their new work is added as it's announced. It needs the right to download.
+
+A kid's profile only sees what its rating limit allows, photos from those titles included.
 `
         },
     ]

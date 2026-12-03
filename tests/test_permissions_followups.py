@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import time
 from uuid import uuid4
 
 import pytest
@@ -52,6 +53,8 @@ def _as(pid):
     with c.session_transaction() as s:
         s.clear()
         s['profile_id'] = pid
+        # a browser that just confirmed it's them (core/security/step_up.py)
+        s['reauth_at'], s['reauth_pid'] = time.time(), pid
     return c
 
 

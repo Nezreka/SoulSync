@@ -119,7 +119,8 @@ def test_an_album_without_genres_fills_an_empty_tag_from_its_artist(library):
     assert json.loads(observe(library)['tags_json'])['_validation']['checks']['genre'] == 'unknown'
     validation = json.loads(observe(library, {**read_tag_snapshot(str(path)), 'genre': None})['tags_json'])['_validation']
     assert validation['checks']['genre'] == 'missing'
-    assert validation['reference']['genres'] == ['Synthwave', 'Retro']
+    # one Max genres (#2373, default 5) instead of the old cut at two
+    assert validation['reference']['genres'] == ['Synthwave', 'Retro', 'Outrun']
 
 
 def test_import_uses_native_edition_and_reads_final_file(library, monkeypatch):
