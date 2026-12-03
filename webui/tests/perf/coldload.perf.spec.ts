@@ -126,10 +126,10 @@ function signedIn(html: string) {
 
 async function answerGet(u: string, headers: Record<string, string>) {
   const mocked = await getResponse(currentHandlers, new Request(`http://x${u}`, { headers }));
-  if (!mocked) return { status: 200, type: 'application/json', body: '{}' };
+  if (!mocked) return { status: 200, headers: { 'content-type': 'application/json' }, body: '{}' };
   return {
     status: mocked.status,
-    type: mocked.headers.get('content-type') ?? 'application/json',
+    headers: { 'content-type': mocked.headers.get('content-type') ?? 'application/json' },
     body: await mocked.text(),
   };
 }
@@ -280,6 +280,19 @@ async function measure(page: Page, path: string): Promise<Sample> {
   while (Date.now() - last < 1500 && Date.now() < deadline) await page.waitForTimeout(100);
   page.off('request', bump);
   page.off('requestfinished', bump);
+  if (process.env.PERF_ASSERT) {
+    // a late poller may still be due to ask: wait until every early answer
+    // was asked for, dropped or expired (15 s), so the check below is
+    // about the page, not about when the network went quiet
+    await page.waitForFunction(
+      () =>
+        (
+          window as unknown as { SoulSyncEarlyData?: { pending(): number } }
+        ).SoulSyncEarlyData?.pending() === 0,
+      undefined,
+      { timeout: 25_000, polling: 250 },
+    );
+  }
 
   return page.evaluate(() => {
     const w = window as unknown as {
@@ -368,12 +381,19 @@ for (const { name, path } of PAGES) {
     if (early) console.log(name, 'early', JSON.stringify(early));
     if (process.env.PERF_ASSERT) {
       // the shape of a fast load, not stopwatch times (ci runners vary):
-      // every early answer was picked up by the page, and the page's first
-      // data went out before the scripts finished (DOMContentLoaded)
+      // every early answer was picked up by the page or dropped by a real
+      // write the page made (discover's similar-artists enrich), none left
+      // unasked, and the page's first data went out before the scripts
+      // finished (DOMContentLoaded)
       for (const sample of samples) {
         expect(sample.early, 'early-data.js did not run').not.toBeNull();
-        expect(sample.early!.unused, 'early answers nobody used').toEqual([]);
-        expect([...sample.early!.used].sort()).toEqual([...sample.early!.started].sort());
+        const early = sample.early!;
+        const dropped = early.unused.filter((u) => u.why.startsWith('write ')).map((u) => u.url);
+        expect(
+          early.unused.filter((u) => !u.why.startsWith('write ')),
+          'early answers nobody asked for',
+        ).toEqual([]);
+        expect([...early.used, ...dropped].sort()).toEqual([...early.started].sort());
         expect(sample.firstPageApi).toBeGreaterThan(0);
         expect(sample.firstPageApi).toBeLessThan(sample.dcl);
       }

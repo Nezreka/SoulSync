@@ -20,6 +20,7 @@ interface Profile {
   allowed_pages?: string[] | null;
   allowed_sides?: string | null;
   home_page?: string | null;
+  can?: Record<string, boolean>;
 }
 
 interface EarlyData {
@@ -33,29 +34,10 @@ interface EarlyData {
   stats: { started: string[]; used: string[]; unused: { url: string; why: string }[] };
 }
 
-// what core/security/session_profile.py client_gate_rules() hands the page
-const RULES = {
-  data_prefixes: ['/api/', '/stream/', '/auth/'],
-  open_get: [
-    '/api/auth/oidc/available',
-    '/api/auth/oidc/callback',
-    '/api/auth/oidc/start',
-    '/api/auth/plex/available',
-    '/api/auth/recovery-question',
-    '/api/profiles',
-    '/api/profiles/current',
-    '/api/setup/status',
-  ],
-  open_post: ['/api/auth/login', '/api/profiles/select'],
-  page_apis: [
-    ['/api/playlist-explorer', 'playlist-explorer'],
-    ['/api/import', 'import'],
-    ['/api/auto-import', 'import'],
-    ['/api/listening-stats', 'stats'],
-    ['/api/sample', 'sample-studio'],
-    ['/api/audiobooks', 'audiobooks'],
-  ],
-};
+// what core/security/session_profile.py client_gate_rules() hands the page.
+// tests/test_early_batch.py fails when the server's rules move away from this
+// copy, so the gate below is always checked against the real rules
+const RULES = JSON.parse(readFileSync(resolve(process.cwd(), 'src/test/gate-rules.json'), 'utf8'));
 
 const ADMIN: Profile = { id: 1, is_admin: true, allowed_pages: null, allowed_sides: 'both' };
 const MEMBER: Profile = {
@@ -63,7 +45,21 @@ const MEMBER: Profile = {
   is_admin: false,
   allowed_pages: ['dashboard', 'discover', 'library', 'player', 'settings'],
   allowed_sides: 'music',
+  // what the server renders in (session_profile.EARLY_DATA_PERMISSIONS)
+  can: {
+    'music.access': true,
+    'music.discover': true,
+    'music.library': true,
+    'movies.access': false,
+    'tv.access': false,
+  },
 };
+
+/** a stand-in XMLHttpRequest that records nothing, for the write hook */
+class FakeXHR {
+  open(_method: string, _url: string) {}
+  send() {}
+}
 
 function memoryStorage(seed: Record<string, string> = {}) {
   const data = new Map(Object.entries(seed));
@@ -80,6 +76,7 @@ function load(opts: {
   profile?: Profile | null;
   raw?: typeof fetch;
   storage?: Record<string, string>;
+  xhr?: typeof FakeXHR;
 }) {
   const path = opts.path ?? '/dashboard';
   const search = opts.search ?? '';
@@ -103,6 +100,7 @@ function load(opts: {
     setTimeout,
     clearTimeout,
     Date,
+    XMLHttpRequest: opts.xhr ?? FakeXHR,
   });
   return {
     fetch: window.fetch as typeof fetch,
@@ -139,10 +137,38 @@ afterEach(() => vi.useRealTimers());
 
 describe('what a load starts', () => {
   it('signed out: only the boot calls the server answers without a profile', () => {
+    // and not /status: a pick in place would read the copy from before it
     expect(planFor('/discover', null)).toEqual({
-      each: ['/api/setup/status', '/api/profiles/current', '/status'],
+      each: ['/api/setup/status', '/api/profiles/current'],
       batch: [],
     });
+  });
+
+  it("a member without a route's permission never gets it started", () => {
+    const noDiscover = { ...MEMBER, can: { ...MEMBER.can, 'music.discover': false } };
+    expect(planFor('/discover', noDiscover).each).not.toContain('/api/discover/hero');
+    expect(planFor('/discover', noDiscover).each).not.toContain('/api/discover/similar-artists');
+    expect(planFor('/dashboard', noDiscover).each).toContain(
+      '/api/discover/personalized/popular-picks',
+    );
+    expect(planFor('/dashboard', noDiscover).each).not.toContain(
+      '/api/discover/personalized/hidden-gems',
+    );
+    // no permissions rendered in: nothing that needs one
+    const unknown = { ...MEMBER, can: undefined };
+    expect(planFor('/discover', unknown).each).toEqual([
+      '/api/setup/status',
+      '/api/profiles/current',
+      '/status',
+    ]);
+    // the catalog takes movies or tv
+    const both = { ...MEMBER, allowed_sides: 'both' };
+    expect(planFor('/player', both).each).not.toContain('/api/player/video-catalog');
+    expect(
+      planFor('/player', { ...both, can: { ...MEMBER.can, 'tv.access': true } }).each,
+    ).toContain('/api/player/video-catalog');
+    // an admin has them all
+    expect(planFor('/discover', { ...ADMIN, can: {} }).each).toContain('/api/discover/hero');
   });
 
   it("an admin on discover: the boot chain, settings, the page's slow ones, and the shell's batch", () => {
@@ -302,28 +328,87 @@ describe('who gets the early answer', () => {
     expect(raw.mock.calls.length).toBe(started);
   });
 
-  it('a refused or failed early answer is asked again, as the page always did', async () => {
-    let n = 0;
-    const raw = vi.fn<typeof fetch>(async () =>
-      n++ < 99 ? new Response('no', { status: 503 }) : Response.json({}),
-    );
+  it('a server error or a network failure is asked again', async () => {
+    const raw = vi.fn<typeof fetch>(async () => new Response('down', { status: 503 }));
+    const { fetch } = load({ path: '/discover', profile: ADMIN, raw });
+    const before = raw.mock.calls.length;
+    expect((await fetch('/api/discover/hero')).status).toBe(503);
+    expect(raw.mock.calls.length).toBe(before + 1);
+
+    const broken = vi.fn<typeof fetch>(async () => {
+      throw new TypeError('network');
+    });
+    const second = load({ path: '/discover', profile: ADMIN, raw: broken });
+    const n = broken.mock.calls.length;
+    await expect(second.fetch('/api/discover/hero')).rejects.toThrow('network');
+    expect(broken.mock.calls.length).toBe(n + 1);
+  });
+
+  it('a 4xx early answer is the answer: never sent twice (#1763)', async () => {
+    const raw = vi.fn<typeof fetch>(async () => Response.json({ error: 'no' }, { status: 403 }));
     const { fetch } = load({ path: '/discover', profile: ADMIN, raw });
     const before = raw.mock.calls.length;
     const res = await fetch('/api/discover/hero');
-    expect(res.status).toBe(503);
-    expect(raw.mock.calls.length).toBe(before + 1);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: 'no' });
+    expect(raw.mock.calls.length).toBe(before);
   });
 
-  it('a write drops the early answers under the same /api/<a>/<b>, and only those', async () => {
+  it('any api write drops every early answer, /status too; the presence beat and error reports do not', async () => {
     const { fetch, raw } = load({ path: '/settings', profile: ADMIN });
     const started = raw.mock.calls.length;
     await fetch('/api/player/presence', { method: 'POST' });
-    await fetch('/api/settings', { method: 'POST', body: '{}' });
-    await fetch('/api/settings');
+    await fetch('/api/help/client-errors', { method: 'POST' });
+    // reads sent as POST
+    await fetch('/api/watchlist/check-batch', { method: 'POST', body: '{}' });
+    await fetch('/api/settings/path-preview', { method: 'POST', body: '{}' });
     await fetch('/api/settings/config-status');
-    await fetch('/api/setup/status');
-    // presence + settings post + the two dropped reads; setup/status was kept
     expect(raw.mock.calls.length).toBe(started + 4);
+    // a write in another family entirely
+    await fetch('/api/watchlist/add', { method: 'POST', body: '{}' });
+    await fetch('/api/setup/status');
+    await fetch('/api/settings');
+    await fetch('/status');
+    expect(raw.mock.calls.length).toBe(started + 4 + 4);
+  });
+
+  it('picking a profile in place drops the early /status', async () => {
+    const { fetch, raw } = load({ path: '/discover', profile: ADMIN });
+    const started = raw.mock.calls.length;
+    await fetch('/api/profiles/select', { method: 'POST', body: '{"profile_id":2}' });
+    await fetch('/status');
+    expect(raw.mock.calls.length).toBe(started + 2);
+  });
+
+  it('an XMLHttpRequest upload is a write too', async () => {
+    class Recorder {
+      open(_method: string, _url: string) {}
+      send() {}
+    }
+    const { fetch, raw } = load({ path: '/discover', profile: ADMIN, xhr: Recorder });
+    const started = raw.mock.calls.length;
+    const xhr = new Recorder();
+    xhr.open('POST', '/api/chat/files/upload');
+    xhr.send();
+    await fetch('/api/discover/hero');
+    expect(raw.mock.calls.length).toBe(started + 1);
+  });
+
+  it.each([
+    ['no-store cache', { cache: 'no-store' }],
+    ['a reload', { cache: 'reload' }],
+    ['no cookies', { credentials: 'omit' }],
+    ['its own header', { headers: { 'X-Requested-With': 'x' } }],
+    ['a range', { headers: { Range: 'bytes=0-1' } }],
+    ['a non-json accept', { headers: { Accept: 'text/html' } }],
+  ] as const)('a GET with %s goes to the network', async (_name, init) => {
+    const { fetch, raw } = load({ path: '/discover', profile: ADMIN });
+    const started = raw.mock.calls.length;
+    await fetch('/api/discover/hero', init as RequestInit);
+    expect(raw.mock.calls.length).toBe(started + 1);
+    // and the early copy is still there for a plain read
+    await fetch('/api/discover/hero', { headers: { Accept: 'application/json' } });
+    expect(raw.mock.calls.length).toBe(started + 1);
   });
 
   it('an answer nobody asked for in time is not served', async () => {
@@ -360,10 +445,16 @@ describe('who gets the early answer', () => {
     release();
   });
 
-  it('the batch: each line answers its url; a url the stream never sent is fetched by its caller', async () => {
+  it('the batch: each line answers its url as the url would have', async () => {
     const lines = [
-      { url: '/api/watchlist/count', status: 200, type: 'application/json', body: '{"count":3}' },
-      { url: '/api/weather', status: 403, type: 'application/json', body: '{}' },
+      {
+        url: '/api/watchlist/count',
+        status: 200,
+        headers: { 'content-type': 'application/json', 'cache-control': 'no-cache', etag: '"w1"' },
+        body: '{"count":3}',
+      },
+      { url: '/api/weather', status: 403, headers: {}, body: '{"error":"no"}' },
+      { url: '/api/update-check', status: 0, skipped: true },
     ];
     const raw = vi.fn<typeof fetch>(async (input) => {
       const url = href(input);
@@ -380,13 +471,23 @@ describe('who gets the early answer', () => {
       '/api/watchlist/count',
     );
     const before = raw.mock.calls.length;
-    expect(await (await fetch('/api/watchlist/count')).json()).toEqual({ count: 3 });
+    const count = await fetch('/api/watchlist/count');
+    expect(await count.json()).toEqual({ count: 3 });
+    expect(count.headers.get('etag')).toBe('"w1"');
+    expect(count.headers.get('cache-control')).toBe('no-cache');
+    expect(count.url).toBe(`${ORIGIN}/api/watchlist/count`);
     expect(raw.mock.calls.length).toBe(before);
-    // refused inside the batch: the caller asks for itself
-    expect(await (await fetch('/api/weather')).json()).toEqual({ network: '/api/weather' });
-    // not in the stream at all
+    // refused inside the batch: that's the answer, not asked again
+    const weather = await fetch('/api/weather');
+    expect(weather.status).toBe(403);
+    expect(raw.mock.calls.length).toBe(before);
+    // skipped (busy, or past the deadline): the caller asks for itself
     expect(await (await fetch('/api/update-check')).json()).toEqual({
       network: '/api/update-check',
+    });
+    // never in the stream at all: the same
+    expect(await (await fetch('/api/help/status')).json()).toEqual({
+      network: '/api/help/status',
     });
   });
 });

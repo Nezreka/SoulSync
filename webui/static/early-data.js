@@ -26,10 +26,38 @@
     // somewhere else, and a later caller should see fresh data
     var TTL_MS = 15000;
 
-    var BOOT = ['/api/setup/status', '/api/profiles/current', '/status'];
-    // asked by several callers at boot (the router's root waits on it, the
-    // sidebar polls it): every caller in the first seconds gets a copy
+    // init.js asks these first on every load, profile or not
+    var BOOT = ['/api/setup/status', '/api/profiles/current'];
+    // asked by several callers once a profile is in (the router's root waits
+    // on it, the sidebar polls it): every caller in the first seconds gets a
+    // copy. never started without a profile: a pick in place would read the
+    // copy from before it
     var SHARED = { '/status': 5000 };
+
+    // what each route needs beyond the page itself (its @requires on the
+    // server). a member's boot profile says which of these it has (can); an
+    // admin has them all. a route listed here is never started for a member
+    // whose boot profile doesn't say yes
+    var NEEDS = {
+        '/api/discover/hero': ['music.discover'],
+        '/api/discover/similar-artists': ['music.discover'],
+        '/api/discover/personalized/hidden-gems': ['music.discover'],
+        '/api/discover/personalized/popular-picks': ['music.access'],
+        '/api/library/v2/artists': ['music.library'],
+        // either one lets the catalog in
+        '/api/player/video-catalog': ['movies.access|tv.access'],
+    };
+
+    // posts that change nothing a page reads: the player's presence beat,
+    // the error reporter, and reads sent as POST because of their bodies
+    // (discover's watchlist checks, settings' path preview and folder check;
+    // each only reads). any other api write drops every early answer, the
+    // way fetch-dedupe.js drops its cache
+    var QUIET_WRITES = [
+        '/api/player/presence', '/api/help/client-errors',
+        '/api/watchlist/check', '/api/watchlist/check-batch',
+        '/api/settings/path-preview', '/api/onboarding/check-paths',
+    ];
 
     // the first calls of each page, exactly as the page asks for them. keep
     // the list short: these share the browser's six connections with the
@@ -70,11 +98,12 @@
     // data queued behind them. for an admin they now go as one request,
     // /api/batch (api/early_batch.py), each answer streamed back as it's
     // ready. a member's shell asks for a different set, so it's admins only.
+    // /api/profiles/me/permissions is not here: its caller asks no-store.
     // the server runs only these paths (SHELL_PATHS there): keep both lists
     // in step (tests/test_early_batch.py checks).
     var SHELL = [
         '/api/auth/plex/available', '/api/auth/oidc/available', '/api/auth/guest/available',
-        '/api/auth/proxy', '/api/profiles/me/permissions', '/api/profiles/me/features',
+        '/api/auth/proxy', '/api/profiles/me/features',
         '/api/weather', '/api/update-check', '/api/help/status', '/api/server-activity',
         '/api/security/oidc-only', '/api/repair/status', '/api/watchlist/count',
         '/api/requests/music/counts', '/api/issues/counts', '/api/library/v2/scopes',
@@ -133,8 +162,21 @@
             || profile.allowed_pages.indexOf(pageId) !== -1;
     }
 
-    // true when profile-api-gate.js would refuse this GET for this profile
+    // true when this profile lacks a permission the route requires (NEEDS)
+    function lacks(path, profile) {
+        if (isAdmin(profile)) return false;
+        var needs = NEEDS[path];
+        if (!needs) return false;
+        var can = profile.can || {};
+        return needs.some(function (need) {
+            return !need.split('|').some(function (perm) { return can[perm] === true; });
+        });
+    }
+
+    // true when profile-api-gate.js would refuse this GET for this profile,
+    // or the route would (NEEDS)
     function refused(path, profile, rules) {
+        if (lacks(path, profile)) return true;
         var admin = isAdmin(profile);
         if (under(path, '/api/video')) {
             var s = profile.allowed_sides;
@@ -208,6 +250,7 @@
             if (profile || !heldWithoutProfile(url, rules)) out.push(url);
         });
         if (!profile) return out;
+        out.push('/status');
         // setCurrentProfile's appearance bootstrap (init.js), admins only
         if (isAdmin(profile)) out.push('/api/settings');
         var pageId = pageOf(path, profile);
@@ -240,13 +283,6 @@
         }
     }
 
-    // '/api/settings', '/api/library/v2', '/api/player/presence'
-    function familyOf(key) {
-        if (!key) return '';
-        var segs = key.split('?')[0].split('/').filter(Boolean);
-        return segs[0] === 'api' ? '/' + segs.slice(0, 3).join('/') : '';
-    }
-
     function methodOf(input, init) {
         return String((init && init.method) || (input && typeof input === 'object' && input.method) || 'GET').toUpperCase();
     }
@@ -256,9 +292,11 @@
     var stats = { started: [], used: [], unused: [] };
 
     function drop(key, why) {
-        if (!entries.has(key)) return;
+        var entry = entries.get(key);
+        if (!entry) return;
         entries.delete(key);
-        stats.unused.push({ url: key, why: why });
+        // a shared answer that was served counts as used
+        if (!entry.served) stats.unused.push({ url: key, why: why });
     }
 
     function take(key) {
@@ -285,31 +323,67 @@
         return entry.promise;
     }
 
+    function dropAll(why) {
+        entries.forEach(function (_, k) { drop(k, why); });
+    }
+
+    // a same-origin api write that isn't one of the QUIET_WRITES
+    function isWrite(method, input) {
+        if (!entries.size || method === 'HEAD' || method === 'OPTIONS') return false;
+        var key = keyOf(input);
+        if (!key || key.indexOf('/api/') !== 0) return false;
+        var path = key.split('?')[0];
+        return QUIET_WRITES.indexOf(path) === -1;
+    }
+
+    var PLAIN_HEADERS = ['accept'];
+
+    // the kind of GET the early copy answers: default cache, the page's own
+    // cookies, no headers of its own beyond asking for json
+    function plainRead(input, init) {
+        var req = input && typeof input === 'object' && typeof input.headers === 'object' && 'cache' in input ? input : null;
+        var cache = (init && init.cache) || (req && req.cache) || 'default';
+        if (cache !== 'default') return false;
+        var credentials = (init && init.credentials) || (req && req.credentials) || 'same-origin';
+        if (credentials === 'omit') return false;
+        var plain = true;
+        var check = function (value, name) {
+            name = String(name).toLowerCase();
+            if (PLAIN_HEADERS.indexOf(name) === -1) plain = false;
+            else if (!/json|\*\/\*/.test(String(value))) plain = false;
+        };
+        var each = function (headers) {
+            if (!headers) return;
+            if (typeof headers.forEach === 'function' && !Array.isArray(headers)) headers.forEach(check);
+            else if (Array.isArray(headers)) headers.forEach(function (pair) { check(pair[1], pair[0]); });
+            else Object.keys(headers).forEach(function (name) { check(headers[name], name); });
+        };
+        if (req) each(req.headers);
+        if (init) each(init.headers);
+        return plain;
+    }
+
     window.fetch = function (input, init) {
         var self = this;
         var args = arguments;
         var method = methodOf(input, init);
         if (method !== 'GET') {
-            // a write can change what the kept answers say: drop the ones
-            // under the same /api/<a>/<b> (a settings save drops /api/settings,
-            // a library edit the library list). the player's presence beat and
-            // the error reporter don't touch the page's data
-            var family = entries.size && method !== 'HEAD' && method !== 'OPTIONS' ? familyOf(keyOf(input)) : '';
-            if (family) {
-                entries.forEach(function (_, k) {
-                    if (k === family || k.indexOf(family + '/') === 0 || k.indexOf(family + '?') === 0) drop(k, 'write');
-                });
-            }
+            if (isWrite(method, input)) dropAll('write ' + keyOf(input));
             return inner.apply(self, args);
         }
+        // a caller that asked for something other than the plain read (no
+        // cache, no cookies, its own headers) gets the network, as it asked
+        if (entries.size && !plainRead(input, init)) return inner.apply(self, args);
         var key = entries.size ? keyOf(input) : null;
         var kept = key ? take(key) : null;
         if (!kept) return inner.apply(self, args);
         var signal = (init && init.signal) || (input && typeof input === 'object' && input.signal) || null;
         var network = function () { return inner.apply(self, args); };
         var served = kept.then(function (res) {
-            // a refusal or an error is asked again, the way the page always did
-            return res && res.ok ? res : network();
+            // a 4xx is the answer: asking again would only send the same
+            // refusal twice (a burst of 4xx gets members banned, #1763). a
+            // network error, a 5xx or a url the batch skipped is asked again
+            return res && res.status < 500 ? res : network();
         }, network);
         if (!signal) return served;
         if (signal.aborted) return network();
@@ -328,6 +402,21 @@
         });
     };
 
+    // the two uploads that still use XMLHttpRequest (chat files, imports)
+    // are writes too
+    if (typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype) {
+        var rawOpen = XMLHttpRequest.prototype.open;
+        var rawSend = XMLHttpRequest.prototype.send;
+        XMLHttpRequest.prototype.open = function (method, url) {
+            this._ssEarlyWrite = String(method || 'GET').toUpperCase() !== 'GET' ? url : null;
+            return rawOpen.apply(this, arguments);
+        };
+        XMLHttpRequest.prototype.send = function () {
+            if (this._ssEarlyWrite && isWrite('POST', this._ssEarlyWrite)) dropAll('write ' + keyOf(this._ssEarlyWrite));
+            return rawSend.apply(this, arguments);
+        };
+    }
+
     function start(urls) {
         urls.forEach(function (url) {
             var key = keyOf(url);
@@ -339,10 +428,7 @@
             stats.started.push(key);
         });
         setTimeout(function () {
-            entries.forEach(function (entry, k) {
-                if (entry.served) entries.delete(k);
-                else drop(k, 'expired');
-            });
+            dropAll('expired');
         }, TTL_MS + 1000);
     }
 
@@ -401,21 +487,30 @@
         }).catch(settleRest);
     }
 
+    // a batch line as the Response the url would have answered: its status,
+    // the headers the server kept (content type, caching, etag) and its url
     function responseOf(row) {
         var status = Number(row && row.status) || 0;
         if (status < 200 || status > 599) return null;
         try {
             var empty = status === 204 || status === 205 || status === 304;
-            return new Response(empty ? null : String(row.body || ''), {
-                status: status,
-                headers: { 'Content-Type': row.type || 'application/json' },
-            });
+            var headers = row.headers && typeof row.headers === 'object' ? row.headers : {};
+            if (!headers['content-type']) headers['content-type'] = 'application/json';
+            var res = new Response(empty ? null : String(row.body || ''), { status: status, headers: headers });
+            try {
+                Object.defineProperty(res, 'url', { value: new URL(row.url, location.href).href });
+            } catch (e) { /* the url stays empty */ }
+            return res;
         } catch (e) {
             return null;
         }
     }
 
-    window.SoulSyncEarlyData = { plan: plan, keyOf: keyOf, stats: stats, start: start, startBatch: startBatch };
+    window.SoulSyncEarlyData = {
+        plan: plan, keyOf: keyOf, stats: stats, start: start, startBatch: startBatch,
+        // answers still kept (not yet asked for, dropped or expired)
+        pending: function () { return entries.size; },
+    };
 
     try {
         var path = strip(location.pathname);

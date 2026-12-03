@@ -658,8 +658,10 @@ def _inject_boot_profile():
     first frame (#2156). g.profile_id is None when signed out, locked or
     nobody's picked yet, and the page then waits for init.js."""
     from core.security.session_profile import boot_profile
+    from core.permissions import can as _can
     return {'boot_profile': boot_profile(getattr(g, 'profile_id', None),
-                                         lambda pid: get_database().get_profile(pid))}
+                                         lambda pid: get_database().get_profile(pid),
+                                         can=lambda perm: _can(None, perm))}
 
 # --- Flask Session Setup (for multi-profile support) ---
 import secrets as _secrets

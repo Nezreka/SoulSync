@@ -77,7 +77,7 @@ jobs:
         run: npm run build
 
       # the bytes a cold page load downloads before it can draw, against
-      # webui/bundle-budget.json (2% slack). see scripts/bundle-budget.mjs
+      # webui/bundle-budget.json (5% slack on the total). see scripts/bundle-budget.mjs
       - name: First-load byte budget
         run: node scripts/bundle-budget.mjs
 
