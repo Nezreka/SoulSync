@@ -31,6 +31,7 @@ with HTTP 200. ``note_quota_exceeded`` is how a caller reports that.
 
 from __future__ import annotations
 
+import bisect
 import threading
 import time
 from typing import Any, Dict
@@ -51,23 +52,63 @@ QUOTA_ERROR_CODE = 4
 # holds under jitter, and 8/s sustained is the point of the exercise.
 MIN_GAP_SECONDS = WINDOW_SECONDS / MAX_PER_WINDOW    # 0.125s
 
+# a person waiting on a page never queues behind a background scan. an
+# interactive call takes the first moment the window has room for it, borrowing
+# up to this many from the 10 we hold back, so the worst window is 44 of 50.
+INTERACTIVE_EXTRA = 4
+
 _LOCK = threading.Lock()
 _TIMES: list = []          # reserved call times (monotonic), pruned to the window
 _COOLDOWN_UNTIL = [0.0]
 
 
-def reserve_slot(max_wait_seconds: float | None = None) -> float | None:
+def _room_at(t: float, cap: int) -> bool:
+    """True when one more call at ``t`` keeps every 5s window holding it at or
+    under ``cap``. _TIMES is sorted"""
+    lo = bisect.bisect_right(_TIMES, t - WINDOW_SECONDS)
+    hi = bisect.bisect_right(_TIMES, t)
+    for start in [t, *_TIMES[lo:hi]]:
+        inside = bisect.bisect_left(_TIMES, start + WINDOW_SECONDS) - bisect.bisect_left(_TIMES, start)
+        if inside + 1 > cap:
+            return False
+    return True
+
+
+def _interactive_at(now: float) -> float:
+    """the first time from now with room for one more, ahead of any queued
+    background reservations. room only ever opens when a reservation ages out"""
+    t = max(now, _COOLDOWN_UNTIL[0])
+    cap = MAX_PER_WINDOW + INTERACTIVE_EXTRA
+    if _room_at(t, cap):
+        return t
+    for aged in sorted({e + WINDOW_SECONDS for e in _TIMES if e + WINDOW_SECONDS > t}):
+        if _room_at(aged, cap):
+            return aged
+    return max(t, _TIMES[-1] + MIN_GAP_SECONDS) if _TIMES else t
+
+
+def reserve_slot(max_wait_seconds: float | None = None, *, interactive: bool = False) -> float | None:
     """Reserve the next allowed call time (``time.monotonic()`` seconds).
 
     The caller sleeps until it before issuing the request. ``max_wait_seconds``
     is for interactive callers: when the next slot is further out than that,
     nothing is reserved and ``None`` comes back, so a request worker isn't held
     for minutes while a background scan drains the window.
+
+    ``interactive`` is for a person waiting on a page: it doesn't queue behind
+    the background reservations, it takes the first moment with room
+    (see INTERACTIVE_EXTRA). a quota cooldown still holds it.
     """
     with _LOCK:
         now = time.monotonic()
         while _TIMES and _TIMES[0] <= now - WINDOW_SECONDS:
             _TIMES.pop(0)
+        if interactive:
+            at = _interactive_at(now)
+            if max_wait_seconds is not None and at - now > max_wait_seconds:
+                return None
+            bisect.insort(_TIMES, at)
+            return at
         at = now
         if _TIMES:
             at = max(at, _TIMES[-1] + MIN_GAP_SECONDS)     # space from the last reservation
@@ -86,13 +127,13 @@ def reserve_slot(max_wait_seconds: float | None = None) -> float | None:
         return at
 
 
-def wait_for_slot(max_wait_seconds: float | None = None) -> bool:
+def wait_for_slot(max_wait_seconds: float | None = None, *, interactive: bool = False) -> bool:
     """Reserve a slot and sleep until it. False when nothing was reserved.
 
     The convenience most callers want — reserving without sleeping is only
     useful to async code that awaits the deadline itself.
     """
-    at = reserve_slot(max_wait_seconds=max_wait_seconds)
+    at = reserve_slot(max_wait_seconds=max_wait_seconds, interactive=interactive)
     if at is None:
         return False
     delay = at - time.monotonic()

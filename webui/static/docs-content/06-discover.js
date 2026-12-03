@@ -106,9 +106,11 @@ Further down, a **spotlight** puts one new release from the artist you've played
 
 **Top in <your country>** on Discover shows the top ten of the country's most played songs today, and **Full chart** opens all 100 (or \`/charts\`). Songs come from Deezer's own chart for the country (Apple Music's when Deezer has none), albums from Apple Music's most played.
 
-Every row says how it moved since the day before (up, down, **New**, or **Back** for a song returning), its peak, how many of the last 14 days it spent at #1, and whether it's **in your library** or **missing**. The chart is fetched again every 5 hours and kept for 30 days, which is where the movement comes from.
+The chart page shows the #1 large, 2 to 10 as cards, then the rest as a numbered list (20 at first, **Show all 100** for the rest). Every entry says how it moved since the day before (up, down, **New**, or **Back** for a song returning), its peak, how many of the last 14 days it spent at #1, and a check when it's in your library. The play button on a song starts the chart from there: songs you have play from your library, missing ones only join when the queue's auto-download is on. The chart is fetched again every 5 hours and kept for 30 days, which is where the movement comes from.
 
-Pick your country on the chart page; it's kept for your profile only. **Keep as playlist** keeps a song chart as one of your playlists, kept up to date like any Deezer playlist. **Get the missing** keeps it and opens it, where you can download only what you don't have. Blocked artists are left out, as everywhere on Discover.
+A country nobody has opened yet is fetched the moment you pick it, ahead of any background Deezer work, so it shows in a second or two (when Deezer is too busy, Apple Music's list stands in and Deezer's replaces it a few minutes later). If a chart can't be fetched, the page says so with **Try again**.
+
+Pick your country on the chart page; it's kept for your profile only. **Add as playlist · get N missing** keeps a song chart as one of your playlists, kept up to date like any Deezer playlist, and opens it, where you can download only what you don't have. Blocked artists are left out, as everywhere on Discover.
 
 ## Music news
 

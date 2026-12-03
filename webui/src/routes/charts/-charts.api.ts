@@ -4,7 +4,7 @@
  * before, days at #1, and whether you own it.
  */
 
-import { keepPreviousData, queryOptions } from '@tanstack/react-query';
+import { queryOptions } from '@tanstack/react-query';
 
 import { apiClient, readJson } from '@/app/api-client';
 
@@ -21,6 +21,8 @@ export interface ChartRow {
   deezer_id?: string | null;
   apple_id?: string | null;
   owned: boolean | null;
+  /** an owned song's library file, so play starts from the library */
+  file_path?: string | null;
   move: ChartMove;
   peak: number;
   days_on_chart: number;
@@ -49,16 +51,26 @@ export interface ChartRegion {
 
 export const CHARTS_KEY = ['charts'] as const;
 
+/** one chart. refresh asks the server to fetch it now (the try again button) */
+export function fetchChart(kind: ChartKind, region?: string, refresh = false) {
+  return readJson<ChartPayload>(
+    apiClient.get('discover/charts', {
+      searchParams: { kind, ...(region ? { region } : {}), ...(refresh ? { refresh: '1' } : {}) },
+      // a cold chart is held up to 4 s server side while it's fetched
+      timeout: 20_000,
+    }),
+  );
+}
+
+/** each country and kind is its own entry, so switching back is instant and
+ *  a new one never shows the last one's list under its name */
 export const chartQuery = (kind: ChartKind, region?: string) =>
   queryOptions({
     queryKey: [...CHARTS_KEY, kind, region ?? 'mine'],
-    queryFn: () =>
-      readJson<ChartPayload>(
-        apiClient.get('discover/charts', { searchParams: { kind, ...(region ? { region } : {}) } }),
-      ),
-    placeholderData: keepPreviousData,
-    // a chart that's being fetched is asked again shortly; a fresh one stays
-    refetchInterval: (q) => (q.state.data?.refreshing ? 8_000 : false),
+    queryFn: () => fetchChart(kind, region),
+    // still fetching: ask again soon, sooner while there's nothing to show
+    refetchInterval: (q) =>
+      q.state.data?.refreshing ? (q.state.data.rows?.length ? 8_000 : 2_000) : false,
     staleTime: 5 * 60_000,
   });
 

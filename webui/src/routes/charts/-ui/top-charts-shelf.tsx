@@ -7,6 +7,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import { chartQuery } from '../-charts.api';
 import { DiscoverSection } from '../../discover/-ui/discover-section';
+import { playChart } from './chart-play';
 import { ChartRowView } from './chart-row';
 import s from './charts.module.css';
 
@@ -43,7 +44,18 @@ export function TopChartsShelf() {
     >
       <ol className={s.list} aria-label={data?.country ? `Top in ${data.country}` : 'Top charts'}>
         {rows.map((r) => (
-          <ChartRowView key={`${r.rank}:${r.title}`} row={r} kind="songs" />
+          <ChartRowView
+            key={`${r.rank}:${r.title}`}
+            row={r}
+            kind="songs"
+            onPlay={() =>
+              void playChart(
+                data?.rows ?? [],
+                (data?.rows ?? []).indexOf(r),
+                `Top in ${data?.country}`,
+              )
+            }
+          />
         ))}
       </ol>
     </DiscoverSection>
