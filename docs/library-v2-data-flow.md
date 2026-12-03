@@ -265,6 +265,34 @@ to the catalogue as well as its fix, or it reports the same subject again:
 
 Path Mismatch is Reorganize's own finding and stays its writer.
 
+The credit question ("whose credit is this, who leads it") is not one kernel
+yet either. These answer it on their own, before or beside
+`decide_credit`, and are what a reviewer's large scan keeps finding: a
+kernel fix that one of them overrules.
+
+- `core/imports/collab_artist.py`: a second grammar (`_SEPARATOR_RE`, a
+  prefix regex of its own), and the first-listed rule's steps before the
+  kernel: `first_listed_artist` (the provider's album list taken by
+  position, not as evidence), `listed_primary_of` (a credit that starts
+  with a listed name plus a separator), and the identified-whole guard in
+  `collab_primary`. They should become what they are: the album list and
+  the track's artists as `evidence` / `known`, the guard as the kernel's
+  act step, one tokenizer.
+- `core/library2/artist_merges._same_act`: "this artist with company" read
+  by word prefix. The Artist Merge Review asks it; whose a credit line is,
+  is the kernel's (the release repair compares by `_same_name` only).
+- The library lookups are lambdas each caller builds. One evidence object
+  the kernel gets from the catalogue would stop a caller from handing over
+  another meaning of "artist" or "act".
+- Two kernel rules that still pull against each other, which only data can
+  settle: a known piece cuts an identified whole name ("Øneheart, Malek",
+  e7923c21e), while an identified whole name stays whole against a known
+  piece in the first-listed guard ("Above & Beyond", #2131).
+
+A change to any of these needs the large dev-vs-branch name scan, not only
+the corpus: the corpus holds the cases someone reported, the scan finds the
+ones nobody has yet.
+
 ## What a writer stores
 
 - Everything it learns, including answers that change nothing ("this track is
