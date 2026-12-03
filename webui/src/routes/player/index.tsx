@@ -6,7 +6,12 @@ import type { RailCard } from './-lib/rails';
 import type { CatalogMovie, CatalogShow, ExtraTitle } from './-player.types';
 
 import { autoChannels, numberChannels } from './-lib/channels';
-import { HOME_COLLECTIONS, studioCollectionCards } from './-lib/collections';
+import {
+  HOME_COLLECTIONS,
+  HOME_ROW_MIN,
+  homeCollectionRows,
+  studioCollectionCards,
+} from './-lib/collections';
 import { deviceId } from './-lib/device';
 import { guideScheduleOptions, sharedCommercials } from './-lib/guide-schedule';
 import { parseGenreRow, type HomeLayout } from './-lib/home-layout';
@@ -242,6 +247,11 @@ function PlayerHome() {
   // home shows the first few, the collections page has every one
   const collectionCards = useMemo<RailCard[]>(
     () => studioCollectionCards(collections.data ?? [], movies, shows).slice(0, HOME_COLLECTIONS),
+    [collections.data, movies, shows],
+  );
+  // the collections an admin put on home, each its own row (layout id "collection:<id>")
+  const homeCols = useMemo(
+    () => homeCollectionRows(collections.data ?? [], movies, shows),
     [collections.data, movies, shows],
   );
   const discoverCards = useMemo(
@@ -498,8 +508,14 @@ function PlayerHome() {
         );
     }
     one(MEMORIES_ROW, 'On this day', memoryCards(memories.data ?? []));
+    // a collection's own row: one card a title, and still a few of them after that
+    for (const [id, row] of homeCols) {
+      const cards = once(row.cards, 60);
+      if (cards.length >= HOME_ROW_MIN) out[id] = [{ ...row, cards }];
+    }
     return out;
   }, [
+    homeCols,
     copies,
     libraries,
     memories.data,

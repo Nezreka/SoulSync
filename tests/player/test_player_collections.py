@@ -287,7 +287,8 @@ def test_route_starts_a_background_resolve_and_answers_at_once(db, monkeypatch, 
     _studio(db, "A24", "A24")
     client = _app(monkeypatch, db, (True, True, False, None))
     body = client.get("/api/player/collections").get_json()
-    assert body == {"success": True, "collections": [], "pending": 1}
+    assert {k: body[k] for k in ("success", "collections", "pending")} == {
+        "success": True, "collections": [], "pending": 1}
     assert spawned == [db]
 
 

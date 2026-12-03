@@ -1505,6 +1505,19 @@ The manager shows you what's *missing* from a collection — and lets you **wish
 
 A list collection (franchise, universe, chart, keyword or imported list) can also **wishlist its missing titles on every sync** — the *Wishlist members I don't own* box in the editor, or *Wishlist the movies I'm missing* when creating from a preset pack. It's always off unless you tick it, and the picker tells you how many titles that means before you create anything. Imported collections always land with it off.
 
+## Home and the Guide
+
+Every collection has two switches in the editor, under *In the SoulSync player*:
+
+- **Show on Home**: the collection gets its own row on the player's home page (web, phone and TV), titled with its name, posters in its sort order, *See all* opens the collection. The rows sit together right after the *Collections* row, pinned ones first. A row only shows when the profile can see at least 3 of its titles, so the kids cap still holds. When two home rows would share a name (a movie and a TV *Trending This Week*), the row title says which: *Trending movies this week* and *Trending shows this week*.
+- **Show in Guide**: the collection becomes a live TV channel in the Guide, on the web and in the app alike. Switch one off and its channel just goes, even if someone added it to their lineup.
+
+Each switch is **Default**, **On** or **Off**. Default follows the kind of collection: pinned ones and seasonal ones (while in season) get both, the two *Trending* charts get a home row, franchises and studios get a channel, and people, networks, themes, the other charts and lists get neither. The editor shows what the default is right now, e.g. *Default (on)*.
+
+Admins can also flip both from the player's *All collections* page: each card's menu has *Show on Home*, *Show in the Guide* and, once you've chosen, *back to default*. Each profile can still hide or move a collection's row in *Customize home*.
+
+The chart presets are named by kind now (*Trending Movies This Week*, *Top Rated Shows*). Charts made from the old presets that still have the old name and the preset's own settings were renamed once; anything you renamed or changed was left alone.
+
 Each collection hands a title to the wishlist **once**. Remove it from the wishlist (or delete the movie) and the nightly sync won't add it back; the collection's *wishlist all* button is the way to re-add on purpose. To stop a collection acquiring entirely, untick its wishlist box, untick *Include in daily sync*, or delete it.
 
 > [!WARNING]

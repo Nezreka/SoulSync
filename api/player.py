@@ -723,6 +723,9 @@ def collections():
     try:
         sees_movies, sees_shows, sees_youtube, cap = _video_view()
         data = _collections_data()
+        # a home row's title is the same on every profile: two rows called
+        # the same get "movies" / "shows" in their title
+        titles = coll.home_titles([c for c in data["collections"] if c.get("home")])
         shaped = shape_video_catalog(_read_catalog(sees_movies, sees_shows, sees_youtube),
                                      sees_movies, sees_shows, sees_youtube, cap)
         visible = {"movie": {r[0] for r in shaped.get("movies") or []},
@@ -731,13 +734,60 @@ def collections():
         for c in data["collections"]:
             members = [m for m in c["members"] if m in visible.get(c["media_type"], set())]
             if members:
-                out.append(dict(c, members=members))
+                out.append(dict(c, members=members, home_title=titles.get(c["id"])))
         # ordered on what this profile sees, so a kids shelf of one is at the back
         return jsonify({"success": True, "collections": coll.home_order(out),
-                        "pending": int(data.get("pending") or 0)})
+                        "pending": int(data.get("pending") or 0),
+                        "home_min": coll.HOME_ROW_MIN,
+                        "can_edit": _is_player_admin()})
     except Exception:  # noqa: BLE001
         logger.exception("player collections failed")
         return jsonify({"success": False, "error": "Could not read collections"}), 500
+
+
+@bp.route("/api/player/collections/<int:collection_id>/placement", methods=["PUT"])
+@device_playback
+@requires_any("movies.access", "tv.access")
+def collection_placement(collection_id: int):
+    """admin: a collection's own home row and guide channel. {home, guide},
+    each true, false or null (null = back to the default for its kind).
+    a key left out isn't touched."""
+    from core.player import collections as coll
+    if not _is_player_admin():
+        return jsonify({"success": False, "error": "admin_required",
+                        "message": "Only an admin can change where a collection shows."}), 403
+    body = request.get_json(silent=True) or {}
+    fields = {}
+    for key, col in (("home", "show_on_home"), ("guide", "show_in_guide")):
+        if key not in body:
+            continue
+        v = body[key]
+        if v is not None and not isinstance(v, bool):
+            return _bad(f"{key} is true, false or null")
+        fields[col] = "default" if v is None else v
+    if not fields:
+        return _bad("send home or guide")
+    db = get_video_db()
+    try:
+        if not db.update_collection_definition(collection_id, **fields):
+            return jsonify({"success": False, "error": "not_found"}), 404
+        row = db.get_collection_definition(collection_id) or {}
+        return jsonify({"success": True, "id": collection_id, **coll.placement(row)})
+    except Exception:  # noqa: BLE001
+        return _failed("collection placement save", "Could not save that.")
+
+
+def _home_collections():
+    """the collections switched to show on home, titled, pinned first: the
+    home layout's collection rows (core/player/home_layout.py)"""
+    from core.player import collections as coll
+    try:
+        cols = [c for c in coll.read(get_video_db())["collections"] if c.get("home")]
+    except Exception:  # noqa: BLE001 - no collection rows is home as it was
+        logger.debug("home layout: collections unreadable", exc_info=True)
+        return []
+    titles = coll.home_titles(cols)
+    return [{"id": c["id"], "title": titles.get(c["id"]) or c.get("name")} for c in cols]
 
 
 def _youtube_gate():
@@ -1029,8 +1079,9 @@ def get_home_layout():
     try:
         device = home_layout.device(request.args.get("device"))
         libs = _home_libraries()
-        return jsonify({"success": True, **home_layout.get(player_db(), pid, device, libs),
-                        "catalog": home_layout.catalog(libs)})
+        cols = _home_collections()
+        return jsonify({"success": True, **home_layout.get(player_db(), pid, device, libs, cols),
+                        "catalog": home_layout.catalog(libs, cols)})
     except home_layout.LayoutError as e:
         return _bad(e)
     except Exception:  # noqa: BLE001
@@ -1051,7 +1102,8 @@ def put_home_layout():
     try:
         device = home_layout.device(body.get("device"))
         db = player_db()
-        saved = home_layout.put(db, pid, body.get("layout"), device, _home_libraries())
+        saved = home_layout.put(db, pid, body.get("layout"), device, _home_libraries(),
+                                _home_collections())
         if device == home_layout.ALL and body.get("from_device"):
             home_layout.reset(db, pid, home_layout.device(body.get("from_device")))
         return jsonify({"success": True, "layout": saved,

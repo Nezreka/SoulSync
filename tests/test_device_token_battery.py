@@ -254,6 +254,8 @@ OPTED_IN = {
     "player.post_watch_party_chat": A.PLAYBACK,
     "player.delete_watch_party": A.PLAYBACK,
     "player.collection_poster": A.PLAYBACK,
+    # an admin's phone or tv switches a collection's home row and channel (admin checked inside)
+    "player.collection_placement": A.PLAYBACK,
     "player.get_commercials_config": A.PLAYBACK,
     "player.put_commercials_config": A.PLAYBACK,
     "player.get_commercials_status": A.PLAYBACK,

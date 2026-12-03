@@ -1,12 +1,20 @@
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
 import { useMemo } from 'react';
 
-import { COLLECTION_GROUPS, studioCollectionCards } from './-lib/collections';
+import type { RailCard } from './-lib/rails';
+
+import {
+  COLLECTION_GROUPS,
+  placementActions,
+  placementNote,
+  studioCollectionCards,
+} from './-lib/collections';
 import { plural } from './-lib/format';
-import { studioCollectionsQuery, videoCatalogQuery } from './-player.api';
-import { CardGrid, Empty, PageTitle, styles as s } from './-ui/kit';
+import { setCollectionPlacement, studioCollectionsQuery, videoCatalogQuery } from './-player.api';
+import { CardGrid, Empty, PageTitle, styles as s, type CardAction } from './-ui/kit';
 import { NotPartOfProfile } from './-ui/not-part';
+import { notifyError } from './-ui/notice';
 import { useSections } from './-ui/sections';
 
 export const Route = createFileRoute('/player/collections/')({
@@ -18,10 +26,38 @@ function CollectionsPage() {
   const sections = useSections();
   const shelves = useQuery({ ...studioCollectionsQuery(), enabled: sections.video });
   const catalog = useQuery({ ...videoCatalogQuery(), enabled: sections.video });
-  const cards = useMemo(
-    () => studioCollectionCards(shelves.data ?? [], catalog.data?.movies, catalog.data?.shows),
-    [shelves.data, catalog.data],
-  );
+  const queryClient = useQueryClient();
+  // an admin sees where each one shows, and switches it from the card's menu
+  const cards = useMemo(() => {
+    const all = studioCollectionCards(
+      shelves.data ?? [],
+      catalog.data?.movies,
+      catalog.data?.shows,
+    );
+    if (!sections.isAdmin) return all;
+    return all.map((c) => {
+      const note = placementNote(c.collection);
+      return note ? { ...c, subtitle: `${c.subtitle} · ${note}` } : c;
+    });
+  }, [shelves.data, catalog.data, sections.isAdmin]);
+  const place = useMutation({
+    mutationFn: (v: { id: number; body: { home?: boolean | null; guide?: boolean | null } }) =>
+      setCollectionPlacement(v.id, v.body),
+    onSettled: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['player', 'collections'] });
+      await queryClient.invalidateQueries({ queryKey: ['player', 'home-layout'] });
+    },
+    onError: notifyError("Couldn't change where that collection shows"),
+  });
+  const byKey = useMemo(() => new Map(cards.map((c) => [c.key, c])), [cards]);
+  const actionsFor = (card: RailCard): CardAction[] => {
+    const c = byKey.get(card.key);
+    if (!c) return [];
+    return placementActions(c.collection).map((a) => ({
+      label: a.label,
+      onSelect: () => place.mutate({ id: c.collection.id, body: a.body }),
+    }));
+  };
   const groups = useMemo(() => {
     const pinned = cards.filter((c) => c.pinned);
     const out = pinned.length ? [{ id: 'pinned', title: 'Pinned', cards: pinned }] : [];
@@ -55,7 +91,7 @@ function CollectionsPage() {
             <h2 className={s.sectionTitle}>{g.title}</h2>
             <span className={s.notYet}>{plural(g.cards.length, 'collection')}</span>
           </div>
-          <CardGrid cards={g.cards} />
+          <CardGrid cards={g.cards} actionsFor={sections.isAdmin ? actionsFor : undefined} />
         </section>
       ))}
     </>

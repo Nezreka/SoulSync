@@ -256,11 +256,11 @@ def test_charts_pack_counts_owned_against_chart(db):
 
     entries = expand_pack(db, "charts", "movie", fetcher)
     by_name = {e["name"]: e for e in entries}
-    top = by_name["Top Rated 250"]
+    top = by_name["Top Rated Movies"]
     assert top["count"] == 2 and top["of_total"] == 3   # owns 2 of the chart's 3
     assert top["kind"] == "list" and top["suggested"] is True
     assert top["definition"] == {"source": "tmdb_chart", "chart": "top_movies", "limit": 250}
-    assert by_name["Most Popular"]["definition"]["chart"] == "popular_movies"
+    assert by_name["Most Popular Movies"]["definition"]["chart"] == "popular_movies"
     # Show charts use the show-side chart keys; shows are wishlist-capable too
     # (missing shows expand into aired-episode rows on sync).
     shows = expand_pack(db, "charts", "show", fetcher=None)

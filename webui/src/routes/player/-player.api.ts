@@ -1639,6 +1639,36 @@ export interface StudioCollection {
   members: number[];
   /** list members not in the library */
   missing?: number;
+  /** its own row on home (the effective switch: an admin's choice, or the default) */
+  home?: boolean;
+  /** a live channel in the guide */
+  guide?: boolean;
+  home_explicit?: boolean;
+  guide_explicit?: boolean;
+  home_default?: boolean;
+  guide_default?: boolean;
+  /** the home row's title: the name, with movies / shows added when two share it */
+  home_title?: string | null;
+  seasonal?: boolean;
+}
+
+export interface CollectionPlacement {
+  home: boolean;
+  guide: boolean;
+  home_explicit: boolean;
+  guide_explicit: boolean;
+  home_default: boolean;
+  guide_default: boolean;
+}
+
+/** admin: a collection's home row and guide channel. null = back to the default */
+export async function setCollectionPlacement(
+  id: number,
+  body: { home?: boolean | null; guide?: boolean | null },
+): Promise<CollectionPlacement> {
+  return apiClient
+    .put(`player/collections/${id}/placement`, { json: body })
+    .json<CollectionPlacement>();
 }
 
 /** the collections built in collection studio, with what you can see of each */
