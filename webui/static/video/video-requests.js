@@ -834,8 +834,10 @@
                 return ra.localeCompare(rb) || ((parseServerTime(b.created_at) || 0) - (parseServerTime(a.created_at) || 0));
             }
             if (sort === 'status_asc') {
-                var sa = STATUS_SORT_RANK[requestStatus(a.lead).tone] ?? 9;
-                var sb = STATUS_SORT_RANK[requestStatus(b.lead).tone] ?? 9;
+                var sa = STATUS_SORT_RANK[requestStatus(a.lead).tone];
+                if (sa === undefined) sa = 9;
+                var sb = STATUS_SORT_RANK[requestStatus(b.lead).tone];
+                if (sb === undefined) sb = 9;
                 if (sa !== sb) return sa - sb;
                 return (parseServerTime(b.created_at) || 0) - (parseServerTime(a.created_at) || 0);
             }
@@ -1537,6 +1539,8 @@
                 if (fk && state.filters) {
                     state.filters[fk] = filt.value || '';
                     render();
+                    var nextFilt = page.querySelector('[data-vreq-filter="' + fk + '"]');
+                    if (nextFilt) nextFilt.focus();
                 }
                 return;
             }
@@ -1544,6 +1548,8 @@
             if (sort) {
                 state.sort = sort.value || 'requested_desc';
                 render();
+                var nextSort = page.querySelector('[data-vreq-sort]');
+                if (nextSort) nextSort.focus();
             }
         });
     }

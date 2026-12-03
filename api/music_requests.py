@@ -205,22 +205,22 @@ def _find_group(db, profile_id, key):
     return None
 
 
-def _music_quality_label() -> str:
+def _music_quality_label(db=None) -> str:
     """Active audio quality profile label for request cards (#2416)."""
+    if db is not None and hasattr(db, "list_quality_profiles"):
+        try:
+            profiles = db.list_quality_profiles() or []
+            if profiles and isinstance(profiles[0], dict) and profiles[0].get("name"):
+                return str(profiles[0]["name"])
+        except Exception:  # noqa: BLE001
+            pass
     try:
-        from config.settings import config_manager
+        from core.settings import config_manager
         qp = config_manager.get("quality_profile") or {}
         if isinstance(qp, dict):
             name = qp.get("name") or qp.get("preset")
             if name:
                 return str(name)
-            targets = qp.get("ranked_targets") or []
-            if isinstance(targets, list) and targets:
-                first = targets[0]
-                if isinstance(first, dict) and first.get("label"):
-                    return str(first["label"])
-                if isinstance(first, str) and first:
-                    return first
     except Exception:  # noqa: BLE001
         pass
     return "Default"
@@ -239,7 +239,7 @@ def _enrich_audio_requests(db, pending, history, pending_videos, video_history,
     except Exception:  # noqa: BLE001
         profiles = {}
 
-    quality_label = _music_quality_label()
+    quality_label = _music_quality_label(db)
 
     def _p(pid):
         try:

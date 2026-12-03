@@ -192,3 +192,29 @@ def test_video_requests_frontend_includes_2416_controls_and_metadata():
         assert token in js, f"Missing {token} in video-requests.js"
     for cls in (".vreq-controls", ".vreq-meta-grid", ".vreq-avatar", ".vreq-season-pill", ".vreq-timeline"):
         assert cls in css, f"Missing {cls} in video-side.css"
+
+
+def test_delete_request_cleans_up_request_events(vdb):
+    rid, _ = vdb.add_video_request(
+        profile_id=2, requester_name="Alex", kind="movie", tmdb_id=680,
+        title="Pulp Fiction", year=1994,
+    )
+    assert vdb.delete_video_request(rid, profile_id=2) is True
+    conn = vdb._get_connection()
+    try:
+        cnt = conn.execute(
+            "SELECT COUNT(*) FROM video_request_events WHERE request_id=?", (rid,)
+        ).fetchone()[0]
+        assert cnt == 0
+    finally:
+        conn.close()
+
+
+def test_music_quality_label_reads_active_default_profile():
+    from api.music_requests import _music_quality_label
+
+    class _FakeDb:
+        def list_quality_profiles(self):
+            return [{"id": 1, "name": "FLAC 24-bit Lossless", "is_default": 1}]
+
+    assert _music_quality_label(_FakeDb()) == "FLAC 24-bit Lossless"

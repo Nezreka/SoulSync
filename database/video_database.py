@@ -13780,6 +13780,8 @@ class VideoDatabase:
         try:
             cur = conn.execute(
                 "DELETE FROM video_requests WHERE " + " AND ".join(where), args)
+            if cur.rowcount > 0:
+                conn.execute("DELETE FROM video_request_events WHERE request_id=?", (int(request_id),))
             conn.commit()
             return cur.rowcount > 0
         except sqlite3.Error:
@@ -13843,6 +13845,10 @@ class VideoDatabase:
         conn = self._get_connection()
         try:
             cur = conn.execute("DELETE FROM video_requests WHERE " + where, args)
+            if cur.rowcount > 0:
+                conn.execute(
+                    "DELETE FROM video_request_events WHERE request_id NOT IN (SELECT id FROM video_requests)"
+                )
             conn.commit()
             return cur.rowcount
         except sqlite3.Error:
@@ -14496,10 +14502,19 @@ class VideoDatabase:
                     lib_name = "YouTube"
                 elif vlibs is not None:
                     try:
-                        # If quality profile targets 4k, hint profile_library='4k'
+                        # Read profile's target library ('main' | '4k') from its normalized blob
                         prof_lib = None
-                        if qp_obj and qp_obj.get("save_to_4k"):
-                            prof_lib = "4k"
+                        if qp_obj:
+                            blob = qp_obj.get("profile")
+                            if isinstance(blob, str):
+                                try:
+                                    blob = json.loads(blob)
+                                except (ValueError, TypeError):
+                                    blob = None
+                            if isinstance(blob, dict) and str(blob.get("library") or "").lower() == "4k":
+                                prof_lib = "4k"
+                            elif str(qp_obj.get("library") or "").lower() == "4k":
+                                prof_lib = "4k"
                         chosen = vlibs.choose(
                             self, "movie" if kind == "movie" else "show",
                             tmdb_id=r.get("tmdb_id"),

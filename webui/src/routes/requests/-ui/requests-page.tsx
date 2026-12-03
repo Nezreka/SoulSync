@@ -946,6 +946,12 @@ function RequestRow({
 
       <div className={styles.metaGrid}>
         <div className={styles.metaField}>
+          <span className={styles.metaLabel}>Requested on</span>
+          <span className={styles.metaValue}>
+            <RelativeTime value={requestedAt} />
+          </span>
+        </div>
+        <div className={styles.metaField}>
           <span className={styles.metaLabel}>Target library</span>
           <span className={styles.metaValue}>{itemTargetLibrary(item)}</span>
         </div>
