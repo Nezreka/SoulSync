@@ -54,8 +54,10 @@ that knows:
    c. a known act
    d. names ``is_artist`` knows make up the piece (split)
    Across a spelled-out "and" or a joining word (with, vs., meets) every
-   piece needs evidence for b and d, and a library row by a piece's name is
-   none: a solo "Penny" or a ghost "Sparrow" leaves "Penny and Sparrow" whole
+   piece needs evidence for b and d: a provider list on the track, a vouched
+   name, a keep-whole name, or an artist the Library page lists.
+   An identified row is none: "Penny" and "Sparrow" rows an old split left,
+   given ids by a match by name, leave "Penny and Sparrow" whole
    e. otherwise it stays whole; in a piece of a proven list, commas split,
       and each part of that goes through a-e again
 4. a string with no cutting separator goes through a-e as one piece
@@ -514,11 +516,14 @@ class _Segment:
 
     def evidenced(self, text: str) -> bool:
         """a piece of a word-joined credit that is an artist by evidence: a
-        provider credits it, the caller vouches for it, or it is a known act.
-        A library row by that name is not enough there: a solo "Penny" or a
-        ghost "Sparrow" left by an old split proves no "Penny and Sparrow" """
+        provider credits it on this track, the caller vouches for it, the
+        user keeps it whole, or the library holds it as an artist
+        (``is_artist``: one the Library page lists). An id on a row by that
+        name is none: old splits left "Penny" and "Sparrow" rows, and a
+        match by name gave them ids"""
         key = name_key(text)
-        return key in self.credited or key in self.known_keys or self.act(text)
+        return (key in self.credited or key in self.known_keys or key in self.acts
+                or _ask(self.is_artist, text))
 
     def decide(self, text: str, in_list: bool) -> Tuple[List[str], str]:
         names, seps = tokens(text)
@@ -625,7 +630,10 @@ def decide_credit(credit: Any, *, evidence: Iterable[Evidence] = (),
     - ``known``: names this context vouches for (album artist, track artist,
       the artist a download is for, a provider's partial list)
     - ``is_act(name)``: is this whole name one act (library, provider)
-    - ``is_artist(name)``: is this a known artist, for the parts
+    - ``is_artist(name)``: does the library hold this as an artist, for the
+      parts: one the Library page lists (a release of its own on disk, a
+      watch, a wanted release), never a row that only exists as a credit,
+      whatever id it carries
     - ``min_runs``: parts ``is_artist`` must know to split; None means they
       must make up the whole segment
     - ``config``: where the user's keep-whole names are read (default the
