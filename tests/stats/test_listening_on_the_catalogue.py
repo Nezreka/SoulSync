@@ -160,13 +160,139 @@ def test_play_counts_keep_the_last_entry_and_skip_unknown_rows(db, monkeypatch):
     seen = _traced(db, monkeypatch)
     db.update_track_play_counts([
         {'lib2_track_id': a, 'play_count': 5, 'last_played': None},
-        {'lib2_track_id': a, 'play_count': 6, 'last_played': 'x'},   # later entry wins
+        {'lib2_track_id': a, 'play_count': 6, 'last_played': '2026-12-01 00:00:00'},  # later wins
         {'lib2_track_id': str(b), 'play_count': 3, 'last_played': None},  # an id as text
         {'lib2_track_id': 999999, 'play_count': 9, 'last_played': None},  # no such row
     ])
-    assert _counts(db, [a, b]) == {a: (6, 'x'), b: (3, None)}
+    assert _counts(db, [a, b]) == {a: (6, '2026-12-01 00:00:00'), b: (3, None)}
     updates = [s for s in seen if s.lstrip().upper().startswith("UPDATE")]
     assert len(updates) == 2 and not any("999999" in s for s in updates)
+
+
+# ── last_played only moves forward (dec 3) ─────────────────────────────────
+#
+# the media server poll sends no date (last_played None), and it overwrote the
+# date a web player play set every 30 minutes.
+
+def _web_play(db, track_id, played_at):
+    db.record_web_player_play({
+        'track_id': str(track_id), 'title': 'Uprising', 'artist': 'Muse',
+        'album': 'The Resistance', 'played_at': played_at,
+        'server_source': 'soulsync_web', 'lib2_track_id': track_id})
+
+
+def test_a_web_play_date_survives_the_media_server_poll(db):
+    track_id = _track(db, server_source='plex', server_id='rk-1')
+    _web_play(db, track_id, '2026-12-03 08:00:00')
+    plays = _counts(db, [track_id])[track_id][0]
+
+    db.update_track_play_counts(
+        _worker(db)._map_play_counts_to_db({'rk-1': plays + 3}, 'plex'))
+
+    assert _counts(db, [track_id])[track_id] == (plays + 3, '2026-12-03 08:00:00')
+
+
+def test_a_newer_source_date_moves_last_played_and_an_older_one_does_not(db):
+    track_id = _track(db, server_source='plex', server_id='rk-1')
+    _web_play(db, track_id, '2026-12-03 08:00:00')
+
+    db.update_track_play_counts([{'lib2_track_id': track_id, 'play_count': 2,
+                                  'last_played': '2026-12-01T08:00:00Z'}])
+    assert _counts(db, [track_id])[track_id] == (2, '2026-12-03 08:00:00')
+
+    db.update_track_play_counts([{'lib2_track_id': track_id, 'play_count': 2,
+                                  'last_played': '2026-12-03T09:30:00+00:00'}])
+    assert _counts(db, [track_id])[track_id] == (2, '2026-12-03T09:30:00+00:00')
+
+    # epoch seconds from a server count too, and junk never wins
+    newer = 1_900_000_000
+    db.update_track_play_counts([{'lib2_track_id': track_id, 'play_count': 2, 'last_played': newer}])
+    assert _counts(db, [track_id])[track_id] == (2, newer)
+    db.update_track_play_counts([{'lib2_track_id': track_id, 'play_count': 2, 'last_played': 'soon'}])
+    assert _counts(db, [track_id])[track_id] == (2, newer)
+
+
+def _history(db, track_id, played_at):
+    with closing(db._get_connection()) as conn:
+        conn.execute("INSERT INTO listening_history (title, played_at, lib2_track_id) "
+                     "VALUES ('x', ?, ?)", (played_at, track_id))
+        conn.commit()
+
+
+def _set_last_played(db, track_id, value):
+    with closing(db._get_connection()) as conn:
+        conn.execute("UPDATE lib2_tracks SET last_played=? WHERE id=?", (value, track_id))
+        conn.commit()
+
+
+def test_cleared_dates_come_back_from_the_history_once(db, monkeypatch):
+    import database.music_database as mdb
+    from tests.write_lock_guard import LockProbe, transactions
+
+    cleared = _track(db, title='a')
+    kept = _track(db, title='b')
+    never = _track(db, title='c')
+    _history(db, cleared, '2026-11-01 10:00:00')
+    _history(db, cleared, '2026-11-20T10:00:00')   # the newest, raw web form
+    _history(db, cleared, '2026-11-05 10:00:00')
+    _history(db, kept, '2026-11-30 10:00:00')
+    _set_last_played(db, kept, '2026-10-01 00:00:00')  # set: never touched
+    monkeypatch.setattr(mdb, "_PLAY_COUNT_WRITE_BATCH", 1)
+    probe = LockProbe(str(db.database_path))
+    monkeypatch.setattr(mdb, "_yield_to_writers", probe)
+    seen = _traced(db, monkeypatch)
+
+    assert db.backfill_last_played_from_history() == 1
+    got = _counts(db, [cleared, kept, never])
+    assert got[cleared][1] == '2026-11-20T10:00:00'
+    assert got[kept][1] == '2026-10-01 00:00:00'
+    assert got[never][1] is None
+    assert [len(tx) for tx in transactions(seen) if "lib2_tracks" in tx[0]] == [1]
+
+    # done once: a second call is a no-op, even with a date to fill
+    _set_last_played(db, cleared, None)
+    assert db.backfill_last_played_from_history() is None
+    assert _counts(db, [cleared])[cleared][1] is None
+
+
+def test_the_backfill_writes_in_short_batches_and_retries_after_a_failure(db, monkeypatch):
+    import database.music_database as mdb
+    from tests.write_lock_guard import LockProbe
+
+    ids = [_track(db, title=f"t{i}") for i in range(5)]
+    for n, t in enumerate(ids):
+        _history(db, t, f"2026-11-0{n + 1} 10:00:00")
+    monkeypatch.setattr(mdb, "_PLAY_COUNT_WRITE_BATCH", 2)
+    probe = LockProbe(str(db.database_path))
+    monkeypatch.setattr(mdb, "_yield_to_writers", probe)
+
+    def boom(*_a, **_k):
+        raise RuntimeError("disk gone")
+    real_set = db.set_metadata
+    monkeypatch.setattr(db, "set_metadata", boom)
+    with pytest.raises(RuntimeError):
+        db.backfill_last_played_from_history()
+    monkeypatch.setattr(db, "set_metadata", real_set)
+    assert db.get_metadata(db.LAST_PLAYED_BACKFILL_KEY) is None
+    # 5 rows, 2 a transaction, lock free between them
+    assert probe.held == [False, False]
+    assert db.backfill_last_played_from_history() == 0   # all filled already: idempotent
+    assert db.get_metadata(db.LAST_PLAYED_BACKFILL_KEY) == '1'
+    assert {t: v[1] for t, v in _counts(db, ids).items()} == {
+        t: f"2026-11-0{n + 1} 10:00:00" for n, t in enumerate(ids)}
+
+
+def test_the_poll_restores_dates_once_and_a_failure_never_stops_it(db, monkeypatch):
+    track_id = _track(db)
+    _history(db, track_id, '2026-11-20 10:00:00')
+    worker = _worker(db)
+    worker._backfill_last_played_once()
+    assert _counts(db, [track_id])[track_id][1] == '2026-11-20 10:00:00'
+
+    def boom():
+        raise RuntimeError("locked")
+    monkeypatch.setattr(db, "backfill_last_played_from_history", boom)
+    worker._backfill_last_played_once()  # logged, not raised
 
 
 # ── history rows ───────────────────────────────────────────────────────────

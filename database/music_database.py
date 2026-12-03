@@ -83,6 +83,34 @@ _planner_stats_lock = threading.Lock()
 _planner_stats_threads = {}
 
 
+def _played_key(value):
+    """a last-played value as a comparable utc string, or None when it can't
+    be read. web plays store the raw played_at, history the canonical form,
+    and a server may hand over epoch seconds"""
+    if value in (None, ""):
+        return None
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        try:
+            return datetime.fromtimestamp(float(value), tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        except (OverflowError, OSError, ValueError):
+            return None
+    from core.listening_import.dedup import canonical_played_at
+    return canonical_played_at(value)
+
+
+def _later_played(stored, incoming):
+    """what last_played should be: the incoming time only when it is a real
+    time newer than the stored one. a poll with no date (every media server
+    poll sends None) or an older one never clears or lowers it"""
+    new = _played_key(incoming)
+    if new is None:
+        return stored
+    old = _played_key(stored)
+    if old is not None and new <= old:
+        return stored
+    return incoming
+
+
 def _yield_to_writers(seconds: float) -> None:
     """pause between two short write transactions of one long job, with no
     transaction open, so a writer waiting on the lock gets it first"""
@@ -7827,9 +7855,16 @@ class MusicDatabase:
                     return track_id
 
             # a row that isn't there is skipped: its UPDATE matched nothing
-            # but still took the lock
-            changed = [(pc, lp, tid) for tid, (pc, lp) in wanted.items()
-                       if _key(tid) in stored and stored[_key(tid)] != (pc, lp)]
+            # but still took the lock. last_played only ever moves forward:
+            # the poll sent None and cleared what web plays had set (dec 3)
+            changed = []
+            for tid, (pc, lp) in wanted.items():
+                have = stored.get(_key(tid), ...)
+                if have is ...:
+                    continue
+                lp = _later_played(have[1], lp)
+                if have != (pc, lp):
+                    changed.append((pc, lp, tid))
             for start in range(0, len(changed), _PLAY_COUNT_WRITE_BATCH):
                 if start:
                     _yield_to_writers(_PLAY_COUNT_WRITE_PAUSE)
@@ -7844,6 +7879,54 @@ class MusicDatabase:
         finally:
             if conn:
                 conn.close()
+
+    LAST_PLAYED_BACKFILL_KEY = 'lib2_last_played_from_history_v1'
+
+    def backfill_last_played_from_history(self) -> Optional[int]:
+        """once: give a track with no last_played its newest play from the
+        listening history. the media server poll cleared the date every 30
+        minutes until dec 3, and the plays it came from are still there.
+
+        only an empty last_played is filled (WHERE ... IS NULL), so a run
+        twice, or a play landing meanwhile, changes nothing it shouldn't.
+        reads first, then short batches. the marker is written last, so a
+        failed run is tried again. returns rows set, None when already done"""
+        if self.get_metadata(self.LAST_PLAYED_BACKFILL_KEY):
+            return None
+        conn = self._get_connection()
+        try:
+            tables = {r[0] for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' "
+                "AND name IN ('lib2_tracks', 'listening_history')")}
+            filled = 0
+            if tables == {'lib2_tracks', 'listening_history'}:
+                newest = {}
+                for track_id, played_at in conn.execute(
+                        "SELECT lib2_track_id, played_at FROM listening_history "
+                        "WHERE lib2_track_id IS NOT NULL"):
+                    key = _played_key(played_at)
+                    if key is not None and (track_id not in newest or key > newest[track_id][0]):
+                        newest[track_id] = (key, played_at)
+                ids = list(newest)
+                empty = []
+                for start in range(0, len(ids), 500):
+                    part = ids[start:start + 500]
+                    empty.extend(r[0] for r in conn.execute(
+                        f"SELECT id FROM lib2_tracks WHERE last_played IS NULL "
+                        f"AND id IN ({','.join('?' for _ in part)})", part))
+                rows = [(newest[tid][1], tid) for tid in empty]
+                for start in range(0, len(rows), _PLAY_COUNT_WRITE_BATCH):
+                    if start:
+                        _yield_to_writers(_PLAY_COUNT_WRITE_PAUSE)
+                    cur = conn.executemany(
+                        "UPDATE lib2_tracks SET last_played = ? WHERE id = ? AND last_played IS NULL",
+                        rows[start:start + _PLAY_COUNT_WRITE_BATCH])
+                    filled += max(cur.rowcount, 0)
+                    conn.commit()
+        finally:
+            conn.close()
+        self.set_metadata(self.LAST_PLAYED_BACKFILL_KEY, '1')
+        return filled
 
     def get_listening_stats(self, time_range='all', profile_id=None):
         """Get aggregate listening stats for a time range.
