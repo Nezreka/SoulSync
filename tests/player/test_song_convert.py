@@ -40,7 +40,9 @@ def F(codec, bits=16, rate=44100):
     (".flac", None, None, False, 0),
     (".ogg", None, None, False, 0),
     (".opus", None, None, False, 0),
-    (".wav", F("pcm_s24le", 24), None, False, 0),
+    (".wav", F("pcm_s16le", 16), None, False, 0),
+    # a 24 bit wav fails in some browsers (#2417): its lossless copy
+    (".wav", F("pcm_s24le", 24), "flac", False, 24),
     (".aac", None, None, False, 0),
     (".m4a", F("aac"), None, False, 0),
     (".m4a", F("mp3"), None, False, 0),
@@ -491,3 +493,14 @@ def test_a_cast_gets_the_converted_copy(client, monkeypatch):
     # an mp3 casts as itself, as before
     tok = client.post("/api/player/cast-token", json={"item_type": "track", "item_id": "mp3"}).get_json()
     assert tok["content_type"] == "audio/mp4"
+
+
+def test_a_wav_plays_as_it_is_only_when_every_browser_can_2417():
+    from core.player.song_convert import Facts, NATIVE, plan_from
+    assert plan_from(".wav", Facts("pcm_s16le", bits=16, channels=2)) is NATIVE
+    assert plan_from(".wav", Facts("pcm_u8", bits=8, channels=1)) is NATIVE
+    assert plan_from(".wav", None) is NATIVE  # couldn't read it: the browser tries
+    for facts in (Facts("pcm_s24le", bits=24, channels=2), Facts("pcm_f32le", bits=32, channels=2),
+                  Facts("pcm_s16le", bits=16, channels=6), Facts("adpcm_ima_wav", channels=2)):
+        plan = plan_from(".wav", facts)
+        assert plan is not NATIVE and plan.target in ("flac", "m4a"), facts

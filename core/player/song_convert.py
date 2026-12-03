@@ -66,7 +66,11 @@ LOSSY_KBPS = 256
 DSD_RATE = 88200
 
 # what every browser plays as it is
-PLAIN_EXT = {".mp3", ".flac", ".ogg", ".oga", ".opus", ".wav", ".aac", ".webm", ".weba"}
+PLAIN_EXT = {".mp3", ".flac", ".ogg", ".oga", ".opus", ".aac", ".webm", ".weba"}
+# a .wav plays as it is when it is plain 16 bit (or 8 bit) stereo or mono;
+# 24/32 bit, float, multichannel, adpcm and the rest fail in some browsers
+# (#2417), so they get the lossless copy like an aiff
+WAV_PLAYS = {"pcm_s16le", "pcm_u8"}
 # what no browser but safari plays, whatever is inside: no need to look
 LOSSLESS_EXT = {".aiff", ".aif", ".aifc", ".ape", ".wv", ".tta", ".tak", ".dsf", ".dff", ".shn"}
 LOSSY_EXT = {".wma", ".asf", ".mpc", ".mp+", ".mpp", ".ra", ".rm", ".ac3", ".amr"}
@@ -157,6 +161,8 @@ def plan_from(ext: str, facts: Optional[Facts]) -> Plan:
     if ext in PLAIN_EXT:
         return NATIVE
     codec = (facts.codec if facts else "").lower()
+    if ext == ".wav" and (not codec or (codec in WAV_PLAYS and 0 < facts.channels <= 2)):
+        return NATIVE
     if not codec:
         if ext in LOSSLESS_EXT:
             name = {".aif": "AIFF", ".aifc": "AIFF", ".wv": "WavPack", ".dsf": "DSD", ".dff": "DSD"}
