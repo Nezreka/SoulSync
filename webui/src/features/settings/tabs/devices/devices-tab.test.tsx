@@ -220,6 +220,24 @@ describe('Settings > Devices', () => {
     expect(getByText(/runs out in [45]:[0-9]{2} · 2 wrong tries/)).toBeTruthy();
   });
 
+  it("draws the devices before this server's details come back (first loads were slow)", async () => {
+    const real = globalThis.fetch;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => (release = r));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/devices/server') await held;
+        return real(url, init);
+      }),
+    );
+    const { findByText, queryByText } = tab();
+    await findByText('Car');
+    expect(queryByText(/Loading devices/)).toBeNull();
+    release();
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/devices/server')).toBe(true));
+  });
+
   it('shows the server, its addresses and the plain http warning', async () => {
     const { findByText } = tab();
     await findByText('http://192.168.1.5:8008');

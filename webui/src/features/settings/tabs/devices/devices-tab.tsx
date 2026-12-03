@@ -142,7 +142,10 @@ export function DevicesPage({ opened, active }: SettingsTabProps) {
   const [checking, setChecking] = useState(false);
 
   const reload = useCallback(async () => {
-    const [d, c, sv] = await Promise.all([getDevices(), getCodes(), getServer()]);
+    // the devices draw as soon as they're here; this server's details (the
+    // slower read, addresses and pairing) fill in after, never holding the list
+    const server = getServer();
+    const [d, c] = await Promise.all([getDevices(), getCodes()]);
     if (!d.ok || !c.ok) {
       const bad = !d.ok ? d : !c.ok ? c : null;
       if (bad && bad.status === 403) setForbidden(true);
@@ -150,12 +153,14 @@ export function DevicesPage({ opened, active }: SettingsTabProps) {
       return;
     }
     setError(null);
-    setData({
+    setData((prev) => ({
       devices: d.data.devices || [],
       codes: c.data.codes || [],
-      server: sv.ok ? sv.data : null,
+      server: prev?.server ?? null,
       at: Date.now(),
-    });
+    }));
+    const sv = await server;
+    if (sv.ok) setData((prev) => (prev ? { ...prev, server: sv.data } : prev));
   }, []);
 
   useEffect(() => {

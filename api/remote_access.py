@@ -121,7 +121,7 @@ def status_payload(*, fresh: bool = False) -> dict:
         public_ip = RV._best_public_ip()  # noqa: SLF001 - same feature, one source of truth
     except Exception:  # noqa: BLE001
         public_ip = None
-    ts = T.cached(fresh=fresh)
+    ts = T.cached(fresh=fresh, background=not fresh)
     remote_url = _remote_url()
     tunnel = G.tunnel_state(config_manager.get, remote_url)
     probe = R.latest()
