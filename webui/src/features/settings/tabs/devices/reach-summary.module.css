@@ -34,9 +34,11 @@
 
 .head {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 14px;
   align-items: start;
+  /* room for Check again, which sits top right on a wide screen */
+  padding-right: 120px;
 }
 
 /* a lit dot in a ring: the colour of the answer */
@@ -100,12 +102,32 @@
   line-height: 1.55;
 }
 
-.check {
-  flex: none;
+/* the next step and Check again in one row, under the heading text */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 8px;
+  align-items: center;
+  min-width: 0;
+  padding-left: 48px;
 }
 
 .step {
-  padding-left: 48px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.check {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  flex: none;
+}
+
+/* nothing but Check again in the row: on a wide screen it is up top, so the
+   row takes no room */
+.actions:has(> .check:only-child) {
+  margin-top: -16px;
 }
 
 /* what the answer is based on: label left, a dot and words right */
@@ -142,19 +164,31 @@
   }
 
   .head {
-    grid-template-columns: auto minmax(0, 1fr);
+    padding-right: 0;
   }
 
   .check {
-    grid-column: 1 / -1;
-    justify-self: start;
+    position: static;
+  }
+
+  .actions {
+    gap: 10px 16px;
+  }
+
+  .actions:has(> .check:only-child) {
+    margin-top: 0;
+  }
+
+  /* no left inset: beside the step, or wrapped under it, or alone, its icon
+     lines up with the heading text */
+  .actions .check {
+    padding-left: 0;
   }
 
   .title {
     font-size: 16px;
   }
 
-  .step,
   .facts {
     padding-left: 0;
   }

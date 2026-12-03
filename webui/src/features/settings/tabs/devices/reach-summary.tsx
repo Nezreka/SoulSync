@@ -359,6 +359,10 @@ export function ReachSummary({
           </h3>
           {sum.words ? <p className={css.words}>{sum.words}</p> : null}
         </div>
+      </div>
+      {/* the step first, the quiet look again beside it (top right on a wide screen) */}
+      <div className={css.actions}>
+        {step ? <div className={css.step}>{step}</div> : null}
         <Btn
           small
           kind="ghost"
@@ -370,7 +374,6 @@ export function ReachSummary({
           Check again
         </Btn>
       </div>
-      {step ? <div className={css.step}>{step}</div> : null}
       {facts.length ? (
         <dl className={css.facts} aria-label="What this is based on">
           {facts.map((f) => (
