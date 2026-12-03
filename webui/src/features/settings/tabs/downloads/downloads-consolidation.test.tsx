@@ -206,7 +206,7 @@ beforeEach(() => {
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       const method = init?.method || 'GET';
-      const body = init?.body ? JSON.parse(String(init.body)) : null;
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
       calls.push({ url, method, body });
       if (url === '/api/download-clients/routing') {
         return { ok: true, json: async () => MOCK_ROUTING } as Response;

@@ -621,7 +621,7 @@ def _organize(source_path: str, row: Dict[str, Any]) -> Dict[str, Any]:
                             remove_completed.remove_imported_job(
                                 adapter, job_id, mode,
                                 label=str(row.get("title") or job_id),
-                                libraries=(dest_root,),
+                                libraries=(str(lib_root),),
                             )
                 except Exception:                           # noqa: BLE001 - best-effort
                     logger.debug("Audiobook usenet remove_completed failed", exc_info=True)

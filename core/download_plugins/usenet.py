@@ -794,6 +794,7 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
             self._follow_shared_job(download_id, shared, adapter)
             return
         try:
+            from core.settings import config_manager
             routing = config_manager.get('download_routing.libraries', {}) or {}
             music_ov = routing.get('music') if isinstance(routing, dict) else None
             ov_cat = str(music_ov.get('usenet_category') or '').strip() if isinstance(music_ov, dict) else ''
@@ -1387,6 +1388,7 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
 
         job_id = None
         fetch_error = None
+        from core.settings import config_manager
         routing = config_manager.get('download_routing.libraries', {}) or {}
         music_ov = routing.get('music') if isinstance(routing, dict) else None
         ov_cat = str(music_ov.get('usenet_category') or '').strip() if isinstance(music_ov, dict) else ''

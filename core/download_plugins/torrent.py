@@ -1645,8 +1645,8 @@ def _music_torrent_overrides() -> Tuple[Optional[str], Optional[str]]:
             cat = str(music_ov.get('torrent_category') or '').strip() or None
             save = str(music_ov.get('torrent_save_path') or '').strip() or None
             return cat, save
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Music torrent overrides lookup failed: %s", exc)
     return None, None
 
 
