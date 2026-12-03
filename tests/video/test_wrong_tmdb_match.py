@@ -272,6 +272,10 @@ def tmdb_seams(monkeypatch):
     return state
 
 
+def _first_pass_done(db):
+    db.set_setting(wm.FIRST_PASS_KEY, "1")
+
+
 def _run(db, settings=None):
     ctx = JobContext(db=db, settings=settings or {"auto_fix": True},
                      create_finding=lambda **kw: db.repair_create_finding("wrong_matches", **kw))
@@ -283,6 +287,7 @@ def _findings(db):
 
 
 def test_the_job_re_points_the_super_and_files_nothing(db, tmdb_seams):
+    _first_pass_done(db)
     mid = _wrongly_matched(db)
     res, _ = _run(db)
     assert isinstance(res, JobResult) and res.auto_fixed == 1 and res.errors == 0
@@ -295,6 +300,7 @@ def test_the_job_re_points_the_super_and_files_nothing(db, tmdb_seams):
 
 
 def test_a_title_whose_match_the_user_set_is_never_touched(db, tmdb_seams):
+    _first_pass_done(db)
     mid = _wrongly_matched(db)
     with db.connect() as c:
         c.execute("UPDATE movies SET locked_fields=? WHERE id=?", (json.dumps(["tmdb_id"]), mid))
@@ -305,6 +311,7 @@ def test_a_title_whose_match_the_user_set_is_never_touched(db, tmdb_seams):
 
 
 def test_a_locked_title_is_listed_not_changed(db, tmdb_seams):
+    _first_pass_done(db)
     mid = _wrongly_matched(db)
     db.update_item_fields("movie", mid, {"overview": "mine"})     # locks overview
     _run(db)
@@ -316,6 +323,7 @@ def test_a_locked_title_is_listed_not_changed(db, tmdb_seams):
 
 
 def test_a_padlocked_title_is_listed_not_changed(db, tmdb_seams):
+    _first_pass_done(db)
     mid = _wrongly_matched(db)
     db.set_hands_off("movie", mid, True)
     _run(db)
@@ -324,6 +332,7 @@ def test_a_padlocked_title_is_listed_not_changed(db, tmdb_seams):
 
 
 def test_no_sure_match_is_a_finding_and_approving_clears_it(db, tmdb_seams):
+    _first_pass_done(db)
     tmdb_seams["search"] = None
     mid = _wrongly_matched(db)
     _run(db)
@@ -363,6 +372,41 @@ def test_two_films_with_one_name_and_year_on_one_tmdb_id(db, tmdb_seams, monkeyp
     (f,) = _findings(db)
     assert f["details"]["item_id"] == mine
     assert _movie(db, theirs)["tmdb_id"] == 1511057
+
+
+def test_the_first_run_on_a_server_only_lists_then_later_runs_fix(db, tmdb_seams):
+    """Boulder approves the first batch himself: the first sweep re-points
+    nothing, even an unlocked title it is sure about"""
+    mid = _wrongly_matched(db)
+    res, _ = _run(db)
+    assert res.auto_fixed == 0 and tmdb_seams["identified"] == []
+    assert _movie(db, mid)["tmdb_id"] == 1226863
+    (f,) = _findings(db)
+    assert f["details"]["right_tmdb_id"] == 463022
+    assert db.get_setting(wm.FIRST_PASS_KEY) == "1"
+    # the next sweep fixes it and the finding retires
+    res, _ = _run(db)
+    assert res.auto_fixed == 1
+    assert _movie(db, mid)["tmdb_id"] == 463022
+    assert _findings(db) == []
+
+
+def test_a_first_run_that_errors_stays_a_first_run(db, tmdb_seams, monkeypatch):
+    _wrongly_matched(db)
+    monkeypatch.setattr(wm, "_identity", lambda kind, tid: {})     # tmdb didn't answer
+    res, _ = _run(db)
+    assert res.errors == 1
+    assert db.get_setting(wm.FIRST_PASS_KEY) in (None, "")
+
+
+def test_approving_a_first_run_finding_re_points_it(db, tmdb_seams):
+    mid = _wrongly_matched(db)
+    _run(db)
+    (f,) = _findings(db)
+    out = wm.WrongMatchesJob().fix(JobContext(db=db), f)
+    assert out["success"] and out["action"] == "rematched"
+    row = _movie(db, mid)
+    assert row["tmdb_id"] == 463022 and row["year"] == 2018
 
 
 def test_the_job_is_registered_and_on_by_default():

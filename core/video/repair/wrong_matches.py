@@ -6,6 +6,9 @@ row) became The Super Mario Galaxy Movie: its art, dates, collection and
 rating. the matcher is fixed (core/video/enrichment/match_guard.py); this job
 finds the titles it already got wrong and puts them right.
 
+the first sweep on a server only lists what it finds (Boulder approves those
+himself); once it has finished, later sweeps fix the sure ones on their own.
+
 Scan: every matched title with a sign of a name-only match (no year, a year
 its files or TMDB's dates disagree with, a TMDB id another row with a
 different imdb id holds) is checked against TMDB by its stored id. wrong =
@@ -34,6 +37,10 @@ from utils.logging_config import get_logger
 logger = get_logger("video.repair.wrong_matches")
 
 FINDING_TYPE = "wrong_match"
+# set once a first sweep finished. the first sweep on a server only lists, so
+# the titles it finds are approved by a person; later sweeps fix the sure ones.
+# lives in video_settings: one per server, not per profile
+FIRST_PASS_KEY = "video_repair.wrong_matches.first_pass_done"
 # the user's word on who a title is: never second-guessed
 _IDENTITY_LOCKS = {"tmdb_id", "imdb_id", "tvdb_id"}
 
@@ -140,7 +147,8 @@ class WrongMatchesJob(VideoRepairJob):
             result.skipped += 1
             return result
         settings = context.settings or {}
-        auto = bool(settings.get("auto_fix", True))
+        first_pass = str(context.db.get_setting(FIRST_PASS_KEY) or "") != "1"
+        auto = bool(settings.get("auto_fix", True)) and not first_pass
         check_all = bool(settings.get("check_all", False))
         rows = context.db.repair_match_rows()
         shared = collections.defaultdict(set)
@@ -171,6 +179,8 @@ class WrongMatchesJob(VideoRepairJob):
                 valid.append(verdict)
         if result.errors == 0:
             context.db.repair_dismiss_absent(self.job_id, FINDING_TYPE, valid)
+            if first_pass:
+                context.db.set_setting(FIRST_PASS_KEY, "1")
         return result
 
     def _check(self, context: JobContext, r: dict, reasons: list, auto: bool,
