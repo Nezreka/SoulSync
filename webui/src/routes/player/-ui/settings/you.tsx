@@ -111,7 +111,10 @@ export function PlaybackSection() {
   const busy = !mine || save.isPending;
   return (
     <Card>
-      <Row label="Autoplay next episode" help="Start the next episode by itself when one finishes.">
+      <Row
+        label="Autoplay next episode"
+        help="Start the next episode, or the channel's next YouTube video, by itself when one finishes."
+      >
         <Switch
           label="Autoplay next episode"
           on={mine?.autoplay_next ?? true}

@@ -232,6 +232,10 @@ Each kind (music, movies, TV, audiobooks) can be set to have an admin pick the r
 - `GET /api/player/youtube/channel/<channel_id>` lists every video the channel cache knows. `downloaded: false` is a missing video, like a show's missing episode. A missing video carries `wanted`: `"downloading"`, its wishlist status (any profile's), `"requested"` (waiting on approval), or `null` when nobody asked for it.
 - `POST /api/video/requests` `{kind: "youtube", youtube_id, title, channel: {youtube_id, title}, get: true}` asks for one video. A profile that downloads right away (`modes.youtube` is `download` in `GET /api/video/requests/options`) gets `{success, got: true}` and the video goes on its YouTube wishlist now. Anyone else files a request (`{success, asked: true}`), the same as without `get`.
 
+### What plays after a YouTube video
+
+- `GET /api/player/up-next/youtube/<video_id>?limit=20` is what plays on after a video started on its own, the way `GET /api/player/up-next/<episode|movie>/<id>` gives the next episodes. only the video's own channel, only what's downloaded, never one this profile finished. catch-up order: the uploads newer than this one, oldest first, then the older ones, newest first. `{success, reason: "next_video" | "none", label: <channel>, items: [{item_type: "youtube", item_id, title, subtitle, artwork, duration_s, parent_id: <channel id>, parent_title, published_at}]}`. a profile with a rating cap gets no items (a video has no rating to hold it to). the player queues these after the video, and the profile's Autoplay next setting decides whether they start by themselves.
+
 ### Listening history and your plays (web UI routes)
 
 Each works on the caller's own listening history: the admin's is the shared one, a member's is their own.

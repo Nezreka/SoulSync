@@ -278,6 +278,7 @@ OPTED_IN = {
     "video_api.subtitles_ai_enqueue": A.PLAYBACK,
     "video_api.subtitles_ai_cancel": A.PLAYBACK,
     "player_video_playlists_api.player_up_next": A.PLAYBACK,
+    "player_video_playlists_api.player_up_next_youtube": A.PLAYBACK,
     "player_video_playlists_api.video_playlists_list": A.PLAYBACK,
     "player_video_playlists_api.video_playlists_create": A.PLAYBACK,
     "player_video_playlists_api.video_playlists_get": A.PLAYBACK,

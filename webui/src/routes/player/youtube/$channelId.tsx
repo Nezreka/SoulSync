@@ -3,6 +3,7 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router';
 
 import { clockDuration, compactCount, plainText } from '../-lib/format';
 import { remoteImage, youtubeThumb } from '../-lib/images';
+import { youtubeItems } from '../-lib/play-items';
 import { ytVideoCard } from '../-lib/rails';
 import { youtubeChannelQuery } from '../-player.api';
 import { DetailLayout, InfoPanel, Section } from '../-ui/detail';
@@ -19,7 +20,7 @@ import {
   styles as s,
 } from '../-ui/kit';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
-import { getEngine } from '../-ui/playback/use-player';
+import { getEngine, playItems } from '../-ui/playback/use-player';
 import { openVideoFrom, useYoutubePlay } from '../-ui/playback/youtube';
 import { useSections } from '../-ui/sections';
 import { Facts } from '../-ui/video-facts';
@@ -148,7 +149,8 @@ function ChannelPage() {
                 onPlay={
                   newest.some((v) => v.downloaded)
                     ? () => {
-                        playYoutube(newest.filter((v) => v.downloaded));
+                        // a queue you asked for: it plays as picked
+                        playItems(youtubeItems(newest));
                         getEngine().toggleShuffle();
                       }
                     : undefined

@@ -350,3 +350,68 @@ def _channel_in(href: Any) -> Optional[str]:
         return None
     rest = href[len("/player/youtube/"):].split("?", 1)[0].split("#", 1)[0].strip("/")
     return unquote(rest) or None
+
+
+def _dated(conn, ledger: Dict[str, Dict[str, Any]], ids: List[str]) -> Dict[str, Optional[str]]:
+    """youtube id -> its upload day: the file's own date first, then the cache's"""
+    out = {vid: _day((ledger.get(vid) or {}).get("published_at")) for vid in ids}
+    missing = [vid for vid, day in out.items() if day is None]
+    for start in range(0, len(missing), 500):
+        chunk = missing[start:start + 500]
+        for r in conn.execute(
+                "SELECT youtube_id, published_at FROM youtube_video_dates WHERE youtube_id IN (%s)"
+                % ",".join("?" for _ in chunk), chunk):
+            out[r[0]] = _day(r[1])
+    return out
+
+
+def up_next(conn, video_id: str, watched: Iterable[str], *, limit: int = 20) -> Dict[str, Any]:
+    """what plays after a youtube video, the way the next episode follows one.
+
+    only its own channel, only what's on disk (an embed can't play on in the
+    player), never one this profile finished. catch-up order: the uploads
+    newer than this one, oldest first, then the older ones, newest first. so
+    an old video leads to the one after it, and the newest leads back to the
+    newest you haven't seen."""
+    vid = str(video_id or "")
+    cap = max(1, min(50, int(limit or 20)))
+    ledger = downloaded_ids(conn)
+    channel_id = (ledger.get(vid) or {}).get("channel_id") or channel_ids(conn, [vid]).get(vid)
+    if not vid or not channel_id:
+        return {"reason": "none", "items": []}
+    seen = {str(w) for w in watched}
+    mine = [v for v, e in ledger.items() if e.get("channel_id") == channel_id]
+    days = _dated(conn, ledger, [vid, *mine])
+    # same-day uploads need some order both ways round: the id breaks the tie
+    here = (days.get(vid) or "", vid)
+    newer = sorted((v for v in mine if (days.get(v) or "", v) > here), key=lambda v: (days.get(v) or "", v))
+    older = sorted((v for v in mine if (days.get(v) or "", v) < here), key=lambda v: (days.get(v) or "", v),
+                   reverse=True)
+    picks = [v for v in [*newer, *older] if v != vid and v not in seen][:cap]
+    if not picks:
+        return {"reason": "none", "items": []}
+    meta = _meta(conn).get(channel_id) or {}
+    title = meta.get("title") or followed_title(conn, channel_id) or ""
+    lengths = {r[0]: parse_duration(r[1]) for r in conn.execute(
+        "SELECT youtube_id, duration FROM youtube_channel_videos WHERE youtube_id IN (%s)"
+        % ",".join("?" for _ in picks), picks)}
+    items = [{
+        "item_type": "youtube",
+        "item_id": v,
+        "title": ledger[v].get("title") or "",
+        "subtitle": title,
+        "artwork": thumbnail(v, ledger[v].get("poster_url")),
+        "duration_s": float(lengths.get(v) or 0),
+        "parent_id": channel_id,
+        "parent_title": title,
+        "published_at": days.get(v),
+    } for v in picks]
+    return {"reason": "next_video", "label": title, "items": items}
+
+
+def followed_title(conn, channel_id: str) -> Optional[str]:
+    """a channel's name off any profile's follow, for one with no cached meta"""
+    row = conn.execute(
+        "SELECT title FROM video_watchlist WHERE kind = 'channel' AND source = 'youtube' "
+        "AND source_id = ? AND title IS NOT NULL LIMIT 1", (channel_id,)).fetchone()
+    return row[0] if row else None
