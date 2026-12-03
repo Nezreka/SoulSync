@@ -9,7 +9,9 @@ ROOT = Path(__file__).resolve().parent.parent
 def _modal():
     html = (ROOT / "webui" / "index.html").read_text(encoding="utf-8")
     start = html.index('id="support-modal-overlay"')
-    return html[start:html.index("<!-- Version Info Modal -->", start)]
+    # up to the next overlay (the version modal that used to follow it is React now)
+    nxt = re.search(r'id="[a-z-]+-overlay"', html[start + 10:])
+    return html[start:start + 10 + nxt.start()] if nxt else html[start:]
 
 
 def test_the_support_modal_links_the_other_projects():
