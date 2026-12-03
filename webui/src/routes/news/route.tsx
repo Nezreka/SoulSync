@@ -1,5 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router';
 
+import { DiscoverSwitcher } from '@/components/discover-switcher';
 import { useReactPageShell } from '@/platform/shell/route-controllers';
 import { guardPageAccess } from '@/platform/shell/route-guard';
 
@@ -15,5 +16,10 @@ export const Route = createFileRoute('/news')({
 
 function NewsRoute() {
   useReactPageShell('news');
-  return <NewsPage />;
+  return (
+    <>
+      <DiscoverSwitcher current="news" />
+      <NewsPage />
+    </>
+  );
 }

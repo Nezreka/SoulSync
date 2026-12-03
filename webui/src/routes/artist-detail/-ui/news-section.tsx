@@ -6,6 +6,9 @@
 
 import { useEffect, useState } from 'react';
 
+import { useHiddenPages } from '@/platform/features';
+import { appURL } from '@/platform/url-base';
+
 interface ArtistStory {
   id: number;
   title: string;
@@ -24,6 +27,7 @@ function when(iso: string | null): string {
 
 export function NewsSection({ artistName }: { artistName: string }) {
   const [stories, setStories] = useState<ArtistStory[]>([]);
+  const newsHidden = useHiddenPages().includes('news');
 
   useEffect(() => {
     setStories([]);
@@ -63,6 +67,12 @@ export function NewsSection({ artistName }: { artistName: string }) {
             </li>
           ))}
         </ul>
+        {/* the rest lives on the News page, unless this profile hid it */}
+        {!newsHidden && (
+          <a className="artist-concert-link" href={appURL('/news')} data-all-news="">
+            All music news
+          </a>
+        )}
       </div>
     </div>
   );

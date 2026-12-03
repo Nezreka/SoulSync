@@ -72,6 +72,11 @@ def test_offered_follows_sides_and_pages():
     assert {'video_discover', 'chat'} <= set(uf.offered(video_only))
     picky = _member(8, sides='both', pages=['search', 'video-discover'])
     assert uf.offered(picky) == ['music_videos', 'video', 'video_discover']
+    # charts and news go with discover, they have no page of their own
+    # in the permission list
+    discoverer = _member(9, sides='music', pages=['search', 'discover'])
+    assert {'discover', 'charts', 'news'} <= set(uf.offered(discoverer))
+    assert not {'charts', 'news'} & set(uf.offered(picky))
     # admins and the new-profile default get every switch
     assert uf.offered(ADMIN) == list(uf.FEATURE_IDS)
     assert uf.offered(None) == list(uf.FEATURE_IDS)

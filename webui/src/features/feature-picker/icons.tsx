@@ -2,6 +2,8 @@
 
 const PATHS: Record<string, string> = {
   discover: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM15.5 8.5l-2 5-5 2 2-5z',
+  charts: 'M3 17l6-6 4 4 8-8M15 7h6v6',
+  news: 'M4 4h13v15a2 2 0 0 0 2 2H6a2 2 0 0 1-2-2zM17 8h3v11a2 2 0 0 1-2 2M8 8h5M8 12h5M8 16h3',
   playlists: 'M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5',
   explorer: 'M12 3a2 2 0 1 1 0 4 2 2 0 0 1 0-4zM12 7v5M5 12h14M5 12v6M19 12v6M12 12v6',
   import: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12',

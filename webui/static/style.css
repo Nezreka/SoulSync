@@ -61890,6 +61890,16 @@ html[data-features-locked] .sidebar-customize { display: none; }
         max-width: calc(100vw - 32px);
     }
 }
+/* discover, charts and news carry their switcher up top: the note drops
+   under it instead of covering it */
+body:has([data-discover-switcher]) .hidden-page-note {
+    top: 100px;
+}
+@media (max-width: 768px) {
+    body:has([data-discover-switcher]) .hidden-page-note {
+        top: 72px;
+    }
+}
 /* the one-time offer above the button (shell/features.ts renderOffer) */
 .sidebar-customize-offer {
     display: flex;

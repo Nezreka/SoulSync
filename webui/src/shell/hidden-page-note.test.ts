@@ -112,3 +112,62 @@ describe('the note', () => {
     stop();
   });
 });
+
+describe('charts and news, under discover', () => {
+  const UNDER = {
+    ...PAYLOAD,
+    features: [
+      { id: 'discover', label: 'Discover', desc: '', group: 'music', pages: ['discover'] },
+      {
+        id: 'charts',
+        label: 'Charts',
+        desc: '',
+        group: 'music',
+        pages: ['charts'],
+        parent: 'discover',
+      },
+    ],
+    off: ['charts'],
+  };
+
+  function onCharts() {
+    // the shell keeps discover lit on /charts and names the page it's on
+    document.body.innerHTML = `
+      <div class="sidebar-scroll"><nav class="sidebar-nav">
+        <a class="nav-button" data-page="search"></a>
+        <a class="nav-button active" data-page="discover" data-active-page="charts"></a>
+      </nav></div>`;
+  }
+
+  it('reads the page under the lit discover item', () => {
+    onCharts();
+    expect(currentNavPage()).toBe('charts');
+  });
+
+  it('a hidden charts says it is hidden from discover, Show it brings it back', () => {
+    onCharts();
+    const showIt = vi.fn(() => Promise.resolve());
+    refreshHiddenPageNote(UNDER, showIt);
+    expect(note()?.textContent).toContain('Charts is hidden from Discover.');
+    (note()!.querySelector('.hidden-page-note-show') as HTMLButtonElement).click();
+    expect(showIt).toHaveBeenCalledWith('charts');
+  });
+
+  it('with discover off, discover is what hid it and what turns it back on', () => {
+    expect(hiddenOwner('charts', { ...UNDER, off: ['discover'] })?.id).toBe('discover');
+    expect(hiddenOwner('charts', { ...UNDER, off: [] })).toBeNull();
+  });
+
+  it('hears the shell swap one sub page for another', async () => {
+    onCharts();
+    const btn = document.querySelector('[data-page="discover"]')!;
+    btn.setAttribute('data-active-page', 'discover-news');
+    const refresh = vi.fn(() => refreshHiddenPageNote(UNDER, vi.fn()));
+    const stop = watchHiddenPageNote(refresh);
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
+    expect(note()).toBeNull();
+    btn.setAttribute('data-active-page', 'charts');
+    await vi.waitFor(() => expect(note()).not.toBeNull());
+    stop();
+  });
+});

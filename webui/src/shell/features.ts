@@ -27,6 +27,8 @@ export interface FeatureDef {
   desc: string;
   group: string;
   pages: string[];
+  /** lives under another feature (charts under discover): off with it */
+  parent?: string;
 }
 
 export interface FeaturesPayload {
