@@ -131,10 +131,9 @@ def test_request_link_stores_the_key_at_once_and_sends_the_app_key(http, builtin
     assert aa.link_pending(cfg)
 
 
-def test_no_link_without_soulsyncs_own_app_key(http):
-    """a link is bound to the key that asked for it: one made with the
-    install's own key would break once the built-in key takes over"""
-    cfg = FakeConfig({'acoustid.api_key': 'MINE'})
+def test_no_link_without_any_app_key(http, monkeypatch):
+    monkeypatch.delenv(aa.APP_KEY_ENV, raising=False)
+    cfg = FakeConfig({})
     res = aa.request_link(cfg)
     assert not res['ok'] and res['unavailable'] and res['error'] == aa.LINK_UNAVAILABLE_MESSAGE
     assert http.calls == [] and 'acoustid.user_key' not in cfg.data
@@ -448,6 +447,8 @@ def test_routes_are_admin_only(app, monkeypatch):
 def test_link_route_answers_409_without_soulsyncs_own_app_key(app, monkeypatch, http):
     from core import profile_context
     monkeypatch.setattr(profile_context, 'is_admin_request', lambda: True)
+    monkeypatch.delenv(aa.APP_KEY_ENV, raising=False)
+    app.cfg.data['acoustid.api_key'] = ''
     r = app.test_client().post('/api/acoustid/link', json={})
     assert r.status_code == 409
     assert r.get_json()['error'] == aa.LINK_UNAVAILABLE_MESSAGE
@@ -487,6 +488,101 @@ def test_a_one_click_link_keeps_the_app_key_it_was_made_with(monkeypatch, http, 
     # a key pasted by hand is not bound to any app: the install's own is used
     cfg.data['acoustid.user_key'] = 'PASTED'
     assert aa.app_key(cfg) == 'MINE'
+
+
+# ── #2411: a one click link uses the install's own key ──
+
+def _linked(cfg, http, *answers):
+    http.answers['user/request_link'] = list(answers) or LINK_OK
+    res = aa.request_link(cfg)
+    http.answers['user/link_status'] = _state('approved')
+    aa.check_link(cfg)
+    return res
+
+
+def test_a_link_is_made_with_the_installs_own_key(monkeypatch, http, builtin):
+    """#2411 (the reporter): own key + one click link sent every lookup with
+    soulsync's shared key, as request_link always asked with it"""
+    monkeypatch.delenv(aa.APP_KEY_ENV, raising=False)
+    cfg = FakeConfig({'acoustid.api_key': 'MINE'})
+    http.answers['user/request_link'] = LINK_OK
+    assert aa.request_link(cfg)['ok']
+    assert http.calls[0].form['client'] == 'MINE'
+    assert aa.app_key(cfg) == 'MINE'                     # pending
+    http.answers['user/link_status'] = _state('approved')
+    assert aa.check_link(cfg)['state'] == 'approved'
+    assert http.calls[1].form['client'] == 'MINE'
+    assert aa.app_key(cfg) == 'MINE'                     # approved
+    st = aa.status(cfg)
+    assert st['link_app'] == 'preferred' and st['message'] == ''
+
+
+def test_lookups_after_an_own_key_link_send_the_own_key(tmp_path, monkeypatch, http, builtin):
+    """the call site: a real lookup, not just app_key()"""
+    monkeypatch.delenv(aa.APP_KEY_ENV, raising=False)
+    cfg = FakeConfig({'acoustid.api_key': 'MINE'})
+    _linked(cfg, http)
+    f = tmp_path / "a.flac"
+    f.write_bytes(b"x")
+    _fake_acoustid(monkeypatch)
+    c = _client(monkeypatch, cfg.data)
+    http.answers['lookup'] = OK_LOOKUP
+    assert c.lookup_with_status(str(f))['status'] == 'ok'
+    call = http.calls[-1]
+    assert call.url.endswith('/v2/lookup')
+    assert call.form['client'] == 'MINE' and call.headers == {'Acoustid-User-Key': 'UzBdV3X80J'}
+
+
+def test_an_own_key_acoustid_turns_away_links_with_soulsyncs(monkeypatch, http, builtin):
+    monkeypatch.delenv(aa.APP_KEY_ENV, raising=False)
+    cfg = FakeConfig({'acoustid.api_key': 'MINE'})
+    refused = {"status": "error", "error": {"code": 4, "message": "invalid API key"}}
+    assert _linked(cfg, http, refused, LINK_OK)['ok']
+    assert [c.form['client'] for c in http.calls[:2]] == ['MINE', 'APP']
+    assert aa.app_key(cfg) == 'APP'
+    st = aa.status(cfg)
+    assert st['link_app'] == 'shared' and st['message'] == aa.LINK_SHARED_KEY_MESSAGE
+
+
+def test_a_network_failure_is_not_retried_with_soulsyncs_key(monkeypatch, http, builtin):
+    monkeypatch.delenv(aa.APP_KEY_ENV, raising=False)
+    import requests
+
+    def boom(*a, **k):
+        http.calls.append(k)
+        raise requests.exceptions.ConnectionError()
+    monkeypatch.setattr(requests, 'post', boom)
+    cfg = FakeConfig({'acoustid.api_key': 'MINE'})
+    assert not aa.request_link(cfg)['ok']
+    assert len(http.calls) == 1 and 'acoustid.user_key' not in cfg.data
+
+
+def test_a_link_made_before_the_own_key_says_link_again(monkeypatch, http, builtin):
+    """installs that linked on 3.7.x: the card says why the own key isn't
+    used, and linking again moves the lookups over"""
+    monkeypatch.delenv(aa.APP_KEY_ENV, raising=False)
+    cfg = FakeConfig({})
+    _linked(cfg, http)
+    assert aa.status(cfg)['link_app'] == 'preferred'
+    cfg.data['acoustid.api_key'] = 'MINE'
+    st = aa.status(cfg)
+    assert st['link_app'] == 'shared' and st['message'] == aa.LINK_SHARED_KEY_MESSAGE
+    assert aa.app_key(cfg) == 'APP'
+    _linked(cfg, http)
+    assert aa.app_key(cfg) == 'MINE' and aa.status(cfg)['message'] == ''
+
+
+def test_a_link_whose_app_key_is_gone_says_link_again(monkeypatch, http, builtin):
+    monkeypatch.delenv(aa.APP_KEY_ENV, raising=False)
+    cfg = FakeConfig({'acoustid.api_key': 'MINE'})
+    _linked(cfg, http)
+    cfg.data['acoustid.api_key'] = 'OTHER'
+    st = aa.status(cfg)
+    assert st['link_app'] == 'missing' and st['message'] == aa.LINK_APP_GONE_MESSAGE
+    # a pasted key isn't linked to anything: no link message
+    cfg.data['acoustid.user_key'] = 'PASTED'
+    st = aa.status(cfg)
+    assert st['link_app'] == '' and st['message'] == ''
 
 
 RATE_LIMITED = {"status": "error", "error": {

@@ -133,6 +133,27 @@ describe('the AcoustID card links an account', () => {
     expect(el('acoustid-link-status').textContent).toBe('Not linked: lookups stop');
   });
 
+  it('a link made before the own key was saved says link again (#2411)', async () => {
+    const linked = { has_user_key: true, source: 'linked' as const, state: 'approved' as const };
+    answers['/api/acoustid/account?check=1'] = [
+      ok({
+        ...linked,
+        link_app: 'shared',
+        message: "lookups still share SoulSync's key. Link again to use yours.",
+      }),
+    ];
+    answers['/api/acoustid/link'] = [ok({ ...linked, link_app: 'preferred' })];
+    card();
+    await waitFor(() => expect(el('acoustid-needs-link').textContent).toContain('Link again'));
+    expect(el('acoustid-link-status').textContent).toBe('Linked');
+    const again = [...document.querySelectorAll('#acoustid-link-row button')].find(
+      (b) => b.textContent === 'Link again',
+    ) as HTMLButtonElement;
+    fireEvent.click(again);
+    await waitFor(() => expect(el('acoustid-needs-link')).toBeNull());
+    expect(calls.some((c) => c.url === '/api/acoustid/link')).toBe(true);
+  });
+
   it('the user key field saves acoustid.user_key, and the app key stays offered with a built-in one', async () => {
     answers['/api/acoustid/account?check=1'] = [ok({})];
     card();

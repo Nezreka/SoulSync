@@ -419,10 +419,12 @@ export interface AcoustidAccount {
   expires: string;
   has_app_key: boolean;
   builtin_app_key: boolean;
-  /** linking waits for SoulSync's own application key: a link is bound to the
-   *  key that asked for it */
+  /** linking needs an application key to ask with (SoulSync's or your own) */
   can_link: boolean;
   link_unavailable_message: string;
+  /** the key a linked user key is bound to (#2411): 'shared' and 'missing'
+   *  come with a "link again" message */
+  link_app?: '' | 'preferred' | 'shared' | 'missing';
   required_from: string;
   required_now: boolean;
   needs_link: boolean;
@@ -648,8 +650,9 @@ function AcoustidCard({ store }: { store: SettingsStore }) {
             <a href="https://acoustid.org/new-application" target="_blank" rel="noreferrer">
               acoustid.org/new-application
             </a>
-            . Your user key above is still needed with it, and an account linked with one click
-            keeps using SoulSync's key. The fpcalc fingerprint tool is downloaded when needed.
+            . Your user key above is still needed with it. Linking your account uses this key too,
+            so save it before you link (or link again after). The fpcalc fingerprint tool is
+            downloaded when needed.
           </>
         }
       >
