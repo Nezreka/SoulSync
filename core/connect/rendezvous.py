@@ -232,6 +232,11 @@ def _lan_ips_with_hint(config_manager=None) -> list[str]:
     if hint:
         # The address the admin's browser actually reached goes first (#2348)
         ips = [hint] + [ip for ip in ips if ip != hint]
+    # tailscale on this server: the app tries it after the home ones, under
+    # the same pinned certificate (core/connect/tailnet.py)
+    from .tailnet import hint_ips
+
+    ips += [ip for ip in hint_ips() if ip not in ips]
     return ips
 
 

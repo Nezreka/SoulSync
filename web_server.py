@@ -1050,18 +1050,25 @@ def _profile_key_gate():
 # what pairing and the music apps need. home addresses are unchanged.
 _CONNECT_OPEN_PREFIXES = (
     "/api/devices/local/", "/api/devices/redeem", "/api/devices/reachability/",
-    "/rest/", "/api/player/cast-stream/", "/api/player/cast-hls/",
+    "/rest/", "/api/player/cast-stream/", "/api/player/cast-hls/", "/api/devices/whoami",
 )
+# a cloudflare tunnel lands on the web port from cloudflared on this machine,
+# so it looks like a home visit. it gets the same rules as the connect port,
+# minus home pairing: that one answers the home network only
+_TUNNEL_OPEN_PREFIXES = tuple(p for p in _CONNECT_OPEN_PREFIXES if p != "/api/devices/local/")
 
 
 @app.before_request
 def _connect_port_gate():
+    from core.connect.public_url import via_cloudflare
     from core.connect.rendezvous import CONNECT_ENVIRON_KEY
-    if not request.environ.get(CONNECT_ENVIRON_KEY):
+    connect_port = bool(request.environ.get(CONNECT_ENVIRON_KEY))
+    tunnel = not connect_port and via_cloudflare(request.headers)
+    if not connect_port and not tunnel:
         return None
     if g.get('device_auth') or g.get('help_link_auth') or g.get('profile_key') or request.method == 'OPTIONS':
         return None
-    if request.path.startswith(_CONNECT_OPEN_PREFIXES):
+    if request.path.startswith(_TUNNEL_OPEN_PREFIXES if tunnel else _CONNECT_OPEN_PREFIXES):
         return None
     # the app's reachability probe before pairing (CandidateAddressRacer): a
     # tokenless GET here must answer 401 from the device check, not 403, or
@@ -25742,6 +25749,13 @@ from api.devices import configure as _cfg_dev, create_blueprint as _bp_dev
 _cfg_dev(get_database=get_database, config_manager=config_manager,
          require_login_enabled=_require_login_enabled)
 app.register_blueprint(_bp_dev())
+
+# reach from anywhere (api/remote_access.py): why the internet can't get in,
+# and the guided tailscale / cloudflare tunnel setup, in Settings > Devices
+from api.remote_access import configure as _cfg_ra, create_blueprint as _bp_ra
+_cfg_ra(get_database=get_database, config_manager=config_manager,
+        require_login_enabled=_require_login_enabled)
+app.register_blueprint(_bp_ra())
 
 # music apps (api/subsonic.py): the Subsonic / OpenSubsonic api at /rest,
 # on the same paired device tokens

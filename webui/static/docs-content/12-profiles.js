@@ -622,8 +622,8 @@ Nothing is opened on your router unless you ask. Pick one:
 
 - **Automatic remote access (UPnP / NAT-PMP)**: off by default. Switch it on in Settings > Devices and SoulSync asks your router to open its app port (8443, or 8444 and up when the router uses 8443 itself) and shows the address it got. Not every router allows it; when none answers it says so and you forward the port yourself. In Docker, publish that port (see docker-compose.yml).
 - **Forward a port** on your router to this server, and put https in front of it (a reverse proxy with a certificate).
-- **Cloudflare Tunnel**: runs next to SoulSync, gives it an https address, no ports opened. Use the tunnel's address as the remote address.
-- **Tailscale**: your phone and this server on one private network. Add the server's Tailscale name as an extra address. Every device that listens needs Tailscale too.
+- **Cloudflare Tunnel**: runs next to SoulSync, gives it an https address, no ports opened. Set it up from **Reach from anywhere** (see [Remote access when your ISP blocks incoming connections](#docs/remote-blocked)).
+- **Tailscale**: your phone and this server on one private network. SoulSync finds it on the server by itself and lists its addresses. Every device that listens needs Tailscale too.
 - **Your own domain** with a reverse proxy (Caddy, nginx, Traefik) and a certificate.
 
 > [!WARNING]
@@ -644,6 +644,49 @@ The fix (each server counts on its own) is waiting on the Public Suffix List: [p
 **Check reachability** makes a one-time link on this server and fetches it through the remote address. An answer that carries the link's secret back proves the address leads to this very server. It runs from the server itself, so it can't prove the wider internet gets in: some routers loop their own public address back inside and some don't.
 
 So it also shows the same link as a QR. Turn wifi off on your phone and open it. The page then says **Reached from** the phone's address, and whether that was outside your network. The link works for 10 minutes.
+`
+        },
+        {
+            id: 'remote-blocked',
+            title: 'Remote Access When Your ISP Blocks Incoming Connections',
+            lede: 'Behind CGNAT or a second router, no port forward works. Two free ways around it, set up from Settings > Devices.',
+            body: `
+**Reach from anywhere** in Settings > Devices answers one question: can the app and your browser get to this server away from home? If not, it says why:
+
+- **CGNAT**: your internet provider shares one public address between many homes. Your router's own internet address is in \`100.64.0.0/10\`, or isn't the address the internet sees. Opening a port can't help. Some providers give you a public IPv4 address if you ask.
+- **A router in front of your router** (the provider's box plus your own): a port opened on yours stops at the one in front. Bridge mode on the front one fixes it.
+- **No port open yet**: automatic remote access is off, or no router answered.
+
+SoulSync works this out on its own: it asks your router for its internet address (read only, nothing is opened) and compares it with the address the pairing service sees. **Test from your phone** is the real proof: a one-time link to open with wifi off.
+
+## Tailscale (best for most people)
+
+A private network between your own devices, free for personal use. Movies, shows and music all work, and nothing on your router changes.
+
+1. **Put Tailscale on this server** and sign in. The card finds it by itself: its \`100.x\` address, and its MagicDNS name when the \`tailscale\` command is there. In Docker, install it on the host (simplest), or run a \`tailscale/tailscale\` sidecar with SoulSync on \`network_mode: service:tailscale\`, then click **Look again**.
+2. **Put Tailscale on your phone or TV** (Play Store, App Store, Android TV) and sign in to the same account. When the \`tailscale\` command is on the server, the card lists the phones and TVs it sees.
+3. **Test from your phone**: wifi off, Tailscale on, open the link. The card says **Your phone reached this server through Tailscale**.
+4. **Use it.** The SoulSync app tries the Tailscale address by itself whenever home doesn't answer. Browsers and music apps use the address the card shows (like \`http://box.tail1234.ts.net:8008\`). In Docker keep port 8443 published as well as 8008.
+
+## Cloudflare Tunnel
+
+A public https address through your own Cloudflare account, for anyone with the link (and the app). You need a free Cloudflare account and a domain you own.
+
+1. In Cloudflare: Zero Trust, Networks, Tunnels, **Create a tunnel**, Cloudflared. Run the command it shows on the SoulSync machine (in Docker, a \`cloudflare/cloudflared\` container on SoulSync's network running \`tunnel run --token ...\`).
+2. Add a **public hostname** (like music.yourdomain.com), service **HTTP**, URL \`localhost:8008\` (in Docker, \`soulsync:8008\`).
+3. Paste the https address into the card and click **Check and save**. It is saved only when it answers as this server.
+
+> [!WARNING]
+> Cloudflare's terms don't allow streaming video through a free tunnel. Use it for music, audiobooks and browsing; for movies and shows away from home, use Tailscale. The app only uses the tunnel when nothing better answers.
+
+Through the tunnel every visitor counts as the internet: with **Require login** off, a browser sees a short notice instead of SoulSync (the app and music apps still work), and home pairing doesn't answer. Keep Cloudflare Access and bot checks off \`/api/\` and \`/rest/\`, or the app can't get through.
+
+## How a lookalike is kept out
+
+- **The tunnel address** has Cloudflare's certificate, not this server's, so the pin can't vouch for it. The server only saves it after fetching \`/api/devices/whoami\` through it with a fresh challenge and checking the answer is signed with its own key. The app does the same with the key it pinned at pairing, and checks the signed address is the one it dialed, before it sends its token there. A host that answers with another key, an old answer, or relays the real server under another name, fails.
+- **The Tailscale address** goes to the app as one of the server's own connect names, so it is pinned to the server's certificate exactly like the home and public ones. Another machine on the tailnet can't pass.
+- Cloudflare itself sees what goes through a tunnel (that is how tunnels work). Tailscale doesn't: the app talks to the server over its pinned https inside the tailnet.
+- Nothing here calls Tailscale's or Cloudflare's servers or uses an account of theirs, and nothing costs money.
 `
         },
         {
