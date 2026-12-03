@@ -218,3 +218,93 @@ def test_the_busy_report_reads_no_source_lines():
     assert text is not None and " at " in text
     loaded = [name for name, entry in linecache.cache.items() if len(entry) > 1]
     assert loaded == []
+
+
+def test_a_transaction_is_aged_from_its_first_write_not_the_checkout(tmp_path):
+    """a worker that keeps one connection for minutes showed as a holder of
+    minutes (dec 2: the repair worker "open 49 s" on a transaction it had
+    just begun), which pointed the reader at a waiter, not the holder"""
+    import time as _time
+
+    path = str(tmp_path / "lib.db")
+    setup = sqlite3.connect(path)
+    setup.execute("CREATE TABLE t (x)")
+    setup.commit()
+    setup.close()
+    conn = connection_pool.acquire(path, _opener(path))
+    try:
+        object.__setattr__(conn, "_since", _time.monotonic() - 300)  # taken 5 minutes ago
+        conn.execute("SELECT * FROM t").fetchall()
+        conn.execute("INSERT INTO t VALUES (1)")
+        (holder,) = connection_pool.open_transactions()
+        assert holder["age_s"] < 60
+        assert holder["began_with"].startswith("INSERT INTO t")
+        assert "began with: INSERT INTO t" in db_lock_watchdog.format_open_transactions()
+        conn.commit()
+        conn.execute("INSERT INTO t VALUES (2)")  # a new transaction, a new start
+        (holder,) = connection_pool.open_transactions()
+        assert holder["began_with"] == "INSERT INTO t VALUES (2)"
+        conn.rollback()
+    finally:
+        conn.close()
+
+
+def _run_blocked(path, sql, name):
+    """run ``sql`` on a pooled connection in a thread, parked mid-statement"""
+    inside, release = threading.Event(), threading.Event()
+
+    def worker():
+        conn = connection_pool.acquire(path, _opener(path))
+        try:
+            def hold():
+                inside.set()
+                release.wait(5)
+                return 0
+            conn.set_progress_handler(hold, 50)
+            conn.execute(sql).fetchall()
+        finally:
+            conn.close()
+
+    th = threading.Thread(target=worker, name=name)
+    th.start()
+    assert inside.wait(5)
+    return th, release
+
+
+def test_an_autocommit_analyze_is_named_while_it_runs(tmp_path):
+    """ANALYZE takes the write lock with no transaction python can see, so
+    the hourly planner refresh held every writer for up to 41 s while the
+    report blamed its victims (dec 3)"""
+    path = str(tmp_path / "lib.db")
+    setup = sqlite3.connect(path)
+    setup.execute("CREATE TABLE t (x)")
+    setup.execute("CREATE INDEX idx_t_x ON t (x)")
+    setup.executemany("INSERT INTO t VALUES (?)", [(i,) for i in range(5000)])
+    setup.commit()
+    setup.close()
+    th, release = _run_blocked(path, "ANALYZE t", "planner-stats")
+    try:
+        (holder,) = connection_pool.open_transactions()
+        assert holder["thread"] == "planner-stats" and holder["in_transaction"] is False
+        assert holder["running"] == "ANALYZE t"
+        assert "no transaction, running" in db_lock_watchdog.format_open_transactions()
+        assert "planner-stats (running ANALYZE t for" in db_lock_watchdog.summarize_holder()
+    finally:
+        release.set()
+        th.join(5)
+    assert connection_pool.open_transactions() == []
+
+
+def test_a_running_read_is_not_a_holder(tmp_path):
+    path = str(tmp_path / "lib.db")
+    setup = sqlite3.connect(path)
+    setup.execute("CREATE TABLE t (x)")
+    setup.executemany("INSERT INTO t VALUES (?)", [(i,) for i in range(5000)])
+    setup.commit()
+    setup.close()
+    th, release = _run_blocked(path, "SELECT SUM(x) FROM t", "page-read")
+    try:
+        assert connection_pool.open_transactions() == []
+    finally:
+        release.set()
+        th.join(5)

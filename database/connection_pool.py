@@ -175,25 +175,68 @@ def _note_slow(sql: Any, elapsed: float) -> None:
         pass
 
 
+def _statement_starts(cur: sqlite3.Cursor, sql: Any, started: float) -> Any:
+    """note on the cursor's proxy that a statement is running, and forget a
+    transaction that ended since its last one (commit() goes straight to the
+    connection). returns the proxy, or None for a cursor outside the pool."""
+    proxy = getattr(cur, "_pool_proxy", None)
+    if proxy is None:
+        return None
+    try:
+        if not cur.connection.in_transaction:
+            object.__setattr__(proxy, "_tx_since", None)
+        object.__setattr__(proxy, "_running", (started, sql))
+    except Exception:  # noqa: BLE001 - bookkeeping never breaks a query
+        return None
+    return proxy
+
+
+def _statement_ends(cur: sqlite3.Cursor, proxy: Any, sql: Any, started: float) -> None:
+    """the statement is done. when it opened a transaction, that is when the
+    transaction started: the watchdog's age is the transaction's, not the
+    connection's (a worker that keeps one connection for minutes showed as a
+    holder of minutes)."""
+    if proxy is None:
+        return
+    try:
+        object.__setattr__(proxy, "_running", None)
+        if cur.connection.in_transaction:
+            if proxy._tx_since is None:
+                object.__setattr__(proxy, "_tx_since", started)
+                object.__setattr__(proxy, "_tx_sql", " ".join(str(sql or "").split())[:120])
+        else:
+            object.__setattr__(proxy, "_tx_since", None)
+    except Exception:  # noqa: BLE001, S110 - bookkeeping never breaks a query
+        pass
+
+
 class _TimedCursor(sqlite3.Cursor):
     """A cursor that reports statements slower than SLOW_SQL_SECONDS. Two
-    clock reads a call; the SQL is only formatted for a slow one."""
+    clock reads a call; the SQL is only formatted for a slow one. It also
+    tells its pooled connection when a statement runs and when a transaction
+    began, for the lock watchdog."""
 
     def execute(self, *args: Any, **kwargs: Any) -> "_TimedCursor":
         started = time.monotonic()
+        sql = args[0] if args else kwargs.get("sql")
+        proxy = _statement_starts(self, sql, started)
         try:
             return super().execute(*args, **kwargs)
         finally:
-            self._sql = args[0] if args else kwargs.get("sql")
+            _statement_ends(self, proxy, sql, started)
+            self._sql = sql
             self._exec_s = time.monotonic() - started
             _note_slow(self._sql, self._exec_s)
 
     def executemany(self, *args: Any, **kwargs: Any) -> "_TimedCursor":
         started = time.monotonic()
+        sql = args[0] if args else kwargs.get("sql")
+        proxy = _statement_starts(self, sql, started)
         try:
             return super().executemany(*args, **kwargs)
         finally:
-            _note_slow(args[0] if args else kwargs.get("sql"), time.monotonic() - started)
+            _statement_ends(self, proxy, sql, started)
+            _note_slow(sql, time.monotonic() - started)
 
     def fetchall(self) -> list:
         started = time.monotonic()
@@ -209,7 +252,8 @@ class _TimedCursor(sqlite3.Cursor):
 class PooledConnection:
     """What ``_get_connection`` returns. Looks like a sqlite3.Connection to callers."""
 
-    __slots__ = ("_slot", "_path", "_cursors", "_released", "_owner", "_since", "__weakref__")
+    __slots__ = ("_slot", "_path", "_cursors", "_released", "_owner", "_since",
+                 "_tx_since", "_tx_sql", "_running", "__weakref__")
 
     def __init__(self, slot: _Slot, path: str):
         object.__setattr__(self, "_slot", slot)
@@ -218,6 +262,11 @@ class PooledConnection:
         object.__setattr__(self, "_released", False)
         object.__setattr__(self, "_owner", threading.current_thread().name)
         object.__setattr__(self, "_since", time.monotonic())
+        # set by _TimedCursor: when the open transaction began and the
+        # statement that began it, and the statement running right now
+        object.__setattr__(self, "_tx_since", None)
+        object.__setattr__(self, "_tx_sql", None)
+        object.__setattr__(self, "_running", None)
         try:
             _checked_out.add(self)
         except TypeError:  # pragma: no cover - a WeakSet always takes a slotted proxy
@@ -447,22 +496,50 @@ def acquire(path: Any, opener: Callable[[bool], sqlite3.Connection]):
     return PooledConnection(_Slot(raw, ident), p)
 
 
+def _reads_only(sql: Any) -> bool:
+    """a statement that can't take the write lock outside a transaction"""
+    head = str(sql or "").lstrip().split(None, 1)
+    return bool(head) and head[0].upper() in ("SELECT", "PRAGMA", "EXPLAIN", "VALUES")
+
+
 def open_transactions(min_age: float = 0.0) -> List[dict]:
     """checked-out connections with a transaction open, oldest first: the
-    thread that took the connection, how long ago, and the file. a write
-    transaction here is what every other writer is queued behind."""
+    thread that took the connection, how long the transaction has been open
+    (since the statement that began it, when a pooled cursor ran it; else
+    since the connection was taken), and the file. a write transaction here
+    is what every other writer is queued behind.
+
+    ``began_with`` is that first statement: one that only wrote a TEMP table
+    holds no lock on the database. ``running_s``/``running`` are the
+    statement running now, also listed with no transaction open at all: an
+    autocommit statement such as ANALYZE holds the write lock while it runs,
+    and sqlite reports no transaction for it (it was invisible here, dec 3)."""
     now = time.monotonic()
     found = []
     for proxy in list(_checked_out):
         try:
-            if proxy._released or not proxy._slot.raw.in_transaction:
+            if proxy._released:
                 continue
+            in_tx = proxy._slot.raw.in_transaction
+            running = proxy._running
         except Exception:  # noqa: BLE001, S112 - a closed or moving connection is not a holder
             continue
-        age = now - proxy._since
-        if age >= min_age:
-            found.append({"thread": proxy._owner, "age_s": round(age, 1),
-                          "path": os.path.basename(proxy._path)})
+        if not in_tx and (running is None or _reads_only(running[1])):
+            continue
+        if in_tx:
+            age = now - (proxy._tx_since if proxy._tx_since is not None else proxy._since)
+        else:
+            age = now - running[0]
+        if age < min_age:
+            continue
+        entry = {"thread": proxy._owner, "age_s": round(age, 1),
+                 "path": os.path.basename(proxy._path), "in_transaction": bool(in_tx)}
+        if in_tx and proxy._tx_sql:
+            entry["began_with"] = proxy._tx_sql
+        if running is not None:
+            entry["running_s"] = round(now - running[0], 1)
+            entry["running"] = " ".join(str(running[1] or "").split())[:120]
+        found.append(entry)
     return sorted(found, key=lambda h: -h["age_s"])
 
 

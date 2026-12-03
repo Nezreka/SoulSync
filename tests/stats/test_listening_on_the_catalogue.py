@@ -98,6 +98,77 @@ def test_update_track_play_counts_writes_the_catalogue_row(db):
     assert (row[0], row[1]) == (9, '2026-08-12T10:00:00')
 
 
+def _counts(db, ids):
+    with closing(db._get_connection()) as conn:
+        return {r[0]: (r[1], r[2]) for r in conn.execute(
+            f"SELECT id, play_count, last_played FROM lib2_tracks "
+            f"WHERE id IN ({','.join('?' for _ in ids)})", ids)}
+
+
+def _traced(db, monkeypatch):
+    """every statement the database's connections run from here on"""
+    seen = []
+    real = db._get_connection
+
+    def traced():
+        conn = real()
+        conn.set_trace_callback(seen.append)
+        return conn
+    monkeypatch.setattr(db, "_get_connection", traced)
+    return seen
+
+
+def test_unchanged_play_counts_take_no_write_lock(db, monkeypatch):
+    """every poll sends the server's whole count list (7,768 rows live) and
+    every row was rewritten in one transaction, ~10 s of write lock every 30
+    minutes. a count that didn't move is not written at all."""
+    ids = [_track(db, title=f"t{i}", server_source='plex', server_id=f"rk-{i}") for i in range(3)]
+    counts = [{'lib2_track_id': t, 'play_count': 4, 'last_played': None} for t in ids]
+    db.update_track_play_counts(counts)
+
+    seen = _traced(db, monkeypatch)
+    db.update_track_play_counts(counts)
+    assert not [s for s in seen if s.lstrip().upper().startswith(("UPDATE", "BEGIN"))], seen
+
+
+def test_play_counts_are_written_in_short_transactions(db, monkeypatch):
+    import database.music_database as mdb
+    from tests.write_lock_guard import LockProbe, transactions
+
+    monkeypatch.setattr(mdb, "_PLAY_COUNT_WRITE_BATCH", 4)
+    ids = [_track(db, title=f"t{i}", server_source='plex', server_id=f"rk-{i}") for i in range(10)]
+    probe = LockProbe(str(db.database_path))
+    monkeypatch.setattr(mdb, "_yield_to_writers", probe)
+    seen = _traced(db, monkeypatch)
+
+    db.update_track_play_counts(
+        [{'lib2_track_id': t, 'play_count': n + 1, 'last_played': f"2026-12-0{n % 9 + 1}"}
+         for n, t in enumerate(ids)])
+
+    # 10 rows, 4 a transaction, and nobody locked out between them
+    assert [len(tx) for tx in transactions(seen)] == [4, 4, 2]
+    assert probe.held == [False, False]
+    # every row landed
+    assert _counts(db, ids) == {t: (n + 1, f"2026-12-0{n % 9 + 1}") for n, t in enumerate(ids)}
+
+
+def test_play_counts_keep_the_last_entry_and_skip_unknown_rows(db, monkeypatch):
+    a = _track(db, title="a", server_source='plex', server_id="rk-a")
+    b = _track(db, title="b", server_source='plex', server_id="rk-b")
+    db.update_track_play_counts([{'lib2_track_id': a, 'play_count': 1, 'last_played': None},
+                                 {'lib2_track_id': b, 'play_count': 2, 'last_played': None}])
+    seen = _traced(db, monkeypatch)
+    db.update_track_play_counts([
+        {'lib2_track_id': a, 'play_count': 5, 'last_played': None},
+        {'lib2_track_id': a, 'play_count': 6, 'last_played': 'x'},   # later entry wins
+        {'lib2_track_id': str(b), 'play_count': 3, 'last_played': None},  # an id as text
+        {'lib2_track_id': 999999, 'play_count': 9, 'last_played': None},  # no such row
+    ])
+    assert _counts(db, [a, b]) == {a: (6, 'x'), b: (3, None)}
+    updates = [s for s in seen if s.lstrip().upper().startswith("UPDATE")]
+    assert len(updates) == 2 and not any("999999" in s for s in updates)
+
+
 # ── history rows ───────────────────────────────────────────────────────────
 
 def test_a_history_event_stores_the_catalogue_id(db):

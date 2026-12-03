@@ -73,8 +73,20 @@ _database_initialization_lock = threading.Lock()
 # 1.9 s, so it can run after every scan without blocking writers.
 _PLANNER_ANALYSIS_LIMIT = 1000
 _PLANNER_STATS_MIN_ROWS = 1000
+# between two indexes' ANALYZE: a writer that waited on one gets the lock
+# before the next starts (sqlite's busy handler sleeps up to 100 ms a try)
+_PLANNER_STATS_YIELD_SECONDS = 0.05
+# media server play counts: rows per write transaction, and the pause between
+_PLAY_COUNT_WRITE_BATCH = 200
+_PLAY_COUNT_WRITE_PAUSE = 0.02
 _planner_stats_lock = threading.Lock()
 _planner_stats_threads = {}
+
+
+def _yield_to_writers(seconds: float) -> None:
+    """pause between two short write transactions of one long job, with no
+    transaction open, so a writer waiting on the lock gets it first"""
+    time.sleep(seconds)
 
 
 def _env_mb(name: str, default: int) -> int:
@@ -4781,18 +4793,38 @@ class MusicDatabase:
         """ANALYZE the catalogue tables. without statistics sqlite guesses, and
         an unanalyzed index is assumed to narrow an equality to ~10 rows, which
         can turn indexed lookups into full scans. sampled, so cheap; run after
-        scans."""
+        scans.
+
+        one index at a time. ANALYZE takes the write lock when it starts and
+        keeps it to the end, so a whole table held every writer for the lot:
+        lib2_tracks has 32 indexes and took 4-41 s live on dec 2-3, with server
+        activity, the acquisition sweep and automations queued behind it (most
+        of the lock watchdog's dumps once the folder watch was fixed). one
+        index writes the same sqlite_stat1 row a table pass does, and the
+        pause between them lets a waiting writer in."""
         try:
             conn = self._get_connection()
             try:
                 conn.execute(f"PRAGMA analysis_limit = {_PLANNER_ANALYSIS_LIMIT}")
-                for table in (tables or self._PLANNER_STATS_TABLES):
-                    conn.execute(f'ANALYZE "{table}"')
-                conn.commit()
+                for target in self._planner_stats_targets(
+                        conn, tables or self._PLANNER_STATS_TABLES):
+                    conn.execute(f'ANALYZE "{target}"')
+                    conn.commit()
+                    _yield_to_writers(_PLANNER_STATS_YIELD_SECONDS)
             finally:
                 conn.close()
         except Exception as e:
             logger.debug(f"ANALYZE skipped: {e}")
+
+    @staticmethod
+    def _planner_stats_targets(conn, tables) -> list:
+        """what to ANALYZE for these tables: each index by name, or the table
+        itself when it has none (then sqlite only counts its rows)"""
+        targets = []
+        for table in tables:
+            names = [str(r[1]) for r in conn.execute(f'PRAGMA index_list("{table}")').fetchall()]
+            targets.extend(names or [table])
+        return [t.replace('"', '""') for t in targets]
 
     @staticmethod
     def _partial_index_has_rows(cursor, table: str, index: str) -> bool:
@@ -7765,20 +7797,48 @@ class MusicDatabase:
         """
         if not counts:
             return
+        # The catalogue row, not the server's id: the caller resolved the
+        # server id through `lib2_tracks.server_id` (§50.4.4.25). a later
+        # entry for the same row wins, as when each was applied in turn
+        wanted = {}
+        for item in counts:
+            wanted[item.get('lib2_track_id', item.get('db_track_id'))] = (
+                item.get('play_count', 0), item.get('last_played'))
         conn = None
         try:
             conn = self._get_connection()
-            cursor = conn.cursor()
-            for item in counts:
-                # The catalogue row, not the server's id: the caller resolved
-                # the server id through `lib2_tracks.server_id` (§50.4.4.25).
-                cursor.execute("""
+            # read first, write only what changed, in short batches. every
+            # poll sent the whole server's counts (7,768 rows live) and they
+            # were all rewritten in one transaction, unchanged or not: the
+            # write lock held ~10 s every 30 minutes (dec 3 lock watchdog)
+            stored = {}
+            ids = list(wanted)
+            for start in range(0, len(ids), 500):
+                part = ids[start:start + 500]
+                for row in conn.execute(
+                        f"SELECT id, play_count, last_played FROM lib2_tracks "
+                        f"WHERE id IN ({','.join('?' for _ in part)})", part).fetchall():
+                    stored[row[0]] = (row[1], row[2])
+
+            def _key(track_id):
+                try:
+                    return int(track_id)
+                except (TypeError, ValueError):
+                    return track_id
+
+            # a row that isn't there is skipped: its UPDATE matched nothing
+            # but still took the lock
+            changed = [(pc, lp, tid) for tid, (pc, lp) in wanted.items()
+                       if _key(tid) in stored and stored[_key(tid)] != (pc, lp)]
+            for start in range(0, len(changed), _PLAY_COUNT_WRITE_BATCH):
+                if start:
+                    _yield_to_writers(_PLAY_COUNT_WRITE_PAUSE)
+                conn.executemany("""
                     UPDATE lib2_tracks SET play_count = ?, last_played = ?,
                                            updated_at = CURRENT_TIMESTAMP
                     WHERE id = ?
-                """, (item.get('play_count', 0), item.get('last_played'),
-                      item.get('lib2_track_id', item.get('db_track_id'))))
-            conn.commit()
+                """, changed[start:start + _PLAY_COUNT_WRITE_BATCH])
+                conn.commit()
         except Exception as e:
             logger.error(f"Error updating track play counts: {e}")
         finally:
