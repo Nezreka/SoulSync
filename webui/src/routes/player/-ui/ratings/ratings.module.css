@@ -72,25 +72,6 @@
   margin-top: calc(var(--u) * 0.6);
 }
 
-.yours {
-  display: inline-flex;
-  align-items: center;
-  gap: calc(var(--u) * 0.6);
-  margin-top: calc(var(--u) * 0.7);
-}
-
-.heroRow .yours {
-  margin-top: 0;
-}
-
-.yoursLabel {
-  color: var(--pl-text-3);
-  font-size: calc(var(--u) * 0.7);
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
 .yoursValue {
   min-width: calc(var(--u) * 2.4);
   color: var(--pl-text-2);
