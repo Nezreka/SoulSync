@@ -1686,7 +1686,8 @@ button.statusWarn:disabled {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-top: 24px;
   color: var(--white-a60);
   font-size: 13px;
@@ -1697,13 +1698,31 @@ button.statusWarn:disabled {
   border: 1px solid var(--white-a12);
   border-radius: 10px;
   color: var(--text-1);
-  padding: 6px 14px;
+  min-width: 36px;
+  padding: 6px 12px;
   cursor: pointer;
 }
 
 .pagination button:disabled {
   opacity: 0.35;
   cursor: default;
+}
+
+.pagination button:not(:disabled):hover {
+  background: var(--white-a12);
+}
+
+.pagination .pageCurrent {
+  background: rgba(var(--accent-rgb), 0.18);
+  border-color: rgba(var(--accent-rgb), 0.55);
+  color: var(--text-1);
+  font-weight: 600;
+  cursor: default;
+}
+
+.pageGap {
+  color: var(--white-a40);
+  padding: 0 2px;
 }
 
 .loading {

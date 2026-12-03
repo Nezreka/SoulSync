@@ -5523,6 +5523,7 @@ function ArtistIndexView() {
         pagination={pagination}
         id="library-pagination"
         onStep={(step) => void navigate({ search: (p) => ({ ...p, page: p.page + step }) })}
+        onGo={(to) => void navigate({ search: (p) => ({ ...p, page: to }) })}
       />
     </div>
   );
@@ -5668,6 +5669,7 @@ function AlbumIndexView() {
       <PageNav
         pagination={pagination}
         onStep={(step) => void navigate({ search: (p) => ({ ...p, page: p.page + step }) })}
+        onGo={(to) => void navigate({ search: (p) => ({ ...p, page: to }) })}
       />
     </div>
   );
@@ -5752,29 +5754,80 @@ function AlbumListCard({
   );
 }
 
-/** ← Page n of m → under a paged list; nothing for a single page. */
+/** the page numbers to draw: the first, the last, two either side of the
+ *  current one, and null for a gap ("1 … 6 7 8 9 10 … 42") */
+export function pageWindow(page: number, total: number, around = 2): (number | null)[] {
+  const keep = new Set<number>([1, total]);
+  for (let p = page - around; p <= page + around; p += 1) if (p >= 1 && p <= total) keep.add(p);
+  const sorted = [...keep].sort((a, b) => a - b);
+  const out: (number | null)[] = [];
+  sorted.forEach((p, i) => {
+    const prev = sorted[i - 1];
+    if (prev !== undefined && p - prev === 2) out.push(prev + 1);
+    else if (prev !== undefined && p - prev > 2) out.push(null);
+    out.push(p);
+  });
+  return out;
+}
+
+/** ← 1 … 6 7 [8] 9 10 … 42 → under a paged list; nothing for a single page. */
 function PageNav({
   pagination,
   id,
   onStep,
+  onGo,
 }: {
   pagination: LibraryV2Pagination | null | undefined;
   id?: string;
   onStep: (step: 1 | -1) => void;
+  /** jump to a page; without it only the arrows show */
+  onGo?: (page: number) => void;
 }) {
   if (!pagination || pagination.total_pages <= 1) return null;
+  const { page, total_pages: total } = pagination;
   return (
-    <div className={styles.pagination} id={id}>
-      <button type="button" disabled={!pagination.has_prev} onClick={() => onStep(-1)}>
+    <nav className={styles.pagination} id={id} aria-label="Pages">
+      <button
+        type="button"
+        disabled={!pagination.has_prev}
+        onClick={() => onStep(-1)}
+        aria-label="Previous page"
+      >
         ←
       </button>
-      <span>
-        Page {pagination.page} of {pagination.total_pages}
-      </span>
-      <button type="button" disabled={!pagination.has_next} onClick={() => onStep(1)}>
+      {onGo ? (
+        pageWindow(page, total).map((p, i) =>
+          p === null ? (
+            <span key={`gap-${i}`} className={styles.pageGap} aria-hidden="true">
+              …
+            </span>
+          ) : (
+            <button
+              key={p}
+              type="button"
+              className={p === page ? styles.pageCurrent : undefined}
+              aria-current={p === page ? 'page' : undefined}
+              aria-label={`Page ${p}`}
+              onClick={() => p !== page && onGo(p)}
+            >
+              {p}
+            </button>
+          ),
+        )
+      ) : (
+        <span>
+          Page {page} of {total}
+        </span>
+      )}
+      <button
+        type="button"
+        disabled={!pagination.has_next}
+        onClick={() => onStep(1)}
+        aria-label="Next page"
+      >
         →
       </button>
-    </div>
+    </nav>
   );
 }
 
@@ -6021,6 +6074,7 @@ function SongIndexView() {
       <PageNav
         pagination={pagination}
         onStep={(step) => void navigate({ search: (p) => ({ ...p, page: p.page + step }) })}
+        onGo={(to) => void navigate({ search: (p) => ({ ...p, page: to }) })}
       />
     </div>
   );
@@ -6363,6 +6417,7 @@ function WantedIndexView() {
       <PageNav
         pagination={pagination}
         onStep={(step) => void navigate({ search: (p) => ({ ...p, page: p.page + step }) })}
+        onGo={(to) => void navigate({ search: (p) => ({ ...p, page: to }) })}
       />
     </div>
   );

@@ -370,6 +370,33 @@ describe('best in class: playing', () => {
     delete window.playTrackList;
   });
 
+  it('numbered pages: a click on one opens that page', async () => {
+    songs = THREE;
+    songTotal = 75 * 12;
+    renderPage('/library?section=songs&page=6');
+    await screen.findByText('You Proof');
+    const nav = await screen.findByRole('navigation', { name: 'Pages' });
+    const labels = within(nav)
+      .getAllByRole('button')
+      .map((b) => b.getAttribute('aria-label'));
+    expect(labels).toEqual([
+      'Previous page',
+      'Page 1',
+      'Page 4',
+      'Page 5',
+      'Page 6',
+      'Page 7',
+      'Page 8',
+      'Page 12',
+      'Next page',
+    ]);
+    expect(within(nav).getByRole('button', { name: 'Page 6' }).getAttribute('aria-current')).toBe(
+      'page',
+    );
+    fireEvent.click(within(nav).getByRole('button', { name: 'Page 12' }));
+    await waitFor(() => expect(lastSongsParams().get('page')).toBe('12'));
+  });
+
   it('the playing song wears moving bars, still ones when paused', async () => {
     songs = THREE;
     renderPage('/library?section=songs');
