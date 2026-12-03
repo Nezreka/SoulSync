@@ -27,7 +27,8 @@ import { StarPicker } from './stars';
 import { Thumb } from './thumb';
 import { invalidateRatings } from './title-rating';
 
-const ASK_KINDS = new Set(['movie', 'episode', 'audiobook', 'podcast_episode', 'youtube']);
+// a youtube video has no Rate button anywhere, so finishing one never asks
+const ASK_KINDS = new Set(['movie', 'episode', 'audiobook', 'podcast_episode']);
 
 export interface RateAsk extends TitleDress {
   item_type: RateKind;

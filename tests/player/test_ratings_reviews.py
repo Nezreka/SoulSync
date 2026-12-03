@@ -471,6 +471,8 @@ def test_rate_it_asks_once_and_only_when_finished(client, db):
     client.put("/api/player/social/prefs", json={"rate_prompt": True})
     assert ask(i="9")["ask"] is True
     assert ask("track", "100")["ask"] is False         # a song is too short to ask about
+    progress.save(db, 2, "youtube", "yt1", 590, 600, finished=True)
+    assert ask("youtube", "yt1")["ask"] is False       # a youtube video has no rating anywhere
     assert ask("album", "10")["ask"] is True           # the app says the album finished
     progress.save(db, 2, "movie", "secret", 5990, 6000, finished=True)
     assert ask(i="secret")["ask"] is False

@@ -32,8 +32,9 @@ logger = get_logger("player_reviews")
 
 bp = Blueprint("player_reviews", __name__)
 
-# what finishing asks to rate. a song is too short to ask about; its album is
-PROMPT_KINDS = ("movie", "episode", "album", "audiobook", "podcast_episode", "youtube")
+# what finishing asks to rate. a song is too short to ask about; its album is.
+# a youtube video has no Rate button anywhere, so finishing one never asks
+PROMPT_KINDS = ("movie", "episode", "album", "audiobook", "podcast_episode")
 # what the player's own end screen asks about (at the credits or the end)
 END_SCREEN_KINDS = ("movie", "episode")
 PROMPTS = "player_rate_prompts"
