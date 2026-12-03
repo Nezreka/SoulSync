@@ -140,6 +140,9 @@ SETTINGS: Dict[str, Tuple[Any, Callable[[Any], Any], str]] = {
                    "a recap: a Skip recap button (ask), skipped on its own (auto), or nothing (never)"),
     "next_at_credits": (True, _bool,
                         "the next episode counts down from where the credits start, not the last seconds"),
+    "ask_resume": (False, _bool,
+                   "starting something you're partway through asks resume or start over, "
+                   "instead of resuming"),
     "show_movie_ratings": (False, _bool,
                            "show the star rating badge in the corner of movie poster cards"),
     "show_tv_episode_count": (True, _bool,

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { DetailEpisode, VideoFile } from '../-player.types';
 
+import { resumeFrom } from '../-engine/resume';
 import { remaining, shortDate } from '../-lib/format';
 import { backdropSet, remoteImage, stillSet, WIDE_SIZES } from '../-lib/images';
 import { episodeItems } from '../-lib/play-items';
@@ -37,7 +38,7 @@ import {
   Section,
 } from '../-ui/detail';
 import { DownloadButton } from '../-ui/download-button';
-import { Art, Badge, Hero, HScroll, PlayButton, VerdictBadge, styles as s } from '../-ui/kit';
+import { Art, Badge, Hero, HScroll, ResumePlay, VerdictBadge, styles as s } from '../-ui/kit';
 import { CrewList, mergeCrew, NetworkLink, VideoGenreLinks } from '../-ui/links';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
 import { playItems } from '../-ui/playback/use-player';
@@ -527,7 +528,19 @@ function ShowPage() {
     enabled: ok,
     retry: false,
   });
-  const episodeIds = (current?.episodes ?? []).map((e) => String(e.id));
+  // the up-next episode's own place too, for Resume / Start over in the hero
+  const upNext = detail.data?.next_up;
+  const upNextEpisode = upNext
+    ? seasons
+        .find((x) => x.season_number === upNext.season_number)
+        ?.episodes.find((e) => e.episode_number === upNext.episode_number && e.owned !== false)?.id
+    : undefined;
+  const episodeIds = [
+    ...new Set([
+      ...(current?.episodes ?? []).map((e) => String(e.id)),
+      ...(upNextEpisode !== undefined ? [String(upNextEpisode)] : []),
+    ]),
+  ];
   const progress = useQuery({
     ...progressLookupQuery('episode', episodeIds),
     enabled: ok && episodeIds.length > 0,
@@ -555,18 +568,15 @@ function ShowPage() {
       : firstYear;
   const next = show.next_up;
   // the episode up next (by season and number), else the first one owned
-  const upNextId = next
-    ? seasons
-        .find((x) => x.season_number === next.season_number)
-        ?.episodes.find((e) => e.episode_number === next.episode_number && e.owned !== false)?.id
-    : undefined;
+  const upNextId = upNextEpisode;
   const firstOwnedEpisode = episodeItems(show, seasons)[0]?.id;
+  const upNextAt = upNextId !== undefined ? resumeFrom(progress.data?.[String(upNextId)]) : null;
   /** play from this episode on: the rest of the show follows */
-  const playFrom = (episodeId?: number | string, fileId?: number) => {
+  const playFrom = (episodeId?: number | string, fileId?: number, from?: 'saved' | 'start') => {
     const queue = episodeItems(show, seasons, episodeId ? Number(episodeId) : undefined);
     if (!queue.length) return;
     if (fileId) queue[0] = { ...queue[0], part: String(fileId) };
-    playItems(queue);
+    playItems(queue, 0, from ? { from } : undefined);
   };
   const creators = show.crew?.filter((c) => c.job === 'Creator');
   // still airing: when the next one lands
@@ -609,7 +619,9 @@ function ShowPage() {
         overview={show.overview}
         actions={
           <>
-            <PlayButton
+            <ResumePlay
+              at={upNextAt}
+              what={next ? `S${next.season_number} E${next.episode_number}` : undefined}
               label={
                 next
                   ? `${next.resume ? 'Resume' : 'Play'} S${next.season_number} E${next.episode_number}`
@@ -617,7 +629,7 @@ function ShowPage() {
               }
               onPlay={
                 upNextId || firstOwnedEpisode
-                  ? () => playFrom(upNextId ?? firstOwnedEpisode)
+                  ? (from) => playFrom(upNextId ?? firstOwnedEpisode, undefined, from)
                   : undefined
               }
               why="There are no episodes on disk yet."

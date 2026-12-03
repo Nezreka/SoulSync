@@ -987,6 +987,79 @@ a.nowTitle:hover {
   cursor: pointer;
 }
 
+/* "Resumed at 42:10 · Start over", for a few seconds after a resume */
+.resumeChip {
+  position: absolute;
+  left: calc(var(--u) * 2);
+  bottom: calc(var(--u) * 9);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.8);
+  padding: calc(var(--u) * 0.45) calc(var(--u) * 0.5) calc(var(--u) * 0.45) calc(var(--u) * 1.1);
+  border: 1px solid var(--white-a15);
+  border-radius: var(--radius-pill);
+  background: var(--black-a80);
+  color: var(--pl-text-2);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  backdrop-filter: blur(14px);
+  animation: fullIn var(--dur-moderate) var(--pl-ease) both;
+}
+
+/* over the transport bar, for a book or a podcast */
+.resumeChip[data-place='bar'] {
+  bottom: calc(100% + var(--u) * 0.8);
+  left: calc(var(--u) * 1.2);
+}
+
+/* resume or start over, for a profile that asks every time */
+.askChoices {
+  display: grid;
+  gap: calc(var(--u) * 0.6);
+  padding-top: calc(var(--u) * 0.4);
+}
+
+.askChoice {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.7);
+  height: calc(var(--u) * 3);
+  padding: 0 calc(var(--u) * 1.2);
+  border: 1px solid var(--white-a12);
+  border-radius: var(--radius-pill);
+  background: var(--white-a06);
+  color: var(--pl-text);
+  font: inherit;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--pl-ease),
+    color var(--dur-fast) var(--pl-ease);
+}
+
+.askChoice svg {
+  width: calc(var(--u) * 1.1);
+  height: calc(var(--u) * 1.1);
+}
+
+.askChoice[data-primary='true'] {
+  border-color: transparent;
+  background: var(--pl-text);
+  color: var(--pl-bg);
+}
+
+.askChoice:hover,
+.askChoice:focus-visible {
+  background: var(--white-a16);
+}
+
+.askChoice[data-primary='true']:hover,
+.askChoice[data-primary='true']:focus-visible {
+  background: var(--white-a85);
+}
+
 /* skip markers on the seek bar: quiet accent bands */
 .seekSpan {
   position: absolute;

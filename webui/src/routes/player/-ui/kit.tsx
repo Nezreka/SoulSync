@@ -11,6 +11,7 @@ import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from
 import type { RailCard } from '../-lib/rails';
 import type { PlayVerdict } from '../-player.types';
 
+import { resumeClock } from '../-engine/resume';
 import { canRetryArt, retryArt } from '../-lib/images';
 import { playerSettingsQuery } from '../-player.api';
 import { inferContextTargetFromCard, openContextMenu } from './context-menu';
@@ -25,6 +26,7 @@ import {
   PlusIcon,
 } from './icons';
 import { longPress } from './long-press';
+import { StartOverIcon } from './playback/icons';
 import { usePlayCard } from './playback/play-card';
 import s from './player.module.css';
 import { usePreview } from './preview';
@@ -801,12 +803,14 @@ export function PlayButton({
   primary = true,
   onPlay,
   why = PLAYBACK_NOT_YET,
+  icon = <PlayIcon />,
 }: {
   label?: string;
   primary?: boolean;
   onPlay?: () => void;
   /** why it can't play, when there's no onPlay */
   why?: string;
+  icon?: ReactNode;
 }) {
   if (onPlay)
     return (
@@ -820,7 +824,7 @@ export function PlayButton({
         }}
         data-nav
       >
-        <PlayIcon />
+        {icon}
         {label}
       </button>
     );
@@ -834,9 +838,47 @@ export function PlayButton({
       onClick={(event) => event.preventDefault()}
       data-nav
     >
-      <PlayIcon />
+      {icon}
       {label}
     </button>
+  );
+}
+
+/**
+ * a title page's play: partway through, "Resume 42:10" and "Start over"
+ * side by side; otherwise the plain play button. ``at`` is resumeFrom() of
+ * the page's progress row, so it's the same place the player resumes.
+ */
+export function ResumePlay({
+  at,
+  onPlay,
+  label = 'Play',
+  what,
+  why,
+}: {
+  at: number | null | undefined;
+  /** which one resumes, when the page is for more than one ("S2 E4") */
+  what?: string;
+  /** 'saved': resume, 'start': from the top, nothing: a plain play (the player decides) */
+  onPlay?: (from?: 'saved' | 'start') => void;
+  label?: string;
+  why?: string;
+}) {
+  if (at == null || !onPlay)
+    return <PlayButton label={label} onPlay={onPlay ? () => onPlay() : undefined} why={why} />;
+  return (
+    <>
+      <PlayButton
+        label={what ? `Resume ${what} · ${resumeClock(at)}` : `Resume ${resumeClock(at)}`}
+        onPlay={() => onPlay('saved')}
+      />
+      <PlayButton
+        label="Start over"
+        primary={false}
+        icon={<StartOverIcon />}
+        onPlay={() => onPlay('start')}
+      />
+    </>
   );
 }
 

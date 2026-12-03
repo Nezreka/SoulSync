@@ -357,7 +357,7 @@ function SharedTitleCard({
             <button
               type="button"
               className={`${wp.glassBtn} ${wp.glassBtnPrimary}`}
-              onClick={() => playItems([item])}
+              onClick={() => playItems([item], 0, { from: 'saved' })}
             >
               <PlayIcon />
               Resume

@@ -58,12 +58,42 @@ export function useVideoOpen(): [boolean, (open: boolean) => void] {
   return [open, setVideoOpen];
 }
 
+// ── "play from beginning" for a card that plays itself ────────────────
+
+const FROM_START_MS = 10_000;
+let fromStart: { match: (item: PlayItem) => boolean; until: number } | null = null;
+
+/**
+ * run a card's own play, but from the top: the next play of a matching item
+ * (within a few seconds, it may fetch first) starts over. anything else
+ * playing next is left alone, and the ask is used once.
+ */
+export function playFromStart<T>(match: (item: PlayItem) => boolean, run: () => T): T {
+  fromStart = { match, until: Date.now() + FROM_START_MS };
+  return run();
+}
+
+function takeFromStart(item: PlayItem | undefined): boolean {
+  const ask = fromStart;
+  if (!ask || !item) return false;
+  if (Date.now() > ask.until) {
+    fromStart = null;
+    return false;
+  }
+  if (!ask.match(item)) return false;
+  fromStart = null;
+  return true;
+}
+
 /** play these from ``start``; a video opens full screen.
  * one episode, collection movie or youtube video played on its own (never the
  * guide) gets what comes after it from the server: the next episodes, the
  * rest of the collection, the channel's next video. */
 export function playItems(items: PlayItem[], start = 0, options?: PlayOptions) {
   if (!items.length) return;
+  const wantsStart = takeFromStart(items[Math.min(start, items.length - 1)]);
+  if (wantsStart && options?.startAt === undefined && !options?.live)
+    options = { ...options, from: 'start' };
   const eng = getEngine();
   eng.playItems(items, start, options);
   const first = items[Math.min(start, items.length - 1)];

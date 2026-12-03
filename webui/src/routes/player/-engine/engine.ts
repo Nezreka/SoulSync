@@ -36,6 +36,13 @@ import {
   videoLevelDb,
 } from './loudness';
 import * as Q from './queue';
+import {
+  ASK_AUTOPLAY_TIMEOUT_MS,
+  holdReleased,
+  resumePoint,
+  RESUME_MIN,
+  showsChip,
+} from './resume';
 import { bookTime, creditsStart, locate, nextChapterStart, previousChapterStart } from './timeline';
 import { pickAudio, pickSubtitle } from './tracks';
 import { LONG_FORM, MEDIA_KIND } from './types';
@@ -196,6 +203,10 @@ export interface PlayerState {
   stillWatching: boolean;
   /** a video plays on into the next (the profile's setting) */
   autoplayNext: boolean;
+  /** it picked up where it was left ("Resumed at 42:10 · Start over"), for a few seconds */
+  resumed: { at: number; key: string; since: number } | null;
+  /** the profile asks resume or start over: waiting for the answer (``auto``: autoplay, it resumes by itself soon) */
+  resumeAsk: { at: number; key: string; auto?: boolean } | null;
   /** volume levelling on what's playing: dB, and what it's from (null: not levelled) */
   level: LevelInfo | null;
 }
@@ -251,13 +262,22 @@ export interface PlayOptions {
   live?: boolean;
   /** the same item again (a track, a quality): keep its tracks and picks */
   keepTracks?: boolean;
+  /**
+   * someone already chose: 'saved' resumes where it was left, 'start' plays
+   * from the top (and holds the old place, see resume.ts). no ask either way
+   */
+  from?: 'saved' | 'start';
+  /** the queue moved on by itself (autoplay): an ask doesn't wait forever */
+  auto?: boolean;
 }
 
 const SAVE_EVERY_MS = 10_000;
 /** how long a seek past a converted stream's buffer waits for the next one */
 const RESTART_SETTLE_MS = 350;
-/** within this of the start, there's nothing worth resuming */
-const RESUME_MIN = 15;
+
+function itemKey(item: PlayItem) {
+  return `${item.type}:${item.id}`;
+}
 
 function clampVolume(v: number) {
   return Math.min(MAX_VOLUME, Math.max(0, Number.isFinite(v) ? v : 1));
@@ -320,6 +340,8 @@ export class PlayerEngine {
       stillWatching: false,
       autoplayNext: true,
       level: null,
+      resumed: null,
+      resumeAsk: null,
     };
     this.bindMediaSession();
   }
@@ -472,6 +494,71 @@ export class PlayerEngine {
 
   skip(delta: number) {
     this.seek(this.state.position + delta);
+  }
+
+  /**
+   * back to the top of what's playing: the same item, tracks, subtitle and
+   * audio sync. the place it was at is held, so a start over you walk away
+   * from doesn't wipe continue watching (resume.ts HOLD_COMMIT)
+   */
+  startOver() {
+    const { item, live, status } = this.state;
+    if (!item || live || !this.isLongForm(item) || status === 'error') return;
+    this.chosen();
+    this.saveNow();
+    const key = itemKey(item);
+    const at = Math.max(
+      this.hold?.key === key ? this.hold.at : 0,
+      this.state.resumed?.key === key ? this.state.resumed.at : 0,
+      this.lastSaved,
+      this.state.position,
+    );
+    if (at > RESUME_MIN) this.hold = { key, at };
+    this.set({ resumed: null });
+    // still opening: there's nothing to seek in yet, so open it again from the top
+    if (!this.playable || status === 'loading') {
+      void this.load({ startAt: 0, keepTracks: true });
+      return;
+    }
+    this.seek(0);
+  }
+
+  /** the "Resumed at" chip went away on its own */
+  dismissResumed() {
+    if (this.state.resumed) this.set({ resumed: null });
+  }
+
+  /** the resume or start over sheet's answer */
+  answerResume(choice: 'resume' | 'start') {
+    this.answerPending(choice);
+  }
+
+  private pendingAnswer: ((choice: 'resume' | 'start') => void) | null = null;
+  /** started over: where it was, held until holdReleased (resume.ts) */
+  private hold: { key: string; at: number } | null = null;
+
+  private answerPending(choice: 'resume' | 'start') {
+    const answer = this.pendingAnswer;
+    this.pendingAnswer = null;
+    answer?.(choice);
+  }
+
+  /** the profile asks every time: wait for the sheet */
+  private ask(key: string, at: number, auto: boolean): Promise<'resume' | 'start' | 'timeout'> {
+    this.setPhase(null);
+    this.set({ resumeAsk: auto ? { at, key, auto } : { at, key } });
+    return new Promise((done) => {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const finish = (choice: 'resume' | 'start' | 'timeout') => {
+        if (timer) clearTimeout(timer);
+        this.pendingAnswer = null;
+        if (this.state.resumeAsk?.key === key) this.set({ resumeAsk: null });
+        done(choice);
+      };
+      this.pendingAnswer = finish;
+      // autoplay: nobody may be watching, so it doesn't stall the run
+      if (auto) timer = setTimeout(() => finish('timeout'), ASK_AUTOPLAY_TIMEOUT_MS);
+    });
   }
 
   nextChapter() {
@@ -770,7 +857,10 @@ export class PlayerEngine {
       subtitle: null,
       cues: [],
       subtitleLoading: false,
+      resumed: null,
     });
+    this.hold = null;
+    this.answerPending('resume');
   }
 
   private setPhase(phase: Phase) {
@@ -805,7 +895,13 @@ export class PlayerEngine {
     for (const el of Object.values(this.media)) el?.pause();
     this.playable = null;
     this.lastSaved = -1;
+    // a sheet still asking about the last item: that load is over
+    this.answerPending('resume');
+    // the same item again keeps its start over (and its chip); anything else starts clean
+    if (!options.keepTracks) this.hold = null;
     this.set({
+      ...(options.keepTracks ? {} : { resumed: null }),
+      resumeAsk: null,
       item,
       kind,
       status: 'loading',
@@ -920,6 +1016,22 @@ export class PlayerEngine {
       });
       return;
     }
+    const itemAt = itemKey(item);
+    const point = saved ? resumePoint(saved.position, saved.finished) : null;
+    let start = options.startAt ?? 0;
+    let chip = false;
+    if (options.startAt === undefined && point !== null) {
+      let choice: 'resume' | 'start' = options.from === 'start' ? 'start' : 'resume';
+      if (!options.from && this.prefsAuto.askResume) {
+        const answer = await this.ask(itemAt, point, !!options.auto);
+        if (token !== this.loadToken) return;
+        // nobody answered the autoplay ask: it resumed, so the chip offers the start
+        chip = answer === 'timeout';
+        choice = answer === 'start' ? 'start' : 'resume';
+      } else chip = choice === 'resume';
+      if (choice === 'start') this.hold = { key: itemAt, at: point };
+      else start = point;
+    }
     this.playable = playable;
     // levelling: album or track decided now, for the whole song (a queue
     // edit mid-song never makes it jump); put on before a sound plays
@@ -934,10 +1046,10 @@ export class PlayerEngine {
       : [{ index: 0, start: 0, duration: playable.duration ?? 0 }];
     const duration =
       playable.duration ?? item.duration ?? (options.keepTracks ? this.state.duration : 0);
-    const start =
-      options.startAt ??
-      (saved && !saved.finished && saved.position > RESUME_MIN ? saved.position : 0);
     this.set({
+      ...(chip && showsChip(start)
+        ? { resumed: { at: start, key: itemAt, since: this.deps.now() } }
+        : {}),
       parts: playable.parts ?? [],
       // a book's chapters come with it; a video's are read off the file with its tracks
       chapters: playable.chapters?.length
@@ -1185,9 +1297,13 @@ export class PlayerEngine {
   };
 
   /** the profile's playback settings (player settings): a video plays on into the next, and when to ask */
-  private prefsAuto = { autoplayNext: true, stillWatchingAfter: STILL_WATCHING_AFTER };
+  private prefsAuto = {
+    autoplayNext: true,
+    stillWatchingAfter: STILL_WATCHING_AFTER,
+    askResume: false,
+  };
 
-  configure(next: { autoplayNext?: boolean; stillWatchingAfter?: number }) {
+  configure(next: { autoplayNext?: boolean; stillWatchingAfter?: number; askResume?: boolean }) {
     this.prefsAuto = { ...this.prefsAuto, ...next };
     this.set({ autoplayNext: this.prefsAuto.autoplayNext });
   }
@@ -1246,7 +1362,7 @@ export class PlayerEngine {
       this.autoRun++;
     }
     this.set({ queue: Q.goTo(this.state.queue, to) });
-    void this.load({ live: this.state.live });
+    void this.load({ live: this.state.live, auto: true });
   }
 
   private crossfadeInFlightKey: string | null = null;
@@ -1335,6 +1451,11 @@ export class PlayerEngine {
     if (!finished && Math.abs(position - this.lastSaved) < 1) return;
     // the very start is only news when it moved back there (a restart)
     if (!finished && position < 1 && this.lastSaved < 1) return;
+    // started over: the old place stays until you're back there or two minutes in
+    if (this.hold && !finished) {
+      if (this.hold.key === itemKey(item) && !holdReleased(position, this.hold.at)) return;
+      this.hold = null;
+    }
     this.lastSaved = position;
     this.deps.save(item, position, duration || null, finished);
   }
