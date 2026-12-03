@@ -38,6 +38,7 @@ import { playItems } from '../-ui/playback/use-player';
 import { RateButton } from '../-ui/ratings/rate-sheet';
 import { ServerReviews } from '../-ui/ratings/reviews-section';
 import { ServerScore } from '../-ui/ratings/title-rating';
+import { titleReport } from '../-ui/report-issue';
 import { useSections } from '../-ui/sections';
 import { BackgroundTrailer, TrailerButton } from '../-ui/trailer';
 import {
@@ -155,7 +156,14 @@ function MoviePage() {
                 title: m.title,
                 artwork: m.has_poster ? `/api/video/poster/movie/${id}` : null,
                 download: best ? { type: 'movie', id: String(id) } : null,
-                report: { entityType: 'movie', entityId: id, title: m.title },
+                report: titleReport(
+                  'movie',
+                  id,
+                  m.title,
+                  files.data?.files,
+                  version,
+                  m.year ? String(m.year) : undefined,
+                ),
                 extraActions: best
                   ? [
                       {

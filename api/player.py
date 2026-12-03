@@ -2891,6 +2891,7 @@ def player_issues_create():
             category=body.get("category") or "playback",
             note=body.get("note") or "",
             position_sec=pos,
+            part=body.get("part"),
         )
     except ValueError as e:
         return _bad(e)

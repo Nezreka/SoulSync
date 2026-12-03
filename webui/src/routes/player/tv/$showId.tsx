@@ -44,6 +44,7 @@ import { playItems } from '../-ui/playback/use-player';
 import { RateButton } from '../-ui/ratings/rate-sheet';
 import { ServerReviews } from '../-ui/ratings/reviews-section';
 import { ServerScore } from '../-ui/ratings/title-rating';
+import { seasonReport, titleReport } from '../-ui/report-issue';
 import { useSections } from '../-ui/sections';
 import { BackgroundTrailer, TrailerButton } from '../-ui/trailer';
 import {
@@ -190,7 +191,7 @@ function EpisodeRow({
     downloadType: owned ? 'episode' : null,
     downloadId: owned ? String(episode.id) : null,
     info: owned ? { type: 'episode', id: String(episode.id) } : null,
-    report: { entityType: 'episode', entityId: episode.id, title: epIssueTitle },
+    report: titleReport('episode', episode.id, epIssueTitle, files),
   });
   return (
     <div
@@ -748,6 +749,17 @@ function ShowPage() {
                         small
                       />
                     ) : null}
+                    <MoreButton
+                      label={`${show.title} · ${current.season_number === 0 ? 'Specials' : `Season ${current.season_number}`}`}
+                      target={() => ({
+                        kind: 'season',
+                        page: true,
+                        id: current.id ? String(current.id) : null,
+                        title: `${show.title} · ${current.season_number === 0 ? 'Specials' : `Season ${current.season_number}`}`,
+                        href: `/player/tv/${id}?season=${current.season_number}`,
+                        report: seasonReport(id, show.title, current.season_number),
+                      })}
+                    />
                     {(current.episode_owned ?? 0) <
                     (current.episode_total ?? current.episodes.length) ? (
                       <button

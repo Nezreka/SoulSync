@@ -1931,7 +1931,9 @@ export type PlayerIssueItemType =
   | 'podcast_episode'
   | 'audiobook'
   | 'music_video'
-  | 'commercial';
+  | 'commercial'
+  | 'show'
+  | 'season';
 
 export type PlayerIssueCategory =
   | 'playback'
@@ -1984,6 +1986,8 @@ export async function reportPlayerIssue(payload: {
   category: PlayerIssueCategory;
   note?: string;
   position_sec?: number;
+  /** which copy, for a title with more than one file */
+  part?: string;
 }): Promise<{ success: boolean; issue: PlayerIssue }> {
   return apiClient.post('player/issues', { json: payload }).json();
 }
