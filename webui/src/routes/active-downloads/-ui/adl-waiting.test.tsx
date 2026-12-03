@@ -69,9 +69,10 @@ describe('a waiting row', () => {
     ).toBe('Waiting for Qobuz, starts in 53 min, 2 of 3 in line');
     const { container } = render(<AdlRow dl={waiting()} />);
     expect(container.querySelector('.dlc-row')?.className).toBe('dlc-row dlc-row-queued');
-    expect(container.querySelector('.dlc-sub')?.textContent).toBe(
-      'Waiting for Qobuz, starts in 23 min',
-    );
+    const sub = container.querySelector('.dlc-sub') as HTMLElement;
+    expect(sub.textContent).toBe('Waiting for Qobuz, starts in 23 min');
+    // it wraps on a phone instead of cutting off its place in line
+    expect(sub.classList.contains('dlc-sub-wait')).toBe(true);
     expect(container.querySelector('.dlc-state')?.textContent).toBe('Waiting');
   });
 

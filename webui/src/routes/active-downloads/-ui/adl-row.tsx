@@ -105,7 +105,7 @@ export function waitingLine(w: NonNullable<AdlDownload['waiting']>): string {
 function subLine(
   dl: AdlDownload,
   compact: boolean,
-): { text: string; tone?: 'bad' | 'live'; who?: boolean } {
+): { text: string; tone?: 'bad' | 'live' | 'wait'; who?: boolean } {
   const d = dl.live_detail;
   const cls = statusClass(dl.status);
   const who = [dl.artist, compact ? '' : dl.album].filter(Boolean).join(' · ');
@@ -140,7 +140,7 @@ function subLine(
   }
   if (dl.status === 'post_processing')
     return { text: 'Checking the file and importing it', tone: 'live' };
-  if (dl.waiting) return { text: waitingLine(dl.waiting) };
+  if (dl.waiting) return { text: waitingLine(dl.waiting), tone: 'wait' };
   return { text: who, who: true };
 }
 

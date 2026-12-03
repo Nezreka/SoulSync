@@ -75,6 +75,12 @@ def _source_blocked(task_id, source) -> bool:
     return bool(name) and name in _blocked_sources(task_id)
 
 
+def _holding_for_cooled(task_id) -> bool:
+    """best-quality mode held out for a better file on a cooling source"""
+    with tasks_lock:
+        return (download_tasks.get(task_id) or {}).get('_cooldown_hold') is not None
+
+
 def _single_source_cooling(deps, task_id) -> bool:
     """single-source mode and that one source is the cooled one that had it"""
     mode = str(getattr(deps.download_orchestrator, 'mode', '') or '').lower()
@@ -475,6 +481,10 @@ def _attempt_with_tier_fallthrough(deps, task_id, batch_id, track, results, cand
         with tasks_lock:
             task = download_tasks.get(task_id)
             if not task or task.get('status') == 'cancelled':
+                return False
+            if quality_first and task.get('_cooldown_hold') is not None:
+                # the best file waits on a cooling source (#2414): a lower
+                # tier is exactly what best-quality mode must not take
                 return False
             used = set(task.get('used_sources') or ())
         remaining = [r for r in (results or [])
@@ -880,8 +890,10 @@ def _download_track_worker(task_id: str, batch_id: Optional[str], deps: TaskWork
                 download_tasks[task_id]['current_candidate_index'] = 0
                 download_tasks[task_id]['retry_count'] = 0
                 download_tasks[task_id]['candidates'] = []
-                # cooled sources that had the track this run (#2414)
+                # cooled sources that had the track this run (#2414), and in
+                # best-quality mode how good the best of them was
                 download_tasks[task_id]['_cooldown_blocked'] = []
+                download_tasks[task_id].pop('_cooldown_hold', None)
                 # CRITICAL: Preserve used_sources from previous retry attempts (don't reset to empty set)
                 # If this is a retry, the monitor will have already marked failed sources
                 if 'used_sources' not in download_tasks[task_id]:
@@ -1248,6 +1260,13 @@ def _download_track_worker(task_id: str, batch_id: Optional[str], deps: TaskWork
                                 deps.store_batch_source(batch_id, used_username, used_filename)
                             return  # Success, exit the worker
                         else:
+                            if _pooled_search and _holding_for_cooled(task_id):
+                                # best-quality mode: the best file is on a
+                                # cooling source. later queries could only
+                                # offer worse ones, so wait for it (#2414)
+                                search_diagnostics.append(
+                                    f'"{query}": the best file is on a cooling source, waiting for it')
+                                break
                             if _single_source_cooling(deps, task_id):
                                 # the one source has it but is cooling down: the
                                 # other queries would only find it again (#2414)

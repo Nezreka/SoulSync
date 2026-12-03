@@ -99,6 +99,7 @@ Some services watch how much an account streams. Every streaming source (Qobuz, 
 - A search costs nothing, and neither does a track that fails before it starts streaming. Once a stream starts, the wait stands, even if the download then fails or you cancel it.
 - **One source:** the next track waits and starts when the time is up.
 - **Hybrid:** the sources after the cooling one are tried in order. When none of them has the track, it waits for the cooling source and starts by itself when it is free. Nothing goes back to the wishlist for this.
+- **Best-quality search mode:** when the best file is on the cooling source, the track waits for it rather than taking a worse file elsewhere. A file just as good on another source is taken at once.
 - Waiting tracks start oldest first, one at a time, and keep waiting through a restart.
 - They show on the **Downloads** page as **Waiting for Qobuz, starts in 23 min**, with a cancel button. The source's sheet says **Cooling down until 14:32** and how many wait, and Settings → System → Tasks lists it under **Downloads**.
 - With pacing on for YouTube, a whole-album YouTube Music download goes track by track instead, so each start is paced.

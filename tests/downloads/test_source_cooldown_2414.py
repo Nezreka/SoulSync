@@ -688,6 +688,105 @@ def test_the_claim_at_dispatch_catches_a_race_and_the_track_waits(world, quiet_p
     assert not download_tasks['t1']['used_sources']
 
 
+# ── best-quality (pooled) mode: wait for the better file ───────────────────
+
+def _q(fmt, **kw):
+    from core.quality.model import AudioQuality
+    return AudioQuality(format=fmt, **kw)
+
+
+class _PoolOrch(_Orch):
+    """best-quality search: every source not left out, pooled"""
+
+    async def search(self, query, timeout=30, exclude_sources=None, **kw):
+        excluded = {s.lower() for s in (exclude_sources or [])}
+        self.searches.append((query, sorted(excluded)))
+        out = []
+        for source in self.hybrid_order:
+            if source not in excluded:
+                out.extend(self._results.get(source, []))
+        return out, None
+
+
+@pytest.fixture
+def pooled(monkeypatch, quiet_pipeline):
+    from core.downloads import task_worker as tw
+    from core.quality.model import DEFAULT_RANKED_TARGETS
+    monkeypatch.setattr('core.quality.selection.load_search_mode', lambda *a, **k: 'best_quality')
+    monkeypatch.setattr(tw, '_candidate_ordering', lambda track=None: (True, DEFAULT_RANKED_TARGETS))
+
+
+def _pool_cand(source, quality):
+    c = _Cand(source)
+    c.audio_quality = quality
+    return c
+
+
+def _run_pool(results):
+    from core.downloads import task_worker as tw
+    orch = _PoolOrch('hybrid', results, order=['qobuz', 'tidal'],
+                     clients={'qobuz': _SourceClient([]), 'tidal': _SourceClient([])})
+    completed = []
+    _seed()
+    tw.download_track_worker('t1', 'b1', _worker_deps(orch, completed))
+    return orch, completed
+
+
+def test_best_quality_waits_for_the_better_file_on_a_cooling_source(world, pooled):
+    world.set_minutes(qobuz=30)
+    _cooling()
+    orch, completed = _run_pool({
+        'qobuz': [_pool_cand('qobuz', _q('flac', bit_depth=24, sample_rate=96_000))],
+        'tidal': [_pool_cand('tidal', _q('mp3', bitrate=320))],
+    })
+    assert orch.downloads == []  # the mp3 is not taken instead
+    assert download_tasks['t1']['status'] == 'waiting_source'
+    assert [r['source'] for r in sc.waits()] == ['qobuz']
+    assert completed == [('b1', 't1', False)]
+    # one query was enough: later ones could only offer worse files
+    assert len(orch.searches) == 1
+
+
+def test_best_quality_takes_an_equal_file_elsewhere_at_once(world, pooled):
+    world.set_minutes(qobuz=30)
+    _cooling()
+    orch, _ = _run_pool({
+        'qobuz': [_pool_cand('qobuz', _q('flac', bit_depth=16, sample_rate=44_100))],
+        'tidal': [_pool_cand('tidal', _q('flac', bit_depth=16, sample_rate=44_100))],
+    })
+    assert orch.downloads == ['tidal']
+    assert download_tasks['t1']['status'] == 'downloading'
+    assert sc.waits() == []
+
+
+def test_best_quality_takes_a_better_file_elsewhere_at_once(world, pooled):
+    world.set_minutes(qobuz=30)
+    _cooling()
+    orch, _ = _run_pool({
+        'qobuz': [_pool_cand('qobuz', _q('mp3', bitrate=320))],
+        'tidal': [_pool_cand('tidal', _q('flac', bit_depth=16, sample_rate=44_100))],
+    })
+    assert orch.downloads == ['tidal']
+    assert sc.waits() == []
+
+
+def test_priority_mode_still_moves_on_to_a_worse_file(world, quiet_pipeline, monkeypatch):
+    """hybrid priority mode keeps the issue's rule: the next source in order,
+    even with a quality profile that ranks the cooling file higher"""
+    from core.downloads import task_worker as tw
+    from core.quality.model import DEFAULT_RANKED_TARGETS
+    monkeypatch.setattr(tw, '_candidate_ordering', lambda track=None: (False, DEFAULT_RANKED_TARGETS))
+    world.set_minutes(qobuz=30)
+    _cooling()
+    tidal = _SourceClient([_pool_cand('tidal', _q('mp3', bitrate=320))])
+    orch = _Orch('hybrid', {'qobuz': [_pool_cand('qobuz', _q('flac', bit_depth=24, sample_rate=96_000))],
+                            'tidal': [_pool_cand('tidal', _q('mp3', bitrate=320))]},
+                 order=['qobuz', 'tidal'], clients={'qobuz': _SourceClient([]), 'tidal': tidal})
+    _seed()
+    tw.download_track_worker('t1', 'b1', _worker_deps(orch, []))
+    assert orch.downloads == ['tidal']
+
+
 # ── the retry ──────────────────────────────────────────────────────────────
 
 class _RetryDeps:
