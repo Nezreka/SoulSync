@@ -146,16 +146,24 @@ describe('every page in the row draws the row', () => {
   // pill lit, and the back button walks the history like any page.
   beforeEach(() => {
     window.SoulSyncWebShellBridge = createShellBridge();
-    // the pages fetch; an empty success is enough for the row
+    // the pages fetch. answer in the shapes they read, a bare success
+    // crashed the charts page once it started reading regions.find
     vi.stubGlobal(
       'fetch',
-      vi.fn(
-        async () =>
-          new Response(JSON.stringify({ success: true }), {
-            status: 200,
-            headers: { 'Content-Type': 'application/json' },
-          }),
-      ),
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = input instanceof Request ? input.url : String(input);
+        const body = url.includes('/api/discover/charts/regions')
+          ? { success: true, region: 'us', regions: [{ code: 'us', name: 'United States' }] }
+          : url.includes('/api/discover/charts')
+            ? { success: true, region: 'us', country: 'United States', kind: 'songs', rows: [] }
+            : url.includes('/api/discover/news')
+              ? { success: true, mode: 'for-you', stories: [], groups: [], failing: [] }
+              : { success: true };
+        return new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
     );
   });
   afterEach(() => {
