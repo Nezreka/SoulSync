@@ -29,6 +29,7 @@ import type {
   SocialPerson,
   SocialPrefs,
   Person,
+  PersonLibrary,
   PodcastShow,
   PodcastSub,
   ProgressMeta,
@@ -1402,6 +1403,32 @@ export const personQuery = (tmdbId: number) =>
     staleTime: 30 * MINUTE,
     retry: false,
   });
+
+/** the person page's local half (their titles here, up next, collaborators) */
+export const personLibraryQuery = (tmdbId: number) =>
+  queryOptions({
+    queryKey: ['player', 'person-library', tmdbId],
+    queryFn: () => readJson<PersonLibrary>(apiClient.get(`video/person/${tmdbId}/library`)),
+    staleTime: MINUTE,
+    retry: false,
+  });
+
+/** follow or unfollow someone: the video watchlist's person follow */
+export async function followPerson(
+  tmdbId: number,
+  follow: boolean,
+  who: { name: string; photo?: string | null },
+): Promise<boolean> {
+  const res = follow
+    ? await apiClient.post(`video/person/${tmdbId}/follow`, {
+        json: { name: who.name, photo: who.photo ?? null },
+        throwHttpErrors: false,
+      })
+    : await apiClient.delete(`video/person/${tmdbId}/follow`, { throwHttpErrors: false });
+  const data = (await res.json().catch(() => ({}))) as { following?: boolean; error?: string };
+  if (!res.ok) throw new Error(data.error || 'Could not change the follow');
+  return !!data.following;
+}
 
 /** login mode decides whether the menu offers sign out (the manager's rule) */
 export const currentProfileQuery = () =>

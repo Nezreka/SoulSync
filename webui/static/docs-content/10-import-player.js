@@ -454,6 +454,33 @@ Only titles you can see show reviews, the same rules as comments. A kid's profil
 });
 
 registerDocsSection({
+    id: 'player-people',
+    needs: 'everyone',
+    title: 'People Pages',
+    icon: '\u{1F3AD}',
+    pages: [
+        {
+            id: 'ppeople-page',
+            title: 'An Actor or Director\u2019s Page',
+            lede: 'Click anyone in a cast or crew row and their page opens, in the browser, on a phone and on a TV.',
+            body: `
+What you have of theirs shows first, then the rest fills in from TMDB.
+
+- **Up next for you**: their titles in your library you haven't finished, the ones you're part way through first.
+- **Known for**, then **Photos**: every photo TMDB has. Click one and it opens full screen; arrows (or left and right on a remote, or a swipe) go through them.
+- **In their films**: scenes they're tagged in on TMDB and the backdrops of their best-known titles you own.
+- **Filmography**: a tab per department (Acting, Directing, Writing, Production\u2026), sorted **Newest**, **Oldest**, **Most popular** or **Best rated**, and filtered to **In your library**, **Not yet**, **Movies** or **TV**. Upcoming titles say when they're coming. A title you don't own has **Request** in its menu, the same request as on its own page, with your profile's rules.
+- **Works often with**: the people on two or more of their titles in your library, each a link to their own page.
+- **Career**: born, age, birthplace, years active, how many movies and shows, their best rated work (on enough votes to mean something) and what's coming up, with links out to IMDb, Wikipedia and their socials.
+- **Follow** puts them on your video Watchlist: their new work is added as it's announced. It needs the right to download.
+
+A kid's profile only sees what its rating limit allows, photos from those titles included.
+`
+        },
+    ]
+});
+
+registerDocsSection({
     id: 'player-notifications',
     needs: 'everyone',
     title: 'Player Notifications',
