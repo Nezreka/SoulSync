@@ -73,8 +73,48 @@ _database_initialization_lock = threading.Lock()
 # 1.9 s, so it can run after every scan without blocking writers.
 _PLANNER_ANALYSIS_LIMIT = 1000
 _PLANNER_STATS_MIN_ROWS = 1000
+# between two indexes' ANALYZE: a writer that waited on one gets the lock
+# before the next starts (sqlite's busy handler sleeps up to 100 ms a try)
+_PLANNER_STATS_YIELD_SECONDS = 0.05
+# media server play counts: rows per write transaction, and the pause between
+_PLAY_COUNT_WRITE_BATCH = 200
+_PLAY_COUNT_WRITE_PAUSE = 0.02
 _planner_stats_lock = threading.Lock()
 _planner_stats_threads = {}
+
+
+def _played_key(value):
+    """a last-played value as a comparable utc string, or None when it can't
+    be read. web plays store the raw played_at, history the canonical form,
+    and a server may hand over epoch seconds"""
+    if value in (None, ""):
+        return None
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        try:
+            return datetime.fromtimestamp(float(value), tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        except (OverflowError, OSError, ValueError):
+            return None
+    from core.listening_import.dedup import canonical_played_at
+    return canonical_played_at(value)
+
+
+def _later_played(stored, incoming):
+    """what last_played should be: the incoming time only when it is a real
+    time newer than the stored one. a poll with no date (every media server
+    poll sends None) or an older one never clears or lowers it"""
+    new = _played_key(incoming)
+    if new is None:
+        return stored
+    old = _played_key(stored)
+    if old is not None and new <= old:
+        return stored
+    return incoming
+
+
+def _yield_to_writers(seconds: float) -> None:
+    """pause between two short write transactions of one long job, with no
+    transaction open, so a writer waiting on the lock gets it first"""
+    time.sleep(seconds)
 
 
 def _env_mb(name: str, default: int) -> int:
@@ -4781,18 +4821,38 @@ class MusicDatabase:
         """ANALYZE the catalogue tables. without statistics sqlite guesses, and
         an unanalyzed index is assumed to narrow an equality to ~10 rows, which
         can turn indexed lookups into full scans. sampled, so cheap; run after
-        scans."""
+        scans.
+
+        one index at a time. ANALYZE takes the write lock when it starts and
+        keeps it to the end, so a whole table held every writer for the lot:
+        lib2_tracks has 32 indexes and took 4-41 s live on dec 2-3, with server
+        activity, the acquisition sweep and automations queued behind it (most
+        of the lock watchdog's dumps once the folder watch was fixed). one
+        index writes the same sqlite_stat1 row a table pass does, and the
+        pause between them lets a waiting writer in."""
         try:
             conn = self._get_connection()
             try:
                 conn.execute(f"PRAGMA analysis_limit = {_PLANNER_ANALYSIS_LIMIT}")
-                for table in (tables or self._PLANNER_STATS_TABLES):
-                    conn.execute(f'ANALYZE "{table}"')
-                conn.commit()
+                for target in self._planner_stats_targets(
+                        conn, tables or self._PLANNER_STATS_TABLES):
+                    conn.execute(f'ANALYZE "{target}"')
+                    conn.commit()
+                    _yield_to_writers(_PLANNER_STATS_YIELD_SECONDS)
             finally:
                 conn.close()
         except Exception as e:
             logger.debug(f"ANALYZE skipped: {e}")
+
+    @staticmethod
+    def _planner_stats_targets(conn, tables) -> list:
+        """what to ANALYZE for these tables: each index by name, or the table
+        itself when it has none (then sqlite only counts its rows)"""
+        targets = []
+        for table in tables:
+            names = [str(r[1]) for r in conn.execute(f'PRAGMA index_list("{table}")').fetchall()]
+            targets.extend(names or [table])
+        return [t.replace('"', '""') for t in targets]
 
     @staticmethod
     def _partial_index_has_rows(cursor, table: str, index: str) -> bool:
@@ -7765,25 +7825,108 @@ class MusicDatabase:
         """
         if not counts:
             return
+        # The catalogue row, not the server's id: the caller resolved the
+        # server id through `lib2_tracks.server_id` (§50.4.4.25). a later
+        # entry for the same row wins, as when each was applied in turn
+        wanted = {}
+        for item in counts:
+            wanted[item.get('lib2_track_id', item.get('db_track_id'))] = (
+                item.get('play_count', 0), item.get('last_played'))
         conn = None
         try:
             conn = self._get_connection()
-            cursor = conn.cursor()
-            for item in counts:
-                # The catalogue row, not the server's id: the caller resolved
-                # the server id through `lib2_tracks.server_id` (§50.4.4.25).
-                cursor.execute("""
+            # read first, write only what changed, in short batches. every
+            # poll sent the whole server's counts (7,768 rows live) and they
+            # were all rewritten in one transaction, unchanged or not: the
+            # write lock held ~10 s every 30 minutes (dec 3 lock watchdog)
+            stored = {}
+            ids = list(wanted)
+            for start in range(0, len(ids), 500):
+                part = ids[start:start + 500]
+                for row in conn.execute(
+                        f"SELECT id, play_count, last_played FROM lib2_tracks "
+                        f"WHERE id IN ({','.join('?' for _ in part)})", part).fetchall():
+                    stored[row[0]] = (row[1], row[2])
+
+            def _key(track_id):
+                try:
+                    return int(track_id)
+                except (TypeError, ValueError):
+                    return track_id
+
+            # a row that isn't there is skipped: its UPDATE matched nothing
+            # but still took the lock. last_played only ever moves forward:
+            # the poll sent None and cleared what web plays had set (dec 3)
+            changed = []
+            for tid, (pc, lp) in wanted.items():
+                have = stored.get(_key(tid), ...)
+                if have is ...:
+                    continue
+                lp = _later_played(have[1], lp)
+                if have != (pc, lp):
+                    changed.append((pc, lp, tid))
+            for start in range(0, len(changed), _PLAY_COUNT_WRITE_BATCH):
+                if start:
+                    _yield_to_writers(_PLAY_COUNT_WRITE_PAUSE)
+                conn.executemany("""
                     UPDATE lib2_tracks SET play_count = ?, last_played = ?,
                                            updated_at = CURRENT_TIMESTAMP
                     WHERE id = ?
-                """, (item.get('play_count', 0), item.get('last_played'),
-                      item.get('lib2_track_id', item.get('db_track_id'))))
-            conn.commit()
+                """, changed[start:start + _PLAY_COUNT_WRITE_BATCH])
+                conn.commit()
         except Exception as e:
             logger.error(f"Error updating track play counts: {e}")
         finally:
             if conn:
                 conn.close()
+
+    LAST_PLAYED_BACKFILL_KEY = 'lib2_last_played_from_history_v1'
+
+    def backfill_last_played_from_history(self) -> Optional[int]:
+        """once: give a track with no last_played its newest play from the
+        listening history. the media server poll cleared the date every 30
+        minutes until dec 3, and the plays it came from are still there.
+
+        only an empty last_played is filled (WHERE ... IS NULL), so a run
+        twice, or a play landing meanwhile, changes nothing it shouldn't.
+        reads first, then short batches. the marker is written last, so a
+        failed run is tried again. returns rows set, None when already done"""
+        if self.get_metadata(self.LAST_PLAYED_BACKFILL_KEY):
+            return None
+        conn = self._get_connection()
+        try:
+            tables = {r[0] for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' "
+                "AND name IN ('lib2_tracks', 'listening_history')")}
+            filled = 0
+            if tables == {'lib2_tracks', 'listening_history'}:
+                newest = {}
+                for track_id, played_at in conn.execute(
+                        "SELECT lib2_track_id, played_at FROM listening_history "
+                        "WHERE lib2_track_id IS NOT NULL"):
+                    key = _played_key(played_at)
+                    if key is not None and (track_id not in newest or key > newest[track_id][0]):
+                        newest[track_id] = (key, played_at)
+                ids = list(newest)
+                empty = []
+                for start in range(0, len(ids), 500):
+                    part = ids[start:start + 500]
+                    empty.extend(r[0] for r in conn.execute(
+                        f"SELECT id FROM lib2_tracks WHERE last_played IS NULL "
+                        f"AND id IN ({','.join('?' for _ in part)})", part))
+                rows = [(newest[tid][1], tid) for tid in empty]
+                for start in range(0, len(rows), _PLAY_COUNT_WRITE_BATCH):
+                    if start:
+                        _yield_to_writers(_PLAY_COUNT_WRITE_PAUSE)
+                    cur = conn.executemany(
+                        "UPDATE lib2_tracks SET last_played = ? WHERE id = ? AND last_played IS NULL",
+                        rows[start:start + _PLAY_COUNT_WRITE_BATCH])
+                    filled += max(cur.rowcount, 0)
+                    conn.commit()
+        finally:
+            conn.close()
+        self.set_metadata(self.LAST_PLAYED_BACKFILL_KEY, '1')
+        return filled
 
     def get_listening_stats(self, time_range='all', profile_id=None):
         """Get aggregate listening stats for a time range.

@@ -368,6 +368,13 @@ def purge_expired_retry_state(conn: Any, *, now: Optional[float] = None) -> int:
     """Drop every expired row — terminal AND abandoned-active alike."""
     ensure_retry_state_schema(conn)
     timestamp = float(now) if now is not None else time.time()
+    # read first: a DELETE that matches nothing still takes the write lock,
+    # and this runs on every acquisition sweep with nothing to drop
+    if conn.execute(
+        "SELECT 1 FROM acquisition_retry_state WHERE expires_at<=? LIMIT 1",
+        (timestamp,),
+    ).fetchone() is None:
+        return 0
     cursor = conn.execute(
         "DELETE FROM acquisition_retry_state WHERE expires_at<=?",
         (timestamp,),
