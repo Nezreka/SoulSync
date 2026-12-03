@@ -73,15 +73,17 @@ export const RELEASES: Release[] = [
     features: [
       'Ratings and reviews: half stars and reviews on anything the player plays, the server score on title pages, Rate beside Watchlist, and a quick "how was it?" at the credits that fades after 30 seconds.',
       'Resume or Start over on title pages, in the player and in menus, with an optional ask every time.',
-      'YouTube: watched bars, marking videos and channels watched, and autoplay into the channel\'s next video.',
+      "YouTube: watched bars, marking videos and channels watched, and autoplay into the channel's next video.",
       'Person pages with up next from their work, every photo, the filmography by department, who they work with and Follow.',
       'Collections can show on Home and in the Guide, and Report issue sits on every title page.',
-      'Discover, Charts and News in one row: your country\'s charts with how each moved, music news matched to your artists, concerts near you, Further out, blocked genres, smarter mix recipes and a release calendar.',
-      'Remote access behind CGNAT: Settings > Devices says why the outside can\'t reach you, with guided Tailscale and Cloudflare Tunnel setup. The app works remotely without waiting on Let\'s Encrypt.',
+      "Discover, Charts and News in one row: your country's charts with how each moved, music news matched to your artists, concerts near you, Further out, blocked genres, smarter mix recipes and a release calendar.",
+      "Remote access behind CGNAT: Settings > Devices says why the outside can't reach you, with guided Tailscale and Cloudflare Tunnel setup. The app works remotely without waiting on Let's Encrypt.",
       'The whole server in one backup file with a checked restore, a Tasks view of every background worker, outside services that pause cleanly when they go down, and Problems in Help.',
-      'Security: confirm it\'s you for sensitive changes, your own API keys per profile, auth proxy profiles and OIDC sign-out.',
+      "Security: confirm it's you for sensitive changes, your own API keys per profile, auth proxy profiles and OIDC sign-out.",
       'Shared playlists, coming from Lidarr, read-only library folders, one music queue across your devices, and no more rescans every time something reads a file.',
-      'Fixes across #2387 to #2411, including download clients per library (#2336), AcoustID keys (#2390, #2404, #2411) and wrong movie matches.',
+      'Use a file I have: link a file you already own to a wanted song, checked by its fingerprint first. Switching an album to another edition can retag its files, with a preview and undo.',
+      "ALAC, AIFF, WMA and other songs a browser can't decode now play, converted once and kept, and bilingual lyrics show the translation under each line.",
+      "Fixes across #2387 to #2412, including download clients per library (#2336), AcoustID keys (#2390, #2404, #2411), Feishin's jukebox error (#2412) and wrong movie matches.",
     ],
     items: [
       {
@@ -96,7 +98,7 @@ export const RELEASES: Release[] = [
       },
       {
         title: 'YouTube that plays on',
-        desc: 'YouTube cards show how far you got, videos and whole channels can be marked watched, and a finished video plays on into the channel\'s next one.',
+        desc: "YouTube cards show how far you got, videos and whole channels can be marked watched, and a finished video plays on into the channel's next one.",
       },
       {
         title: 'Person pages, collections and Report issue',
@@ -105,7 +107,7 @@ export const RELEASES: Release[] = [
       },
       {
         title: 'Discover, Charts and News',
-        desc: 'One row up top: your country\'s most played with how each moved, music news matched to your artists, and concerts near you by artists you watch, own or play.',
+        desc: "One row up top: your country's most played with how each moved, music news matched to your artists, and concerts near you by artists you watch, own or play.",
         page: 'discover',
       },
       {
@@ -115,7 +117,7 @@ export const RELEASES: Release[] = [
       },
       {
         title: 'Remote access behind CGNAT',
-        desc: 'Settings > Devices says in plain words why the outside cannot reach your server, with guided Tailscale and Cloudflare Tunnel setup. The app now works remotely without waiting on Let\'s Encrypt.',
+        desc: "A redesigned Settings > Devices says in one line whether your devices can reach this server from outside, and if not why and what to do, with guided Tailscale and Cloudflare Tunnel setup. The app now works remotely without waiting on Let's Encrypt.",
         page: 'settings',
       },
       {
@@ -124,7 +126,7 @@ export const RELEASES: Release[] = [
         page: 'settings',
       },
       {
-        title: 'Confirm it\'s you and your own API keys',
+        title: "Confirm it's you and your own API keys",
         desc: 'Sensitive changes ask for your password or PIN once every 15 minutes, each profile can make its own API keys, and auth proxy and OIDC sign-in grow up.',
         page: 'settings',
       },
@@ -134,8 +136,18 @@ export const RELEASES: Release[] = [
         page: 'library',
       },
       {
+        title: 'Use a file I have, and edition retags',
+        desc: 'Link a file you already have to a wanted or missing song, checked by its fingerprint before anything moves. Switching an album to another edition shows the tag changes per file, writes them, and can be undone.',
+        page: 'library',
+      },
+      {
+        title: 'Every song plays in the browser',
+        desc: "ALAC, AIFF, WMA and other files a browser can't decode are converted once and kept, so seeking works and the next play starts at once. Bilingual lyrics show the translation under each line.",
+        anchor: 'shell.open-player',
+      },
+      {
         title: 'Fixes',
-        desc: 'Download clients per library (#2336), AcoustID keys (#2390, #2404, #2411), wrong movie matches, rescans on every file read, and settings cleanups across #2387 to #2411.',
+        desc: "Download clients per library (#2336), AcoustID keys (#2390, #2404, #2411), Feishin's jukebox error (#2412), private torrents downloaded whole, wrong movie matches, rescans on every file read, and settings cleanups across #2387 to #2412.",
         page: 'library',
       },
     ],

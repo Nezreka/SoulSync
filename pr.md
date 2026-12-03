@@ -1,6 +1,6 @@
 # soulsync 3.7.2: `dev` -> `main`
 
-**ratings and reviews, music news, charts and concerts near you, resume or start over, remote access behind cgnat, one-file backups and a lot of fixes.** everyone on your server can now rate and review what they watch and listen to. discover gets a row up top for discover, charts and news, plus shows near you. the player learns resume or start over, youtube progress and autoplay, richer person pages and collections as their own home and guide rows. servers behind cgnat get a guided way in through tailscale or a cloudflare tunnel, and a whole server backs up and restores from one file.
+**ratings and reviews, music news, charts and concerts near you, resume or start over, remote access behind cgnat, one-file backups and a lot of fixes.** everyone on your server can now rate and review what they watch and listen to. discover gets a row up top for discover, charts and news, plus shows near you. the player learns resume or start over, youtube progress and autoplay, richer person pages and collections as their own home and guide rows. servers behind cgnat get a guided way in through tailscale or a cloudflare tunnel with a devices tab that says plainly what's wrong, a whole server backs up and restores from one file, and songs a browser can't decode now play.
 
 ## ratings and reviews
 
@@ -22,6 +22,10 @@
 - **one music queue across your devices.** music opens with "continue from <device>" when a phone, car or another browser left a queue, and one browser plays one thing at a time.
 - **now playing rests like a screen saver** after 45 s with no input and keeps the screen awake while music plays.
 - **audio sync is kept per file**, so fixing one copy's sync doesn't shift the next thing you watch.
+- **songs a browser can't play now play.** alac, aiff, wma, ape, wavpack and dsd files are converted once for the browser (flac for lossless, kept bit for bit, aac for wma), cached beside the database with a size cap, so seeking works and the next play starts at once. the next songs in the queue get ready ahead, and settings > converting shows the cache and can empty it.
+- **bilingual lyrics** read as one line with the translation under it, with a switch to hide it.
+- **a playlist goes next or to the end of the queue**, the whole of it, from its page.
+- **a card's menu offers add to watchlist or remove**, the one that fits, never both.
 - **fixes.** continue watching opens a youtube video on its channel page at that video, the year sort on albums sorts by year, and a missing picture steps aside.
 
 ## discover
@@ -42,6 +46,9 @@
 - **confirm it's you.** api keys, invites, pairing codes, backups, restores, password and pin changes and the other sensitive settings ask for your password (or pin, or a fresh oidc sign-in) once every 15 minutes.
 - **your own api keys** per profile (read, playback, requests or admin, never above the profile), **auth proxy profiles**, and an **oidc public client** with sign-out.
 - **turning on sign-in works with the guest profile.** the guest was counted as someone who needs a password. now turning on sign-in switches guest off, and offers it back if you turn sign-in off again.
+- **the devices tab, set out plainly.** one line at the top says whether your devices can reach this server from outside and, if not, why and what to do ("only at home right now: your router isn't forwarding the port", with ask the router again). then your devices, reach from outside, music apps, people, and the technical details behind a click. nothing was taken away.
+- **a router that misses one answer no longer shuts remote for half an hour.** soulsync asks again in a minute, then less often, and says so in app.log.
+- **oidc: the required group can be several**, case doesn't count, and an ldap style name (`cn=music,ou=groups,dc=home`) stays one group.
 
 ## backups, tasks and help
 
@@ -74,6 +81,11 @@
 - **picking a cover keeps the original**, and revert puts it back.
 - **downloads.** albums can take the sources in their own order, a soulseek "flac" too small to be lossless is skipped, one song from an album torrent downloads just that song, seeding torrents land in the library as hardlinks, and a prowlarr indexer that answers 429 rests on its own.
 - **song.link and album.link** links open their song or album.
+- **use a file i have.** from a wanted or missing song, link a file you already have instead of downloading it: one from your library, or anywhere in your music, import or download folders. it's fingerprinted first and says whether it's really that song; a file that sounds like another one needs a "use it anyway". read-only folders are linked in place.
+- **switching an album's edition can retag its files.** other versions shows the tag changes per file before anything is written, matches files by recording id first and never by number alone, skips read-only, hand-tagged and busy files, and can be undone from filled tags.
+- **private trackers: no hit and run.** a private torrent always downloads whole, and only the song you asked for is imported.
+- **shuffle on your songs** with nothing filtered draws from the whole library, not the first 500, and the library has **numbered pages**.
+- **two long titles never land on one file.** a name cut to fit gets a short hash of the whole name.
 - **multi-disc albums** reuse the album folder when the template keeps discs in one folder. thanks @fuzzcrash (#2384).
 - **soulseek artist folders filed in kana** pass the artist check. thanks @Beehtrix (#2392, #2394).
 
@@ -84,4 +96,5 @@
 - **acoustid.** your own app key gets its own rate limit and a one-click link uses it (#2390, #2411), and the scan reads the library a page at a time and saves progress (#2404).
 - **metadata and import.** album batches pick the right edition (#2391), a hand-set track artist beats the import's guests (#2388), a replaced album artist takes the credited name (#2389), artist.nfo and pictures no longer hang (#2393), and a disc 2 track never joins an old disc 1 folder.
 - **settings.** connections shows metasync, give back and notifications on both sides (#2403, #2406), the music and video settings use the same titles (#2405, #2407), the i no longer repeats the line above it (#2402), and every sheet moves the floating buttons off its foot (#2409).
+- **music apps.** feishin no longer shows a jukebox error on every start (#2412), and a compilation song is its performer's, with that artist opening on the albums they're on.
 - **and more.** loudness has an off switch and what it measures reaches the files (#2408), jellyfin 12.1 playlists no longer empty (#2400), a quarantined grab fails instead of parking forever (#2387), tags are never written into a fragmented mp4 as it is, expired cached albums are served at once and renewed in the background, and song.link works again after odesli's public api went away.
