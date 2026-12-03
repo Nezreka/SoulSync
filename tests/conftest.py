@@ -34,9 +34,11 @@ import shutil as _shutil
 # folders behind; on Dec 3 2026 they filled C: and the live server's sqlite
 # (whose temp files live there too) started failing with 'disk is full'.
 # linux and CI keep the system temp, where cleanup works.
+# SOULSYNC_TEST_TMP picks another folder (a second drive keeps test i/o off
+# the disk a live database sits on).
 if _os.name == 'nt' and not _os.environ.get('SOULSYNC_TEST_TMP_KEEP_SYSTEM'):
-    _SCRAP_TMP = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))),
-                               'scrap', 'test-tmp')
+    _SCRAP_TMP = _os.environ.get('SOULSYNC_TEST_TMP') or _os.path.join(
+        _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))), 'scrap', 'test-tmp')
     try:
         _os.makedirs(_SCRAP_TMP, exist_ok=True)
         _tempfile.tempdir = _SCRAP_TMP
