@@ -144,6 +144,12 @@ describe('the ask sheet', () => {
     expect(engine.answerResume).not.toHaveBeenCalled();
   });
 
+  it('on autoplay it says it will resume on its own', () => {
+    live.state = state({ resumed: null, resumeAsk: { at: 2530, key: 'movie:5', auto: true } });
+    render(<ResumeAsk />);
+    expect(screen.getByRole('dialog').textContent).toContain('resumes on its own');
+  });
+
   it("isn't there unless the player is asking", () => {
     live.state = state({ resumeAsk: null });
     render(<ResumeAsk />);

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { EngineDeps, Playable, SavedPosition, TrackPick } from './engine';
 import type { Tracks } from './tracks';
@@ -1231,5 +1231,48 @@ describe('resume or start over', () => {
     expect(t.engine.getState().resumeAsk).toBeNull();
     expect(t.engine.getState().item?.id).toBe('2');
     expect(t.media.video!.currentTime).toBe(900);
+  });
+
+  describe('autoplay into one partway through', () => {
+    afterEach(() => vi.useRealTimers());
+    const long = { playable: () => ({ url: '/s', duration: 6000 }) };
+
+    it('resumes from its saved place, with the chip', async () => {
+      const t = setup({ saved: { position: 900, finished: false }, ...long });
+      t.engine.playItems([ep('1'), ep('2')], 0, { startAt: 0 });
+      await t.flush();
+      t.media.video!.finish();
+      await t.flush();
+      expect(t.engine.getState().item?.id).toBe('2');
+      expect(t.media.video!.currentTime).toBe(900);
+      expect(t.engine.getState().resumed).toMatchObject({ at: 900, key: 'episode:2' });
+    });
+
+    it('asking: nobody answers in 10 seconds, it resumes on its own and the run goes on', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const t = setup({ saved: { position: 900, finished: false }, ...long });
+      t.engine.configure({ askResume: true });
+      t.engine.playItems([ep('1'), ep('2')], 0, { startAt: 0 });
+      await vi.advanceTimersByTimeAsync(0);
+      t.media.video!.finish();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(t.engine.getState().resumeAsk).toMatchObject({ key: 'episode:2', auto: true });
+      await vi.advanceTimersByTimeAsync(9_000);
+      expect(t.engine.getState().resumeAsk).not.toBeNull();
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(t.engine.getState().resumeAsk).toBeNull();
+      expect(t.media.video!.currentTime).toBe(900);
+      expect(t.engine.getState().resumed).toMatchObject({ at: 900 });
+    });
+
+    it("a person's own play waits for the answer", async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const t = setup({ saved: { position: 900, finished: false }, ...long });
+      t.engine.configure({ askResume: true });
+      t.engine.playItems([ep('2')]);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(t.engine.getState().resumeAsk).toMatchObject({ key: 'episode:2' });
+      expect(t.engine.getState().resumeAsk?.auto).toBeUndefined();
+    });
   });
 });

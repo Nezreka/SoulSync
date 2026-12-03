@@ -38,6 +38,13 @@ export function showsChip(at: number | null | undefined): boolean {
   return at != null && at >= CHIP_MIN;
 }
 
+/**
+ * the ask on autoplay (the next episode playing on by itself): nobody may be
+ * there to answer, so after this long it resumes on its own (ms). a person's
+ * own play waits for the answer.
+ */
+export const ASK_AUTOPLAY_TIMEOUT_MS = 10_000;
+
 /** a start over stops holding the old place once you're back there, or two minutes in */
 export function holdReleased(position: number, heldAt: number): boolean {
   return position >= Math.min(heldAt, HOLD_COMMIT);

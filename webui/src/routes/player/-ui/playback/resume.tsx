@@ -99,7 +99,15 @@ export function ResumeAsk() {
   if (!ask || !item || `${item.type}:${item.id}` !== ask.key) return null;
   const engine = getEngine();
   return (
-    <Sheet title={item.title} subtitle="You're partway through" onClose={() => engine.stop()}>
+    <Sheet
+      title={item.title}
+      subtitle={
+        ask.auto
+          ? "You're partway through. It resumes on its own in a moment"
+          : "You're partway through"
+      }
+      onClose={() => engine.stop()}
+    >
       <div className={s.askChoices}>
         <button
           type="button"

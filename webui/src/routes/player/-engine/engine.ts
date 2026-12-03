@@ -36,7 +36,13 @@ import {
   videoLevelDb,
 } from './loudness';
 import * as Q from './queue';
-import { holdReleased, resumePoint, RESUME_MIN, showsChip } from './resume';
+import {
+  ASK_AUTOPLAY_TIMEOUT_MS,
+  holdReleased,
+  resumePoint,
+  RESUME_MIN,
+  showsChip,
+} from './resume';
 import { bookTime, creditsStart, locate, nextChapterStart, previousChapterStart } from './timeline';
 import { pickAudio, pickSubtitle } from './tracks';
 import { LONG_FORM, MEDIA_KIND } from './types';
@@ -199,8 +205,8 @@ export interface PlayerState {
   autoplayNext: boolean;
   /** it picked up where it was left ("Resumed at 42:10 · Start over"), for a few seconds */
   resumed: { at: number; key: string; since: number } | null;
-  /** the profile asks resume or start over: waiting for the answer */
-  resumeAsk: { at: number; key: string } | null;
+  /** the profile asks resume or start over: waiting for the answer (``auto``: autoplay, it resumes by itself soon) */
+  resumeAsk: { at: number; key: string; auto?: boolean } | null;
   /** volume levelling on what's playing: dB, and what it's from (null: not levelled) */
   level: LevelInfo | null;
 }
@@ -261,6 +267,8 @@ export interface PlayOptions {
    * from the top (and holds the old place, see resume.ts). no ask either way
    */
   from?: 'saved' | 'start';
+  /** the queue moved on by itself (autoplay): an ask doesn't wait forever */
+  auto?: boolean;
 }
 
 const SAVE_EVERY_MS = 10_000;
@@ -536,14 +544,20 @@ export class PlayerEngine {
   }
 
   /** the profile asks every time: wait for the sheet */
-  private ask(key: string, at: number): Promise<'resume' | 'start'> {
+  private ask(key: string, at: number, auto: boolean): Promise<'resume' | 'start' | 'timeout'> {
     this.setPhase(null);
-    this.set({ resumeAsk: { at, key } });
+    this.set({ resumeAsk: auto ? { at, key, auto } : { at, key } });
     return new Promise((done) => {
-      this.pendingAnswer = (choice) => {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const finish = (choice: 'resume' | 'start' | 'timeout') => {
+        if (timer) clearTimeout(timer);
+        this.pendingAnswer = null;
         if (this.state.resumeAsk?.key === key) this.set({ resumeAsk: null });
         done(choice);
       };
+      this.pendingAnswer = finish;
+      // autoplay: nobody may be watching, so it doesn't stall the run
+      if (auto) timer = setTimeout(() => finish('timeout'), ASK_AUTOPLAY_TIMEOUT_MS);
     });
   }
 
@@ -1009,8 +1023,11 @@ export class PlayerEngine {
     if (options.startAt === undefined && point !== null) {
       let choice: 'resume' | 'start' = options.from === 'start' ? 'start' : 'resume';
       if (!options.from && this.prefsAuto.askResume) {
-        choice = await this.ask(itemAt, point);
+        const answer = await this.ask(itemAt, point, !!options.auto);
         if (token !== this.loadToken) return;
+        // nobody answered the autoplay ask: it resumed, so the chip offers the start
+        chip = answer === 'timeout';
+        choice = answer === 'start' ? 'start' : 'resume';
       } else chip = choice === 'resume';
       if (choice === 'start') this.hold = { key: itemAt, at: point };
       else start = point;
@@ -1343,7 +1360,7 @@ export class PlayerEngine {
       this.autoRun++;
     }
     this.set({ queue: Q.goTo(this.state.queue, to) });
-    void this.load({ live: this.state.live });
+    void this.load({ live: this.state.live, auto: true });
   }
 
   private crossfadeInFlightKey: string | null = null;

@@ -843,7 +843,7 @@ Phones, tablets and the web player keep downloads; the TV app sends things to an
 
 #### Player settings
 
-- `GET /api/player/settings`: this profile's player settings and what each does: `share_activity` (others see what you play on Watching now; default on), `autoplay_next` (the next episode plays on its own), `still_watching_after` (episodes in a row nobody touched before asking; 0 never asks), `ask_resume` (starting something partway through asks Resume or Start over instead of resuming; default off, the web player and the app both read it). Kept in player.db, the same on every screen of the profile.
+- `GET /api/player/settings`: this profile's player settings and what each does: `share_activity` (others see what you play on Watching now; default on), `autoplay_next` (the next episode plays on its own), `still_watching_after` (episodes in a row nobody touched before asking; 0 never asks), `ask_resume` (starting something partway through asks Resume or Start over instead of resuming; default off, the web player and the app both read it; when the next episode autoplays, an unanswered ask resumes on its own after 10 seconds). Kept in player.db, the same on every screen of the profile.
 - `PUT /api/player/settings` with `{key: value}`: all saved or none (an unknown key or a bad value is a 400). Turning `share_activity` off takes the profile off Watching now at once.
 
 #### Notifications
