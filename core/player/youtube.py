@@ -165,10 +165,30 @@ def wanted_ids(conn, video_ids) -> Dict[str, str]:
     return out
 
 
-def home(conn, profile_id: int) -> Dict[str, Any]:
+def video_ids_by_channel(conn, channel_ids: Iterable[Any],
+                         ledger: Optional[Dict[str, Dict[str, Any]]] = None) -> Dict[str, set]:
+    """channel id -> every video id its page can list: the whole catalog (no
+    page cap) plus the downloads the catalog doesn't have. what "mark the
+    channel watched" marks and what the unwatched count counts."""
+    cids = [str(c) for c in dict.fromkeys(channel_ids) if c]
+    out: Dict[str, set] = {c: set() for c in cids}
+    for start in range(0, len(cids), 500):
+        chunk = cids[start:start + 500]
+        for r in conn.execute(
+                "SELECT channel_id, youtube_id FROM youtube_channel_videos WHERE channel_id IN (%s)"
+                % ",".join("?" for _ in chunk), chunk):
+            out[r[0]].add(r[1])
+    for vid, entry in (downloaded_ids(conn) if ledger is None else ledger).items():
+        if entry.get("channel_id") in out:
+            out[entry["channel_id"]].add(vid)
+    return out
+
+
+def home(conn, profile_id: int, finished: Optional[Iterable[str]] = None) -> Dict[str, Any]:
     """the youtube page: followed channels (and any channel you have
     downloads from), the newest uploads across followed channels, and the
-    newest downloads."""
+    newest downloads. with this profile's finished ids each channel says how
+    many of its videos are left (unwatched_count), like a show."""
     meta = _meta(conn)
     follows = followed(conn, profile_id)
     ledger = downloaded_ids(conn)
@@ -201,6 +221,12 @@ def home(conn, profile_id: int) -> Dict[str, Any]:
             "downloaded_count": on_disk_by_channel.get(cid, 0),
             "latest_at": latest,
         })
+    if finished is not None and channels:
+        done = set(finished)
+        ids = video_ids_by_channel(conn, [c["id"] for c in channels], ledger)
+        for c in channels:
+            mine = ids.get(c["id"], set())
+            c["unwatched_count"] = len(mine - done)
     channels.sort(key=lambda c: (c["latest_at"] or ""), reverse=True)
     titles = {c["id"]: c["title"] for c in channels}
 

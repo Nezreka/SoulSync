@@ -179,7 +179,8 @@ def mark_watched():
       and keeps watch_progress in sync.
     - youtube, podcast, podcast_episode, audiobook, etc.: marks finished=1 (or removes
       finished row when watched=false) in watch_progress. Supports single item_id or
-      batch item_ids."""
+      batch item_ids.
+    - youtube_channel: item_id is a channel id, marks every video of it as youtube."""
     pid = _profile()
     if pid is None:
         return _signed_out()
@@ -208,7 +209,6 @@ def mark_watched():
                     else:
                         progress.remove(player_db(), pid, item_type, iid)
                 elif item_type in ("show", "season"):
-                    from api.video import get_video_db
                     vdb = get_video_db()
                     with vdb._get_connection() as conn:
                         if item_type == "show":
@@ -228,16 +228,35 @@ def mark_watched():
                 logger.debug("watched progress sync skipped for %s %s", item_type, iid, exc_info=True)
         return jsonify({"success": True, "watched": ok if is_watched else False, "state": is_watched})
 
-    # Non-video media (youtube, podcast, podcast_episode, audiobook, track, ...)
+    # a whole youtube channel, like a show: every video its page can list,
+    # past the page's cap too. the server knows them, so a card can do it
+    if item_type == "youtube_channel":
+        refused = _youtube_gate()
+        if refused:
+            return refused
+        from core.player import youtube
+        try:
+            conn = get_video_db()._get_connection()
+            try:
+                found = youtube.video_ids_by_channel(conn, ids)
+            finally:
+                conn.close()
+        except Exception:  # noqa: BLE001
+            return _failed("youtube channel watched", "Couldn't read this channel")
+        ids = sorted(set().union(*found.values())) if found else []
+        item_type = "youtube"
+        if not ids:
+            return jsonify({"success": True, "watched": is_watched, "state": is_watched, "count": 0})
+
+    # Non-video media (youtube, podcast, podcast_episode, audiobook, track, ...),
+    # one transaction for the lot (a channel is hundreds of videos)
     try:
-        for iid in ids:
-            if is_watched:
-                progress.finish(player_db(), pid, item_type, iid)
-            else:
-                progress.remove(player_db(), pid, item_type, iid)
+        count = progress.mark_many(player_db(), pid, item_type, ids, is_watched)
     except progress.ProgressError as e:
         return _bad(e)
-    return jsonify({"success": True, "watched": is_watched, "state": is_watched, "count": len(ids)})
+    except Exception:  # noqa: BLE001
+        return _failed("mark watched", "Couldn't save that")
+    return jsonify({"success": True, "watched": is_watched, "state": is_watched, "count": count})
 
 
 def _mark_if_allowed(item_type, item_id, *, watched_flag: bool = True):
@@ -800,10 +819,17 @@ def youtube_home():
     pid = _profile()
     if pid is None:
         return _signed_out()
+    # what this profile finished, for each channel's unwatched count. the page
+    # still reads without it, just with no counts
+    try:
+        finished = progress.finished_ids(player_db(), pid, "youtube")
+    except Exception:  # noqa: BLE001
+        logger.debug("youtube finished ids unreadable", exc_info=True)
+        finished = None
     try:
         conn = get_video_db()._get_connection()
         try:
-            data = youtube.home(conn, pid)
+            data = youtube.home(conn, pid, finished)
         finally:
             conn.close()
         _youtube_progress(pid, data["latest"] + data["downloads"])

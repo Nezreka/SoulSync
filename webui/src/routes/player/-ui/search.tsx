@@ -450,7 +450,9 @@ export function Search() {
           (v) => ({
             key: `y${v.id}`,
             title: v.title,
-            sub: [v.channel_title, v.downloaded ? 'Downloaded' : null].filter(Boolean).join(' · '),
+            sub: [v.channel_title, v.watched ? 'Watched' : null, v.downloaded ? 'Downloaded' : null]
+              .filter(Boolean)
+              .join(' · '),
             art: youtubeThumb(v.thumbnail, 'card', v.id),
             href: youtubeVideoHref(v.id, v.channel_id) ?? '/player/youtube',
             type: 'Video',

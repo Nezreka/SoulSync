@@ -248,7 +248,7 @@ Every page is there: **Home, Movies, TV, Music, YouTube, Audiobooks, Podcasts, H
 - **Volume levelling** from the ReplayGain SoulSync already measures: Off, Track, Album or Smart (album levels while an album plays in order, song levels on shuffle and playlists), a target loudness, a pre-amp and clipping prevention from each song's peak. Songs without ReplayGain are measured in the background, the moment they're played first. Set per profile in Settings, You, Music; Subsonic apps get the same gains.
 - **Level video loudness**: very quiet films and very loud videos brought to one level, measured in the background (nothing is written into the files).
 - **Audiobooks and podcasts** with chapters, resume and progress kept across every screen.
-- **YouTube**: a video you downloaded plays in the player with resume and queue; one you haven't plays in YouTube's own embed.
+- **YouTube**: a video you downloaded plays in the player with resume and queue; one you haven't plays in YouTube's own embed. Channels work like shows: each video shows where you got to or a watched check, the menu marks it watched or unwatched, a channel marks all its videos at once (it asks first), says how many are left on its card, and its page can show just the unwatched ones.
 - **Plays count**: a song played in the player is a play in your stats, mixes and scrobbles.
 - **The manager's sidebar player** is still there for music while you work: a Now Playing view with album-colour glow, synced lyrics, visualizers, crossfade, a sleep timer and OS media controls; a reorderable queue that can **auto-download** tracks you don't own yet; and **Radio mode**, **Artist Radio** and **Library Radio** (an endless shuffle of your own collection).
 

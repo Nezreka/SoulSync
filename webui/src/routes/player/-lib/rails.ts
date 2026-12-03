@@ -422,11 +422,14 @@ export function ytVideoCard(v: YtVideo, showChannel = true): RailCard {
 }
 
 export function ytChannelCard(c: YtChannel): RailCard {
+  const left = c.unwatched_count;
+  const any = (c.video_count ?? 0) > 0 || c.downloaded_count > 0;
   return {
     key: `ytc:${c.id}`,
     title: c.title,
     subtitle: [
       c.subscribers ? `${compactCountShort(c.subscribers)} subscribers` : '',
+      left ? `${left.toLocaleString()} unwatched` : '',
       c.downloaded_count ? `${c.downloaded_count} downloaded` : '',
     ]
       .filter(Boolean)
@@ -434,6 +437,9 @@ export function ytChannelCard(c: YtChannel): RailCard {
     art: remoteImage(c.avatar),
     href: `/player/youtube/${encodeURIComponent(c.id)}`,
     shape: 'square',
+    // how many are left on the corner, like a show; the check once there are none
+    badge: left ? (left > 999 ? '999+' : String(left)) : undefined,
+    have: left === 0 && any ? 'All watched' : undefined,
   };
 }
 

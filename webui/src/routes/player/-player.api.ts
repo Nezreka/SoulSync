@@ -86,6 +86,22 @@ export async function finishProgress(
   return body.progress ?? null;
 }
 
+/** watched or not, one id or many of a kind. youtube_channel marks every
+ *  video of a channel (the server knows them all, past the page's cap) */
+export async function markWatched(
+  itemType: string,
+  ids: string | string[],
+  watched: boolean,
+): Promise<number> {
+  const list = Array.isArray(ids) ? ids : [ids];
+  const body = await apiClient
+    .post('player/watched', {
+      json: { item_type: itemType, item_id: list[0], item_ids: list, watched },
+    })
+    .json<{ count?: number }>();
+  return body.count ?? list.length;
+}
+
 export const progressLookupQuery = (itemType: string, itemIds: string[]) =>
   queryOptions({
     queryKey: ['player', 'progress', itemType, itemIds.join(',')],

@@ -2,8 +2,10 @@ import { useQuery } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useMemo, type ReactNode } from 'react';
 
+import type { RailCard } from '../-lib/rails';
 import type { BrowseTab } from '../-lib/video';
 import type { YtVideo } from '../-player.types';
+import type { CardAction } from '../-ui/kit';
 
 import { ago, clockDuration, compactCount } from '../-lib/format';
 import { remoteImage, youtubeThumb } from '../-lib/images';
@@ -27,7 +29,11 @@ import { NotPartOfProfile } from '../-ui/not-part';
 import { usePageRows } from '../-ui/page-rows';
 import { openVideoFrom, useYoutubePlay } from '../-ui/playback/youtube';
 import { useSections } from '../-ui/sections';
-import { useYoutubeWatchlistActions } from '../-ui/watchlist';
+import {
+  channelMarkWords,
+  useChannelWatchedConfirm,
+  useYoutubeCardActions,
+} from '../-ui/youtube-watched';
 
 export const Route = createFileRoute('/player/youtube/')({
   validateSearch: (search: Record<string, unknown>): { tab?: BrowseTab } =>
@@ -89,7 +95,8 @@ const CHANNEL_RAILS = 8;
 
 function YoutubeHome() {
   const sections = useSections();
-  const ytActions = useYoutubeWatchlistActions();
+  const ytActions = useYoutubeCardActions();
+  const [askMarkChannel, markChannelSheet] = useChannelWatchedConfirm();
   const [playYoutube, youtubeDialog] = useYoutubePlay();
   const home = useQuery({ ...youtubeHomeQuery(), enabled: sections.video });
   const tab = Route.useSearch().tab ?? 'foryou';
@@ -117,6 +124,20 @@ function YoutubeHome() {
     );
 
   const { channels, latest, downloads } = home.data ?? { channels: [], latest: [], downloads: [] };
+  // a channel card's menu marks the whole channel, like a show's (it asks first)
+  const channelActions = (card: RailCard): CardAction[] => {
+    const c = channels.find((x) => `ytc:${x.id}` === card.key);
+    if (!c || c.unwatched_count === undefined) return [];
+    const total = Math.max(c.video_count ?? 0, c.unwatched_count, c.downloaded_count);
+    const words = channelMarkWords(c.unwatched_count, total);
+    return [
+      {
+        label: words.label,
+        onSelect: () =>
+          askMarkChannel({ id: c.id, title: c.title, unwatched: c.unwatched_count ?? 0, total }),
+      },
+    ];
+  };
   const lead = latest[0] ?? downloads[0];
   const leadChannel = channels.find((c) => c.id === lead?.channel_id);
   const byChannel = channels
@@ -161,7 +182,12 @@ function YoutubeHome() {
       )
     ) : tab === 'collections' ? (
       <div className={s.rail}>
-        <CardGrid cards={channels.map(ytChannelCard)} shape="square" round />
+        <CardGrid
+          cards={channels.map(ytChannelCard)}
+          actionsFor={channelActions}
+          shape="square"
+          round
+        />
       </div>
     ) : (
       <>
@@ -216,7 +242,13 @@ function YoutubeHome() {
     else if (r.id === 'latest') videoRail('latest', 'Latest from your channels', latest);
     else if (r.id === 'channels')
       forYou.push(
-        <CardRail key="channels" title="Your channels" cards={channels.map(ytChannelCard)} round />,
+        <CardRail
+          key="channels"
+          title="Your channels"
+          cards={channels.map(ytChannelCard)}
+          actionsFor={channelActions}
+          round
+        />,
       );
     else if (r.id === 'downloaded') videoRail('downloaded', 'Downloaded', downloads);
     else if (r.id === 'by-channel')
@@ -306,6 +338,7 @@ function YoutubeHome() {
         </>
       ) : null}
       {youtubeDialog}
+      {markChannelSheet}
     </>
   );
 }
