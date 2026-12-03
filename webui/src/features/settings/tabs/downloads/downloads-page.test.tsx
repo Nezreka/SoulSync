@@ -45,8 +45,11 @@ describe('the pills', () => {
     act(() => nav.go('downloads', 'behaviour'));
     page();
     await settle();
-    expect(panel('behaviour').hidden).toBe(false);
+    expect(panel('policies').hidden).toBe(false);
     expect(panel('sources').hidden).toBe(true);
+    expect(panel('clients').hidden).toBe(true);
+    expect(panel('indexers').hidden).toBe(true);
+    expect(panel('libraries').hidden).toBe(true);
     expect(panel('filtering').hidden).toBe(true);
     const timeout = document.getElementById('source-search-timeout') as HTMLInputElement;
     fireEvent.change(timeout, { target: { value: '33' } });
@@ -57,7 +60,7 @@ describe('the pills', () => {
     expect(store.getState().pending.download_source).toEqual({ source_search_timeout: 33 });
     act(() => nav.go('library'));
     expect(document.querySelector<HTMLElement>('[data-stg-new="downloads"]')!.hidden).toBe(true);
-    act(() => nav.go('downloads', 'behaviour'));
+    act(() => nav.go('downloads', 'policies'));
     expect((document.getElementById('source-search-timeout') as HTMLInputElement).value).toBe('33');
   });
 

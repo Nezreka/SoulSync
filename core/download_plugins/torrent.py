@@ -451,9 +451,18 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
                 )
 
             selection: Dict[str, Any] = {}
-            torrent_hash = run_async(add_torrent_smart(
-                adapter, download_url, fallback_magnet=fallback_magnet,
-                verify_files=_verify, pick_files=pick_files, selection=selection))
+            ov_cat, ov_save = _music_torrent_overrides()
+            add_kw: Dict[str, Any] = {
+                'fallback_magnet': fallback_magnet,
+                'verify_files': _verify,
+                'pick_files': pick_files,
+                'selection': selection,
+            }
+            if ov_cat:
+                add_kw['category'] = ov_cat
+            if ov_save:
+                add_kw['save_path'] = ov_save
+            torrent_hash = run_async(add_torrent_smart(adapter, download_url, **add_kw))
         except ReleaseRejected as rejected:
             logger.info("Torrent refused %r after reading its file list: %s",
                         display_name, rejected.reason)
@@ -921,14 +930,21 @@ class TorrentDownloadPlugin(DownloadSourcePlugin):
             )
 
         torrent_id = None
+        ov_cat, ov_save = _music_torrent_overrides()
         for source in release_sources(picked):
             source_url = source.download_url or source.magnet_uri
             if not source_url:
                 continue
             try:
-                torrent_id = run_async(add_torrent_smart(
-                    adapter, source_url, fallback_magnet=source.magnet_uri,
-                    verify_files=_verify))
+                add_kw: Dict[str, Any] = {
+                    'fallback_magnet': source.magnet_uri,
+                    'verify_files': _verify,
+                }
+                if ov_cat:
+                    add_kw['category'] = ov_cat
+                if ov_save:
+                    add_kw['save_path'] = ov_save
+                torrent_id = run_async(add_torrent_smart(adapter, source_url, **add_kw))
             except ReleaseRejected as rejected:
                 logger.info("[Torrent album] Refused '%s' after reading its file list: %s",
                             picked.title, rejected.reason)
@@ -1570,21 +1586,52 @@ async def _prowlarr_search_query_with_variants(
 
 
 def _parse_indexer_id_filter() -> List[int]:
-    """Read the comma-separated indexer-ID allowlist from config.
-    Empty list = search every enabled indexer."""
+    """Read the permitted Prowlarr indexer IDs for music, combining the global
+    ``prowlarr.indexer_ids`` allowlist with any per-library ``music`` override
+    in ``download_routing.libraries`` (#2415). Empty list = all enabled indexers."""
     raw = (config_manager.get('prowlarr.indexer_ids', '') or '').strip()
-    if not raw:
-        return []
-    out: List[int] = []
-    for chunk in raw.split(','):
-        chunk = chunk.strip()
-        if not chunk:
-            continue
-        try:
-            out.append(int(chunk))
-        except ValueError:
-            continue
-    return out
+    global_ids: List[int] = []
+    if raw:
+        for chunk in raw.split(','):
+            chunk = chunk.strip()
+            if not chunk:
+                continue
+            try:
+                global_ids.append(int(chunk))
+            except ValueError:
+                continue
+    lib_ids: List[int] = []
+    try:
+        routing = config_manager.get('download_routing.libraries', {}) or {}
+        music_ov = routing.get('music') if isinstance(routing, dict) else None
+        if isinstance(music_ov, dict) and isinstance(music_ov.get('prowlarr_indexer_ids'), list):
+            for item in music_ov['prowlarr_indexer_ids']:
+                try:
+                    n = int(item)
+                    if n > 0 and n not in lib_ids:
+                        lib_ids.append(n)
+                except (TypeError, ValueError):
+                    continue
+    except Exception:  # noqa: BLE001
+        lib_ids = []
+    if lib_ids and global_ids:
+        gset = set(global_ids)
+        return [i for i in lib_ids if i in gset]
+    return lib_ids or global_ids
+
+
+def _music_torrent_overrides() -> Tuple[Optional[str], Optional[str]]:
+    """Optional (category, save_path) overrides for the Music library (#2415)."""
+    try:
+        routing = config_manager.get('download_routing.libraries', {}) or {}
+        music_ov = routing.get('music') if isinstance(routing, dict) else None
+        if isinstance(music_ov, dict):
+            cat = str(music_ov.get('torrent_category') or '').strip() or None
+            save = str(music_ov.get('torrent_save_path') or '').strip() or None
+            return cat, save
+    except Exception:  # noqa: BLE001
+        pass
+    return None, None
 
 
 def _adapter_state_to_display(state: str) -> str:

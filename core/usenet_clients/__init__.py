@@ -74,16 +74,23 @@ def list_configured_clients(*, include_secrets: bool = False) -> List[Dict[str, 
     out: List[Dict[str, Any]] = []
     default_type = (config_manager.get("usenet_client.type", "") or "").strip().lower()
     if default_type:
+        custom_name = (config_manager.get("usenet_client.name", "") or "").strip()
+        completed_path = (
+            config_manager.get("usenet_client.completed_path", "")
+            or config_manager.get("download_source.usenet_download_path", "")
+            or ""
+        )
         item: Dict[str, Any] = {
             "id": "default",
-            "name": f"Default ({default_type})",
+            "name": custom_name or f"Default ({default_type})",
+            "custom_name": custom_name,
             "type": default_type,
             "url": config_manager.get("usenet_client.url", "") or "",
             "username": config_manager.get("usenet_client.username", "") or "",
             "has_api_key": bool(config_manager.get("usenet_client.api_key", "")),
             "has_password": bool(config_manager.get("usenet_client.password", "")),
             "category": config_manager.get("usenet_client.category", "soulsync") or "soulsync",
-            "completed_path": config_manager.get("usenet_client.completed_path", "") or "",
+            "completed_path": completed_path,
             "is_default": True,
         }
         if include_secrets:

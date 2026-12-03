@@ -18,6 +18,7 @@
 
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 
+import { nav } from '../nav';
 import {
   Btn,
   Card,
@@ -344,6 +345,7 @@ function LibraryRow({
       }
       toast(done, 'success');
       reload(str(lib.id));
+      window.dispatchEvent(new CustomEvent('ss:video-libraries-changed'));
     } catch {
       toast('Could not save the library', 'error');
     }
@@ -436,6 +438,17 @@ function LibraryRow({
         </div>
       ) : null}
       <div className={s.libBody} id={bodyId} hidden={!open}>
+        {!isNew ? (
+          <div className={s.dlLibCrossLink}>
+            <span>
+              Download clients, save paths, and effective download summary are managed in{' '}
+              <strong>Downloads → Library Downloads</strong> (same underlying settings).
+            </span>
+            <Btn small kind="ghost" onClick={() => nav.go('downloads', 'libraries')}>
+              Open Library Downloads
+            </Btn>
+          </div>
+        ) : null}
         {builtin ? null : (
           <label className={s.libField}>
             <span>Folder</span>

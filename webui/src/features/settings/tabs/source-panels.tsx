@@ -54,13 +54,22 @@ export const text = (value: unknown) =>
 export function Panel({
   id,
   model = sourcesModel,
+  inline = false,
   children,
 }: {
   id: string;
   model?: SourcesModel;
+  inline?: boolean;
   children: ReactNode;
 }) {
   const open = useSyncExternalStore(model.subscribe, () => model.getState().open);
+  if (inline) {
+    return (
+      <div id={id} data-react-panel="" data-ui="">
+        {children}
+      </div>
+    );
+  }
   const node = (
     <div id={id} className="src-config-panel" data-react-panel="" data-ui="">
       {children}

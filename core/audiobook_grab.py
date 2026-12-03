@@ -48,28 +48,14 @@ def _category(kind: str) -> str:
 
 
 def audiobook_download_path() -> Optional[str]:
-    """The save path to hand the download client. Always None.
+    """The save path to hand the download client.
 
-    In-progress books belong in the UNIVERSAL download folder with everything
-    else, and the client already knows where that is, so nothing is passed and
-    the client's own (per-category) path applies. This is exactly what the
-    video side does in core/video/client_grab.py.
-
-    It used to pass ``audiobooks.download_path``, which the settings page fills
-    from the SAME input as ``library.audiobooks_path`` — so torrents and NZBs
-    downloaded straight into the finished library and organize_download then
-    copied them into a subfolder of the same tree. Every book on disk twice,
-    with half-finished ones sitting in the library.
-
-    The reasoning behind that was wrong too: the shared download folder is not
-    a music root. It is transient, music's own in-progress files already live
-    there, and the library scanner never looks at it.
-
-    Kept as a function rather than deleted because the grab path reads better
-    naming the decision than hiding it, and a future per-category override for
-    audiobooks would go here.
+    Returns the per-library torrent save path override when configured under
+    Library Downloads (``download_routing.libraries.audiobooks.torrent_save_path``),
+    otherwise None so the client's own (per-category) download path applies.
     """
-    return None
+    own = str(_routing().get("torrent_save_path") or "").strip()
+    return own or None
 
 
 def has_room() -> tuple:
@@ -153,6 +139,17 @@ def grab_torrent(url_or_magnet: str, *, save_path: Optional[str] = None,
         return {"ok": False, "error": f"Torrent client: {exc}"}
     if not ref:
         return {"ok": False, "error": "The torrent client didn't accept the release."}
+    # Apply client-enforced audiobook share limits when configured (#2415)
+    try:
+        from core.settings import config_manager
+        if str(config_manager.get("audiobooks.seed_mode", "soulsync") or "").strip().lower() == "client":
+            ratio = config_manager.get("audiobooks.seed_ratio_goal", 0) or 0
+            hours = config_manager.get("audiobooks.seed_time_goal_hours", 0) or 0
+            if ratio or hours:
+                from core.torrent_clients.share_limits import push_seed_goal
+                push_seed_goal(adapter, str(ref), ratio, hours)
+    except Exception:                                       # noqa: BLE001 - best-effort
+        logger.debug("Could not push audiobook share limits for %s", str(ref)[:8], exc_info=True)
     from core.torrent_clients.base import AdoptedRef
     # the client already had it: tracked from where it is, finished or not
     return {"ok": True, "ref": str(ref), "adopted": isinstance(ref, AdoptedRef),

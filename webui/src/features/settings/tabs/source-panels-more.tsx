@@ -21,6 +21,7 @@ import type { SettingsStore } from '../settings-store';
 import {
   ActionRow,
   Btn,
+  Card,
   FieldNote,
   Item,
   Items,
@@ -35,12 +36,22 @@ import {
   SheetGroup,
   StatusWords,
   Switch,
+  Tag,
   TextArea,
   TextField,
   type Tone,
   Value,
   itemClass,
 } from '../ui';
+import {
+  type DownloadRoutingStore,
+  downloadRoutingStore,
+  findIndexerConflicts,
+  formatIndexerIds,
+  librariesUsingIndexer,
+  parseIndexerIds,
+  useDownloadRouting,
+} from './downloads/download-routing-store';
 import { useDraft } from './parts';
 import {
   CHECKING,
@@ -56,13 +67,7 @@ import {
   useSettings,
 } from './source-panels';
 import { type SourcesModel, sourcesModel } from './sources-model';
-import {
-  SEED_MODES,
-  SEED_MORE,
-  USENET_REMOVE,
-  VideoSeedingGoals,
-  VideoUsenetBlocks,
-} from './video-source-blocks';
+import { SEED_MODES, SEED_MORE, USENET_REMOVE } from './video-source-blocks';
 
 type ShellTools = Window & { saveSettings?: () => Promise<void> };
 
@@ -157,15 +162,21 @@ export function restingClock(unixSeconds: number, now: Date = new Date()): strin
 export function ProwlarrPanel({
   store,
   model = sourcesModel,
+  routingStore = downloadRoutingStore,
+  inline = false,
 }: {
   store: SettingsStore;
   model?: SourcesModel;
+  routingStore?: DownloadRoutingStore;
+  /** when true, renders directly as Cards on the Downloads > Indexers pill */
+  inline?: boolean;
 }) {
   const settings = useSettings(store);
   const p = (settings.prowlarr || {}) as Record<string, unknown>;
   const set = (key: string, value: unknown) => store.set('prowlarr', key, value);
   const test = useConnectionTest('prowlarr');
   const sheetDot = useModelDot(model, 'prowlarr');
+  const routing = useDownloadRouting(routingStore);
   const key = str(p.api_key);
   const [list, setList] = useState<
     | null
@@ -174,6 +185,29 @@ export function ProwlarrPanel({
     | { state: 'empty' }
     | { state: 'rows'; rows: Indexer[] }
   >(null);
+
+  const globalIds = parseIndexerIds(str(p.indexer_ids));
+  const restricted = globalIds.length > 0;
+  const globalSet = new Set(globalIds);
+
+  function toggleGlobalIndexer(id: number, allRows: Indexer[]) {
+    const enabledIds = allRows
+      .filter((r) => r.enable !== false)
+      .map((r) => Number(r.id))
+      .filter((n) => Number.isFinite(n) && n > 0);
+    let next: number[];
+    if (!restricted) {
+      // Switching from "all enabled" to restricting: keep every enabled indexer except this one
+      next = enabledIds.filter((n) => n !== id);
+    } else if (globalSet.has(id)) {
+      next = globalIds.filter((n) => n !== id);
+    } else {
+      next = [...globalIds, id];
+      // If every enabled indexer is now selected, clear restriction back to "all"
+      if (enabledIds.length > 0 && enabledIds.every((n) => next.includes(n))) next = [];
+    }
+    set('indexer_ids', formatIndexerIds(next));
+  }
 
   async function loadIndexers() {
     setList({ state: 'loading' });
@@ -185,6 +219,8 @@ export function ProwlarrPanel({
       }
       const rows = Array.isArray(data.indexers) ? (data.indexers as Indexer[]) : [];
       setList(rows.length ? { state: 'rows', rows } : { state: 'empty' });
+      // Also hydrate the shared routing store so Library Downloads has names
+      void downloadRoutingStore.loadIndexers();
     } catch (error) {
       setList({
         state: 'error',
@@ -193,43 +229,84 @@ export function ProwlarrPanel({
     }
   }
 
+  // Sync shared store's indexers if already loaded elsewhere
+  const effectiveRows =
+    list?.state === 'rows'
+      ? list.rows
+      : !list && routing.indexers && routing.indexers.length
+        ? routing.indexers
+        : null;
+
+  const conflicts = findIndexerConflicts(
+    routing.libraries,
+    globalIds,
+    effectiveRows
+      ? effectiveRows
+          .map((r) => ({
+            id: Number(r.id),
+            name: text(r.name) || `Indexer ${text(r.id)}`,
+            protocol: text(r.protocol),
+          }))
+          .filter((r) => Number.isFinite(r.id) && r.id > 0)
+      : routing.indexers,
+  );
+
   let indexers: ReactNode;
-  if (!list) {
+  if (list?.state === 'loading') {
+    indexers = <FieldNote>Loading…</FieldNote>;
+  } else if (list?.state === 'error') {
+    indexers = <StatusWords tone="bad">{list.text}</StatusWords>;
+  } else if (list?.state === 'empty') {
+    indexers = <FieldNote>No indexers in Prowlarr yet. Add some there, under Indexers.</FieldNote>;
+  } else if (effectiveRows && effectiveRows.length) {
+    indexers = effectiveRows.map((idx, i) => {
+      const numId = Number(idx.id);
+      const allowed = !restricted || globalSet.has(numId);
+      const usedBy = Number.isFinite(numId) ? librariesUsingIndexer(numId, routing.libraries) : [];
+      return (
+        <Item key={`${text(idx.id)}-${i}`} off={!idx.enable || !allowed} data-indexer="">
+          {inline && Number.isFinite(numId) && numId > 0 ? (
+            <input
+              type="checkbox"
+              checked={allowed}
+              disabled={!idx.enable}
+              aria-label={`Allow ${text(idx.name) || `Indexer ${numId}`} globally`}
+              onChange={() => toggleGlobalIndexer(numId, effectiveRows)}
+            />
+          ) : null}
+          <span className={itemClass.dim}>#{text(idx.id)}</span>
+          <span className={itemClass.main}>{text(idx.name)}</span>
+          {idx.privacy ? <span className={itemClass.dim}>{idx.privacy}</span> : null}
+          <span className={itemClass.dim}>{idx.protocol === 'usenet' ? 'Usenet' : 'Torrent'}</span>
+          {inline && usedBy.length > 0 ? (
+            <span className={itemClass.cells}>
+              {usedBy.map((lib) => (
+                <Tag key={lib.key}>{lib.name}</Tag>
+              ))}
+            </span>
+          ) : null}
+          {idx.resting_until ? (
+            <span
+              className={itemClass.dim}
+              data-indexer-resting=""
+              title="It turned down a download (too many for now). SoulSync asks the other indexers until then."
+            >
+              resting until {restingClock(idx.resting_until)}
+            </span>
+          ) : null}
+        </Item>
+      );
+    });
+  } else {
     indexers = (
       <FieldNote>
         Test and load indexers to see the indexers SoulSync can search through Prowlarr.
       </FieldNote>
     );
-  } else if (list.state === 'loading') {
-    indexers = <FieldNote>Loading…</FieldNote>;
-  } else if (list.state === 'error') {
-    indexers = <StatusWords tone="bad">{list.text}</StatusWords>;
-  } else if (list.state === 'empty') {
-    indexers = <FieldNote>No indexers in Prowlarr yet. Add some there, under Indexers.</FieldNote>;
-  } else {
-    indexers = list.rows.map((idx, i) => (
-      <Item key={`${text(idx.id)}-${i}`} off={!idx.enable} data-indexer="">
-        <span className={itemClass.dim}>#{text(idx.id)}</span>
-        <span className={itemClass.main}>{text(idx.name)}</span>
-        {idx.privacy ? <span className={itemClass.dim}>{idx.privacy}</span> : null}
-        <span className={itemClass.dim}>{idx.protocol === 'usenet' ? 'Usenet' : 'Torrent'}</span>
-        {idx.resting_until ? (
-          <span
-            className={itemClass.dim}
-            data-indexer-resting=""
-            title="It turned down a download (too many for now). SoulSync asks the other indexers until then."
-          >
-            resting until {restingClock(idx.resting_until)}
-          </span>
-        ) : null}
-      </Item>
-    ));
   }
 
-  return (
-    <Panel id="prowlarr-settings-container">
-      <StatusDot id="prowlarr-status-dot" dot={test.dot !== 'unknown' ? test.dot : sheetDot} />
-      <SheetGroup title="Connection" />
+  const connectionFields = (
+    <>
       <SheetField
         label="Prowlarr URL"
         htmlFor="prowlarr-url"
@@ -277,12 +354,29 @@ export function ProwlarrPanel({
           onChange={(event) => store.set('flaresolverr', 'url', event.target.value)}
         />
       </SheetField>
+    </>
+  );
 
-      <SheetGroup title="Indexers" />
-      <ActionRow label="Indexers" help="Tests the connection, then lists what Prowlarr searches.">
+  const indexersBlock = (
+    <>
+      <ActionRow
+        label="Indexers"
+        help={
+          inline
+            ? restricted
+              ? `Restricted globally to ${globalIds.length} indexer${globalIds.length === 1 ? '' : 's'}. Tick or untick indexers below by name.`
+              : 'Searching all enabled indexers. Untick any indexer below to restrict globally.'
+            : 'Tests the connection, then lists what Prowlarr searches.'
+        }
+      >
         <StatusWords id="prowlarr-connection-status" tone={test.status.tone} live>
           {test.status.text}
         </StatusWords>
+        {inline && restricted ? (
+          <Btn small kind="ghost" onClick={() => set('indexer_ids', '')}>
+            Allow all
+          </Btn>
+        ) : null}
         <Btn id="prowlarr-test-btn" small onClick={() => void test.run(() => void loadIndexers())}>
           Test and load indexers
         </Btn>
@@ -295,9 +389,19 @@ export function ProwlarrPanel({
           Refresh Indexer List
         </Btn>
       </ActionRow>
+      {inline && conflicts.length > 0 ? (
+        <Note>
+          <strong>Global restriction blocks library indexers:</strong>{' '}
+          {conflicts.map((c) => `${c.libraryName} selects ${c.blockedNames.join(', ')}`).join('; ')}
+          . Allow those indexers above or update the library in Library Downloads.
+        </Note>
+      ) : null}
       <Items id="prowlarr-indexer-list">{indexers}</Items>
+    </>
+  );
 
-      <SheetGroup title="Searching" />
+  const searchingBlock = (
+    <>
       {/* #2061: the pacing was always there (core/prowlarr_throttle.py), with
           no way to turn it down for a strict tracker. ?? not ||: 0 is off */}
       <Row
@@ -336,11 +440,11 @@ export function ProwlarrPanel({
           save={(raw) => set('max_searches_per_minute', integer(raw, 20))}
         />
       </Row>
-      <More count={1} names="only search some indexers">
+      <More count={1} names="global indexer ID allowlist">
         <SheetField
           label="Restrict to indexer IDs (optional)"
           htmlFor="prowlarr-indexer-ids"
-          help="Comma-separated Prowlarr indexer IDs. Leave it blank to search every enabled indexer. Restrict it when you have a private tracker you want to put first, or a noisy public one to leave out."
+          help="Comma-separated Prowlarr indexer IDs. Synced with the checkboxes above. Leave blank to search every enabled indexer."
         >
           <TextField
             full
@@ -351,6 +455,54 @@ export function ProwlarrPanel({
           />
         </SheetField>
       </More>
+    </>
+  );
+
+  return (
+    <Panel id="prowlarr-settings-container" inline={inline}>
+      <StatusDot id="prowlarr-status-dot" dot={test.dot !== 'unknown' ? test.dot : sheetDot} />
+      {inline ? (
+        <>
+          <Card
+            title="Prowlarr connection"
+            hint="Shared indexer hub searched by Torrent and Usenet across Music, Video and Audiobooks"
+          >
+            {connectionFields}
+          </Card>
+          <Card
+            title="Available indexers"
+            hint="Pick indexers by name to restrict globally, and see which libraries target each one"
+          >
+            {indexersBlock}
+          </Card>
+          <Card
+            title="Search pacing and restrictions"
+            hint="Shared rate limits across all media types, plus the distinction between indexer IDs and category IDs"
+          >
+            {searchingBlock}
+            <Row
+              stack
+              label="Indexer IDs vs Search Category IDs"
+              help="Indexer IDs (like #3) choose which sites Prowlarr queries. Search Category IDs (Newznab codes like 2000 Movies, 3000 Music, 3030 Audiobooks, 5000 TV) choose which section of those sites is searched and are set per library under Library Downloads."
+            >
+              <Note info>
+                Global indexer restrictions above apply to every library. If a library picks
+                specific indexers under <strong>Library Downloads</strong>, only indexers permitted
+                by both lists are searched.
+              </Note>
+            </Row>
+          </Card>
+        </>
+      ) : (
+        <>
+          <SheetGroup title="Connection" />
+          {connectionFields}
+          <SheetGroup title="Indexers" />
+          {indexersBlock}
+          <SheetGroup title="Searching" />
+          {searchingBlock}
+        </>
+      )}
     </Panel>
   );
 }
@@ -400,17 +552,27 @@ export function TorrentPanel({
   const dot = useModelDot(model, 'torrent');
   const password = str(t.password);
 
-  const stall = d.torrent_stall_timeout_seconds;
-  const minSeeders = d.torrent_min_seeders;
-
   return (
     <Panel id="torrent-client-settings-container">
       <StatusDot id="torrent-client-status-dot" dot={dot} />
       <SheetGroup title="Connection" />
       <SheetField
+        label="Name"
+        htmlFor="torrent-client-name"
+        help="Optional descriptive name for your default torrent client, such as Main qBittorrent."
+      >
+        <TextField
+          full
+          id="torrent-client-name"
+          placeholder="Default torrent client"
+          value={str(t.name)}
+          onChange={(event) => set('name', event.target.value)}
+        />
+      </SheetField>
+      <SheetField
         label="Client"
         htmlFor="torrent-client-type"
-        more="Where SoulSync sends torrents once Prowlarr finds them. Pick the client you already use; one can be active at a time. Add the address of the client's WebUI, sign in if it asks, and Test connection."
+        more="Where SoulSync sends torrents once Prowlarr finds them. Add the address of the client's WebUI, sign in if it asks, and Test connection."
       >
         <Select
           id="torrent-client-type"
@@ -460,53 +622,88 @@ export function TorrentPanel({
           onChange={(value) => set('password', value)}
         />
       </SheetField>
-      <More count={3} names="category, save folder, start torrents">
-        <SheetField
-          label="Category or label"
-          htmlFor="torrent-client-category"
-          help="SoulSync tags every torrent it adds with this, so it is easy to spot in your client. Deluge needs the Label plugin for it to stick."
-        >
-          <CategoryInput
-            id="torrent-client-category"
-            store={store}
-            value={str(t.category, 'soulsync')}
-            save={(value) => set('category', value)}
-          />
-        </SheetField>
-        <SheetField
-          label="Save path (optional)"
-          htmlFor="torrent-client-save-path"
-          help="Where the torrent client writes downloads, if not its own default."
-          more={
-            <>
-              Overrides where the torrent client writes downloads. This path is on the{' '}
-              <strong>torrent client's</strong> machine, not SoulSync's.
-            </>
-          }
-        >
-          <TextField
-            full
-            mono
-            id="torrent-client-save-path"
-            placeholder="leave blank to use the client's default"
-            value={str(t.save_path)}
-            onChange={(event) => set('save_path', event.target.value)}
-          />
-        </SheetField>
-        <Row
-          label="Start the torrents SoulSync adds"
-          htmlFor="torrent-client-start-torrents"
-          help="qBittorrent only. Turn it on if your qBittorrent adds torrents stopped, or stops them once the metadata is in. SoulSync's torrents then start anyway, and what other apps add keeps your qBittorrent setting."
-        >
-          <Switch
-            id="torrent-client-start-torrents"
-            checked={t.start_torrents === true}
-            onChange={(event) => set('start_torrents', event.target.checked)}
-          />
-        </Row>
-      </More>
 
-      <SheetGroup title="For music" />
+      <SheetGroup title="Where it puts things" />
+      <SheetField
+        label="Category or label"
+        htmlFor="torrent-client-category"
+        help="Default category/label for torrents unless a library overrides it in Library Downloads. Deluge needs the Label plugin."
+      >
+        <CategoryInput
+          id="torrent-client-category"
+          store={store}
+          value={str(t.category, 'soulsync')}
+          save={(value) => set('category', value)}
+        />
+      </SheetField>
+      <SheetField
+        label="Save path (optional)"
+        htmlFor="torrent-client-save-path"
+        help="Where the torrent client writes downloads, as the client sees it. Empty uses the client's own default."
+      >
+        <TextField
+          full
+          mono
+          id="torrent-client-save-path"
+          placeholder="leave blank to use the client's default"
+          value={str(t.save_path)}
+          onChange={(event) => set('save_path', event.target.value)}
+        />
+      </SheetField>
+      <SheetField
+        label="Completed downloads folder, as SoulSync sees it (optional)"
+        htmlFor="torrent-download-path"
+        help="Where SoulSync reads finished torrents in its own container path when different from the client's path."
+        more={
+          <>
+            Where <strong>SoulSync</strong> can read finished torrents, in its own in-container
+            path. Set it when your client saves to a category folder (a &ldquo;Music&rdquo; category
+            at <code>/data/downloads/music</code>) that is mounted here at a different path.
+            SoulSync finds the release by name under this folder. Blank uses the Soulseek download
+            folder and the music library folder.
+          </>
+        }
+      >
+        <TextField
+          full
+          mono
+          id="torrent-download-path"
+          placeholder="leave blank for the shared-volume default"
+          value={str(d.torrent_download_path)}
+          onChange={(event) => setSource('torrent_download_path', event.target.value)}
+        />
+      </SheetField>
+      <Row
+        label="Start the torrents SoulSync adds"
+        htmlFor="torrent-client-start-torrents"
+        help="qBittorrent only. Turn it on if your qBittorrent adds torrents stopped, or stops them once the metadata is in. SoulSync's torrents then start anyway, and what other apps add keeps your qBittorrent setting."
+      >
+        <Switch
+          id="torrent-client-start-torrents"
+          checked={t.start_torrents === true}
+          onChange={(event) => set('start_torrents', event.target.checked)}
+        />
+      </Row>
+      <FieldNote>
+        Seeding goals, minimum seeders, and stall rules live under <strong>Policies</strong>.
+        Per-library categories and paths live under <strong>Library Downloads</strong>.
+      </FieldNote>
+    </Panel>
+  );
+}
+
+// ── shared & per-media torrent/usenet policy blocks (rendered on Downloads > Policies) ──
+
+/** Shared torrent safety rules: minimum seeders, stall timeout & action */
+export function TorrentSafetyPolicies({ store }: { store: SettingsStore }) {
+  const settings = useSettings(store);
+  const d = (settings.download_source || {}) as Record<string, unknown>;
+  const setSource = (key: string, value: unknown) => store.set('download_source', key, value);
+  const stall = d.torrent_stall_timeout_seconds;
+  const minSeeders = d.torrent_min_seeders;
+
+  return (
+    <>
       <Row
         field
         label="Minimum seeders"
@@ -535,8 +732,8 @@ export function TorrentPanel({
         more={
           <>
             Give up on a torrent that makes <strong>no download progress</strong> for this long: a
-            dead magnet stuck on "downloading metadata", or a swarm with no seeders. Without it, a
-            dud torrent holds a download slot for the full 6-hour limit.{' '}
+            dead magnet stuck on &ldquo;downloading metadata&rdquo;, or a swarm with no seeders.
+            Without it, a dud torrent holds a download slot for the full 6-hour limit.{' '}
             <strong>0 turns it off</strong> (wait the full limit).
           </>
         }
@@ -575,83 +772,167 @@ export function TorrentPanel({
           ]}
         />
       </Row>
-      {/* seeding lifecycle, torrent grabs only. Music twin of the video side */}
-      <div id="music-seeding-goals">
-        <Row
-          field
-          label="Seed until a ratio of"
-          htmlFor="music-seed-ratio"
-          help="Remove a finished torrent once it reaches this ratio or the hours below, whichever comes first."
-          more={SEED_MORE}
-        >
-          <DraftNumber
-            store={store}
-            id="music-seed-ratio"
-            min="0"
-            step="0.1"
-            placeholder="0"
-            value={text(t.seed_ratio_goal ?? 0)}
-            save={(raw) => set('seed_ratio_goal', float(raw, 0))}
-          />
-        </Row>
-        <Row field sub label="Or hours seeded" htmlFor="music-seed-hours">
-          <DraftNumber
-            store={store}
-            id="music-seed-hours"
-            unit="hours"
-            min="0"
-            step="1"
-            placeholder="0"
-            value={text(t.seed_time_goal_hours ?? 0)}
-            save={(raw) => set('seed_time_goal_hours', integer(raw, 0))}
-          />
-        </Row>
-        <Row sub label="Also delete the client's copy" htmlFor="music-seed-remove-data">
-          <Switch
-            id="music-seed-remove-data"
-            checked={t.seed_remove_data !== false}
-            onChange={(event) => set('seed_remove_data', event.target.checked)}
-          />
-        </Row>
-        <Row field sub label="Enforced by" htmlFor="music-seed-mode">
-          <Select
-            id="music-seed-mode"
-            value={str(t.seed_mode, 'soulsync')}
-            onChange={(event) => set('seed_mode', event.target.value || 'soulsync')}
-            options={SEED_MODES}
-          />
-        </Row>
-      </div>
-      <More count={1} names="where SoulSync reads finished torrents">
-        <SheetField
-          label="Completed downloads folder, as SoulSync sees it (optional)"
-          htmlFor="torrent-download-path"
-          help="Where SoulSync reads finished torrents, in its own (container) path."
-          more={
-            <>
-              Where <strong>SoulSync</strong> can read finished torrents, in its own in-container
-              path. Set it when your client saves to a category folder (a "Music" category at{' '}
-              <code>/data/downloads/music</code>) that is mounted here at a different path. SoulSync
-              finds the release by name under this folder. Blank uses the Soulseek download folder
-              and the music library folder.
-            </>
-          }
-        >
-          <TextField
-            full
-            mono
-            id="torrent-download-path"
-            placeholder="leave blank for the shared-volume default"
-            value={str(d.torrent_download_path)}
-            onChange={(event) => setSource('torrent_download_path', event.target.value)}
-          />
-        </SheetField>
-      </More>
+    </>
+  );
+}
 
-      <SheetGroup title="For video" />
-      {/* the video side's seeding goals (video-source-blocks.tsx) */}
-      <VideoSeedingGoals />
-    </Panel>
+/** Music torrent seeding & retention goals */
+export function MusicSeedingPolicies({ store }: { store: SettingsStore }) {
+  const settings = useSettings(store);
+  const t = (settings.torrent_client || {}) as Record<string, unknown>;
+  const set = (key: string, value: unknown) => store.set('torrent_client', key, value);
+
+  return (
+    <div id="music-seeding-goals">
+      <Row
+        field
+        label="Seed until a ratio of"
+        htmlFor="music-seed-ratio"
+        help="Remove a finished music torrent once it reaches this ratio or the hours below, whichever comes first."
+        more={SEED_MORE}
+      >
+        <DraftNumber
+          store={store}
+          id="music-seed-ratio"
+          min="0"
+          step="0.1"
+          placeholder="0"
+          value={text(t.seed_ratio_goal ?? 0)}
+          save={(raw) => set('seed_ratio_goal', float(raw, 0))}
+        />
+      </Row>
+      <Row field sub label="Or hours seeded" htmlFor="music-seed-hours">
+        <DraftNumber
+          store={store}
+          id="music-seed-hours"
+          unit="hours"
+          min="0"
+          step="1"
+          placeholder="0"
+          value={text(t.seed_time_goal_hours ?? 0)}
+          save={(raw) => set('seed_time_goal_hours', integer(raw, 0))}
+        />
+      </Row>
+      <Row sub label="Also delete the client's copy" htmlFor="music-seed-remove-data">
+        <Switch
+          id="music-seed-remove-data"
+          checked={t.seed_remove_data !== false}
+          onChange={(event) => set('seed_remove_data', event.target.checked)}
+        />
+      </Row>
+      <Row field sub label="Enforced by" htmlFor="music-seed-mode">
+        <Select
+          id="music-seed-mode"
+          value={str(t.seed_mode, 'soulsync')}
+          onChange={(event) => set('seed_mode', event.target.value || 'soulsync')}
+          options={SEED_MODES}
+        />
+      </Row>
+    </div>
+  );
+}
+
+/** Music Usenet post-import cleanup */
+export function MusicUsenetPolicy({ store }: { store: SettingsStore }) {
+  const settings = useSettings(store);
+  const u = (settings.usenet_client || {}) as Record<string, unknown>;
+  const set = (key: string, value: unknown) => store.set('usenet_client', key, value);
+
+  return (
+    <Row
+      field
+      id="music-usenet-remove-completed-group"
+      label="When a download has imported"
+      htmlFor="music-usenet-remove-completed"
+      help="Music grabs copy the audio out, so without this the whole release stays in your client's completed folder. Only downloads SoulSync has imported are touched: an album goes once every track in it imported, and a failed or unmatched download stays for you."
+    >
+      <Select
+        id="music-usenet-remove-completed"
+        value={str(u.remove_completed, 'off')}
+        onChange={(event) => set('remove_completed', event.target.value || 'off')}
+        options={USENET_REMOVE}
+      />
+    </Row>
+  );
+}
+
+/** Audiobook torrent seeding & retention policies (#2415) */
+export function AudiobookSeedingPolicies({ store }: { store: SettingsStore }) {
+  const settings = useSettings(store);
+  const ab = (settings.audiobooks || {}) as Record<string, unknown>;
+  const set = (key: string, value: unknown) => store.set('audiobooks', key, value);
+
+  return (
+    <div id="audiobook-seeding-goals">
+      <Row
+        field
+        label="Seed until a ratio of"
+        htmlFor="audiobook-seed-ratio"
+        help="Default 0 (seed indefinitely) to protect private audiobook trackers with strict hit-and-run rules."
+        more={SEED_MORE}
+      >
+        <DraftNumber
+          store={store}
+          id="audiobook-seed-ratio"
+          min="0"
+          step="0.1"
+          placeholder="0"
+          value={text(ab.seed_ratio_goal ?? 0)}
+          save={(raw) => set('seed_ratio_goal', float(raw, 0))}
+        />
+      </Row>
+      <Row field sub label="Or hours seeded" htmlFor="audiobook-seed-hours">
+        <DraftNumber
+          store={store}
+          id="audiobook-seed-hours"
+          unit="hours"
+          min="0"
+          step="1"
+          placeholder="0"
+          value={text(ab.seed_time_goal_hours ?? 0)}
+          save={(raw) => set('seed_time_goal_hours', integer(raw, 0))}
+        />
+      </Row>
+      <Row sub label="Also delete the client's copy" htmlFor="audiobook-seed-remove-data">
+        <Switch
+          id="audiobook-seed-remove-data"
+          checked={ab.seed_remove_data !== false}
+          onChange={(event) => set('seed_remove_data', event.target.checked)}
+        />
+      </Row>
+      <Row field sub label="Enforced by" htmlFor="audiobook-seed-mode">
+        <Select
+          id="audiobook-seed-mode"
+          value={str(ab.seed_mode, 'soulsync')}
+          onChange={(event) => set('seed_mode', event.target.value || 'soulsync')}
+          options={SEED_MODES}
+        />
+      </Row>
+    </div>
+  );
+}
+
+/** Audiobook Usenet post-import cleanup (#2415) */
+export function AudiobookUsenetPolicy({ store }: { store: SettingsStore }) {
+  const settings = useSettings(store);
+  const ab = (settings.audiobooks || {}) as Record<string, unknown>;
+  const set = (key: string, value: unknown) => store.set('audiobooks', key, value);
+
+  return (
+    <Row
+      field
+      id="audiobook-usenet-remove-completed-group"
+      label="When a book has imported"
+      htmlFor="audiobook-usenet-remove-completed"
+      help="Audiobooks are copied into your library on import. Leave this off to keep jobs in your client, or clean them up once imported cleanly."
+    >
+      <Select
+        id="audiobook-usenet-remove-completed"
+        value={str(ab.usenet_remove_completed, 'off')}
+        onChange={(event) => set('usenet_remove_completed', event.target.value || 'off')}
+        options={USENET_REMOVE}
+      />
+    </Row>
   );
 }
 
@@ -677,6 +958,19 @@ export function UsenetPanel({
     <Panel id="usenet-client-settings-container">
       <StatusDot id="usenet-client-status-dot" dot={dot} />
       <SheetGroup title="Connection" />
+      <SheetField
+        label="Name"
+        htmlFor="usenet-client-name"
+        help="Optional descriptive name for your default usenet client, such as Main SABnzbd."
+      >
+        <TextField
+          full
+          id="usenet-client-name"
+          placeholder="Default usenet client"
+          value={str(u.name)}
+          onChange={(event) => set('name', event.target.value)}
+        />
+      </SheetField>
       <SheetField
         label="Client"
         htmlFor="usenet-client-type"
@@ -745,66 +1039,49 @@ export function UsenetPanel({
           onChange={(value) => set('password', value)}
         />
       </SheetField>
-      <More count={1} names="category">
-        <SheetField
-          label="Category or label"
-          htmlFor="usenet-client-category"
-          help="SoulSync tags every NZB with this category, so it lands in a predictable post-processing folder."
-        >
-          <CategoryInput
-            id="usenet-client-category"
-            store={store}
-            value={str(u.category, 'soulsync')}
-            save={(value) => set('category', value)}
-          />
-        </SheetField>
-      </More>
 
-      <SheetGroup title="For music" />
-      <Row
-        stack
-        id="music-usenet-remove-completed-group"
-        label="When a download has imported"
-        htmlFor="music-usenet-remove-completed"
-        help="Music grabs copy the audio out, so without this the whole release stays in your client's completed folder. Only downloads SoulSync has imported are touched: an album goes once every track in it imported, and a failed or unmatched download stays for you."
+      <SheetGroup title="Where it puts things" />
+      <SheetField
+        label="Category or label"
+        htmlFor="usenet-client-category"
+        help="Default category for NZBs unless a library overrides it in Library Downloads."
       >
-        <Select
-          id="music-usenet-remove-completed"
-          value={str(u.remove_completed, 'off')}
-          onChange={(event) => set('remove_completed', event.target.value || 'off')}
-          options={USENET_REMOVE}
+        <CategoryInput
+          id="usenet-client-category"
+          store={store}
+          value={str(u.category, 'soulsync')}
+          save={(value) => set('category', value)}
         />
-      </Row>
-      <More count={1} names="where SoulSync reads finished downloads">
-        <SheetField
-          label="Completed downloads folder, as SoulSync sees it (optional)"
-          htmlFor="usenet-download-path"
-          help="Where SoulSync reads finished NZB downloads, in its own (container) path."
-          more={
-            <>
-              Where <strong>SoulSync</strong> can read finished NZB downloads, in its own
-              in-container path. Set it when SABnzbd or NZBGet writes that category to a folder (
-              <code>/data/downloads/music</code>) mounted here at a different path. SoulSync finds
-              the release by name under this folder. Blank uses the Soulseek download folder and the
-              music library folder.
-            </>
+      </SheetField>
+      <SheetField
+        label="Completed downloads folder, as SoulSync sees it (optional)"
+        htmlFor="usenet-download-path"
+        help="Where SoulSync reads finished NZB downloads in its own container path when different from the client's path."
+        more={
+          <>
+            Where <strong>SoulSync</strong> can read finished NZB downloads, in its own in-container
+            path. Set it when SABnzbd or NZBGet writes that category to a folder (
+            <code>/data/downloads/music</code>) mounted here at a different path. SoulSync finds the
+            release by name under this folder. Blank uses the Soulseek download folder and the music
+            library folder.
+          </>
+        }
+      >
+        <TextField
+          full
+          mono
+          id="usenet-download-path"
+          placeholder="leave blank for the shared-volume default"
+          value={str(d.usenet_download_path)}
+          onChange={(event) =>
+            store.set('download_source', 'usenet_download_path', event.target.value)
           }
-        >
-          <TextField
-            full
-            mono
-            id="usenet-download-path"
-            placeholder="leave blank for the shared-volume default"
-            value={str(d.usenet_download_path)}
-            onChange={(event) =>
-              store.set('download_source', 'usenet_download_path', event.target.value)
-            }
-          />
-        </SheetField>
-      </More>
-
-      <SheetGroup title="For video" />
-      <VideoUsenetBlocks />
+        />
+      </SheetField>
+      <FieldNote>
+        Post-import cleanup rules live under <strong>Policies</strong>. Per-library categories and
+        paths live under <strong>Library Downloads</strong>.
+      </FieldNote>
     </Panel>
   );
 }
@@ -1183,6 +1460,14 @@ export function YoutubePanel({
 /** the panels of the last slots in #source-config-home, by part */
 export function MoreSourcePanels({ store, part, opened, active }: SettingsTabProps) {
   if (part === 'youtube') return <YoutubePanel store={store} opened={opened} active={active} />;
+  if (part === 'torrent-usenet') {
+    return (
+      <>
+        <TorrentPanel store={store} />
+        <UsenetPanel store={store} />
+      </>
+    );
+  }
   if (part === 'prowlarr-torrent-usenet') {
     return (
       <>
@@ -1195,4 +1480,4 @@ export function MoreSourcePanels({ store, part, opened, active }: SettingsTabPro
   return null;
 }
 
-export const MORE_SOURCE_PARTS = ['youtube', 'prowlarr-torrent-usenet'];
+export const MORE_SOURCE_PARTS = ['youtube', 'torrent-usenet', 'prowlarr-torrent-usenet'];

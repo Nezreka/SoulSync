@@ -858,12 +858,14 @@ class ConfigManager:
             # torrent download plugin. ``type`` picks which adapter to
             # instantiate (qbittorrent | transmission | deluge).
             "torrent_client": {
+                "name": "",
                 "type": "qbittorrent",
                 "url": "",
                 "username": "",
                 "password": "",
                 "category": "soulsync",
                 "save_path": "",
+                "completed_path": "",
                 # #2265: Optional additional named torrent client profiles and
                 # per-library assignments (e.g. audiobooks / 4K Movies -> Deluge).
                 # Any library without an assignment uses the global client above.
@@ -892,12 +894,14 @@ class ConfigManager:
             # picks the adapter (sabnzbd | nzbget). SABnzbd uses an
             # API key; NZBGet uses username + password.
             "usenet_client": {
+                "name": "",
                 "type": "sabnzbd",
                 "url": "",
                 "api_key": "",
                 "username": "",
                 "password": "",
                 "category": "soulsync",
+                "completed_path": "",
                 "acquisition_monitor_interval_seconds": 15,
                 # Remove Completed: what happens to a music usenet job once it
                 # has imported -- "off" (default, leave it in the client),
@@ -1282,6 +1286,14 @@ class ConfigManager:
                 # music release by anything watching the music category.
                 "torrent_category": "audiobooks",
                 "usenet_category": "audiobooks",
+                # Audiobook seeding & post-import retention policies (#2415).
+                # Default 0 / off so private trackers (e.g. MAM) seed indefinitely
+                # unless the admin explicitly sets goals.
+                "seed_ratio_goal": 0,
+                "seed_time_goal_hours": 0,
+                "seed_remove_data": True,
+                "seed_mode": "soulsync",
+                "usenet_remove_completed": "off",
                 # How much of the runtime Audible publishes has to be on disk before a
                 # book is filed. A client says "complete" when the files it was ASKED
                 # for finished, which is not the same as the book being whole.
