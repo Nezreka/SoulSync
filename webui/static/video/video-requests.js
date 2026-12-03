@@ -24,7 +24,13 @@
     'use strict';
 
     var PAGE_ID = 'video-requests';
-    var state = { loaded: false, rows: [], tab: 'pending', quota: null, quotas: null, moderator: false, seeAll: false };
+    var state = {
+        loaded: false, rows: [], tab: 'pending', quota: null, quotas: null,
+        moderator: false, seeAll: false,
+        sort: 'requested_desc',
+        filters: { requester: '', kind: '', library: '', quality: '' },
+        expanded: {}
+    };
 
     function $(s) { return document.querySelector(s); }
     function esc(s) {
@@ -444,7 +450,106 @@
         return !!(q && Number(q.limit) > 0 && (Number(q.remaining) || 0) <= 0);
     }
 
-    // one group per title per bucket, newest ask first inside the group
+    // ── time + avatar + source formatting (#2416) ──────────────────────────
+    function parseServerTime(value) {
+        if (!value) return null;
+        var s = String(value).trim();
+        if (!s) return null;
+        var iso = /[zZ]|[+-]\d\d:?\d\d$/.test(s) ? s : s.replace(' ', 'T') + 'Z';
+        var ms = Date.parse(iso);
+        return isFinite(ms) ? ms : null;
+    }
+
+    function relativeTime(value, now) {
+        var ms = parseServerTime(value);
+        if (ms === null) return '';
+        var ref = now || Date.now();
+        var secs = Math.max(0, Math.round((ref - ms) / 1000));
+        if (secs < 60) return 'just now';
+        var mins = Math.round(secs / 60);
+        if (mins < 60) return mins + ' min ago';
+        var hours = Math.round(mins / 60);
+        if (hours < 24) return hours + ' hour' + (hours === 1 ? '' : 's') + ' ago';
+        var days = Math.round(hours / 24);
+        if (days < 30) return days + ' day' + (days === 1 ? '' : 's') + ' ago';
+        var months = Math.round(days / 30);
+        if (months < 12) return months + ' month' + (months === 1 ? '' : 's') + ' ago';
+        var years = Math.round(months / 12);
+        return years + ' year' + (years === 1 ? '' : 's') + ' ago';
+    }
+
+    function exactTime(value) {
+        var ms = parseServerTime(value);
+        if (ms === null) return '';
+        try {
+            return new Date(ms).toLocaleString(undefined, {
+                year: 'numeric', month: 'short', day: 'numeric',
+                hour: 'numeric', minute: '2-digit'
+            });
+        } catch (e) {
+            return new Date(ms).toISOString();
+        }
+    }
+
+    function timeTag(value, fallback) {
+        var rel = relativeTime(value);
+        if (!rel) return '<span class="vreq-muted">' + esc(fallback || '—') + '</span>';
+        var exact = exactTime(value);
+        var ms = parseServerTime(value);
+        var iso = ms !== null ? new Date(ms).toISOString() : '';
+        return '<time class="vreq-time" datetime="' + esc(iso) + '" title="' + esc(exact) + '">' + esc(rel) + '</time>';
+    }
+
+    function initialsOf(name) {
+        var s = String(name || '').trim();
+        if (!s) return '?';
+        var parts = s.split(/\s+/);
+        if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+        return s.slice(0, 1).toUpperCase();
+    }
+
+    function safeAvatarUrl(url) {
+        var s = String(url || '').trim();
+        if (!s) return '';
+        if (s.indexOf('/') === 0 || /^https?:\/\//i.test(s) || /^data:image\//i.test(s)) return s;
+        return '';
+    }
+
+    function avatarHtml(name, avatarUrl, avatarColor, isSystem) {
+        if (isSystem || name === 'System') {
+            return '<span class="vreq-avatar vreq-avatar--sys" aria-hidden="true">' +
+                '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+                '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span>';
+        }
+        var url = safeAvatarUrl(avatarUrl);
+        var bg = /^#[0-9a-f]{3,8}$/i.test(String(avatarColor || '')) ? avatarColor : '#4f46e5';
+        var init = esc(initialsOf(name));
+        if (url) {
+            return '<span class="vreq-avatar" style="background:' + esc(bg) + '" aria-hidden="true">' +
+                '<img src="' + esc(url) + '" alt="" loading="lazy" onerror="this.remove()">' +
+                '<span class="vreq-avatar-init">' + init + '</span></span>';
+        }
+        return '<span class="vreq-avatar" style="background:' + esc(bg) + '" aria-hidden="true">' +
+            '<span class="vreq-avatar-init">' + init + '</span></span>';
+    }
+
+    var SOURCE_ICON = '<svg class="vreq-src-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>';
+    var HISTORY_ICON = '<svg class="vreq-hist-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>';
+    var CHEVRON_ICON = '<svg class="vreq-hist-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+
+    function sourceLabelOf(src) {
+        var s = String(src || 'soulsync').toLowerCase();
+        if (s === 'seerr') return 'Seerr';
+        if (s === 'soulsync') return 'SoulSync';
+        return s.charAt(0).toUpperCase() + s.slice(1);
+    }
+
+    function kindDisplay(kind) {
+        return kind === 'movie' ? 'Movie' : kind === 'show' ? 'TV Show'
+            : kind === 'episode' ? 'Episode' : kind === 'youtube' ? 'YouTube' : 'TV Show';
+    }
+
+    // one group per title per bucket, preserving every individual requester + timeline (#2416)
     function groupRows(rows) {
         var byKey = {}, order = [];
         rows.forEach(function (r) {
@@ -452,23 +557,157 @@
             var key = bucket + ':' + rowKey(r);
             var g = byKey[key];
             if (!g) {
-                g = byKey[key] = { key: key, bucket: bucket, kind: r.kind, tmdb_id: r.tmdb_id,
+                g = byKey[key] = {
+                    key: key, bucket: bucket, kind: r.kind, tmdb_id: r.tmdb_id,
                     title: r.title, year: r.year, poster_url: r.poster_url, monitor: r.monitor,
                     quality_profile_id: r.quality_profile_id || null,
+                    quality_profile_name: r.quality_profile_name || '',
+                    target_library_id: r.target_library_id || null,
+                    target_library_name: r.target_library_name || '',
                     season_number: r.season_number, episode_number: r.episode_number,
                     youtube_id: r.youtube_id, channel_youtube_id: r.channel_youtube_id,
                     channel_title: r.channel_title,
-                    admin_response: r.admin_response, lead: r, rows: [] };
+                    admin_response: r.admin_response,
+                    created_at: r.created_at || null,
+                    resolved_at: r.resolved_at || null,
+                    available_at: r.available_at || null,
+                    approved_by_name: r.approved_by_name || null,
+                    approved_by_avatar_url: r.approved_by_avatar_url || null,
+                    approved_by_avatar_color: r.approved_by_avatar_color || null,
+                    last_modified_at: r.last_modified_at || null,
+                    last_modified_by_name: r.last_modified_by_name || null,
+                    last_modified_by_avatar_url: r.last_modified_by_avatar_url || null,
+                    last_modified_by_avatar_color: r.last_modified_by_avatar_color || null,
+                    requested_seasons: [],
+                    sources: [],
+                    requesters: [],
+                    history: [],
+                    lead: r, rows: []
+                };
                 order.push(g);
             }
             g.rows.push(r);
-            // every row of a title shares its progress; keep one that carries it
             if (!g.lead.state && r.state) g.lead = r;
-            // held for a release pick (#2199): any asker's row says so
             if (r.awaiting_selection) g.held = true;
             if (!g.quality_profile_id && r.quality_profile_id) g.quality_profile_id = r.quality_profile_id;
+            if (!g.quality_profile_name && r.quality_profile_name) g.quality_profile_name = r.quality_profile_name;
+            if (!g.target_library_name && r.target_library_name) {
+                g.target_library_name = r.target_library_name;
+                g.target_library_id = r.target_library_id || null;
+            }
             if (!g.poster_url && r.poster_url) g.poster_url = r.poster_url;
             if (!g.admin_response && r.admin_response) g.admin_response = r.admin_response;
+
+            // Earliest created_at across consolidated requests
+            var rCreatedMs = parseServerTime(r.created_at);
+            var gCreatedMs = parseServerTime(g.created_at);
+            if (rCreatedMs !== null && (gCreatedMs === null || rCreatedMs < gCreatedMs)) {
+                g.created_at = r.created_at;
+            }
+            // Latest last_modified_at across consolidated requests
+            var rModMs = parseServerTime(r.last_modified_at);
+            var gModMs = parseServerTime(g.last_modified_at);
+            if (rModMs !== null && (gModMs === null || rModMs > gModMs)) {
+                g.last_modified_at = r.last_modified_at;
+                g.last_modified_by_name = r.last_modified_by_name || g.last_modified_by_name;
+                g.last_modified_by_avatar_url = r.last_modified_by_avatar_url || null;
+                g.last_modified_by_avatar_color = r.last_modified_by_avatar_color || null;
+            }
+            if (!g.resolved_at && r.resolved_at) g.resolved_at = r.resolved_at;
+            if (!g.approved_by_name && r.approved_by_name) {
+                g.approved_by_name = r.approved_by_name;
+                g.approved_by_avatar_url = r.approved_by_avatar_url || null;
+                g.approved_by_avatar_color = r.approved_by_avatar_color || null;
+            }
+            // Sources
+            var src = String(r.source || 'soulsync').toLowerCase();
+            if (g.sources.indexOf(src) === -1) g.sources.push(src);
+            // Specific seasons union
+            if (Array.isArray(r.requested_seasons)) {
+                r.requested_seasons.forEach(function (sn) {
+                    var n = Number(sn);
+                    if (isFinite(n) && n >= 0 && g.requested_seasons.indexOf(n) === -1) {
+                        g.requested_seasons.push(n);
+                    }
+                });
+            }
+            // Individual requester entry retained for consolidated multi-user cards
+            g.requesters.push({
+                id: r.id,
+                profile_id: r.profile_id,
+                name: r.requester_name || 'Someone',
+                avatar_url: r.requester_avatar_url || null,
+                avatar_color: r.requester_avatar_color || '#6366f1',
+                created_at: r.created_at || null,
+                source: src,
+                source_label: r.source_label || sourceLabelOf(src),
+                note: r.note || null,
+                requested_seasons: Array.isArray(r.requested_seasons) ? r.requested_seasons : null,
+                monitor: r.monitor || null
+            });
+        });
+
+        // Finalize per-group ordering, seasons, and merged history timeline
+        order.forEach(function (g) {
+            g.requested_seasons.sort(function (a, b) { return a - b; });
+            g.requesters.sort(function (a, b) {
+                return (parseServerTime(a.created_at) || 0) - (parseServerTime(b.created_at) || 0);
+            });
+            var seenEv = {}, merged = [];
+            g.rows.forEach(function (r) {
+                var evs = Array.isArray(r.history) ? r.history : [];
+                if (!evs.length && r.created_at) {
+                    evs = [{
+                        event_type: 'submitted',
+                        actor_id: r.profile_id,
+                        actor_name: r.requester_name || 'Someone',
+                        actor_avatar_url: r.requester_avatar_url || null,
+                        actor_avatar_color: r.requester_avatar_color || '#6366f1',
+                        source: r.source || 'soulsync',
+                        details: r.note || null,
+                        created_at: r.created_at
+                    }];
+                    if ((r.status === 'approved' || r.status === 'denied') && r.resolved_at) {
+                        evs.push({
+                            event_type: r.status === 'approved' ? 'approved' : 'declined',
+                            actor_id: r.resolved_by,
+                            actor_name: r.approved_by_name || 'Admin',
+                            actor_avatar_url: r.approved_by_avatar_url || null,
+                            actor_avatar_color: r.approved_by_avatar_color || null,
+                            source: 'soulsync',
+                            details: r.admin_response || null,
+                            created_at: r.resolved_at
+                        });
+                    }
+                    if (r.available_at) {
+                        evs.push({
+                            event_type: 'available',
+                            actor_id: null,
+                            actor_name: 'System',
+                            source: 'system',
+                            details: g.target_library_name ? 'Available in ' + g.target_library_name : 'Arrived in library',
+                            created_at: r.available_at
+                        });
+                    }
+                }
+                evs.forEach(function (ev) {
+                    // Keep every requester's own submitted event; dedupe shared group events (approved/declined/download_started/available)
+                    var key = ev.event_type === 'submitted'
+                        ? ('sub:' + r.id + ':' + (ev.actor_id || '') + ':' + (ev.created_at || ''))
+                        : (ev.event_type + ':' + (ev.actor_name || '') + ':' + (ev.created_at || '') + ':' + (ev.details || ''));
+                    if (seenEv[key]) return;
+                    seenEv[key] = 1;
+                    merged.push(ev);
+                });
+            });
+            var evRank = { submitted: 0, approved: 1, declined: 1, modified: 2, download_started: 3, available: 4 };
+            merged.sort(function (a, b) {
+                var ta = parseServerTime(a.created_at) || 0;
+                var tb = parseServerTime(b.created_at) || 0;
+                if (ta !== tb) return ta - tb;
+                return (evRank[a.event_type] || 5) - (evRank[b.event_type] || 5);
+            });
+            g.history = merged;
         });
         return order;
     }
@@ -542,12 +781,74 @@
         { id: 'all', label: 'All' }
     ];
 
+    function effectiveQuality(g) {
+        return g.quality_profile_name || qualityName(profilesCache.list, g.quality_profile_id) ||
+            (g.kind === 'youtube' ? 'YouTube' : 'Default');
+    }
+
+    function effectiveLibrary(g) {
+        if (g.target_library_name) return g.target_library_name;
+        if (g.kind === 'youtube') return 'YouTube';
+        return g.kind === 'movie' ? 'Movies' : 'TV Shows';
+    }
+
+    function hasActiveFilters() {
+        var f = state.filters || {};
+        return !!(f.requester || f.kind || f.library || f.quality);
+    }
+
+    var STATUS_SORT_RANK = { pending: 0, held: 1, partial: 2, onway: 3, failed: 4, available: 5, denied: 6 };
+
     function visibleGroups(groups) {
-        if (state.tab === 'all') return groups;
-        return groups.filter(function (g) { return g.bucket === state.tab; });
+        var f = state.filters || {};
+        var list = state.tab === 'all'
+            ? groups.slice()
+            : groups.filter(function (g) { return g.bucket === state.tab; });
+        if (f.requester) {
+            list = list.filter(function (g) {
+                return g.requesters.some(function (rq) { return rq.name === f.requester; });
+            });
+        }
+        if (f.kind) {
+            list = list.filter(function (g) { return g.kind === f.kind; });
+        }
+        if (f.library) {
+            list = list.filter(function (g) { return effectiveLibrary(g) === f.library; });
+        }
+        if (f.quality) {
+            list = list.filter(function (g) { return effectiveQuality(g) === f.quality; });
+        }
+        var sort = state.sort || 'requested_desc';
+        list.sort(function (a, b) {
+            if (sort === 'requested_asc') {
+                return (parseServerTime(a.created_at) || 0) - (parseServerTime(b.created_at) || 0);
+            }
+            if (sort === 'modified_desc') {
+                var ma = parseServerTime(a.last_modified_at || a.resolved_at || a.created_at) || 0;
+                var mb = parseServerTime(b.last_modified_at || b.resolved_at || b.created_at) || 0;
+                return mb - ma;
+            }
+            if (sort === 'requester_asc') {
+                var ra = (a.requesters[0] && a.requesters[0].name) || '';
+                var rb = (b.requesters[0] && b.requesters[0].name) || '';
+                return ra.localeCompare(rb) || ((parseServerTime(b.created_at) || 0) - (parseServerTime(a.created_at) || 0));
+            }
+            if (sort === 'status_asc') {
+                var sa = STATUS_SORT_RANK[requestStatus(a.lead).tone] ?? 9;
+                var sb = STATUS_SORT_RANK[requestStatus(b.lead).tone] ?? 9;
+                if (sa !== sb) return sa - sb;
+                return (parseServerTime(b.created_at) || 0) - (parseServerTime(a.created_at) || 0);
+            }
+            // default: requested_desc (newest first)
+            return (parseServerTime(b.created_at) || 0) - (parseServerTime(a.created_at) || 0);
+        });
+        return list;
     }
 
     function emptyText() {
+        if (hasActiveFilters()) {
+            return 'No requests match the current filters.';
+        }
         if (state.tab === 'pending') {
             return decider()
                 ? 'Nothing waiting. When someone asks for a movie or show, it lands here.'
@@ -560,14 +861,102 @@
     }
 
     // ── render ──────────────────────────────────────────────────────────────
+    function seasonsHtml(g) {
+        if (g.kind === 'episode' && g.season_number != null && g.episode_number != null) {
+            return '<div class="vreq-seasons"><span class="vreq-seasons-lbl">Episode</span>' +
+                '<span class="vreq-season-pill">S' + String(g.season_number).padStart(2, '0') +
+                'E' + String(g.episode_number).padStart(2, '0') + '</span></div>';
+        }
+        if (g.kind !== 'show') return '';
+        if (g.requested_seasons && g.requested_seasons.length) {
+            return '<div class="vreq-seasons"><span class="vreq-seasons-lbl">Seasons</span>' +
+                g.requested_seasons.map(function (s) {
+                    return '<span class="vreq-season-pill">' + esc(s === 0 ? 'Specials' : String(s)) + '</span>';
+                }).join('') + '</div>';
+        }
+        var label = MONITOR_LABELS[g.monitor];
+        if (!label) return '';
+        return '<div class="vreq-seasons"><span class="vreq-seasons-txt">' + esc(label) + '</span></div>';
+    }
+
+    function requestersHtml(g) {
+        var canSeeNames = isAdmin() || state.seeAll;
+        var me = profileId();
+        var list = g.requesters || [];
+        if (!canSeeNames || list.length <= 1) {
+            var r0 = list[0];
+            var display = !canSeeNames ? 'You' : (r0 && r0.name) || 'Someone';
+            return '<span class="vreq-person">' +
+                avatarHtml(display, r0 && r0.avatar_url, r0 && r0.avatar_color, false) +
+                '<span class="vreq-person-name">' + esc(display) + '</span></span>';
+        }
+        // Multiple requesters consolidated on one media card: retain every individual requester + date
+        return '<div class="vreq-requesters">' + list.map(function (rq) {
+            var isMe = me != null && Number(rq.profile_id) === Number(me);
+            var label = isMe ? rq.name + ' (You)' : rq.name;
+            var dateBit = rq.created_at ? '<span class="vreq-req-chip-at">' + timeTag(rq.created_at) + '</span>' : '';
+            var srcBit = rq.source === 'seerr' ? '<span class="vreq-req-chip-src">Seerr</span>' : '';
+            return '<span class="vreq-req-chip">' +
+                avatarHtml(rq.name, rq.avatar_url, rq.avatar_color, false) +
+                '<span class="vreq-req-chip-name">' + esc(label) + '</span>' +
+                dateBit + srcBit + '</span>';
+        }).join('') + '</div>';
+    }
+
+    function sourcesHtml(g) {
+        var srcs = (g.sources && g.sources.length) ? g.sources : ['soulsync'];
+        return '<span class="vreq-sources">' + srcs.map(function (s) {
+            var lbl = sourceLabelOf(s);
+            var ext = s !== 'soulsync';
+            return '<span class="vreq-source' + (ext ? ' vreq-source--ext' : '') + '">' +
+                (ext ? SOURCE_ICON : '') + esc(lbl) + '</span>';
+        }).join('') + '</span>';
+    }
+
+    var EVENT_LABELS = {
+        submitted: 'Request submitted',
+        approved: 'Request approved',
+        declined: 'Request declined',
+        modified: 'Request updated',
+        download_started: 'Download initiated',
+        available: 'Available in library'
+    };
+
+    function historyPanelHtml(g, open) {
+        var evs = g.history || [];
+        if (!open) return '';
+        if (!evs.length) {
+            return '<div class="vreq-history-panel" data-vreq-history-panel><div class="vreq-history-empty">No history events recorded yet.</div></div>';
+        }
+        return '<div class="vreq-history-panel" data-vreq-history-panel><ol class="vreq-timeline">' +
+            evs.map(function (ev) {
+                var type = String(ev.event_type || 'modified');
+                var label = EVENT_LABELS[type] || 'Event';
+                var actor = ev.actor_name || (type === 'available' || type === 'download_started' ? 'System' : '');
+                var isSys = !ev.actor_id && (actor === 'System' || ev.source === 'system');
+                var srcBadge = (type === 'submitted' && ev.source && ev.source !== 'soulsync')
+                    ? ' <span class="vreq-tl-src">via ' + esc(sourceLabelOf(ev.source)) + '</span>' : '';
+                return '<li class="vreq-tl-item vreq-tl-item--' + esc(type) + '">' +
+                    '<span class="vreq-tl-dot" aria-hidden="true"></span>' +
+                    '<div class="vreq-tl-body">' +
+                        '<div class="vreq-tl-top">' +
+                            '<span class="vreq-tl-title">' + esc(label) + srcBadge + '</span>' +
+                            '<span class="vreq-tl-when">' + timeTag(ev.created_at) + '</span>' +
+                        '</div>' +
+                        (actor ? '<div class="vreq-tl-actor">' +
+                            avatarHtml(actor, ev.actor_avatar_url, ev.actor_avatar_color, isSys) +
+                            '<span>' + esc(actor) + '</span></div>' : '') +
+                        (ev.details ? '<div class="vreq-tl-detail">' + esc(ev.details) + '</div>' : '') +
+                    '</div></li>';
+            }).join('') +
+        '</ol></div>';
+    }
+
     function row(g) {
         var poster = g.poster_url
             ? '<img class="vreq-poster" src="' + esc(g.poster_url) + '" alt="" loading="lazy" onerror="this.style.visibility=\'hidden\'">'
             : '<div class="vreq-poster vreq-poster--ph">' + (g.kind === 'movie' ? '🎬' : g.kind === 'youtube' ? '▶️' : '📺') + '</div>';
-        var sub = [g.year];
-        if (g.kind === 'show' && MONITOR_LABELS[g.monitor]) sub.push(MONITOR_LABELS[g.monitor]);
-        sub.push(qualityName(profilesCache.list, g.quality_profile_id));
-        sub = sub.filter(Boolean).join(' · ');
+        var headerMeta = [g.year, kindDisplay(g.kind)].filter(Boolean).join(' · ');
         var st = requestStatus(g.lead);
         var pct = progressPct(g.lead);
         var bar = pct == null ? ''
@@ -587,26 +976,106 @@
                 ? '<a class="vreq-btn vreq-btn--primary" href="/requests?tab=pick" data-vreq-pick-tab>Pick releases</a>'
                 : '<button class="vreq-btn vreq-btn--primary" type="button" data-vreq-pick="' + esc(g.key) + '">Pick release</button>';
         }
-        return '<div class="vreq-row" data-vreq-row="' + esc(g.key) + '">' + poster +
-            '<div class="vreq-main">' +
-                '<div class="vreq-title"><span class="vreq-title-t">' + esc(g.title) + '</span>' +
-                    '<span class="vreq-kind">' + esc(kindLabel(g.kind)) + '</span></div>' +
-                (sub ? '<div class="vreq-sub">' + esc(sub) + '</div>' : '') +
-                bar +
-                '<div class="vreq-who">' + esc(whoAsked(g)) + '</div>' +
-                notes +
-                (g.bucket === 'denied' && g.admin_response
-                    ? '<div class="vreq-note vreq-note--admin">“' + esc(g.admin_response) + '”</div>' : '') +
+
+        // Metadata grid fields (#2416)
+        var resolved = g.bucket !== 'pending';
+        var decisionVerb = g.bucket === 'denied' ? 'Declined' : 'Approved';
+        var decisionBlock = '';
+        if (resolved && (g.approved_by_name || g.resolved_at)) {
+            var deciderName = g.approved_by_name || 'Admin';
+            decisionBlock =
+                '<div class="vreq-field"><div class="vreq-field-lbl">' + decisionVerb + ' by</div>' +
+                    '<div class="vreq-field-val"><span class="vreq-person">' +
+                        avatarHtml(deciderName, g.approved_by_avatar_url, g.approved_by_avatar_color, deciderName === 'System' || deciderName === 'Auto-approval') +
+                        '<span class="vreq-person-name">' + esc(deciderName) + '</span></span></div></div>' +
+                '<div class="vreq-field"><div class="vreq-field-lbl">' + decisionVerb + ' on</div>' +
+                    '<div class="vreq-field-val">' + timeTag(g.resolved_at) + '</div></div>';
+        }
+        var lastModHtml = g.last_modified_at
+            ? '<span class="vreq-lastmod">' + timeTag(g.last_modified_at) +
+              (g.last_modified_by_name ? ' <span class="vreq-lastmod-by">by ' + esc(g.last_modified_by_name) + '</span>' : '') +
+              '</span>'
+            : '<span class="vreq-muted">Not modified</span>';
+
+        var metaGrid =
+            '<div class="vreq-meta-grid">' +
+                '<div class="vreq-field' + (g.requesters.length > 1 ? ' vreq-field--wide' : '') + '">' +
+                    '<div class="vreq-field-lbl">Requested by' + (g.requesters.length > 1 ? ' (' + g.requesters.length + ')' : '') + '</div>' +
+                    '<div class="vreq-field-val">' + requestersHtml(g) + '</div>' +
+                '</div>' +
+                (g.requesters.length > 1 ? '' :
+                    '<div class="vreq-field"><div class="vreq-field-lbl">Requested on</div>' +
+                        '<div class="vreq-field-val">' + timeTag(g.created_at) + '</div></div>') +
+                decisionBlock +
+                '<div class="vreq-field"><div class="vreq-field-lbl">Target library</div>' +
+                    '<div class="vreq-field-val">' + esc(effectiveLibrary(g)) + '</div></div>' +
+                '<div class="vreq-field"><div class="vreq-field-lbl">Quality profile</div>' +
+                    '<div class="vreq-field-val">' + esc(effectiveQuality(g)) + '</div></div>' +
+                '<div class="vreq-field"><div class="vreq-field-lbl">Request source</div>' +
+                    '<div class="vreq-field-val">' + sourcesHtml(g) + '</div></div>' +
+                '<div class="vreq-field"><div class="vreq-field-lbl">Last modified</div>' +
+                    '<div class="vreq-field-val">' + lastModHtml + '</div></div>' +
+            '</div>';
+
+        var open = !!state.expanded[g.key];
+        var evCount = (g.history && g.history.length) || 0;
+        var footer =
+            '<div class="vreq-card-foot">' +
+                '<button type="button" class="vreq-history-toggle' + (open ? ' is-open' : '') + '" ' +
+                    'data-vreq-history="' + esc(g.key) + '" aria-expanded="' + (open ? 'true' : 'false') + '">' +
+                    '<span class="vreq-history-toggle-l">' + HISTORY_ICON +
+                        '<span>' + (open ? 'Hide request history' : 'View request history') + '</span>' +
+                        (evCount ? '<span class="vreq-history-count">' + evCount + '</span>' : '') +
+                    '</span>' +
+                    CHEVRON_ICON +
+                '</button>' +
+                historyPanelHtml(g, open) +
+            '</div>';
+
+        return '<article class="vreq-row vreq-card" data-vreq-row="' + esc(g.key) + '">' +
+            '<div class="vreq-card-head">' +
+                poster +
+                '<div class="vreq-main">' +
+                    '<div class="vreq-title"><span class="vreq-title-t">' + esc(g.title) + '</span></div>' +
+                    (headerMeta ? '<div class="vreq-sub">' + esc(headerMeta) + '</div>' : '') +
+                    seasonsHtml(g) +
+                    '<div class="vreq-status-row"><span class="vreq-status vreq-status-pill vreq-status--' + st.tone + '">' + esc(st.text) + '</span></div>' +
+                    bar +
+                '</div>' +
+                '<div class="vreq-actions">' +
+                    approve +
+                    '<button class="vreq-more" type="button" data-vreq-more="' + esc(g.key) + '" aria-label="More">⋯</button>' +
+                '</div>' +
             '</div>' +
-            '<div class="vreq-actions">' +
-                '<span class="vreq-status vreq-status--' + st.tone + '">' + esc(st.text) + '</span>' +
-                approve +
-                '<button class="vreq-more" type="button" data-vreq-more="' + esc(g.key) + '" aria-label="More">⋯</button>' +
-            '</div>' +
-        '</div>';
+            metaGrid +
+            (notes ? '<div class="vreq-notes-wrap">' + notes + '</div>' : '') +
+            (g.bucket === 'denied' && g.admin_response
+                ? '<div class="vreq-notes-wrap"><div class="vreq-note vreq-note--admin">“' + esc(g.admin_response) + '”</div></div>' : '') +
+            footer +
+        '</article>';
     }
 
-    function renderToolbar(groups) {
+    function uniqueSorted(arr) {
+        var seen = {}, out = [];
+        arr.forEach(function (v) {
+            if (!v || seen[v]) return;
+            seen[v] = 1;
+            out.push(v);
+        });
+        out.sort(function (a, b) { return a.localeCompare(b); });
+        return out;
+    }
+
+    function selectHtml(attr, label, value, options) {
+        return '<label class="vreq-ctrl"><span class="vreq-ctrl-lbl">' + esc(label) + '</span>' +
+            '<select class="vreq-ctrl-sel" ' + attr + ' aria-label="' + esc(label) + '">' +
+            options.map(function (o) {
+                return '<option value="' + esc(o.value) + '"' + (o.value === value ? ' selected' : '') + '>' +
+                    esc(o.label) + '</option>';
+            }).join('') + '</select></label>';
+    }
+
+    function renderToolbar(groups, shownCount) {
         var host = $('[data-vreq-toolbar]');
         if (!host) return;
         var tabs = TABS.map(function (t) {
@@ -620,7 +1089,62 @@
         var clear = resolved
             ? '<button type="button" class="vreq-clear" data-vreq-clear>Clear history</button>'
             : '';
-        host.innerHTML = '<div class="vreq-tabs" role="tablist">' + tabs + '</div>' + clear;
+
+        // Filter + Sort controls (#2416)
+        var f = state.filters || {};
+        var requesters = uniqueSorted(groups.reduce(function (acc, g) {
+            g.requesters.forEach(function (rq) { acc.push(rq.name); });
+            return acc;
+        }, []));
+        var libraries = uniqueSorted(groups.map(effectiveLibrary));
+        var qualities = uniqueSorted(groups.map(effectiveQuality));
+        var kindsPresent = uniqueSorted(groups.map(function (g) { return g.kind; }));
+
+        var controls = [];
+        if ((isAdmin() || state.seeAll) && requesters.length > 0) {
+            controls.push(selectHtml('data-vreq-filter="requester"', 'Requester', f.requester,
+                [{ value: '', label: 'All requesters' }].concat(requesters.map(function (r) { return { value: r, label: r }; }))));
+        }
+        if (kindsPresent.length > 1 || f.kind) {
+            var kindOpts = [{ value: '', label: 'All types' }];
+            ['movie', 'show', 'episode', 'youtube'].forEach(function (k) {
+                if (kindsPresent.indexOf(k) !== -1 || f.kind === k) {
+                    kindOpts.push({ value: k, label: kindDisplay(k) + (k === 'movie' ? 's' : k === 'show' ? 's' : k === 'episode' ? 's' : '') });
+                }
+            });
+            controls.push(selectHtml('data-vreq-filter="kind"', 'Media type', f.kind, kindOpts));
+        }
+        if (libraries.length > 0) {
+            controls.push(selectHtml('data-vreq-filter="library"', 'Library', f.library,
+                [{ value: '', label: 'All libraries' }].concat(libraries.map(function (l) { return { value: l, label: l }; }))));
+        }
+        if (qualities.length > 0) {
+            controls.push(selectHtml('data-vreq-filter="quality"', 'Quality', f.quality,
+                [{ value: '', label: 'All qualities' }].concat(qualities.map(function (q) { return { value: q, label: q }; }))));
+        }
+        controls.push(selectHtml('data-vreq-sort', 'Sort', state.sort, [
+            { value: 'requested_desc', label: 'Request date (newest)' },
+            { value: 'requested_asc', label: 'Request date (oldest)' },
+            { value: 'modified_desc', label: 'Last modified' },
+            { value: 'requester_asc', label: 'Requester (A–Z)' },
+            { value: 'status_asc', label: 'Status' }
+        ]));
+
+        var tabTotal = state.tab === 'all' ? groups.length
+            : groups.filter(function (g) { return g.bucket === state.tab; }).length;
+        var resetBtn = hasActiveFilters()
+            ? '<button type="button" class="vreq-ctrl-reset" data-vreq-reset-filters>Reset (' + shownCount + '/' + tabTotal + ')</button>'
+            : '';
+
+        host.innerHTML =
+            '<div class="vreq-toolbar-top">' +
+                '<div class="vreq-tabs" role="tablist">' + tabs + '</div>' +
+                clear +
+            '</div>' +
+            (groups.length > 0
+                ? '<div class="vreq-controls" role="region" aria-label="Filter and sort requests">' +
+                    controls.join('') + resetBtn + '</div>'
+                : '');
     }
 
     // "2 of 3 requests left this week", or that they're used up
@@ -698,11 +1222,11 @@
         }
         var groups = groupRows(state.rows);
         state.groups = groups;
+        var shown = visibleGroups(groups);
         renderHead(groups);
-        renderToolbar(groups);
+        renderToolbar(groups, shown.length);
         var host = $('[data-vreq-list]');
         if (!host) return;
-        var shown = visibleGroups(groups);
         host.innerHTML = shown.length
             ? shown.map(row).join('')
             : '<div class="vreq-empty">' + emptyText() + '</div>';
@@ -971,6 +1495,20 @@
                 return;
             }
             if (e.target.closest('[data-vreq-clear]')) { clearResolved(); return; }
+            if (e.target.closest('[data-vreq-reset-filters]')) {
+                state.filters = { requester: '', kind: '', library: '', quality: '' };
+                render();
+                return;
+            }
+            var hist = e.target.closest('[data-vreq-history]');
+            if (hist) {
+                var hk = hist.getAttribute('data-vreq-history');
+                if (hk) {
+                    state.expanded[hk] = !state.expanded[hk];
+                    render();
+                }
+                return;
+            }
             var all = e.target.closest('[data-vreq-approve-all]');
             if (all) { approveAll(all); return; }
             var ap = e.target.closest('[data-vreq-approve]');
@@ -990,6 +1528,22 @@
             if (more) {
                 var mg = findGroup(more.getAttribute('data-vreq-more'));
                 if (mg) openMenu(more, mg);
+            }
+        });
+        page.addEventListener('change', function (e) {
+            var filt = e.target.closest('[data-vreq-filter]');
+            if (filt) {
+                var fk = filt.getAttribute('data-vreq-filter');
+                if (fk && state.filters) {
+                    state.filters[fk] = filt.value || '';
+                    render();
+                }
+                return;
+            }
+            var sort = e.target.closest('[data-vreq-sort]');
+            if (sort) {
+                state.sort = sort.value || 'requested_desc';
+                render();
             }
         });
     }

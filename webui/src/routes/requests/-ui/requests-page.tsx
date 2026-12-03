@@ -46,19 +46,33 @@ import {
 } from '../-requests.api';
 import {
   REQUEST_TABS,
+  type RequestFilters,
+  type RequestSortKey,
+  applyFiltersAndSort,
   buildRequestItems,
   canAnswer,
   countForTab,
   emptyText,
+  exactTime,
   filterRequestItems,
+  itemHistoryEvents,
   itemImage,
   itemKey,
   itemKind,
+  itemLastModifiedAt,
+  itemMeta,
   itemOwner,
+  itemQualityProfile,
+  itemRequestedAt,
+  itemRequesterName,
+  itemSourceLabel,
+  itemTargetLibrary,
   itemTitle,
   itemTracks,
   kindLabel,
+  parseServerTime,
   quotaLine,
+  relativeTime,
   showPickTab,
   statusText,
   subLine,
@@ -135,6 +149,13 @@ export function RequestsPage() {
   const { tab } = Route.useSearch();
   const [declining, setDeclining] = useState<RequestItem | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [sort, setSort] = useState<RequestSortKey>('requested_desc');
+  const [filters, setFilters] = useState<RequestFilters>({
+    requester: '',
+    kind: '',
+    library: '',
+    quality: '',
+  });
   // who may pick a release for a held request: the same people who answer
   const decider = isAdmin || rights.moderate;
 
@@ -176,7 +197,24 @@ export function RequestsPage() {
     () => (listQuery.data ? buildRequestItems(listQuery.data) : []),
     [listQuery.data],
   );
-  const visible = filterRequestItems(items, tab);
+  const tabVisible = useMemo(() => filterRequestItems(items, tab), [items, tab]);
+  const visible = useMemo(
+    () => applyFiltersAndSort(tabVisible, filters, sort),
+    [tabVisible, filters, sort],
+  );
+  const hasFilters = Boolean(
+    filters.requester || filters.kind || filters.library || filters.quality,
+  );
+  const filterOptions = useMemo(() => {
+    const uniq = (arr: string[]) =>
+      [...new Set(arr.filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    return {
+      requesters: uniq(items.map((it) => itemRequesterName(it))),
+      kinds: uniq(items.map((it) => itemKind(it))),
+      libraries: uniq(items.map((it) => itemTargetLibrary(it))),
+      qualities: uniq(items.map((it) => itemQualityProfile(it))),
+    };
+  }, [items]);
 
   const afterChange = () => {
     void invalidateMusicRequests(queryClient);
@@ -458,6 +496,107 @@ export function RequestsPage() {
           ))}
         </div>
 
+        {tab !== 'pick' && items.length > 0 ? (
+          <div className={styles.controls} role="region" aria-label="Filter and sort requests">
+            {showNames && filterOptions.requesters.length > 0 ? (
+              <label className={styles.control}>
+                <span className={styles.controlLabel}>Requester</span>
+                <select
+                  className={styles.controlSelect}
+                  aria-label="Filter by requester"
+                  value={filters.requester}
+                  onChange={(e) => setFilters((f) => ({ ...f, requester: e.target.value }))}
+                >
+                  <option value="">All requesters</option>
+                  {filterOptions.requesters.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+            {filterOptions.kinds.length > 1 || filters.kind ? (
+              <label className={styles.control}>
+                <span className={styles.controlLabel}>Media type</span>
+                <select
+                  className={styles.controlSelect}
+                  aria-label="Filter by media type"
+                  value={filters.kind}
+                  onChange={(e) => setFilters((f) => ({ ...f, kind: e.target.value }))}
+                >
+                  <option value="">All types</option>
+                  {filterOptions.kinds.map((k) => (
+                    <option key={k} value={k}>
+                      {kindLabel(k as ReturnType<typeof itemKind>)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+            {filterOptions.libraries.length > 0 ? (
+              <label className={styles.control}>
+                <span className={styles.controlLabel}>Library</span>
+                <select
+                  className={styles.controlSelect}
+                  aria-label="Filter by library"
+                  value={filters.library}
+                  onChange={(e) => setFilters((f) => ({ ...f, library: e.target.value }))}
+                >
+                  <option value="">All libraries</option>
+                  {filterOptions.libraries.map((lib) => (
+                    <option key={lib} value={lib}>
+                      {lib}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+            {filterOptions.qualities.length > 0 ? (
+              <label className={styles.control}>
+                <span className={styles.controlLabel}>Quality</span>
+                <select
+                  className={styles.controlSelect}
+                  aria-label="Filter by quality profile"
+                  value={filters.quality}
+                  onChange={(e) => setFilters((f) => ({ ...f, quality: e.target.value }))}
+                >
+                  <option value="">All qualities</option>
+                  {filterOptions.qualities.map((q) => (
+                    <option key={q} value={q}>
+                      {q}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+            <label className={styles.control}>
+              <span className={styles.controlLabel}>Sort</span>
+              <select
+                className={styles.controlSelect}
+                aria-label="Sort requests"
+                value={sort}
+                onChange={(e) => setSort(e.target.value as RequestSortKey)}
+              >
+                <option value="requested_desc">Request date (newest)</option>
+                <option value="requested_asc">Request date (oldest)</option>
+                <option value="modified_desc">Last modified</option>
+                <option value="requester_asc">Requester (A–Z)</option>
+                <option value="status_asc">Status</option>
+              </select>
+            </label>
+            {hasFilters ? (
+              <button
+                type="button"
+                className={styles.controlReset}
+                onClick={() => setFilters({ requester: '', kind: '', library: '', quality: '' })}
+              >
+                Reset ({visible.length}/{tabVisible.length})
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
         {isAdmin ? <AccessRequests /> : null}
         {tab === 'pick' && decider ? (
           <PickQueue
@@ -485,7 +624,9 @@ export function RequestsPage() {
           <div className={styles.empty}>Loading…</div>
         ) : visible.length === 0 ? (
           <div className={styles.empty}>
-            {emptyText(tab, isAdmin, listQuery.data?.asksFirst ?? false)}
+            {hasFilters
+              ? 'No requests match the current filters.'
+              : emptyText(tab, isAdmin, listQuery.data?.asksFirst ?? false)}
           </div>
         ) : (
           <ul className={styles.list}>
@@ -532,6 +673,73 @@ export function RequestsPage() {
   );
 }
 
+function UserAvatar({
+  name,
+  avatarUrl,
+  avatarColor,
+  isSystem,
+}: {
+  name: string;
+  avatarUrl?: string | null;
+  avatarColor?: string | null;
+  isSystem?: boolean;
+}) {
+  const [failed, setFailed] = useState(false);
+  if (isSystem || name === 'System') {
+    return (
+      <span className={clsx(styles.avatar, styles.avatarSystem)} aria-hidden="true">
+        ⚙
+      </span>
+    );
+  }
+  const initials =
+    name
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((p) => p[0] || '')
+      .join('')
+      .toUpperCase() || '?';
+  const style =
+    avatarColor && /^#[0-9a-f]{3,8}$/i.test(avatarColor)
+      ? { backgroundColor: avatarColor }
+      : undefined;
+  return (
+    <span className={styles.avatar} style={style} aria-hidden="true">
+      {avatarUrl && !failed ? (
+        <img src={avatarUrl} alt="" loading="lazy" onError={() => setFailed(true)} />
+      ) : (
+        initials
+      )}
+    </span>
+  );
+}
+
+function RelativeTime({ value, fallback = '—' }: { value?: string | null; fallback?: string }) {
+  const rel = relativeTime(value);
+  if (!rel) return <span className={styles.muted}>{fallback}</span>;
+  const exact = exactTime(value);
+  const ms = parseServerTime(value);
+  return (
+    <time
+      className={styles.time}
+      dateTime={ms != null ? new Date(ms).toISOString() : undefined}
+      title={exact || undefined}
+    >
+      {rel}
+    </time>
+  );
+}
+
+const EVENT_LABELS: Record<string, string> = {
+  submitted: 'Request submitted',
+  approved: 'Request approved',
+  declined: 'Request declined',
+  modified: 'Request updated',
+  download_started: 'Download initiated',
+  available: 'Available in library',
+};
+
 function RequestRow({
   busy,
   answer,
@@ -564,6 +772,7 @@ function RequestRow({
   onWithdraw: () => void;
 }) {
   const [showTracks, setShowTracks] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
   const kind = itemKind(item);
   const image = itemImage(item);
@@ -574,6 +783,7 @@ function RequestRow({
   const holdsByDefault = kindForPick != null && modes[kindForPick] === 'manual';
   // withdraw is yours alone, whoever else can see it
   const mine = itemOwner(item) === viewerId;
+  const meta = itemMeta(item);
   const reason =
     item.source === 'history'
       ? item.row.admin_response
@@ -582,139 +792,262 @@ function RequestRow({
         : item.source === 'media-history'
           ? item.media.admin_response
           : null;
+  const requesterDisplay = showNames && !mine ? itemRequesterName(item) : 'You';
+  const requestedAt = itemRequestedAt(item);
+  const lastModAt = itemLastModifiedAt(item);
+  const historyEvents = itemHistoryEvents(item);
+  const decisionVerb = item.status === 'declined' ? 'Declined' : 'Approved';
+  const sourceLabel = itemSourceLabel(item);
 
   return (
     <li className={styles.row} data-status={item.status}>
-      <div className={styles.thumb} aria-hidden="true">
-        {image && !imageFailed ? (
-          <img src={image} alt="" loading="lazy" onError={() => setImageFailed(true)} />
-        ) : (
-          <span className={styles.thumbGlyph}>
-            {kind === 'album'
-              ? '◎'
-              : kind === 'playlist'
-                ? '≡'
-                : kind === 'track'
-                  ? '♪'
-                  : kind === 'audiobook'
-                    ? '▤'
-                    : kind === 'podcast'
-                      ? '◉'
-                      : '▶'}
-          </span>
-        )}
-      </div>
-
-      <div className={styles.main}>
-        <div className={styles.titleLine}>
-          <span className={styles.rowTitle}>{itemTitle(item)}</span>
-          <span className={styles.kind}>{kindLabel(kind)}</span>
+      <div className={styles.rowTop}>
+        <div className={styles.thumb} aria-hidden="true">
+          {image && !imageFailed ? (
+            <img src={image} alt="" loading="lazy" onError={() => setImageFailed(true)} />
+          ) : (
+            <span className={styles.thumbGlyph}>
+              {kind === 'album'
+                ? '◎'
+                : kind === 'playlist'
+                  ? '≡'
+                  : kind === 'track'
+                    ? '♪'
+                    : kind === 'audiobook'
+                      ? '▤'
+                      : kind === 'podcast'
+                        ? '◉'
+                        : '▶'}
+            </span>
+          )}
         </div>
-        {subLine(item) ? <div className={styles.sub}>{subLine(item)}</div> : null}
-        <div className={styles.who}>{whoAsked(item, showNames, Date.now(), viewerId)}</div>
-        {reason ? <div className={styles.reason}>“{reason}”</div> : null}
-        {showTracks && tracks.length > 0 ? (
-          <ol className={styles.tracks}>
-            {tracks.map((t) => (
-              <li key={t.id}>
-                {t.title}
-                {t.artist && kind === 'playlist' ? ` · ${t.artist}` : ''}
-                {/* a playlist's songs can each be answered on their own */}
-                {kind === 'playlist' && pending && answer && tracks.length > 1 ? (
-                  <>
-                    {' '}
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={busy}
-                      aria-label={`Approve ${t.title}`}
-                      onClick={() => onSong(t.id, true)}
+
+        <div className={styles.main}>
+          <div className={styles.titleLine}>
+            <span className={styles.rowTitle}>{itemTitle(item)}</span>
+            <span className={styles.kind}>{kindLabel(kind)}</span>
+          </div>
+          {subLine(item) ? <div className={styles.sub}>{subLine(item)}</div> : null}
+          <div className={styles.who} title={exactTime(requestedAt) || undefined}>
+            <UserAvatar
+              name={requesterDisplay}
+              avatarUrl={meta.requester_avatar_url}
+              avatarColor={meta.requester_avatar_color}
+            />
+            <span>{whoAsked(item, showNames, Date.now(), viewerId)}</span>
+          </div>
+          {reason ? <div className={styles.reason}>“{reason}”</div> : null}
+          {showTracks && tracks.length > 0 ? (
+            <ol className={styles.tracks}>
+              {tracks.map((t) => (
+                <li key={t.id}>
+                  {t.title}
+                  {t.artist && kind === 'playlist' ? ` · ${t.artist}` : ''}
+                  {/* a playlist's songs can each be answered on their own */}
+                  {kind === 'playlist' && pending && answer && tracks.length > 1 ? (
+                    <>
+                      {' '}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={busy}
+                        aria-label={`Approve ${t.title}`}
+                        onClick={() => onSong(t.id, true)}
+                      >
+                        Approve
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={busy}
+                        aria-label={`Decline ${t.title}`}
+                        onClick={() => onSong(t.id, false)}
+                      >
+                        Decline
+                      </Button>
+                    </>
+                  ) : null}
+                </li>
+              ))}
+            </ol>
+          ) : null}
+        </div>
+
+        <div className={styles.side}>
+          <span className={styles.status} data-status={item.status}>
+            {statusText(item)}
+          </span>
+          {answer ? (
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={busy}
+              title={holdsByDefault ? 'Approve, then pick its release' : undefined}
+              onClick={() => onApprove()}
+            >
+              Approve
+            </Button>
+          ) : null}
+          <Menu.Root>
+            <Menu.Trigger className={styles.more} aria-label={`More for ${itemTitle(item)}`}>
+              ⋯
+            </Menu.Trigger>
+            <Menu.Portal>
+              <Menu.Positioner className={styles.menuPositioner} align="end" sideOffset={6}>
+                <Menu.Popup className={styles.menu}>
+                  {tracks.length > 1 ? (
+                    <Menu.Item className={styles.menuItem} onClick={() => setShowTracks((v) => !v)}>
+                      {showTracks ? 'Hide tracks' : `Show ${tracks.length} tracks`}
+                    </Menu.Item>
+                  ) : null}
+                  {alternate ? (
+                    <Menu.Item
+                      className={styles.menuItem}
+                      onClick={() => onApprove(alternate.mode)}
                     >
-                      Approve
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={busy}
-                      aria-label={`Decline ${t.title}`}
-                      onClick={() => onSong(t.id, false)}
+                      {alternate.label}
+                    </Menu.Item>
+                  ) : null}
+                  {item.status === 'awaiting_selection' && onGoPick ? (
+                    <Menu.Item className={styles.menuItem} onClick={onGoPick}>
+                      Pick a release
+                    </Menu.Item>
+                  ) : null}
+                  {answer ? (
+                    <Menu.Item
+                      className={clsx(styles.menuItem, styles.menuDanger)}
+                      onClick={onDecline}
                     >
-                      Decline
-                    </Button>
-                  </>
-                ) : null}
-              </li>
-            ))}
-          </ol>
-        ) : null}
+                      Decline…
+                    </Menu.Item>
+                  ) : null}
+                  {pending && mine ? (
+                    <Menu.Item
+                      className={clsx(styles.menuItem, styles.menuDanger)}
+                      onClick={onWithdraw}
+                    >
+                      Withdraw
+                    </Menu.Item>
+                  ) : null}
+                  {!pending &&
+                  (item.source === 'history' ||
+                    item.source === 'video-history' ||
+                    item.source === 'media-history') ? (
+                    <Menu.Item className={styles.menuItem} onClick={onRemove}>
+                      Remove from history
+                    </Menu.Item>
+                  ) : null}
+                </Menu.Popup>
+              </Menu.Positioner>
+            </Menu.Portal>
+          </Menu.Root>
+        </div>
       </div>
 
-      <div className={styles.side}>
-        <span className={styles.status} data-status={item.status}>
-          {statusText(item)}
-        </span>
-        {answer ? (
-          <Button
-            variant="primary"
-            size="sm"
-            disabled={busy}
-            title={holdsByDefault ? 'Approve, then pick its release' : undefined}
-            onClick={() => onApprove()}
-          >
-            Approve
-          </Button>
+      <div className={styles.metaGrid}>
+        <div className={styles.metaField}>
+          <span className={styles.metaLabel}>Target library</span>
+          <span className={styles.metaValue}>{itemTargetLibrary(item)}</span>
+        </div>
+        <div className={styles.metaField}>
+          <span className={styles.metaLabel}>Quality profile</span>
+          <span className={styles.metaValue}>{itemQualityProfile(item)}</span>
+        </div>
+        {!pending && (meta.approved_by_name || meta.resolved_at) ? (
+          <>
+            <div className={styles.metaField}>
+              <span className={styles.metaLabel}>{decisionVerb} by</span>
+              <span className={styles.metaValue}>
+                <UserAvatar
+                  name={meta.approved_by_name || 'Admin'}
+                  avatarUrl={meta.approved_by_avatar_url}
+                  avatarColor={meta.approved_by_avatar_color}
+                />
+                <span>{meta.approved_by_name || 'Admin'}</span>
+              </span>
+            </div>
+            <div className={styles.metaField}>
+              <span className={styles.metaLabel}>{decisionVerb} on</span>
+              <span className={styles.metaValue}>
+                <RelativeTime value={meta.resolved_at} />
+              </span>
+            </div>
+          </>
         ) : null}
-        <Menu.Root>
-          <Menu.Trigger className={styles.more} aria-label={`More for ${itemTitle(item)}`}>
-            ⋯
-          </Menu.Trigger>
-          <Menu.Portal>
-            <Menu.Positioner className={styles.menuPositioner} align="end" sideOffset={6}>
-              <Menu.Popup className={styles.menu}>
-                {tracks.length > 1 ? (
-                  <Menu.Item className={styles.menuItem} onClick={() => setShowTracks((v) => !v)}>
-                    {showTracks ? 'Hide tracks' : `Show ${tracks.length} tracks`}
-                  </Menu.Item>
+        <div className={styles.metaField}>
+          <span className={styles.metaLabel}>Request source</span>
+          <span className={styles.metaValue}>{sourceLabel}</span>
+        </div>
+        <div className={styles.metaField}>
+          <span className={styles.metaLabel}>Last modified</span>
+          <span className={styles.metaValue}>
+            {lastModAt ? (
+              <>
+                <RelativeTime value={lastModAt} />
+                {meta.last_modified_by_name ? (
+                  <span className={styles.muted}> by {meta.last_modified_by_name}</span>
                 ) : null}
-                {alternate ? (
-                  <Menu.Item className={styles.menuItem} onClick={() => onApprove(alternate.mode)}>
-                    {alternate.label}
-                  </Menu.Item>
-                ) : null}
-                {item.status === 'awaiting_selection' && onGoPick ? (
-                  <Menu.Item className={styles.menuItem} onClick={onGoPick}>
-                    Pick a release
-                  </Menu.Item>
-                ) : null}
-                {answer ? (
-                  <Menu.Item
-                    className={clsx(styles.menuItem, styles.menuDanger)}
-                    onClick={onDecline}
-                  >
-                    Decline…
-                  </Menu.Item>
-                ) : null}
-                {pending && mine ? (
-                  <Menu.Item
-                    className={clsx(styles.menuItem, styles.menuDanger)}
-                    onClick={onWithdraw}
-                  >
-                    Withdraw
-                  </Menu.Item>
-                ) : null}
-                {!pending &&
-                (item.source === 'history' ||
-                  item.source === 'video-history' ||
-                  item.source === 'media-history') ? (
-                  <Menu.Item className={styles.menuItem} onClick={onRemove}>
-                    Remove from history
-                  </Menu.Item>
-                ) : null}
-              </Menu.Popup>
-            </Menu.Positioner>
-          </Menu.Portal>
-        </Menu.Root>
+              </>
+            ) : (
+              <span className={styles.muted}>Not modified</span>
+            )}
+          </span>
+        </div>
       </div>
+
+      {historyEvents.length > 0 ? (
+        <div className={styles.historyFoot}>
+          <button
+            type="button"
+            className={styles.historyToggle}
+            aria-expanded={showHistory}
+            onClick={() => setShowHistory((v) => !v)}
+          >
+            <span>
+              {showHistory ? 'Hide request history' : 'View request history'}{' '}
+              <span className={styles.historyCount}>{historyEvents.length}</span>
+            </span>
+            <span className={styles.historyChevron} aria-hidden="true">
+              {showHistory ? '▴' : '▾'}
+            </span>
+          </button>
+          {showHistory ? (
+            <ol className={styles.timeline}>
+              {historyEvents.map((ev, idx) => (
+                <li
+                  key={`${ev.event_type}-${idx}`}
+                  className={styles.timelineItem}
+                  data-event={ev.event_type}
+                >
+                  <span className={styles.timelineDot} aria-hidden="true" />
+                  <div className={styles.timelineBody}>
+                    <div className={styles.timelineTop}>
+                      <span className={styles.timelineTitle}>
+                        {EVENT_LABELS[ev.event_type] || 'Event'}
+                      </span>
+                      <span className={styles.timelineWhen}>
+                        <RelativeTime value={ev.created_at} />
+                      </span>
+                    </div>
+                    {ev.actor_name ? (
+                      <div className={styles.timelineActor}>
+                        <UserAvatar
+                          name={ev.actor_name}
+                          avatarUrl={ev.actor_avatar_url}
+                          avatarColor={ev.actor_avatar_color}
+                          isSystem={ev.source === 'system'}
+                        />
+                        <span>{ev.actor_name}</span>
+                      </div>
+                    ) : null}
+                    {ev.details ? <div className={styles.timelineDetail}>{ev.details}</div> : null}
+                  </div>
+                </li>
+              ))}
+            </ol>
+          ) : null}
+        </div>
+      ) : null}
     </li>
   );
 }

@@ -801,7 +801,8 @@ class SeerrCompat:
         rid, created = db.add_video_request(
             profile_id=pid, requester_name=p.get("name"), kind=kind, tmdb_id=tmdb_id,
             title=meta["title"], year=meta.get("year"), poster_url=meta.get("poster_url"),
-            note=note, monitor=monitor, quality_profile_id=quality)
+            note=note, monitor=monitor, quality_profile_id=quality,
+            source="seerr", requested_seasons=seasons if kind == "show" else None)
         if rid is None:
             raise SeerrError(500, "Could not file the request.")
         if not created:

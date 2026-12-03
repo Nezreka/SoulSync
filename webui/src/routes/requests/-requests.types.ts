@@ -17,8 +17,34 @@ export interface MusicRequestTrack {
   artist?: string;
 }
 
+export interface RequestHistoryEvent {
+  event_type: string;
+  actor_id?: number | null;
+  actor_name?: string | null;
+  actor_avatar_url?: string | null;
+  actor_avatar_color?: string | null;
+  source?: string | null;
+  details?: string | null;
+  created_at?: string | null;
+}
+
+export interface RequestEnrichmentFields {
+  requester_avatar_url?: string | null;
+  requester_avatar_color?: string | null;
+  approved_by_name?: string | null;
+  approved_by_avatar_url?: string | null;
+  approved_by_avatar_color?: string | null;
+  last_modified_at?: string | null;
+  last_modified_by_name?: string | null;
+  target_library_name?: string | null;
+  quality_profile_name?: string | null;
+  source?: string | null;
+  source_label?: string | null;
+  history?: RequestHistoryEvent[];
+}
+
 /** a waiting ask: wishlist rows of one profile grouped by album (or a lone track). */
-export interface MusicRequestGroup {
+export interface MusicRequestGroup extends RequestEnrichmentFields {
   key: string;
   profile_id: number;
   requester_name: string;
@@ -35,7 +61,7 @@ export interface MusicRequestGroup {
 }
 
 /** a decided ask, kept as history. */
-export interface MusicRequestRow {
+export interface MusicRequestRow extends RequestEnrichmentFields {
   id: number;
   profile_id: number;
   requester_name?: string | null;
@@ -48,6 +74,7 @@ export interface MusicRequestRow {
   track_count: number;
   status: MusicRequestHistoryStatus;
   admin_response?: string | null;
+  created_at?: string | null;
   resolved_at?: string | null;
   available_at?: string | null;
   seen_at?: string | null;
@@ -60,7 +87,7 @@ export type MusicVideoRequestStatus = 'pending' | 'approved' | 'available' | 'de
  * A music-video ask. Unlike tracks, videos have no wishlist to derive a
  * pending queue from, so pending rows are stored (same table as history).
  */
-export interface MusicVideoRequest {
+export interface MusicVideoRequest extends RequestEnrichmentFields {
   id: number;
   profile_id: number;
   requester_name?: string | null;
@@ -85,7 +112,7 @@ export type MediaRequestKind = 'audiobook' | 'podcast';
  * first for books or episodes. Stored like a video ask: the row is the queue
  * and the history.
  */
-export interface MediaRequest {
+export interface MediaRequest extends RequestEnrichmentFields {
   id: number;
   profile_id: number;
   requester_name?: string | null;
@@ -98,6 +125,7 @@ export interface MediaRequest {
   status: MusicVideoRequestStatus | 'awaiting_selection';
   admin_response?: string | null;
   resolved_at?: string | null;
+  available_at?: string | null;
   created_at?: string | null;
   seen_at?: string | null;
 }
