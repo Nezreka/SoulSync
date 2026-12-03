@@ -14,6 +14,7 @@ from utils.logging_config import get_logger
 
 from .cache import TTLCache
 from .clients import OMDbAuthError
+from .match_guard import match_args
 from .worker import VideoEnrichmentWorker
 
 logger = get_logger("video_enrichment.engine")
@@ -309,8 +310,11 @@ class VideoEnrichmentEngine:
         if not info:
             return {"ok": False, "reason": "not_found"}
         try:
-            result = w.client.match("show", info.get("title"), info.get("year"),
-                                    known_id=info.get("tmdb_id"))
+            # an unmatched title gets the same id-first, year-gated match the
+            # worker does, never the top name hit
+            year, hints = match_args("show", info)
+            result = w.client.match("show", info.get("title"), year,
+                                    known_id=info.get("tmdb_id"), **hints)
         except Exception:
             logger.exception("refresh_show_art: match failed for show %s", show_id)
             return {"ok": False, "reason": "match_error"}
@@ -370,8 +374,11 @@ class VideoEnrichmentEngine:
         if not info:
             return {"ok": False, "reason": "not_found"}
         try:
-            result = w.client.match("movie", info.get("title"), info.get("year"),
-                                    known_id=info.get("tmdb_id"))
+            # an unmatched title gets the same id-first, year-gated match the
+            # worker does, never the top name hit
+            year, hints = match_args("movie", info)
+            result = w.client.match("movie", info.get("title"), year,
+                                    known_id=info.get("tmdb_id"), **hints)
         except Exception:
             logger.exception("refresh_movie_art: match failed for movie %s", movie_id)
             return {"ok": False, "reason": "match_error"}

@@ -199,33 +199,28 @@ class TMDBClient:
             logger.exception("TMDB test failed")
             return False, "Could not reach TMDB"
 
-    def match(self, kind, title, year, known_id=None):
+    def match(self, kind, title, year, known_id=None, imdb_id=None, tvdb_id=None):
+        """{"id", "metadata"} for a library title, or None when TMDB can't
+        say which title it is.
+
+        by the TMDB id the server gave first, then by the imdb/tvdb id the row
+        has (/find), and only then by name. a name search only takes the one
+        result that is the same name within a year of ``year``: never the
+        most popular hit ("The Super" is not The Super Mario Galaxy Movie)."""
         if not self.api_key:
             return None
         import requests
-        # The server already knows the TMDB id → go straight to the details
-        # fetch (accurate, one call). Otherwise fall back to a title/year search.
         tmdb_id = _int(known_id)
         meta = {}
         if tmdb_id is None:
+            tmdb_id = self.find_by_ids(kind, imdb_id, tvdb_id)
+        if tmdb_id is None:
             if not title:
                 return None
-            path = "/search/movie" if kind == "movie" else "/search/tv"
-            params = {"api_key": self.api_key, "query": title}
-            if year:
-                params["year" if kind == "movie" else "first_air_date_year"] = year
-            resp = requests.get(self.BASE + path, params=params, timeout=15)
-            # A non-200 (429 rate-limit, 5xx, timeout-as-error) is a FAILED call,
-            # not "no match" — raise so the worker records 'error' (retried later)
-            # instead of burning the item to 'not_found'.
-            resp.raise_for_status()
-            results = (resp.json() or {}).get("results") or []
-            if not results:
-                return None
-            tmdb_id = results[0].get("id")
-            meta["overview"] = results[0].get("overview")
+            tmdb_id, overview = self.search_pick(kind, title, year)
             if tmdb_id is None:
                 return None
+            meta["overview"] = overview
         # A failed details CALL (429 rate-limit, 5xx, timeout) must PROPAGATE so the
         # backfill records an error and retries — not get swallowed into empty
         # metadata that then gets marked details_synced=1 forever (the bug that left
@@ -300,6 +295,63 @@ class TMDBClient:
         except Exception:
             logger.exception("TMDB details fetch failed for %s", title or tmdb_id)
         return {"id": tmdb_id, "metadata": {k: v for k, v in meta.items() if v}}
+
+    def find_by_ids(self, kind, imdb_id=None, tvdb_id=None):
+        """the TMDB id /find gives for the row's own imdb or tvdb id, or None.
+        a failed call raises (the worker records an error and retries)."""
+        import requests
+        key = "movie_results" if kind == "movie" else "tv_results"
+        tries = []
+        if imdb_id_or_none(imdb_id):
+            tries.append((str(imdb_id).strip(), "imdb_id"))
+        if kind != "movie" and _int(tvdb_id) is not None:
+            tries.append((str(_int(tvdb_id)), "tvdb_id"))
+        for ext_id, source in tries:
+            r = requests.get(self.BASE + "/find/" + ext_id,
+                             params={"api_key": self.api_key, "external_source": source},
+                             timeout=15)
+            r.raise_for_status()
+            hits = [h for h in ((r.json() or {}).get(key) or []) if _int(h.get("id")) is not None]
+            if len(hits) == 1:
+                return _int(hits[0]["id"])
+        return None
+
+    def search_pick(self, kind, title, year):
+        """(tmdb id, overview) of the one search result that is this title, or
+        (None, None). searched with the year first, then without it, so a
+        film dated a year off still turns up; the pick is match_guard's."""
+        import requests
+        from core.video.enrichment.match_guard import pick_candidate, split_title_year
+        base, title_year = split_title_year(title)
+        year = _int(year) or title_year
+        path = "/search/movie" if kind == "movie" else "/search/tv"
+        year_param = "year" if kind == "movie" else "first_air_date_year"
+        rounds = ([{year_param: year}] if year else []) + [{}]
+        for extra in rounds:
+            resp = requests.get(self.BASE + path,
+                                params={"api_key": self.api_key, "query": base, **extra},
+                                timeout=15)
+            # A non-200 (429 rate-limit, 5xx, timeout-as-error) is a FAILED call,
+            # not "no match": raise so the worker records 'error' (retried later)
+            # instead of burning the item to 'not_found'.
+            resp.raise_for_status()
+            results = (resp.json() or {}).get("results") or []
+            cands = []
+            for it in results:
+                date = it.get("release_date") if kind == "movie" else it.get("first_air_date")
+                cands.append({"id": _int(it.get("id")),
+                              "title": it.get("title") if kind == "movie" else it.get("name"),
+                              "original_title": (it.get("original_title") if kind == "movie"
+                                                 else it.get("original_name")),
+                              "year": str(date or "")[:4] or None,
+                              "overview": it.get("overview")})
+            pick = pick_candidate(
+                base, year, cands,
+                alt_titles=(lambda tid: self.alternative_titles(kind, tid)) if year else None)
+            if pick is not None:
+                hit = next((c for c in cands if c["id"] == pick), {})
+                return pick, hit.get("overview")
+        return None, None
 
     PROFILE = "https://image.tmdb.org/t/p/w185"
     LOGO = "https://image.tmdb.org/t/p/w500"
@@ -1369,7 +1421,7 @@ class TVDBClient:
         r.raise_for_status()
         return r.json() or {}
 
-    def match(self, kind, title, year, known_id=None):
+    def match(self, kind, title, year, known_id=None, imdb_id=None, tvdb_id=None):
         if kind != "show" or not self.api_key:
             return None
         tvdb_id = _int(known_id)
@@ -1377,13 +1429,10 @@ class TVDBClient:
         if tvdb_id is None:
             if not title:
                 return None
-            r = self._authed_get("/search", {"query": title, "type": "series"})
-            results = (r or {}).get("data") or []
-            if not results:
+            tvdb_id, overview = self._search_pick(title, year, imdb_id)
+            if tvdb_id is None:
                 return None
-            top = results[0]
-            tvdb_id = _int(top.get("tvdb_id") or top.get("id"))
-            meta["overview"] = top.get("overview")
+            meta["overview"] = overview
         else:
             # Known id from the server → fetch the extended record (overview +
             # genres + everything TVDB offers).
@@ -1410,6 +1459,40 @@ class TVDBClient:
         if tvdb_id is None:
             return None
         return {"id": tvdb_id, "metadata": {k: v for k, v in meta.items() if v}}
+
+    def _search_pick(self, title, year, imdb_id=None):
+        """(tvdb id, overview) of the one series result that is this show, or
+        (None, None). a result listing the row's own imdb id wins outright;
+        one listing another imdb id is another show. the rest is
+        match_guard's same name within a year, never the top hit."""
+        from core.video.enrichment.match_guard import pick_candidate, split_title_year
+        base, title_year = split_title_year(title)
+        year = _int(year) or title_year
+        r = self._authed_get("/search", {"query": base, "type": "series"})
+        ours = imdb_id_or_none(imdb_id)
+        cands = []
+        for it in ((r or {}).get("data") or []):
+            tid = _int(it.get("tvdb_id"))
+            if tid is None:
+                raw = str(it.get("id") or "")
+                tid = _int(raw.rsplit("-", 1)[-1]) if "-" in raw else _int(raw)
+            if tid is None:
+                continue
+            theirs = _tvdb_remote_ids(it.get("remote_ids")).get("imdb_id")
+            if ours and theirs == ours:
+                return tid, it.get("overview")
+            if ours and theirs and theirs != ours:
+                continue
+            tr = it.get("translations") if isinstance(it.get("translations"), dict) else {}
+            cands.append({"id": tid, "title": it.get("name"),
+                          "original_title": tr.get("eng"),
+                          "aliases": [a for a in (it.get("aliases") or []) if isinstance(a, str)],
+                          "year": it.get("year") or str(it.get("first_air_time") or "")[:4] or None,
+                          "overview": it.get("overview")})
+        pick = pick_candidate(base, year, cands)
+        if pick is None:
+            return None, None
+        return pick, next((c["overview"] for c in cands if c["id"] == pick), None)
 
     def search_candidates(self, kind, query, limit=8):
         """Series-search candidates for the Manage panel's match editor. TVDB v4

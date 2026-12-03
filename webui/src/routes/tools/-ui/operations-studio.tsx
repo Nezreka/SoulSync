@@ -279,9 +279,9 @@ export const VIDEO_PILLARS: readonly StrategicPillar[] = [
     glow: '168, 85, 247',
     tagline: 'Summaries, genres, artwork and TMDB matches',
     description:
-      'Finds movies missing a summary, genres, a poster or backdrop, or a TMDB match, and fills them in from the metadata sources.',
-    jobIds: ['metadata_gaps', 'media_info', 'loudness'],
-    findingTypes: ['metadata_gap'],
+      'Finds movies missing a summary, genres, a poster or backdrop, or a TMDB match, fills them in from the metadata sources, and puts right titles matched to the wrong film.',
+    jobIds: ['metadata_gaps', 'wrong_matches', 'media_info', 'loudness'],
+    findingTypes: ['metadata_gap', 'wrong_match'],
   },
 ] as const;
 

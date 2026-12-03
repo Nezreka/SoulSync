@@ -1520,8 +1520,12 @@ class VideoDatabase:
         conn = self._get_connection()
 
         def _row(row, kind, idc):
+            # the ids and file names a name search is checked against: an imdb
+            # id the row has wins over the name, and a year-less row takes the
+            # year its files are named with (The Super, 2018, not Mario)
+            hints = self._match_hints(conn, kind, row["id"])
             return {"kind": kind, "id": row["id"], "title": row["title"],
-                    "year": row["year"], "known_id": row[idc]}
+                    "year": row["year"], "known_id": row[idc], **hints}
 
         try:
             for kind, (tbl, idc, sc, _ac) in items:
@@ -2141,24 +2145,57 @@ class VideoDatabase:
 
     def show_match_info(self, show_id: int) -> dict | None:
         """Title/year/tmdb_id/tvdb_id for one show — for on-demand (lazy) art refresh
-        (tvdb_id lets the refresh gap-fill episode metadata TMDB is missing)."""
+        (tvdb_id lets the refresh gap-fill episode metadata TMDB is missing),
+        plus imdb_id and file paths for a show that still needs matching."""
         conn = self._get_connection()
         try:
-            row = conn.execute("SELECT title, year, tmdb_id, tvdb_id FROM shows WHERE id=?",
+            row = conn.execute("SELECT title, year, tmdb_id, tvdb_id, imdb_id FROM shows WHERE id=?",
                                (show_id,)).fetchone()
-            return dict(row) if row else None
+            if not row:
+                return None
+            out = dict(row)
+            out["paths"] = self._match_hints(conn, "show", show_id)["paths"]
+            return out
         finally:
             conn.close()
 
     def movie_match_info(self, movie_id: int) -> dict | None:
-        """Title/year/tmdb_id for one movie — for on-demand (lazy) refresh."""
+        """Title/year/tmdb_id/imdb_id + file paths for one movie — for on-demand (lazy) refresh."""
         conn = self._get_connection()
         try:
-            row = conn.execute("SELECT title, year, tmdb_id FROM movies WHERE id=?",
+            row = conn.execute("SELECT title, year, tmdb_id, imdb_id FROM movies WHERE id=?",
                                (movie_id,)).fetchone()
-            return dict(row) if row else None
+            if not row:
+                return None
+            out = dict(row)
+            out["paths"] = self._match_hints(conn, "movie", movie_id)["paths"]
+            return out
         finally:
             conn.close()
+
+    @staticmethod
+    def _match_hints(conn, kind: str, item_id: int) -> dict:
+        """{imdb_id, tvdb_id, paths} for one movie/show: what a match checks a
+        name search against. a few file paths only (indexed lookups)."""
+        out = {"imdb_id": None, "tvdb_id": None, "paths": []}
+        try:
+            if kind == "movie":
+                r = conn.execute("SELECT imdb_id FROM movies WHERE id=?", (item_id,)).fetchone()
+                rows = conn.execute("SELECT relative_path FROM media_files WHERE movie_id=? "
+                                    "ORDER BY id LIMIT 3", (item_id,)).fetchall()
+            else:
+                r = conn.execute("SELECT imdb_id, tvdb_id FROM shows WHERE id=?", (item_id,)).fetchone()
+                rows = conn.execute(
+                    "SELECT f.relative_path FROM episodes e JOIN media_files f ON f.episode_id=e.id "
+                    "WHERE e.show_id=? ORDER BY f.id LIMIT 3", (item_id,)).fetchall()
+            if r:
+                out["imdb_id"] = r["imdb_id"] or None
+                if kind != "movie":
+                    out["tvdb_id"] = r["tvdb_id"]
+            out["paths"] = [x[0] for x in rows if x[0]]
+        except sqlite3.Error:
+            logger.debug("match hints failed for %s %s", kind, item_id, exc_info=True)
+        return out
 
     def library_id_for_tmdb(self, kind: str, tmdb_id, server_source=None) -> int | None:
         """The library row id for a TMDB id if it's owned on the active video
@@ -10179,6 +10216,56 @@ class VideoDatabase:
                 "     OR NOT EXISTS (SELECT 1 FROM movie_genres mg WHERE mg.movie_id=m.id)) "
                 "ORDER BY m.title COLLATE NOCASE").fetchall()
             return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+    def repair_match_rows(self) -> list:
+        """every TMDB-matched movie and show with what the Wrong Matches job
+        checks the match against: the row's own year and imdb id, the year
+        TMDB's dates gave it, a file path (the year it's named with), its
+        locks and padlock. the job picks the suspects, so this stays one
+        pass over indexed lookups."""
+        conn = self._get_connection()
+        try:
+            movies = conn.execute(
+                "SELECT 'movie' AS kind, m.id, m.title, m.year, m.tmdb_id, m.imdb_id, "
+                "NULL AS tvdb_id, substr(m.release_date, 1, 4) AS tmdb_year, m.locked_fields, "
+                "COALESCE(m.hands_off, 0) AS hands_off, "
+                "(SELECT f.relative_path FROM media_files f WHERE f.movie_id=m.id "
+                " ORDER BY f.id LIMIT 1) AS path "
+                "FROM movies m WHERE m.tmdb_id IS NOT NULL AND m.tmdb_match_status='matched'"
+            ).fetchall()
+            shows = conn.execute(
+                "SELECT 'show' AS kind, s.id, s.title, s.year, s.tmdb_id, s.imdb_id, s.tvdb_id, "
+                "substr(s.first_air_date, 1, 4) AS tmdb_year, s.locked_fields, "
+                "COALESCE(s.hands_off, 0) AS hands_off, "
+                "(SELECT f.relative_path FROM episodes e JOIN media_files f ON f.episode_id=e.id "
+                " WHERE e.show_id=s.id ORDER BY f.id LIMIT 1) AS path "
+                "FROM shows s WHERE s.tmdb_id IS NOT NULL AND s.tmdb_match_status='matched'"
+            ).fetchall()
+            out = []
+            for r in list(movies) + list(shows):
+                d = dict(r)
+                d["locked_fields"] = sorted(self._parse_locked(d.get("locked_fields")))
+                out.append(d)
+            return out
+        finally:
+            conn.close()
+
+    def forget_imdb_tmdb(self, imdb_id, kind: str, tmdb_id) -> int:
+        """drop a remembered imdb -> tmdb link that names ``tmdb_id`` for that
+        kind: a wrong match taught the map the wrong film, and the map is
+        read before the network. the next lookup asks TMDB again."""
+        col = "movie_tmdb" if kind == "movie" else "show_tmdb"
+        conn = self._get_connection()
+        try:
+            cur = conn.execute(f"DELETE FROM imdb_tmdb_map WHERE imdb_id=? AND {col}=?",
+                               (imdb_id, tmdb_id))
+            conn.commit()
+            return int(cur.rowcount or 0)
+        except sqlite3.Error:
+            logger.debug("forget_imdb_tmdb failed for %s", imdb_id, exc_info=True)
+            return 0
         finally:
             conn.close()
 

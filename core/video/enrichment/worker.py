@@ -15,6 +15,7 @@ import time
 from utils.logging_config import get_logger
 from core.item_clock import ItemClock
 from utils.log_context import with_job
+from core.video.enrichment.match_guard import match_args
 
 logger = get_logger("video_enrichment.worker")
 
@@ -135,8 +136,11 @@ class VideoEnrichmentWorker:
         try:
             # Prefer the provider id the server already gave us (enrich BY ID, no
             # re-search); the client falls back to a title/year search if it's None.
-            result = self.client.match(item["kind"], item["title"], item.get("year"),
-                                       known_id=item.get("known_id"))
+            # the row's own imdb/tvdb id and its file names' year go along, so
+            # a name search can't take the most popular title with that name
+            year, hints = match_args(item["kind"], item)
+            result = self.client.match(item["kind"], item["title"], year,
+                                       known_id=item.get("known_id"), **hints)
         except Exception:
             logger.exception("video enrichment %s match failed for %s", self.service, item["title"])
             self.stats["errors"] += 1
