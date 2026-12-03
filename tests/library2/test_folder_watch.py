@@ -627,3 +627,105 @@ def test_watching_is_off_until_someone_turns_it_on(tmp_path):
     del service.config_manager.values["library.watch_folders"]
     service.refresh()
     assert not service.status().get("enabled")
+
+
+# ── a read is not an edit (Dec 2 rescan storm) ──────────────────────────
+
+
+def _stale_file(album, name="01.flac"):
+    path = os.path.join(album, name)
+    with open(path, "wb") as handle:
+        handle.write(b"x" * 10)
+    old = time.time() - 3 * 86400
+    os.utime(path, (old, old))
+    return path
+
+
+def test_a_read_reported_as_a_change_never_starts_a_rescan(tmp_path):
+    """Dec 2 2026 live: windows fires "modified" when a read bumps a file's
+    last access time. the Quality Info Backfill read 200 files every 25 s and
+    the watcher rescanned every one of them again, ~500 rescans an hour, each
+    holding the write lock up to 10 s. a file last written days ago is no news."""
+    service, music, _staging, calls = _service(tmp_path)
+    service.refresh(0.0)
+    service.enabled = True
+    handler = _watch_for(service, music).handler
+    album = os.path.join(music, "Benson Boone", "Fireworks")
+    os.makedirs(album)
+    paths = [_stale_file(album, f"{i:02d}.flac") for i in range(15)]
+    for path in paths:
+        assert not handler.dispatch("modified", path)
+    service._next_refresh = 10_000
+    service.tick(time.monotonic() + 60)
+    assert calls == [] and service.pending.count() == 0
+
+
+def test_an_edit_in_place_still_starts_a_rescan(tmp_path):
+    """a tagger writing into the file moves its date: that one is kept"""
+    service, music, _staging, calls = _service(tmp_path)
+    service.refresh(0.0)
+    service.enabled = True
+    handler = _watch_for(service, music).handler
+    album = os.path.join(music, "A", "B")
+    os.makedirs(album)
+    path = _stale_file(album)
+    with open(path, "ab") as handle:
+        handle.write(b"tags")
+    assert handler.dispatch("modified", path)
+    service._next_refresh = 10_000
+    service.tick(time.monotonic() + 6)
+    assert calls == [(music, [(album, True)], [])]
+
+
+def test_a_new_file_with_an_old_date_is_still_news(tmp_path):
+    """a copy that keeps the original date arrives as "created": never dropped"""
+    service, music, _staging, calls = _service(tmp_path)
+    service.refresh(0.0)
+    service.enabled = True
+    handler = _watch_for(service, music).handler
+    album = os.path.join(music, "A", "B")
+    os.makedirs(album)
+    path = _stale_file(album)
+    assert handler.dispatch("created", path)
+    assert not handler.dispatch("modified", path)
+    service._next_refresh = 10_000
+    service.tick(time.monotonic() + 6)
+    assert calls == [(music, [(album, True)], [])]
+
+
+def test_a_gone_file_and_a_folder_event_are_kept(tmp_path):
+    """not_an_edit only drops a file it can see was not written"""
+    assert not fw.not_an_edit(str(tmp_path / "gone.flac"))
+    assert not fw.not_an_edit(str(tmp_path))
+    old = _stale_file(str(tmp_path))
+    assert fw.not_an_edit(old)
+    assert not fw.not_an_edit(old, now=os.stat(old).st_mtime + 5)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("win"), reason="windows reports reads as changes")
+def test_real_watchdog_on_windows_ignores_a_read(tmp_path):
+    """the real backend on windows: reading a file not read in the last hour
+    fires a "modified" event (last access updates on). it must not reach the
+    rescan. where last access updates are off no event fires and this passes
+    trivially."""
+    pytest.importorskip("watchdog")
+    service, music, _staging, calls = _service(tmp_path, observer_factory=None, platform="win32")
+    service.quiet = 0.3
+    album = os.path.join(music, "Artist", "Album")
+    os.makedirs(album)
+    paths = [_stale_file(album, f"{i:02d}.flac") for i in range(3)]
+    service.refresh(0.0)
+    service.enabled = True
+    service._next_refresh = float("inf")
+    try:
+        time.sleep(0.5)
+        for path in paths:
+            with open(path, "rb") as handle:
+                handle.read()
+        deadline = time.time() + 3
+        while time.time() < deadline:
+            time.sleep(0.2)
+            service.tick(time.monotonic())
+        assert calls == []
+    finally:
+        service.stop()
