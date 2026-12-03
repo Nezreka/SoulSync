@@ -66,7 +66,39 @@ def persist_tag_cache(conn, file_id: int, file_tags: Dict[str, Any], config_mana
     ``compute_metadata_gaps`` fall back to DB knowledge rather than treating an
     unreadable file as either gap-free or as its previous stale snapshot.
     """
+    return persist_tag_cache_changed(conn, file_id, file_tags, config_manager, source=source)[0]
+
+
+def _same_snapshot(stored_json: Any, snapshot: Dict[str, Any]) -> bool:
+    from core.library2.validation import same_validation
+    try:
+        stored = json.loads(stored_json or "{}")
+    except (TypeError, ValueError):
+        return False
+    # through json both ways: tuples, int keys and the like compare as stored
+    return same_validation(stored, json.loads(json.dumps(snapshot, sort_keys=True)))
+
+
+def _same_list(stored_json: Any, value: Any) -> bool:
+    try:
+        return json.loads(stored_json) == value
+    except (TypeError, ValueError):
+        return False
+
+
+def persist_tag_cache_changed(conn, file_id: int, file_tags: Dict[str, Any], config_manager=None, *,
+                              source='scan'):
+    """``persist_tag_cache``, returning ``(read ok, anything written)``.
+
+    reads come first and a row is only written when it changes: a rescan of a
+    file nobody touched takes no write lock (an UPDATE that changes nothing
+    still takes it, and holds it to the commit)."""
+    stored = conn.execute(
+        "SELECT tags_json, missing_tags_json, metadata_gaps_json FROM lib2_track_files WHERE id=?",
+        (int(file_id),)).fetchone()
     if file_tags.get("error"):
+        if stored is not None and (stored[0], stored[1], stored[2]) == ("{}", "null", "null"):
+            return False, False
         conn.execute(
             """UPDATE lib2_track_files
                   SET tags_json='{}', missing_tags_json='null',
@@ -74,12 +106,14 @@ def persist_tag_cache(conn, file_id: int, file_tags: Dict[str, Any], config_mana
                 WHERE id=?""",
             (int(file_id),),
         )
-        return False
+        return False, True
 
     snapshot = normalized_tag_snapshot(file_tags)
-    from core.library2.validation import validate_tags, persist_validation
+    from core.library2.validation import validate_tags, persist_validation, warm_finding_links
     from core.metadata.common import get_config_manager
     config_manager = config_manager or get_config_manager()
+    # before the first write: built later it would run with the lock held
+    warm_finding_links(conn)
     validation = validate_tags(conn, file_id, file_tags, config_manager)
     validation['source'] = source
     file_tags['_validation'] = validation
@@ -87,25 +121,31 @@ def persist_tag_cache(conn, file_id: int, file_tags: Dict[str, Any], config_mana
     missing = [tag for tag in EXPECTED_TAGS if not _present(snapshot.get(tag))
                and (tag != 'cover' or config_manager.get('metadata_enhancement.embed_album_art', True))]
     gaps = list(dict.fromkeys(missing + [k for k, v in validation['checks'].items() if v in ('missing', 'mismatch')]))
-    conn.execute(
-        """UPDATE lib2_track_files
-              SET tags_json=?, missing_tags_json=?, metadata_gaps_json=?,
-                  updated_at=CURRENT_TIMESTAMP
-            WHERE id=?""",
-        (
-            json.dumps(snapshot, sort_keys=True),
-            json.dumps(missing),
-            json.dumps(gaps),
-            int(file_id),
-        ),
-    )
+    changed = False
+    if stored is None or not (_same_snapshot(stored[0], snapshot) and _same_list(stored[1], missing)
+                              and _same_list(stored[2], gaps)):
+        conn.execute(
+            """UPDATE lib2_track_files
+                  SET tags_json=?, missing_tags_json=?, metadata_gaps_json=?,
+                      updated_at=CURRENT_TIMESTAMP
+                WHERE id=?""",
+            (
+                json.dumps(snapshot, sort_keys=True),
+                json.dumps(missing),
+                json.dumps(gaps),
+                int(file_id),
+            ),
+        )
+        changed = True
     # a compilation track credited to "Various Artists" alone (A05)
     from core.library2.compilation_credits import heal_compilation_credit
-    heal_compilation_credit(conn, int(file_id), file_tags)
+    changed |= bool(heal_compilation_credit(conn, int(file_id), file_tags))
+    before = getattr(conn, "total_changes", None)
     persist_validation(conn, file_id, validation)
-    adopt_file_bpm(conn, int(file_id), file_tags.get("bpm"))
-    adopt_file_isrc(conn, int(file_id), file_tags.get("isrc"))
-    return True
+    changed |= before is None or conn.total_changes != before
+    changed |= adopt_file_bpm(conn, int(file_id), file_tags.get("bpm"))
+    changed |= adopt_file_isrc(conn, int(file_id), file_tags.get("isrc"))
+    return True, changed
 
 
 def plausible_bpm(value: Any) -> Optional[float]:
@@ -127,6 +167,11 @@ def adopt_file_bpm(conn, file_id: int, value: Any) -> bool:
     bpm = plausible_bpm(value)
     if bpm is None:
         return False
+    held = conn.execute(
+        """SELECT t.bpm FROM lib2_tracks t JOIN lib2_track_files f ON f.track_id=t.id
+            WHERE f.id=? AND f.is_primary=1""", (int(file_id),)).fetchone()
+    if held is None or held[0]:
+        return False  # read first: a no-op update still takes the write lock
     cur = conn.execute(
         """UPDATE lib2_tracks SET bpm=?, updated_at=CURRENT_TIMESTAMP
             WHERE id=(SELECT track_id FROM lib2_track_files WHERE id=? AND is_primary=1)
@@ -159,6 +204,10 @@ def adopt_track_isrc(conn, track_id: int, value: Any) -> bool:
     isrc = plausible_isrc(value)
     if isrc is None:
         return False
+    held = conn.execute("SELECT NULLIF(TRIM(isrc), '') FROM lib2_tracks WHERE id=?",
+                        (int(track_id),)).fetchone()
+    if held is None or held[0] is not None:
+        return False  # read first: a no-op update still takes the write lock
     cur = conn.execute(
         "UPDATE lib2_tracks SET isrc=?, updated_at=CURRENT_TIMESTAMP"
         " WHERE id=? AND NULLIF(TRIM(isrc), '') IS NULL",
