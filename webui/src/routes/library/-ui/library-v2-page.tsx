@@ -156,6 +156,7 @@ import { albumQueueRows, artistQueueRows, playlistTrack, queueableRows } from '.
 import { copiesNote, releaseLeads, withoutShadowEntries } from '../-library-v2.releases';
 import { getServiceUrl } from '../-library-v2.service-links';
 import {
+  fetchLibraryShuffle,
   fetchSongsToPlay,
   type LibrarySearch,
   type LibrarySong,
@@ -5857,13 +5858,18 @@ function SongIndexView() {
   const setSongs = (patch: Partial<Pick<LibraryV2Search, 'songSort' | 'dupes' | 'quality'>>) =>
     void navigate({ search: (p) => ({ ...p, ...patch, page: 1 }) });
 
-  /** Play all / Shuffle: the first PLAY_ALL_LIMIT songs of what's shown. */
+  /** Play all: the first PLAY_ALL_LIMIT songs of what's shown, in order.
+   *  Shuffle: with nothing filtered, songs from the whole library at random;
+   *  filtered, the first PLAY_ALL_LIMIT matches shuffled. */
   const [queueing, setQueueing] = useState(false);
   const playSongs = async (shuffle: boolean) => {
     if (queueing) return;
     setQueueing(true);
     try {
-      const list = (await fetchSongsToPlay(asked)).filter((s) => s.file_path);
+      const whole = shuffle && !filtered;
+      const list = (await (whole ? fetchLibraryShuffle() : fetchSongsToPlay(asked))).filter(
+        (s) => s.file_path,
+      );
       if (!list.length) {
         window.showToast?.('Nothing here to play', 'info');
         return;
@@ -5872,7 +5878,7 @@ function SongIndexView() {
         (shuffle ? shuffled(list) : list).map(songQueueTrack),
         q ? `Songs matching "${q}"` : 'Your songs',
       );
-      if ((pagination?.total_count ?? 0) > PLAY_ALL_LIMIT || pagination?.total_capped) {
+      if (!whole && ((pagination?.total_count ?? 0) > PLAY_ALL_LIMIT || pagination?.total_capped)) {
         window.showToast?.(`Playing the first ${PLAY_ALL_LIMIT} songs`, 'info');
       }
     } catch {
@@ -5970,7 +5976,11 @@ function SongIndexView() {
           <button
             type="button"
             disabled={queueing || songs.length === 0}
-            title={`Shuffle these songs (up to ${PLAY_ALL_LIMIT})`}
+            title={
+              filtered
+                ? `Shuffle these songs (up to ${PLAY_ALL_LIMIT})`
+                : `Shuffle ${PLAY_ALL_LIMIT} songs from your whole library`
+            }
             onClick={() => void playSongs(true)}
           >
             Shuffle

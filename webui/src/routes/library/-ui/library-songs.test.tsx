@@ -342,6 +342,34 @@ describe('best in class: playing', () => {
     delete window.playTrackList;
   });
 
+  it('Shuffle with nothing filtered draws from the whole library, not the first 500', async () => {
+    songs = THREE;
+    const playTrackList = vi.fn(async () => ({}));
+    window.playTrackList = playTrackList as never;
+    renderPage('/library?section=songs');
+    await screen.findByText('You Proof');
+    fireEvent.click(screen.getByText('Shuffle'));
+    await waitFor(() => expect(playTrackList).toHaveBeenCalled());
+    const last = songCalls().at(-1)!.url;
+    expect(last).toContain('/api/library/v2/songs/shuffle');
+    expect(new URL(last, 'http://x').searchParams.get('count')).toBe('500');
+    delete window.playTrackList;
+  });
+
+  it('Shuffle on a filtered view shuffles what the filter shows', async () => {
+    songs = THREE;
+    const playTrackList = vi.fn(async () => ({}));
+    window.playTrackList = playTrackList as never;
+    renderPage('/library?section=songs&dupes=true');
+    await screen.findByText('You Proof');
+    fireEvent.click(screen.getByText('Shuffle'));
+    await waitFor(() => expect(playTrackList).toHaveBeenCalled());
+    expect(songCalls().at(-1)!.url).not.toContain('/songs/shuffle');
+    expect(lastSongsParams().get('dupes')).toBe('1');
+    expect(lastSongsParams().get('limit')).toBe('500');
+    delete window.playTrackList;
+  });
+
   it('the playing song wears moving bars, still ones when paused', async () => {
     songs = THREE;
     renderPage('/library?section=songs');
