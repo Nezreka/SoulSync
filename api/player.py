@@ -702,43 +702,16 @@ def collection_poster(collection_id: int):
     )
 
 
-_collections_cache: dict = {}
-_collections_refreshing = threading.Event()
-
-
-def _refresh_collections_bg() -> None:
-    """resolve every collection with no time budget, behind the requests"""
-    from core.player import collections as coll
-    try:
-        data = coll.read(get_video_db(), budget_s=float("inf"))
-        _collections_cache["all"] = (time.monotonic(), data)
-    except Exception:  # noqa: BLE001 - the last answer stays
-        logger.debug("collections refresh failed", exc_info=True)
-    finally:
-        _collections_refreshing.clear()
-
-
 def _collections_data():
-    """the resolved collections, never waiting on a full resolve.
-
-    389 collections (list ones fetch a remote list) never fit the 12s
-    budget, so every answer was partial, partial answers weren't cached,
-    and every call to /collections spent the full 12s again (search and
-    home both ask). now the last answer is served at once, partial or not,
-    and a complete resolve runs behind it, one at a time."""
+    """every collection's saved members, one query. the members are resolved
+    ahead (nightly sync + a background refresh), never on the request: home
+    used to resolve 400 collections inside a 12s budget and only the first
+    few, the director shelves edited last, ever fit."""
     from core.player import collections as coll
-    now = time.monotonic()
-    hit = _collections_cache.get("all")
-    fresh = hit is not None and now - hit[0] < 1800 and not hit[1].get("partial")
-    if not fresh and not _collections_refreshing.is_set():
-        _collections_refreshing.set()
-        threading.Thread(target=_refresh_collections_bg, daemon=True,
-                         name="player-collections").start()
-    if hit is not None:
-        return hit[1]
-    # nothing yet (a cold start): a quick partial answer while the full one runs
-    data = coll.read(get_video_db(), budget_s=3.0)
-    _collections_cache.setdefault("all", (now, data))
+    db = get_video_db()
+    data = coll.read(db)
+    if data.get("pending"):
+        coll.refresh_in_background(db)
     return data
 
 
@@ -748,8 +721,8 @@ def _collections_data():
 def collections():
     """the collection studio's collections, each with the members this
     profile can see (it's the catalog's own list, so kinds and the kids cap
-    hold). a collection with nothing visible isn't listed. resolving is
-    cached for half an hour: a list collection may fetch a remote list."""
+    hold). a collection with nothing visible isn't listed. the order is home's:
+    pinned, then a mix of franchises, charts, studios and the rest."""
     from core.player import collections as coll
     try:
         sees_movies, sees_shows, sees_youtube, cap = _video_view()
@@ -763,7 +736,9 @@ def collections():
             members = [m for m in c["members"] if m in visible.get(c["media_type"], set())]
             if members:
                 out.append(dict(c, members=members))
-        return jsonify({"success": True, "collections": out})
+        # ordered on what this profile sees, so a kids shelf of one is at the back
+        return jsonify({"success": True, "collections": coll.home_order(out),
+                        "pending": int(data.get("pending") or 0)})
     except Exception:  # noqa: BLE001
         logger.exception("player collections failed")
         return jsonify({"success": False, "error": "Could not read collections"}), 500

@@ -1660,6 +1660,8 @@ export interface StudioCollection {
   poster?: string | null;
   member_posters?: string[];
   pinned?: boolean;
+  /** franchise | chart | studio | network | theme | list | people | other */
+  group?: string;
   /** library ids of the members this profile can see */
   members: number[];
   /** list members not in the library */

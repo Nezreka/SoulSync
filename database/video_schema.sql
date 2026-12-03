@@ -922,6 +922,21 @@ CREATE TABLE IF NOT EXISTS collection_sync (
     synced_at      TEXT
 );
 
+-- what each collection holds in the library, resolved ahead of time for the
+-- player. home used to resolve 400 collections on the request (list ones fetch
+-- a remote chart) inside a 12s budget, so only the first few ever made it.
+-- the nightly sync and a background refresh write here, the player only reads.
+CREATE TABLE IF NOT EXISTS collection_members (
+    definition_id  INTEGER PRIMARY KEY REFERENCES collection_definitions(id) ON DELETE CASCADE,
+    media_type     TEXT NOT NULL DEFAULT 'movie',
+    member_ids     TEXT NOT NULL DEFAULT '[]',       -- library ids (movies.id / shows.id), resolve order
+    missing        INTEGER NOT NULL DEFAULT 0,       -- list members not in the library
+    def_updated_at TEXT,                             -- the definition's updated_at this was resolved from
+    library_sig    TEXT,                             -- the library's shape when resolved (smart ones redo on change)
+    error          TEXT,                             -- last resolve error (the members kept are the last good ones)
+    resolved_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 -- ── Library Maintenance: jobs & findings (mirrors the music repair standard) ──
 -- Jobs are code-defined (core/video/repair); these tables hold what a scan
 -- FOUND (pending → resolved|dismissed; approve == fix == resolved) and each

@@ -6,6 +6,7 @@ import type { RailCard } from './-lib/rails';
 import type { CatalogMovie, CatalogShow, ExtraTitle } from './-player.types';
 
 import { autoChannels, numberChannels } from './-lib/channels';
+import { HOME_COLLECTIONS, studioCollectionCards } from './-lib/collections';
 import { deviceId } from './-lib/device';
 import { guideScheduleOptions, sharedCommercials } from './-lib/guide-schedule';
 import { parseGenreRow, type HomeLayout } from './-lib/home-layout';
@@ -237,32 +238,12 @@ function PlayerHome() {
     ...homeMemoriesQuery(today),
     enabled: sections.video && isOn(MEMORIES_ROW) && libraries.some((lib) => lib.kind === 'home'),
   });
-  const collectionCards = useMemo<RailCard[]>(() => {
-    const movieSet = new Set((movies ?? []).map((m) => m.id));
-    const showSet = new Set((shows ?? []).map((x) => x.id));
-    const out: RailCard[] = [];
-    for (const c of collections.data ?? []) {
-      const visible = c.members.filter((id) =>
-        c.media_type === 'movie' ? movieSet.has(id) : showSet.has(id),
-      );
-      if (!visible.length) continue;
-      const fallbackPoster = `/api/video/poster/${c.media_type === 'movie' ? 'movie' : 'show'}/${visible[0]}?w=342`;
-      const rawPoster =
-        c.poster && c.poster.startsWith('/api/video/collections/')
-          ? `/api/player/collections/${c.poster.slice('/api/video/collections/'.length)}`
-          : c.poster;
-      out.push({
-        key: `studio-col:${c.id}`,
-        title: c.name,
-        subtitle: `${visible.length} ${visible.length === 1 ? 'title' : 'titles'}`,
-        art: remoteImage(rawPoster ?? c.member_posters?.[0] ?? fallbackPoster),
-        href: `/player/collections/${c.id}`,
-        shape: 'poster',
-        badge: c.pinned ? 'Pinned' : undefined,
-      });
-    }
-    return out;
-  }, [collections.data, movies, shows]);
+  // the server orders them (pinned, then franchises, charts, studios in turn);
+  // home shows the first few, the collections page has every one
+  const collectionCards = useMemo<RailCard[]>(
+    () => studioCollectionCards(collections.data ?? [], movies, shows).slice(0, HOME_COLLECTIONS),
+    [collections.data, movies, shows],
+  );
   const discoverCards = useMemo(
     () => (discoverPlaylists.data ?? []).flatMap((sec) => sec.playlists),
     [discoverPlaylists.data],
@@ -378,7 +359,7 @@ function PlayerHome() {
       cat && shows ? withWatched(recentEpisodeCards(cat.recent_episodes), cat.watched) : [],
       '/player/tv',
     );
-    one('collections', 'Collections', collectionCards, '/player/movies?tab=collections');
+    one('collections', 'Collections', collectionCards, '/player/collections');
     one('seasonal', seasonalInfo.title, seasonalInfo.cards);
     one('top-movies', 'Top 10 movies today', topMovies);
     one(
