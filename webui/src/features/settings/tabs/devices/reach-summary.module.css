@@ -1,0 +1,200 @@
+/* settings > devices, the top: can my devices get in from outside. tokens only */
+
+.hero {
+  --tone-rgb: var(--accent-rgb);
+
+  position: relative;
+  display: grid;
+  gap: 16px;
+  padding: 20px 22px;
+  overflow: hidden;
+  border: 1px solid rgba(var(--tone-rgb), 0.24);
+  border-radius: var(--radius-card);
+  background:
+    radial-gradient(120% 140% at 0% 0%, rgba(var(--tone-rgb), 0.11), transparent 55%),
+    var(--white-a03);
+}
+
+.hero[data-tone='ok'] {
+  --tone-rgb: var(--success-rgb);
+}
+
+.hero[data-tone='warn'] {
+  --tone-rgb: var(--warning-rgb);
+}
+
+.hero[data-tone='bad'] {
+  --tone-rgb: var(--danger-rgb);
+}
+
+.hero[data-tone='busy'],
+.hero[data-tone='idle'] {
+  --tone-rgb: var(--accent-rgb);
+}
+
+.head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+  /* room for Check again, which sits top right on a wide screen */
+  padding-right: 120px;
+}
+
+/* a lit dot in a ring: the colour of the answer */
+.glyph {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  margin-top: 2px;
+  border: 1px solid rgba(var(--tone-rgb), 0.35);
+  border-radius: var(--radius-circle);
+  background: rgba(var(--tone-rgb), 0.12);
+}
+
+.glyph::after {
+  position: absolute;
+  inset: 11px;
+  border-radius: var(--radius-circle);
+  background: rgb(var(--tone-rgb));
+  box-shadow: 0 0 12px rgba(var(--tone-rgb), 0.7);
+  content: '';
+}
+
+.hero[data-tone='busy'] .glyph::after {
+  animation: breathe 1.2s ease-in-out infinite;
+}
+
+@keyframes breathe {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.headText {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.eyebrow {
+  color: var(--white-a50);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.title {
+  margin: 0;
+  color: var(--text-bright);
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+}
+
+.words {
+  max-width: 70ch;
+  margin: 2px 0 0;
+  color: var(--white-a75);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+/* the next step and Check again in one row, under the heading text */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 8px;
+  align-items: center;
+  min-width: 0;
+  padding-left: 48px;
+}
+
+.step {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.check {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  flex: none;
+}
+
+/* nothing but Check again in the row: on a wide screen it is up top, so the
+   row takes no room */
+.actions:has(> .check:only-child) {
+  margin-top: -16px;
+}
+
+/* what the answer is based on: label left, a dot and words right */
+.facts {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 4px 0 0 48px;
+}
+
+.fact {
+  display: grid;
+  grid-template-columns: 170px minmax(0, 1fr);
+  gap: 12px;
+  align-items: baseline;
+  padding: 8px 0;
+  border-top: 1px solid var(--white-a06);
+}
+
+.factLabel {
+  color: var(--white-a50);
+  font-size: 12.5px;
+}
+
+.factValue {
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+}
+
+@media (max-width: 768px) {
+  .hero {
+    padding: 16px;
+  }
+
+  .head {
+    padding-right: 0;
+  }
+
+  .check {
+    position: static;
+  }
+
+  .actions {
+    gap: 10px 16px;
+  }
+
+  .actions:has(> .check:only-child) {
+    margin-top: 0;
+  }
+
+  /* no left inset: beside the step, or wrapped under it, or alone, its icon
+     lines up with the heading text */
+  .actions .check {
+    padding-left: 0;
+  }
+
+  .title {
+    font-size: 16px;
+  }
+
+  .facts {
+    padding-left: 0;
+  }
+
+  .fact {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}

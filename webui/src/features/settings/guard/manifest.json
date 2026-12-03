@@ -10277,6 +10277,62 @@
       "asked": "guard-probe",
       "noSave": "a filter box over a list on the page: saves nothing (Enter in the genre box adds a genre, pinned by the genreWhitelist composite)"
     },
+    "#devices-upnp-toggle": {
+      "sel": "#devices-upnp-toggle",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": false,
+      "saves": {
+        "requests": [
+          {
+            "method": "PUT",
+            "url": "/api/devices/upnp",
+            "body": "{\"enabled\":true}"
+          }
+        ]
+      },
+      "asked": true
+    },
+    "#devices-remote-url": {
+      "sel": "#devices-remote-url",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "https://music.example.com",
+      "to": "https://music2.example.com",
+      "saves": {
+        "requests": [
+          {
+            "method": "PUT",
+            "url": "/api/devices/addresses",
+            "body": "{\"remote_url\":\"https://music2.example.com\",\"custom_urls\":[]}"
+          }
+        ]
+      },
+      "asked": "https://music2.example.com",
+      "click": ["#devices-save-addresses"]
+    },
+    "#devices-extra-urls": {
+      "sel": "#devices-extra-urls",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": "https://box.tail1234.ts.net",
+      "saves": {
+        "requests": [
+          {
+            "method": "PUT",
+            "url": "/api/devices/addresses",
+            "body": "{\"remote_url\":\"https://music.example.com\",\"custom_urls\":[\"https://box.tail1234.ts.net\"]}"
+          }
+        ]
+      },
+      "asked": "https://box.tail1234.ts.net",
+      "click": ["#devices-save-addresses"]
+    },
     "#music-app-profile": {
       "sel": "#music-app-profile",
       "kind": "select",
@@ -10387,62 +10443,6 @@
         ]
       },
       "asked": true
-    },
-    "#devices-upnp-toggle": {
-      "sel": "#devices-upnp-toggle",
-      "kind": "checkbox",
-      "sides": ["music", "video"],
-      "scenario": "music",
-      "from": false,
-      "to": false,
-      "saves": {
-        "requests": [
-          {
-            "method": "PUT",
-            "url": "/api/devices/upnp",
-            "body": "{\"enabled\":true}"
-          }
-        ]
-      },
-      "asked": true
-    },
-    "#devices-remote-url": {
-      "sel": "#devices-remote-url",
-      "kind": "text",
-      "sides": ["music", "video"],
-      "scenario": "music",
-      "from": "https://music.example.com",
-      "to": "https://music2.example.com",
-      "saves": {
-        "requests": [
-          {
-            "method": "PUT",
-            "url": "/api/devices/addresses",
-            "body": "{\"remote_url\":\"https://music2.example.com\",\"custom_urls\":[]}"
-          }
-        ]
-      },
-      "asked": "https://music2.example.com",
-      "click": ["#devices-save-addresses"]
-    },
-    "#devices-extra-urls": {
-      "sel": "#devices-extra-urls",
-      "kind": "text",
-      "sides": ["music", "video"],
-      "scenario": "music",
-      "from": "",
-      "to": "https://box.tail1234.ts.net",
-      "saves": {
-        "requests": [
-          {
-            "method": "PUT",
-            "url": "/api/devices/addresses",
-            "body": "{\"remote_url\":\"https://music.example.com\",\"custom_urls\":[\"https://box.tail1234.ts.net\"]}"
-          }
-        ]
-      },
-      "asked": "https://box.tail1234.ts.net",
-      "click": ["#devices-save-addresses"]
     },
     "#video-server-pick": {
       "sel": "#video-server-pick",
@@ -16061,22 +16061,23 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#stg-view-devices-all \"Check again\"": {
+      "label": "Check again",
+      "anchor": "stg-view-devices-all",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-view-devices-all \"See the free ways around it\"": {
+      "label": "See the free ways around it",
+      "anchor": "stg-view-devices-all",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#devices-add": {
       "id": "devices-add",
       "count": 1,
-      "sides": ["music", "video"],
-      "scenario": "music"
-    },
-    "#music-app-set-up": {
-      "id": "music-app-set-up",
-      "count": 1,
-      "sides": ["music", "video"],
-      "scenario": "music"
-    },
-    "#stg-view-devices-all \"More about this setting\"": {
-      "label": "More about this setting",
-      "anchor": "stg-view-devices-all",
-      "count": 5,
       "sides": ["music", "video"],
       "scenario": "music"
     },
@@ -16094,22 +16095,10 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
-    "#devices-save-addresses": {
-      "id": "devices-save-addresses",
-      "count": 1,
-      "sides": ["music", "video"],
-      "scenario": "music"
-    },
-    "#devices-check-reachability": {
-      "id": "devices-check-reachability",
-      "count": 1,
-      "sides": ["music", "video"],
-      "scenario": "music"
-    },
-    "#stg-view-devices-all \"Check again\"": {
-      "label": "Check again",
+    "#stg-view-devices-all \"More about this setting\"": {
+      "label": "More about this setting",
       "anchor": "stg-view-devices-all",
-      "count": 1,
+      "count": 5,
       "sides": ["music", "video"],
       "scenario": "music"
     },
@@ -16132,6 +16121,31 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#devices-save-addresses": {
+      "id": "devices-save-addresses",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#devices-check-reachability": {
+      "id": "devices-check-reachability",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#music-app-set-up": {
+      "id": "music-app-set-up",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-view-devices-all \"How music apps are served· converting, media servers, Daily Mixes, on the fly\"": {
+      "label": "How music apps are served· converting, media servers, Daily Mixes, on the fly",
+      "anchor": "stg-view-devices-all",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#stg-view-devices-all \"Create invite link\"": {
       "label": "Create invite link",
       "anchor": "stg-view-devices-all",
@@ -16141,6 +16155,13 @@
     },
     "#stg-view-devices-all \"Revoke\"": {
       "label": "Revoke",
+      "anchor": "stg-view-devices-all",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-view-devices-all \"Show the details· fingerprint, addresses, ports, pairing service\"": {
+      "label": "Show the details· fingerprint, addresses, ports, pairing service",
       "anchor": "stg-view-devices-all",
       "count": 1,
       "sides": ["music", "video"],
