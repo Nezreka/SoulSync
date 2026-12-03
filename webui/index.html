@@ -1,13 +1,17 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{ shell_lang }}">
 
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>SoulSync - Music Sync & Manager</title>
+    <title>{{ t('common.app.name') }} - {{ t('common.app.tagline') }}</title>
     <meta name="soulsync-url-base" content="{{ request.script_root }}">
     <meta name="soulsync-build" content="{{ soulsync_build }}">
     <script src="{{ url_for('static', filename='url-base.js', v=static_v) }}"></script>
+    <!-- Interface translations: the same catalogs the React app reads, resolved
+         server-side so the shell paints in the right language on first byte. -->
+    <script>window.__I18N__ = {{ i18n_bundle|tojson }};</script>
+    <script src="{{ url_for('static', filename='i18n.js', v=static_v) }}"></script>
     <!-- Collapsed sidebar (#1155). Has to run HERE, before the stylesheet
          resolves --sidebar-w, or the sidebar renders full width and snaps to the
          icon width after paint — a visible jump of the whole page on every
@@ -357,7 +361,7 @@
          builds what goes in them, profiles.css is the look. -->
     <div id="profile-picker-overlay" class="pf-picker" style="display: none;">
         <div class="pf-picker-inner" role="dialog" aria-modal="true" aria-labelledby="profile-picker-title">
-            <h1 id="profile-picker-title" class="pf-picker-title">Who's here?</h1>
+            <h1 id="profile-picker-title" class="pf-picker-title">{{ t('shell.profile.whoIsHere') }}</h1>
             <div id="profile-picker-grid" class="pf-picker-grid"></div>
             <div id="profile-picker-actions" class="pf-picker-actions" style="display: none;"></div>
         </div>
@@ -470,18 +474,18 @@
                                 <rect x="3" y="14" width="7" height="4" rx="1" />
                                 <rect x="14" y="11" width="7" height="7" rx="1" />
                             </svg></span>
-                        <span class="nav-text">Dashboard</span>
+                        <span class="nav-text">{{ t('nav.dashboard.title') }}</span>
                     </a>
-                    <a class="nav-button" href="{{ request.script_root }}/player" title="Open Player" data-tour="shell.open-player">
+                    <a class="nav-button" href="{{ request.script_root }}/player" title="{{ t('nav.player.open') }}" data-tour="shell.open-player">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
                                 stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                                 <polygon points="6 4 20 12 6 20 6 4" />
                             </svg></span>
-                        <span class="nav-text">Open Player</span>
+                        <span class="nav-text">{{ t('nav.player.open') }}</span>
                     </a>
                     <button type="button" class="nav-section-label" data-section="find"
                         onclick="toggleNavSection(this)">
-                        <span class="nav-section-title">Collect</span>
+                        <span class="nav-section-title">{{ t('nav.section.collect') }}</span>
                         <svg class="nav-section-chevron" viewBox="0 0 24 24" width="12" height="12" fill="none"
                             stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                             <polyline points="6 9 12 15 18 9" />
@@ -493,7 +497,7 @@
                                 <circle cx="11" cy="11" r="8" />
                                 <line x1="21" y1="21" x2="16.65" y2="16.65" />
                             </svg></span>
-                        <span class="nav-text">Search</span>
+                        <span class="nav-text">{{ t('nav.search.title') }}</span>
                     </a>
                     <a class="nav-button" data-page="discover" href="/discover">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
@@ -502,7 +506,7 @@
                                 <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"
                                     fill="currentColor" opacity="0.2" stroke="currentColor" />
                             </svg></span>
-                        <span class="nav-text">Discover</span>
+                        <span class="nav-text">{{ t('nav.discover.title') }}</span>
                         <span class="dl-nav-badge hidden" id="discover-nav-badge">0</span>
                     </a>
                     <a class="nav-button" data-page="sync" href="/sync">
@@ -514,7 +518,7 @@
                                 <line x1="15" y1="15" x2="21" y2="21" />
                                 <line x1="4" y1="4" x2="9" y2="9" />
                             </svg></span>
-                        <span class="nav-text">Playlists</span>
+                        <span class="nav-text">{{ t('nav.sync.title') }}</span>
                     </a>
                     <a class="nav-button" data-page="podcasts" href="/podcasts">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
@@ -523,7 +527,7 @@
                                 <path
                                     d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14" />
                             </svg></span>
-                        <span class="nav-text">Podcasts</span>
+                        <span class="nav-text">{{ t('nav.podcasts.title') }}</span>
                     </a>
                     <a class="nav-button" data-page="audiobooks" href="/audiobooks">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
@@ -534,11 +538,11 @@
                                 <circle cx="12" cy="10" r="1.6" />
                                 <path d="M9.6 12.4a3.4 3.4 0 0 1 0-4.8m4.8 0a3.4 3.4 0 0 1 0 4.8" />
                             </svg></span>
-                        <span class="nav-text">Audiobooks</span>
+                        <span class="nav-text">{{ t('nav.audiobooks.title') }}</span>
                     </a>
                     <button type="button" class="nav-section-label" data-section="music"
                         onclick="toggleNavSection(this)">
-                        <span class="nav-section-title">Manage</span>
+                        <span class="nav-section-title">{{ t('nav.section.manage') }}</span>
                         <svg class="nav-section-chevron" viewBox="0 0 24 24" width="12" height="12" fill="none"
                             stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                             <polyline points="6 9 12 15 18 9" />
@@ -552,7 +556,7 @@
                                 <line x1="9" y1="7" x2="16" y2="7" />
                                 <line x1="9" y1="11" x2="14" y2="11" />
                             </svg></span>
-                        <span class="nav-text">Library</span>
+                        <span class="nav-text">{{ t('nav.library.title') }}</span>
                     </a>
                     <a class="nav-button" data-page="watchlist" href="/watchlist">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
@@ -560,7 +564,7 @@
                                 <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
                                 <circle cx="12" cy="12" r="3" />
                             </svg></span>
-                        <span class="nav-text">Watchlist</span>
+                        <span class="nav-text">{{ t('nav.watchlist.title') }}</span>
                         <span class="dl-nav-badge hidden" id="watchlist-nav-badge">0</span>
                     </a>
                     <a class="nav-button" data-page="wishlist" href="/wishlist">
@@ -569,7 +573,7 @@
                                 <polygon
                                     points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
                             </svg></span>
-                        <span class="nav-text">Wishlist</span>
+                        <span class="nav-text">{{ t('nav.wishlist.title') }}</span>
                         <span class="dl-nav-badge hidden" id="wishlist-nav-badge">0</span>
                     </a>
                     <a class="nav-button nav-idle" data-page="requests" href="/requests" style="display: none;">
@@ -578,7 +582,7 @@
                                 <path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 8.6 8.6 0 0 1-3.8-.9L3 20.5l1.5-4.6A8.4 8.4 0 1 1 21 11.5z" />
                                 <path d="M9 11.5l2 2 4-4" />
                             </svg></span>
-                        <span class="nav-text">Requests</span>
+                        <span class="nav-text">{{ t('nav.requests.title') }}</span>
                         <span class="dl-nav-badge hidden" id="requests-nav-badge">0</span>
                     </a>
                     <a class="nav-button" data-page="active-downloads" href="/active-downloads">
@@ -588,7 +592,7 @@
                                 <polyline points="7 10 12 15 17 10" />
                                 <line x1="12" y1="15" x2="12" y2="3" />
                             </svg></span>
-                        <span class="nav-text">Downloads</span>
+                        <span class="nav-text">{{ t('nav.downloads.title') }}</span>
                         <span class="dl-nav-badge hidden" id="dl-nav-badge">0</span>
                     </a>
                     <a class="nav-button" data-page="import" href="/import">
@@ -598,7 +602,7 @@
                                 <polyline points="7 9 12 4 17 9" />
                                 <line x1="12" y1="4" x2="12" y2="16" />
                             </svg></span>
-                        <span class="nav-text">Import</span>
+                        <span class="nav-text">{{ t('nav.import.title') }}</span>
                     </a>
                     <a class="nav-button" data-page="stats" href="/stats">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
@@ -607,7 +611,7 @@
                                 <path d="M12 20V4" />
                                 <path d="M6 20v-6" />
                             </svg></span>
-                        <span class="nav-text">Stats</span>
+                        <span class="nav-text">{{ t('nav.stats.title') }}</span>
                     </a>
                     <a class="nav-button" data-page="sample-studio" href="/sample-studio">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
@@ -618,11 +622,11 @@
                                 <line x1="16" y1="8" x2="16" y2="16" />
                                 <line x1="20" y1="10" x2="20" y2="14" />
                             </svg></span>
-                        <span class="nav-text">Sample Studio</span>
+                        <span class="nav-text">{{ t('nav.sampleStudio.title') }}</span>
                     </a>
                     <button type="button" class="nav-section-label" data-section="system"
                         onclick="toggleNavSection(this)">
-                        <span class="nav-section-title">System</span>
+                        <span class="nav-section-title">{{ t('nav.section.system') }}</span>
                         <svg class="nav-section-chevron" viewBox="0 0 24 24" width="12" height="12" fill="none"
                             stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                             <polyline points="6 9 12 15 18 9" />
@@ -633,14 +637,14 @@
                                 stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                                 <polyline points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
                             </svg></span>
-                        <span class="nav-text">Automations</span>
+                        <span class="nav-text">{{ t('nav.automations.title') }}</span>
                     </a>
                     <a class="nav-button" data-page="chat" href="/chat">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
                                 stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                                 <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
                             </svg></span>
-                        <span class="nav-text">Chat</span>
+                        <span class="nav-text">{{ t('nav.chat.title') }}</span>
                         <span class="issues-nav-badge hidden" id="chat-nav-badge">0</span>
                     </a>
                     <a class="nav-button" data-page="tools" href="/tools">
@@ -649,7 +653,7 @@
                                 <path
                                     d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
                             </svg></span>
-                        <span class="nav-text">Tools</span>
+                        <span class="nav-text">{{ t('nav.tools.title') }}</span>
                     </a>
                     <a class="nav-button" data-page="settings" href="/settings">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
@@ -658,7 +662,7 @@
                                 <path
                                     d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
                             </svg></span>
-                        <span class="nav-text">Settings</span>
+                        <span class="nav-text">{{ t('nav.settings.title') }}</span>
                     </a>
                     <a class="nav-button nav-idle" data-page="issues" href="/issues">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
@@ -667,7 +671,7 @@
                                 <line x1="12" y1="8" x2="12" y2="12" />
                                 <line x1="12" y1="16" x2="12.01" y2="16" />
                             </svg></span>
-                        <span class="nav-text">Issues</span>
+                        <span class="nav-text">{{ t('nav.issues.title') }}</span>
                         <span class="issues-nav-badge hidden" id="issues-nav-badge">0</span>
                     </a>
                     <a class="nav-button" data-page="help" href="/help">
@@ -677,7 +681,7 @@
                                 <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
                                 <line x1="12" y1="17" x2="12.01" y2="17" />
                             </svg></span>
-                        <span class="nav-text">Help & Docs</span>
+                        <span class="nav-text">{{ t('nav.help.title') }}</span>
                     </a>
                     <a class="nav-button" data-page="hydrabase" id="hydrabase-nav" href="/hydrabase"
                         style="display: none;">
@@ -687,7 +691,7 @@
                                 <path d="M2 17l10 5 10-5" />
                                 <path d="M2 12l10 5 10-5" />
                             </svg></span>
-                        <span class="nav-text">Hydrabase</span>
+                        <span class="nav-text">{{ t('nav.hydrabase.title') }}</span>
                     </a>
                 </nav>
                 <script>
@@ -726,18 +730,18 @@
                                 <rect x="3" y="14" width="7" height="4" rx="1" />
                                 <rect x="14" y="11" width="7" height="7" rx="1" />
                             </svg></span>
-                        <span class="nav-text">Dashboard</span>
+                        <span class="nav-text">{{ t('nav.video.dashboard.title') }}</span>
                     </a>
-                    <a class="nav-button" href="{{ request.script_root }}/player" title="Open Player">
+                    <a class="nav-button" href="{{ request.script_root }}/player" title="{{ t('nav.player.open') }}">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
                                 stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                                 <polygon points="6 4 20 12 6 20 6 4" />
                             </svg></span>
-                        <span class="nav-text">Open Player</span>
+                        <span class="nav-text">{{ t('nav.player.open') }}</span>
                     </a>
                     <button type="button" class="nav-section-label" data-section="video-find"
                         onclick="toggleNavSection(this)">
-                        <span class="nav-section-title">Collect</span>
+                        <span class="nav-section-title">{{ t('nav.section.collect') }}</span>
                         <svg class="nav-section-chevron" viewBox="0 0 24 24" width="12" height="12" fill="none"
                             stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                             <polyline points="6 9 12 15 18 9" />
@@ -749,7 +753,7 @@
                                 <circle cx="11" cy="11" r="8" />
                                 <line x1="21" y1="21" x2="16.65" y2="16.65" />
                             </svg></span>
-                        <span class="nav-text">Search</span>
+                        <span class="nav-text">{{ t('nav.video.search.title') }}</span>
                     </a>
                     <a class="nav-button" data-video-page="video-discover" data-tour="video.nav-discover" href="/video-discover">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
@@ -758,7 +762,7 @@
                                 <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"
                                     fill="currentColor" opacity="0.2" stroke="currentColor" />
                             </svg></span>
-                        <span class="nav-text">Discover</span>
+                        <span class="nav-text">{{ t('nav.video.discover.title') }}</span>
                     </a>
                     <a class="nav-button" data-video-page="video-calendar" href="/video-calendar">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
@@ -768,11 +772,11 @@
                                 <line x1="8" y1="2" x2="8" y2="6" />
                                 <line x1="3" y1="10" x2="21" y2="10" />
                             </svg></span>
-                        <span class="nav-text">Calendar</span>
+                        <span class="nav-text">{{ t('nav.video.calendar.title') }}</span>
                     </a>
                     <button type="button" class="nav-section-label" data-section="video-content"
                         onclick="toggleNavSection(this)">
-                        <span class="nav-section-title">Manage</span>
+                        <span class="nav-section-title">{{ t('nav.section.manage') }}</span>
                         <svg class="nav-section-chevron" viewBox="0 0 24 24" width="12" height="12" fill="none"
                             stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                             <polyline points="6 9 12 15 18 9" />
@@ -784,7 +788,7 @@
                                 <polygon points="23 7 16 12 23 17 23 7" />
                                 <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
                             </svg></span>
-                        <span class="nav-text">Library</span>
+                        <span class="nav-text">{{ t('nav.video.library.title') }}</span>
                     </a>
                     <a class="nav-button" data-video-page="video-watchlist" href="/video-watchlist">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
@@ -792,7 +796,7 @@
                                 <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
                                 <circle cx="12" cy="12" r="3" />
                             </svg></span>
-                        <span class="nav-text">Watchlist</span>
+                        <span class="nav-text">{{ t('nav.video.watchlist.title') }}</span>
                         <span class="dl-nav-badge hidden" data-video-watchlist-badge>0</span>
                     </a>
                     <a class="nav-button" data-video-page="video-wishlist" href="/video-wishlist">
@@ -801,7 +805,7 @@
                                 <polygon
                                     points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
                             </svg></span>
-                        <span class="nav-text">Wishlist</span>
+                        <span class="nav-text">{{ t('nav.video.wishlist.title') }}</span>
                         <span class="dl-nav-badge hidden" data-video-wishlist-badge>0</span>
                     </a>
                     <a class="nav-button nav-idle" data-video-page="video-requests" href="/video-requests">
@@ -810,7 +814,7 @@
                                 <path
                                     d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
                             </svg></span>
-                        <span class="nav-text">Requests</span>
+                        <span class="nav-text">{{ t('nav.video.requests.title') }}</span>
                         <span class="dl-nav-badge hidden" data-video-requests-badge>0</span>
                     </a>
                     <a class="nav-button" data-video-page="video-downloads" href="/video-downloads">
@@ -820,7 +824,7 @@
                                 <polyline points="7 10 12 15 17 10" />
                                 <line x1="12" y1="15" x2="12" y2="3" />
                             </svg></span>
-                        <span class="nav-text">Downloads</span>
+                        <span class="nav-text">{{ t('nav.video.downloads.title') }}</span>
                         <span class="dl-nav-badge hidden" data-video-downloads-badge>0</span>
                     </a>
                     <!-- Import: the import folder (drop files in, review, import) and the
@@ -832,11 +836,11 @@
                                 <polyline points="7 9 12 4 17 9" />
                                 <line x1="12" y1="4" x2="12" y2="16" />
                             </svg></span>
-                        <span class="nav-text">Import</span>
+                        <span class="nav-text">{{ t('nav.video.import.title') }}</span>
                     </a>
                     <button type="button" class="nav-section-label" data-section="video-system"
                         onclick="toggleNavSection(this)">
-                        <span class="nav-section-title">System</span>
+                        <span class="nav-section-title">{{ t('nav.section.system') }}</span>
                         <svg class="nav-section-chevron" viewBox="0 0 24 24" width="12" height="12" fill="none"
                             stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                             <polyline points="6 9 12 15 18 9" />
@@ -847,14 +851,14 @@
                                 stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                                 <polyline points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
                             </svg></span>
-                        <span class="nav-text">Automations</span>
+                        <span class="nav-text">{{ t('nav.video.automations.title') }}</span>
                     </a>
                     <a class="nav-button" data-video-page="video-chat" href="/video-chat">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
                                 stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                                 <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
                             </svg></span>
-                        <span class="nav-text">Chat</span>
+                        <span class="nav-text">{{ t('nav.video.chat.title') }}</span>
                         <span class="issues-nav-badge hidden" id="video-chat-nav-badge">0</span>
                     </a>
                     <a class="nav-button" data-video-page="video-tools" href="/video-tools">
@@ -863,7 +867,7 @@
                                 <path
                                     d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
                             </svg></span>
-                        <span class="nav-text">Tools</span>
+                        <span class="nav-text">{{ t('nav.video.tools.title') }}</span>
                     </a>
                     <a class="nav-button" data-video-page="video-settings" href="/video-settings">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
@@ -872,7 +876,7 @@
                                 <path
                                     d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
                             </svg></span>
-                        <span class="nav-text">Settings</span>
+                        <span class="nav-text">{{ t('nav.video.settings.title') }}</span>
                     </a>
                     <a class="nav-button nav-idle" data-video-page="video-issues" href="/video-issues">
                         <span class="nav-icon"><svg class="nav-svg" viewBox="0 0 24 24" fill="none"
@@ -881,7 +885,7 @@
                                 <line x1="12" y1="8" x2="12" y2="12" />
                                 <line x1="12" y1="16" x2="12.01" y2="16" />
                             </svg></span>
-                        <span class="nav-text">Issues</span>
+                        <span class="nav-text">{{ t('nav.video.issues.title') }}</span>
                         <span class="issues-nav-badge hidden" id="video-issues-nav-badge">0</span>
                     </a>
                     <a class="nav-button" data-video-page="video-help" href="/video-help">
@@ -891,7 +895,7 @@
                                 <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
                                 <line x1="12" y1="17" x2="12.01" y2="17" />
                             </svg></span>
-                        <span class="nav-text">Help & Docs</span>
+                        <span class="nav-text">{{ t('nav.video.help.title') }}</span>
                     </a>
                 </nav>
 
@@ -946,7 +950,7 @@
                             <circle cx="9" cy="7" r="2.2" fill="currentColor" stroke="none" />
                             <circle cx="15" cy="17" r="2.2" fill="currentColor" stroke="none" />
                         </svg>
-                        <span class="nav-text">Customize</span>
+                        <span class="nav-text">{{ t('nav.customize.title') }}</span>
                     </button>
                 </div>
 

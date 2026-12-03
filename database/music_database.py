@@ -1777,6 +1777,7 @@ class MusicDatabase:
             self._add_profile_settings(cursor)
             self._add_profile_sides(cursor)
             self._add_profile_theme(cursor)
+            self._add_profile_language(cursor)
             self._add_profile_listenbrainz_support(cursor)
             self._add_profile_password_support(cursor)
             self._add_profile_recovery_support(cursor)
@@ -6432,6 +6433,30 @@ class MusicDatabase:
         except Exception as e:
             logger.error(f"Error in profile settings migration: {e}")
 
+    def _add_profile_language(self, cursor):
+        """Add the profile's interface language (NULL = not chosen yet).
+
+        NULL is meaningful, not "unset by accident": the client applies browser
+        detection on first visit and only writes a value once the person picks.
+        """
+        try:
+            cursor.execute("SELECT value FROM metadata WHERE key = 'profiles_migration_language' LIMIT 1")
+            if cursor.fetchone():
+                return  # Already migrated
+
+            try:
+                cursor.execute("ALTER TABLE profiles ADD COLUMN language TEXT DEFAULT NULL")
+            except sqlite3.OperationalError:
+                pass  # Column already exists
+
+            cursor.execute("""
+                INSERT OR REPLACE INTO metadata (key, value) VALUES ('profiles_migration_language', '1')
+            """)
+            logger.info("Profile language migration completed successfully")
+
+        except Exception as e:
+            logger.error(f"Error in profile language migration: {e}")
+
     def _add_profile_listenbrainz_support(self, cursor):
         """Add per-profile ListenBrainz credentials and scope playlist cache by profile"""
         try:
@@ -10115,6 +10140,7 @@ class MusicDatabase:
                         'has_recovery': row['recovery_answer_hash'] is not None if 'recovery_answer_hash' in columns else False,
                         'recovery_question': row['recovery_question'] if 'recovery_question' in columns else None,
                         'home_page': row['home_page'] if 'home_page' in columns else None,
+                        'language': row['language'] if 'language' in columns else None,
                         'allowed_pages': json.loads(ap_raw) if ap_raw else None,
                         'allowed_sides': self._profile_sides(row, columns, bool(row['is_admin'])),
                         'theme': self._profile_theme(row, columns),
@@ -10156,6 +10182,7 @@ class MusicDatabase:
                         'has_recovery': row['recovery_answer_hash'] is not None if 'recovery_answer_hash' in columns else False,
                         'recovery_question': row['recovery_question'] if 'recovery_question' in columns else None,
                         'home_page': row['home_page'] if 'home_page' in columns else None,
+                        'language': row['language'] if 'language' in columns else None,
                         'allowed_pages': json.loads(ap_raw) if ap_raw else None,
                         'allowed_sides': self._profile_sides(row, columns, bool(row['is_admin'])),
                         'theme': self._profile_theme(row, columns),
@@ -10233,9 +10260,10 @@ class MusicDatabase:
             return False
 
     def update_profile(self, profile_id: int, **kwargs) -> bool:
-        """Update profile fields. Accepts: name, avatar_color, avatar_url, pin_hash, is_admin, home_page, allowed_pages, can_download."""
+        """Update profile fields. Accepts: name, avatar_color, avatar_url, pin_hash,
+        is_admin, home_page, allowed_pages, can_download, allowed_sides, language."""
         allowed = {'name', 'avatar_color', 'avatar_url', 'pin_hash', 'is_admin', 'home_page', 'allowed_pages', 'can_download', 'allowed_sides',
-                   'request_limit', 'request_limit_days', 'hide_explicit', 'max_rating', 'disabled', 'theme'}
+                   'request_limit', 'request_limit_days', 'hide_explicit', 'max_rating', 'disabled', 'theme', 'language'}
         updates = {k: v for k, v in kwargs.items() if k in allowed}
         if 'theme' in updates:
             tv = str(updates['theme'] or '').strip().lower()

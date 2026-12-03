@@ -308,6 +308,11 @@ app = Flask(
     static_folder=os.path.join(base_dir, 'webui', 'static')
 )
 
+# The catalogs go into the document as window.__I18N__; escaping Cyrillic into
+# \uXXXX tripled the Russian payload (17 KB became 6 KB readable). The `tojson`
+# filter still escapes the characters that could close the script tag.
+app.json.ensure_ascii = False
+
 # The browser's media engine buffers audio in bursts: it opens a Range
 # request, kills it once its internal buffer is full, and re-requests as
 # playback drains it — up to a few times per SECOND. Correct behavior on
@@ -27515,6 +27520,52 @@ try:
                          name='PopularityBackfillAutostart').start()
 except Exception as _pb_autostart_err:
     logger.debug(f"could not start popularity backfill autostart: {_pb_autostart_err}")
+
+
+# --- Interface translations (docs/adr/0001-0008) ---
+from core import i18n as _i18n_core
+from api import i18n as _i18n_api
+
+_i18n_api.configure(config_manager=config_manager, get_database=get_database)
+app.register_blueprint(_i18n_api.bp)
+
+
+def _i18n_config_dir():
+    path = getattr(config_manager, "config_path", None)
+    return _i18n_core.Path(path).parent if path else None
+
+
+def _shell_language() -> str:
+    """The language the shell is rendered in: the profile's, else the cookie hint."""
+    lang = None
+    try:
+        profile_id = get_current_profile_id()
+        if profile_id:
+            row = get_database().get_profile(profile_id)
+            if isinstance(row, dict):
+                lang = row.get("language")
+    except Exception as exc:            # never let a language lookup break a page
+        logger.debug("i18n: shell language lookup failed: %s", exc)
+    if not lang:
+        lang = request.cookies.get("soulsync_lang")
+    return _i18n_core.resolve_language(lang, _i18n_config_dir())
+
+
+_i18n_core.set_request_language_resolver(_shell_language)
+
+
+@app.context_processor
+def _inject_shell_i18n():
+    language = _shell_language()
+
+    def t(key: str, **params) -> str:
+        return _i18n_core.translate(language, key, config_dir=_i18n_config_dir(), **params)
+
+    return {
+        "t": t,
+        "shell_lang": language,
+        "i18n_bundle": _i18n_core.for_client(language, config_dir=_i18n_config_dir()),
+    }
 
 
 # Direct execution: python web_server.py (dev/Windows fallback)

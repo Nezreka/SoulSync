@@ -1,5 +1,13 @@
 // INITIALIZATION
 // ===============================
+
+/* Translations for the DOM this file draws. window.t comes from i18n.js, which
+ * the server renders with this request's language; a key it does not have falls
+ * back to the English written here. On window, because the scripts in this
+ * folder share one global scope: a top-level const would collide with the same
+ * helper in another file and take the whole script down. */
+// the bridge itself lives in i18n.js, loaded before this file
+var __t = window.__t;
 let navigationEpoch = 0;
 let _optimisticNavPageId = null;
 
@@ -316,6 +324,8 @@ function applyMaxPerformance(enabled) {
 
 // Bootstrap accent and reduce-effects from localStorage instantly (prevents flash)
 (function () {
+
+
     // Auto performance mode on likely-weak hardware. Only acts when this device has
     // NO stored preference yet (null) — so it runs at most once and never overrides
     // a choice the user (or a prior auto-run) made. Device-scoped via localStorage on
@@ -1481,7 +1491,7 @@ function showProfilePicker(profiles, canCancel = false) {
     if (isAdmin) {
         const add = pfEl('button', { type: 'button', class: 'pf-tile pf-tile--add' }, [
             pfEl('span', { class: 'pf-add-square', html: PF_ICONS.plus, 'aria-hidden': 'true' }),
-            pfEl('span', { class: 'pf-tile-name', text: 'Add profile' }),
+            pfEl('span', { class: 'pf-tile-name', text: __t('shell.profile.addButton', 'Add profile') }),
             pfEl('span', { class: 'pf-tile-meta', text: '' }),
         ]);
         add.addEventListener('click', () => openProfileEditor({ mode: 'create' }));
@@ -1495,7 +1505,7 @@ function showProfilePicker(profiles, canCancel = false) {
         actions.append(pfEl('button', { type: 'button', class: 'pf-pill', text: 'Edit my profile', onclick: () => openProfileEditor({ mode: 'self' }) }));
     }
     if (canCancel) {
-        actions.append(pfEl('button', { type: 'button', class: 'pf-pill', text: 'Cancel', onclick: () => hideProfilePicker() }));
+        actions.append(pfEl('button', { type: 'button', class: 'pf-pill', text: __t('shell.common.cancel', 'Cancel'), onclick: () => hideProfilePicker() }));
     }
     actions.style.display = actions.childElementCount ? '' : 'none';
 
@@ -1673,7 +1683,7 @@ function showPinDialog(profile, mode = 'pin') {
             foot.append(pfEl('span', { text: `Forgot? Ask ${pfOwnerName(_pfProfilesCache)} to reset it` }));
         }
     }
-    foot.append(pfEl('button', { type: 'button', class: 'pf-link', text: 'Cancel', onclick: () => pfCloseLayer(layer) }));
+    foot.append(pfEl('button', { type: 'button', class: 'pf-link', text: __t('shell.common.cancel', 'Cancel'), onclick: () => pfCloseLayer(layer) }));
     card.append(foot);
     layer.append(card);
 
@@ -1807,7 +1817,7 @@ function showProfileForgotPin(profile) {
     });
     const error = pfEl('p', { class: 'pf-pin-error', id: 'profile-recovery-error', role: 'alert', 'aria-live': 'assertive' });
     const go = pfEl('button', { type: 'button', class: 'pf-btn pf-btn--primary', text: 'Clear the PIN', style: 'margin-top:8px;width:100%' });
-    const back = pfEl('button', { type: 'button', class: 'pf-link', text: 'Back', onclick: () => showPinDialog(target, 'pin') });
+    const back = pfEl('button', { type: 'button', class: 'pf-link', text: __t('shell.common.back', 'Back'), onclick: () => showPinDialog(target, 'pin') });
     card.append(input, error, go, pfEl('div', { class: 'pf-pin-foot' }, back));
     layer.append(card);
 
@@ -2480,8 +2490,18 @@ function _pfManageCard(p, loginMode) {
 
 // ── Invites: a link someone opens to make their own profile ────────────
 
-const PF_INVITE_EXPIRY = [[24, '1 day'], [72, '3 days'], [168, '1 week'], [720, '30 days']];
-const PF_INVITE_STATE = { open: 'Open', used: 'Used', revoked: 'Revoked', expired: 'Expired' };
+const PF_INVITE_EXPIRY = [
+    [24, () => __t('shell.invite.day1', '1 day')],
+    [72, () => __t('shell.invite.day3', '3 days')],
+    [168, () => __t('shell.invite.week1', '1 week')],
+    [720, () => __t('shell.invite.day30', '30 days')],
+];
+const PF_INVITE_STATE = {
+    open: () => __t('shell.invite.stateOpen', 'Open'),
+    used: () => __t('shell.invite.stateUsed', 'Used'),
+    revoked: () => __t('shell.invite.stateRevoked', 'Revoked'),
+    expired: () => __t('shell.invite.stateExpired', 'Expired'),
+};
 
 // what an invite's preset gives, in the words the editor uses
 function pfInvitePresetLine(preset) {
@@ -2542,7 +2562,7 @@ async function loadInviteList() {
                 pfEl('span', { class: 'pf-row-title', text: inv.note || 'Invite link' }),
                 pfEl('span', { class: 'pf-row-meta', text: [pfInvitePresetLine(inv.preset), when].filter(Boolean).join(' · ') }),
             ]),
-            pfEl('span', { class: 'pf-state pf-state--' + state, text: PF_INVITE_STATE[state] }),
+            pfEl('span', { class: 'pf-state pf-state--' + state, text: PF_INVITE_STATE[state]() }),
         ]);
         if (state === 'open') {
             const more = pfEl('button', {
@@ -2584,32 +2604,32 @@ async function revokeInvite(inv) {
 
 function openInviteCreator() {
     const modal = pfModal({
-        title: 'Create an invite link',
-        subtitle: 'Whoever opens it picks a name and joins following the template you choose here.',
+        title: __t('shell.invite.createTitle', 'Create an invite link'),
+        subtitle: __t('shell.invite.createSub', 'Whoever opens it picks a name and joins following the template you choose here.'),
         size: 'small', layerClass: 'pf-layer--small',
     });
     let hours = 168;
 
     // what they start as (#2166): a template, fine-tuned per person later
-    const templatePick = pfTemplatePicker({ label: 'They start as' });
+    const templatePick = pfTemplatePicker({ label: __t('shell.invite.startAs', 'They start as') });
     const noteId = 'pf-invite-note-' + (++_pfUid);
-    const note = pfEl('input', { type: 'text', id: noteId, class: 'pf-input', maxlength: '200', autocomplete: 'off', placeholder: 'For Kim' });
-    const expiry = pfEl('div', { class: 'pf-seg', role: 'group', 'aria-label': 'Runs out after' });
+    const note = pfEl('input', { type: 'text', id: noteId, class: 'pf-input', maxlength: '200', autocomplete: 'off', placeholder: __t('shell.invite.notePlaceholder', 'For Kim') });
+    const expiry = pfEl('div', { class: 'pf-seg', role: 'group', 'aria-label': __t('shell.invite.runsOut', 'Runs out after') });
     const expiryButtons = PF_INVITE_EXPIRY.map(([h, label]) => {
-        const btn = pfEl('button', { type: 'button', text: label });
+        const btn = pfEl('button', { type: 'button', text: label() });
         btn.addEventListener('click', () => { hours = h; sync(); });
         expiry.append(btn);
         return [btn, h];
     });
     const error = pfEl('p', { class: 'pf-form-error', role: 'alert', 'aria-live': 'polite' });
     const form = pfEl('div', {}, [
-        pfEl('div', { class: 'pf-section-title', text: 'They start as' }), templatePick.box,
-        pfEl('p', { class: 'pf-help', text: 'Fine-tune anything in their permissions once they join.' }),
+        pfEl('div', { class: 'pf-section-title', text: __t('shell.invite.startAs', 'They start as') }), templatePick.box,
+        pfEl('p', { class: 'pf-help', text: __t('shell.invite.fineTune', 'Fine-tune anything in their permissions once they join.') }),
         pfEl('div', { class: 'pf-field', style: 'margin-top:18px' }, [
-            pfEl('label', { class: 'pf-label', for: noteId, text: 'Note (optional)' }), note,
+            pfEl('label', { class: 'pf-label', for: noteId, text: __t('shell.invite.noteLabel', 'Note (optional)') }), note,
             pfEl('p', { class: 'pf-help', text: 'Only you see it, to tell your links apart.' }),
         ]),
-        pfEl('div', { class: 'pf-field' }, [pfEl('span', { class: 'pf-label', text: 'Runs out after' }), expiry]),
+        pfEl('div', { class: 'pf-field' }, [pfEl('span', { class: 'pf-label', text: __t('shell.invite.runsOut', 'Runs out after') }), expiry]),
         error,
     ]);
     modal.body.append(form);
@@ -2619,8 +2639,8 @@ function openInviteCreator() {
     }
     sync();
 
-    const cancel = pfEl('button', { type: 'button', class: 'pf-btn pf-btn--quiet', text: 'Cancel', onclick: () => modal.close() });
-    const create = pfEl('button', { type: 'button', class: 'pf-btn pf-btn--primary', text: 'Create link' });
+    const cancel = pfEl('button', { type: 'button', class: 'pf-btn pf-btn--quiet', text: __t('shell.common.cancel', 'Cancel'), onclick: () => modal.close() });
+    const create = pfEl('button', { type: 'button', class: 'pf-btn pf-btn--primary', text: __t('shell.invite.createButton', 'Create link') });
     create.addEventListener('click', async () => {
         error.textContent = '';
         const template = templatePick.value();
@@ -2652,14 +2672,14 @@ function openInviteCreator() {
 
     // the link is shown once: the server only keeps its hash
     function showResult(url, h) {
-        modal.titleEl.textContent = 'Send this link';
-        const span = (PF_INVITE_EXPIRY.find(([x]) => x === h) || [0, `${h} hours`])[1];
-        modal.subEl.textContent = `It works once and runs out in ${span}. You won't see it again after closing this.`;
+        modal.titleEl.textContent = __t('shell.invite.sendTitle', 'Send this link');
+        const span = (PF_INVITE_EXPIRY.find(([x]) => x === h) || [0, () => `${h} ${__t('shell.invite.hours', 'hours')}`])[1]();
+        modal.subEl.textContent = __t('shell.invite.sendSub', 'It works once and runs out in {{span}}. You won\'t see it again after closing this.', { span });
         modal.subEl.style.display = '';
         modal.body.innerHTML = '';
-        const field = pfEl('input', { type: 'text', class: 'pf-input pf-link-field', readonly: true, value: url, 'aria-label': 'Invite link', spellcheck: 'false' });
+        const field = pfEl('input', { type: 'text', class: 'pf-input pf-link-field', readonly: true, value: url, 'aria-label': __t('shell.invite.linkAria', 'Invite link'), spellcheck: 'false' });
         field.addEventListener('focus', () => field.select());
-        const copy = pfEl('button', { type: 'button', class: 'pf-btn pf-btn--primary', text: 'Copy' });
+        const copy = pfEl('button', { type: 'button', class: 'pf-btn pf-btn--primary', text: __t('shell.common.copy', 'Copy') });
         copy.addEventListener('click', async () => {
             let copied = false;
             try {
@@ -2675,14 +2695,14 @@ function openInviteCreator() {
             }
             if (copied) {
                 copy.textContent = 'Copied';
-                setTimeout(() => { copy.textContent = 'Copy'; }, 1800);
+                setTimeout(() => { copy.textContent = __t('shell.common.copy', 'Copy'); }, 1800);
             } else {
                 showToast('Select the link and copy it', 'info');
             }
         });
         modal.body.append(pfEl('div', { class: 'pf-link-row' }, [field, copy]));
         modal.foot.innerHTML = '';
-        const done = pfEl('button', { type: 'button', class: 'pf-btn', text: 'Done', onclick: () => modal.close() });
+        const done = pfEl('button', { type: 'button', class: 'pf-btn', text: __t('shell.common.done', 'Done'), onclick: () => modal.close() });
         modal.foot.append(done);
         setTimeout(() => copy.focus(), 0);
     }
@@ -2887,7 +2907,7 @@ function openProfileDevices(p) {
         if (await signOutProfileEverywhere(p)) await load();
         everywhere.disabled = false;
     });
-    const done = pfEl('button', { type: 'button', class: 'pf-btn pf-btn--primary', text: 'Done', onclick: () => modal.close() });
+    const done = pfEl('button', { type: 'button', class: 'pf-btn pf-btn--primary', text: __t('shell.common.done', 'Done'), onclick: () => modal.close() });
     modal.foot.append(everywhere, done);
 
     async function load() {
@@ -3015,7 +3035,7 @@ function openProfilePasswordModal(p) {
         });
         modal.foot.append(remove);
     }
-    const cancel = pfEl('button', { type: 'button', class: 'pf-btn pf-btn--quiet', text: 'Cancel', onclick: () => modal.close() });
+    const cancel = pfEl('button', { type: 'button', class: 'pf-btn pf-btn--quiet', text: __t('shell.common.cancel', 'Cancel'), onclick: () => modal.close() });
     const save = pfEl('button', { type: 'button', class: 'pf-btn pf-btn--primary', text: 'Save password' });
     save.addEventListener('click', async () => {
         error.textContent = '';
@@ -3059,7 +3079,7 @@ function openProfilePinModal(p) {
         }
     });
     confirm.addEventListener('keydown', (e) => { if (e.key === 'Enter') save.click(); });
-    modal.foot.append(pfEl('button', { type: 'button', class: 'pf-btn pf-btn--quiet', text: 'Cancel', onclick: () => modal.close() }), save);
+    modal.foot.append(pfEl('button', { type: 'button', class: 'pf-btn pf-btn--quiet', text: __t('shell.common.cancel', 'Cancel'), onclick: () => modal.close() }), save);
     modal.open(pin);
 }
 
@@ -3077,7 +3097,7 @@ const PROFILE_PRESETS = [
 // templates (#2166): what a new person starts from. one radio card per
 // template, the sign-up template picked first. `ready` settles once the list
 // is in (or failed: then value() is null and the box says so)
-function pfTemplatePicker({ label = 'Start from' } = {}) {
+function pfTemplatePicker({ label = __t('shell.profile.startFrom', 'Start from') } = {}) {
     const box = pfEl('div', { class: 'pf-presets', role: 'radiogroup', 'aria-label': label });
     box.append(pfEl('p', { class: 'pf-help', text: 'Loading templates…' }));
     let picked = null;
@@ -3198,7 +3218,7 @@ function pfFeatureChooser(payload, fst, { offered = null, lockTitle = 'Lock it',
     };
     function render() {
         box.innerHTML = '';
-        const presets = pfEl('div', { class: 'pf-presets pf-presets--2', role: 'radiogroup', 'aria-label': 'Start from' });
+        const presets = pfEl('div', { class: 'pf-presets pf-presets--2', role: 'radiogroup', 'aria-label': __t('shell.profile.startFrom', 'Start from') });
         (payload.presets || []).forEach(pr => {
             const same = pr.off.length === fst.off.length && pr.off.every(x => fst.off.includes(x));
             const btn = pfEl('button', { type: 'button', class: 'pf-preset', role: 'radio', 'aria-checked': String(same) }, [
@@ -3243,7 +3263,7 @@ async function openFeatureDefaults(onSaved = null) {
         layerClass: 'pf-layer--small',
     });
     const error = pfEl('p', { class: 'pf-form-error', role: 'alert', 'aria-live': 'polite' });
-    const cancel = pfEl('button', { type: 'button', class: 'pf-btn pf-btn--quiet', text: 'Cancel', onclick: () => modal.close() });
+    const cancel = pfEl('button', { type: 'button', class: 'pf-btn pf-btn--quiet', text: __t('shell.common.cancel', 'Cancel'), onclick: () => modal.close() });
     const save = pfEl('button', { type: 'button', class: 'pf-btn pf-btn--primary', text: 'Save', disabled: true });
     modal.foot.append(cancel, save);
     modal.open();
@@ -3411,14 +3431,21 @@ async function openProfileEditor({ mode = 'create', profile = null, identityOnly
     let templatePick = null;
     let featureChooser = null;
 
-    const title = isCreate ? 'Add a profile' : isSelf ? 'Your profile' : `Edit ${p.name}`;
+    const title = isCreate ? __t('shell.profile.addTitle', 'Add a profile') : isSelf ? __t('shell.profile.selfTitle', 'Your profile') : `${__t('shell.profile.editTitle', 'Edit')} ${p.name}`;
     // from the sheet, closing comes back to it
     const modal = pfModal({
         title, size: '', layerClass: 'pf-layer--editor', dismissable: false,
         onClose: permsElsewhere ? () => setTimeout(() => window.openPersonEditor(p.id), 0) : null,
     });
     const stepIds = ['identity', 'access'];
-    const stepNames = isSelf ? ['Profile', 'Sign-in'] : permsElsewhere ? ['Who', 'PIN & library'] : isCreate ? ['Who', 'Start from'] : ['Who', 'Access'];
+    const startFrom = __t('shell.profile.startFrom', 'Start from');
+    const stepNames = isSelf
+      ? [__t('shell.profile.stepProfile', 'Profile'), __t('shell.profile.stepSignIn', 'Sign-in')]
+      : permsElsewhere
+        ? [__t('shell.profile.who', 'Who'), __t('shell.profile.stepPinLibrary', 'PIN & library')]
+        : isCreate
+          ? [__t('shell.profile.who', 'Who'), startFrom]
+          : [__t('shell.profile.who', 'Who'), __t('shell.profile.stepAccess', 'Access')];
     let step = 0;
     let furthest = isCreate ? 0 : 1;
 
@@ -3454,8 +3481,8 @@ async function openProfileEditor({ mode = 'create', profile = null, identityOnly
     });
 
     const seg = pfEl('div', { class: 'pf-seg', role: 'group', 'aria-label': 'Avatar' });
-    const segInitials = pfEl('button', { type: 'button', text: 'Initial' });
-    const segImage = pfEl('button', { type: 'button', text: 'Image' });
+    const segInitials = pfEl('button', { type: 'button', text: __t('shell.profile.initialTab', 'Initial') });
+    const segImage = pfEl('button', { type: 'button', text: __t('shell.profile.imageTab', 'Image') });
     seg.append(segInitials, segImage);
     const swatches = pfEl('div', { class: 'pf-swatches', role: 'group', 'aria-label': 'Colour' });
     PROFILE_COLORS.forEach(([color, colorName]) => {
@@ -3464,7 +3491,7 @@ async function openProfileEditor({ mode = 'create', profile = null, identityOnly
         swatches.append(sw);
     });
     // an uploaded picture's url is ours, not something to show in the link box
-    const urlInput = pfEl('input', { type: 'url', class: 'pf-input', placeholder: 'or paste a link: https://…/photo.jpg', 'aria-label': 'Image URL', value: pfIsUploadedAvatar(st.avatar_url) ? '' : st.avatar_url });
+    const urlInput = pfEl('input', { type: 'url', class: 'pf-input', placeholder: __t('shell.profile.pasteLink', 'or paste a link: https://…/photo.jpg'), 'aria-label': 'Image URL', value: pfIsUploadedAvatar(st.avatar_url) ? '' : st.avatar_url });
     urlInput.addEventListener('input', () => {
         st.avatar_url = urlInput.value;
         clearPicked();
@@ -3473,7 +3500,7 @@ async function openProfileEditor({ mode = 'create', profile = null, identityOnly
         syncAvatarControls();
     });
     const fileInput = pfEl('input', { type: 'file', accept: 'image/*', class: 'pf-file-input', tabindex: '-1', 'aria-hidden': 'true' });
-    const uploadBtn = pfEl('button', { type: 'button', class: 'pf-btn', text: 'Upload a picture' });
+    const uploadBtn = pfEl('button', { type: 'button', class: 'pf-btn', text: __t('shell.profile.uploadPicture', 'Upload a picture') });
     const removeBtn = pfEl('button', { type: 'button', class: 'pf-btn pf-btn--quiet', text: 'Remove' });
     const imageError = pfEl('p', { class: 'pf-field-error', role: 'alert' });
     uploadBtn.addEventListener('click', () => fileInput.click());
@@ -3518,20 +3545,20 @@ async function openProfileEditor({ mode = 'create', profile = null, identityOnly
         swatches.querySelectorAll('.pf-swatch').forEach(sw => sw.setAttribute('aria-pressed', String(sw.dataset.color === st.avatar_color)));
         const hasImage = !!(st.avatarFile || st.avatar_url.trim());
         removeBtn.style.display = hasImage ? '' : 'none';
-        uploadBtn.textContent = hasImage ? 'Choose another' : 'Upload a picture';
+        uploadBtn.textContent = hasImage ? 'Choose another' : __t('shell.profile.uploadPicture', 'Upload a picture');
         imageHelp.textContent = st.avatarFile
             ? `${st.avatarFile.name} is saved with the profile. It's cropped square.`
             : pfIsUploadedAvatar(st.avatar_url)
                 ? 'Your uploaded picture.'
-                : "Any picture up to 3 MB, cropped square. A link works too; if it won't load, the initial shows.";
+                : __t('shell.profile.pictureHint', "Any picture up to 3 MB, cropped square. A link works too; if it won't load, the initial shows.");
     };
     segInitials.addEventListener('click', () => { st.avatarKind = 'initials'; syncAvatarControls(); renderPreview(); });
     segImage.addEventListener('click', () => { st.avatarKind = 'image'; syncAvatarControls(); renderPreview(); setTimeout(() => uploadBtn.focus(), 0); });
 
     panes[0].append(
         preview,
-        pfEl('div', { class: 'pf-field' }, [pfEl('label', { class: 'pf-label', for: nameId, text: 'Name' }), nameInput, nameError]),
-        pfEl('div', { class: 'pf-field' }, [pfEl('span', { class: 'pf-label', text: 'Avatar' }), seg, swatches, imageBox]),
+        pfEl('div', { class: 'pf-field' }, [pfEl('label', { class: 'pf-label', for: nameId, text: __t('shell.profile.nameLabel', 'Name') }), nameInput, nameError]),
+        pfEl('div', { class: 'pf-field' }, [pfEl('span', { class: 'pf-label', text: __t('shell.profile.avatarTab', 'Avatar') }), seg, swatches, imageBox]),
     );
     renderPreview();
     syncAvatarControls();
@@ -3566,9 +3593,9 @@ async function openProfileEditor({ mode = 'create', profile = null, identityOnly
     const pinExtra = pfEl('div', { class: 'pf-group-extra' }, [pinInput, pinError]);
     const pinDesc = isSelf
         ? (pfIsOwner(me) ? 'Asked when anyone opens your profile. Turning it off also turns off the lock screen.' : 'Asked when anyone opens your profile.')
-        : 'Asked when someone picks this profile.';
+        : __t('shell.profile.pinHint', 'Asked when someone picks this profile.');
     const pinSwitch = pfSwitch({
-        title: 'PIN to open this profile', desc: pinDesc, checked: st.pinOn,
+        title: __t('shell.profile.pinLabel', 'PIN to open this profile'), desc: pinDesc, checked: st.pinOn,
         onChange: (on) => { st.pinOn = on; pinExtra.style.display = on ? '' : 'none'; if (on) setTimeout(() => pinInput.focus(), 0); },
     });
     pinExtra.style.display = st.pinOn ? '' : 'none';
@@ -3656,7 +3683,7 @@ async function openProfileEditor({ mode = 'create', profile = null, identityOnly
     } else if (permsElsewhere) {
         // who they are, their PIN and their folder. templates, downloads,
         // ratings, quality and the sidebar are one click away in the sheet
-        const openPerms = pfEl('button', { type: 'button', class: 'pf-btn', text: 'Open permissions' });
+        const openPerms = pfEl('button', { type: 'button', class: 'pf-btn', text: __t('shell.profile.openPermissions', 'Open permissions') });
         openPerms.addEventListener('click', () => modal.close());
         pane2.append(
             pfEl('div', { class: 'pf-nudge', id: 'pf-open-permissions' }, [
@@ -3674,8 +3701,8 @@ async function openProfileEditor({ mode = 'create', profile = null, identityOnly
         // anything in their permissions once they exist
         templatePick = pfTemplatePicker();
         pane2.append(
-            pfEl('div', { class: 'pf-section-title', text: 'Start from' }), templatePick.box,
-            pfEl('p', { class: 'pf-help', text: "Fine-tune anything in their permissions once they're added." }),
+            pfEl('div', { class: 'pf-section-title', text: __t('shell.profile.startFrom', 'Start from') }), templatePick.box,
+            pfEl('p', { class: 'pf-help', text: __t('shell.profile.fineTune', "Fine-tune anything in their permissions once they're added.") }),
             pfEl('div', { class: 'pf-section-title', text: 'Privacy' }), pfEl('div', { class: 'pf-group' }, [pinSwitch.row, pinExtra]),
         );
         if (loginMode) {
@@ -3696,7 +3723,7 @@ async function openProfileEditor({ mode = 'create', profile = null, identityOnly
         }
 
         // presets fill the switches below
-        const presets = pfEl('div', { class: 'pf-presets', role: 'radiogroup', 'aria-label': 'Start from' });
+        const presets = pfEl('div', { class: 'pf-presets', role: 'radiogroup', 'aria-label': __t('shell.profile.startFrom', 'Start from') });
         const presetButtons = PROFILE_PRESETS.map(preset => {
             const btn = pfEl('button', { type: 'button', class: 'pf-preset', role: 'radio' }, [
                 pfEl('span', { class: 'pf-preset-name', text: preset.name }),
@@ -3791,7 +3818,7 @@ async function openProfileEditor({ mode = 'create', profile = null, identityOnly
         }
         // access first, then what shows of it: two layers, one place (#2164)
         const accessParts = [
-            pfEl('div', { class: 'pf-section-title', text: 'Start from' }), presets,
+            pfEl('div', { class: 'pf-section-title', text: __t('shell.profile.startFrom', 'Start from') }), presets,
             pfEl('div', { class: 'pf-section-title', text: 'What they can open' }),
             pfEl('p', { class: 'pf-help', text: "Anything off here is gone for them: not in their sidebar, and SoulSync refuses it." }),
             pfEl('div', { class: 'pf-group' }, [musicSwitch.row, videoSwitch.row, sideError]),
@@ -3849,10 +3876,10 @@ async function openProfileEditor({ mode = 'create', profile = null, identityOnly
     renderHomeOptions();
 
     // ── footer ──
-    const back = pfEl('button', { type: 'button', class: 'pf-btn pf-btn--quiet', text: 'Back' });
-    const cancel = pfEl('button', { type: 'button', class: 'pf-btn pf-btn--quiet', text: 'Cancel', onclick: () => modal.close() });
-    const next = pfEl('button', { type: 'button', class: 'pf-btn pf-btn--primary', text: 'Next' });
-    const save = pfEl('button', { type: 'button', class: 'pf-btn pf-btn--primary', text: isCreate ? 'Add profile' : 'Save' });
+    const back = pfEl('button', { type: 'button', class: 'pf-btn pf-btn--quiet', text: __t('shell.common.back', 'Back') });
+    const cancel = pfEl('button', { type: 'button', class: 'pf-btn pf-btn--quiet', text: __t('shell.common.cancel', 'Cancel'), onclick: () => modal.close() });
+    const next = pfEl('button', { type: 'button', class: 'pf-btn pf-btn--primary', text: __t('shell.common.next', 'Next') });
+    const save = pfEl('button', { type: 'button', class: 'pf-btn pf-btn--primary', text: isCreate ? __t('shell.profile.addButton', 'Add profile') : 'Save' });
     modal.foot.append(pfEl('span', { class: 'pf-foot-note' }), back, cancel, next, save);
     back.addEventListener('click', () => goTo(0));
     next.addEventListener('click', () => { if (checkIdentity()) goTo(1); });
@@ -4035,19 +4062,21 @@ async function openProfileEditor({ mode = 'create', profile = null, identityOnly
         modal.close();
         _pfAfterSave();
         if (problems.length) {
-            showToast(`${body.name} is ready, but ${problems.join('; ')}`, 'warning');
+            showToast(__t('shell.profile.readyBut', '{{name}} is ready, but {{problems}}', { name: body.name, problems: problems.join('; ') }), 'warning');
         } else {
-            showToast(`${body.name} is ready and follows ${template.name}`, 'success');
+            showToast(__t('shell.profile.readyFollows', '{{name}} is ready and follows {{template}}', { name: body.name, template: template.name }), 'success');
         }
         // the template is a start: offer the sheet to fine-tune it
         if (newId && typeof window.openPersonEditor === 'function' && typeof showConfirmDialog === 'function') {
             const go = await showConfirmDialog({
-                title: `${body.name} is ready`,
+                title: __t('shell.profile.readyTitle', '{{name}} is ready', { name: body.name }),
                 message: problems.length
-                    ? `Open their permissions to finish setting them up.`
-                    : `They follow ${template.name}. Fine-tune anything for them now, or later from People.`,
-                confirmText: 'Open permissions',
-                cancelText: 'Done',
+                    ? __t('shell.profile.openToFinish', 'Open their permissions to finish setting them up.')
+                    : __t('shell.profile.followsAndFineTune',
+                        'They follow {{template}}. Fine-tune anything for them now, or later from People.',
+                        { template: template.name }),
+                confirmText: __t('shell.profile.openPermissions', 'Open permissions'),
+                cancelText: __t('shell.common.done', 'Done'),
             });
             if (go) window.openPersonEditor(newId);
         }
