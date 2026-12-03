@@ -125,9 +125,7 @@ describe('Show me', () => {
       .getByRole('heading', { name: 'Remote access behind CGNAT' })
       .closest('li')!;
     expect(within(settings).queryByRole('button', { name: /Show me/ })).toBeNull();
-    const year = screen
-      .getByRole('heading', { name: 'YouTube that plays on' })
-      .closest('li')!;
+    const year = screen.getByRole('heading', { name: 'YouTube that plays on' }).closest('li')!;
     expect(within(year).queryByRole('button', { name: /Show me/ })).toBeNull();
   });
 

@@ -28,6 +28,22 @@ import tempfile as _tempfile
 import atexit as _atexit
 import shutil as _shutil
 
+# windows: the scratch below goes under the checkout's scrap/ (gitignored),
+# never %TEMP% on the system drive. its cleanup can't delete sqlite files a
+# worker still holds open and a killed run skips it, so every windows run left
+# folders behind; on Dec 3 2026 they filled C: and the live server's sqlite
+# (whose temp files live there too) started failing with 'disk is full'.
+# linux and CI keep the system temp, where cleanup works.
+if _os.name == 'nt' and not _os.environ.get('SOULSYNC_TEST_TMP_KEEP_SYSTEM'):
+    _SCRAP_TMP = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))),
+                               'scrap', 'test-tmp')
+    try:
+        _os.makedirs(_SCRAP_TMP, exist_ok=True)
+        _tempfile.tempdir = _SCRAP_TMP
+        _os.environ['TEMP'] = _os.environ['TMP'] = _SCRAP_TMP
+    except OSError:
+        pass
+
 # the mirrored list reuses its status counts for a few seconds in production;
 # a test writes then reads straight away (api/mirrored_playlists.py)
 _os.environ.setdefault('SOULSYNC_STATUS_COUNTS_TTL', '0')
