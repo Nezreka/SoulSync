@@ -246,7 +246,7 @@ Every page is there: **Home, Movies, TV, Music, YouTube, Audiobooks, Podcasts, H
 
 ## Music, audiobooks & podcasts
 
-- **A music hub** with artists, albums, playlists, your mixes and artist mixes, a full now-playing view with synced lyrics, a queue, and visuals that move to the song.
+- **A music hub** with artists, albums, playlists, your mixes and artist mixes, a full now-playing view with synced lyrics (bilingual files show the translation under each line, with a switch to hide it), a queue, and visuals that move to the song.
 - **Volume levelling** from the ReplayGain SoulSync already measures: Off, Track, Album or Smart (album levels while an album plays in order, song levels on shuffle and playlists), a target loudness, a pre-amp and clipping prevention from each song's peak. Songs without ReplayGain are measured in the background, the moment they're played first (a Settings switch turns that off). Set per profile in Settings, You, Music; Subsonic apps get the same gains.
 - **Level video loudness**: very quiet films and very loud videos brought to one level, measured in the background (nothing is written into the files).
 - **Audiobooks and podcasts** with chapters, resume and progress kept across every screen.
