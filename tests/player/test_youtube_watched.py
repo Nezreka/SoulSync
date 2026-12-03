@@ -163,3 +163,13 @@ def test_the_watched_route_batches_one_transaction(client, pdb, monkeypatch):
     client.post("/api/player/watched", json={"item_type": "youtube", "item_ids": ["a", "b", "c"]})
     assert len(calls) == 1
     assert _watched(client) == ["a", "b", "c"]
+
+
+def test_a_youtube_save_past_the_players_mark_counts_as_watched(pdb):
+    # the app marks it at 92%, the web engine too; the next save at 94% must
+    # not reopen it (the old rule wanted the last 5%)
+    row = progress.save(pdb, 1, "youtube", "v", 564, 600)
+    assert row["finished"] is True
+    assert progress.save(pdb, 1, "youtube", "v", 540, 600)["finished"] is False
+    # a movie keeps the old rule (its watched state lives in the library)
+    assert progress.save(pdb, 1, "movie", "1", 564, 600)["finished"] is False

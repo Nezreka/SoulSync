@@ -592,6 +592,20 @@ describe('watched', () => {
     expect(marked).toEqual(['1']);
     expect(t.engine.getState().watchedKey).toBe('movie:1');
   });
+
+  it('marks a youtube video watched at the same mark, mid-play', async () => {
+    const marked: string[] = [];
+    const t = setup({ playable: () => ({ url: '/s', duration: 100 }) });
+    (t.engine as unknown as { deps: EngineDeps }).deps.watched = (i) => marked.push(i.id);
+    t.engine.playItems([{ ...movie('yt1'), type: 'youtube' as const }]);
+    await t.flush();
+    t.media.video!.duration = 100;
+    t.media.video!.tick(91);
+    expect(marked).toEqual([]);
+    t.media.video!.tick(93);
+    expect(marked).toEqual(['yt1']);
+    expect(t.engine.getState().watchedKey).toBe('youtube:yt1');
+  });
 });
 
 describe('are you still watching', () => {
