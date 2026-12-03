@@ -261,7 +261,7 @@ def _track_lead_proposal(conn, album, names, aliases, resolve_alias_group, find_
         return None  # the files don't agree whose release it is
     # #2240: a tag naming the whole credit ('all artists combined') is its
     # first artist's release, never an artist of its own
-    target = _owner_named(conn, sorted(names)[0], int(album["id"]))
+    target = _owner_named(conn, sorted(names)[0])
     if not target:
         return None  # a credit line that names no one artist: it stays
     if same_act(artist_name, target, aliases):
@@ -274,7 +274,7 @@ def _track_lead_proposal(conn, album, names, aliases, resolve_alias_group, find_
     return {"target": target, "reason": "track_lead"}
 
 
-def _owner_named(conn: Any, tagged: str, album_id: int) -> str:
+def _owner_named(conn: Any, tagged: str) -> str:
     """the one artist a release's files name as its album artist, '' when
     they name no one artist. the credit kernel decides from what the library
     holds (``_credit_knowledge``): a credit line proven a list goes to its
@@ -287,7 +287,7 @@ def _owner_named(conn: Any, tagged: str, album_id: int) -> str:
     from core.matching.artist_credit import decide_credit
     if is_various_artists_name(tagged):
         return _various_artists_target(conn)
-    lead = _credit_lead(conn, tagged, album_id)
+    lead = _credit_lead(conn, tagged)
     if lead:
         return lead
     decision = decide_credit(tagged, **_credit_knowledge(conn))
@@ -305,7 +305,7 @@ def _whole_credit_proposal(conn, album, tagged, resolve_alias_group, find_artist
     artist_name = str(album["artist_name"] or "")
     if len(credit_segments(artist_name)) < 2:
         return None
-    lead = _credit_lead(conn, artist_name, int(album["id"]))
+    lead = _credit_lead(conn, artist_name)
     if not lead or name_key(lead) == name_key(artist_name):
         return None
     if any(name_key(name) not in (name_key(artist_name), name_key(lead)) for name in tagged):
@@ -396,7 +396,7 @@ def _library_has(conn: Any) -> Callable[[str], bool]:
     return lambda name: library_has_artist(name, conn)
 
 
-def _credit_lead(conn: Any, credit: str, album_id: int) -> str:
+def _credit_lead(conn: Any, credit: str) -> str:
     """the first artist of ``credit`` when it is a whole credit line, by the
     folder's first-listed rule (``credit_lead_artist``); '' when it is one
     artist's name (Earth, Wind & Fire). the repair has no context of its
