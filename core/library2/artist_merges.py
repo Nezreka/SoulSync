@@ -426,6 +426,22 @@ def _same_act(artist: Any, other: Any, aliases: Iterable[str] = ()) -> bool:
     return len(short) < len(long_) and long_[:len(short)] == short
 
 
+def _same_name(artist: Any, other: Any, aliases: Iterable[str] = ()) -> bool:
+    """is ``other`` this very artist: another spelling, typing or alias, a
+    typo, or a short form ("Oliver" for Oliver Tree). Unlike ``_same_act``
+    never this artist with company: a credit line that starts with the name
+    ("Krept & Konan, Abra Cadabra" for Krept) is the credit kernel's to
+    read, and its answer is compared here by name only"""
+    if not _same_act(artist, other, aliases):
+        return False
+    from core.matching.artist_credit import tokens
+    a, b = _name_key(artist).split(), _name_key(other).split()
+    if len(a) == len(b) or not a or not b:
+        return True
+    longer = other if len(b) > len(a) else artist
+    return len(tokens(longer)[0]) < 2
+
+
 def _artist_folder(path: str) -> str:
     """The folder two levels above a file (artist/album/file), past a disc folder."""
     parts = [p for p in _re.split(r"[\\/]+", str(path or "")) if p]

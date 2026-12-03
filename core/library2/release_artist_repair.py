@@ -169,9 +169,8 @@ def plan_rehomes(
     target (the name its files give), reason ('track_lead' or
     'whole_credit') and locked (the user locked whose album it is: never
     moved by the repair)."""
-    from core.imports.collab_artist import listed_primary_of
     from core.library2.artist_aliases import resolve_alias_group
-    from core.library2.artist_merges import _alias_names, _artist_folder, _name_key, _same_act
+    from core.library2.artist_merges import _alias_names, _artist_folder, _name_key, _same_name
     from core.library2.autolink import _find_or_create_artist
 
     stats = stats if stats is not None else {}
@@ -226,7 +225,7 @@ def plan_rehomes(
         if names:
             proposal = _track_lead_proposal(conn, album, names, _alias_names(album["aliases"]),
                                             resolve_alias_group, _find_or_create_artist,
-                                            _same_act, listed_primary_of)
+                                            _same_name)
         if proposal is None:
             proposal = _whole_credit_proposal(conn, album, names, resolve_alias_group,
                                               _find_or_create_artist, _name_key)
@@ -266,12 +265,14 @@ def _not_already_theirs(conn: Any, target: str, old_group: List[int],
 
 
 def _track_lead_proposal(conn, album, names, aliases, resolve_alias_group, find_artist,
-                         same_act, listed_primary_of) -> Optional[Dict[str, Any]]:
+                         same_act) -> Optional[Dict[str, Any]]:
     """#2142: every file names one album artist, not the filed one, and the
-    filed artist leads a track (the shape the old filing left)"""
+    filed artist leads a track (the shape the old filing left). whose the
+    album is, the credit kernel decides (``_owner_named``); a credit line
+    that merely starts with the filed artist's name proves nothing ("Krept
+    & Konan, Abra Cadabra" filed under Krept is the act's)"""
     artist_name = str(album["artist_name"] or "")
-    if any(same_act(artist_name, name, aliases) or listed_primary_of(name, artist_name)
-           for name in names):
+    if any(same_act(artist_name, name, aliases) for name in names):
         return None  # the filed artist, as written somewhere
     if len({_target_key(name) for name in names}) != 1:
         return None  # the files don't agree whose release it is

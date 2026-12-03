@@ -494,6 +494,46 @@ def test_an_alias_target_files_under_its_canonical_artist(imported_conn):
     assert plan_rehomes(imported_conn) == []
 
 
+def _own_release(conn, name, **cols):
+    """an artist with a release of its own on disk"""
+    artist_id = _artist(conn, name, **cols)
+    own = _album(conn, artist_id, f"{name}: own")
+    _track(conn, own, "Own", [(artist_id, "primary")], album_artist_tag=name)
+    return artist_id
+
+
+@pytest.mark.parametrize("tag,filed,owner", [
+    ("Krept & Konan, Abra Cadabra", "Krept", "Krept & Konan"),
+    ("A1 x J1", "A1", "A1 x J1"),
+])
+def test_a_line_starting_with_the_filed_name_is_the_kernels_to_read(imported_conn, tag,
+                                                                    filed, owner):
+    """Nezreka's 4th review of #2153, through the release repair: a credit
+    line that starts with the filed artist's name ("Krept & Konan, ..." under
+    Krept) is not that artist with company; the kernel names its owner"""
+    from core.library2.release_artist_repair import rehome_track_lead_releases
+    for name in ("Krept", "Konan", "Abra Cadabra", "A1", "J1", "A1 x J1"):
+        _own_release(imported_conn, name)
+    _artist(imported_conn, "Krept & Konan", spotify_id="sp-kk")
+    lead = imported_conn.execute("SELECT id FROM lib2_artists WHERE name=?",
+                                 (filed,)).fetchone()[0]
+    album = _album(imported_conn, lead, "The Single")
+    _track(imported_conn, album, "The Single", [(lead, "primary")], album_artist_tag=tag)
+    imported_conn.commit()
+
+    rehome_track_lead_releases(imported_conn, fetch_snapshot=None)
+    assert imported_conn.execute(
+        "SELECT ar.name FROM lib2_albums al JOIN lib2_artists ar ON ar.id=al.primary_artist_id"
+        " WHERE al.id=?", (album,)).fetchone()[0] == owner
+
+
+def test_same_name_is_identity_never_company():
+    from core.library2.artist_merges import _same_act, _same_name
+    assert _same_name("Oliver Tree", "Oliver") and _same_name("The Beatles", "Beatles")
+    assert _same_act("Krept", "Krept & Konan") and not _same_name("Krept", "Krept & Konan")
+    assert not _same_name("A1", "A1 x J1")
+
+
 def test_the_start_runs_the_repair_every_time_after_the_import(legacy_db, imported_conn,
                                                                monkeypatch):
     """a healer, not a once-marker: a release the old filing split after the
