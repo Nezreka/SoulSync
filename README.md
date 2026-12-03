@@ -329,13 +329,24 @@ At home, nothing: the app uses your home network address. Outside, your router h
 
 In Docker, publish the port as well (`- "8443:8443"` under `ports:`); the default compose file only publishes 8008.
 
-**Check reachability** in Settings > Devices fetches a one-time link through your remote address, and shows the same link as a QR to open on your phone with Wi-Fi off, so you see it reach the server from outside. If your internet provider gives you no public address of your own (CGNAT), no port forward will work; a tunnel or Tailscale (below) still does for browsers and music apps.
+**Check reachability** in Settings > Devices fetches a one-time link through your remote address, and shows the same link as a QR to open on your phone with Wi-Fi off, so you see it reach the server from outside. If your internet provider gives you no public address of your own (CGNAT), no port forward will work; Tailscale or a Cloudflare Tunnel (below) still does, for the app too.
+
+<a id="remote-access-blocked"></a>
+
+## When your internet provider blocks incoming connections
+
+**Reach from anywhere** in Settings > Devices says whether the outside can get to your server, and if not, why, in plain words: your provider shares one public address between many homes (CGNAT), a second router sits in front of yours, or no port is open yet. SoulSync works this out on its own: it asks your router for its internet address (read only, nothing is opened) and compares it with the address the pairing service sees. Then it offers two free ways around it, each a short guide with live checks:
+
+- **Tailscale** (best for most people, video included): a private network between your own devices. SoulSync spots Tailscale on the server by itself (its `100.x` address, and the MagicDNS name when the `tailscale` command is there), checks your phone or TV shows up on the same account, and gives you a test link to open on your phone with Wi-Fi off. The SoulSync app then tries the server's Tailscale address whenever home doesn't answer, under the same pinned certificate as at home, so nothing else changes. In Docker, install Tailscale on the host (simplest), or run it as a sidecar with SoulSync on `network_mode: service:tailscale`.
+- **Cloudflare Tunnel**: a public https address through your own free Cloudflare account and a domain you own. `cloudflared` runs next to SoulSync, and a public hostname points at SoulSync's web port (`localhost:8008`, or `soulsync:8008` in Docker). Paste the address into the card: SoulSync fetches it and only saves it once the answer is signed with this server's own key, so a typo or someone else's server can't slip in. Cloudflare's terms don't allow streaming video through a free tunnel, so use it for music, audiobooks and browsing, and Tailscale for movies and shows. The app uses the tunnel last, after home, the direct address and Tailscale.
+
+Through a tunnel, SoulSync treats every request as coming from the internet: with **Require login** off, a browser gets a short notice instead of the profile picker (paired apps and music apps work as normal), and home pairing doesn't answer there. Nothing here talks to Tailscale's or Cloudflare's servers, and nothing costs money.
 
 ## Browsers and music apps
 
 The web player and the manager are ordinary web pages, so outside your home they need an address you give them:
 
-- Your own domain with a reverse proxy (Caddy, nginx, Traefik) and a certificate, a forwarded port behind https, a **Cloudflare Tunnel**, or **Tailscale**.
+- Your own domain with a reverse proxy (Caddy, nginx, Traefik) and a certificate, a forwarded port behind https, a **Cloudflare Tunnel**, or **Tailscale** (see [above](#remote-access-blocked); Tailscale addresses are listed by themselves).
 - Put it in **Settings > Devices** as the **Remote address**, and any others (a Tailscale name, say) as **Extra addresses**. A plain `http://` remote address gets a loud warning.
 
 <a id="music-apps-subsonic"></a>

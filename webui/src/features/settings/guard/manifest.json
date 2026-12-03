@@ -16089,6 +16089,32 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#stg-view-devices-all \"Check again\"": {
+      "label": "Check again",
+      "anchor": "stg-view-devices-all",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#ra-tab-tailscale": {
+      "id": "ra-tab-tailscale",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#ra-tab-tunnel": {
+      "id": "ra-tab-tunnel",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#ra-panel-tailscale \"Look again\"": {
+      "label": "Look again",
+      "anchor": "ra-panel-tailscale",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#stg-view-devices-all \"Create invite link\"": {
       "label": "Create invite link",
       "anchor": "stg-view-devices-all",

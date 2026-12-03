@@ -192,7 +192,16 @@ def device_me():
         "profile": profile_info,
         "server": public_view(_identity()),
         "addresses": R.current_addresses(get_database, config_manager),
+        # a tunnel or proxy address. the app checks /api/devices/whoami
+        # answers for this server's key before it sends its token there
+        "public_url": _public_url(),
     })
+
+
+def _public_url() -> str | None:
+    from core.connect.addresses import configured
+    url = configured(config_manager.get)["remote_url"] or ""
+    return url if url.startswith("https://") else None
 
 
 @bp.route("/api/devices/me/profiles", methods=["GET"])
@@ -615,7 +624,8 @@ def reachability_probe(nonce):
     """the one-time URL. the nonce is the only thing it gives back, so it
     proves this very server answered and tells nobody anything else."""
     from core.connect import reachability as R
-    known = R.record_hit(nonce, request.remote_addr or "",
+    from core.connect.public_url import client_ip
+    known = R.record_hit(nonce, client_ip(request.remote_addr or "", request.headers),
                          self_marker=request.headers.get(R.SELF_HEADER, ""))
     if not known:
         return jsonify({"success": False, "error": "unknown_probe"}), 404

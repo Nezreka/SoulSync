@@ -62,6 +62,7 @@ import {
 } from './api';
 import css from './devices.module.css';
 import { MusicAppsCard } from './music-apps';
+import { RemoteAccessCard } from './remote-access';
 import { groupFingerprint } from './server-fingerprint';
 
 export const DEVICES_TAB = 'devices';
@@ -256,6 +257,8 @@ export function DevicesPage({ opened, active }: SettingsTabProps) {
               ) : null}
 
               <ThisServer server={data.server} active={active} onSaved={() => void reload()} />
+
+              <RemoteAccessCard active={active} />
 
               <Card title="Invite a person">
                 <div className={css.pad}>
