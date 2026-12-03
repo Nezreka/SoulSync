@@ -129,7 +129,8 @@ def _safe_lookup(lookup, name) -> bool:
 def library_has_artist(name: str, conn=None) -> bool:
     """does the library hold an artist by this name: one the Library page
     lists (a release of its own on disk, a watch, a wanted release of its
-    own: ``sql_util.library_index_member_sql``). A row that only exists as a
+    own: ``sql_util.library_index_member_sql``), in any profile's library:
+    who an artist is does not depend on who asks. A row that only exists as a
     credit is none, whatever id it carries: old splits left such rows
     ("Penny", "Sparrow"), and a match by name gave some of them ids. False
     on any doubt."""
@@ -142,8 +143,8 @@ def library_has_artist(name: str, conn=None) -> bool:
             from database.music_database import get_database
             conn = get_database()._get_connection()
         from core.library2.artist_lookup import artist_ids_named
-        from core.library2.sql_util import library_index_member_sql
-        return bool(artist_ids_named(conn, name, where=library_index_member_sql("lib2_artists")))
+        from core.library2.sql_util import ANY_OWNER, library_index_member_sql
+        return bool(artist_ids_named(conn, name, where=library_index_member_sql("lib2_artists", scope=ANY_OWNER)))
     except Exception:  # noqa: BLE001 - naming never fails over a lookup
         return False
     finally:

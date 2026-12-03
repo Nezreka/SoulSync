@@ -320,17 +320,19 @@ def library_index_artist_ids_sql() -> str:
             f"WHERE {library_index_member_sql('va')}")
 
 
-def library_index_member_sql(alias: str) -> str:
+def library_index_member_sql(alias: str, *, scope=_AMBIENT) -> str:
     """``alias`` (an artist row) is one the Library page lists: a release of
     its own on disk, a watch, or a wanted release of its own. The row
     predicate of ``library_index_artist_ids_sql``, for a caller asking about
-    a few names (the credit kernel's "is this part an artist")."""
+    a few names (the credit kernel's "is this part an artist", which asks it
+    library-wide: ``scope=ANY_OWNER``, whoever's library holds the files)."""
     if not _VALID_IDENTIFIER.match(alias):
         raise ValueError(f"Invalid alias: {alias!r}")
-    intent = intent_profile_id()
-    wanted = f"COALESCE(w.wanted, {monitored_sql('track', 't')})=1"
+    intent = intent_profile_id(scope)
+    wanted = f"COALESCE(w.wanted, {monitored_sql('track', 't', scope=scope)})=1"
     wanted_join = f"LEFT JOIN lib2_wanted_tracks w ON w.track_id=t.id AND w.profile_id={intent}"
-    return (f"({owned_sql('release_artist', alias)} OR {monitored_sql('artist', alias)}=1 "
+    return (f"({owned_sql('release_artist', alias, scope=scope)} "
+            f"OR {monitored_sql('artist', alias, scope=scope)}=1 "
             f"OR EXISTS (SELECT 1 FROM lib2_albums al JOIN lib2_tracks t ON t.album_id=al.id "
             f"{wanted_join} WHERE al.primary_artist_id={alias}.id AND {wanted}) "
             f"OR EXISTS (SELECT 1 FROM lib2_albums al JOIN lib2_monitor_rules r ON r.entity_type='album' "
