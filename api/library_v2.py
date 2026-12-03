@@ -3083,6 +3083,67 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                                payload["release_id"])
         return jsonify(payload)
 
+    @_route("/api/library/v2/albums/<int:album_id>/edition-retag/preview", methods=["POST"])
+    def lib2_album_edition_retag_preview(album_id):
+        """What writing a release into the album's files changes, file by
+        file, before anything is written. Body ``{source, release_id}`` for
+        a version not pinned yet; empty for the album's pinned release."""
+        from core.library2 import edition_retag
+        body = request.get_json(silent=True) or {}
+        source, release_id = body.get("source"), body.get("release_id")
+        if bool(source) != bool(release_id):
+            return _fail("source and release_id go together")
+        try:
+            result = edition_retag.plan(get_database(), album_id, source=source or None,
+                                        release_id=release_id or None)
+        except edition_retag.EditionRetagError as exc:
+            return _fail(str(exc))
+        return jsonify({"success": True, **edition_retag.public_plan(result)})
+
+    @_route("/api/library/v2/albums/<int:album_id>/edition-retag", methods=["POST"])
+    def lib2_album_edition_retag(album_id):
+        """Write the album's pinned release into the files the preview showed
+        (background job; poll ``jobs/status``). Body ``{release_token,
+        tokens: [...], sync_to_server: true}``. The run is undone with
+        ``POST /api/repair/tag-fills/undo-run {"run": batch_id}``."""
+        from core.library2 import edition_retag
+        body = request.get_json(silent=True) or {}
+        tokens = body.get("tokens")
+        release_token = str(body.get("release_token") or "").strip()
+        if not release_token or not isinstance(tokens, list) or not tokens \
+                or not all(isinstance(t, str) and t for t in tokens):
+            return _fail("release_token and the previewed file tokens are required")
+        sync_to_server = body.get("sync_to_server", True) is not False
+        try:
+            job = _job_registry.start("retag", total=len(tokens))
+        except JobAlreadyRunning as exc:
+            return jsonify({"success": False, "error": str(exc), "job_id": exc.state["job_id"]}), 409
+        job_id = job["job_id"]
+        from core.library2 import locks
+
+        def _run():
+            db = get_database()
+            try:
+                def _progress(current, total):
+                    _job_registry.update(job_id, current=current, total=total)
+                with locks.user_action(), locks.doing("Edition retag"):
+                    result = edition_retag.apply(db, album_id, release_token_=release_token,
+                                                 tokens=tokens, progress=_progress)
+                if sync_to_server and result.get("track_ids"):
+                    from core.library2.server_tag_sync import sync_tracks_to_server
+                    result["server_sync"] = sync_tracks_to_server(db, result["track_ids"])
+                _job_registry.update(job_id, result=result)
+            except edition_retag.EditionRetagError as exc:
+                _job_registry.update(job_id, error=str(exc))
+            except Exception as exc:  # noqa: BLE001
+                logger.error("Edition retag of album %s failed: %s", album_id, exc, exc_info=True)
+                _job_registry.update(job_id, error=str(exc))
+            finally:
+                _job_registry.finish(job_id)
+
+        threading.Thread(target=carrying_scope(_run), name="lib2-edition-retag", daemon=True).start()
+        return jsonify({"success": True, "started": True, "job_id": job_id})
+
     @_route(
         "/api/library/v2/<entity_type>/<int:entity_id>/manual-match",
         methods=["PUT", "DELETE"],
