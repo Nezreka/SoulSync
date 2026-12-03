@@ -111,7 +111,9 @@ def test_junk_lines_are_skipped(logs):
 def test_mark_reviewed_moves_it_and_it_comes_back_when_it_happens_again(logs):
     _write(logs / "app.jsonl", _line("boom", ago=10))
     fp = problems.problems(_files(logs), logs)["problems"][0]["fp"]
-    problems.mark_reviewed(logs, fp)
+    # reviewed five minutes ago: between the first time (ten ago) and the next (now),
+    # so "happened again after the mark" never rides on two clocks in one millisecond
+    problems.mark_reviewed(logs, fp, at=_ts(5))
     data = problems.problems(_files(logs), logs)
     assert data["open"] == 0 and data["reviewed"] == 1
     assert data["problems"][0]["state"] == "reviewed"
