@@ -70,7 +70,7 @@ def credit_segments(name: str) -> list:
 
 
 def split_credit_primary(album_artist: str, known_names=(), library_has=None,
-                         library_knows=None) -> str:
+                         library_knows=None, library_names=None) -> str:
     """the first artist of a credit the source gave as one string, '' when
     it can't tell the string is a list.
 
@@ -114,7 +114,7 @@ def split_credit_primary(album_artist: str, known_names=(), library_has=None,
     decision = decide_credit(combined, known=known,
                              is_act=is_act if library_knows is not None else None,
                              is_artist=is_artist if library_has is not None else None,
-                             min_runs=2)
+                             is_named=library_names, min_runs=2)
     return decision.primary if decision.split else ""
 
 
@@ -159,6 +159,32 @@ def library_has_artist(name: str, conn=None) -> bool:
                 pass
 
 
+def library_has_name(name: str, conn=None) -> bool:
+    """does the library hold any artist row by this name (a guest, a credit
+    line's part): the kernel's ``is_named``, proof for a part only where
+    commas alone bound it ("Eminem, Ed Sheeran" with Ed Sheeran a guest).
+    False on any doubt."""
+    name = str(name or "").strip()
+    if not name:
+        return False
+    own = conn is None
+    try:
+        if own:
+            from database.music_database import get_database
+            conn = get_database()._get_connection()
+        # LOWER(name) has its own index; the lowering goes on the value side
+        return conn.execute("SELECT 1 FROM lib2_artists WHERE LOWER(name) = LOWER(?) LIMIT 1",
+                            (name,)).fetchone() is not None
+    except Exception:  # noqa: BLE001 - naming never fails over a lookup
+        return False
+    finally:
+        if own and conn is not None:
+            try:
+                conn.close()
+            except Exception:  # noqa: S110 - cleanup only
+                pass
+
+
 # the keep-whole names (#2150) live in the credit kernel; re-exported here
 # for the callers and tests that import them from this module
 from core.matching.artist_credit import (  # noqa: E402,F401
@@ -172,7 +198,7 @@ from core.matching.artist_credit import (  # noqa: E402,F401
 
 
 def credit_lead_artist(credit: str, known_names=(), library_has=None,
-                       library_knows=None) -> str:
+                       library_knows=None, library_names=None) -> str:
     """the first artist of a credit line given as one name, when it is
     provably a list (#2240). the library files a release under an artist,
     never under a whole credit: "12th Planet, BARELY ALIVE & PhaseOne" made
@@ -181,7 +207,8 @@ def credit_lead_artist(credit: str, known_names=(), library_has=None,
     are artists ("Earth, Wind & Fire"). the folder's first-listed rule
     (collab_primary) for a credit that comes without artist lists."""
     return collab_primary(str(credit or "").strip(), known_names=known_names,
-                          library_has=library_has, library_knows=library_knows)
+                          library_has=library_has, library_knows=library_knows,
+                          library_names=library_names)
 
 
 def library_has_identified_artist(name: str, conn=None) -> bool:
@@ -222,7 +249,8 @@ def _has_sure_separator(name) -> bool:
 
 
 def collab_primary(album_artist: str, album_artists=None, track_artists=None,
-                   known_names=(), library_has=None, library_knows=None) -> str:
+                   known_names=(), library_has=None, library_knows=None,
+                   library_names=None) -> str:
     """the album artist under 'first listed', '' when it stays as it is.
 
     one rule for the folder ($albumartist, both template builders) and the
@@ -247,7 +275,8 @@ def collab_primary(album_artist: str, album_artists=None, track_artists=None,
         names = list(known_names or ())
         names.extend(album_artists or ())
         names.extend(track_artists or ())
-        primary = split_credit_primary(album_artist, names, library_has, library_knows)
+        primary = split_credit_primary(album_artist, names, library_has, library_knows,
+                                       library_names)
     return primary
 
 

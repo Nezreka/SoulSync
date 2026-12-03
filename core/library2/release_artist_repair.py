@@ -220,9 +220,11 @@ def _credit_lead(conn: Any, credit: str) -> str:
     ones as acts), never as names a context vouches for, and no track's
     contributor list: that names who plays on a track ("Angus", "Julia
     Stone"), not whose album it is"""
-    from core.imports.collab_artist import credit_lead_artist, library_has_identified_artist
+    from core.imports.collab_artist import (
+        credit_lead_artist, library_has_identified_artist, library_has_name)
     return credit_lead_artist(credit, (), _library_has(conn),
-                              lambda name: library_has_identified_artist(name, conn))
+                              lambda name: library_has_identified_artist(name, conn),
+                              library_names=lambda name: library_has_name(name, conn))
 
 
 def _rehome_whole_credit(conn: Any, album: Any, tagged: set, stats: Dict[str, int]) -> None:
