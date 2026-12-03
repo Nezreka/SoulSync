@@ -537,7 +537,37 @@ def _analysis_child(now: float) -> List[Dict[str, Any]]:
     return [row]
 
 
+def _download_cooldowns(now: float) -> List[Dict[str, Any]]:
+    """one row per streaming source with a download cooldown (#2414). paused
+    while it cools down, with when it is free and how many tracks wait."""
+    from core.downloads import source_cooldown
+    rows = []
+    for snap in source_cooldown.snapshot(now):
+        waiting = snap['waiting'] + snap['running']
+        line = f"{waiting} waiting" if waiting else 'nothing waiting'
+        every = snap['minutes']
+        pace = (f"one track every {int(every)} min" if every and every == int(every)
+                else f"one track every {every:g} min" if every else 'cooldown off, draining the queue')
+        row = _row(id=f"cooldown-{snap['source']}", label=f"{snap['label']} download cooldown",
+                   side='music', group='Downloads', last_run=snap['last_start_at'])
+        if snap['cooling']:
+            # the outage breaker's shape, so the page says "Waiting ... until"
+            row.update(state='paused', detail=f"cooling down, {line}",
+                       waiting_on={'service': snap['source'], 'label': snap['label'],
+                                   'state': 'paused', 'paused': True,
+                                   'paused_until': snap['cooling_until'],
+                                   'seconds_left': snap['seconds_left'],
+                                   'reason': pace, 'failures_in_a_row': 0})
+        elif snap['running']:
+            row.update(state='running', detail=f"retrying a waiting track, {line}")
+        else:
+            row.update(state='idle', detail=f"{pace}, {line}")
+        rows.append(row)
+    return rows
+
+
 _SOURCES = (
+    _download_cooldowns,
     _music_enrichment, _simple_workers, _music_repair, _automations, _flags,
     _database_update, _metadata_update, _analysis_child,
     _video_enrichment, _youtube_dates, _video_repair, _markers, _video_scan, _ai_subtitles,

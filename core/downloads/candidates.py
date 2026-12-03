@@ -719,6 +719,19 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
                 _note_start_failure(task_id, refusal)
                 continue
 
+        # a source with a download cooldown that can't start a track now
+        # (#2414): skip it without spending the candidate. the task remembers
+        # the source, so it can wait for it when nothing else has the track.
+        from core.downloads import source_cooldown
+        _cooled = source_cooldown.canonical(getattr(candidate, 'username', None))
+        if _cooled:
+            _refusal = source_cooldown.blocked(_cooled)
+            if _refusal is not None:
+                from core.downloads.source_waits import note_blocked
+                logger.info("[Modal Worker] Skipping %s: %s", source_key, _refusal.describe())
+                note_blocked(task_id, _cooled, _refusal)
+                continue
+
         evidence = getattr(candidate, 'soulseek_match_evidence', None)
         identity_note = f", title via {evidence.source}" if evidence else ''
         logger.info(
@@ -1223,6 +1236,19 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
                 continue
                 
         except Exception as e:
+            from core.downloads.source_cooldown import SourceCoolingDown
+            if isinstance(e, SourceCoolingDown):
+                # another worker took the source between the look above and
+                # the claim at dispatch. the candidate was never tried: give
+                # it back, so a later run can still use it
+                from core.downloads.source_waits import note_blocked
+                logger.info("[Modal Worker] %s: %s", source_key, e.describe())
+                note_blocked(task_id, e.source, e)
+                with tasks_lock:
+                    if task_id in download_tasks:
+                        download_tasks[task_id].get('used_sources', set()).discard(source_key)
+                        download_tasks[task_id]['status'] = 'searching'
+                continue
             import traceback
             logger.error(f"[Modal Worker] Error attempting download for '{candidate.filename}': {e}")
             _note_start_failure(task_id, f"{getattr(candidate, 'username', '?')}: {str(e)[:120]}")

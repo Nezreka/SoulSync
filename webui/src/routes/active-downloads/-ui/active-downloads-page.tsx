@@ -10,6 +10,7 @@ import {
   QUARANTINE_PAGE_SIZE,
   cancelBatch,
   cancelTask,
+  cancelWaiting,
   clearCompleted,
   downloadBatchNext,
   downloadTaskNext,
@@ -149,6 +150,19 @@ export function ActiveDownloadsPage() {
 
   const onCancelRow = useCallback(
     async (dl: AdlDownload) => {
+      if (dl.waiting) {
+        // a track waiting for a cooled source has no batch (#2414)
+        try {
+          const data = await cancelWaiting(dl.waiting.id);
+          if (data.success) {
+            toast(`"${dl.title || 'Track'}" is no longer waiting`, 'info');
+            refresh();
+          } else toast(data.error || 'Cancel failed', 'error');
+        } catch {
+          toast('Cancel request failed', 'error');
+        }
+        return;
+      }
       if (!dl.playlist_id || dl.track_index === undefined || dl.track_index === null) {
         toast('Cannot cancel — missing task coordinates', 'error');
         return;

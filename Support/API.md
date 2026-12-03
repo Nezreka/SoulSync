@@ -499,6 +499,15 @@ The `rate-monitor:update` push carries the same: an `outage` on each gauge's ent
 
 A service is paused after five failures in a row (can't connect, timed out, or a 5xx without `Retry-After`) spread over at least ten seconds. A 4xx, a 429 or a 5xx with `Retry-After` never counts, and MusicBrainz's and the Cover Art Archive's 503 ("slow down") neither. While paused, calls to it fail at once. The pause starts at 30 seconds, doubles each time the check call fails, and stops at 15 minutes (Amazon Music 30).
 
+### Download pacing for streaming sources (web UI routes, #2414)
+
+A streaming source (`qobuz`, `tidal`, `deezer`, `hifi`, `soundcloud`, `youtube`) can start at most one track every N minutes. The setting is `download_source.cooldown_minutes`, a map of source to minutes (`{"qobuz": 30}`), saved with the settings page; a source missing or `0` is off, the default. A search, or a download that fails before its stream starts, leaves the source free; once the stream starts the cooldown stands, even if the transfer then fails or is cancelled. Cooldowns and waiting tracks are kept in the database and survive a restart.
+
+- `GET /api/downloads/cooldowns`: `{success, sources, waiting}`. One entry per source with a cooldown or a queue: `{source, label, minutes, cooling, cooling_until, seconds_left, last_start_at, waiting, running}`. `cooling_until` is epoch seconds, `null` when free. `running` counts a waiting track whose retry has started.
+- `POST /api/downloads/waiting/<id>/cancel`: takes one waiting track out of its queue. `{success}`; `409` with `error` when it is gone or its retry already started (cancel that from its own row). Members cancel only their own.
+
+A waiting track shows in `GET /api/downloads/all` as a row with `status: "waiting"`, `task_id: "wait-<id>"` and `waiting: {id, source, source_label, position, queue_length, starts_at, starts_in, since, pinned}`. The task it came from ends with status `waiting_source` and leaves its batch (counted in a batch summary's `waiting`). Retries run oldest first, one at a time per source, each as a one-track batch with the original batch's album, playlist, profile and library. Settings > System > Tasks lists each cooled source under **Downloads**.
+
 ### Paired devices: listen anywhere (web UI and app routes)
 
 Settings > Devices pairs music apps with this server. A device gets its own token, never an API key. The admin routes are `@admin_only`; the device's own routes take the token in `X-Device-Token: sdt_...` (or `Authorization: Bearer sdt_...`) and no cookie. A request may carry a device token or an API key, not both (`400 device_one_credential`).

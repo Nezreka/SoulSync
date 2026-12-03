@@ -46,6 +46,7 @@ import {
   CHECKING,
   DraftNumber,
   Panel,
+  SourceCooldown,
   type Status,
   json,
   secretNote,
@@ -1174,6 +1175,7 @@ export function YoutubePanel({
       <Pre id="ytdlp-detail" hidden={!detail}>
         {detail}
       </Pre>
+      <SourceCooldown store={store} source="youtube" name="YouTube" model={model} />
     </Panel>
   );
 }

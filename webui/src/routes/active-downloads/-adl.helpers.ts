@@ -26,6 +26,7 @@ export function statusClass(status: string): AdlStatusClass {
       return 'active';
     case 'queued':
     case 'pending':
+    case 'waiting':
       return 'queued';
     case 'completed':
     case 'skipped':
@@ -56,6 +57,8 @@ export function statusLabel(status: string): { spinner: boolean; text: string } 
     case 'queued':
     case 'pending':
       return { spinner: false, text: 'Queued' };
+    case 'waiting':
+      return { spinner: false, text: 'Waiting' };
     case 'completed':
       return { spinner: false, text: 'Completed' };
     case 'skipped':

@@ -3631,6 +3631,9 @@ function processModalStatusUpdate(playlistId, data) {
                         break;
                     }
                     case 'cancelled': statusText = '🚫 Cancelled'; failedOrCancelledCount++; break;
+                    // a source with a download cooldown has it (#2414): it
+                    // waits there and starts by itself, see the Downloads page
+                    case 'waiting_source': statusText = '⏳ Waiting'; break;
                     default: statusText = `⚪ ${task.status}`; break;
                 }
             }
@@ -3664,7 +3667,7 @@ function processModalStatusUpdate(playlistId, data) {
                 row.classList.toggle('row-working',
                     ['searching', 'downloading', 'post_processing'].includes(task.status));
 
-                if ((task.status === 'failed' || task.status === 'cancelled' || task.status === 'not_found') && task.error_message) {
+                if ((task.status === 'failed' || task.status === 'cancelled' || task.status === 'not_found' || task.status === 'waiting_source') && task.error_message) {
                     statusEl.classList.add('has-error-tooltip');
                     statusEl.dataset.errorMsg = task.error_message;
                     _ensureErrorTooltipListeners(statusEl);

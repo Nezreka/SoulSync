@@ -62,6 +62,25 @@ def _resolve_worker_source(username):
         return 'soulseek'
 
 
+def _blocked_sources(task_id) -> list:
+    """the cooled sources that had this track this run and could not start
+    it (#2414), in the order they were met"""
+    with tasks_lock:
+        return list((download_tasks.get(task_id) or {}).get('_cooldown_blocked') or ())
+
+
+def _source_blocked(task_id, source) -> bool:
+    from core.downloads.source_cooldown import canonical
+    name = canonical(source)
+    return bool(name) and name in _blocked_sources(task_id)
+
+
+def _single_source_cooling(deps, task_id) -> bool:
+    """single-source mode and that one source is the cooled one that had it"""
+    mode = str(getattr(deps.download_orchestrator, 'mode', '') or '').lower()
+    return mode != 'hybrid' and _source_blocked(task_id, mode)
+
+
 def _cand_user_file(candidate):
     """Read (username, filename) from a candidate that may be a TrackResult
     object or a plain dict (tests / cached raw rows)."""
@@ -707,13 +726,19 @@ def download_track_worker(task_id: str, batch_id: Optional[str], deps: TaskWorke
     the staging match -- and all of it has to answer for the library this file
     is going into, not for whoever happens to own the pool thread.
     """
-    if not batch_id:
-        return _download_track_worker(task_id, batch_id, deps)
-    from core.library_scope import batch_scope, library_scope
+    # a retry of a track that waited for a cooled source (#2414) runs as
+    # that wait: its start may go ahead of the source's queue
+    from core.downloads.source_cooldown import wait_ticket
     with tasks_lock:
-        batch = dict(download_batches.get(batch_id) or {})
-    with library_scope(batch_scope(batch)):
-        return _download_track_worker(task_id, batch_id, deps)
+        _wait_id = (download_tasks.get(task_id) or {}).get('_source_wait_id')
+    with wait_ticket(_wait_id):
+        if not batch_id:
+            return _download_track_worker(task_id, batch_id, deps)
+        from core.library_scope import batch_scope, library_scope
+        with tasks_lock:
+            batch = dict(download_batches.get(batch_id) or {})
+        with library_scope(batch_scope(batch)):
+            return _download_track_worker(task_id, batch_id, deps)
 
 
 def _download_track_worker(task_id: str, batch_id: Optional[str], deps: TaskWorkerDeps) -> None:
@@ -855,6 +880,8 @@ def _download_track_worker(task_id: str, batch_id: Optional[str], deps: TaskWork
                 download_tasks[task_id]['current_candidate_index'] = 0
                 download_tasks[task_id]['retry_count'] = 0
                 download_tasks[task_id]['candidates'] = []
+                # cooled sources that had the track this run (#2414)
+                download_tasks[task_id]['_cooldown_blocked'] = []
                 # CRITICAL: Preserve used_sources from previous retry attempts (don't reset to empty set)
                 # If this is a retry, the monitor will have already marked failed sources
                 if 'used_sources' not in download_tasks[task_id]:
@@ -1061,6 +1088,11 @@ def _download_track_worker(task_id: str, batch_id: Optional[str], deps: TaskWork
                     logger.debug("[Modal Worker] album-source-exclusion check failed: %s", _exc_filter_err)
                 # Fold in budget-exhausted sources (per-source quarantine retry).
                 _exclude_sources = list(_exhausted_sources)
+                # a cooled source that already had this track and could not
+                # start it (#2414): the next queries go to the next sources
+                for _cooled in _blocked_sources(task_id):
+                    if _cooled not in _exclude_sources:
+                        _exclude_sources.append(_cooled)
                 if _exclude_for_hybrid_album:
                     _exclude_sources.extend(_exclude_for_hybrid_album)
                 # slskd logged out of Soulseek (a server ban, a reconnect):
@@ -1216,6 +1248,12 @@ def _download_track_worker(task_id: str, batch_id: Optional[str], deps: TaskWork
                                 deps.store_batch_source(batch_id, used_username, used_filename)
                             return  # Success, exit the worker
                         else:
+                            if _single_source_cooling(deps, task_id):
+                                # the one source has it but is cooling down: the
+                                # other queries would only find it again (#2414)
+                                search_diagnostics.append(
+                                    f'"{query}": {len(candidates)} passed filters, waiting for the source')
+                                break
                             with tasks_lock:
                                 _why = list((download_tasks.get(task_id) or {}).get('start_failures') or ())
                             search_diagnostics.append(
@@ -1275,6 +1313,8 @@ def _download_track_worker(task_id: str, batch_id: Optional[str], deps: TaskWork
                     fb_client = source_clients[fallback_source]
                     if hasattr(fb_client, 'is_configured') and not fb_client.is_configured():
                         continue
+                    if _source_blocked(task_id, fallback_source):
+                        continue
 
                     # every source gets every query (#2330): the query loop
                     # only searched the first source, so this is where the
@@ -1283,6 +1323,9 @@ def _download_track_worker(task_id: str, batch_id: Optional[str], deps: TaskWork
                     _had = _ran_on.get(_source_key(orch, fallback_source), set())
                     fb_queries = [q for q in search_queries if q not in _had]
                     for fb_query in fb_queries:
+                        if _source_blocked(task_id, fallback_source):
+                            # it had the track and is cooling down (#2414)
+                            break
                         try:
                             logger.warning(f"[Hybrid Fallback] Trying {fallback_source}: '{fb_query}'")
                             with tasks_lock:
@@ -1349,6 +1392,17 @@ def _download_track_worker(task_id: str, batch_id: Optional[str], deps: TaskWork
             _fallback_artist = track.artists[0] if track.artists else ''
             if deps.try_version_mismatch_fallback(track.name, _fallback_artist, task_id, batch_id):
                 return  # fallback re-dispatched; batch completion handled by reprocess thread
+
+        # a cooled source had it and nothing else did (#2414): wait for that
+        # source instead of failing. the batch hears the task is done, the
+        # track retries by itself when the source is free (source_waits.py)
+        _waiting_on = _blocked_sources(task_id)
+        if _waiting_on:
+            from core.downloads.source_waits import park
+            if park(task_id, batch_id, _waiting_on[0]):
+                if batch_id:
+                    deps.on_download_completed(batch_id, task_id, False)
+                return
 
         _record_decision(
             deps, task_id, decision_pool,

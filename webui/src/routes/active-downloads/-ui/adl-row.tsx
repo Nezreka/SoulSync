@@ -94,6 +94,13 @@ function VerifShield({ dl }: { dl: AdlDownload }) {
   }
 }
 
+/** "Waiting for Qobuz, starts in 23 min" (#2414) */
+export function waitingLine(w: NonNullable<AdlDownload['waiting']>): string {
+  const when = w.starts_in === 'next' ? 'starts next' : `starts ${w.starts_in}`;
+  const line = w.queue_length > 1 ? `, ${w.position} of ${w.queue_length} in line` : '';
+  return `Waiting for ${w.source_label}, ${when}${line}`;
+}
+
 /** the row's second line, picked by what the row is doing right now. */
 function subLine(
   dl: AdlDownload,
@@ -133,6 +140,7 @@ function subLine(
   }
   if (dl.status === 'post_processing')
     return { text: 'Checking the file and importing it', tone: 'live' };
+  if (dl.waiting) return { text: waitingLine(dl.waiting) };
   return { text: who, who: true };
 }
 
@@ -319,9 +327,10 @@ export function AdlRow({
    * is a valid index.
    */
   const cancellable =
-    (cls === 'active' || cls === 'queued') &&
-    Boolean(dl.playlist_id) &&
-    dl.track_index !== undefined;
+    Boolean(dl.waiting) ||
+    ((cls === 'active' || cls === 'queued') &&
+      Boolean(dl.playlist_id) &&
+      dl.track_index !== undefined);
   const canDownloadNext =
     ['pending', 'queued'].includes(String(dl.status)) && !dl.is_persistent_history;
   // a live failed task is still in memory, so the inspector can search for

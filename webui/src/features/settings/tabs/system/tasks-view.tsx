@@ -74,7 +74,8 @@ export interface TasksPayload {
 }
 
 const POLL_MS = 4000;
-const GROUPS = ['Enrichment', 'Maintenance', 'Automations', 'Library', 'Processes'];
+// Downloads: a streaming source's download cooldown (#2414), when one is set
+const GROUPS = ['Downloads', 'Enrichment', 'Maintenance', 'Automations', 'Library', 'Processes'];
 
 const toast = (message: string, type = 'info') => window.showToast?.(message, type);
 

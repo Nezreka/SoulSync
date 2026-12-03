@@ -95,6 +95,28 @@ export interface AdlDownload {
   /** History rows only: what the source handed over, to show beside the ask. */
   got_title?: string;
   got_artist?: string;
+
+  /**
+   * Waiting rows only (status `waiting`, #2414): a track only a source with a
+   * download cooldown has, waiting for it (core/downloads/source_waits.py).
+   * It has no batch; it cancels by `id`.
+   */
+  waiting?: AdlWaiting;
+}
+
+/** Where a waiting track is in its source's line, and when it should start. */
+export interface AdlWaiting {
+  id: number;
+  source: string;
+  source_label: string;
+  position: number;
+  queue_length: number;
+  /** epoch seconds */
+  starts_at: number;
+  /** "next", "in 23 min", "in 2 h 5 min" */
+  starts_in: string;
+  since?: number | null;
+  pinned?: boolean;
 }
 
 /**
@@ -406,7 +428,7 @@ export interface AdlDeletedList {
  */
 export const ADL_FILTER_STATUSES: Record<string, readonly string[]> = {
   active: ['downloading', 'searching', 'post_processing', 'importing', 'staged'],
-  queued: ['queued', 'unavailable'],
+  queued: ['queued', 'unavailable', 'waiting'],
   completed: ['completed', 'skipped', 'already_owned'],
   failed: ['failed', 'not_found', 'cancelled'],
 };
