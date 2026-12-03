@@ -406,9 +406,16 @@ export function PairingReadiness({
   return (
     <div className={css.stack} data-testid="pairing-readiness">
       {connect.ready ? (
-        <StatusWords tone="ok" live>
-          Connected for pairing
-        </StatusWords>
+        <>
+          <StatusWords tone="ok" live>
+            Connected for pairing
+          </StatusWords>
+          {connect.certificate === 'local' || connect.browser_ready === false ? (
+            <div className={itemClass.dim}>
+              {connect.words.replace(/^Connected to the pairing service\. ?/, '')}
+            </div>
+          ) : null}
+        </>
       ) : connect.home_ready ? (
         <>
           <StatusWords tone="ok" live>

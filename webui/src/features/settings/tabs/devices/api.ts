@@ -125,6 +125,8 @@ export interface PairingStatus {
   certificate?: 'public' | 'local' | null;
   /** while a Let's Encrypt (or pairing service) rate limit is waited out: when it asks again */
   public_wait_until?: number | null;
+  /** a browser away from home gets in: Require sign-in is on and the public certificate is served */
+  browser_ready?: boolean;
   targets: PairingTarget[];
   upnp?: UpnpStatus;
 }

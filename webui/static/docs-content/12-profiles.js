@@ -631,11 +631,13 @@ Nothing is opened on your router unless you ask. Pick one:
 
 ## Remote access certificates
 
-Home pairing works right away. Until your server has its public certificate it serves a local one it made itself, and the app is fine with that: it doesn't trust a certificate because a CA signed it, it pins exactly the one your server's signed answer names, and keeps trusting that key when the public certificate shows up.
+Home pairing works right away, and so does the app away from home. Until your server has its public certificate it serves a local one it made itself. The app is fine with that: it never trusts a certificate because a CA signed it, it pins exactly the one your server's signed answer names, and keeps trusting that key when the public certificate shows up.
 
-Remote access through SoulSync Connect needs a public certificate from Let's Encrypt. Let's Encrypt only hands out so many new certificates a week for one domain, and every SoulSync server gets its name under the shared ssync.net, so some servers may wait a while. SoulSync waits it out by itself and Settings > Devices says how long. Renewals don't count against it, so once a server has its certificate it keeps it.
+A browser away from home needs two things: **Require sign-in** turned on in Settings > Security (without it SoulSync turns browsers away on that port), and the public certificate from Let's Encrypt (until then the browser shows a certificate warning). Settings > Devices says which one is missing. Casting to a Chromecast uses your home address until the public certificate is there.
 
-The fix (each server counts on its own) is waiting on the Public Suffix List: [publicsuffix/list#3703](https://github.com/publicsuffix/list/pull/3703). Until then, Tailscale or a Cloudflare Tunnel work for remote access.
+Let's Encrypt only hands out so many new certificates a week for one domain, and every SoulSync server gets its name under the shared ssync.net, so some servers may wait a while for theirs. SoulSync waits it out by itself and Settings > Devices says how long. Renewals don't count against it, so once a server has its certificate it keeps it.
+
+The fix (each server counts on its own) is waiting on the Public Suffix List: [publicsuffix/list#3703](https://github.com/publicsuffix/list/pull/3703). Until then, Tailscale or a Cloudflare Tunnel work for browsers away from home.
 
 ## Check reachability
 

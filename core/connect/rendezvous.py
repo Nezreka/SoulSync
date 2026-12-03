@@ -7,16 +7,20 @@ invite table (code_hash is stored there for exactly this), the web
 port and LAN addresses from here, and the certificate store in the
 connect state dir.
 
-Presence starts only once the server has its public certificate: a
+Presence starts once the server has a certificate it can serve: a
 sealed answer the app cannot pin is worse than no answer, so until
-:func:`ensure_certificate` has run successfully, start() is a no-op
-that logs why. Starting is idempotent — the devices blueprint's
-configure() calls it and later calls return the running client.
+there is one, start() is a no-op that logs why. Starting is
+idempotent — the devices blueprint's configure() calls it and later
+calls return the running client.
 
-home pairing doesn't wait for that. the https listener comes up on a
-local self-signed certificate (same key) at first start, and the home
-answers pin it. only the home addresses go in those answers: remote
-access keeps needing the public certificate, exactly like before.
+nothing here waits for let's encrypt. the https listener comes up on a
+local self-signed certificate (same key as the public one) at first
+start, and every sealed answer, home or relayed, pins whichever one is
+served. the app only ever trusts the pin, never a CA, so it works from
+anywhere on the local one. what needs the public certificate is a
+browser or a third-party client on the connect name, and those get a
+certificate warning until it's issued (the port gate refuses tokenless
+browsers either way).
 """
 from __future__ import annotations
 
@@ -332,7 +336,6 @@ def local_answer(get_database, config_manager, selector: str, reply_key: bytes) 
     if len(sel) != 32 or len(reply_key or b"") != 32:
         return None
     identity, store = _identity_and_store(get_database, config_manager)
-    kind, _ = store.serving()
     fingerprint = store.serving_fingerprint()
     if not fingerprint:
         return None
@@ -340,9 +343,7 @@ def local_answer(get_database, config_manager, selector: str, reply_key: bytes) 
         if hmac.compare_digest(local_selector(code_hash_hex), sel):
             addresses = build_address_list(
                 identity,
-                # on the local certificate the answer only carries home
-                # addresses: remote access waits for the public one
-                observed_public_ip=_best_public_ip(None) if kind == "public" else None,
+                observed_public_ip=_best_public_ip(None),
                 lan_ips=_lan_ips_with_hint(config_manager),
                 port=connect_tls_port(config_manager),
                 external_port=_upnp_mapper.external_port if _upnp_mapper else None,
@@ -362,12 +363,13 @@ def _identity_and_store(get_database, config_manager):
 
 
 def start(get_database, config_manager, *, port: int | None = None) -> PresenceClient | None:
-    """Start presence if the server has a certificate. Idempotent."""
+    """Start presence if the server has a certificate to serve (the public
+    one, or the local one until it's issued). Idempotent."""
     global _client
     if _client is not None:
         return _client
     identity, store = _identity_and_store(get_database, config_manager)
-    if not store.fingerprint():
+    if not store.serving_fingerprint():
         log.info("connect rendezvous: no TLS certificate yet; presence not started")
         return None
     tls_port = port if port is not None else connect_tls_port(config_manager)
@@ -390,7 +392,8 @@ def start(get_database, config_manager, *, port: int | None = None) -> PresenceC
             port=tls_port,
             external_port=_upnp_mapper.external_port if _upnp_mapper else None,
         ),
-        cert_fingerprint_provider=store.fingerprint,
+        # follows the listener: the local one, then the public one once issued
+        cert_fingerprint_provider=store.serving_fingerprint,
     )
     _client.start()
     log.info("connect rendezvous: presence started for %s (https port %s)", identity.fingerprint, tls_port)
@@ -472,8 +475,8 @@ def upnp_status(config_manager=None) -> dict:
         "external_ip": m.external_ip if (enabled and m is not None) else None,
         "external_port": m.external_port if (enabled and m is not None) else None,
         "internal_port": tls_port,
-        # turned on, but the router port waits for the public certificate
-        "waiting_for_certificate": bool(enabled and _upnp_mapper is None and _serving_kind == "local"),
+        # turned on, but nothing listens yet to open the router for
+        "waiting_for_certificate": bool(enabled and _upnp_mapper is None and not _serving_kind),
     }
 
 
@@ -485,16 +488,15 @@ def set_upnp_enabled(enabled: bool, get_database, config_manager) -> dict:
     tls_port = connect_tls_port(config_manager)
     if want:
         _, store = _identity_and_store(get_database, config_manager)
-        if not store.fingerprint():
-            # nothing to open the router for until the public certificate is
-            # here: the runtime opens it then (the setting is saved)
+        if not store.serving_fingerprint():
+            # nothing listens yet: the runtime opens it once something does
             return upnp_status(config_manager)
         if _upnp_mapper is None:
             from .upnp import UpnpPortMapper
 
             _upnp_mapper = UpnpPortMapper(
                 tls_port,
-                cert_fingerprint_provider=store.fingerprint,
+                cert_fingerprint_provider=store.serving_fingerprint,
             )
             _upnp_mapper.start()
         elif _upnp_mapper.mapping is None:
@@ -540,11 +542,11 @@ def runtime_step(app, get_database, config_manager, host: str, tls_port: int,
                  backoff: float) -> tuple[float, float]:
     """one pass of the connect runtime. returns (seconds to sleep, next backoff).
 
-    home pairing first: the local certificate and the listener, which never
-    wait on Let's Encrypt. then the public certificate, and with it the
-    things that face the internet (presence, upnp). a 429 sleeps until its
-    retry time, never in a 15 second loop."""
-    global _upnp_mapper, _runtime_error, _public_wait
+    the local certificate and the listener first, then the app's way in from
+    anywhere (upnp, presence), none of which wait on let's encrypt: the app
+    pins. then the public certificate, which the listener swaps to when it
+    lands. a 429 sleeps until its retry time, never in a 15 second loop."""
+    global _runtime_error, _public_wait
     try:
         identity, store = _identity_and_store(get_database, config_manager)
     except Exception as exc:  # noqa: BLE001
@@ -556,6 +558,11 @@ def runtime_step(app, get_database, config_manager, host: str, tls_port: int,
         _serve_current(app, store, host, tls_port)
     except Exception as exc:  # noqa: BLE001 - the public half still gets its go
         log.warning("connect: home pairing listener not up (%s)", exc)
+    if _https_server is not None:
+        try:
+            _start_app_reach(get_database, config_manager, store, tls_port)
+        except Exception as exc:  # noqa: BLE001 - retried next pass
+            log.warning("connect: presence/upnp not started (%s)", exc)
 
     def pause(seconds: float) -> float:
         # a listener that didn't open gets another try soon, whatever else waits
@@ -565,15 +572,7 @@ def runtime_step(app, get_database, config_manager, host: str, tls_port: int,
         ensure_certificate(get_database, config_manager)
         if store.fingerprint():
             _serve_current(app, store, host, tls_port)
-            if upnp_enabled(config_manager) and _upnp_mapper is None:
-                from .upnp import UpnpPortMapper
-
-                _upnp_mapper = UpnpPortMapper(
-                    tls_port,
-                    cert_fingerprint_provider=store.fingerprint,
-                )
-                _upnp_mapper.start()
-            start(get_database, config_manager, port=tls_port)
+            _start_app_reach(get_database, config_manager, store, tls_port)
         _runtime_error = None
         _public_wait = None
         return pause(_RENEW_INTERVAL_SECONDS), _FIRST_BACKOFF
@@ -588,16 +587,33 @@ def runtime_step(app, get_database, config_manager, host: str, tls_port: int,
         return backoff, min(backoff * 2, _MAX_BACKOFF)
 
 
+def _start_app_reach(get_database, config_manager, store: CertificateStore, tls_port: int) -> None:
+    """upnp (when turned on) and presence, on whatever certificate is served."""
+    global _upnp_mapper
+    if upnp_enabled(config_manager) and _upnp_mapper is None:
+        from .upnp import UpnpPortMapper
+
+        _upnp_mapper = UpnpPortMapper(
+            tls_port,
+            cert_fingerprint_provider=store.serving_fingerprint,
+        )
+        _upnp_mapper.start()
+    start(get_database, config_manager, port=tls_port)
+
+
+def serving_kind() -> str:
+    """"public", "local", or "" when the listener isn't up."""
+    return _serving_kind if _https_server is not None else ""
+
+
 def current_addresses(get_database, config_manager) -> list[str]:
     """Return the server's live LAN + WAN Connect candidate URLs (for /api/devices/me)."""
     try:
         identity, store = _identity_and_store(get_database, config_manager)
-        kind, _ = store.serving()
-        if not kind:
+        if not store.serving_fingerprint():
             return []
         tls_port = connect_tls_port(config_manager)
-        # home addresses only on the local certificate (see local_answer)
-        observed = _best_public_ip() if kind == "public" else None
+        observed = _best_public_ip()
         ext_port = _upnp_mapper.external_port if _upnp_mapper else None
         return build_address_list(
             identity,
@@ -632,11 +648,43 @@ def _wait_words(wait: dict | None, *, now: float | None = None) -> str:
     return f"{who}, so SoulSync asks again in {span} ({when}). It does that by itself."
 
 
+def _require_login(config_manager) -> bool:
+    try:
+        return bool(config_manager.get("security.require_login", False)) if config_manager is not None else False
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def browser_from_outside(config_manager, certificate: str | None, waiting: str = "") -> dict:
+    """what a browser away from home still needs, only the missing part.
+
+    the port gate (web_server._connect_port_gate) refuses tokenless browsers
+    on the connect port unless Require sign-in is on, and a browser checks CA
+    trust, so it also needs the public certificate. the app needs neither:
+    it pins."""
+    login = _require_login(config_manager)
+    public = certificate == "public"
+    if login and public:
+        return {"ready": True, "words": ""}
+    if not login:
+        words = "To use a browser from outside, turn on Require sign-in in Settings > Security."
+        if not public:
+            words += " A browser also needs the public certificate, which isn't issued yet"
+            words += (" (until then it shows a certificate warning). " + waiting) if waiting else \
+                " (until then it shows a certificate warning)."
+        return {"ready": False, "words": words.strip()}
+    words = ("Browser access from outside waits for the public certificate "
+             "(until then a browser shows a certificate warning).")
+    if waiting:
+        words += " " + waiting
+    return {"ready": False, "words": words}
+
+
 def pairing_status(get_database, config_manager) -> dict:
     """where pairing stands, in words, for Settings > Devices (#2328).
 
     state is one of: connected, connecting (no link to the pairing
-    service right now), setting_up (no public certificate yet), displaced
+    service right now), setting_up (no certificate to serve yet), displaced
     (another copy of this server took over), off (turned off, or the
     pairing runtime never started). ``ready`` is true only when a phone can
     find this server with a code through the pairing service right now.
@@ -665,11 +713,19 @@ def pairing_status(get_database, config_manager) -> dict:
         return {**base, "state": "off", "ready": False, "home_ready": False,
                 "words": "Pairing is turned off on this server (SOULSYNC_CONNECT_DISABLE=1). "
                          "Remove that setting and restart SoulSync."}
+    waiting = _wait_words(wait)
+    browser = browser_from_outside(config_manager, base["certificate"], waiting)
+    base["browser_ready"] = browser["ready"]
+    local_note = ""
+    if base["certificate"] == "local":
+        local_note = " The app works from anywhere now."
+    if browser["words"] and base["certificate"]:
+        local_note += " " + browser["words"]
     if _client is not None:
         st = _client.state()
         if st["state"] == "connected":
             return {**base, "state": "connected", "ready": True,
-                    "words": "Connected to the pairing service."}
+                    "words": "Connected to the pairing service." + local_note}
         if st["state"] == "displaced":
             return {**base, "state": "displaced", "ready": False,
                     "words": "Another copy of this server took over pairing (a restored backup "
@@ -678,7 +734,8 @@ def pairing_status(get_database, config_manager) -> dict:
         return {**base, "state": "connecting", "ready": False, "error": st.get("error"),
                 "words": "Not connected to the pairing service right now, so away from home the app "
                          "can't find this server. SoulSync keeps trying; codes made now start working "
-                         f"once it connects. Check this server can reach connect.ssync.net.{home}"}
+                         f"once it connects. Check this server can reach connect.ssync.net.{home}"
+                         + local_note}
     has_cert = False
     try:
         has_cert = bool(store and store.fingerprint())
@@ -687,18 +744,14 @@ def pairing_status(get_database, config_manager) -> dict:
     if _runtime_thread is None and not has_cert and not base["home_ready"]:
         return {**base, "state": "off", "ready": False,
                 "words": "Pairing hasn't started on this server. Restart SoulSync."}
-    waiting = _wait_words(wait)
     if base["home_ready"] and base["certificate"] == "local":
-        words = ("Home pairing works now. It uses a local certificate until the public one is issued. "
-                 "Remote access through SoulSync Connect needs the public certificate.")
-        if waiting:
-            words += " " + waiting
-        elif _runtime_error:
-            words += " Still getting the public certificate; it needs to reach connect.ssync.net."
-        return {**base, "state": "setting_up", "ready": False, "error": _runtime_error, "words": words}
+        # presence is starting (or retrying) on the local certificate
+        return {**base, "state": "setting_up", "ready": False, "error": _runtime_error,
+                "words": "Home pairing works now. It uses a local certificate until the public one "
+                         "is issued." + local_note}
     if waiting:
         return {**base, "state": "setting_up", "ready": False, "error": _runtime_error,
-                "words": waiting + " Remote access through SoulSync Connect needs the public certificate."}
+                "words": waiting}
     return {**base, "state": "setting_up", "ready": False, "error": _runtime_error,
             "words": "Still setting up pairing: getting this server's certificate. This takes a "
                      "minute after the first start; it needs to reach connect.ssync.net."}
@@ -716,8 +769,7 @@ def app_targets(config_manager) -> list[dict]:
         except ValueError:
             continue
         out.append({"ip": ip, "port": tls_port, "home": True})
-    # away from home needs the public certificate (see local_answer)
-    public = _best_public_ip() if _serving_kind != "local" else None
+    public = _best_public_ip()
     if public:
         ext = _upnp_mapper.external_port if _upnp_mapper else None
         out.append({"ip": public, "port": ext or tls_port, "home": False})

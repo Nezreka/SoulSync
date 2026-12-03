@@ -7,15 +7,18 @@ certificate, and the https listener only started after it, so a server stuck
 behind Let's Encrypt's weekly limit could not pair at all, not even at home.
 
 now the server makes a self-signed certificate on the same key at first start,
-serves 8443 with it and the home answers pin it. remote access still needs the
-public certificate (no public address in the answers, no presence, no upnp).
-and a 429 is waited out until its retry time, kept on disk, instead of asked
+serves 8443 with it and every sealed answer pins it. the app only trusts the
+pin, so it works from anywhere on it (public address, presence, upnp). a
+browser from outside still needs Require sign-in (the port gate, unchanged)
+and the public certificate, and Settings says only the part that's missing.
+a 429 is waited out until its retry time, kept on disk, instead of asked
 again every 10 minutes forever."""
 from __future__ import annotations
 
 import datetime
 import hashlib
 import json
+import re
 import socket
 import ssl
 import time
@@ -196,10 +199,61 @@ def test_a_bad_nonce_is_tried_once_more(tmp_path):
 # -- the home answers ---------------------------------------------------------------
 
 
+class FakePresence:
+    """never the real connect.ssync.net websocket"""
+    made: list = []
+
+    def __init__(self, *a, **k):
+        self.kwargs = k
+        FakePresence.made.append(self)
+
+    def start(self):
+        pass
+
+    def state(self):
+        return {"state": "connected", "error": None}
+
+
+class NoRouter:
+    """never the real ssdp"""
+    made: list = []
+
+    def __init__(self, port, cert_fingerprint_provider=None):
+        self.mapping = None
+        self.external_port = None
+        self.fp = cert_fingerprint_provider
+        NoRouter.made.append(self)
+
+    def start(self):
+        pass
+
+    def map_once(self):
+        pass
+
+    def stop(self):
+        pass
+
+
+class Cfg:
+    def __init__(self, **values):
+        self.values = dict(values)
+
+    def get(self, key, default=None):
+        return self.values.get(key, default)
+
+    def set(self, key, value):
+        self.values[key] = value
+
+
 @pytest.fixture
 def server(tmp_path, monkeypatch):
+    import core.connect.upnp as upnp
+
     monkeypatch.delenv("SOULSYNC_CONNECT_DISABLE", raising=False)
     RV._reset_for_tests()
+    FakePresence.made, NoRouter.made = [], []
+    monkeypatch.setattr(RV, "PresenceClient", FakePresence)
+    monkeypatch.setattr(upnp, "UpnpPortMapper", NoRouter)
     identity = ServerIdentity(key=bytes([14] * 32).hex())
     store = CertificateStore(tmp_path)
     monkeypatch.setattr(RV, "_identity_and_store", lambda gd, cm: (identity, store))
@@ -224,13 +278,13 @@ def test_hello_and_the_answer_work_on_the_local_certificate(server):
     assert hello is not None and hello["lookup_id"] == server.identity.lookup_id
     payload = _answer(server)
     assert payload["cert_fingerprint"] == server.store.local_fingerprint()
-    # home addresses only: remote access waits for the public certificate
-    assert any("192-168-1-50" in a for a in payload["addresses"])
-    assert not any("203-0-113-9" in a for a in payload["addresses"])
-    assert not any("203-0-113-9" in a for a in RV.current_addresses(lambda: None, None))
+    # home first, and the public address too: the app pins, so it works away from home
+    assert "192-168-1-50" in payload["addresses"][0]
+    assert any("203-0-113-9" in a for a in payload["addresses"])
+    assert any("203-0-113-9" in a for a in RV.current_addresses(lambda: None, None))
 
 
-def test_the_public_certificate_brings_the_public_address_back(server):
+def test_the_public_certificate_takes_over_the_pin(server):
     server.store.ensure_local_certificate(RV.dns_id(server.identity))
     broker, _ = make_broker(server.identity)
     ensure_certificate(server.store, dns_id_value=RV.dns_id(server.identity), broker=broker,
@@ -241,37 +295,54 @@ def test_the_public_certificate_brings_the_public_address_back(server):
     assert any("203-0-113-9" in a for a in payload["addresses"])
 
 
-def test_remote_still_needs_the_public_certificate(server, monkeypatch):
-    """the internet facing parts don't move: presence and the router port wait
-    for the public certificate exactly like before."""
-    import core.connect.upnp as upnp
-
-    started = []
-
-    class NoRouter:  # never the real ssdp, even if the gate breaks
-        def __init__(self, *a, **k):
-            self.mapping = None
-            self.external_port = None
-
-        def start(self):
-            started.append(self)
-
-        def map_once(self):
-            started.append(self)
-
-        def stop(self):
-            pass
-
-    monkeypatch.setattr(upnp, "UpnpPortMapper", NoRouter)
-    monkeypatch.setattr(RV, "PresenceClient", lambda *a, **k: pytest.fail("presence started on the local cert"))
+def test_the_app_reaches_it_from_anywhere_on_the_local_certificate(server):
+    """presence (the relay) and the router port come up on the local
+    certificate, and both follow the certificate actually served."""
     server.store.ensure_local_certificate(RV.dns_id(server.identity))
-    assert RV.start(lambda: None, None) is None
-    cfg = SimpleNamespace(values={}, get=lambda k, d=None: cfg.values.get(k, d),
-                          set=lambda k, v: cfg.values.__setitem__(k, v))
-    monkeypatch.setattr(RV, "connect_tls_port", lambda cm=None: 8443)
-    status = RV.set_upnp_enabled(True, lambda: None, cfg)
-    assert RV._upnp_mapper is None and started == [] and status["active"] is False  # noqa: SLF001
-    assert cfg.values[RV.UPNP_CONFIG_KEY] is True  # remembered for later
+    client = RV.start(lambda: None, None)
+    assert client is FakePresence.made[0]
+    assert client.kwargs["cert_fingerprint_provider"]() == server.store.local_fingerprint()
+    cfg = Cfg()
+    RV.set_upnp_enabled(True, lambda: None, cfg)
+    assert len(NoRouter.made) == 1 and NoRouter.made[0].fp() == server.store.local_fingerprint()
+    assert cfg.values[RV.UPNP_CONFIG_KEY] is True
+
+
+def test_nothing_faces_the_internet_before_any_certificate(server):
+    assert RV.start(lambda: None, None) is None and FakePresence.made == []
+    RV.set_upnp_enabled(True, lambda: None, Cfg())
+    assert NoRouter.made == []
+
+
+@pytest.mark.parametrize("login,cert,wait,has,lacks", [
+    (False, "local", "", ["turn on Require sign-in in Settings > Security", "public certificate"], []),
+    (False, "public", "", ["turn on Require sign-in"], ["public certificate"]),
+    (True, "local", "asks again in about 3 hours", ["waits for the public certificate", "about 3 hours"],
+     ["Require sign-in"]),
+    (True, "public", "", [], ["Require sign-in", "public certificate"]),
+])
+def test_a_browser_from_outside_is_told_only_what_is_missing(login, cert, wait, has, lacks):
+    out = RV.browser_from_outside(Cfg(**{"security.require_login": login}), cert, wait)
+    assert out["ready"] is (login and cert == "public")
+    for text in has:
+        assert text in out["words"]
+    for text in lacks:
+        assert text not in out["words"]
+
+
+def test_the_cast_token_says_which_certificate_the_port_serves(server):
+    """a chromecast checks CA trust, so the app casts from the home http
+    origin while the connect port serves the local certificate."""
+    import inspect
+
+    import api.player_stream as ps
+
+    assert re.search(r'^\s+"connect_tls": _connect_tls_kind\(\),\s*$',
+                     inspect.getsource(ps.create_cast_token), re.M)
+    assert ps._connect_tls_kind() == ""  # noqa: SLF001 - no listener
+    server.store.ensure_local_certificate(RV.dns_id(server.identity))
+    RV._start_https_listener(Flask(__name__), server.store, "127.0.0.1", 0)  # noqa: SLF001
+    assert ps._connect_tls_kind() == "local"  # noqa: SLF001
 
 
 # -- the real listener ----------------------------------------------------------------
@@ -301,11 +372,12 @@ def _https_get(port: int, path: str) -> tuple[int, dict]:
         conn.close()
 
 
-def test_a_429_still_pairs_at_home_end_to_end(server, monkeypatch):
+def test_a_429_still_pairs_end_to_end(server, monkeypatch):
     """the report, end to end: Let's Encrypt says 429, and still 8443 opens,
-    hello answers over it, and the certificate it serves is the one the
-    sealed answer tells the app to pin. the runtime sleeps until the retry
-    time instead of hammering, and Settings says it in words."""
+    hello answers over it, the certificate it serves is the one the sealed
+    answer tells the app to pin, and presence starts so the app works from
+    anywhere. the runtime sleeps until the retry time instead of hammering,
+    and Settings says it in words."""
     import api.devices as devices
 
     ca = FakeCA429(retry_after="10800", detail='too many certificates (50) already issued for "ssync.net"')
@@ -321,31 +393,39 @@ def test_a_429_still_pairs_at_home_end_to_end(server, monkeypatch):
     monkeypatch.setattr(devices, "get_database", lambda: None)
     app = Flask(__name__)
     app.register_blueprint(devices.bp)
+    cfg = Cfg(**{"security.require_login": True})
 
-    pause, backoff = RV.runtime_step(app, lambda: None, None, "127.0.0.1", 0, 15)
+    pause, backoff = RV.runtime_step(app, lambda: None, cfg, "127.0.0.1", 0, 15)
     assert 10000 < pause <= 10800 and backoff == 15  # waits out the 429, no 15 second loop
     port = RV._https_server.server_port  # noqa: SLF001
     assert _peer_fingerprint(port) == server.store.local_fingerprint() == _answer(server)["cert_fingerprint"]
     status, body = _https_get(port, "/api/devices/local/hello")
     assert status == 200 and body["soulsync"] is True
+    assert len(FakePresence.made) == 1  # the relay, on the local certificate
 
-    st = RV.pairing_status(lambda: None, None)
-    assert st["home_ready"] is True and st["certificate"] == "local" and st["ready"] is False
-    assert "Home pairing works now" in st["words"] and "local certificate until the public one" in st["words"]
-    assert "about 3 hours" in st["words"] and "needs the public certificate" in st["words"]
+    st = RV.pairing_status(lambda: None, cfg)
+    assert st["ready"] is True and st["home_ready"] is True and st["certificate"] == "local"
+    assert "The app works from anywhere now." in st["words"]
+    assert "Browser access from outside waits for the public certificate" in st["words"]
+    assert "about 3 hours" in st["words"] and "Require sign-in" not in st["words"]
+    assert st["browser_ready"] is False
     assert st["public_wait_until"] == pytest.approx(time.time() + 10800, abs=60)
 
-    # the next pass doesn't ask Let's Encrypt again, and keeps serving
-    RV.runtime_step(app, lambda: None, None, "127.0.0.1", 0, 15)
+    # the next pass doesn't ask Let's Encrypt again, keeps serving, one relay
+    RV.runtime_step(app, lambda: None, cfg, "127.0.0.1", 0, 15)
     assert ca.orders == 1 and RV._https_server.server_port == port  # noqa: SLF001
+    assert len(FakePresence.made) == 1
 
-    # the public certificate lands: the listener swaps to it, same key
+    # the public certificate lands: the listener swaps to it, same key, and the
+    # relay's pin follows it
     server.store.clear_wait()
     monkeypatch.setattr(RV, "ensure_certificate", lambda gd, cm: acme.ensure_certificate(
         server.store, dns_id_value=RV.dns_id(server.identity), broker=make_broker(server.identity)[0],
         directory_url="https://ca.test/directory", http=FakeCA(), account_key=account_key))
-    monkeypatch.setattr(RV, "start", lambda *a, **k: None)  # presence: no network in tests
-    RV.runtime_step(app, lambda: None, None, "127.0.0.1", 0, 15)
+    RV.runtime_step(app, lambda: None, cfg, "127.0.0.1", 0, 15)
     port = RV._https_server.server_port  # noqa: SLF001
     assert _peer_fingerprint(port) == server.store.fingerprint()
-    assert RV.pairing_status(lambda: None, None)["certificate"] == "public"
+    assert FakePresence.made[0].kwargs["cert_fingerprint_provider"]() == server.store.fingerprint()
+    st = RV.pairing_status(lambda: None, cfg)
+    assert st["certificate"] == "public" and st["browser_ready"] is True
+    assert "Browser" not in st["words"] and "works from anywhere" not in st["words"]
