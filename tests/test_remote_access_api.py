@@ -101,6 +101,20 @@ def test_whoami_is_public_and_signed_by_this_server():
     assert _anon().get("/api/devices/whoami", query_string={"c": "short"}).status_code == 400
 
 
+def test_whoami_answers_with_no_profile_picked_on_a_many_profile_server():
+    """a phone and the tunnel check have no profile: the picker gate must
+    leave whoami open, or a server with more than one profile fails the check"""
+    db = web_server.get_database()
+    extra = db.create_profile("whoami-second", "#123456", is_admin=False)
+    try:
+        assert len(db.get_all_profiles()) > 1
+        assert _anon().get("/api/devices/whoami", query_string={"c": "d" * 24}).status_code == 200
+        assert _anon().get("/api/devices/whoami", query_string={"c": "d" * 24},
+                           headers=TUNNEL).status_code == 200
+    finally:
+        db.delete_profile(extra)
+
+
 def test_the_check_against_the_real_whoami_route(monkeypatch):
     """the server's own fetch, routed back into the app: end to end."""
     client = _anon()

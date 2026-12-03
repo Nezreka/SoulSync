@@ -672,6 +672,9 @@ def test_an_edit_in_place_still_starts_a_rescan(tmp_path):
     path = _stale_file(album)
     with open(path, "ab") as handle:
         handle.write(b"tags")
+    # written 10 s ago: a fresh edit, and past the few seconds a copy settles in
+    recent = time.time() - 10
+    os.utime(path, (recent, recent))
     assert handler.dispatch("modified", path)
     service._next_refresh = 10_000
     service.tick(time.monotonic() + 6)
