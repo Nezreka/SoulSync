@@ -16,7 +16,7 @@
       transparent 60%
     ),
     radial-gradient(1000px 700px at 80% 90%, rgba(139, 92, 246, 0.12) 0%, transparent 60%),
-    linear-gradient(170deg, #07090b 0%, #0c0e12 45%, #080d0a 100%);
+    linear-gradient(170deg, rgb(var(--s8-rgb)) 0%, rgb(var(--s14-rgb)) 45%, rgb(var(--d-080d0a-rgb)) 100%);
   color: #fff;
   animation: yearFadeIn 0.35s cubic-bezier(0.16, 1, 0.3, 1);
   overflow: hidden;
@@ -122,7 +122,7 @@
   flex: 1;
   height: 3.5px;
   border-radius: var(--radius-pill);
-  background: var(--white-a12);
+  background: var(--elev-a12);
   backdrop-filter: blur(4px);
   transition: all 0.35s var(--ease-emphasized);
   position: relative;
@@ -141,26 +141,26 @@
   z-index: 10;
   width: 40px;
   height: 40px;
-  border: 1px solid var(--white-a12);
+  border: 1px solid var(--line-a12);
   border-radius: var(--radius-circle);
-  background: var(--white-a06);
+  background: var(--elev-a06);
   backdrop-filter: blur(20px);
-  color: var(--white-a80);
+  color: var(--fg-a80);
   font-size: 1rem;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   transition: all 0.22s var(--ease-emphasized);
-  box-shadow: 0 4px 16px var(--black-a30);
+  box-shadow: 0 4px 16px var(--shadow-a30);
 }
 
 .close:hover {
-  background: var(--white-a16);
-  color: #fff;
-  border-color: var(--white-a25);
+  background: var(--elev-a16);
+  color: var(--text-1);
+  border-color: var(--line-a25);
   transform: scale(1.08);
-  box-shadow: 0 6px 20px var(--black-a40);
+  box-shadow: 0 6px 20px var(--shadow-a40);
 }
 
 .close:active {
@@ -230,7 +230,7 @@
   background: rgba(var(--accent-light-rgb), 0.12);
   border: 1px solid rgba(var(--accent-light-rgb), 0.3);
   border-radius: var(--radius-pill);
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
   font-size: 0.78rem;
   font-weight: 700;
   letter-spacing: 0.14em;
@@ -244,7 +244,7 @@
   line-height: 1.04;
   letter-spacing: -0.04em;
   text-wrap: balance;
-  background: linear-gradient(180deg, #ffffff 30%, var(--white-a75) 100%);
+  background: linear-gradient(180deg, var(--text-1) 30%, var(--fg-a75) 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
 }
@@ -256,13 +256,13 @@
   line-height: 1.12;
   letter-spacing: -0.03em;
   text-wrap: balance;
-  color: #fff;
+  color: var(--text-1);
 }
 
 .lede {
   margin: 16px auto 0;
   max-width: 600px;
-  color: rgba(255, 255, 255, 0.76);
+  color: var(--fg-a76);
   font-size: 1.15rem;
   line-height: 1.5;
   font-weight: 450;
@@ -272,13 +272,13 @@
 .footnote {
   margin: 22px auto 0;
   max-width: 540px;
-  color: rgba(255, 255, 255, 0.52);
+  color: var(--fg-a52);
   font-size: 0.94rem;
   line-height: 1.45;
 }
 
 .quiet {
-  color: var(--white-a50);
+  color: var(--fg-a50);
   font-size: 1.05rem;
 }
 
@@ -298,17 +298,17 @@
   gap: 8px;
   padding: 20px 28px;
   border-radius: var(--radius-sheet);
-  background: var(--white-a04);
-  border: 1px solid var(--white-a08);
+  background: var(--elev-a04);
+  border: 1px solid var(--line-a08);
   backdrop-filter: blur(16px);
   min-width: 170px;
-  box-shadow: 0 10px 30px var(--black-a25);
+  box-shadow: 0 10px 30px var(--shadow-a25);
   transition: all var(--dur-moderate) ease;
 }
 
 .fact:hover {
-  background: var(--white-a07);
-  border-color: var(--white-a16);
+  background: var(--elev-a07);
+  border-color: var(--line-a16);
   transform: translateY(-2px);
 }
 
@@ -316,12 +316,12 @@
   font-size: 1.75rem;
   font-weight: 800;
   letter-spacing: -0.02em;
-  color: #fff;
+  color: var(--text-1);
   font-variant-numeric: tabular-nums;
 }
 
 .factLabel {
-  color: var(--white-a50);
+  color: var(--fg-a50);
   font-size: 0.78rem;
   text-transform: uppercase;
   letter-spacing: 0.09em;
@@ -337,8 +337,8 @@
   height: 260px;
   margin: 18px 0 12px;
   padding: 16px 20px;
-  background: var(--white-a02);
-  border: 1px solid var(--white-a06);
+  background: var(--elev-a02);
+  border: 1px solid var(--line-a06);
   border-radius: 20px;
   backdrop-filter: blur(16px);
 }
@@ -359,7 +359,7 @@
   align-items: flex-end;
   width: 100%;
   flex: 1;
-  background: var(--white-a04);
+  background: var(--elev-a04);
   border-radius: var(--radius-md);
   overflow: hidden;
   position: relative;
@@ -393,7 +393,7 @@
 }
 
 .monthLabel {
-  color: var(--white-a50);
+  color: var(--fg-a50);
   font-size: 0.76rem;
   font-weight: 600;
   text-transform: uppercase;
@@ -450,15 +450,15 @@
   gap: 16px;
   padding: 12px 18px;
   border-radius: var(--radius-card);
-  background: rgba(255, 255, 255, 0.035);
-  border: 1px solid var(--white-a06);
+  background: var(--elev-a035);
+  border: 1px solid var(--line-a06);
   backdrop-filter: blur(12px);
   transition: all var(--dur-base) ease;
 }
 
 .countdownRow:hover {
-  background: var(--white-a07);
-  border-color: var(--white-a14);
+  background: var(--elev-a07);
+  border-color: var(--line-a14);
   transform: translateX(4px);
 }
 
@@ -467,7 +467,7 @@
   font-size: 1.3rem;
   font-weight: 850;
   font-variant-numeric: tabular-nums;
-  color: var(--white-a40);
+  color: var(--fg-a40);
   text-align: center;
 }
 
@@ -494,7 +494,7 @@
 }
 
 .countdownPlays {
-  color: var(--white-a65);
+  color: var(--fg-a65);
   font-size: 0.92rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -505,11 +505,11 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(140deg, rgba(var(--accent-light-rgb), 0.25), var(--white-a06));
-  color: var(--white-a80);
+  background: linear-gradient(140deg, rgba(var(--accent-light-rgb), 0.25), var(--elev-a06));
+  color: var(--fg-a80);
   font-weight: 800;
   text-transform: uppercase;
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
 }
 
 .heroPortrait {
@@ -522,7 +522,7 @@
   box-shadow:
     0 0 0 3px rgba(var(--accent-light-rgb), 0.4),
     0 0 50px rgba(var(--accent-light-rgb), 0.3),
-    0 24px 60px var(--black-a70);
+    0 24px 60px var(--shadow-a70);
   animation: heroPulse 4s ease-in-out infinite alternate;
 }
 
@@ -532,14 +532,14 @@
     box-shadow:
       0 0 0 3px rgba(var(--accent-light-rgb), 0.35),
       0 0 40px rgba(var(--accent-light-rgb), 0.25),
-      0 24px 60px var(--black-a70);
+      0 24px 60px var(--shadow-a70);
   }
   100% {
     transform: scale(1.03);
     box-shadow:
       0 0 0 4px rgba(var(--accent-light-rgb), 0.6),
       0 0 65px rgba(var(--accent-light-rgb), 0.45),
-      0 28px 70px var(--black-a80);
+      0 28px 70px var(--shadow-a80);
   }
 }
 
@@ -551,8 +551,8 @@
   object-fit: cover;
   font-size: 3.5rem;
   box-shadow:
-    0 0 0 1px var(--white-a12),
-    0 24px 60px var(--black-a70),
+    0 0 0 1px var(--line-a12),
+    0 24px 60px var(--shadow-a70),
     0 0 40px rgba(var(--accent-light-rgb), 0.2);
 }
 
@@ -584,8 +584,8 @@
   height: 90px;
   border-radius: var(--radius-card);
   object-fit: cover;
-  box-shadow: 0 14px 34px var(--black-a60);
-  border: 1px solid var(--white-a10);
+  box-shadow: 0 14px 34px var(--shadow-a60);
+  border: 1px solid var(--line-a10);
   transition: all var(--dur-slow) var(--ease-emphasized);
 }
 
@@ -598,7 +598,7 @@
 .collageArt:nth-child(3) {
   transform: rotate(0deg) scale(1.1);
   z-index: 2;
-  box-shadow: 0 18px 45px var(--black-a70);
+  box-shadow: 0 18px 45px var(--shadow-a70);
 }
 .collageArt:nth-child(4) {
   transform: rotate(3deg) translateY(-4px);
@@ -611,7 +611,7 @@
   transform: translateY(-8px) scale(1.15) !important;
   z-index: 5;
   box-shadow:
-    0 20px 50px var(--black-a80),
+    0 20px 50px var(--shadow-a80),
     0 0 25px rgba(var(--accent-light-rgb), 0.35);
 }
 
@@ -628,9 +628,9 @@
   flex-direction: column;
   gap: 6px;
   padding: 12px;
-  border: 1px solid var(--white-a06);
+  border: 1px solid var(--line-a06);
   border-radius: var(--radius-sheet);
-  background: var(--white-a03);
+  background: var(--elev-a03);
   backdrop-filter: blur(12px);
   color: inherit;
   font: inherit;
@@ -643,10 +643,10 @@
 }
 
 .albumCardPlayable:hover {
-  background: var(--white-a08);
-  border-color: var(--white-a18);
+  background: var(--elev-a08);
+  border-color: var(--line-a18);
   transform: translateY(-4px);
-  box-shadow: 0 16px 40px var(--black-a50);
+  box-shadow: 0 16px 40px var(--shadow-a50);
 }
 
 .albumArtWrap {
@@ -674,7 +674,7 @@
   transform: translateY(10px) scale(0.9);
   transition: all 0.22s var(--ease-emphasized);
   box-shadow:
-    0 10px 24px var(--black-a50),
+    0 10px 24px var(--shadow-a50),
     0 0 15px rgba(var(--accent-light-rgb), 0.5);
 }
 
@@ -692,7 +692,7 @@
   transition: transform var(--dur-slow) ease;
   object-fit: cover;
   font-size: 2.6rem;
-  box-shadow: 0 10px 28px var(--black-a50);
+  box-shadow: 0 10px 28px var(--shadow-a50);
 }
 
 .albumCardPlayable:hover .albumArt {
@@ -708,7 +708,7 @@
 }
 
 .albumArtist {
-  color: var(--white-a60);
+  color: var(--fg-a60);
   font-size: 0.85rem;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -716,7 +716,7 @@
 }
 
 .albumPlays {
-  color: rgba(var(--accent-light-rgb), 0.9);
+  color: rgba(var(--accent-light-ink-rgb), 0.9);
   font-size: 0.8rem;
   font-weight: 600;
 }
@@ -735,9 +735,9 @@
   align-items: center;
   gap: 6px;
   padding: 18px 12px;
-  border: 1px solid var(--white-a07);
+  border: 1px solid var(--line-a07);
   border-radius: var(--radius-sheet);
-  background: rgba(255, 255, 255, 0.035);
+  background: var(--elev-a035);
   backdrop-filter: blur(12px);
   color: inherit;
   text-decoration: none;
@@ -748,7 +748,7 @@
   border-color: rgba(var(--accent-light-rgb), 0.4);
   background: rgba(var(--accent-light-rgb), 0.1);
   transform: translateY(-4px);
-  box-shadow: 0 12px 30px var(--black-a40);
+  box-shadow: 0 12px 30px var(--shadow-a40);
 }
 
 .discoveryArt {
@@ -758,7 +758,7 @@
   border-radius: var(--radius-circle);
   object-fit: cover;
   font-size: 2rem;
-  box-shadow: 0 8px 24px var(--black-a40);
+  box-shadow: 0 8px 24px var(--shadow-a40);
 }
 
 .discoveryName {
@@ -772,7 +772,7 @@
 }
 
 .discoveryPlays {
-  color: var(--white-a50);
+  color: var(--fg-a50);
   font-size: 0.8rem;
   font-weight: 550;
 }
@@ -784,7 +784,7 @@
   object-fit: cover;
   font-size: 1.3rem;
   flex-shrink: 0;
-  box-shadow: 0 4px 12px var(--black-a40);
+  box-shadow: 0 4px 12px var(--shadow-a40);
 }
 
 /* =========================================================================
@@ -817,7 +817,7 @@
   height: 100%;
   padding: 10px;
   border-radius: 24px;
-  background: radial-gradient(circle at center, var(--white-a05) 0%, transparent 75%);
+  background: radial-gradient(circle at center, var(--elev-a05) 0%, transparent 75%);
   position: relative;
 }
 
@@ -825,9 +825,9 @@
   max-width: 100%;
   max-height: 100%;
   border-radius: var(--radius-sheet);
-  border: 1px solid var(--white-a12);
+  border: 1px solid var(--line-a12);
   box-shadow:
-    0 24px 70px var(--black-a75),
+    0 24px 70px var(--shadow-a75),
     0 0 35px rgba(var(--accent-light-rgb), 0.16);
   transition: all var(--dur-slow) var(--ease-emphasized);
 }
@@ -835,7 +835,7 @@
 .cardPreview:hover {
   transform: scale(1.02);
   box-shadow:
-    0 30px 85px var(--black-a85),
+    0 30px 85px var(--shadow-a85),
     0 0 45px rgba(var(--accent-light-rgb), 0.25);
 }
 
@@ -848,10 +848,10 @@
   text-align: left;
   padding: 22px 24px;
   border-radius: 22px;
-  background: rgba(18, 22, 28, 0.65);
-  border: 1px solid var(--white-a09);
+  background: rgba(var(--d-12161c-rgb), 0.65);
+  border: 1px solid var(--line-a09);
   backdrop-filter: blur(24px);
-  box-shadow: 0 16px 40px var(--black-a40);
+  box-shadow: 0 16px 40px var(--shadow-a40);
 }
 
 .cardGroup {
@@ -867,7 +867,7 @@
   width: 100%;
   margin-bottom: 8px;
   padding: 0;
-  color: var(--white-a50);
+  color: var(--fg-a50);
   font-size: 0.72rem;
   font-weight: 750;
   letter-spacing: 0.12em;
@@ -875,7 +875,7 @@
 }
 
 .cardCount {
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
   font-weight: 700;
   letter-spacing: 0;
 }
@@ -892,10 +892,10 @@
   align-items: baseline;
   gap: 6px;
   padding: 7px 13px;
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   border-radius: var(--radius-control);
-  background: var(--white-a04);
-  color: var(--white-a80);
+  background: var(--elev-a04);
+  color: var(--fg-a80);
   font-family: inherit;
   font-size: 0.8rem;
   font-weight: 600;
@@ -904,9 +904,9 @@
 }
 
 .chip:hover:not(:disabled) {
-  border-color: var(--white-a30);
-  background: var(--white-a08);
-  color: #fff;
+  border-color: var(--line-a30);
+  background: var(--elev-a08);
+  color: var(--text-1);
 }
 
 .chip:disabled {
@@ -917,12 +917,12 @@
 .chipActive {
   border-color: var(--accent-light) !important;
   background: rgba(var(--accent-light-rgb), 0.18) !important;
-  color: #fff !important;
+  color: var(--text-1) !important;
   box-shadow: 0 0 12px rgba(var(--accent-light-rgb), 0.25);
 }
 
 .chipHint {
-  color: var(--white-a40);
+  color: var(--fg-a40);
   font-size: 0.7rem;
   font-style: normal;
 }
@@ -935,10 +935,10 @@
   gap: 6px;
   width: 72px;
   padding: 10px 4px 8px;
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   border-radius: var(--radius-lg);
-  background: rgba(255, 255, 255, 0.035);
-  color: var(--white-a75);
+  background: var(--elev-a035);
+  color: var(--fg-a75);
   font-family: inherit;
   font-size: 0.74rem;
   font-weight: 600;
@@ -947,9 +947,9 @@
 }
 
 .layoutChip:hover {
-  border-color: var(--white-a30);
-  background: var(--white-a07);
-  color: #fff;
+  border-color: var(--line-a30);
+  background: var(--elev-a07);
+  color: var(--text-1);
   transform: translateY(-2px);
 }
 
@@ -958,9 +958,9 @@
   width: 32px;
   height: 40px;
   border-radius: 5px;
-  background: var(--white-a10);
+  background: var(--elev-a10);
   overflow: hidden;
-  box-shadow: inset 0 0 0 1px var(--white-a10);
+  box-shadow: inset 0 0 0 1px var(--line-a10);
 }
 
 .glyph_stack::before {
@@ -1029,7 +1029,7 @@
 /* Theme Swatches */
 .swatch {
   padding: 8px 14px;
-  border: 1px solid var(--white-a16);
+  border: 1px solid var(--line-a16);
   border-radius: var(--radius-control);
   font-family: inherit;
   font-size: 0.78rem;
@@ -1041,11 +1041,11 @@
 .swatch:hover {
   transform: translateY(-2px);
   filter: brightness(1.1);
-  box-shadow: 0 4px 12px var(--black-a30);
+  box-shadow: 0 4px 12px var(--shadow-a30);
 }
 
 .swatchActive {
-  border-color: #fff !important;
+  border-color: var(--line-a100) !important;
   box-shadow:
     0 0 0 2px var(--accent-light),
     0 4px 14px rgba(var(--accent-light-rgb), 0.4) !important;
@@ -1057,7 +1057,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  color: var(--white-a80);
+  color: var(--fg-a80);
   font-size: 0.85rem;
   font-weight: 500;
   cursor: pointer;
@@ -1108,11 +1108,11 @@
 
 .copyButton {
   padding: 12px 20px;
-  border: 1px solid var(--white-a16);
+  border: 1px solid var(--line-a16);
   border-radius: var(--radius-lg);
-  background: var(--white-a08);
+  background: var(--elev-a08);
   backdrop-filter: blur(12px);
-  color: #fff;
+  color: var(--text-1);
   font-family: inherit;
   font-size: 0.9rem;
   font-weight: 650;
@@ -1121,8 +1121,8 @@
 }
 
 .copyButton:hover {
-  background: var(--white-a16);
-  border-color: var(--white-a30);
+  background: var(--elev-a16);
+  border-color: var(--line-a30);
   transform: translateY(-2px);
 }
 
@@ -1179,11 +1179,11 @@
 
 .navButton {
   padding: 10px 24px;
-  border: 1px solid var(--white-a14);
+  border: 1px solid var(--line-a14);
   border-radius: var(--radius-pill);
-  background: var(--white-a07);
+  background: var(--elev-a07);
   backdrop-filter: blur(16px);
-  color: #fff;
+  color: var(--text-1);
   font-family: inherit;
   font-size: 0.9rem;
   font-weight: 650;
@@ -1192,8 +1192,8 @@
 }
 
 .navButton:hover:not(:disabled) {
-  background: var(--white-a16);
-  border-color: var(--white-a30);
+  background: var(--elev-a16);
+  border-color: var(--line-a30);
   transform: scale(1.04);
 }
 
@@ -1203,14 +1203,14 @@
 }
 
 .counter {
-  color: var(--white-a50);
+  color: var(--fg-a50);
   font-size: 0.88rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   padding: 6px 14px;
-  background: var(--white-a04);
+  background: var(--elev-a04);
   border-radius: var(--radius-pill);
-  border: 1px solid var(--white-a06);
+  border: 1px solid var(--line-a06);
 }
 
 @media (max-width: 640px) {
@@ -1356,14 +1356,14 @@
   gap: 10px;
   max-width: min(360px, calc(100vw - 120px));
   padding: 6px 8px 6px 12px;
-  border: 1px solid var(--white-a12);
+  border: 1px solid var(--line-a12);
   border-radius: var(--radius-pill);
-  background: var(--white-a06);
+  background: var(--elev-a06);
   backdrop-filter: blur(20px);
   color: var(--text-bright);
   font-family: inherit;
   text-align: left;
-  box-shadow: 0 4px 16px var(--black-a30);
+  box-shadow: 0 4px 16px var(--shadow-a30);
 }
 
 button.soundtrack {
@@ -1373,7 +1373,7 @@ button.soundtrack {
 }
 
 button.soundtrack:hover {
-  background: var(--white-a12);
+  background: var(--elev-a12);
 }
 
 .soundtrackIcon {
@@ -1401,7 +1401,7 @@ button.soundtrack:hover {
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: var(--white-a55);
+  color: var(--fg-a55);
 }
 
 .soundtrackTitle {
@@ -1456,10 +1456,10 @@ button.soundtrack:hover {
 .soundtrackMute {
   flex: none;
   padding: 5px 12px;
-  border: 1px solid var(--white-a14);
+  border: 1px solid var(--line-a14);
   border-radius: var(--radius-pill);
-  background: var(--white-a06);
-  color: var(--white-a85);
+  background: var(--elev-a06);
+  color: var(--fg-a85);
   font-family: inherit;
   font-size: 0.76rem;
   font-weight: 650;
@@ -1467,12 +1467,12 @@ button.soundtrack:hover {
 }
 
 .soundtrackMute:hover {
-  background: var(--white-a14);
+  background: var(--elev-a14);
 }
 
 .soundtrackMute[aria-pressed='true'] {
   border-color: rgba(var(--accent-light-rgb), 0.5);
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
 }
 
 /* --- Top genre --- */
@@ -1509,7 +1509,7 @@ button.soundtrack:hover {
   position: relative;
   height: 10px;
   border-radius: var(--radius-pill);
-  background: var(--white-a08);
+  background: var(--elev-a08);
   overflow: hidden;
 }
 
@@ -1523,7 +1523,7 @@ button.soundtrack:hover {
 }
 
 .genreShare {
-  color: var(--white-a60);
+  color: var(--fg-a60);
   font-size: 0.85rem;
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -1556,9 +1556,9 @@ button.soundtrack:hover {
   width: max-content;
   margin: 0 auto;
   padding: 18px 20px;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-sheet);
-  background: var(--white-a03);
+  background: var(--elev-a03);
 }
 
 .calendarMonths {
@@ -1567,7 +1567,7 @@ button.soundtrack:hover {
   grid-template-columns: 28px repeat(var(--weeks, 53), var(--cell));
   column-gap: var(--cell-gap);
   margin-bottom: 6px;
-  color: var(--white-a50);
+  color: var(--fg-a50);
   font-size: 0.68rem;
   text-align: left;
   white-space: nowrap;
@@ -1577,7 +1577,7 @@ button.soundtrack:hover {
   display: grid;
   grid-template-rows: repeat(7, var(--cell));
   row-gap: var(--cell-gap);
-  color: var(--white-a40);
+  color: var(--fg-a40);
   font-size: 0.6rem;
   line-height: var(--cell);
   text-align: left;
@@ -1595,7 +1595,7 @@ button.soundtrack:hover {
   width: var(--cell);
   height: var(--cell);
   border-radius: 3px;
-  background: var(--white-a06);
+  background: var(--elev-a06);
 }
 
 .calendarCell[data-level='1'] {
@@ -1624,7 +1624,7 @@ button.soundtrack:hover {
   align-items: center;
   gap: 4px;
   margin-top: 14px;
-  color: var(--white-a50);
+  color: var(--fg-a50);
   font-size: 0.72rem;
 }
 
@@ -1646,9 +1646,9 @@ button.soundtrack:hover {
   width: min(820px, 100%);
   margin: 26px auto 0;
   padding: 18px 22px;
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   border-radius: var(--radius-sheet);
-  background: var(--white-a04);
+  background: var(--elev-a04);
   backdrop-filter: blur(16px);
   text-align: left;
 }
@@ -1666,7 +1666,7 @@ button.soundtrack:hover {
 }
 
 .playlistSaveText span {
-  color: var(--white-a60);
+  color: var(--fg-a60);
   font-size: 0.86rem;
 }
 
@@ -1684,9 +1684,9 @@ button.soundtrack:hover {
   gap: 10px;
   width: 100%;
   padding: 11px 18px;
-  border: 1px solid var(--white-a16);
+  border: 1px solid var(--line-a16);
   border-radius: var(--radius-lg);
-  background: var(--white-a05);
+  background: var(--elev-a05);
   color: var(--text-bright);
   font-family: inherit;
   font-size: 0.88rem;
@@ -1696,7 +1696,7 @@ button.soundtrack:hover {
 }
 
 .videoButton:hover {
-  background: var(--white-a12);
+  background: var(--elev-a12);
 }
 
 .videoProgress {
@@ -1704,7 +1704,7 @@ button.soundtrack:hover {
   width: 64px;
   height: 4px;
   border-radius: var(--radius-pill);
-  background: var(--white-a14);
+  background: var(--elev-a14);
   overflow: hidden;
 }
 

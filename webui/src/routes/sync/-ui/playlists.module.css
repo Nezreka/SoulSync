@@ -33,13 +33,13 @@ the settings sheet,
   font-weight: 600;
 }
 .subDot {
-  color: var(--white-a30);
+  color: var(--fg-a30);
 }
 .subWarn {
   color: var(--warning-strong);
 }
 .subLive {
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
 }
 .topActions {
   display: flex;
@@ -52,15 +52,15 @@ the settings sheet,
   flex: none;
   border-radius: var(--radius-circle);
   border: 0;
-  background: var(--white-a08);
-  color: var(--white-a90);
+  background: var(--elev-a08);
+  color: var(--fg-a90);
   display: grid;
   place-items: center;
   cursor: pointer;
   transition: background 0.15s;
 }
 .iconBtn:hover {
-  background: var(--white-a14);
+  background: var(--elev-a14);
 }
 .iconBtnSm {
   width: 36px;
@@ -107,7 +107,7 @@ the settings sheet,
 }
 .toolName {
   font-weight: 600;
-  color: var(--white-a90);
+  color: var(--fg-a90);
 }
 .toolDesc {
   font-size: 12.5px;
@@ -124,7 +124,7 @@ the settings sheet,
   padding: 0 16px;
   border-radius: var(--radius-pill);
   border: 0;
-  background: var(--white-a08);
+  background: var(--elev-a08);
   color: var(--text-1);
   font-weight: 600;
   font-size: 14px;
@@ -136,7 +136,7 @@ the settings sheet,
   transition: background 0.15s;
 }
 .pill:hover {
-  background: var(--white-a12);
+  background: var(--elev-a12);
 }
 .pillOn,
 .pillOn:hover {
@@ -166,8 +166,8 @@ opened from Add) ---------- */
   background: var(--bg-surface);
   border-radius: var(--radius-sheet);
   box-shadow:
-    0 32px 96px var(--black-a70),
-    0 0 0 1px var(--white-a06);
+    0 32px 96px var(--shadow-a70),
+    0 0 0 1px var(--line-a06);
   overflow: hidden;
 }
 .panelHidden {
@@ -178,7 +178,7 @@ opened from Add) ---------- */
   align-items: center;
   gap: 14px;
   padding: 18px 22px;
-  border-bottom: 1px solid var(--white-a07);
+  border-bottom: 1px solid var(--line-a07);
 }
 .panelTitle {
   flex: 1;
@@ -222,7 +222,7 @@ opened from Add) ---------- */
   max-width: 100%;
   padding: 0 14px;
   border-radius: var(--radius-pill);
-  background: var(--white-a08);
+  background: var(--elev-a08);
   color: var(--text-3);
   border: 1px solid transparent;
   transition:
@@ -230,8 +230,8 @@ opened from Add) ---------- */
     border-color 0.15s;
 }
 .search:focus-within {
-  background: var(--white-a10);
-  border-color: var(--white-a20);
+  background: var(--elev-a10);
+  border-color: var(--line-a20);
 }
 .search input {
   flex: 1;
@@ -275,7 +275,7 @@ opened from Add) ---------- */
 }
 .txt:hover {
   color: var(--text-1);
-  background: var(--white-a08);
+  background: var(--elev-a08);
 }
 .chipClear {
   height: 36px;
@@ -309,8 +309,8 @@ opened from Add) ---------- */
   border-radius: var(--radius-lg);
   background: var(--bg-raised-2);
   box-shadow:
-    0 16px 48px var(--black-a60),
-    0 0 0 1px var(--white-a06);
+    0 16px 48px var(--shadow-a60),
+    0 0 0 1px var(--line-a06);
   display: flex;
   flex-direction: column;
 }
@@ -335,17 +335,17 @@ opened from Add) ---------- */
   font: inherit;
   font-size: 14px;
   font-weight: 500;
-  color: var(--white-a90);
+  color: var(--fg-a90);
   text-align: left;
   cursor: pointer;
 }
 .menuItem:hover,
 .menuItem:focus-visible {
-  background: var(--white-a08);
+  background: var(--elev-a08);
   outline: none;
 }
 .menuItemOn {
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
 }
 .menuCount {
   color: var(--text-3);
@@ -353,7 +353,7 @@ opened from Add) ---------- */
 }
 .menuSep {
   height: 1px;
-  background: var(--white-a08);
+  background: var(--elev-a08);
   margin: 6px 8px;
 }
 .menuScrim {
@@ -395,7 +395,7 @@ opened from Add) ---------- */
   height: 36px;
   padding: 0 16px;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--white-a30);
+  border: 1px solid var(--line-a30);
   background: none;
   color: var(--text-1);
   font: inherit;
@@ -455,7 +455,7 @@ opened from Add) ---------- */
   box-shadow: inset 0 0 0 2px var(--text-1);
 }
 .card:hover {
-  background: var(--white-a06);
+  background: var(--elev-a06);
 }
 .cardSelected,
 .cardSelected:hover {
@@ -466,8 +466,8 @@ opened from Add) ---------- */
   aspect-ratio: 1 / 1;
   border-radius: var(--radius-md);
   overflow: hidden;
-  background: var(--white-a10);
-  box-shadow: 0 8px 24px var(--black-a50);
+  background: var(--elev-a10);
+  box-shadow: 0 8px 24px var(--shadow-a50);
 }
 .art > div {
   width: 100%;
@@ -493,7 +493,7 @@ opened from Add) ---------- */
   display: grid;
   place-items: center;
   cursor: pointer;
-  box-shadow: 0 8px 16px var(--black-a45);
+  box-shadow: 0 8px 16px var(--shadow-a45);
   opacity: 0;
   transform: translateY(8px);
   transition:
@@ -510,7 +510,7 @@ opened from Add) ---------- */
   padding: 0 10px;
   border-radius: var(--radius-pill);
   border: 0;
-  background: var(--white-a90);
+  background: var(--elev-a90);
   color: var(--bg-primary);
   font: inherit;
   font-weight: 700;
@@ -631,13 +631,13 @@ opened from Add) ---------- */
   color: var(--warning-strong);
 }
 .statusRun {
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
 }
 .statusFail {
   color: var(--danger-soft);
 }
 .okIcon {
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
   flex: none;
 }
 .failIcon {
@@ -695,12 +695,12 @@ opened from Add) ---------- */
   color: var(--text-3);
 }
 .schedOn {
-  color: var(--white-a80);
+  color: var(--fg-a80);
 }
 .schedInert {
   margin-top: 3px;
   font-size: 13px;
-  color: var(--white-a40);
+  color: var(--fg-a40);
 } /* ---------- selection bar ---------- */
 .selbar {
   position: fixed;
@@ -715,7 +715,7 @@ opened from Add) ---------- */
   border-radius: var(--radius-pill);
   background: var(--text-1);
   color: var(--bg-primary);
-  box-shadow: 0 16px 48px var(--black-a50);
+  box-shadow: 0 16px 48px var(--shadow-a50);
   max-width: calc(100vw - 32px);
   flex-wrap: wrap;
 }
@@ -737,7 +737,7 @@ opened from Add) ---------- */
   cursor: pointer;
 }
 .bulkPill[data-state='done'] {
-  border-color: var(--white-a15);
+  border-color: var(--line-a15);
   background: none;
 }
 .bulkPill:focus-visible {
@@ -757,8 +757,8 @@ opened from Add) ---------- */
   flex-direction: column;
   border-radius: var(--radius-lg);
   background: var(--bg-raised);
-  border: 1px solid var(--white-a10);
-  box-shadow: 0 16px 48px var(--black-a50);
+  border: 1px solid var(--line-a10);
+  box-shadow: 0 16px 48px var(--shadow-a50);
   overflow: hidden;
 }
 .bulkHead {
@@ -766,7 +766,7 @@ opened from Add) ---------- */
   align-items: center;
   gap: 10px;
   padding: 12px 14px;
-  border-bottom: 1px solid var(--white-a08);
+  border-bottom: 1px solid var(--line-a08);
   color: var(--text-1);
 }
 .bulkHead b {
@@ -777,7 +777,7 @@ opened from Add) ---------- */
 .bulkBtn {
   flex: none;
   padding: 6px 12px;
-  border: 1px solid var(--white-a15);
+  border: 1px solid var(--line-a15);
   border-radius: var(--radius-pill);
   background: none;
   color: var(--text-1);
@@ -819,7 +819,7 @@ opened from Add) ---------- */
   white-space: nowrap;
 }
 .bulkList li[data-state='running'] .bulkState {
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
 }
 .bulkList li[data-state='done'] .bulkState {
   color: var(--success);
@@ -843,7 +843,7 @@ opened from Add) ---------- */
   cursor: pointer;
 }
 .sb:hover {
-  background: var(--white-a90);
+  background: var(--elev-a90);
 }
 .sb:disabled {
   color: var(--text-3);
@@ -881,8 +881,8 @@ new ---------- */
   background: var(--bg-raised);
   border-radius: var(--radius-sheet);
   box-shadow:
-    0 32px 96px var(--black-a70),
-    0 0 0 1px var(--white-a06);
+    0 32px 96px var(--shadow-a70),
+    0 0 0 1px var(--line-a06);
   padding: 28px;
   color: var(--text-1);
 }
@@ -914,7 +914,7 @@ new ---------- */
   margin: 24px 4px 10px;
 }
 .group {
-  background: var(--white-a10);
+  background: var(--elev-a10);
   border-radius: var(--radius-lg);
 }
 .row {
@@ -924,7 +924,7 @@ new ---------- */
   gap: 16px;
   min-height: 56px;
   padding: 10px 16px;
-  border-bottom: 1px solid var(--white-a06);
+  border-bottom: 1px solid var(--line-a06);
 }
 .row:last-child {
   border-bottom: 0;
@@ -947,7 +947,7 @@ new ---------- */
   margin-top: 6px;
 }
 .rowNoteLink {
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -959,7 +959,7 @@ new ---------- */
   width: 220px;
   padding: 0 12px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   background: var(--bg-raised);
   color: var(--text-1);
   font: inherit;
@@ -967,7 +967,7 @@ new ---------- */
   flex: none;
 }
 .field:focus {
-  border-color: var(--white-a35);
+  border-color: var(--line-a35);
 }
 select.field {
   cursor: pointer;
@@ -997,7 +997,7 @@ select.field {
   width: 220px;
   padding: 0 8px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   background: var(--bg-raised);
   color: var(--text-1);
 }
@@ -1006,7 +1006,7 @@ select.field {
   background: none;
   padding: 0;
   font: inherit;
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
   font-weight: 700;
   font-size: 14px;
   white-space: nowrap;
@@ -1039,7 +1039,7 @@ select.field {
   position: absolute;
   inset: 0;
   border-radius: var(--radius-pill);
-  background: var(--white-a20);
+  background: var(--elev-a20);
   transition: background 0.15s;
 }
 .switch span::after {
@@ -1087,8 +1087,8 @@ select.field {
   cursor: pointer;
 }
 .go:disabled {
-  background: var(--white-a15);
-  color: var(--white-a40);
+  background: var(--elev-a15);
+  color: var(--fg-a40);
   cursor: not-allowed;
 }
 .linkBox {
@@ -1098,12 +1098,12 @@ select.field {
   height: 56px;
   padding: 0 8px 0 18px;
   border-radius: var(--radius-card);
-  background: var(--white-a10);
+  background: var(--elev-a10);
   border: 1px solid transparent;
   color: var(--text-3);
 }
 .linkBox:focus-within {
-  border-color: var(--white-a30);
+  border-color: var(--line-a30);
 }
 .linkBox input {
   flex: 1;
@@ -1125,7 +1125,7 @@ select.field {
   color: var(--text-3);
 }
 .hintOk {
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
 }
 .hintBad {
   color: var(--warning-strong);
@@ -1148,7 +1148,7 @@ select.field {
   padding: 8px;
   border: 0;
   border-radius: var(--radius-lg);
-  background: var(--white-a04);
+  background: var(--elev-a04);
   color: var(--text-1);
   font: inherit;
   text-align: left;
@@ -1156,14 +1156,14 @@ select.field {
 }
 .foundRow:hover,
 .foundRow:focus-visible {
-  background: var(--white-a10);
+  background: var(--elev-a10);
 }
 .foundArt {
   flex: none;
   width: 44px;
   height: 44px;
   border-radius: var(--radius-md);
-  background: var(--white-a10);
+  background: var(--elev-a10);
   object-fit: cover;
 }
 .foundText {
@@ -1177,7 +1177,7 @@ select.field {
 }
 .foundPill {
   padding: 4px 12px;
-  border: 1px solid var(--white-a15);
+  border: 1px solid var(--line-a15);
   border-radius: var(--radius-pill);
   background: none;
   color: var(--text-3);
@@ -1187,7 +1187,7 @@ select.field {
 }
 .foundPill[aria-pressed='true'] {
   border-color: var(--accent-light);
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
 }
 .foundLook {
   display: grid;
@@ -1212,7 +1212,7 @@ select.field {
   height: 40px;
   border: 0;
   border-radius: var(--radius-pill);
-  background: var(--white-a10);
+  background: var(--elev-a10);
   color: var(--text-1);
   font: inherit;
   cursor: pointer;
@@ -1235,7 +1235,7 @@ select.field {
   padding: 12px;
   border-radius: var(--radius-lg);
   border: 0;
-  background: var(--white-a10);
+  background: var(--elev-a10);
   color: var(--text-1);
   font: inherit;
   text-align: left;
@@ -1243,7 +1243,7 @@ select.field {
   transition: background 0.15s;
 }
 .tile:hover {
-  background: var(--white-a14);
+  background: var(--elev-a14);
 }
 .badge {
   width: 40px;
@@ -1259,7 +1259,7 @@ select.field {
 }
 /* a source's real logo, in its own brand colour, on a dark disc */
 .badgeLogo {
-  background: var(--white-a08);
+  background: var(--elev-a08);
 }
 .badgeLogo > span {
   width: 22px;

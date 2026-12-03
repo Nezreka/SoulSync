@@ -3,9 +3,9 @@
   max-width: 420px;
   margin: 48px auto;
   padding: 32px 24px 28px;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-sheet);
-  background: var(--white-a03);
+  background: var(--elev-a03);
   text-align: center;
 }
 
@@ -16,8 +16,8 @@
   margin: 0 auto 14px;
   place-items: center;
   border-radius: var(--radius-card);
-  background: var(--white-a06);
-  color: var(--white-a65);
+  background: var(--elev-a06);
+  color: var(--fg-a65);
 }
 
 .icon svg {
@@ -41,7 +41,7 @@
 .text {
   max-width: 300px;
   margin: 8px auto 0;
-  color: var(--white-a65);
+  color: var(--fg-a65);
   font-size: 13px;
   line-height: 1.5;
 }

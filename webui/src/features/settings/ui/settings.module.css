@@ -28,9 +28,9 @@
   max-width: var(--settings-max-width);
   margin: 0 auto;
   padding: 24px 32px 48px;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-sheet);
-  background: var(--white-a02);
+  background: var(--elev-a02);
   color: var(--text-bright);
   font-family: var(--font-sans);
   font-size: 14px;
@@ -70,16 +70,16 @@
   width: 100%;
   height: 42px;
   padding: 0 64px 0 40px;
-  border: 1px solid var(--white-a09);
+  border: 1px solid var(--line-a09);
   border-radius: var(--radius-control);
   outline: none;
-  background: var(--black-a15);
+  background: var(--well-a15);
   color: var(--text-bright);
   font: inherit;
 }
 
 .findInput::placeholder {
-  color: var(--white-a45);
+  color: var(--fg-a45);
 }
 
 .findInput:focus {
@@ -91,7 +91,7 @@
   position: absolute;
   top: 13px;
   left: 14px;
-  color: var(--white-a50);
+  color: var(--fg-a50);
   pointer-events: none;
 }
 
@@ -101,10 +101,10 @@
   right: 10px;
   height: 24px;
   padding: 0 8px;
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   border-radius: var(--radius-sm);
-  background: var(--white-a04);
-  color: var(--white-a55);
+  background: var(--elev-a04);
+  color: var(--fg-a55);
   font: 500 11.5px/22px var(--font-sans);
   pointer-events: none;
 }
@@ -118,10 +118,10 @@
   max-height: min(60vh, 520px);
   padding: 6px;
   overflow-y: auto;
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   border-radius: var(--radius-lg);
   background: var(--bg-raised);
-  box-shadow: 0 18px 40px var(--black-a60);
+  box-shadow: 0 18px 40px var(--shadow-a60);
 }
 
 .result {
@@ -144,7 +144,7 @@
 
 .resultOn,
 .result:hover {
-  background: var(--white-a08);
+  background: var(--elev-a08);
 }
 
 .resultLabel {
@@ -157,7 +157,7 @@
 .resultPath {
   grid-column: 1;
   overflow: hidden;
-  color: var(--white-a50);
+  color: var(--fg-a50);
   font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -166,7 +166,7 @@
 .resultState {
   grid-row: 1 / span 2;
   grid-column: 2;
-  color: var(--white-a50);
+  color: var(--fg-a50);
   font-size: 12px;
   white-space: nowrap;
 }
@@ -180,7 +180,7 @@
 .resultEmpty {
   margin: 0;
   padding: 14px 12px;
-  color: var(--white-a60);
+  color: var(--fg-a60);
   font-size: 13px;
 }
 
@@ -195,7 +195,7 @@
   display: flex;
   gap: 4px;
   overflow-x: auto;
-  border-bottom: 1px solid var(--white-a08);
+  border-bottom: 1px solid var(--line-a08);
   scrollbar-width: none;
 }
 
@@ -208,7 +208,7 @@
   border: 0;
   border-bottom: 2px solid transparent;
   background: none;
-  color: var(--white-a60);
+  color: var(--fg-a60);
   font: inherit;
   font-size: 13.5px;
   font-weight: 550;
@@ -218,7 +218,7 @@
 }
 
 .tab:hover {
-  color: var(--white-a85);
+  color: var(--fg-a85);
 }
 
 .tabIcon {
@@ -233,7 +233,7 @@
 
 .tabOn .tabIcon {
   opacity: 1;
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
 }
 
 .tabCount {
@@ -268,7 +268,7 @@
 
 .headSub {
   margin: 5px 0 0;
-  color: var(--white-a55);
+  color: var(--fg-a55);
   font-size: 13px;
 }
 
@@ -285,10 +285,10 @@
   gap: 8px;
   height: 34px;
   padding: 0 14px;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-pill);
-  background: var(--white-a03);
-  color: var(--white-a65);
+  background: var(--elev-a03);
+  color: var(--fg-a65);
   font: inherit;
   font-size: 12.5px;
   font-weight: 500;
@@ -346,9 +346,9 @@
   max-width: 100%;
   padding: 3px;
   overflow-x: auto;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-pill);
-  background: var(--white-a03);
+  background: var(--elev-a03);
   scrollbar-width: none;
 }
 
@@ -361,7 +361,7 @@
   border: 0;
   border-radius: var(--radius-pill);
   background: none;
-  color: var(--white-a65);
+  color: var(--fg-a65);
   font: inherit;
   font-size: 13px;
   font-weight: 500;
@@ -377,12 +377,12 @@
 }
 
 .pillOn {
-  background: var(--white-a10);
+  background: var(--elev-a10);
   color: var(--text-bright);
 }
 
 .pillCount {
-  color: var(--white-a50);
+  color: var(--fg-a50);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
@@ -415,7 +415,7 @@
 .hero {
   max-width: 760px;
   margin: 18px 0 0;
-  color: var(--white-a60);
+  color: var(--fg-a60);
   font-size: 14.5px;
   line-height: 1.5;
 }
@@ -432,7 +432,7 @@
   padding: 0 16px;
   border: 0;
   border-radius: var(--radius-pill);
-  background: var(--white-a08);
+  background: var(--elev-a08);
   color: var(--text-bright);
   font: inherit;
   font-size: 13px;
@@ -446,7 +446,7 @@
 }
 
 .btn:hover:not(:disabled) {
-  background: var(--white-a12);
+  background: var(--elev-a12);
 }
 
 .btn:disabled {
@@ -468,11 +468,11 @@
 .btnGhost {
   padding: 0 10px;
   background: none;
-  color: var(--white-a65);
+  color: var(--fg-a65);
 }
 
 .btnGhost:hover:not(:disabled) {
-  background: var(--white-a06);
+  background: var(--elev-a06);
   color: var(--text-bright);
 }
 
@@ -526,7 +526,7 @@
 
 .eyebrowLabel {
   margin: 0;
-  color: var(--white-a65);
+  color: var(--fg-a65);
   font-size: 11.5px;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -534,7 +534,7 @@
 }
 
 .eyebrowHint {
-  color: var(--white-a45);
+  color: var(--fg-a45);
   font-size: 12.5px;
 }
 
@@ -543,9 +543,9 @@
 }
 
 .card {
-  border: 1px solid var(--white-a06);
+  border: 1px solid var(--line-a06);
   border-radius: var(--radius-card);
-  background: var(--white-a03);
+  background: var(--elev-a03);
 }
 
 /* cards straight under a kind switch or a pill, with no section label */
@@ -577,7 +577,7 @@
 
 .cardHint {
   margin: 2px 0 0;
-  color: var(--white-a50);
+  color: var(--fg-a50);
   font-size: 12.5px;
 }
 
@@ -597,7 +597,7 @@
   align-items: center;
   min-height: 60px;
   padding: 12px 20px;
-  border-top: 1px solid var(--white-a06);
+  border-top: 1px solid var(--line-a06);
 }
 
 .card > .row:first-child,
@@ -611,7 +611,7 @@
 
 .rowSub {
   padding-left: 44px;
-  background: var(--white-a02);
+  background: var(--elev-a02);
 }
 
 .rowOff .rowLabel,
@@ -638,7 +638,7 @@
 .rowHelp {
   max-width: 600px;
   margin-top: 2px;
-  color: var(--white-a55);
+  color: var(--fg-a55);
   font-size: 12.5px;
   line-height: 1.45;
 }
@@ -646,7 +646,7 @@
 .rowHelp a,
 .rowMore a,
 .fieldNote a {
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
 }
 
 .rowHelp code,
@@ -654,7 +654,7 @@
 .fieldNote code {
   padding: 1px 5px;
   border-radius: var(--radius-xs);
-  background: var(--white-a06);
+  background: var(--elev-a06);
   font-family: var(--font-mono);
   font-size: 12px;
 }
@@ -664,8 +664,8 @@
   margin-top: 8px;
   padding: 10px 12px;
   border-radius: var(--radius-md);
-  background: var(--white-a04);
-  color: var(--white-a70);
+  background: var(--elev-a04);
+  color: var(--fg-a70);
   font-size: 12.5px;
   line-height: 1.5;
 }
@@ -744,10 +744,10 @@
   width: 18px;
   height: 18px;
   padding: 0;
-  border: 1px solid var(--white-a15);
+  border: 1px solid var(--line-a15);
   border-radius: var(--radius-circle);
   background: none;
-  color: var(--white-a55);
+  color: var(--fg-a55);
   font: 600 11px/1 var(--font-sans);
   cursor: pointer;
 }
@@ -755,7 +755,7 @@
 .helpBtn:hover,
 .helpBtn[aria-expanded='true'] {
   border-color: rgba(var(--accent-rgb), 0.6);
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
 }
 
 .more {
@@ -766,10 +766,10 @@
   width: 100%;
   padding: 13px 20px;
   border: 0;
-  border-top: 1px solid var(--white-a06);
+  border-top: 1px solid var(--line-a06);
   border-radius: 0 0 var(--radius-card) var(--radius-card);
   background: none;
-  color: var(--white-a65);
+  color: var(--fg-a65);
   font: inherit;
   font-size: 13px;
   font-weight: 500;
@@ -793,14 +793,14 @@
 .moreCount {
   min-width: 0;
   overflow: hidden;
-  color: var(--white-a45);
+  color: var(--fg-a45);
   font-weight: 400;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .moreBody {
-  border-top: 1px solid var(--white-a06);
+  border-top: 1px solid var(--line-a06);
 }
 
 /* ── controls ── */
@@ -814,7 +814,7 @@
   border: 0;
   border-radius: var(--radius-pill);
   appearance: none;
-  background: var(--white-a14);
+  background: var(--elev-a14);
   cursor: pointer;
   transition: background var(--dur-fast);
 }
@@ -826,7 +826,7 @@
   width: 18px;
   height: 18px;
   border-radius: var(--radius-circle);
-  background: var(--white-a90);
+  background: var(--elev-a90);
   content: '';
   transition: transform var(--dur-fast) var(--ease-standard);
 }
@@ -848,9 +848,9 @@
 .seg {
   display: inline-flex;
   padding: 3px;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-control);
-  background: var(--white-a03);
+  background: var(--elev-a03);
 }
 
 .segItem {
@@ -859,7 +859,7 @@
   border: 0;
   border-radius: var(--radius-sm);
   background: none;
-  color: var(--white-a60);
+  color: var(--fg-a60);
   font: inherit;
   font-size: 12.5px;
   font-weight: 500;
@@ -880,7 +880,7 @@
 }
 
 .segOn {
-  background: var(--white-a12);
+  background: var(--elev-a12);
   color: var(--text-bright);
   font-weight: 600;
 }
@@ -893,9 +893,9 @@
   max-width: 100%;
   height: 38px;
   padding: 0 12px;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-control);
-  background: var(--white-a04);
+  background: var(--elev-a04);
   color: var(--text-bright);
   font-size: 13.5px;
   transition:
@@ -904,7 +904,7 @@
 }
 
 .field:hover {
-  border-color: var(--white-a14);
+  border-color: var(--line-a14);
 }
 
 .field:focus-within {
@@ -962,7 +962,7 @@
 }
 
 .input::placeholder {
-  color: var(--white-a40);
+  color: var(--fg-a40);
 }
 
 .input:disabled {
@@ -987,7 +987,7 @@
 
 .unit {
   flex: none;
-  color: var(--white-a45);
+  color: var(--fg-a45);
   font-size: 12.5px;
 }
 
@@ -1014,7 +1014,7 @@
   position: absolute;
   right: 12px;
   display: inline-flex;
-  color: var(--white-a55);
+  color: var(--fg-a55);
   pointer-events: none;
 }
 
@@ -1027,7 +1027,7 @@
   border: 0;
   border-radius: var(--radius-sm);
   background: none;
-  color: var(--white-a55);
+  color: var(--fg-a55);
   font: inherit;
   font-size: 12px;
   font-weight: 500;
@@ -1042,19 +1042,19 @@
 }
 
 .fieldBtn:hover {
-  background: var(--white-a08);
+  background: var(--elev-a08);
   color: var(--text-bright);
 }
 
 .fieldIcon {
   display: inline-flex;
   flex: none;
-  color: var(--white-a50);
+  color: var(--fg-a50);
 }
 
 .fieldNote {
   margin-top: 6px;
-  color: var(--white-a50);
+  color: var(--fg-a50);
   font-size: 12.5px;
   line-height: 1.45;
 }
@@ -1092,7 +1092,7 @@
   gap: 7px;
   align-items: flex-start;
   margin-top: 6px;
-  color: var(--white-a60);
+  color: var(--fg-a60);
   font-size: 12.5px;
 }
 
@@ -1120,7 +1120,7 @@
   gap: 4px 6px;
   align-items: center;
   margin-top: 8px;
-  color: var(--white-a50);
+  color: var(--fg-a50);
   font-size: 12.5px;
 }
 
@@ -1130,18 +1130,18 @@
   align-items: center;
   padding: 2px 8px;
   border-radius: var(--radius-sm);
-  background: var(--white-a06);
-  color: var(--white-a80);
+  background: var(--elev-a06);
+  color: var(--fg-a80);
   font-size: 12.5px;
 }
 
 .crumbSep {
-  color: var(--white-a30);
+  color: var(--fg-a30);
 }
 
 .crumbFile {
   background: rgba(var(--accent-rgb), 0.14);
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
 }
 
 .chips {
@@ -1156,10 +1156,10 @@
   gap: 6px;
   height: 30px;
   padding: 0 12px;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-pill);
   background: none;
-  color: var(--white-a65);
+  color: var(--fg-a65);
   font: inherit;
   font-size: 12.5px;
   font-weight: 500;
@@ -1171,7 +1171,7 @@ button.chip {
 }
 
 button.chip:hover:not(:disabled) {
-  border-color: var(--white-a18);
+  border-color: var(--line-a18);
   color: var(--text-bright);
 }
 
@@ -1203,7 +1203,7 @@ button.chip:hover:not(:disabled) {
 
 .chipTick {
   display: inline-flex;
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
 }
 
 .chipX {
@@ -1216,12 +1216,12 @@ button.chip:hover:not(:disabled) {
   border: 0;
   border-radius: var(--radius-circle);
   background: none;
-  color: var(--white-a45);
+  color: var(--fg-a45);
   cursor: pointer;
 }
 
 .chipX:hover {
-  background: var(--white-a10);
+  background: var(--elev-a10);
   color: var(--text-bright);
 }
 
@@ -1239,7 +1239,7 @@ button.chip:hover:not(:disabled) {
 
 .listEmpty {
   margin: 0;
-  color: var(--white-a50);
+  color: var(--fg-a50);
   font-size: 12.5px;
 }
 
@@ -1250,8 +1250,8 @@ button.chip:hover:not(:disabled) {
   height: 22px;
   padding: 0 9px;
   border-radius: var(--radius-pill);
-  background: var(--white-a06);
-  color: var(--white-a70);
+  background: var(--elev-a06);
+  color: var(--fg-a70);
   font-size: 11.5px;
   font-weight: 500;
   white-space: nowrap;
@@ -1259,7 +1259,7 @@ button.chip:hover:not(:disabled) {
 
 .tagAccent {
   background: rgba(var(--accent-rgb), 0.16);
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
 }
 
 .tagDanger {
@@ -1274,7 +1274,7 @@ button.chip:hover:not(:disabled) {
   align-items: center;
   gap: 7px;
   min-width: 0;
-  color: var(--white-a65);
+  color: var(--fg-a65);
   font-size: 12.5px;
   font-weight: 500;
 }
@@ -1284,7 +1284,7 @@ button.chip:hover:not(:disabled) {
   width: 7px;
   height: 7px;
   border-radius: var(--radius-circle);
-  background: var(--white-a30);
+  background: var(--elev-a30);
   content: '';
 }
 
@@ -1308,7 +1308,7 @@ button.chip:hover:not(:disabled) {
 }
 
 .st[data-tone='ok'] {
-  color: var(--white-a80);
+  color: var(--fg-a80);
 }
 
 .st[data-tone='ok']::before {
@@ -1352,10 +1352,10 @@ button.chip:hover:not(:disabled) {
   width: 40px;
   height: 40px;
   overflow: hidden;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-control);
-  background: var(--white-a06);
-  color: var(--white-a80);
+  background: var(--elev-a06);
+  color: var(--fg-a80);
 }
 
 .mark img {
@@ -1403,7 +1403,7 @@ button.chip:hover:not(:disabled) {
   border: 1px solid rgba(var(--warning-rgb), 0.22);
   border-radius: var(--radius-card);
   background: rgba(var(--warning-rgb), 0.06);
-  color: var(--white-a80);
+  color: var(--fg-a80);
   font-size: 13px;
 }
 
@@ -1415,12 +1415,12 @@ button.chip:hover:not(:disabled) {
 }
 
 .noteInfo {
-  border-color: var(--white-a08);
-  background: var(--white-a03);
+  border-color: var(--line-a08);
+  background: var(--elev-a03);
 }
 
 .noteInfo .noteIcon {
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
 }
 
 .noteBody {
@@ -1445,7 +1445,7 @@ button.chip:hover:not(:disabled) {
 .noteBody code {
   padding: 1px 5px;
   border-radius: var(--radius-xs);
-  background: var(--white-a06);
+  background: var(--elev-a06);
   font-family: var(--font-mono);
   font-size: 12px;
 }
@@ -1465,9 +1465,9 @@ button.chip:hover:not(:disabled) {
   align-items: center;
   min-height: 64px;
   padding: 10px 12px;
-  border: 1px solid var(--white-a06);
+  border: 1px solid var(--line-a06);
   border-radius: var(--radius-lg);
-  background: var(--white-a03);
+  background: var(--elev-a03);
   color: var(--text-bright);
   font: inherit;
   text-align: left;
@@ -1478,15 +1478,15 @@ button.chip:hover:not(:disabled) {
 }
 
 .tile:hover {
-  border-color: var(--white-a14);
-  background: var(--white-a05);
+  border-color: var(--line-a14);
+  background: var(--elev-a05);
 }
 
 .tileOn {
   border-color: rgba(var(--accent-rgb), 0.32);
   background:
     linear-gradient(90deg, rgba(var(--accent-rgb), 0.11), rgba(var(--accent-rgb), 0.03) 55%),
-    var(--white-a03);
+    var(--elev-a03);
 }
 
 .tileEmpty {
@@ -1501,7 +1501,7 @@ button.chip:hover:not(:disabled) {
 
 .tileChev {
   display: inline-flex;
-  color: var(--white-a40);
+  color: var(--fg-a40);
 }
 
 /* ── danger zone ── */
@@ -1533,10 +1533,10 @@ button.chip:hover:not(:disabled) {
   display: flex;
   flex-direction: column;
   width: min(520px, 100vw);
-  border-left: 1px solid var(--white-a08);
+  border-left: 1px solid var(--line-a08);
   outline: none;
   background: var(--help-sheet);
-  box-shadow: -24px 0 60px var(--black-a50);
+  box-shadow: -24px 0 60px var(--shadow-a50);
   color: var(--text-bright);
   font-family: var(--font-sans);
   font-size: 14px;
@@ -1562,7 +1562,7 @@ button.chip:hover:not(:disabled) {
   gap: 14px;
   align-items: center;
   padding: 20px 22px;
-  border-bottom: 1px solid var(--white-a06);
+  border-bottom: 1px solid var(--line-a06);
 }
 
 .sheetTitles {
@@ -1578,7 +1578,7 @@ button.chip:hover:not(:disabled) {
 
 .sheetSub {
   margin: 2px 0 0;
-  color: var(--white-a50);
+  color: var(--fg-a50);
   font-size: 12.5px;
 }
 
@@ -1606,7 +1606,7 @@ button.chip:hover:not(:disabled) {
 
 .grp {
   margin: 22px 0 4px;
-  color: var(--white-a55);
+  color: var(--fg-a55);
   font-size: 11.5px;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -1680,10 +1680,10 @@ button.chip:hover:not(:disabled) {
   justify-content: center;
   min-height: 104px;
   padding: 14px 8px;
-  border: 1px solid var(--white-a06);
+  border: 1px solid var(--line-a06);
   border-radius: var(--radius-card);
-  background: var(--white-a02);
-  color: var(--white-a80);
+  background: var(--elev-a02);
+  color: var(--fg-a80);
   font: inherit;
   font-size: 13px;
   font-weight: 600;
@@ -1694,8 +1694,8 @@ button.chip:hover:not(:disabled) {
 }
 
 .server:hover {
-  border-color: var(--white-a14);
-  background: var(--white-a04);
+  border-color: var(--line-a14);
+  background: var(--elev-a04);
 }
 
 .serverOn {
@@ -1742,9 +1742,9 @@ button.chip:hover:not(:disabled) {
   flex-wrap: wrap;
   min-height: 44px;
   padding: 6px 8px 6px 12px;
-  border: 1px solid var(--white-a06);
+  border: 1px solid var(--line-a06);
   border-radius: var(--radius-control);
-  background: var(--white-a03);
+  background: var(--elev-a03);
   font-size: 13px;
 }
 
@@ -1763,7 +1763,7 @@ button.chip:hover:not(:disabled) {
 .itemGrip {
   display: inline-flex;
   flex: none;
-  color: var(--white-a40);
+  color: var(--fg-a40);
   cursor: grab;
 }
 
@@ -1771,7 +1771,7 @@ button.chip:hover:not(:disabled) {
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  color: var(--white-a80);
+  color: var(--fg-a80);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1782,7 +1782,7 @@ button.chip:hover:not(:disabled) {
 }
 
 .itemDim {
-  color: var(--white-a45);
+  color: var(--fg-a45);
   font-size: 12px;
 }
 
@@ -1800,7 +1800,7 @@ button.chip:hover:not(:disabled) {
 
 /* a value the server reported (a version), coloured when it needs a look */
 .value {
-  color: var(--white-a80);
+  color: var(--fg-a80);
   font-size: 13px;
 }
 
@@ -1813,8 +1813,8 @@ button.chip:hover:not(:disabled) {
   margin: 6px 0 4px;
   padding: 9px 12px;
   border-radius: var(--radius-md);
-  background: var(--white-a04);
-  color: var(--white-a70);
+  background: var(--elev-a04);
+  color: var(--fg-a70);
   font-size: 12.5px;
 }
 
@@ -1836,8 +1836,8 @@ button.chip:hover:not(:disabled) {
   padding: 9px 12px;
   overflow: auto;
   border-radius: var(--radius-md);
-  background: var(--black-a20);
-  color: var(--white-a70);
+  background: var(--well-a20);
+  color: var(--fg-a70);
   font-family: var(--font-mono);
   font-size: 11.5px;
   white-space: pre-wrap;
@@ -1881,15 +1881,15 @@ button.chip:hover:not(:disabled) {
 
 /* rows under something else in a card (the video libraries under the servers) */
 .cardRows > .row:first-child {
-  border-top: 1px solid var(--white-a06);
+  border-top: 1px solid var(--line-a06);
 }
 
 /* a quiet line at the foot of a card */
 .cardFoot {
   margin: 0;
   padding: 12px 20px 16px;
-  border-top: 1px solid var(--white-a06);
-  color: var(--white-a55);
+  border-top: 1px solid var(--line-a06);
+  color: var(--fg-a55);
   font-size: 12.5px;
   line-height: 1.45;
 }
@@ -1899,7 +1899,7 @@ button.chip:hover:not(:disabled) {
   display: inline-flex;
   gap: 8px;
   align-items: center;
-  color: var(--white-a70);
+  color: var(--fg-a70);
   font-size: 12.5px;
 }
 
@@ -1933,14 +1933,14 @@ button.chip:hover:not(:disabled) {
   display: flex;
   align-items: flex-start;
   min-width: 0;
-  border: 1px solid var(--white-a06);
+  border: 1px solid var(--line-a06);
   border-radius: var(--radius-card);
-  background: var(--white-a03);
+  background: var(--elev-a03);
   transition: border-color var(--dur-fast);
 }
 
 .qpCard:hover {
-  border-color: var(--white-a12);
+  border-color: var(--line-a12);
 }
 
 .qpCardOn,
@@ -1975,7 +1975,7 @@ button.chip:hover:not(:disabled) {
 }
 
 .qpCardSub {
-  color: var(--white-a55);
+  color: var(--fg-a55);
   font-size: 12.5px;
   line-height: 1.4;
 }
@@ -1998,7 +1998,7 @@ button.chip:hover:not(:disabled) {
   place-items: center;
   min-height: 86px;
   padding: 10px 14px;
-  border: 1px dashed var(--white-a10);
+  border: 1px dashed var(--line-a10);
   border-radius: var(--radius-card);
 }
 
@@ -2011,7 +2011,7 @@ button.chip:hover:not(:disabled) {
   border: 0;
   border-radius: var(--radius-pill);
   background: none;
-  color: var(--white-a70);
+  color: var(--fg-a70);
   font: inherit;
   font-size: 13.5px;
   font-weight: 500;
@@ -2019,7 +2019,7 @@ button.chip:hover:not(:disabled) {
 }
 
 .qpNewBtn:hover {
-  background: var(--white-a06);
+  background: var(--elev-a06);
   color: var(--text-bright);
 }
 
@@ -2029,7 +2029,7 @@ button.chip:hover:not(:disabled) {
   padding: 0 10px;
   border: 1px solid rgba(var(--accent-rgb), 0.6);
   border-radius: var(--radius-control);
-  background: var(--white-a04);
+  background: var(--elev-a04);
 }
 
 /* the target to add: its format, its floor, the button */
@@ -2039,12 +2039,12 @@ button.chip:hover:not(:disabled) {
   gap: 8px;
   align-items: center;
   padding: 14px 20px;
-  border-top: 1px solid var(--white-a06);
+  border-top: 1px solid var(--line-a06);
 }
 
 .rtAddLabel {
   margin-right: 4px;
-  color: var(--white-a55);
+  color: var(--fg-a55);
   font-size: 12.5px;
 }
 
@@ -2063,7 +2063,7 @@ button.chip:hover:not(:disabled) {
 
 .rangeSay {
   min-width: 96px;
-  color: var(--white-a70);
+  color: var(--fg-a70);
   font-size: 12.5px;
   text-align: right;
 }
@@ -2075,14 +2075,14 @@ button.chip:hover:not(:disabled) {
 
 /* the words at a slider's two ends, and its value (adventurousness) */
 .rangeEnd {
-  color: var(--white-a55);
+  color: var(--fg-a55);
   font-size: 12.5px;
   white-space: nowrap;
 }
 
 .rangeValue {
   min-width: 36px;
-  color: var(--accent);
+  color: var(--accent-ink);
   font-size: 13px;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
@@ -2105,10 +2105,10 @@ button.chip:hover:not(:disabled) {
   align-items: center;
   justify-content: center;
   height: 34px;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-pill);
-  background: var(--white-a03);
-  color: var(--white-a70);
+  background: var(--elev-a03);
+  color: var(--fg-a70);
   font: inherit;
   font-size: 12.5px;
   font-weight: 500;
@@ -2129,13 +2129,13 @@ button.chip:hover:not(:disabled) {
 
 .swatch:hover,
 .swatchCustom:hover {
-  border-color: var(--white-a25);
+  border-color: var(--line-a25);
 }
 
 .swatch[aria-checked='true'],
 .swatchCustom[aria-checked='true'] {
   border-color: var(--text-bright);
-  background: var(--white-a10);
+  background: var(--elev-a10);
   color: var(--text-bright);
 }
 
@@ -2145,7 +2145,7 @@ button.chip:hover:not(:disabled) {
   width: 18px;
   height: 18px;
   border-radius: var(--radius-circle);
-  box-shadow: inset 0 0 0 1px var(--white-a20);
+  box-shadow: inset 0 0 0 1px var(--line-a20);
 }
 
 /* the custom accent colour: the browser's own picker, as a swatch */
@@ -2153,9 +2153,9 @@ button.chip:hover:not(:disabled) {
   width: 52px;
   height: 34px;
   padding: 3px;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-control);
-  background: var(--white-a03);
+  background: var(--elev-a03);
   cursor: pointer;
 }
 
@@ -2189,7 +2189,7 @@ button.chip:hover:not(:disabled) {
 }
 
 .ilHead {
-  color: var(--white-a45);
+  color: var(--fg-a45);
   font-size: 11.5px;
   font-weight: 600;
 }
@@ -2222,7 +2222,7 @@ button.chip:hover:not(:disabled) {
 }
 
 .fmtHead {
-  color: var(--white-a45);
+  color: var(--fg-a45);
   font-size: 11.5px;
   font-weight: 600;
 }
@@ -2234,7 +2234,7 @@ button.chip:hover:not(:disabled) {
 
 .copyLabel {
   margin-bottom: 6px;
-  color: var(--white-a55);
+  color: var(--fg-a55);
   font-size: 12.5px;
   line-height: 1.45;
 }
@@ -2245,16 +2245,16 @@ button.chip:hover:not(:disabled) {
   align-items: center;
   min-height: 38px;
   padding: 0 6px 0 12px;
-  border: 1px dashed var(--white-a08);
+  border: 1px dashed var(--line-a08);
   border-radius: var(--radius-control);
-  background: var(--white-a03);
+  background: var(--elev-a03);
 }
 
 .copyText {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
-  color: var(--white-a80);
+  color: var(--fg-a80);
   font-family: var(--font-mono);
   font-size: 12.5px;
 }
@@ -2268,8 +2268,8 @@ button.chip:hover:not(:disabled) {
   gap: 10px;
   align-items: center;
   padding: 14px 22px;
-  border-top: 1px solid var(--white-a06);
-  background: var(--black-a20);
+  border-top: 1px solid var(--line-a06);
+  background: var(--well-a20);
 }
 
 .sheetFootSay {
@@ -2288,7 +2288,7 @@ button.chip:hover:not(:disabled) {
 
 .kindSay {
   flex: 1;
-  color: var(--white-a55);
+  color: var(--fg-a55);
   font-size: 13px;
 }
 
@@ -2309,9 +2309,9 @@ button.chip:hover:not(:disabled) {
   align-items: center;
   min-height: 68px;
   padding: 12px 14px 12px 10px;
-  border: 1px solid var(--white-a06);
+  border: 1px solid var(--line-a06);
   border-radius: var(--radius-card);
-  background: var(--white-a03);
+  background: var(--elev-a03);
 }
 
 /* a row with no brand mark (the quality targets, the video ladder) */
@@ -2324,7 +2324,7 @@ button.chip:hover:not(:disabled) {
   border-color: rgba(var(--accent-rgb), 0.32);
   background:
     linear-gradient(90deg, rgba(var(--accent-rgb), 0.11), rgba(var(--accent-rgb), 0.03) 55%),
-    var(--white-a03);
+    var(--elev-a03);
 }
 
 .srcWarn {
@@ -2340,7 +2340,7 @@ button.chip:hover:not(:disabled) {
   border-color: rgba(var(--accent-rgb), 0.6);
   background: var(--bg-raised);
   box-shadow:
-    0 18px 40px var(--black-a60),
+    0 18px 40px var(--shadow-a60),
     0 0 0 1px rgba(var(--accent-rgb), 0.35);
 }
 
@@ -2359,23 +2359,23 @@ button.chip:hover:not(:disabled) {
   border: 0;
   border-radius: var(--radius-sm);
   background: none;
-  color: var(--white-a40);
+  color: var(--fg-a40);
   cursor: grab;
   touch-action: none;
 }
 
 .src:hover .grip,
 .grip:focus-visible {
-  color: var(--white-a70);
+  color: var(--fg-a70);
 }
 
 .grip[aria-pressed='true'] {
-  background: var(--white-a08);
-  color: var(--accent-light);
+  background: var(--elev-a08);
+  color: var(--accent-light-ink);
 }
 
 .srcLift .grip {
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
   cursor: grabbing;
 }
 
@@ -2391,10 +2391,10 @@ button.chip:hover:not(:disabled) {
   place-items: center;
   width: 28px;
   height: 28px;
-  border: 1px solid var(--white-a12);
+  border: 1px solid var(--line-a12);
   border-radius: var(--radius-circle);
   background: var(--bg-surface);
-  color: var(--white-a75);
+  color: var(--fg-a75);
   font-size: 12.5px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -2415,7 +2415,7 @@ button.chip:hover:not(:disabled) {
   width: 2px;
   height: 50px;
   margin-left: -1px;
-  background: var(--white-a10);
+  background: var(--elev-a10);
   content: '';
 }
 
@@ -2438,12 +2438,12 @@ button.chip:hover:not(:disabled) {
 
 .srcRole {
   margin-top: 1px;
-  color: var(--white-a55);
+  color: var(--fg-a55);
   font-size: 12.5px;
 }
 
 .srcFirst .srcRole {
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
 }
 
 .srcStatus {
@@ -2471,7 +2471,7 @@ button.chip:hover:not(:disabled) {
   gap: 12px;
   align-items: center;
   margin: 2px 4px;
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -2493,7 +2493,7 @@ button.chip:hover:not(:disabled) {
   border: 1.5px dashed rgba(var(--accent-rgb), 0.55);
   border-radius: var(--radius-card);
   background: rgba(var(--accent-rgb), 0.07);
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
   font-size: 12.5px;
   font-weight: 500;
   pointer-events: none;
@@ -2521,7 +2521,7 @@ button.chip:hover:not(:disabled) {
   align-items: center;
   min-height: 58px;
   padding: 10px 10px 10px 12px;
-  border: 1px solid var(--white-a06);
+  border: 1px solid var(--line-a06);
   border-radius: var(--radius-lg);
 }
 
@@ -2535,7 +2535,7 @@ button.chip:hover:not(:disabled) {
 }
 
 .unLine {
-  color: var(--white-a50);
+  color: var(--fg-a50);
   font-size: 12px;
 }
 
@@ -2549,9 +2549,9 @@ button.chip:hover:not(:disabled) {
   grid-column: 1 / -1;
   margin: 0;
   padding: 14px 16px;
-  border: 1px dashed var(--white-a08);
+  border: 1px dashed var(--line-a08);
   border-radius: var(--radius-lg);
-  color: var(--white-a50);
+  color: var(--fg-a50);
   font-size: 12.5px;
 }
 
@@ -2566,10 +2566,10 @@ button.chip:hover:not(:disabled) {
   right: 0;
   width: 232px;
   padding: 6px;
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   border-radius: var(--radius-lg);
   background: var(--bg-raised);
-  box-shadow: 0 18px 40px var(--black-a60);
+  box-shadow: 0 18px 40px var(--shadow-a60);
 }
 
 .menuUp {
@@ -2602,11 +2602,11 @@ button.chip:hover:not(:disabled) {
 .menuItem:hover:not(:disabled),
 .menuItem:focus-visible {
   outline: none;
-  background: var(--white-a08);
+  background: var(--elev-a08);
 }
 
 .menuItem:disabled {
-  color: var(--white-a35);
+  color: var(--fg-a35);
   cursor: not-allowed;
 }
 
@@ -2616,14 +2616,14 @@ button.chip:hover:not(:disabled) {
 
 .menuKbd {
   margin-left: auto;
-  color: var(--white-a40);
+  color: var(--fg-a40);
   font: 500 11px var(--font-sans);
 }
 
 .menuHr {
   margin: 5px 2px;
   border: 0;
-  border-top: 1px solid var(--white-a08);
+  border-top: 1px solid var(--line-a08);
 }
 
 .srOnly {
@@ -2739,9 +2739,9 @@ button.chip:hover:not(:disabled) {
     gap: 12px;
     align-items: center;
     padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
-    border-top: 1px solid var(--white-a08);
+    border-top: 1px solid var(--line-a08);
     background: var(--help-sheet);
-    color: var(--white-a75);
+    color: var(--fg-a75);
     font-size: 13px;
   }
 
@@ -2763,7 +2763,7 @@ button.chip:hover:not(:disabled) {
   .pill {
     flex: none;
     height: 36px;
-    border: 1px solid var(--white-a08);
+    border: 1px solid var(--line-a08);
   }
 
   .pillOn {
@@ -2914,7 +2914,7 @@ button.chip:hover:not(:disabled) {
   .fmtRow {
     grid-template-columns: 1fr 1fr;
     padding-bottom: 10px;
-    border-bottom: 1px solid var(--white-a06);
+    border-bottom: 1px solid var(--line-a06);
   }
 
   .swatches {
@@ -2937,7 +2937,7 @@ button.chip:hover:not(:disabled) {
   .ilRow {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     padding-bottom: 12px;
-    border-bottom: 1px solid var(--white-a06);
+    border-bottom: 1px solid var(--line-a06);
   }
 
   .ilRow > :first-child {
@@ -3036,7 +3036,7 @@ button.chip:hover:not(:disabled) {
   .grip {
     width: 26px;
     height: 48px;
-    color: var(--white-a45);
+    color: var(--fg-a45);
   }
 
   .rank {
@@ -3094,7 +3094,7 @@ button.chip:hover:not(:disabled) {
     width: auto;
     padding: 8px 8px calc(10px + env(safe-area-inset-bottom));
     border: 0;
-    border-top: 1px solid var(--white-a10);
+    border-top: 1px solid var(--line-a10);
     border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
     background: var(--help-sheet);
     animation: menuUp var(--dur-moderate) var(--ease-decelerate);
@@ -3106,7 +3106,7 @@ button.chip:hover:not(:disabled) {
     height: 4px;
     margin: 4px auto 10px;
     border-radius: var(--radius-xs);
-    background: var(--white-a20);
+    background: var(--elev-a20);
   }
 
   .menuWho {
@@ -3115,7 +3115,7 @@ button.chip:hover:not(:disabled) {
     align-items: center;
     margin-bottom: 6px;
     padding: 4px 12px 12px;
-    border-bottom: 1px solid var(--white-a06);
+    border-bottom: 1px solid var(--line-a06);
   }
 
   .menuWhoName {
@@ -3125,7 +3125,7 @@ button.chip:hover:not(:disabled) {
   }
 
   .menuWhoLine {
-    color: var(--white-a55);
+    color: var(--fg-a55);
     font-size: 12.5px;
   }
 
@@ -3172,17 +3172,17 @@ button.chip:hover:not(:disabled) {
   flex-wrap: wrap;
   gap: 6px;
   align-items: baseline;
-  color: var(--white-a50);
+  color: var(--fg-a50);
   font-size: 12px;
 }
 
 .flow b {
-  color: var(--white-a80);
+  color: var(--fg-a80);
   font-weight: 600;
 }
 
 .flowSep {
-  color: var(--white-a30);
+  color: var(--fg-a30);
 }
 
 /* the deployment guides over the folders: one shows */
@@ -3192,7 +3192,7 @@ button.chip:hover:not(:disabled) {
 
 .guide {
   margin: 0;
-  color: var(--white-a55);
+  color: var(--fg-a55);
   font-size: 12.5px;
   line-height: 1.45;
 }
@@ -3204,7 +3204,7 @@ button.chip:hover:not(:disabled) {
 /* what an action in the row above said */
 .rowSay {
   padding: 0 20px 14px;
-  color: var(--white-a60);
+  color: var(--fg-a60);
   font-size: 12.5px;
 }
 
@@ -3236,7 +3236,7 @@ button.chip:hover:not(:disabled) {
 }
 
 .varsTitle {
-  color: var(--white-a70);
+  color: var(--fg-a70);
   font-size: 12.5px;
   font-weight: 600;
 }
@@ -3251,15 +3251,15 @@ button.chip:hover:not(:disabled) {
 .varsNote code {
   padding: 1px 6px;
   border-radius: var(--radius-sm);
-  background: var(--white-a06);
-  color: var(--accent-light);
+  background: var(--elev-a06);
+  color: var(--accent-light-ink);
   font-family: var(--font-mono);
   font-size: 12px;
 }
 
 .varsMore,
 .varsNote {
-  color: var(--white-a50);
+  color: var(--fg-a50);
   font-size: 12.5px;
 }
 
@@ -3278,7 +3278,7 @@ button.chip:hover:not(:disabled) {
 .routeName {
   flex: 1;
   min-width: 0;
-  color: var(--white-a80);
+  color: var(--fg-a80);
   font-size: 13.5px;
   font-weight: 500;
 }
@@ -3302,7 +3302,7 @@ button.chip:hover:not(:disabled) {
 
 .tagNote {
   margin: 0;
-  color: var(--white-a55);
+  color: var(--fg-a55);
   font-size: 12.5px;
 }
 
@@ -3310,13 +3310,13 @@ button.chip:hover:not(:disabled) {
   display: flex;
   gap: 10px;
   align-items: center;
-  color: var(--white-a80);
+  color: var(--fg-a80);
   font-size: 13px;
 }
 
 .tagExtra small {
   display: block;
-  color: var(--white-a50);
+  color: var(--fg-a50);
   font-size: 12px;
 }
 
@@ -3324,7 +3324,7 @@ button.chip:hover:not(:disabled) {
 
 .loadNote {
   margin: 0 2px 10px;
-  color: var(--white-a60);
+  color: var(--fg-a60);
   font-size: 12.5px;
 }
 
@@ -3370,7 +3370,7 @@ button.chip:hover:not(:disabled) {
 }
 
 .libField > span:first-child {
-  color: var(--white-a60);
+  color: var(--fg-a60);
   font-size: 12.5px;
   font-weight: 500;
 }
@@ -3383,7 +3383,7 @@ button.chip:hover:not(:disabled) {
 }
 
 .libIndexers summary {
-  color: var(--white-a70);
+  color: var(--fg-a70);
   font-size: 13px;
   cursor: pointer;
 }
@@ -3398,13 +3398,13 @@ button.chip:hover:not(:disabled) {
   display: inline-flex;
   gap: 10px;
   align-items: center;
-  color: var(--white-a80);
+  color: var(--fg-a80);
   font-size: 13px;
 }
 
 .libCheck small {
   display: block;
-  color: var(--white-a50);
+  color: var(--fg-a50);
   font-size: 12px;
 }
 
@@ -3413,7 +3413,7 @@ button.chip:hover:not(:disabled) {
   flex-wrap: wrap;
   gap: 8px;
   padding-top: 10px;
-  border-top: 1px solid var(--white-a06);
+  border-top: 1px solid var(--line-a06);
 }
 
 /* the drive map: a server folder, then where SoulSync reaches it */
@@ -3428,7 +3428,7 @@ button.chip:hover:not(:disabled) {
   gap: 6px 16px;
   align-items: start;
   padding: 10px 12px;
-  border: 1px solid var(--white-a06);
+  border: 1px solid var(--line-a06);
   border-radius: var(--radius-control);
 }
 
@@ -3436,13 +3436,13 @@ button.chip:hover:not(:disabled) {
   display: grid;
   gap: 2px;
   min-width: 0;
-  color: var(--white-a50);
+  color: var(--fg-a50);
   font-size: 12px;
 }
 
 .driveServer code {
   overflow: hidden;
-  color: var(--white-a80);
+  color: var(--fg-a80);
   font-family: var(--font-mono);
   font-size: 12.5px;
   text-overflow: ellipsis;
@@ -3457,7 +3457,7 @@ button.chip:hover:not(:disabled) {
 
 .driveKnown {
   overflow: hidden;
-  color: var(--white-a70);
+  color: var(--fg-a70);
   font-family: var(--font-mono);
   font-size: 12.5px;
   text-overflow: ellipsis;
@@ -3498,13 +3498,13 @@ button.chip:hover:not(:disabled) {
   align-items: center;
   margin-top: 8px;
   padding: 10px 14px;
-  border: 1px dashed var(--white-a10);
+  border: 1px dashed var(--line-a10);
   border-radius: var(--radius-control);
 }
 
 .pinned b {
   display: block;
-  color: var(--white-a80);
+  color: var(--fg-a80);
   font-size: 13.5px;
   font-weight: 600;
 }
@@ -3521,7 +3521,7 @@ button.chip:hover:not(:disabled) {
   margin-top: 8px;
   overflow: hidden;
   border-radius: var(--radius-pill);
-  background: var(--white-a08);
+  background: var(--elev-a08);
 }
 
 .progress[hidden] {
@@ -3569,7 +3569,7 @@ button.chip:hover:not(:disabled) {
   display: flex;
   gap: 8px;
   align-items: center;
-  color: var(--white-a85);
+  color: var(--fg-a85);
   font-size: 13.5px;
   font-weight: 600;
 }
@@ -3606,7 +3606,7 @@ button.chip:hover:not(:disabled) {
 }
 
 .logCount {
-  color: var(--white-a45);
+  color: var(--fg-a45);
   font-size: 12px;
 }
 
@@ -3615,7 +3615,7 @@ button.chip:hover:not(:disabled) {
   gap: 8px;
   align-items: center;
   margin-left: auto;
-  color: var(--white-a70);
+  color: var(--fg-a70);
   font-size: 12.5px;
   cursor: pointer;
 }
@@ -3646,9 +3646,9 @@ button.chip:hover:not(:disabled) {
   display: grid;
   gap: 10px;
   padding: 12px 14px;
-  border: 1px solid var(--white-a06);
+  border: 1px solid var(--line-a06);
   border-radius: var(--radius-md);
-  background: var(--white-a03);
+  background: var(--elev-a03);
 }
 
 .ntHead {
@@ -3703,14 +3703,14 @@ button.chip:hover:not(:disabled) {
 .readable .eyebrowHint {
   order: 3;
   flex-basis: 100%;
-  color: var(--white-a55);
+  color: var(--fg-a55);
   font-size: 13px;
   line-height: 1.45;
 }
 
 .readable .card {
-  border-color: var(--white-a08);
-  background: var(--white-a04);
+  border-color: var(--line-a08);
+  background: var(--elev-a04);
 }
 
 .readable .rowLabel {
@@ -3719,7 +3719,7 @@ button.chip:hover:not(:disabled) {
 }
 
 .readable .rowHelp {
-  color: var(--white-a60);
+  color: var(--fg-a60);
   font-size: 13px;
   line-height: 1.45;
 }
@@ -3729,8 +3729,8 @@ button.chip:hover:not(:disabled) {
   padding: 10px 14px;
   border: 0;
   border-radius: var(--radius-sm);
-  background: var(--white-a03);
-  color: var(--white-a60);
+  background: var(--elev-a03);
+  color: var(--fg-a60);
   font-size: 13px;
   line-height: 1.55;
 }

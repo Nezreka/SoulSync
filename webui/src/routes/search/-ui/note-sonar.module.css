@@ -15,8 +15,8 @@
   align-items: center;
   justify-content: center;
   border-radius: var(--radius-circle);
-  border: 1px solid var(--white-a14);
-  background: var(--white-a06);
+  border: 1px solid var(--line-a14);
+  background: var(--elev-a06);
   color: var(--text-1);
   cursor: pointer;
   transition:
@@ -26,7 +26,7 @@
 }
 
 .mic:hover {
-  color: var(--accent);
+  color: var(--accent-ink);
   background: rgba(var(--accent-rgb), 0.12);
   border-color: rgba(var(--accent-rgb), 0.32);
 }
@@ -70,7 +70,7 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-sheet);
   padding: 26px 24px 22px;
-  box-shadow: 0 24px 64px var(--black-a60);
+  box-shadow: 0 24px 64px var(--shadow-a60);
   text-align: center;
   animation: sheetIn var(--dur-slow) var(--ease-spring);
 }
@@ -91,7 +91,7 @@
   border-color: rgba(var(--accent-rgb), 0.7);
   box-shadow:
     0 0 0 2px rgba(var(--accent-rgb), 0.28),
-    0 24px 64px var(--black-a60);
+    0 24px 64px var(--shadow-a60);
 }
 
 .close {
@@ -114,7 +114,7 @@
 
 .close:hover {
   color: var(--text-1);
-  border-color: var(--white-a15);
+  border-color: var(--line-a15);
 }
 
 .orb {
@@ -126,7 +126,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--accent);
+  color: var(--accent-ink);
   background: radial-gradient(
     circle at 50% 40%,
     rgba(var(--accent-rgb), 0.22),
@@ -231,7 +231,7 @@
 }
 
 .btn:hover {
-  border-color: var(--white-a25);
+  border-color: var(--line-a25);
   background: var(--bg-surface);
 }
 
@@ -281,7 +281,7 @@
 .altLink {
   background: none;
   border: none;
-  color: var(--accent);
+  color: var(--accent-ink);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;

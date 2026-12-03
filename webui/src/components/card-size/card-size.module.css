@@ -6,9 +6,9 @@
   gap: 7px;
   height: 36px;
   padding: 0 10px;
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   border-radius: var(--radius-pill);
-  background: var(--white-a04);
+  background: var(--elev-a04);
 }
 
 .icon {
@@ -35,7 +35,7 @@
 }
 
 .reset:hover {
-  background: var(--white-a08);
+  background: var(--elev-a08);
   color: var(--text-1);
 }
 

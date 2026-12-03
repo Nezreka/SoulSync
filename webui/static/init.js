@@ -40,6 +40,39 @@ function getAccentFallbackColors() {
     return [accent, lighter];
 }
 
+/* the accent darkened until it reads as text on white (WCAG AA, 4.5:1) */
+function accentOnLight(h, s, l) {
+    const lin = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+    const lum = (c) => 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+    const toRgb = (h, s, l) => {
+        if (s === 0) { const v = Math.round(l * 255); return [v, v, v]; }
+        const q = l < 0.5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
+        const f = (t) => { if (t < 0) t += 1; if (t > 1) t -= 1;
+            if (t < 1 / 6) return p + (q - p) * 6 * t; if (t < 1 / 2) return q;
+            if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6; return p; };
+        return [f(h + 1 / 3), f(h), f(h - 1 / 3)].map((v) => Math.round(v * 255));
+    };
+    for (let L = Math.min(l, 0.6); L > 0.05; L -= 0.01) {
+        const c = toRgb(h, s, L);
+        if (1.05 / (lum(c) + 0.05) >= 4.5) return c;
+    }
+    return [17, 20, 27];
+}
+
+/* theme: 'dark' | 'light' | 'oled' | 'dim' | 'system' (follows the OS) */
+function applyThemePreference(pref) {
+    const media = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
+    const resolve = () => (pref === 'system' ? (media && media.matches ? 'light' : 'dark') : pref || 'dark');
+    document.documentElement.dataset.theme = resolve();
+    if (media && !applyThemePreference._listening) {
+        applyThemePreference._listening = true;
+        media.addEventListener('change', () => {
+            if (applyThemePreference._pref === 'system') document.documentElement.dataset.theme = resolve();
+        });
+    }
+    applyThemePreference._pref = pref;
+}
+
 function applyAccentColor(hex) {
     // Validate hex format — reject corrupt values
     if (typeof hex !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(hex)) {
@@ -92,6 +125,10 @@ function applyAccentColor(hex) {
     root.setProperty('--accent-rgb', `${r}, ${g}, ${b}`);
     root.setProperty('--accent-light-rgb', `${light[0]}, ${light[1]}, ${light[2]}`);
     root.setProperty('--accent-neon-rgb', `${neon[0]}, ${neon[1]}, ${neon[2]}`);
+    // light themes read the accent as text through --accent-ink: the accent
+    // darkened (same hue) until it reads on white at 4.5:1
+    const onLight = accentOnLight(h, s, l);
+    root.setProperty('--accent-on-light-rgb', `${onLight[0]}, ${onLight[1]}, ${onLight[2]}`);
 
     // Store for instant restore on next page load
     localStorage.setItem('soulsync-accent', hex);

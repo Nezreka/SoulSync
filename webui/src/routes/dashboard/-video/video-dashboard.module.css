@@ -19,7 +19,7 @@
   overflow: hidden;
   aspect-ratio: 2 / 3;
   border-radius: var(--radius-card);
-  background: var(--white-a05);
+  background: var(--elev-a05);
   place-items: center;
   transition: transform var(--dur-quick) var(--ease-out);
 }
@@ -35,7 +35,7 @@
 }
 
 .posterLetter {
-  color: var(--white-a30);
+  color: var(--fg-a30);
   font-size: 44px;
   font-weight: 800;
 }
@@ -47,7 +47,7 @@
   padding: 3px 8px;
   border-radius: var(--radius-pill);
   background: var(--black-a60);
-  color: var(--white-a80);
+  color: var(--fg-a80);
   font-size: 9.5px;
   font-weight: 750;
   letter-spacing: 0.08em;
@@ -72,7 +72,7 @@
 
 .posterSub {
   margin-top: 3px;
-  color: var(--white-a45);
+  color: var(--fg-a45);
   font-size: 12px;
 }
 
@@ -95,11 +95,11 @@
   overflow: hidden;
   min-height: 210px;
   padding: 0;
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   border-radius: var(--radius-xl);
   /* the same surface the board's cards sit on. black on a near-black page
      made the two studios the one part of the dashboard you could miss */
-  background: var(--white-a03);
+  background: var(--elev-a03);
   color: inherit;
   font: inherit;
   text-align: left;
@@ -197,7 +197,7 @@
 .studioBlurb {
   max-width: 40ch;
   margin-bottom: 12px;
-  color: var(--white-a60);
+  color: var(--fg-a60);
   font-size: 12.5px;
   line-height: 1.5;
 }
@@ -267,7 +267,7 @@
   height: 100%;
   border-radius: var(--radius-md);
   object-fit: cover;
-  box-shadow: 0 18px 40px var(--black-a60);
+  box-shadow: 0 18px 40px var(--shadow-a60);
   transform: rotate(5deg);
   transition:
     transform var(--studio-dur) var(--studio-ease),
@@ -275,7 +275,7 @@
 }
 
 .studio:hover .studioPoster {
-  box-shadow: 0 26px 50px var(--black-a70);
+  box-shadow: 0 26px 50px var(--shadow-a70);
   transform: rotate(0deg) translateY(-6px) scale(1.04);
 }
 
@@ -293,8 +293,8 @@
 .studioBadges span {
   padding: 3px 8px;
   border-radius: var(--radius-sm);
-  background: var(--white-a90);
-  box-shadow: 0 6px 14px var(--black-a40);
+  background: var(--elev-a90);
+  box-shadow: 0 6px 14px var(--shadow-a40);
   color: var(--black-a90);
   font-size: 10px;
   font-weight: 800;
@@ -333,7 +333,7 @@
   margin-left: -38px;
   border-radius: var(--radius-md);
   object-fit: cover;
-  box-shadow: 0 14px 30px var(--black-a60);
+  box-shadow: 0 14px 30px var(--shadow-a60);
   transition: transform var(--studio-dur) var(--studio-ease);
 }
 
@@ -434,7 +434,7 @@
 }
 
 .ringsLabel {
-  color: var(--white-a45);
+  color: var(--fg-a45);
   font-size: 10px;
   font-weight: 750;
   letter-spacing: 0.12em;
@@ -456,13 +456,13 @@
 
 .ringBg {
   fill: none;
-  stroke: var(--white-a08);
+  stroke: var(--fg-a08);
   stroke-width: 4;
 }
 
 .ringFill {
   fill: none;
-  stroke: rgb(var(--accent-rgb));
+  stroke: var(--accent-ink);
   stroke-linecap: round;
   stroke-width: 4;
 }
@@ -488,13 +488,13 @@
 }
 
 .ringLabel {
-  color: var(--white-a45);
+  color: var(--fg-a45);
   font-size: 9.5px;
   white-space: nowrap;
 }
 
 .ringLabel b {
-  color: var(--white-a70);
+  color: var(--fg-a70);
 }
 
 /* ── this week (rail) ───────────────────────────────────────────────────── */
@@ -522,7 +522,7 @@
 }
 
 .weekNum small {
-  color: var(--white-a40);
+  color: var(--fg-a40);
   font-size: 20px;
   font-weight: 700;
   letter-spacing: -0.02em;
@@ -531,7 +531,7 @@
 .weekLine {
   margin: 0;
   padding-bottom: 4px;
-  color: var(--white-a60);
+  color: var(--fg-a60);
   font-size: 13.5px;
 }
 
@@ -590,7 +590,7 @@
   padding: 9px;
   border: 0;
   border-radius: var(--radius-card);
-  background: var(--white-a03);
+  background: var(--elev-a03);
   color: inherit;
   font: inherit;
   text-align: left;
@@ -603,7 +603,7 @@ button.day {
 }
 
 button.day:hover {
-  background: var(--white-a06);
+  background: var(--elev-a06);
 }
 
 button.day:focus-visible {
@@ -621,7 +621,7 @@ button.day:focus-visible {
   align-items: baseline;
   justify-content: space-between;
   gap: 4px;
-  color: var(--white-a60);
+  color: var(--fg-a60);
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -630,7 +630,7 @@ button.day:focus-visible {
 }
 
 .dayName small {
-  color: var(--white-a40);
+  color: var(--fg-a40);
   font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 400;
@@ -651,15 +651,15 @@ button.day:focus-visible {
   aspect-ratio: 2 / 3;
   margin-right: -7cqw;
   border-radius: var(--radius-sm);
-  background: var(--white-a08);
-  box-shadow: 0 6px 14px var(--black-a45);
+  background: var(--elev-a08);
+  box-shadow: 0 6px 14px var(--shadow-a45);
   object-fit: cover;
 }
 
 .dayPosters i {
   display: grid;
   place-items: center;
-  color: var(--white-a40);
+  color: var(--fg-a40);
   font-size: 14px;
   font-style: normal;
   font-weight: 700;
@@ -683,7 +683,7 @@ button.day:focus-visible {
   overflow: hidden;
   height: 5px;
   border-radius: var(--radius-pill);
-  background: var(--white-a08);
+  background: var(--elev-a08);
 }
 
 .dayBar u {
@@ -694,7 +694,7 @@ button.day:focus-visible {
 
 .daySay {
   overflow: hidden;
-  color: var(--white-a50);
+  color: var(--fg-a50);
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
@@ -728,7 +728,7 @@ button.day:focus-visible {
 
 .weekMeta {
   margin: 0;
-  color: var(--white-a40);
+  color: var(--fg-a40);
   font-size: 12.5px;
 }
 
@@ -784,7 +784,7 @@ button.day:focus-visible {
   grid-template-columns: 38px auto minmax(24px, 1fr);
   align-items: center;
   gap: 8px;
-  color: var(--white-a60);
+  color: var(--fg-a60);
   font-size: 12.5px;
 }
 
@@ -798,7 +798,7 @@ button.day:focus-visible {
   overflow: hidden;
   height: 4px;
   border-radius: var(--radius-pill);
-  background: var(--white-a08);
+  background: var(--elev-a08);
 }
 
 .splitRow u {
@@ -809,7 +809,7 @@ button.day:focus-visible {
 
 .splitNote {
   padding-left: 46px;
-  color: var(--white-a40);
+  color: var(--fg-a40);
   font-size: 12px;
 }
 
@@ -818,7 +818,7 @@ button.day:focus-visible {
   display: flex;
   flex: 0 0 auto;
   width: 100%;
-  border-top: 1px solid var(--white-a08);
+  border-top: 1px solid var(--line-a08);
 }
 
 .tileAlert {
@@ -830,7 +830,7 @@ button.day:focus-visible {
   padding: 11px 20px;
   border: 0;
   background: none;
-  color: var(--white-a60);
+  color: var(--fg-a60);
   font: inherit;
   font-size: 12.5px;
   text-align: left;
@@ -839,11 +839,11 @@ button.day:focus-visible {
 }
 
 .tileAlert + .tileAlert {
-  border-left: 1px solid var(--white-a08);
+  border-left: 1px solid var(--line-a08);
 }
 
 .tileAlert:hover {
-  background: var(--white-a05);
+  background: var(--elev-a05);
 }
 
 .tileAlert b {
@@ -869,7 +869,7 @@ button.day:focus-visible {
   }
 
   :global(#dashboard-page) .tiles[data-rail] .tile.tile + .tile {
-    border-top: 1px solid var(--white-a08);
+    border-top: 1px solid var(--line-a08);
     border-left: 0;
   }
 
@@ -914,7 +914,7 @@ button.day:focus-visible {
   }
 
   :global(#dashboard-page) .tiles[data-rail] .tile.tile + .tile {
-    border-top: 1px solid var(--white-a08);
+    border-top: 1px solid var(--line-a08);
     border-left: 0;
   }
 

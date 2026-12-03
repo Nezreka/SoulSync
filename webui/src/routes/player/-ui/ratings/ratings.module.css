@@ -21,7 +21,7 @@
 
 .starOff {
   fill: none;
-  stroke: var(--white-a35);
+  stroke: var(--fg-a35);
   stroke-width: 1.4;
 }
 
@@ -107,9 +107,9 @@
   align-items: center;
   gap: calc(var(--u) * 1.6);
   padding: calc(var(--u) * 0.9) calc(var(--u) * 1.1);
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-lg);
-  background: var(--white-a03);
+  background: var(--elev-a03);
 }
 
 .summaryScore {
@@ -155,7 +155,7 @@
   padding: 0;
   border: none;
   border-radius: var(--radius-xs);
-  background: var(--white-a04);
+  background: var(--elev-a04);
   cursor: pointer;
 }
 
@@ -197,7 +197,7 @@
   align-self: flex-start;
   height: calc(var(--u) * 2.3);
   padding: 0 calc(var(--u) * 1.1);
-  border: 1px solid var(--white-a16);
+  border: 1px solid var(--line-a16);
   border-radius: var(--radius-pill);
   background: transparent;
   color: var(--pl-text);
@@ -207,7 +207,7 @@
 }
 
 .writeBtn:hover {
-  background: var(--white-a06);
+  background: var(--elev-a06);
 }
 
 .composer {
@@ -215,9 +215,9 @@
   flex-direction: column;
   gap: calc(var(--u) * 0.6);
   padding: calc(var(--u) * 0.9);
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   border-radius: var(--radius-lg);
-  background: var(--white-a03);
+  background: var(--elev-a03);
 }
 
 .composerStars {
@@ -268,7 +268,7 @@
 .sortPill {
   height: calc(var(--u) * 1.8);
   padding: 0 calc(var(--u) * 0.8);
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   border-radius: var(--radius-pill);
   background: transparent;
   color: var(--pl-text-2);
@@ -278,8 +278,8 @@
 }
 
 .sortPill[aria-pressed='true'] {
-  border-color: var(--white-a30);
-  background: var(--white-a08);
+  border-color: var(--line-a30);
+  background: var(--elev-a08);
   color: var(--pl-text);
 }
 
@@ -318,7 +318,7 @@
 .tag {
   padding: 0 calc(var(--u) * 0.4);
   border-radius: var(--radius-pill);
-  background: var(--white-a08);
+  background: var(--elev-a08);
   color: var(--pl-text-2);
   font-size: calc(var(--u) * 0.68);
   font-weight: 600;
@@ -381,7 +381,7 @@
   left: 50%;
   padding: calc(var(--u) * 0.25) calc(var(--u) * 0.8);
   border-radius: var(--radius-pill);
-  background: var(--white-a12);
+  background: var(--elev-a12);
   color: var(--pl-text);
   font-size: calc(var(--u) * 0.78);
   font-weight: 650;
@@ -392,7 +392,7 @@
 .helpful {
   height: calc(var(--u) * 1.6);
   padding: 0 calc(var(--u) * 0.7);
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   border-radius: var(--radius-pill);
   background: transparent;
   color: var(--pl-text-2);
@@ -424,7 +424,7 @@
   gap: calc(var(--u) * 0.9);
   max-width: min(calc(100vw - 32px), calc(var(--u) * 30));
   padding: calc(var(--u) * 0.7) calc(var(--u) * 0.8);
-  border: 1px solid var(--white-a12);
+  border: 1px solid var(--line-a12);
   border-radius: var(--radius-xl);
   background: rgba(var(--pl-ink-rgb), 0.92);
   box-shadow: 0 12px 40px rgba(var(--pl-ink-rgb), 0.5);
@@ -494,7 +494,7 @@
 }
 
 .promptClose:hover {
-  background: var(--white-a08);
+  background: var(--elev-a08);
   color: var(--pl-text);
 }
 
@@ -508,7 +508,7 @@
   gap: calc(var(--u) * 0.4) calc(var(--u) * 0.9);
   margin-top: calc(var(--u) * 0.6);
   padding-top: calc(var(--u) * 1.1);
-  border-top: 1px solid var(--white-a12);
+  border-top: 1px solid var(--line-a12);
   color: var(--pl-text-2);
   font-size: calc(var(--u) * 0.85);
   animation: promptIn 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
@@ -520,7 +520,7 @@
   width: min(90vw, calc(var(--u) * 28));
   margin-top: 0;
   padding: calc(var(--u) * 0.45) calc(var(--u) * 0.8);
-  border: 1px solid var(--white-a15);
+  border: 1px solid var(--line-a15);
   border-radius: var(--radius-lg);
   background: var(--black-a80);
   backdrop-filter: blur(12px);
@@ -557,7 +557,7 @@
 
 .endGave:hover,
 .endGave:focus-visible {
-  background: var(--white-a08);
+  background: var(--elev-a08);
   color: var(--pl-text);
 }
 
@@ -613,13 +613,13 @@
   align-items: center;
   gap: calc(var(--u) * 0.9);
   padding: calc(var(--u) * 0.6) calc(var(--u) * 0.5);
-  border-bottom: 1px solid var(--white-a06);
+  border-bottom: 1px solid var(--line-a06);
   color: inherit;
   text-decoration: none;
 }
 
 .mineRow:hover {
-  background: var(--white-a03);
+  background: var(--elev-a03);
 }
 
 .mineArt {
@@ -628,7 +628,7 @@
   height: calc(var(--u) * 3.6);
   overflow: hidden;
   border-radius: var(--radius-sm);
-  background: var(--white-a06);
+  background: var(--elev-a06);
 }
 
 .mineArt[data-square='true'] {
@@ -681,15 +681,15 @@
   gap: calc(var(--u) * 0.5);
   width: calc(var(--u) * 17);
   padding: calc(var(--u) * 0.8);
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-lg);
-  background: var(--white-a03);
+  background: var(--elev-a03);
   color: inherit;
   text-decoration: none;
 }
 
 .homeCard:hover {
-  background: var(--white-a06);
+  background: var(--elev-a06);
 }
 
 .homeTop {
@@ -705,7 +705,7 @@
   height: calc(var(--u) * 3.4);
   overflow: hidden;
   border-radius: var(--radius-sm);
-  background: var(--white-a06);
+  background: var(--elev-a06);
 }
 
 .homeArt img {

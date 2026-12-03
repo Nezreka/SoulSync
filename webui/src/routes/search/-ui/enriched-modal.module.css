@@ -3,8 +3,8 @@
    file table. */
 
 .popup {
-  --em-raised: #1a1c23;
-  --em-raised-2: #22242d;
+  --em-raised: rgb(var(--c28-rgb));
+  --em-raised-2: rgb(var(--d-22242d-rgb));
   --em-text: #f3f4f8;
   --em-faint: #6b6d7c;
   --em-mono: 'SF Mono', ui-monospace, 'Cascadia Code', Consolas, monospace;
@@ -12,7 +12,7 @@
   width: min(880px, 100%) !important;
   height: min(720px, 92vh);
   border-radius: 20px !important;
-  background: #15161c !important;
+  background: rgb(var(--c22-rgb)) !important;
   border-color: var(--line-strong) !important;
   color: var(--em-text);
 }
@@ -35,7 +35,7 @@
   align-items: center;
   gap: 14px;
   padding: 20px 20px 16px;
-  border-bottom: 1px solid var(--white-a07);
+  border-bottom: 1px solid var(--line-a07);
   flex-shrink: 0;
 }
 
@@ -122,7 +122,7 @@
 
 .providers button {
   padding: 5px 12px;
-  border: 1px solid var(--white-a07);
+  border: 1px solid var(--line-a07);
   border-radius: var(--radius-pill);
   background: var(--em-raised);
   font-size: 12.5px;
@@ -141,7 +141,7 @@
   align-items: center;
   gap: 8px;
   padding: 0 12px;
-  border: 1px solid var(--white-a07);
+  border: 1px solid var(--line-a07);
   border-radius: 11px;
   background: var(--em-raised);
 }
@@ -197,7 +197,7 @@
   flex-direction: column;
   min-width: 0;
   padding: 10px;
-  border: 1px solid var(--white-a07);
+  border: 1px solid var(--line-a07);
   border-radius: var(--radius-card);
   background: var(--em-raised);
   text-align: left;
@@ -224,7 +224,7 @@
   aspect-ratio: 1;
   border-radius: 9px;
   overflow: hidden;
-  background: linear-gradient(145deg, rgba(var(--accent-rgb), 0.22), #111218);
+  background: linear-gradient(145deg, rgba(var(--accent-rgb), 0.22), rgb(var(--c18-rgb)));
 }
 
 .cover img {
@@ -240,7 +240,7 @@
   left: 8px;
   padding: 3px 8px;
   border-radius: var(--radius-pill);
-  background: rgba(12, 13, 17, 0.8);
+  background: rgba(var(--s14-rgb), 0.8);
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.03em;
@@ -297,7 +297,7 @@
 
 .map td {
   padding: 8px;
-  border-top: 1px solid var(--white-a07);
+  border-top: 1px solid var(--line-a07);
   vertical-align: middle;
 }
 
@@ -350,7 +350,7 @@
   align-items: center;
   gap: 10px;
   padding: 14px 20px;
-  border-top: 1px solid var(--white-a07);
+  border-top: 1px solid var(--line-a07);
   flex-shrink: 0;
 }
 

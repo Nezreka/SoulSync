@@ -4,20 +4,20 @@
   width: 100%;
   margin: 0 0 12px;
   padding: 10px 14px;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-md);
-  background: var(--white-a04);
-  color: rgba(255, 255, 255, 0.82);
+  background: var(--elev-a04);
+  color: var(--fg-a82);
   font-size: 12px;
   font-weight: 500;
   line-height: 1.4;
-  box-shadow: inset 0 1px 0 var(--white-a04);
+  box-shadow: inset 0 1px 0 var(--elev-a04);
 }
 
 .notice[data-tone='neutral'] {
-  border-color: var(--white-a08);
-  background: var(--white-a04);
-  color: rgba(255, 255, 255, 0.82);
+  border-color: var(--line-a08);
+  background: var(--elev-a04);
+  color: var(--fg-a82);
 }
 
 .notice[data-tone='info'] {
@@ -57,13 +57,13 @@
   line-height: 1.2;
   white-space: nowrap;
   vertical-align: middle;
-  color: var(--white-a45);
-  background: var(--white-a05);
-  border-color: var(--white-a08);
+  color: var(--fg-a45);
+  background: var(--elev-a05);
+  border-color: var(--line-a08);
 }
 
 .badge[data-tone='info'] {
-  color: rgb(var(--accent-light-rgb));
+  color: var(--accent-light-ink);
   background: rgba(var(--accent-rgb), 0.12);
   border-color: rgba(var(--accent-light-rgb), 0.12);
 }
@@ -95,7 +95,7 @@
   box-sizing: border-box;
   width: var(--spinner-size, 16px);
   height: var(--spinner-size, 16px);
-  border: var(--spinner-ring, 2px) solid var(--white-a15);
+  border: var(--spinner-ring, 2px) solid var(--line-a15);
   border-top-color: rgb(var(--accent-rgb));
   border-radius: var(--radius-circle);
   /* global(): the shared keyframes in static/tokens.css */
@@ -103,7 +103,7 @@
 }
 
 :where(.spinner[data-tone='soft']) {
-  border-color: var(--white-a10);
+  border-color: var(--line-a10);
   border-top-color: rgba(var(--accent-light-rgb), 0.7);
 }
 
@@ -113,7 +113,7 @@
 }
 
 :where(.spinner[data-tone='light']) {
-  border-color: var(--white-a30);
+  border-color: var(--line-a30);
   border-top-color: var(--text-1);
 }
 
@@ -143,7 +143,7 @@
 :where(.emptyState) {
   padding: 60px 20px;
   text-align: center;
-  color: var(--white-a40);
+  color: var(--fg-a40);
 }
 
 :where(.emptyStateIcon) {
@@ -156,13 +156,13 @@
   margin: 0 0 6px;
   font-size: 16px;
   font-weight: 500;
-  color: var(--white-a60);
+  color: var(--fg-a60);
 }
 
 :where(.emptyStateDescription) {
   margin: 0;
   font-size: 13px;
-  color: var(--white-a35);
+  color: var(--fg-a35);
 }
 
 @media (prefers-reduced-motion: reduce) {

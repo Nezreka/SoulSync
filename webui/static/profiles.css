@@ -4,8 +4,8 @@
 :root {
     --pf-accent-soft: rgba(var(--accent-rgb), 0.14);
     --pf-accent-line: rgba(var(--accent-rgb), 0.45);
-    --pf-surface: #15181d;
-    --pf-surface-2: #1c2027;
+    --pf-surface: rgb(var(--d-15181d-rgb));
+    --pf-surface-2: rgb(var(--d-1c2027-rgb));
     --pf-danger: #ff5d5d;
     --pf-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
@@ -76,7 +76,7 @@ body.pf-modal-open .toast-container { z-index: 150000; }
 
 .pf-tile:hover .pf-avatar--tile,
 .pf-tile:focus-visible .pf-avatar--tile {
-    box-shadow: 0 0 0 3px var(--bg-primary), 0 0 0 5px var(--white-a85);
+    box-shadow: 0 0 0 3px var(--bg-primary), 0 0 0 5px var(--line-a85);
 }
 
 .pf-tile.is-current .pf-avatar--tile {
@@ -108,14 +108,14 @@ body.pf-modal-open .toast-container { z-index: 150000; }
     width: 132px;
     height: 132px;
     border-radius: 28px;
-    border: 2px dashed var(--white-a16);
+    border: 2px dashed var(--line-a16);
     color: rgba(var(--text-bright-rgb), 0.62);
     transition: border-color var(--dur-base) ease, color var(--dur-base) ease;
 }
 
 .pf-tile--add:hover .pf-add-square,
 .pf-tile--add:focus-visible .pf-add-square {
-    border-color: var(--white-a50);
+    border-color: var(--line-a50);
     color: var(--text-bright);
 }
 
@@ -133,7 +133,7 @@ body.pf-modal-open .toast-container { z-index: 150000; }
     box-sizing: border-box;
     padding: 10px 22px;
     border-radius: var(--radius-pill);
-    border: 1px solid var(--white-a16);
+    border: 1px solid var(--line-a16);
     font-size: 14px;
     font-weight: 500;
     color: rgba(var(--text-bright-rgb), 0.62);
@@ -141,7 +141,7 @@ body.pf-modal-open .toast-container { z-index: 150000; }
     transition: color var(--dur-base) ease, border-color var(--dur-base) ease, background var(--dur-base) ease;
 }
 
-.pf-pill:hover { color: var(--text-bright); border-color: var(--white-a40); }
+.pf-pill:hover { color: var(--text-bright); border-color: var(--line-a40); }
 .pf-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
 /* ── avatars ─────────────────────────────────────────────── */
@@ -158,7 +158,7 @@ body.pf-modal-open .toast-container { z-index: 150000; }
     border-radius: var(--radius-lg);
     font-size: 17px;
     font-weight: 700;
-    color: #fff;
+    color: var(--text-1);
     user-select: none;
 }
 
@@ -178,7 +178,7 @@ body.pf-modal-open .toast-container { z-index: 150000; }
     align-items: center;
     justify-content: center;
     padding: 24px 16px;
-    background: rgba(5, 6, 8, 0.72);
+    background: rgba(var(--s6-rgb), 0.72);
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
     animation: pfFade 0.2s ease;
@@ -186,7 +186,7 @@ body.pf-modal-open .toast-container { z-index: 150000; }
 
 .pf-layer--editor { z-index: 100200; }
 .pf-layer--small { z-index: 100250; }
-.pf-layer--pin { z-index: 100300; background: rgba(5, 6, 8, 0.86); }
+.pf-layer--pin { z-index: 100300; background: rgba(var(--s6-rgb), 0.86); }
 
 .pf-modal {
     position: relative;
@@ -198,7 +198,7 @@ body.pf-modal-open .toast-container { z-index: 150000; }
     border-radius: 24px;
     border: 1px solid var(--line);
     background: var(--pf-surface);
-    box-shadow: 0 30px 80px var(--black-a55);
+    box-shadow: 0 30px 80px var(--shadow-a55);
     color: var(--text-bright);
     animation: pfRise 0.28s var(--pf-ease);
 }
@@ -265,7 +265,7 @@ body.pf-modal-open .toast-container { z-index: 150000; }
     transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
 }
 
-.pf-icon-btn:hover { background: var(--white-a07); color: var(--text-bright); }
+.pf-icon-btn:hover { background: var(--elev-a07); color: var(--text-bright); }
 .pf-icon-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pf-icon-btn svg { width: 18px; height: 18px; }
 
@@ -282,18 +282,18 @@ body.pf-modal-open .toast-container { z-index: 150000; }
     font-size: 14px;
     font-weight: 600;
     color: var(--text-bright);
-    background: var(--white-a07);
+    background: var(--elev-a07);
     cursor: pointer;
     transition: background var(--dur-fast) ease, opacity var(--dur-fast) ease;
 }
 
-.pf-btn:hover { background: var(--white-a12); }
+.pf-btn:hover { background: var(--elev-a12); }
 .pf-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pf-btn[disabled] { opacity: 0.45; cursor: default; }
 .pf-btn--primary { background: var(--accent); color: #04130a; }
 .pf-btn--primary:hover { background: rgb(36, 205, 96); }
 .pf-btn--quiet { background: transparent; color: rgba(var(--text-bright-rgb), 0.62); }
-.pf-btn--quiet:hover { background: var(--white-a06); color: var(--text-bright); }
+.pf-btn--quiet:hover { background: var(--elev-a06); color: var(--text-bright); }
 .pf-btn svg { width: 16px; height: 16px; }
 
 /* ── form bits ───────────────────────────────────────────── */
@@ -313,7 +313,7 @@ body.pf-modal-open .toast-container { z-index: 150000; }
     height: 44px;
     padding: 0 14px;
     border-radius: var(--radius-lg);
-    border: 1px solid var(--white-a16);
+    border: 1px solid var(--line-a16);
     background: var(--pf-surface-2);
     color: var(--text-bright);
     font: inherit;
@@ -356,7 +356,7 @@ select.pf-input { appearance: auto; }
 .pf-group {
     border-radius: var(--radius-xl);
     border: 1px solid var(--line);
-    background: var(--white-a02);
+    background: var(--elev-a02);
 }
 
 .pf-group > * + * { border-top: 1px solid var(--line); }
@@ -390,7 +390,7 @@ select.pf-input { appearance: auto; }
     width: 46px;
     height: 28px;
     border-radius: var(--radius-pill);
-    background: var(--white-a16);
+    background: var(--elev-a16);
     transition: background var(--dur-base) ease;
 }
 
@@ -401,8 +401,8 @@ select.pf-input { appearance: auto; }
     width: 22px;
     height: 22px;
     border-radius: var(--radius-circle);
-    background: #fff;
-    box-shadow: 0 1px 3px var(--black-a35);
+    background: var(--elev-a100);
+    box-shadow: 0 1px 3px var(--shadow-a35);
     transition: transform 0.22s var(--pf-ease);
 }
 
@@ -420,7 +420,7 @@ select.pf-input { appearance: auto; }
     padding: 4px;
     margin-bottom: 22px;
     border-radius: var(--radius-lg);
-    background: var(--white-a04);
+    background: var(--elev-a04);
 }
 
 .pf-step {
@@ -436,7 +436,7 @@ select.pf-input { appearance: auto; }
     cursor: pointer;
 }
 
-.pf-step[aria-selected="true"] { background: var(--white-a09); color: var(--text-bright); }
+.pf-step[aria-selected="true"] { background: var(--elev-a09); color: var(--text-bright); }
 .pf-step[disabled] { cursor: default; }
 .pf-step:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
@@ -452,7 +452,7 @@ select.pf-input { appearance: auto; }
     padding: 4px;
     margin-bottom: 12px;
     border-radius: var(--radius-lg);
-    background: var(--white-a05);
+    background: var(--elev-a05);
 }
 
 .pf-seg button {
@@ -465,7 +465,7 @@ select.pf-input { appearance: auto; }
     cursor: pointer;
 }
 
-.pf-seg button[aria-pressed="true"] { background: var(--white-a10); color: var(--text-bright); }
+.pf-seg button[aria-pressed="true"] { background: var(--elev-a10); color: var(--text-bright); }
 .pf-seg button:focus-visible { outline: 2px solid var(--accent); }
 
 .pf-swatches { display: flex; flex-wrap: wrap; gap: 10px; }
@@ -480,7 +480,7 @@ select.pf-input { appearance: auto; }
 }
 
 .pf-swatch:hover { transform: scale(1.08); }
-.pf-swatch[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--pf-surface), 0 0 0 5px #fff; }
+.pf-swatch[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--pf-surface), 0 0 0 5px var(--line-a100); }
 .pf-swatch:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 
 .pf-presets {
@@ -497,12 +497,12 @@ select.pf-input { appearance: auto; }
     gap: 4px;
     padding: 14px 12px;
     border-radius: var(--radius-card);
-    border: 1px solid var(--white-a16);
+    border: 1px solid var(--line-a16);
     cursor: pointer;
     transition: border-color var(--dur-fast) ease, background var(--dur-fast) ease;
 }
 
-.pf-preset:hover { border-color: var(--white-a30); }
+.pf-preset:hover { border-color: var(--line-a30); }
 .pf-preset:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pf-preset[aria-checked="true"] { border-color: var(--accent); background: var(--pf-accent-soft); }
 .pf-preset-name { font-size: 14px; font-weight: 700; color: var(--text-bright); }
@@ -553,7 +553,7 @@ select.pf-input { appearance: auto; }
     font-size: 13px;
     line-height: 1.45;
     color: rgba(var(--text-bright-rgb), 0.62);
-    background: var(--white-a04);
+    background: var(--elev-a04);
 }
 
 .pf-note--warn { color: #fcd9a8; background: rgba(var(--warning-strong-rgb), 0.10); }
@@ -587,7 +587,7 @@ select.pf-input { appearance: auto; }
     transition: border-color var(--dur-fast) ease;
 }
 
-.pf-card:hover { border-color: var(--white-a16); }
+.pf-card:hover { border-color: var(--line-a16); }
 
 .pf-card-main {
     all: unset;
@@ -616,7 +616,7 @@ select.pf-input { appearance: auto; }
 }
 
 .pf-card-role { margin-top: 2px; font-size: 13px; color: rgba(var(--text-bright-rgb), 0.62); }
-.pf-card-role .pf-you { color: var(--accent); }
+.pf-card-role .pf-you { color: var(--accent-ink); }
 .pf-card-summary { margin-top: 10px; font-size: 13px; line-height: 1.45; color: rgba(var(--text-bright-rgb), 0.42); }
 .pf-card-summary .pf-warn { color: #fca5a5; }
 
@@ -629,7 +629,7 @@ select.pf-input { appearance: auto; }
     margin-bottom: 18px;
     padding: 14px 16px;
     border-radius: var(--radius-card);
-    background: var(--white-a04);
+    background: var(--elev-a04);
     font-size: 13.5px;
     line-height: 1.45;
     color: rgba(var(--text-bright-rgb), 0.62);
@@ -648,9 +648,9 @@ select.pf-input { appearance: auto; }
     max-width: calc(100vw - 32px);
     padding: 6px;
     border-radius: var(--radius-xl);
-    border: 1px solid var(--white-a16);
-    background: rgba(24, 27, 33, 0.98);
-    box-shadow: 0 18px 50px var(--black-a55);
+    border: 1px solid var(--line-a16);
+    background: rgba(var(--d-181b21-rgb), 0.98);
+    box-shadow: 0 18px 50px var(--shadow-a55);
     color: var(--text-bright);
     animation: pfPop 0.16s var(--pf-ease);
 }
@@ -679,9 +679,9 @@ select.pf-input { appearance: auto; }
     width: 100%;
     height: 32px;
     padding: 0 10px;
-    border: 1px solid var(--white-a12);
+    border: 1px solid var(--line-a12);
     border-radius: var(--radius-control);
-    background: var(--white-a04);
+    background: var(--elev-a04);
     color: var(--text-bright);
     font: inherit;
     font-size: 13px;
@@ -695,7 +695,7 @@ select.pf-input { appearance: auto; }
 
 .pf-menu-search:focus {
     border-color: var(--accent);
-    background: var(--white-a06);
+    background: var(--elev-a06);
 }
 
 .pf-menu-scroll {
@@ -741,7 +741,7 @@ select.pf-input { appearance: auto; }
 }
 
 .pf-menu-item:hover,
-.pf-menu-item:focus-visible { background: var(--white-a08); outline: none; }
+.pf-menu-item:focus-visible { background: var(--elev-a08); outline: none; }
 .pf-menu-item--danger { color: #ff8a8a; }
 .pf-menu-item svg { width: 16px; height: 16px; color: rgba(var(--text-bright-rgb), 0.62); flex-shrink: 0; }
 .pf-menu-item-text { flex: 1; min-width: 0; }
@@ -800,15 +800,15 @@ select.pf-input { appearance: auto; }
     width: 14px;
     height: 14px;
     border-radius: var(--radius-circle);
-    border: 2px solid var(--white-a45);
+    border: 2px solid var(--line-a45);
     transition: background var(--dur-fast) ease, border-color var(--dur-fast) ease, transform var(--dur-fast) ease;
 }
 
-.pf-pin-dot.is-filled { background: #fff; border-color: #fff; transform: scale(1.05); }
+.pf-pin-dot.is-filled { background: var(--elev-a100); border-color: var(--line-a100); transform: scale(1.05); }
 .pf-pin-entry.is-error .pf-pin-dots { border-bottom-color: var(--pf-danger); }
 .pf-pin-entry.is-error .pf-pin-dot { border-color: var(--pf-danger); }
 .pf-pin-entry.is-shaking { animation: pfShake 0.42s ease; }
-.pf-pin-entry:focus-within .pf-pin-dots { border-bottom-color: var(--white-a18); }
+.pf-pin-entry:focus-within .pf-pin-dots { border-bottom-color: var(--line-a18); }
 .pf-pin-entry.is-error:focus-within .pf-pin-dots { border-bottom-color: var(--pf-danger); }
 
 /* the real input sits over the dots: typing and paste go to it, the dots show it */
@@ -852,7 +852,7 @@ select.pf-input { appearance: auto; }
     width: 72px;
     height: 72px;
     border-radius: var(--radius-circle);
-    background: var(--white-a08);
+    background: var(--elev-a08);
     font-size: 26px;
     font-weight: 500;
     color: var(--text-bright);
@@ -861,8 +861,8 @@ select.pf-input { appearance: auto; }
     -webkit-tap-highlight-color: transparent;
 }
 
-.pf-key:hover { background: var(--white-a14); }
-.pf-key:active { transform: scale(0.94); background: var(--white-a20); }
+.pf-key:hover { background: var(--elev-a14); }
+.pf-key:active { transform: scale(0.94); background: var(--elev-a20); }
 .pf-key:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .pf-key[disabled] { opacity: 0.35; cursor: default; }
 .pf-key--quiet { background: transparent; font-size: 15px; color: rgba(var(--text-bright-rgb), 0.62); }
@@ -932,7 +932,7 @@ select.pf-input { appearance: auto; }
     list-style: none;
     border-radius: var(--radius-xl);
     border: 1px solid var(--line);
-    background: var(--white-a02);
+    background: var(--elev-a02);
 }
 
 .pf-rows > li + li { border-top: 1px solid var(--line); }
@@ -962,10 +962,10 @@ select.pf-input { appearance: auto; }
     font-size: 12px;
     font-weight: 600;
     color: rgba(var(--text-bright-rgb), 0.62);
-    background: var(--white-a06);
+    background: var(--elev-a06);
 }
 
-.pf-state--open { color: var(--accent); background: var(--pf-accent-soft); }
+.pf-state--open { color: var(--accent-ink); background: var(--pf-accent-soft); }
 
 .pf-empty {
     display: flex;
@@ -973,7 +973,7 @@ select.pf-input { appearance: auto; }
     gap: 6px;
     padding: 36px 20px;
     border-radius: var(--radius-xl);
-    border: 1px dashed var(--white-a16);
+    border: 1px dashed var(--line-a16);
     text-align: center;
     font-size: 13.5px;
     line-height: 1.5;
@@ -1001,7 +1001,7 @@ select.pf-input { appearance: auto; }
     font-size: 11px;
     font-weight: 600;
     color: rgba(var(--text-bright-rgb), 0.62);
-    background: var(--white-a07);
+    background: var(--elev-a07);
 }
 
 .pf-card.is-off .pf-avatar,
@@ -1054,7 +1054,7 @@ select.pf-input { appearance: auto; }
     font-size: 14px;
     line-height: 1.45;
     color: var(--text-bright);
-    background: var(--white-a05);
+    background: var(--elev-a05);
 }
 
 .pf-invite-sub { margin: 10px 0 26px; }

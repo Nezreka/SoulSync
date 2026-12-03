@@ -2,14 +2,14 @@
    DialogFrame (focus trap, escape, scroll lock), this only shapes it. */
 
 .popup {
-  --dc-raised: #1a1c23;
-  --dc-raised-2: #22242d;
+  --dc-raised: rgb(var(--c28-rgb));
+  --dc-raised-2: rgb(var(--d-22242d-rgb));
   --dc-text: #f3f4f8;
   --dc-faint: #6b6d7c;
 
   width: min(560px, 100%) !important;
   border-radius: 20px !important;
-  background: #15161c !important;
+  background: rgb(var(--c22-rgb)) !important;
   border-color: var(--line-strong) !important;
   color: var(--dc-text);
 }
@@ -30,7 +30,7 @@
   align-items: center;
   gap: 14px;
   padding: 20px 20px 16px;
-  border-bottom: 1px solid var(--white-a07);
+  border-bottom: 1px solid var(--line-a07);
 }
 
 .art {
@@ -43,7 +43,7 @@
   /* --art-light / --art-dark are set per release from artColors(seed). */
   background:
     radial-gradient(120% 90% at 20% 15%, var(--art-light), transparent 60%),
-    linear-gradient(145deg, var(--art-dark), #111218);
+    linear-gradient(145deg, var(--art-dark), rgb(var(--c18-rgb)));
 }
 
 .art::after {
@@ -51,7 +51,7 @@
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  box-shadow: inset 0 0 0 1px var(--white-a08);
+  box-shadow: inset 0 0 0 1px var(--line-a08);
 }
 
 .meta {
@@ -115,7 +115,7 @@
   gap: 14px;
   width: 100%;
   padding: 14px;
-  border: 1px solid var(--white-a07);
+  border: 1px solid var(--line-a07);
   border-radius: var(--radius-card);
   background: var(--dc-raised);
   text-align: left;
@@ -152,7 +152,7 @@
 
 .option[aria-checked='true'] .icon {
   background: rgba(var(--accent-rgb), 0.12);
-  color: rgb(var(--accent-rgb));
+  color: var(--accent-ink);
 }
 
 .optionTitle {
@@ -174,7 +174,7 @@
   padding: 2px 7px;
   border-radius: var(--radius-pill);
   background: rgba(var(--accent-rgb), 0.12);
-  color: rgb(var(--accent-rgb));
+  color: var(--accent-ink);
   font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.04em;
@@ -206,7 +206,7 @@
   align-items: center;
   gap: 10px;
   padding: 14px 20px;
-  border-top: 1px solid var(--white-a07);
+  border-top: 1px solid var(--line-a07);
 }
 
 .note {
@@ -237,7 +237,7 @@
 }
 
 .primary:hover {
-  background: #fff;
+  background: var(--elev-a100);
 }
 
 @media (max-width: 520px) {

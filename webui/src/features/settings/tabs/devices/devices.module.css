@@ -56,7 +56,7 @@
 .kind {
   flex: none;
   width: 56px;
-  color: var(--white-a65);
+  color: var(--fg-a65);
   font-size: 12px;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -65,7 +65,7 @@
 .guide {
   margin: 0;
   padding-left: 18px;
-  color: var(--white-a80);
+  color: var(--fg-a80);
   font-size: 13px;
 }
 

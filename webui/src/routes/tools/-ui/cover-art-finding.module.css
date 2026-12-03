@@ -25,7 +25,7 @@
   aspect-ratio: 1;
   width: 100%;
   border-radius: var(--radius-lg);
-  background: var(--white-a04);
+  background: var(--elev-a04);
   overflow: hidden;
   display: flex;
   align-items: center;
@@ -54,7 +54,7 @@
 /* the empty box reads as a gap, not a broken image */
 .frame:has(.empty) {
   background: transparent;
-  border: 1px dashed var(--white-a20);
+  border: 1px dashed var(--line-a20);
 }
 
 /* #2202: a tile with a picture is a pick. the pick wears the accent ring
@@ -114,7 +114,7 @@
 }
 
 .picked .place {
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -216,7 +216,7 @@
   gap: 16px;
   align-items: start;
   padding-top: 16px;
-  border-top: 1px solid var(--white-a08);
+  border-top: 1px solid var(--line-a08);
 }
 
 .artistText {

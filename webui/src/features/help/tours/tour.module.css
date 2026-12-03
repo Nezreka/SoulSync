@@ -28,7 +28,7 @@
 }
 
 .panel[data-full] {
-  background: var(--black-a45);
+  background: var(--well-a45);
 }
 
 .ring {
@@ -59,8 +59,8 @@
     radial-gradient(120% 140% at 100% 0%, rgba(var(--accent-rgb), 0.14), transparent 60%),
     var(--help-sheet);
   box-shadow:
-    0 24px 70px var(--black-a60),
-    0 0 0 1px var(--white-a08);
+    0 24px 70px var(--shadow-a60),
+    0 0 0 1px var(--line-a08);
   pointer-events: auto;
   animation: tourCardIn var(--dur-slower) var(--ease-emphasized);
   transition:
@@ -107,7 +107,7 @@
   gap: 8px;
   min-width: 0;
   overflow: hidden;
-  color: var(--accent);
+  color: var(--accent-ink);
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.06em;
@@ -117,7 +117,7 @@
 }
 
 .count {
-  color: var(--white-a50);
+  color: var(--fg-a50);
   font-weight: 600;
   letter-spacing: 0.02em;
   text-transform: none;
@@ -134,12 +134,12 @@
   border: 0;
   border-radius: var(--radius-md);
   background: none;
-  color: var(--white-a60);
+  color: var(--fg-a60);
   cursor: pointer;
 }
 
 .x:hover {
-  background: var(--white-a08);
+  background: var(--elev-a08);
   color: var(--text-bright);
 }
 
@@ -155,7 +155,7 @@
   align-items: center;
   gap: 8px;
   margin: 0;
-  color: var(--white-a75);
+  color: var(--fg-a75);
   font-size: 13.5px;
 }
 
@@ -164,7 +164,7 @@
   align-items: center;
   gap: 8px;
   margin: 10px 0 0;
-  color: var(--white-a60);
+  color: var(--fg-a60);
   font-size: 12px;
 }
 
@@ -181,7 +181,7 @@
   flex: none;
   width: 14px;
   height: 14px;
-  border: 2px solid var(--white-a15);
+  border: 2px solid var(--line-a15);
   border-top-color: var(--accent);
   border-radius: var(--radius-pill);
   animation: global(spin) 0.8s linear infinite;
@@ -204,7 +204,7 @@
   width: 6px;
   height: 6px;
   border-radius: var(--radius-pill);
-  background: var(--white-a15);
+  background: var(--elev-a15);
   transition:
     width var(--dur-moderate) var(--ease-emphasized),
     background var(--dur-moderate) var(--ease-standard);
@@ -232,7 +232,7 @@
   padding: 0 14px;
   border: 0;
   border-radius: var(--radius-pill);
-  background: var(--white-a08);
+  background: var(--elev-a08);
   font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
@@ -241,7 +241,7 @@
 }
 
 .btn:hover {
-  background: var(--white-a12);
+  background: var(--elev-a12);
 }
 
 .btn[data-kind='primary'] {
@@ -256,7 +256,7 @@
 
 .btn[data-kind='ghost'] {
   background: none;
-  color: var(--white-a70);
+  color: var(--fg-a70);
 }
 
 .btn[data-kind='ghost']:hover {

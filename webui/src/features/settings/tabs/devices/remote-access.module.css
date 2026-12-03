@@ -23,9 +23,9 @@
   display: grid;
   gap: 8px;
   padding: 16px 18px;
-  border: 1px solid var(--white-a06);
+  border: 1px solid var(--line-a06);
   border-radius: var(--radius-card);
-  background: var(--white-a03);
+  background: var(--elev-a03);
 }
 
 .verdict[data-state='blocked'] {
@@ -46,7 +46,7 @@
 
 .words {
   margin: 0;
-  color: var(--white-a80);
+  color: var(--fg-a80);
   font-size: 13px;
   line-height: 1.5;
 }
@@ -76,9 +76,9 @@
   gap: 12px;
   align-items: start;
   padding: 14px;
-  border: 1px solid var(--white-a06);
+  border: 1px solid var(--line-a06);
   border-radius: var(--radius-lg);
-  background: var(--white-a03);
+  background: var(--elev-a03);
   color: var(--text-bright);
   font: inherit;
   text-align: left;
@@ -89,8 +89,8 @@
 }
 
 .way:hover {
-  border-color: var(--white-a14);
-  background: var(--white-a05);
+  border-color: var(--line-a14);
+  background: var(--elev-a05);
 }
 
 .way:focus-visible {
@@ -115,7 +115,7 @@
 }
 
 .waySay {
-  color: var(--white-a65);
+  color: var(--fg-a65);
   font-size: 12.5px;
   line-height: 1.45;
 }
@@ -140,9 +140,9 @@
   place-items: center;
   width: 26px;
   height: 26px;
-  border: 1px solid var(--white-a14);
+  border: 1px solid var(--line-a14);
   border-radius: var(--radius-circle);
-  color: var(--white-a80);
+  color: var(--fg-a80);
   font-size: 12px;
   font-weight: 600;
 }
@@ -174,7 +174,7 @@
 .stepBody code {
   padding: 1px 5px;
   border-radius: var(--radius-xs);
-  background: var(--white-a06);
+  background: var(--elev-a06);
   font-family: var(--font-mono);
   font-size: 12px;
 }
