@@ -607,7 +607,7 @@ def _organize(source_path: str, row: Dict[str, Any]) -> Dict[str, Any]:
             if str(row.get("source") or "").lower() == "usenet":
                 try:
                     from core.settings import config_manager
-                    from core.downloads import remove_completed
+                    from core import usenet_cleanup as remove_completed
                     mode = remove_completed.normalize(
                         config_manager.get("audiobooks.usenet_remove_completed", "off")
                     )
@@ -619,7 +619,7 @@ def _organize(source_path: str, row: Dict[str, Any]) -> Dict[str, Any]:
                         adapter = get_adapter_for_client(instance)
                         if adapter is not None:
                             remove_completed.remove_imported_job(
-                                adapter, job_id, mode,
+                                job_id, mode, run=_run, adapter=adapter,
                                 label=str(row.get("title") or job_id),
                                 libraries=(str(lib_root),),
                             )

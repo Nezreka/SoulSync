@@ -324,10 +324,10 @@ def test_the_music_setting_is_on_the_settings_page_and_saved():
     # the sheet is shared by both sides, and the group over it says it is music's
     tabs = _ROOT / 'webui' / 'src' / 'features' / 'settings' / 'tabs'
     panel = (tabs / 'source-panels-more.tsx').read_text(encoding='utf-8')
-    usenet = panel.split('export function UsenetPanel(', 1)[1].split('\nexport function', 1)[0]
+    # moved to Downloads > Policies (#2415): MusicUsenetPolicy, music's own block
+    usenet = panel.split('export function MusicUsenetPolicy(', 1)[1].split('\nexport function', 1)[0]
     i = usenet.index('id="music-usenet-remove-completed"')
-    group = usenet.rfind('<SheetGroup', 0, i)
-    assert 'data-music-only' not in usenet[group:i] and 'title="For music"' in usenet[group:i]
+    assert 'id="music-usenet-remove-completed-group"' in usenet
     # the three choices, shared with the video rule
     assert 'options={USENET_REMOVE}' in usenet[i:i + 800]
     blocks = (tabs / 'video-source-blocks.tsx').read_text(encoding='utf-8')
