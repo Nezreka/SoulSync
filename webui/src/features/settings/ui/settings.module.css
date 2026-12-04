@@ -2089,7 +2089,30 @@ button.chip:hover:not(:disabled) {
   text-align: right;
 }
 
-/* the accent presets as swatches (Appearance > Look) */
+/* the theme and accent presets as swatches (Appearance > Look) */
+.themeGroups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: flex-end;
+  width: 100%;
+}
+
+.themeGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  align-items: flex-end;
+}
+
+.themeGroupLabel {
+  color: var(--fg-a45);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
 .themeGrid {
   display: flex;
   flex-wrap: wrap;

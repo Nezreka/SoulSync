@@ -73418,11 +73418,19 @@ body.src-modal-open { overflow: hidden; }
     font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
 }
 :root[data-theme="retro"] .sidebar {
+    border-radius: 0;
     border-right: 2px solid #808080;
     box-shadow: inset -1px 0 0 #ffffff;
 }
 :root[data-theme="retro"] .dash-card,
-:root[data-theme="retro"] .modal-content {
+:root[data-theme="retro"] .dash-hero,
+:root[data-theme="retro"] .dash-radio-card,
+:root[data-theme="retro"] .modal-content,
+:root[data-theme="retro"] .pgf-card,
+:root[data-theme="retro"] .status-card,
+:root[data-theme="retro"] .voe-studio-panel,
+:root[data-theme="retro"] .vce-stats {
+    border-radius: 0;
     border: 1px solid #000000;
     box-shadow: inset 1px 1px 0 #ffffff, inset -1px -1px 0 #808080, inset 2px 2px 0 #dfdfdf, inset -2px -2px 0 #404040;
 }
@@ -73576,10 +73584,18 @@ body.src-modal-open { overflow: hidden; }
     --radius-pill: 3px;
 }
 :root[data-theme="brutalist"] .sidebar {
+    border-radius: 0;
     border-right: 2px solid #000000;
 }
 :root[data-theme="brutalist"] .dash-card,
-:root[data-theme="brutalist"] .modal-content {
+:root[data-theme="brutalist"] .dash-hero,
+:root[data-theme="brutalist"] .dash-radio-card,
+:root[data-theme="brutalist"] .modal-content,
+:root[data-theme="brutalist"] .pgf-card,
+:root[data-theme="brutalist"] .status-card,
+:root[data-theme="brutalist"] .voe-studio-panel,
+:root[data-theme="brutalist"] .vce-stats {
+    border-radius: 2px;
     border: 2px solid #000000;
     box-shadow: 4px 4px 0 #000000;
 }
@@ -73599,7 +73615,11 @@ body.src-modal-open { overflow: hidden; }
     background: linear-gradient(180deg, #ccebff 0%, #e5f5ff 45%, #f1faff 100%) fixed;
 }
 :root[data-theme="aero"] body:not(.reduce-effects):not(.max-performance) .dash-card,
-:root[data-theme="aero"] body:not(.reduce-effects):not(.max-performance) .modal-content {
+:root[data-theme="aero"] body:not(.reduce-effects):not(.max-performance) .modal-content,
+:root[data-theme="aero"] body:not(.reduce-effects):not(.max-performance) .pgf-card,
+:root[data-theme="aero"] body:not(.reduce-effects):not(.max-performance) .status-card,
+:root[data-theme="aero"] body:not(.reduce-effects):not(.max-performance) .voe-studio-panel,
+:root[data-theme="aero"] body:not(.reduce-effects):not(.max-performance) .vce-stats {
     background: rgba(248, 253, 255, 0.8);
     backdrop-filter: blur(12px);
     border: 1px solid rgba(255, 255, 255, 0.9);
@@ -73615,7 +73635,11 @@ body.src-modal-open { overflow: hidden; }
     border-right: 2px solid rgba(255, 255, 255, 0.7);
 }
 :root[data-theme="high-contrast"] .dash-card,
-:root[data-theme="high-contrast"] .modal-content {
+:root[data-theme="high-contrast"] .modal-content,
+:root[data-theme="high-contrast"] .pgf-card,
+:root[data-theme="high-contrast"] .status-card,
+:root[data-theme="high-contrast"] .voe-studio-panel,
+:root[data-theme="high-contrast"] .vce-stats {
     border: 2px solid rgba(255, 255, 255, 0.72);
 }
 :root[data-theme="high-contrast"] .btn,
@@ -73643,10 +73667,18 @@ body.src-modal-open { overflow: hidden; }
     font-family: ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, monospace;
 }
 :root[data-theme="gameboy"] .sidebar {
+    border-radius: 0;
     border-right: 2px solid #0f380f;
 }
 :root[data-theme="gameboy"] .dash-card,
-:root[data-theme="gameboy"] .modal-content {
+:root[data-theme="gameboy"] .dash-hero,
+:root[data-theme="gameboy"] .dash-radio-card,
+:root[data-theme="gameboy"] .modal-content,
+:root[data-theme="gameboy"] .pgf-card,
+:root[data-theme="gameboy"] .status-card,
+:root[data-theme="gameboy"] .voe-studio-panel,
+:root[data-theme="gameboy"] .vce-stats {
+    border-radius: 0;
     border: 2px solid #0f380f;
     box-shadow: 3px 3px 0 #0f380f;
 }

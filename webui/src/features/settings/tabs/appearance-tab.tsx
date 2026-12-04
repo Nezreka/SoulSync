@@ -375,6 +375,13 @@ function AccentSwatches({
   );
 }
 
+const THEME_GROUPS: readonly { id: 'core' | 'classics' | 'daylight' | 'vibes'; label: string }[] = [
+  { id: 'core', label: 'Core' },
+  { id: 'classics', label: 'Classics' },
+  { id: 'daylight', label: 'Daylight' },
+  { id: 'vibes', label: 'Retro & Wild' },
+];
+
 function ThemeSwatches({
   value,
   onPick,
@@ -401,32 +408,39 @@ function ThemeSwatches({
   return (
     <div
       id="profile-theme-picker"
-      className={s.themeGrid}
+      className={s.themeGroups}
       role="radiogroup"
       aria-label="Theme"
       data-value={value}
       onKeyDown={onKeyDown}
     >
-      {THEME_OPTIONS.map((option) => {
-        const on = option.value === value;
-        return (
-          <button
-            key={option.value}
-            type="button"
-            role="radio"
-            aria-checked={on}
-            title={option.hint}
-            tabIndex={on ? 0 : -1}
-            data-value={option.value}
-            data-theme-opt={option.value}
-            className={s.themeOpt}
-            onClick={() => onPick(option.value)}
-          >
-            <span className={s.themeChip} data-chip={option.value} aria-hidden="true" />
-            <span>{option.label}</span>
-          </button>
-        );
-      })}
+      {THEME_GROUPS.map((group) => (
+        <div key={group.id} className={s.themeGroup}>
+          <span className={s.themeGroupLabel}>{group.label}</span>
+          <div className={s.themeGrid}>
+            {THEME_OPTIONS.filter((o) => o.group === group.id).map((option) => {
+              const on = option.value === value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  title={option.hint}
+                  tabIndex={on ? 0 : -1}
+                  data-value={option.value}
+                  data-theme-opt={option.value}
+                  className={s.themeOpt}
+                  onClick={() => onPick(option.value)}
+                >
+                  <span className={s.themeChip} data-chip={option.value} aria-hidden="true" />
+                  <span>{option.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
