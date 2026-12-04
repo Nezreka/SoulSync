@@ -259,6 +259,7 @@
 
 .bbTitle {
   margin: 11px 0 0;
+  color: var(--text-1);
   font-size: 42px;
   font-weight: 900;
   line-height: 1.02;
