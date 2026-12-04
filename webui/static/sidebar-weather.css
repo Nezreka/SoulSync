@@ -164,7 +164,14 @@ html[data-sidebar="collapsed"] #sidebar-weather-line {
     filter: invert(0.82) hue-rotate(180deg) saturate(1.4);
 }
 
-:root[data-theme="light"] .holiday-candle {
+:root[data-theme="light"] #sidebar-weather-line svg,
+:root[data-theme="light"] .sidebar-weather-glyph,
+:root[data-theme="light"] .sidebar-weather-precip {
+    color: var(--info);
+}
+
+:root[data-theme="light"] .holiday-candle,
+:root[data-theme="light"] .holiday-spill-wash {
     mix-blend-mode: normal;
 }
 
