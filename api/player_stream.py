@@ -153,20 +153,49 @@ def _stream_url(item_type: str, item_id: str, part) -> str:
 def playable(item_type, item_id):
     import time
 
-    from core.player.playable import Refused, resolve
+    from core.player.playable import Refused, admit, resolve
     stopped = _admin_stopped(item_type, item_id)
     if stopped:
         return stopped
     part = request.args.get("part")
+    quality = request.args.get("q") or "original"
     started = time.monotonic()
+    # auto: the copy and the quality for this screen and connection
+    # (core/player/auto_quality). it may be another library's copy of the
+    # same title, so the links below use the row it plays through
+    choice = None
+    play_id = item_id
     try:
-        source = resolve(item_type, item_id, part)
+        if quality == "auto" and item_type in VIDEO_TYPES:
+            # may this profile play it at all, first: nothing about a title
+            # (the 4k question included) goes to someone who can't. admit
+            # doesn't look for the file, so a copy auto won't pick on a
+            # sleeping drive stays asleep
+            admit(item_type, item_id)
+            choice, asked = _auto_choice(item_type, item_id, part)
+            if asked is not None:
+                return jsonify({"success": True, "needs_choice": asked})
+            quality = choice.quality if choice else "original"
+            if choice and choice.version and part in (None, "") and item_type in ("movie", "episode"):
+                play_id = str(choice.version.get("item_id") or item_id)
+                part = str(choice.version["file_id"]) if choice.version.get("file_id") else part
+        elif quality == "auto":
+            quality = "original"
+        source = resolve(item_type, play_id, part)
     except Refused as e:
         return _refused(e)
     except Exception:  # noqa: BLE001
         logger.exception("playable failed for %s %s", item_type, item_id)
         return jsonify({"success": False, "error": "failed", "message": "Couldn't get that ready to play."}), 500
+    item_id = play_id
+    if item_type in VIDEO_TYPES:
+        refused = _four_k_refused(source, quality, _int_arg("audio") or 0, _int_arg("burn"),
+                                  _int_arg("delay") or 0)
+        if refused is not None:
+            return refused
     out = source.public()
+    if choice is not None:
+        out["auto"] = choice.public()
     # how long finding the bytes took (a sleeping drive spinning up shows here),
     # and where they come from: this box's disk, or the media server
     out["took_ms"] = round((time.monotonic() - started) * 1000)
@@ -174,15 +203,29 @@ def playable(item_type, item_id):
     if out["mode"] == "stream":
         out["url"] = _stream_url(item_type, item_id, part if part is not None else source.extra.get("part"))
     if item_type in VIDEO_TYPES:
-        _offer_transcode(out, source, item_type, item_id, part, request.args.get("q") or "original",
+        _offer_transcode(out, source, item_type, item_id, part, quality,
                          _int_arg("audio") or 0, _int_arg("burn"), _int_arg("delay") or 0)
     elif item_type == "track" and out["mode"] == "stream":
         _offer_song_conversion(out, source)
     # how loud it is, so the player can level it (null: not known yet)
     if item_type == "track":
         out["loudness"] = _track_loudness(source, bump=True)
+        # a played song not analysed yet is next for the analysis job
+        try:
+            from core.analysis.worker import bump as _analysis_bump
+            _analysis_bump(source.private.get("track_id"), source.private.get("file_id"))
+        except Exception:  # noqa: BLE001 - the song plays regardless
+            logger.debug("analysis bump failed", exc_info=True)
     elif item_type in VIDEO_TYPES:
         out["loudness"] = _video_loudness(source)
+        # a video someone starts gets its preview thumbnails next (when its
+        # library makes them for played videos)
+        if source.mode == "file" and source.path:
+            try:
+                from core.video.preview_thumbs_job import bump as _thumbs_bump
+                _thumbs_bump(str(source.path))
+            except Exception:  # noqa: BLE001 - it plays regardless
+                logger.debug("thumbnail bump failed", exc_info=True)
     return jsonify({"success": True, **out})
 
 
@@ -218,6 +261,130 @@ def _offer_song_conversion(out, source):
     out["url"] = out["url"] + ("&" if "?" in out["url"] else "?") + "convert=1"
     out["mime"] = song.plan.mime
     out["converted"] = song.plan.public(ready)
+SPEEDTEST_MAX = 8 * 1024 * 1024
+
+
+@bp.route("/api/player/speedtest", methods=["GET"])
+@requires_any(*SECTIONS)
+@device_playback
+def speedtest():
+    """random bytes (so nothing compresses them) the player times to learn
+    its speed to this server: this server's upload and its download together,
+    what auto quality is about. at most 8 MB"""
+    import os
+
+    from flask import Response
+    try:
+        size = max(64 * 1024, min(SPEEDTEST_MAX, int(request.args.get("bytes") or 2 * 1024 * 1024)))
+    except ValueError:
+        size = 2 * 1024 * 1024
+
+    def chunks():
+        left = size
+        while left > 0:
+            n = min(256 * 1024, left)
+            yield os.urandom(n)
+            left -= n
+    resp = Response(chunks(), mimetype="application/octet-stream")
+    resp.headers["Content-Length"] = str(size)
+    resp.headers["Cache-Control"] = "no-store"
+    resp.headers["Content-Encoding"] = "identity"
+    return resp
+
+
+def _four_k_refused(source, quality, audio=0, burn=None, delay_ms=0):
+    """the admin's "never" rule: a 4k picture is never converted, whether
+    auto or a quality picked by hand asked for it. the refusal to send, or None"""
+    from core.player import auto_quality as AQ
+    if (source.private.get("height") or 0) < AQ.FOURK or AQ.policy() != "never":
+        return None
+    if _plan_for(source, quality, audio, burn, delay_ms).copy_video:
+        return None  # the picture is copied as it is: only the sound changes
+    return jsonify({"success": False, "error": "no_4k_conversion",
+                    "message": "This server doesn't convert 4K video. Play the original, "
+                               "or pick another copy."}), 403
+
+
+def _auto_choice(item_type, item_id, part):
+    """(the choice, None), or (None, the question) when converting a 4k file
+    needs the person's word first (player.transcode_4k: ask) or isn't allowed"""
+    from core.player import auto_quality as AQ
+    from core.player.playable import resolve
+    caps = AQ.Caps.from_args(request.args)
+    versions = []
+    if item_type in ("movie", "episode") and part in (None, ""):
+        try:
+            from api.player_info import visible_versions
+            versions = visible_versions(item_type, int(item_id))
+        except Exception:  # noqa: BLE001 - no list: judge the copy that was clicked
+            logger.debug("versions for %s %s failed", item_type, item_id, exc_info=True)
+            versions = []
+    if not versions:
+        # one file (or one picked): judge that file
+        src = resolve(item_type, item_id, part)
+        f = (src.extra or {}).get("file") or {}
+        versions = [{"file_id": src.extra.get("file_id"), "item_id": item_id,
+                     "height": src.private.get("height") or _height_of(f.get("resolution")),
+                     "video_codec": src.private.get("video_codec"),
+                     "dynamic_range": src.private.get("dynamic_range"),
+                     "size_bytes": f.get("size_bytes"),
+                     "runtime_seconds": f.get("runtime_seconds") or src.duration}]
+    choice = AQ.choose(versions, caps)
+    if not (choice.converts and choice.big_conversion):
+        return choice, None
+    rule = AQ.policy()
+    said = request.args.get("confirm4k")
+    # never is never: the person's yes doesn't override the admin
+    if rule == "allow" or (said == "convert" and rule != "never"):
+        return choice, None
+    can_try = AQ._norm(choice.version.get("video_codec")) in caps.codecs
+    if said == "original" and can_try:
+        return AQ.Choice(choice.version, "original", False, "played as it is, as asked"), None
+    options = [] if rule == "never" else ["convert"]
+    if can_try:
+        options.append("original")
+    copy = _copy_offer(item_type, choice.version)
+    if copy:
+        options.append("get_copy")
+    return None, {
+        "reason": choice.why, "quality": choice.quality, "height": choice.version.get("height"),
+        "item_id": choice.version.get("item_id"),
+        "options": options, "copy": copy, "never": rule == "never",
+        "message": ("This server doesn't convert 4K video." if rule == "never" else
+                    f"This is a 4K file and {choice.why}. Converting it to {choice.quality} works the "
+                    "server hard while you watch."),
+    }
+
+
+def _height_of(resolution):
+    from core.player.versions import _height
+    return _height(resolution)
+
+
+def _copy_offer(item_type, version):
+    """a movie in a 4k library can ask for a smaller copy in another movie
+    library (#2029), for someone who may download"""
+    if item_type != "movie" or not version:
+        return None
+    try:
+        from api.video import get_video_db
+        from core.video.libraries import list_libraries
+        db = get_video_db()
+        # the video library this movie row files into (not the player's
+        # browsing group the version list names)
+        with db._get_connection() as conn:
+            r = conn.execute("SELECT video_library_id FROM movies WHERE id = ?",
+                             (int(version.get("item_id") or 0),)).fetchone()
+        own = r[0] if r else None
+        libs = [lib for lib in list_libraries(db) if lib["kind"] == "movie" and lib["id"] != own]
+        if own is None:  # in the main library: only another one counts
+            libs = [lib for lib in libs if lib.get("builtin") != "main"]
+        if not libs:
+            return None
+        main = next((lib for lib in libs if lib.get("builtin") == "main"), libs[0])
+        return {"library_id": main["id"], "library": main["name"]}
+    except Exception:  # noqa: BLE001 - no offer, the rest still asks
+        return None
 
 
 def _track_loudness(source, bump=False):
@@ -746,6 +913,10 @@ def transcode(item_type, item_id):
     if not ffmpeg:
         return jsonify({"success": False, "error": "no_ffmpeg",
                         "message": "SoulSync can't find ffmpeg, so it can't convert this file."}), 503
+    refused = _four_k_refused(source, request.args.get("q") or "original", _int_arg("audio") or 0,
+                              _int_arg("burn"), _int_arg("delay") or 0)
+    if refused is not None:
+        return refused
     p = _plan_for(source, request.args.get("q") or "original", _int_arg("audio") or 0, _int_arg("burn"),
                   _int_arg("delay") or 0)
     origin = source.path if source.mode == "file" else source.url
@@ -839,6 +1010,7 @@ def converting_settings_put():
             SC.save_cap_gb(body["song_cache_gb"])
         if video:
             hwaccel.save_settings(video)
+        hwaccel.save_settings({k: body[k] for k in ("slots", "gpu", "device", "four_k") if k in body})
     except ValueError as e:
         return jsonify({"success": False, "error": "bad_settings", "message": str(e)}), 400
     return _converting_status()

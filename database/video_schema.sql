@@ -456,6 +456,23 @@ CREATE TABLE IF NOT EXISTS video_file_loudness (
 );
 CREATE INDEX IF NOT EXISTS idx_video_file_loudness_size ON video_file_loudness(size_bytes);
 
+-- video preview thumbnails (v84, core/video/preview_thumbs.py): the pictures
+-- above the seek bar, made in the background. keyed like the loudness, by
+-- file name + size, so a server scan that rewrites media_files keeps them.
+-- location: 'beside' (a .trickplay folder next to the video) or 'data' (the
+-- fallback folder); status: done | failed | skipped (no room, said in error)
+CREATE TABLE IF NOT EXISTS video_preview_thumbs (
+    file_name   TEXT NOT NULL,
+    size_bytes  INTEGER NOT NULL,
+    status      TEXT NOT NULL,
+    location    TEXT,
+    bytes       INTEGER NOT NULL DEFAULT 0,
+    attempts    INTEGER NOT NULL DEFAULT 0,
+    error       TEXT,
+    updated_at  REAL NOT NULL,
+    PRIMARY KEY (file_name, size_bytes)
+);
+
 CREATE TABLE IF NOT EXISTS video_file_probes (
     file_name          TEXT NOT NULL,
     size_bytes         INTEGER NOT NULL,

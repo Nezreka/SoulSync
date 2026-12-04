@@ -50,6 +50,8 @@ export interface ConvertingStatus {
   slots: number;
   gpu: GpuMode;
   device: string;
+  /** converting a 4K file for a screen that can't play it: ask first, allow, never */
+  four_k?: 'ask' | 'allow' | 'never';
   slots_range: [number, number];
   modes: GpuMode[];
   ffmpeg: boolean;
@@ -108,7 +110,7 @@ export const convertingQuery = () =>
   });
 
 export function saveConverting(
-  changes: Partial<Pick<ConvertingStatus, 'slots' | 'gpu' | 'device'>> & {
+  changes: Partial<Pick<ConvertingStatus, 'slots' | 'gpu' | 'device' | 'four_k'>> & {
     song_cache_gb?: number;
   },
 ) {

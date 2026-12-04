@@ -1,0 +1,152 @@
+"""the notification pane's live strip: three lanes, what each is on, why it
+waits, and pause/resume reaching the jobs."""
+
+from __future__ import annotations
+
+import pytest
+
+pytest.importorskip("flask")
+
+from flask import Flask  # noqa: E402
+
+import api.background_work as bw  # noqa: E402
+
+
+class FakeJob:
+    def __init__(self, status):
+        self._status = status
+        self.calls = []
+
+    def status(self):
+        return self._status
+
+    def pause(self):
+        self.calls.append("pause")
+
+    def resume(self):
+        self.calls.append("resume")
+
+
+@pytest.fixture()
+def client(monkeypatch):
+    import core.profile_context as pc
+    monkeypatch.setattr(pc, "is_admin", lambda: True, raising=False)
+    app = Flask(__name__)
+    app.register_blueprint(bw.bp)
+
+    @app.before_request
+    def _admin():
+        from flask import g
+        g.profile_id = 1
+        g.is_admin = True
+    return app.test_client()
+
+
+def test_a_lane_leads_with_what_is_working_and_says_why_the_rest_waits():
+    lane = bw._lane("music", "Music", [
+        {"key": "loudness", "label": "Loudness", "state": "waiting", "why": "a scan or a sync is running"},
+        {"key": "music-analysis", "label": "Song analysis", "state": "working", "done": 100, "total": 1100,
+         "per_hour": 2000, "item": {"title": "Song"}},
+    ])
+    assert lane["active"] and lane["lead"]["key"] == "music-analysis"
+    assert lane["lead"]["eta_s"] == int(1000 / 2000 * 3600)
+    idle = bw._lane("video", "Video", [{"key": "markers", "label": "x", "state": "idle"}])
+    assert not idle["active"] and idle["lead"] is None
+
+
+def test_job_states_read_from_a_status():
+    assert bw._job_state({"paused": True}) == "paused"
+    assert bw._job_state({"enabled": False}) == "off"
+    assert bw._job_state({"current": {"track_id": 1}}) == "working"
+    assert bw._job_state({"waiting": "streams need the cpu"}) == "waiting"
+    assert bw._job_state({"waiting": "all caught up"}) == "idle"
+
+
+def test_live_returns_three_lanes_and_the_machine(client, monkeypatch):
+    monkeypatch.setattr(bw, "music_lane", lambda: bw._lane("music", "Music", []))
+    monkeypatch.setattr(bw, "video_lane", lambda: bw._lane("video", "Video", []))
+    monkeypatch.setattr(bw, "enrichment_lane", lambda: bw._lane("enrichment", "Enrichment", []))
+    body = client.get("/api/background-work/live").get_json()
+    assert [lane["key"] for lane in body["lanes"]] == ["music", "video", "enrichment"]
+    assert "foreground_cpu" in body["pressure"]
+
+
+def test_pause_and_resume_reach_every_job_in_the_lane(client, monkeypatch):
+    import core.analysis.worker as aw
+    import core.library2.loudness_worker as lw
+    a, b = FakeJob({}), FakeJob({})
+    monkeypatch.setattr(aw, "get_worker", lambda: a)
+    monkeypatch.setattr(lw, "get_worker", lambda: b)
+    assert client.post("/api/background-work/music/pause").get_json()["jobs"] == 2
+    assert a.calls == ["pause"] and b.calls == ["pause"]
+    client.post("/api/background-work/music/resume")
+    assert a.calls == ["pause", "resume"]
+    assert client.post("/api/background-work/enrichment/pause").status_code == 404
+    assert client.post("/api/background-work/music/explode").status_code == 404
+
+
+def test_only_an_admin_sees_it(monkeypatch):
+    app = Flask(__name__)
+    app.register_blueprint(bw.bp)
+
+    @app.before_request
+    def _member():
+        from flask import g
+        g.profile_id = 2
+        g.is_admin = False
+    res = app.test_client().get("/api/background-work/live")
+    assert res.status_code in (401, 403)
+
+
+def test_settings_put_takes_good_values_and_refuses_the_rest(client, monkeypatch):
+    import core.settings as cs
+    saved = {}
+    monkeypatch.setattr(cs.config_manager, "set", lambda k, v: saved.__setitem__(k, v))
+    assert client.put("/api/background-work/settings", json={"mode": "turbo"}).status_code == 400
+    assert client.put("/api/background-work/settings", json={"location": "cloud"}).status_code == 400
+    assert client.put("/api/background-work/settings", json={"folder": "relative/path"}).status_code == 400
+    assert client.put("/api/background-work/settings", json={"youtube": "sometimes"}).status_code == 400
+    assert not saved, "a refused change saves nothing"
+    body = client.put("/api/background-work/settings", json={
+        "mode": "night", "location": "data", "youtube": "all", "music_write_tags": "off"}).get_json()
+    assert body["success"]
+    assert saved == {"background_work.mode": "night", "video_thumbs.location": "data",
+                     "video_thumbs.youtube": "all", "music_analysis.write_tags": "off"}
+
+
+def test_the_live_strip_takes_counts_a_little_old_from_every_job(monkeypatch):
+    """it polls every 3 s: each job's status walks whole tables when asked fresh"""
+    import core.analysis.worker as aw
+    import core.library2.loudness_worker as lw
+    import core.video.markers.job as mj
+    from core.video import preview_thumbs_job as tj
+
+    asked = {}
+
+    class Job(FakeJob):
+        def __init__(self, name):
+            super().__init__({"enabled": True})
+            self.name = name
+
+        def status(self, max_age=0):
+            asked[self.name] = max_age
+            return dict(self._status)
+    monkeypatch.setattr(aw, "get_worker", lambda: Job("music"))
+    monkeypatch.setattr(lw, "get_worker", lambda: None)
+    monkeypatch.setattr(mj, "peek_job", lambda: Job("markers"))
+    monkeypatch.setattr(tj, "_job", Job("thumbs"))
+    bw.music_lane()
+    bw.video_lane()
+    assert asked == {"music": bw.LIVE_COUNTS_MAX_AGE, "markers": bw.LIVE_COUNTS_MAX_AGE,
+                     "thumbs": bw.LIVE_COUNTS_MAX_AGE}
+    assert bw.LIVE_COUNTS_MAX_AGE >= 30
+
+
+def test_music_enabled_false_as_text_switches_it_off(client, monkeypatch):
+    import core.settings as cs
+    saved = {}
+    monkeypatch.setattr(cs.config_manager, "set", lambda k, v: saved.__setitem__(k, v))
+    client.put("/api/background-work/settings", json={"music_enabled": "false"})
+    assert saved == {"music_analysis.enabled": False}
+    client.put("/api/background-work/settings", json={"music_enabled": True})
+    assert saved == {"music_analysis.enabled": True}

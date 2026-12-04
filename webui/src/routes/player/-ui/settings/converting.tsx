@@ -127,6 +127,23 @@ export function ConvertingSection() {
       ) : null}
       <Row
         stacked
+        label="Converting 4K"
+        help="A 4K file a screen can't play is converted only when there's no smaller copy that plays. Ask lets the person choose (convert, play the original, or get a smaller copy); converting 4K works the server hard."
+      >
+        <Choices
+          label="Converting 4K"
+          options={[
+            { value: 'ask', label: 'Ask first' },
+            { value: 'allow', label: 'Just convert' },
+            { value: 'never', label: 'Never' },
+          ]}
+          value={s.four_k ?? 'ask'}
+          disabled={save.isPending}
+          onPick={(four_k) => save.mutate({ four_k })}
+        />
+      </Row>
+      <Row
+        stacked
         label="Conversions at once"
         help={`Players and casts. Past this a screen is told the server is busy.${
           s.in_use != null ? ` ${s.in_use} running now.` : ''

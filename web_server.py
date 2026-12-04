@@ -771,6 +771,13 @@ try:
     _get_marker_job().start()
 except Exception:   # noqa: BLE001 - no markers is still a working server
     logger.exception("the skip marker job didn't start")
+# video preview thumbnails (the pictures above the seek bar), library by
+# library, stepping aside for streams (core/video/preview_thumbs_job.py)
+try:
+    from core.video.preview_thumbs_job import get_job as _get_thumbs_job
+    _get_thumbs_job().start()
+except Exception:   # noqa: BLE001 - no previews is still a working server
+    logger.exception("the preview thumbnail job didn't start")
 # ai subtitles: live 'video:subtitles:ai' job progress (player, title page, settings)
 from core.video.subtitles.ai.queue import set_emitter as _set_ai_subs_emit
 _set_ai_subs_emit(socketio.emit)
@@ -3509,6 +3516,20 @@ def _shutdown_runtime_components():
     _cancel_batch_healing_timer()
 
     cleanup_monitor()
+
+    # background ffmpeg runs (song analysis, previews, intros, loudness) end
+    # first: a paused one would be left frozen, holding its file open
+    try:
+        from core.background_work.governor import shutdown as _governor_shutdown
+        _governor_shutdown()
+    except Exception as e:
+        logger.error(f"Error stopping background work: {e}")
+    # and the song analysis process: never left behind
+    try:
+        from core.analysis import isolated as _song_analysis
+        _song_analysis.shutdown()
+    except Exception as e:
+        logger.error(f"Error stopping song analysis: {e}")
 
     _stop_component(web_scan_manager, "web scan manager")
     _stop_component(automation_engine, "automation engine")
@@ -23868,6 +23889,15 @@ try:
 except Exception as e:
     logger.error(f"Loudness worker initialization failed: {e}")
 
+# every song's bpm, key, waveform and sonic fingerprint, in the background,
+# stepping aside for streams (core/analysis/worker.py, core/background_work)
+try:
+    from database.music_database import MusicDatabase
+    from core.analysis.worker import start_worker as _start_analysis_worker
+    _start_analysis_worker(MusicDatabase(), config_manager)
+except Exception as e:
+    logger.error(f"Music analysis worker initialization failed: {e}")
+
 # Deezer sign-in events ('Deezer Sign-in Failed' / 'Restored' triggers): the
 # download client sends them itself once it knows where to.
 if automation_engine is not None and download_orchestrator is not None:
@@ -25432,6 +25462,9 @@ from api.download_clients import bp as _bp_download_clients
 app.register_blueprint(_bp_download_clients)
 from api.media_analysis import bp as _bp_media_analysis
 app.register_blueprint(_bp_media_analysis)
+# the notification pane's live strip: the background work right now
+from api.background_work import bp as _bp_background_work
+app.register_blueprint(_bp_background_work)
 from api.subtitle_tools import bp as _bp_subtitle_tools
 app.register_blueprint(_bp_subtitle_tools)
 from api.hls_vod import bp as _bp_hls_vod

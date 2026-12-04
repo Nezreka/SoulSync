@@ -197,6 +197,71 @@ Opus files get their gain as R128 tags (RFC 7845), which Opus players read; olde
 `
         },
         {
+            id: 'player-background-work',
+            title: 'Background Work',
+            lede: 'Intros, loudness, song analysis and preview thumbnails, worked out while streams have room.',
+            body: `
+SoulSync prepares a lot in the background: it finds intros and credits, measures loudness, analyses every song and makes video preview thumbnails. All of it steps aside for people watching and listening.
+
+**Smart** (the default) watches the machine rather than waiting for nobody to be playing. A conversion running on the CPU, a player that starts buffering, low memory or a busy CPU pause the heavy work on the spot, mid-file, and it carries on where it was once there has been room for a while. A song playing or a direct play doesn't stop it, and a conversion on the GPU leaves the CPU free. A library scan or a playlist sync holds it too.
+
+The other choices: **When nobody is playing** (waits until every screen has stopped), **Nights only** (1 to 7 am) and **Always** (never steps aside, for a machine with room to spare). Pick one in player setup's **Extras** step, or Settings, Server, Background work.
+
+Every job takes what matters first: something someone just played, then what was added lately, then what people watch, then the rest, newest first.
+
+A file it can't reach (a NAS that's switched off) isn't counted as failed: it's looked at again on a later pass, and a run of them rests the job for ten minutes rather than racing through the library. A run of real failures rests it too, longer each time. Stopping or restarting SoulSync ends any work that was paused; a half done file starts over next time.
+
+**See it live:** admins get a **Working in the background** strip at the top of the web UI's notification pane: music, video and enrichment, each with what it is on right now, how far along, how long is left, and why it is waiting when it is. Music and video have a pause button.
+`
+        },
+        {
+            id: 'player-auto-quality',
+            title: 'Auto Quality',
+            lede: 'The right copy and the right quality for each screen and connection.',
+            body: `
+**Auto** is the default video quality. The player tells the server what it can do (its screen, the formats it plays, whether it shows HDR) and the speed it measured to the server, and the server picks:
+
+1. **A copy that plays as it is**, with no converting at all: the tallest one that fits the screen and the connection, even another library's copy of the same film. A 1080p screen that can play the 4K file plays it and scales it down itself.
+2. **Otherwise the least converting**: the smallest copy that is still big enough, converted to 1080p, 720p or 480p to suit the screen and the connection.
+
+The speed is measured with a 2 MB download from the server, at most every ten minutes, so it covers your server's upload as well as the device's download. If playback keeps stalling, Auto steps down a rung at the same spot (1080p, 720p, then 480p) and stays there for ten minutes. It converts the file that was playing rather than switching to another copy, so a copy on a sleeping drive never makes you wait half a minute.
+
+**Converting 4K**: when the only way to play something is converting a 4K file, the player asks first: convert it, play the original (when the device might manage it), or ask for a smaller copy in another movie library so next time nothing needs converting. Tick **Remember for this device** to stop being asked. Admins choose Ask first, Just convert or Never in Settings, Server, Converting. Never means never: a fixed 1080p, 720p or 480p on a 4K file is refused too.
+
+The answer holds for the whole movie: a step-down after stalling never asks again. After **Play the original**, a step-down converts it at the lower rung instead, or stops stepping when the server doesn't convert 4K. A 4K file's first step down is 1080p.
+
+Pick **Original** or a fixed quality in the player's quality menu to turn Auto off on that device.
+`
+        },
+        {
+            id: 'player-preview-thumbnails',
+            title: 'Preview Thumbnails',
+            lede: 'The pictures above the seek bar, made in the background.',
+            body: `
+A small picture every 10 seconds of a video, shown above the seek bar as you drag. Each library chooses (player setup, Extras): **Off**, **New** (videos added from now on, the default, so a full drive isn't filled by surprise), **New + played** (new ones plus anything someone watches) or **Everything**. YouTube videos have their own row.
+
+Only B-frames are skipped while decoding, so a two-hour film takes under a minute and a few MB, and the pictures are accurate to the second. HDR is tone mapped.
+
+**Where they go:** beside the video, in a folder named like the video with .trickplay on the end (the same layout Jellyfin uses, so each reads the other's). They move with the video when SoulSync renames it. A drive with less than 5% (at least 20 GB) free, or a read-only folder, sends them to SoulSync's own folder instead, which keeps to 10 GB. You can also keep them all in SoulSync's folder, or point that folder at another drive. With no room anywhere a video is skipped, said why in the notification pane, and looked at again a day later.
+
+A video that already has thumbnails (Jellyfin's, at any size) is counted done and not made again, and SoulSync only ever replaces its own 320 set: Jellyfin's other sizes in the same folder are never touched.
+`
+        },
+        {
+            id: 'player-song-analysis',
+            title: 'Song Analysis',
+            lede: 'Tempo, key, waveform and where each song really starts and ends, for the whole library.',
+            body: `
+Every song is analysed in the background (on by default; it only adds a few KB a song to the database): its tempo, musical key, a waveform, and where it really starts and ends, for smoother transitions. New songs go first and a song you play jumps the queue.
+
+A tempo or key already tagged in the file wins: on a test of 400 songs the tags agreed with the music services 98% of the time, the analysis 67% (87% allowing half and double tempo). The services' tempo comes next, and the analysis fills the rest. Both answers are kept with where each came from.
+
+**Writing tags:** a confident tempo or key can be written into a file that is missing it. By default only files added from now on are written; you can include your whole library or switch it off. A hand-tagged file or album is never touched, and a tag already there is never replaced.
+
+**Analyse now** on a song runs straight away, even while the background work is paused for a stream.
+`
+        },
+        {
             id: 'player-shortcuts',
             title: 'Keyboard Shortcuts',
             lede: 'Control playback without touching the mouse.',

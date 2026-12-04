@@ -41,6 +41,7 @@ import { AddToPlaylistHost } from './music/add-to-playlist';
 import { NoticeHost } from './notice';
 import { NotificationBell } from './notifications';
 import { useNowPlaying } from './now-playing';
+import { FourKAskHost } from './playback/fourk-ask';
 import { MusicView } from './playback/music-view';
 import { usePlayerSync } from './playback/presence';
 import { ReminderBell } from './playback/reminders';
@@ -571,6 +572,7 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
       <ChannelBanner />
       <NoticeHost />
       <ServerOrderHost />
+      <FourKAskHost />
       <ReminderBell />
       <AddToPlaylistHost />
       <AddToVideoPlaylistHost />

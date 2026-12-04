@@ -84,8 +84,12 @@ export interface ConvertedInfo {
   ready: boolean;
 }
 
-export type Quality = 'original' | '1080p' | '720p' | '480p';
-export const QUALITIES: Quality[] = ['original', '1080p', '720p', '480p'];
+export type Quality = 'auto' | 'original' | '1080p' | '720p' | '480p';
+/** auto: the server picks the copy and the quality for this screen and
+ *  connection (core/player/auto_quality.py), the default */
+export const QUALITIES: Quality[] = ['auto', 'original', '1080p', '720p', '480p'];
+/** the converter's rungs, tallest first: auto steps down them after stalling */
+export const RUNGS = ['1080p', '720p', '480p'] as const;
 
 export interface Playable {
   url: string;
@@ -111,6 +115,19 @@ export interface Playable {
   verdict?: Verdict | null;
   /** how loud it is, for volume levelling: a song's gains, or a video's measurement */
   loudness?: Loudness | VideoLoudness | null;
+  /** auto quality: what the server picked and why */
+  auto?: {
+    file_id?: number;
+    /** the item the picked copy belongs to (another library's copy has its own) */
+    item_id?: string | number;
+    height?: number;
+    quality: string;
+    converts: boolean;
+    why: string;
+  } | null;
+  /** the answer to "convert this 4K file?" this play went with, and whether
+   *  the server would convert it at all (false: the admin's never) */
+  fourK?: { answer: 'convert' | 'original'; canConvert?: boolean };
 }
 
 export interface SavedPosition {
@@ -247,6 +264,15 @@ export interface TrackPick {
   burn: number | null;
   /** audio sync: the sound moved this many ms (later +, earlier -) */
   delay?: number;
+  /** auto quality, after stalling: no taller than this rung */
+  cap?: string;
+  /** auto quality, after stalling: the copy that was playing, converted
+   *  down rather than swapped for another (another copy can sit on a
+   *  sleeping drive that takes half a minute to wake) */
+  pin?: { item: string; part: string };
+  /** this item's answer to the 4K question, carried into its reloads so a
+   *  step-down or a track change never asks again mid-movie */
+  confirm4k?: 'convert' | 'original';
 }
 
 /** how loud it can go: past 1, the sound is amplified (a gain node) */
@@ -318,6 +344,13 @@ export class PlayerEngine {
   private streamOffset = 0;
   /** what the converter is asked for (another audio track, a subtitle drawn in) */
   private pick: TrackPick = { audio: 0, burn: null };
+  /** auto quality: real stalls lately, and the rung it stepped down to */
+  private stalls: number[] = [];
+  private autoCap: { rung: string; until: number } | null = null;
+  /** the copy a step-down keeps playing, for this item only */
+  private autoPin: { for: string; item: string; part: string } | null = null;
+  /** this item's answer to the 4K question */
+  private fourK: { for: string; answer: 'convert' | 'original'; canConvert: boolean } | null = null;
   /** the item the tracks above were read for */
   private tracksFor: string | null = null;
 
@@ -345,7 +378,7 @@ export class PlayerEngine {
       transcode: null,
       quality: (QUALITIES as string[]).includes(deps.store.get('quality') ?? '')
         ? (deps.store.get('quality') as Quality)
-        : 'original',
+        : 'auto',
       tracks: null,
       audioTrack: 0,
       subtitle: null,
@@ -815,6 +848,69 @@ export class PlayerEngine {
     }
   }
 
+  /** the pick, with auto's stall cap while it lasts (10 minutes) */
+  private capped(): TrackPick {
+    if (this.state.quality !== 'auto') return this.pick;
+    const said =
+      this.fourK && this.fourK.for === this.state.item?.id ? this.fourK.answer : undefined;
+    const pick = said ? { ...this.pick, confirm4k: said } : this.pick;
+    const cap =
+      this.autoCap && this.autoCap.until > this.deps.now() ? this.autoCap.rung : undefined;
+    if (!cap) return pick;
+    const pin =
+      this.autoPin && this.autoPin.for === this.state.item?.id
+        ? { item: this.autoPin.item, part: this.autoPin.part }
+        : undefined;
+    return pin ? { ...pick, cap, pin } : { ...pick, cap };
+  }
+
+  /** auto quality: a second real stall within a minute steps one rung down
+   *  and carries on at the same spot. the cap lasts ten minutes, so the
+   *  next video starts there too */
+  private stalled() {
+    if (this.state.quality !== 'auto' || this.state.kind !== 'video' || !this.state.item) return;
+    const now = this.deps.now();
+    this.stalls = [...this.stalls.filter((t) => now - t < 60_000), now];
+    if (this.stalls.length < 2) return;
+    const item = this.state.item;
+    const said = this.fourK && this.fourK.for === item.id ? this.fourK : null;
+    // a 4K file played as it is, and the server won't convert it (the
+    // admin's never): stepping down would only reload the same file
+    if (said?.answer === 'original' && !said.canConvert) return;
+    const auto = this.playable?.auto;
+    const height = auto?.height ?? 1080;
+    // the rung playing now; a file taller than every rung (4K played as it
+    // is) is above them all, so its first step is the top rung
+    const playingRung =
+      this.autoCap && this.autoCap.until > now
+        ? this.autoCap.rung
+        : auto && auto.quality !== 'original'
+          ? auto.quality
+          : height > 1080 + 40
+            ? null
+            : (RUNGS.find((r) => parseInt(r, 10) <= height + 40) ?? '1080p');
+    const at = playingRung ? RUNGS.indexOf(playingRung as (typeof RUNGS)[number]) : -1;
+    const lower = RUNGS[Math.min(RUNGS.length - 1, at + 1)];
+    if (lower === playingRung) return;
+    this.stalls = [];
+    this.autoCap = { rung: lower, until: now + 600_000 };
+    // "play the original" isn't working: converting at the cap is what's left
+    if (said?.answer === 'original') this.fourK = { ...said, answer: 'convert' };
+    // keep the copy that was playing: it converts down on the fly
+    // (a movie's or episode's part is its file id)
+    const playingFile = auto?.file_id ?? this.playable?.file_id;
+    const kind = this.state.item.type;
+    this.autoPin =
+      playingFile != null && (kind === 'movie' || kind === 'episode')
+        ? {
+            for: this.state.item.id,
+            item: String(auto?.item_id ?? this.state.item.id),
+            part: String(playingFile),
+          }
+        : null;
+    void this.load({ startAt: this.state.position, live: this.state.live, keepTracks: true });
+  }
+
   /** the video quality: kept on this device, applied now at the same spot */
   setQuality(quality: Quality) {
     if (quality === this.state.quality) return;
@@ -981,7 +1077,7 @@ export class PlayerEngine {
     let saved: SavedPosition | null = null;
     try {
       [playable, saved] = await Promise.all([
-        this.deps.playable(item, this.state.quality, this.pick),
+        this.deps.playable(item, this.state.quality, this.capped()),
         options.startAt !== undefined || options.live || !this.isLongForm(item)
           ? Promise.resolve(null)
           : this.deps.progress(item).catch(() => null),
@@ -1050,6 +1146,15 @@ export class PlayerEngine {
       else start = point;
     }
     this.playable = playable;
+    // the 4K answer this play went with, kept for this item's reloads
+    if (playable.fourK) {
+      const was = this.fourK && this.fourK.for === item.id ? this.fourK : null;
+      this.fourK = {
+        for: item.id,
+        answer: playable.fourK.answer,
+        canConvert: playable.fourK.canConvert ?? was?.canConvert ?? true,
+      };
+    } else if (this.fourK && this.fourK.for !== item.id) this.fourK = null;
     // levelling: album or track decided now, for the whole song (a queue
     // edit mid-song never makes it jump); put on before a sound plays
     this.albumContext = item.type === 'track' && inAlbumContext(this.state.queue);
@@ -1192,8 +1297,10 @@ export class PlayerEngine {
         this.state.phase !== 'seeking' &&
         this.state.phase !== 'resuming' &&
         this.state.phase !== 'opening'
-      )
+      ) {
         this.setPhase('buffering');
+        this.stalled();
+      }
     });
     el.addEventListener('seeked', () => {
       if (mine() && this.state.phase === 'seeking' && !el.paused) this.setPhase(null);
