@@ -682,7 +682,12 @@ function startScene(
   const cond = sceneConditions(data);
   const sky = holidaySky(data);
   const layer = sky ? createHolidaySky(ctx, cond, Math.random, sky) : null;
-  const engine = createWeatherScene(ctx, cond, Math.random, { ...sceneExtras(data), layer });
+  const light = document.documentElement.dataset.theme === 'light';
+  const engine = createWeatherScene(ctx, cond, Math.random, {
+    ...sceneExtras(data),
+    layer,
+    light,
+  });
   const lite = liteDevice();
 
   function fit(): void {
@@ -793,6 +798,8 @@ function mountScene(sidebar: HTMLElement, data: WeatherResponse): void {
  * transient fetch failure never blanks the previous mount), and a stale
  * in-flight boot aborts silently so it can never duplicate or leak a mount.
  */
+let themeListening = false;
+
 export async function bootSidebarWeather(): Promise<void> {
   const sidebar = document.getElementById('app-sidebar');
   if (!sidebar) return;
@@ -816,6 +823,10 @@ export async function bootSidebarWeather(): Promise<void> {
   if (hasScene(data) && !reducedMotion()) mountScene(sidebar, data);
   syncHoliday();
   watchMotionPreference();
+  if (!themeListening) {
+    themeListening = true;
+    window.addEventListener('soulsync:theme-changed', () => swapScene());
+  }
   refreshTimer = setInterval(() => void refreshSidebarWeather(), REFRESH_MS);
 }
 

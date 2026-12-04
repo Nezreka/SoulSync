@@ -161,7 +161,6 @@ html[data-sidebar="collapsed"] #sidebar-weather-line {
 
 :root[data-theme="light"] .sidebar-weather-scene.is-visible {
     background: none;
-    filter: invert(0.82) hue-rotate(180deg) saturate(1.4);
 }
 
 :root[data-theme="light"] #sidebar-weather-line svg,
