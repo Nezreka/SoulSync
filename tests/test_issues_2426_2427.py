@@ -1,8 +1,11 @@
 """Tests for #2426 (Metadata Date Field: DATE/ORIGINALDATE & singles) and #2427 (Whisper Lyrics)."""
 
+
 from __future__ import annotations
 
 from pathlib import Path
+
+import pytest
 
 from core import whisper_lyrics as WL
 from core.repair_jobs import album_release_year_repair as ARY
@@ -394,3 +397,48 @@ def test_repair_worker_fix_missing_lyrics_whisper_direct_2427(tmp_path, monkeypa
     )
     assert err["success"] is False
     assert err["error"] == "No vocals detected in this track."
+
+
+def _flac(tmp_path):
+    import shutil
+    import subprocess
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        pytest.skip("ffmpeg not available")
+    path = tmp_path / "t.flac"
+    subprocess.run([ffmpeg, "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+                    "anullsrc=r=44100:cl=stereo", "-t", "0.1", str(path)], check=True)
+    return path
+
+
+def test_originaldate_is_never_made_from_this_releases_date_2426(tmp_path):
+    """a 2020 remaster of a 1975 album must not claim 2020 as its original:
+    with no ORIGINALDATE in the file, none is written; DATE carries the date"""
+    from mutagen.flac import FLAC
+
+    from core.tag_writer import write_tags_to_file
+    path = _flac(tmp_path)
+    assert write_tags_to_file(str(path), {"title": "T", "year": 2020, "release_date": "2020-03-14"},
+                              embed_cover=False)["success"]
+    tags = FLAC(str(path))
+    assert "originaldate" not in tags and "originalyear" not in tags
+    assert str(tags.get("date", [""])[0]).startswith("2020")
+
+
+def test_an_existing_originaldate_gets_more_precise_in_the_same_year_2426(tmp_path):
+    from mutagen.flac import FLAC
+
+    from core.tag_writer import write_tags_to_file
+    path = _flac(tmp_path)
+    f = FLAC(str(path))
+    f["originaldate"] = "2020"
+    f.save()
+    write_tags_to_file(str(path), {"title": "T", "year": 2020, "release_date": "2020-03-14"}, embed_cover=False)
+    got = FLAC(str(path)).get("originaldate", [""])[0]
+    assert got.startswith("2020")
+    # a different year is the real original: left alone
+    f = FLAC(str(path))
+    f["originaldate"] = "1975"
+    f.save()
+    write_tags_to_file(str(path), {"title": "T", "year": 2020, "release_date": "2020-03-14"}, embed_cover=False)
+    assert FLAC(str(path)).get("originaldate", [""])[0] == "1975"

@@ -1217,13 +1217,16 @@ def _write_fields(audio, title, artist, album_artist, album, year, genre,
         date_val = _date_to_write(existing[0] if existing else None, year)
         put('date', date_val)
         written.append('year')
-        # Also populate ORIGINALDATE & ORIGINALYEAR when absent or less precise so
-        # players like Feishin/Navidrome sort recent releases (#2426).
+        # an ORIGINALDATE already in the file gets this date's precision when
+        # it's the same year (2020 -> 2020-03-14, #2426). one is never made
+        # from this release's own date: a 2020 remaster of a 1975 album would
+        # claim 2020 as its original, and the filled field would keep a right
+        # date found later out. DATE above carries the full date players read
         try:
             from core.metadata import musicbrainz_tags
             date_str = str(date_val)
             existing_orig = musicbrainz_tags.read_tag(audio, 'ORIGINALDATE', symbols)
-            if not existing_orig or (
+            if existing_orig and (
                 str(existing_orig)[:4] == date_str[:4] and len(date_str) > len(str(existing_orig))
             ):
                 musicbrainz_tags.write_tag(audio, 'ORIGINALDATE', date_str, symbols)
