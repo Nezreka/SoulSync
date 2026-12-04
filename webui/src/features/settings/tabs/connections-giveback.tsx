@@ -289,7 +289,7 @@ export function GiveBackSection({
           <>
             <Row
               label="MusicBrainz account"
-              help="Connect opens MusicBrainz. Approve SoulSync there, then paste the code it shows you here."
+              help="Connect opens MusicBrainz. Allow SoulSync there, and the page it sends you to shows a code: paste it here."
             >
               <Btn
                 small

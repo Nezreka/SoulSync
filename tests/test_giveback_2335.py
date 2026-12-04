@@ -459,7 +459,7 @@ def test_oauth_start_uses_pkce_and_the_installed_app_redirect():
     q = {k: v[0] for k, v in parse_qs(url.query).items()}
     assert f'{url.scheme}://{url.netloc}{url.path}' == 'https://musicbrainz.org/oauth2/authorize'
     assert q['response_type'] == 'code' and q['client_id'] == 'app-id'
-    assert q['redirect_uri'] == 'urn:ietf:wg:oauth:2.0:oob'
+    assert q['redirect_uri'] == 'https://www.ssync.net/musicbrainz-callback/'
     assert q['scope'] == 'submit_isrc profile'
     assert q['code_challenge_method'] == 'S256'
     verifier = cfg.values[musicbrainz_oauth.PENDING_SETTING]['verifier']
@@ -480,7 +480,7 @@ def test_oauth_finish_trades_the_code_and_keeps_the_tokens():
     assert token['url'] == 'https://musicbrainz.org/oauth2/token'
     assert token['data']['grant_type'] == 'authorization_code'
     assert token['data']['code'] == 'the-code'
-    assert token['data']['redirect_uri'] == 'urn:ietf:wg:oauth:2.0:oob'
+    assert token['data']['redirect_uri'] == 'https://www.ssync.net/musicbrainz-callback/'
     assert token['data']['code_verifier']
     assert info['headers']['Authorization'] == 'Bearer A'
     auth = cfg.values[musicbrainz_oauth.AUTH_SETTING]
