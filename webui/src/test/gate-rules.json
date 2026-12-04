@@ -1,9 +1,5 @@
 {
-  "data_prefixes": [
-    "/api/",
-    "/stream/",
-    "/auth/"
-  ],
+  "data_prefixes": ["/api/", "/stream/", "/auth/"],
   "open_get": [
     "/api/auth/oidc/available",
     "/api/auth/oidc/callback",
@@ -26,29 +22,11 @@
     "/api/profiles/verify-launch-pin"
   ],
   "page_apis": [
-    [
-      "/api/playlist-explorer",
-      "playlist-explorer"
-    ],
-    [
-      "/api/import",
-      "import"
-    ],
-    [
-      "/api/auto-import",
-      "import"
-    ],
-    [
-      "/api/listening-stats",
-      "stats"
-    ],
-    [
-      "/api/sample",
-      "sample-studio"
-    ],
-    [
-      "/api/audiobooks",
-      "audiobooks"
-    ]
+    ["/api/playlist-explorer", "playlist-explorer"],
+    ["/api/import", "import"],
+    ["/api/auto-import", "import"],
+    ["/api/listening-stats", "stats"],
+    ["/api/sample", "sample-studio"],
+    ["/api/audiobooks", "audiobooks"]
   ]
 }
