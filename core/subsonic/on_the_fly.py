@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import re
+import unicodedata
 import random
 import shutil
 import tempfile
@@ -448,7 +449,13 @@ _ODD_TAKES = ("live", "cover", "karaoke", "remix", "slowed", "sped up", "reverb"
 
 
 def _fold(text: Any) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", str(text or "").lower()).strip()
+    """lowercased words, any script: kana, kanji, hangul and cyrillic stay
+    (an a-z only fold turned a japanese title into nothing, #2437)"""
+    return re.sub(r"[\W_]+", " ", unicodedata.normalize("NFKC", str(text or "")).casefold()).strip()
+
+
+def _words(text: str) -> set:
+    return set(text.split())
 
 
 def _best_candidate(entries, title: str, artist: str, duration_ms: int) -> Optional[Dict[str, Any]]:
@@ -456,19 +463,25 @@ def _best_candidate(entries, title: str, artist: str, duration_ms: int) -> Optio
     the song's, the artist is in its title or channel, its length is within
     15s or 10% when both are known, and it isn't a live take, cover, remix or
     sped-up version unless the song itself says so"""
-    want_t, want_a = _fold(title), _fold(artist)
-    if not want_t:
-        return None
+    want_t = _fold(title)
+    # a collab's credit ("Daft Punk, Pharrell Williams") matches on any of its
+    # names: a Topic upload carries only the first (#2437)
+    names = [n for n in (_fold(x) for x in re.split(r",|&|\bfeat\.?\b|\bft\.?\b|\bx\b", str(artist or ""), flags=re.I)) if n]
     best, best_score = None, 0.0
     for e in entries:
         got_t = _fold(e.get("title"))
         where = got_t + " " + _fold(e.get("channel") or e.get("uploader"))
-        if want_t not in got_t:
+        if want_t and want_t not in got_t:
             continue
-        if want_a and want_a not in where:
+        if names and not any(n in where for n in names):
             continue
-        if any(w in got_t and w not in want_t for w in _ODD_TAKES):
+        # whole words only: "live" isn't in "oliver", "cover" isn't in "discovery"
+        title_words, want_words = _words(got_t), _words(want_t)
+        if any(w in title_words and w not in want_words for w in _ODD_TAKES if " " not in w) \
+                or any(w in got_t and w not in want_t for w in _ODD_TAKES if " " in w):
             continue
+        if not want_t and not (duration_ms and e.get("duration")):
+            continue            # nothing to go by: a title that folds to nothing needs the length
         score = 1.0
         dur = e.get("duration")
         if duration_ms and dur:

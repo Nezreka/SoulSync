@@ -142,3 +142,18 @@ def test_the_downloader_gives_up_without_a_close_match_2431(tmp_path):
     mdb = _db(tmp_path)
     row = OTF.register_track(mdb, title="Real Song", artist="Real Artist", duration_ms=200000)
     assert OTF._default_downloader(row, str(tmp_path / "cache"), ydl_factory=Nothing) is None
+
+
+def test_the_match_check_reads_any_script_collabs_and_whole_words_2437():
+    pick = OTF._best_candidate
+    assert OTF._fold("命に嫌われている。") == "命に嫌われている"
+    jp = {"title": "命に嫌われている。", "channel": "カンザキイオリ - Topic", "duration": 300}
+    assert pick([jp], "命に嫌われている。", "カンザキイオリ", 300000) is jp
+    collab = {"title": "Get Lucky", "channel": "Daft Punk - Topic", "duration": 248}
+    assert pick([collab], "Get Lucky", "Daft Punk, Pharrell Williams", 248000) is collab
+    oliver = {"title": "Life Goes On", "channel": "Oliver Tree - Topic", "duration": 162}
+    assert pick([oliver], "Life Goes On", "Oliver Tree", 162000) is oliver
+    disco = {"title": "Discovery Channel Theme", "channel": "Some Band", "duration": 180}
+    assert pick([disco], "Discovery Channel Theme", "Some Band", 180000) is disco
+    live = {"title": "One More Time (Live)", "channel": "Daft Punk", "duration": 320}
+    assert pick([live], "One More Time", "Daft Punk", 320000) is None
