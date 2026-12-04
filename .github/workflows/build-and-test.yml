@@ -5,6 +5,11 @@ on:
     branches-ignore:
       - main
       - dev
+  # the full checks on dev (or any branch) by hand: Actions > "Compile the app
+  # and run tests" > Run workflow, or `gh workflow run build-and-test.yml --ref dev`.
+  # dev's pushes only run the nightly, so this is how dev gets the web,
+  # visual and perf jobs before a release
+  workflow_dispatch:
 
 # A newer push to the same branch supersedes the running check; without this
 # every follow-up push stacks another 19-29 minute test job behind the first.
