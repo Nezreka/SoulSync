@@ -4544,6 +4544,13 @@ body[data-side="video"] .settings-group[data-svc-side="music"].svc-side-active #
 .vdl-season-inner { min-height: 0; }
 .vdl-season--open .vdl-season-body { grid-template-rows: 1fr; }
 .vdl-season-empty { padding: 12px 16px; font-size: 12.5px; color: var(--white-a40); }
+/* phones: a season's grab and search drop under its name instead of running off the
+   edge, and the list ends clear of the floating buttons so the last season can be reached (#2418) */
+@media (max-width: 720px) {
+    .vdl-season-head { flex-wrap: wrap; row-gap: 8px; }
+    .vdl-season-meta { min-width: 0; }
+    .vdl-seasons { padding-bottom: 96px; }
+}
 
 .vdl-ep { position: relative; border-top: 1px solid var(--white-a05); }
 .vdl-ep-head { display: flex; align-items: center; gap: 10px; padding: 9px 14px 9px 16px; cursor: pointer;
