@@ -382,30 +382,61 @@ def default_cache_dir(db) -> str:
     return str(cache)
 
 
-def _default_downloader(row: Dict[str, Any], cache_dir: str) -> Optional[str]:
-    """single-track download via YouTubeClient into an isolated staging dir,
-    then atomically moved into cache_dir so partial files never land in cache."""
-    from core.spotify_client import Track as SpotifyTrack
-    from core.youtube_client import YouTubeClient
+def _video_for(row: Dict[str, Any], ydl_factory) -> Optional[str]:
+    """the youtube video for this song: the one the fast start already
+    checked and chose, or the same checked search (#2434) when it hasn't run"""
+    with _stream_cache_lock:
+        hit = _stream_cache.get(int(row["id"]))
+    if hit and getattr(hit[1], "video_url", ""):
+        return hit[1].video_url
+    title, artist = str(row.get("title") or "").strip(), str(row.get("artist") or "").strip()
+    query = f"{artist} - {title}".strip(" -")
+    if not query:
+        return None
+    opts = {"quiet": True, "no_warnings": True, "noplaylist": True, "skip_download": True,
+            "extract_flat": "in_playlist", "socket_timeout": 12}
+    with ydl_factory(opts) as ydl:
+        found = ydl.extract_info(f"ytsearch5:{query}", download=False)
+    entries = [e for e in ((found or {}).get("entries") or [found]) if isinstance(e, dict)]
+    best = _best_candidate(entries, title, artist, int(row.get("duration_ms") or 0))
+    if best is None:
+        return None
+    return best.get("webpage_url") or best.get("url") or (
+        f"https://www.youtube.com/watch?v={best['id']}" if best.get("id") else None)
 
+
+def _default_downloader(row: Dict[str, Any], cache_dir: str, *, ydl_factory=None) -> Optional[str]:
+    """download this song's audio for the cache: the video the fast start
+    picked, fetched by yt-dlp into a staging dir and moved into cache_dir in
+    one step, so a partial file never lands there. it went through
+    YouTubeClient.search_and_download_best, which called the async search with
+    an argument it doesn't take and never downloaded anything (#2431)"""
+    if ydl_factory is None:
+        try:
+            import yt_dlp
+        except ImportError:
+            logger.debug("yt_dlp not installed; on-the-fly download skipped")
+            return None
+        ydl_factory = yt_dlp.YoutubeDL
     os.makedirs(cache_dir, exist_ok=True)
     stage_dir = tempfile.mkdtemp(prefix=f"otf-{row['id']}-", dir=cache_dir)
     try:
-        client = YouTubeClient(download_path=stage_dir)
-        if not client.is_available():
+        url = _video_for(row, ydl_factory)
+        if not url:
+            logger.debug("on-the-fly download: no close match for otf-%s", row.get("id"))
             return None
-        track = SpotifyTrack(
-            id=row.get("provider_id") or row.get("spotify_id") or f"otf-{row['id']}",
-            name=row.get("title") or "",
-            artists=[row.get("artist") or ""],
-            album=row.get("album") or "",
-            duration_ms=int(row.get("duration_ms") or 0),
-            popularity=0,
-        )
-        downloaded = client.search_and_download_best(track, min_confidence=0.52)
-        if not downloaded or not os.path.isfile(downloaded) or os.path.getsize(downloaded) <= 0:
+        opts = {"quiet": True, "no_warnings": True, "noplaylist": True,
+                "format": "bestaudio[ext=m4a]/bestaudio/best", "socket_timeout": 20,
+                "outtmpl": os.path.join(stage_dir, "%(id)s.%(ext)s")}
+        with ydl_factory(opts) as ydl:
+            ydl.extract_info(url, download=True)
+        files = [os.path.join(stage_dir, f) for f in os.listdir(stage_dir)
+                 if not f.endswith((".part", ".ytdl", ".tmp"))]
+        files = [f for f in files if os.path.isfile(f) and os.path.getsize(f) > 0]
+        if not files:
             return None
-        ext = os.path.splitext(downloaded)[1].lower() or ".opus"
+        downloaded = max(files, key=os.path.getsize)
+        ext = os.path.splitext(downloaded)[1].lower() or ".m4a"
         final_path = os.path.join(cache_dir, f"otf-{row['id']}{ext}")
         os.replace(downloaded, final_path)
         return final_path

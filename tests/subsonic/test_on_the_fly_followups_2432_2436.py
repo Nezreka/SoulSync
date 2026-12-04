@@ -89,3 +89,56 @@ def test_restricted_profiles_get_no_unowned_songs_2436(monkeypatch):
     monkeypatch.setattr(PS, "music_rights", lambda db, p: {"mode": "stream"})
     assert API._otf_on(SimpleNamespace(db=db, profile_id=2, hide_explicit=True)) is False
     assert API._otf_on(SimpleNamespace(db=db, profile_id=2, hide_explicit=False)) is True
+
+
+class _FakeYDL:
+    """yt-dlp stand-in: a flat search returns the entries, a download writes
+    the audio where outtmpl says"""
+    calls = []
+
+    def __init__(self, opts):
+        self.opts = opts
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def extract_info(self, target, download=False):
+        _FakeYDL.calls.append((target, download))
+        if str(target).startswith("ytsearch"):
+            return {"entries": [
+                {"id": "wrong1", "title": "Top 100 Mix", "channel": "Mixes", "duration": 7200},
+                {"id": "right1", "title": "Real Song", "channel": "Real Artist - Topic", "duration": 201},
+            ]}
+        if download:
+            import os
+            out = self.opts["outtmpl"].replace("%(id)s", "right1").replace("%(ext)s", "m4a")
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            with open(out, "wb") as f:
+                f.write(b"\x00" * 2048)
+        return {"id": "right1"}
+
+
+def test_the_default_downloader_fetches_the_checked_video_2431(tmp_path):
+    mdb = _db(tmp_path)
+    row = OTF.register_track(mdb, title="Real Song", artist="Real Artist", duration_ms=200000)
+    _FakeYDL.calls = []
+    path = OTF._default_downloader(row, str(tmp_path / "cache"), ydl_factory=_FakeYDL)
+    assert path and path.endswith(f"otf-{row['id']}.m4a")
+    import os
+    assert os.path.getsize(path) > 0
+    downloaded = [t for t, dl in _FakeYDL.calls if dl]
+    assert downloaded == ["https://www.youtube.com/watch?v=right1"]   # the match, not the first hit
+    # no staging dir is left in the cache
+    assert [p.name for p in (tmp_path / "cache").iterdir()] == [os.path.basename(path)]
+
+
+def test_the_downloader_gives_up_without_a_close_match_2431(tmp_path):
+    class Nothing(_FakeYDL):
+        def extract_info(self, target, download=False):
+            return {"entries": [{"id": "x", "title": "Unrelated", "channel": "Other", "duration": 50}]}
+    mdb = _db(tmp_path)
+    row = OTF.register_track(mdb, title="Real Song", artist="Real Artist", duration_ms=200000)
+    assert OTF._default_downloader(row, str(tmp_path / "cache"), ydl_factory=Nothing) is None
