@@ -2037,6 +2037,37 @@ export async function fetchLibraryV2TrackLyrics(trackId: number): Promise<void> 
   );
 }
 
+export interface LibraryV2GenerateLyricsResult {
+  synced?: string;
+  lrc_path?: string;
+  embedded?: boolean;
+  already_exists?: boolean;
+  source?: string;
+  model?: string;
+}
+
+/** Generate synced .lrc lyrics locally with faster-whisper and embed them (#2427). */
+export async function generateLibraryV2TrackLyrics(
+  trackId: number,
+  options: { overwrite?: boolean; model?: string; language?: string } = {},
+): Promise<LibraryV2GenerateLyricsResult> {
+  const payload = await lib2Json<Ok & LibraryV2GenerateLyricsResult>(
+    apiClient.post(`library/v2/tracks/${trackId}/generate-lyrics`, {
+      json: options,
+      timeout: 300_000,
+    }),
+    'Whisper lyrics generation failed',
+  );
+  return {
+    synced: payload.synced,
+    lrc_path: payload.lrc_path,
+    embedded: payload.embedded,
+    already_exists: payload.already_exists,
+    source: payload.source,
+    model: payload.model,
+  };
+}
+
 /** Re-query one metadata provider for one entity (legacy Enrich parity, §44).
  *  Delegates to the same per-provider worker the legacy Enhanced View's
  *  Enrich dropdown uses, then resyncs the refreshed fields onto the lib2 row. */

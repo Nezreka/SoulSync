@@ -317,14 +317,24 @@ const WRITERS: Record<string, Writer> = {
     };
   },
 
-  missing_lyrics: (finding, _d, s, verb) => ({
-    title: s.track || withoutPrefix(finding.title),
-    sub: joinSub(s.artist, s.album),
-    problem: /found on lrclib/i.test(finding.description || '')
-      ? 'No lyrics saved for this track. LRClib has them.'
-      : 'No lyrics saved for this track.',
-    fix: `${verb} saves the lyrics beside the track and inside its tags.`,
-  }),
+  missing_lyrics: (finding, d, s, verb) => {
+    const desc = finding.description || '';
+    const isWhisper =
+      d.source === 'whisper' ||
+      (!/found on lrclib/i.test(desc) && /whisper can generate/i.test(desc));
+    return {
+      title: s.track || withoutPrefix(finding.title),
+      sub: joinSub(s.artist, s.album),
+      problem: isWhisper
+        ? 'No lyrics saved for this track. Whisper can transcribe them locally.'
+        : /found on lrclib/i.test(desc)
+          ? 'No lyrics saved for this track. LRClib has them.'
+          : 'No lyrics saved for this track.',
+      fix: isWhisper
+        ? `${verb} transcribes the audio with Whisper and saves the synced lyrics beside the track and inside its tags.`
+        : `${verb} saves the lyrics beside the track and inside its tags.`,
+    };
+  },
 
   missing_cover_art: (finding, d, s, verb) => {
     const places = [

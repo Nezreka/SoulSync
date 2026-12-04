@@ -4446,6 +4446,18 @@
     "success": true,
     "units": "fahrenheit"
   },
+  "/api/library/v2/lyrics/whisper/status": {
+    "active_model": "base",
+    "available": true,
+    "enabled": false,
+    "engine": true,
+    "ffmpeg": true,
+    "installed_models": [
+      "base"
+    ],
+    "reason": "",
+    "success": true
+  },
   "/api/ytdlp/status": {
     "behind": true,
     "installed": "2026.11.01",

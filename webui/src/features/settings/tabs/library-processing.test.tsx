@@ -133,6 +133,7 @@ describe('Tags and artwork, and Import', () => {
     cards();
     fireEvent.click(input('lrclib-enabled'));
     fireEvent.click(input('lrclib-cache-player'));
+    fireEvent.click(input('whisper-lyrics-enabled'));
     fireEvent.click(input('replaygain-enabled'));
     fireEvent.change(input('duration-tolerance-seconds'), { target: { value: 'x' } });
     fireEvent.click(input('embed-qobuz'));
@@ -147,6 +148,7 @@ describe('Tags and artwork, and Import', () => {
       metadata_enhancement: {
         lrclib_enabled: false,
         lrclib_cache_player: false,
+        whisper_lyrics_enabled: true,
         'tags.quality_tag': false,
       },
       post_processing: { replaygain_enabled: true, duration_tolerance_seconds: 0 },

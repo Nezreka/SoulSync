@@ -6700,6 +6700,34 @@ class RepairWorker:
             # the finding obsolete instead of leaving it pending forever (#1143).
             return {'success': False, 'stale': True,
                     'error': f'File not found on disk: {os.path.basename(raw_path)}'}
+        if details.get('source') == 'whisper':
+            try:
+                from core import whisper_lyrics
+
+                gen = whisper_lyrics.generate_lyrics_for_file(
+                    resolved,
+                    config_manager=self._config_manager,
+                    embed=True,
+                    background=not bool(details.get('_explicit_single_fix')),
+                )
+            except Exception as e:
+                logger.error("Whisper lyrics fix failed for %s: %s", os.path.basename(raw_path), e)
+                return {'success': False, 'error': str(e)}
+            if not gen.get('success'):
+                return {
+                    'success': False,
+                    'error': gen.get('error') or 'Whisper transcription failed',
+                }
+            if native_track_id is not None:
+                self._refresh_lib2_tag_cache(details, resolved)
+            model = gen.get('model') or ''
+            suffix = f' ({model})' if model else ''
+            return {
+                'success': True,
+                'action': 'applied_lyrics',
+                'message': f'Generated synced lyrics with Whisper{suffix} (.lrc) + embedded',
+            }
+
         try:
             from core.lyrics_client import lyrics_client
             duration = details.get('duration')
