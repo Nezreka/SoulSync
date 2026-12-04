@@ -731,7 +731,9 @@ def build_download_record(item: Dict[str, Any], best: Dict[str, Any], candidates
         "quality_profile_id": item.get("quality_profile_id") or _library_profile(item),
         # a second copy's library (#2029): the import files it there and
         # judges only the copy already in that library
-        "video_library_id": item.get("video_library_id"),
+        "video_library_id": item.get("video_library_id"),        # whose wish it is: a member sees the grab of their own request on
+        # Downloads (it showed only to the admin, #2438)
+        "profile_id": item.get("profile_id"),
     }
     if transport_source == "soulseek":
         rest = [c for c in (candidates or []) if c.get("filename") != best.get("filename")]
