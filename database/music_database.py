@@ -1776,6 +1776,7 @@ class MusicDatabase:
             self._fix_profile_one_owner_rows(cursor)
             self._add_profile_settings(cursor)
             self._add_profile_sides(cursor)
+            self._add_profile_theme(cursor)
             self._add_profile_listenbrainz_support(cursor)
             self._add_profile_password_support(cursor)
             self._add_profile_recovery_support(cursor)
@@ -6346,6 +6347,31 @@ class MusicDatabase:
         if mapped:
             logger.info("permissions: %d profile(s) now follow a template, nothing they can do changed", mapped)
 
+    _VALID_THEMES = ('system', 'dark', 'light', 'dim', 'oled')
+
+    def _add_profile_theme(self, cursor):
+        """Add per-profile theme preference ('system'|'dark'|'light'|'dim'|'oled') to profiles."""
+        try:
+            cursor.execute("SELECT value FROM metadata WHERE key = 'profiles_migration_theme' LIMIT 1")
+            if cursor.fetchone():
+                return
+            try:
+                cursor.execute("ALTER TABLE profiles ADD COLUMN theme TEXT DEFAULT 'system'")
+            except sqlite3.OperationalError:
+                logger.debug("profiles.theme column already exists")
+            cursor.execute(
+                "INSERT OR REPLACE INTO metadata (key, value) VALUES ('profiles_migration_theme', '1')"
+            )
+            logger.info("Profile theme migration completed successfully")
+        except Exception as e:
+            logger.error(f"Error in profile theme migration: {e}")
+
+    @classmethod
+    def _profile_theme(cls, row, columns) -> str:
+        raw = row['theme'] if 'theme' in columns else None
+        val = str(raw or '').strip().lower()
+        return val if val in cls._VALID_THEMES else 'system'
+
     def _add_profile_sides(self, cursor):
         """Add the allowed_sides column ('music'|'video'|'both') to profiles.
 
@@ -10091,6 +10117,7 @@ class MusicDatabase:
                         'home_page': row['home_page'] if 'home_page' in columns else None,
                         'allowed_pages': json.loads(ap_raw) if ap_raw else None,
                         'allowed_sides': self._profile_sides(row, columns, bool(row['is_admin'])),
+                        'theme': self._profile_theme(row, columns),
                         'can_download': bool(row['can_download']) if 'can_download' in columns else True,
                         'has_listenbrainz': row['listenbrainz_token'] is not None if 'listenbrainz_token' in columns else False,
                         'listenbrainz_username': row['listenbrainz_username'] if 'listenbrainz_username' in columns else None,
@@ -10131,6 +10158,7 @@ class MusicDatabase:
                         'home_page': row['home_page'] if 'home_page' in columns else None,
                         'allowed_pages': json.loads(ap_raw) if ap_raw else None,
                         'allowed_sides': self._profile_sides(row, columns, bool(row['is_admin'])),
+                        'theme': self._profile_theme(row, columns),
                         'can_download': bool(row['can_download']) if 'can_download' in columns else True,
                         'has_listenbrainz': row['listenbrainz_token'] is not None if 'listenbrainz_token' in columns else False,
                         'listenbrainz_username': row['listenbrainz_username'] if 'listenbrainz_username' in columns else None,
@@ -10207,8 +10235,11 @@ class MusicDatabase:
     def update_profile(self, profile_id: int, **kwargs) -> bool:
         """Update profile fields. Accepts: name, avatar_color, avatar_url, pin_hash, is_admin, home_page, allowed_pages, can_download."""
         allowed = {'name', 'avatar_color', 'avatar_url', 'pin_hash', 'is_admin', 'home_page', 'allowed_pages', 'can_download', 'allowed_sides',
-                   'request_limit', 'request_limit_days', 'hide_explicit', 'max_rating', 'disabled'}
+                   'request_limit', 'request_limit_days', 'hide_explicit', 'max_rating', 'disabled', 'theme'}
         updates = {k: v for k, v in kwargs.items() if k in allowed}
+        if 'theme' in updates:
+            tv = str(updates['theme'] or '').strip().lower()
+            updates['theme'] = tv if tv in self._VALID_THEMES else 'system'
         # Serialize allowed_pages list to JSON string for storage
         if 'allowed_pages' in updates:
             v = updates['allowed_pages']

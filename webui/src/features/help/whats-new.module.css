@@ -4,16 +4,16 @@
   position: relative;
   padding: 16px;
   overflow: hidden;
-  border: 1px solid var(--white-a06);
+  border: 1px solid var(--line-a06);
   border-radius: var(--radius-card);
   background:
     radial-gradient(120% 160% at 100% 0%, rgba(var(--accent-rgb), 0.18), transparent 60%),
-    var(--white-a03);
+    var(--elev-a03);
 }
 
 .version {
   margin: 0;
-  color: var(--accent);
+  color: var(--accent-ink);
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -30,7 +30,7 @@
 
 .lede {
   margin: 0;
-  color: var(--white-a65);
+  color: var(--fg-a65);
   font-size: 13px;
 }
 
@@ -43,7 +43,7 @@
 .item {
   margin-left: 6px;
   padding: 12px 2px 12px 14px;
-  border-left: 2px solid var(--white-a08);
+  border-left: 2px solid var(--line-a08);
 }
 
 .item[data-new] {
@@ -51,7 +51,7 @@
 }
 
 .item[data-earlier] {
-  color: var(--white-a70);
+  color: var(--fg-a70);
 }
 
 .itemTitle {
@@ -63,7 +63,7 @@
 
 .itemDesc {
   margin: 3px 0 0;
-  color: var(--white-a65);
+  color: var(--fg-a65);
   font-size: 12.5px;
 }
 
@@ -76,14 +76,14 @@
   padding: 0;
   border: 0;
   background: none;
-  color: var(--accent);
+  color: var(--accent-ink);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
 }
 
 .showMe:hover {
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
   text-decoration: underline;
   text-underline-offset: 3px;
 }

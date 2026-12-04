@@ -51,7 +51,7 @@
   height: 3px;
   overflow: hidden;
   border-radius: var(--radius-pill);
-  background: var(--white-a10);
+  background: var(--elev-a10);
 }
 
 .fill {
@@ -64,7 +64,7 @@
 
 .meter[data-completion='unchecked'] .fill,
 .meter[data-completion='unknown'] .fill {
-  background: var(--white-a35);
+  background: var(--elev-a35);
 }
 
 .missing,
@@ -122,7 +122,7 @@
 .card .counts,
 .card .state,
 .card .missing {
-  text-shadow: 0 1px 4px var(--black-a80);
+  text-shadow: 0 1px 4px var(--tshadow-a80);
 }
 
 /* room under the name for the meter */
@@ -178,9 +178,9 @@
   gap: 3px;
   min-width: 0;
   padding: 12px 14px;
-  border: 1px solid var(--white-a07);
+  border: 1px solid var(--line-a07);
   border-radius: var(--radius-md);
-  background: var(--white-a03);
+  background: var(--elev-a03);
   color: inherit;
   font: inherit;
   text-align: left;
@@ -194,8 +194,8 @@ button.stat {
 }
 
 button.stat:hover {
-  border-color: var(--white-a14);
-  background: var(--white-a06);
+  border-color: var(--line-a14);
+  background: var(--elev-a06);
 }
 
 button.stat:focus-visible {

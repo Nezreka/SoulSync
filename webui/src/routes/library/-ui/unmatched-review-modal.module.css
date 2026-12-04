@@ -18,10 +18,10 @@
   width: min(820px, 100%);
   max-height: calc(100vh - 48px);
   overflow: hidden;
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   border-radius: var(--radius-sheet);
   background: var(--bg-raised);
-  box-shadow: 0 40px 100px var(--black-a60);
+  box-shadow: 0 40px 100px var(--shadow-a60);
   color: var(--text-bright);
 }
 
@@ -61,7 +61,7 @@
   height: 34px;
   border: 0;
   border-radius: var(--radius-circle);
-  background: var(--white-a05);
+  background: var(--elev-a05);
   color: var(--text-2);
   font-size: 20px;
   line-height: 1;
@@ -70,7 +70,7 @@
 
 .close:hover,
 .close:focus-visible {
-  background: var(--white-a10);
+  background: var(--elev-a10);
   color: var(--text-1);
 }
 
@@ -89,7 +89,7 @@
   height: 3px;
   overflow: hidden;
   border-radius: var(--radius-pill);
-  background: var(--white-a08);
+  background: var(--elev-a08);
 }
 
 .progressFill {
@@ -104,7 +104,7 @@
   flex: 1;
   min-height: 140px;
   overflow-y: auto;
-  border-top: 1px solid var(--white-a07);
+  border-top: 1px solid var(--line-a07);
 }
 
 .state {
@@ -132,7 +132,7 @@
 }
 
 .row + .row {
-  border-top: 1px solid var(--white-a05);
+  border-top: 1px solid var(--line-a05);
 }
 
 /* the file */
@@ -149,7 +149,7 @@
   height: 36px;
   border: 0;
   border-radius: var(--radius-circle);
-  background: var(--white-a08);
+  background: var(--elev-a08);
   color: var(--text-1);
   cursor: pointer;
   place-items: center;
@@ -193,9 +193,9 @@
   gap: 14px;
   margin-left: 50px;
   padding: 14px;
-  border: 1px solid var(--white-a07);
+  border: 1px solid var(--line-a07);
   border-radius: var(--radius-lg);
-  background: var(--white-a03);
+  background: var(--elev-a03);
 }
 
 .panel p {
@@ -303,9 +303,9 @@
   width: 56px;
   height: 56px;
   border-radius: var(--radius-md);
-  background: var(--white-a06);
+  background: var(--elev-a06);
   object-fit: cover;
-  box-shadow: 0 6px 18px var(--black-a40);
+  box-shadow: 0 6px 18px var(--shadow-a40);
   place-items: center;
 }
 
@@ -354,7 +354,7 @@
 .reasons li {
   padding: 2px 8px;
   border-radius: var(--radius-pill);
-  background: var(--white-a06);
+  background: var(--elev-a06);
   color: var(--text-3);
   font-size: 11.5px;
 }
@@ -401,7 +401,7 @@
   gap: 2px;
   margin: 0;
   padding: 10px 0 0;
-  border-top: 1px solid var(--white-a06);
+  border-top: 1px solid var(--line-a06);
   list-style: none;
 }
 
@@ -460,14 +460,14 @@
 }
 
 .secondary {
-  border: 1px solid var(--white-a14);
-  background: var(--white-a05);
+  border: 1px solid var(--line-a14);
+  background: var(--elev-a05);
   color: var(--text-1);
 }
 
 .secondary:hover,
 .secondary:focus-visible {
-  background: var(--white-a10);
+  background: var(--elev-a10);
 }
 
 .ghost {
@@ -478,7 +478,7 @@
 
 .ghost:hover,
 .ghost:focus-visible {
-  background: var(--white-a06);
+  background: var(--elev-a06);
   color: var(--text-1);
 }
 

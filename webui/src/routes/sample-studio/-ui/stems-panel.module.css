@@ -4,8 +4,8 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: #141311;
-  border-top: 1px solid #26241f;
+  background: rgb(var(--d-141311-rgb));
+  border-top: 1px solid rgb(var(--d-26241f-rgb));
   flex: none;
   max-height: 46%;
   overflow: hidden;
@@ -21,7 +21,7 @@
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: #8a877f;
-  border-bottom: 1px solid #26241f;
+  border-bottom: 1px solid rgb(var(--d-26241f-rgb));
   flex: none;
 }
 
@@ -46,7 +46,7 @@
   padding: 8px 16px;
   border: 1px solid var(--gold);
   border-radius: var(--radius-md);
-  background: #2a2417;
+  background: rgb(var(--d-2a2417-rgb));
   color: var(--gold);
   font-size: 13px;
   font-weight: 600;
@@ -54,7 +54,7 @@
 }
 
 .primary:hover {
-  background: #352d1b;
+  background: rgb(var(--d-352d1b-rgb));
 }
 
 .ghost {
@@ -81,7 +81,7 @@
 
 .spinner {
   flex: none;
-  border-color: #2c2a25;
+  border-color: rgb(var(--d-2c2a25-rgb));
   border-top-color: var(--gold);
   animation-duration: 0.9s;
 }
@@ -91,9 +91,9 @@
   flex-direction: column;
   gap: 8px;
   padding: 10px;
-  border: 1px solid #4a2c2c;
+  border: 1px solid rgb(var(--d-4a2c2c-rgb));
   border-radius: var(--radius-md);
-  background: #221616;
+  background: rgb(var(--d-221616-rgb));
 }
 
 .errorTitle {
@@ -133,7 +133,7 @@
 }
 
 .playAll:hover {
-  background: #2a2417;
+  background: rgb(var(--d-2a2417-rgb));
 }
 
 .stemList {
@@ -151,14 +151,14 @@
   justify-content: space-between;
   gap: 8px;
   padding: 8px 10px;
-  border: 1px solid #2c2a25;
+  border: 1px solid rgb(var(--d-2c2a25-rgb));
   border-radius: var(--radius-md);
-  background: #1a1916;
+  background: rgb(var(--d-1a1916-rgb));
 }
 
 .stemRow.selected {
   border-color: var(--gold);
-  background: #211d12;
+  background: rgb(var(--d-211d12-rgb));
 }
 
 .stemName {
@@ -190,7 +190,7 @@
 .mini {
   width: 28px;
   height: 28px;
-  border: 1px solid #2c2a25;
+  border: 1px solid rgb(var(--d-2c2a25-rgb));
   border-radius: var(--radius-sm);
   background: none;
   color: #8a877f;
@@ -211,13 +211,13 @@
 .soloOn {
   border-color: var(--gold);
   color: var(--gold);
-  background: #2a2417;
+  background: rgb(var(--d-2a2417-rgb));
 }
 
 .muteOn {
   border-color: #e89090;
   color: #e89090;
-  background: #221616;
+  background: rgb(var(--d-221616-rgb));
 }
 
 /* Shown instead of the "Separate stems" button when torch/demucs isn't
@@ -234,7 +234,7 @@
   margin: 0;
   padding: 8px 10px;
   border-radius: var(--radius-sm);
-  background: #0f0e0c;
+  background: rgb(var(--d-0f0e0c-rgb));
   color: #b9b5aa;
   font-size: 11px;
   line-height: 1.6;

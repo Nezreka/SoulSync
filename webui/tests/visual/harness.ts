@@ -59,6 +59,7 @@ export function renderIndex() {
     initial_accent_rgb: '29, 185, 84',
     initial_accent_light_rgb: '42, 255, 116',
     initial_accent_neon_rgb: '133, 255, 178',
+    initial_accent_on_light_rgb: '21, 128, 61',
     'initial_particles_enabled | tojson': 'false',
     'initial_worker_orbs_enabled | tojson': 'false',
     'initial_reduce_effects | tojson': 'false',

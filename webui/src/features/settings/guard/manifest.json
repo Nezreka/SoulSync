@@ -8388,6 +8388,24 @@
       "asked": "guard-probe",
       "shows": ["m3u_export.rewrite_to"]
     },
+    "#profile-theme-picker": {
+      "sel": "#profile-theme-picker",
+      "kind": "radiogroup",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "system",
+      "to": "light",
+      "saves": {
+        "requests": [
+          {
+            "method": "PUT",
+            "url": "/api/profiles/current/theme",
+            "body": "{\"theme\":\"light\"}"
+          }
+        ]
+      },
+      "asked": "light"
+    },
     "#accent-preset": {
       "sel": "#accent-preset",
       "kind": "radiogroup",
@@ -15818,7 +15836,42 @@
     "#stg-view-appearance-all \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-view-appearance-all",
-      "count": 9,
+      "count": 10,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#profile-theme-picker \"System\"": {
+      "label": "System",
+      "anchor": "profile-theme-picker",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#profile-theme-picker \"Light\"": {
+      "label": "Light",
+      "anchor": "profile-theme-picker",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#profile-theme-picker \"Dim\"": {
+      "label": "Dim",
+      "anchor": "profile-theme-picker",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#profile-theme-picker \"Dark\"": {
+      "label": "Dark",
+      "anchor": "profile-theme-picker",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#profile-theme-picker \"OLED\"": {
+      "label": "OLED",
+      "anchor": "profile-theme-picker",
+      "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
     },

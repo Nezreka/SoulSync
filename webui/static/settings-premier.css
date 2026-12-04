@@ -1,7 +1,7 @@
 /* Settings: one category bar within the application's existing navigation. */
 #settings-page {
     --stg-text-secondary: #a9b0bf;
-    --stg-surface: rgba(22, 27, 38, .72);
+    --stg-surface: rgba(var(--d-161b26-rgb), 0.72);
 }
 #settings-page .settings-header-compact { display: none; }
 #settings-page .page-shell { max-width: 100%; padding: 0; }
@@ -16,7 +16,7 @@
 #settings-page .stg-tabbar {
     display: flex !important; flex-direction: row !important; flex-wrap: nowrap !important; gap: 4px !important;
     width: 100%; overflow-x: auto; background: transparent !important;
-    border: 0; border-bottom: 1px solid var(--white-a09); border-radius: 0 !important;
+    border: 0; border-bottom: 1px solid var(--line-a09); border-radius: 0 !important;
     padding: 0 !important; margin: 0 !important; box-shadow: none !important;
     scrollbar-width: thin;
 }
@@ -43,14 +43,14 @@
 #settings-page .save-button[data-state="idle"],
 #settings-page .save-button[data-state="saved"],
 #settings-page .save-button[data-state="saving"] {
-    background: transparent; border-color: var(--white-a10); color: var(--white-a65); font-weight: 600;
+    background: transparent; border-color: var(--line-a10); color: var(--fg-a65); font-weight: 600;
 }
 #settings-page .save-button[data-state="rest"]:hover,
 #settings-page .save-button[data-state="idle"]:hover,
-#settings-page .save-button[data-state="saved"]:hover { border-color: var(--white-a20); color: var(--white-a90); }
+#settings-page .save-button[data-state="saved"]:hover { border-color: var(--line-a20); color: var(--fg-a90); }
 #settings-page .save-button[data-state="rest"] .save-state-icon,
 #settings-page .save-button[data-state="idle"] .save-state-icon,
-#settings-page .save-button[data-state="saved"] .save-state-icon { color: var(--accent); }
+#settings-page .save-button[data-state="saved"] .save-state-icon { color: var(--accent-ink); }
 #settings-page .save-button[data-state="saving"] { cursor: progress; }
 #settings-page .save-button[data-state="saving"] .save-state-icon,
 #settings-page .save-button[data-state="pending"] .save-state-icon { display: none; }
@@ -68,13 +68,13 @@ body:not([data-side="video"]) #settings-page .save-button[data-state="rest"] { d
 #settings-page .settings-left-column { min-width: 0; width: 100%; display: flex; flex-direction: column; gap: 18px; }
 #settings-page .settings-left-column[style*="display: none"] { display: none !important; }
 #settings-page .settings-group {
-    background: var(--stg-surface) !important; border: 1px solid var(--white-a09) !important;
+    background: var(--stg-surface) !important; border: 1px solid var(--line-a09) !important;
     border-radius: var(--radius-card) !important; padding: 22px 24px !important; margin-bottom: 0 !important;
     box-shadow: none !important; backdrop-filter: none !important;
 }
-#settings-page .settings-group > h3 { font-size: 16px; font-weight: 650; margin: 0 0 18px; padding-bottom: 14px; border-bottom: 1px solid var(--white-a09); }
+#settings-page .settings-group > h3 { font-size: 16px; font-weight: 650; margin: 0 0 18px; padding-bottom: 14px; border-bottom: 1px solid var(--line-a09); }
 #settings-page .settings-section-header {
-    border: 1px solid var(--white-a09); border-radius: var(--radius-lg); padding: 16px 18px;
+    border: 1px solid var(--line-a09); border-radius: var(--radius-lg); padding: 16px 18px;
     background: var(--stg-surface); margin-bottom: 0; box-shadow: none;
 }
 #settings-page .settings-section-header:hover { border-color: rgba(var(--accent-rgb),.35); }
@@ -91,7 +91,7 @@ body:not([data-side="video"]) #settings-page .save-button[data-state="rest"] { d
 #settings-page input[type="text"]:where(:not([data-ui] *)), #settings-page input[type="password"]:where(:not([data-ui] *)),
 #settings-page input[type="number"]:where(:not([data-ui] *)), #settings-page select:where(:not([data-ui] *)), #settings-page textarea:where(:not([data-ui] *)) {
     box-sizing: border-box; max-width: 100%; border-radius: var(--radius-md);
-    border: 1px solid var(--white-a14); background-color: rgba(0,0,0,.18);
+    border: 1px solid var(--line-a14); background-color: var(--well-a18);
     color: var(--text-bright); padding: 10px 12px; font: inherit; font-size: 13px;
 }
 /* #1822: each setting says what it does, the "i" holds the rest */
@@ -107,10 +107,10 @@ body:not([data-side="video"]) #settings-page .save-button[data-state="rest"] { d
 #settings-page .path-preview-scenarios[hidden] { display: none; }
 #settings-page .path-preview-scenarios-label { font-size: 12px; color: var(--stg-text-secondary); margin-right: 4px; }
 #settings-page .path-preview-scenarios button {
-    padding: 5px 11px; border-radius: 999px; border: 1px solid var(--white-a12); background: transparent;
+    padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line-a12); background: transparent;
     color: var(--stg-text-secondary); font: inherit; font-size: 12px; cursor: pointer;
 }
-#settings-page .path-preview-scenarios button:hover { color: var(--text-bright); border-color: var(--white-a20); }
+#settings-page .path-preview-scenarios button:hover { color: var(--text-bright); border-color: var(--line-a20); }
 #settings-page .path-preview-scenarios button[aria-checked="true"] {
     color: var(--text-bright); border-color: rgba(var(--accent-rgb), .6); background: rgba(var(--accent-rgb), .14);
 }
@@ -122,12 +122,12 @@ body:not([data-side="video"]) #settings-page .save-button[data-state="rest"] { d
 #settings-page .path-preview-row + .path-preview-row { margin-top: 6px; }
 #settings-page .path-preview-path {
     min-width: 0; max-width: 100%; overflow-wrap: anywhere; padding: 6px 10px; border-radius: var(--radius-md);
-    background: rgba(0,0,0,.22); border: 1px solid var(--white-a08);
+    background: var(--well-a22); border: 1px solid var(--line-a08);
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.5;
 }
 #settings-page .path-preview-folder { color: var(--stg-text-secondary); }
 #settings-page .path-preview-file { color: var(--text-bright); }
-#settings-page .path-preview-sep { color: var(--white-a25); margin: 0 1px; }
+#settings-page .path-preview-sep { color: var(--fg-a25); margin: 0 1px; }
 #settings-page .path-preview-note { font-size: 11px; color: var(--stg-text-secondary); }
 #settings-page .path-preview-error { font-size: 12px; color: #f0a08f; }
 #settings-page input[type="checkbox"] { accent-color: var(--accent); }
@@ -135,10 +135,10 @@ body:not([data-side="video"]) #settings-page .save-button[data-state="rest"] { d
 #settings-page select:focus-visible:where(:not([data-ui] *)), #settings-page textarea:focus-visible:where(:not([data-ui] *)) {
     outline: 2px solid var(--accent) !important; outline-offset: 3px;
 }
-#settings-page .stg-search-results { margin-bottom: 18px; padding: 8px; border: 1px solid var(--white-a09); border-radius: var(--radius-lg); background: var(--stg-surface); }
+#settings-page .stg-search-results { margin-bottom: 18px; padding: 8px; border: 1px solid var(--line-a09); border-radius: var(--radius-lg); background: var(--stg-surface); }
 #settings-page .stg-search-results[hidden] { display: none; }
 #settings-page .stg-search-results button { display: block; width: 100%; text-align: left; padding: 12px; border: 0; border-radius: 7px; background: transparent; color: var(--text-bright); cursor: pointer; font: inherit; font-size: 13px; }
-#settings-page .stg-search-results button:hover { background: var(--white-a06); }
+#settings-page .stg-search-results button:hover { background: var(--elev-a06); }
 #settings-page .stg-search-results p { padding: 8px 12px; margin: 0; color: var(--stg-text-secondary); font-size: 13px; }
 #settings-page .stg-search-target { outline: 2px solid rgba(var(--accent-rgb),.55); outline-offset: 5px; scroll-margin-top: 30px; }
 @media (max-width: 900px) {
@@ -180,5 +180,5 @@ body[data-side="video"] #settings-page [data-ui] :is(#navidrome-toggle, #soulsyn
 #audiobook-routes-list .abr-row { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
 #audiobook-routes-list .abr-row > span { flex: 1; }
 #audiobook-routes-list .abr-remove { padding: 8px 12px; color: #ef5350; border-color: rgba(239, 83, 80, 0.3); }
-#audiobook-routes-list .abr-empty { color: rgba(255, 255, 255, 0.45); font-size: 0.85em; padding: 4px 0; }
+#audiobook-routes-list .abr-empty { color: var(--fg-a45); font-size: 0.85em; padding: 4px 0; }
 

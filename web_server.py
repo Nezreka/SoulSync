@@ -539,6 +539,22 @@ def _request_is_firefox() -> bool:
         return False
 
 
+def _accent_on_light_rgb(hue, saturation, lightness):
+    """Darken the accent at the same hue until it hits WCAG AA 4.5:1 on white."""
+    def _lin(c):
+        v = c / 255.0
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+
+    l_step = min(lightness, 0.6)
+    while l_step > 0.05:
+        rgb = _hsl_to_rgb(hue, saturation, l_step)
+        lum = 0.2126 * _lin(rgb[0]) + 0.7152 * _lin(rgb[1]) + 0.0722 * _lin(rgb[2])
+        if 1.05 / (lum + 0.05) >= 4.5:
+            return rgb
+        l_step -= 0.01
+    return (17, 20, 27)
+
+
 def _initial_appearance_context():
     preset = config_manager.get('ui_appearance.accent_preset', '#1db954')
     custom = config_manager.get('ui_appearance.accent_color', '#1db954')
@@ -558,11 +574,13 @@ def _initial_appearance_context():
     hue, saturation, lightness = _rgb_to_hsl(r, g, b)
     light = _hsl_to_rgb(hue, saturation, min(lightness + 0.16, 0.95))
     neon = _hsl_to_rgb(hue, min(saturation + 0.1, 1.0), min(lightness + 0.30, 0.95))
+    on_light = _accent_on_light_rgb(hue, saturation, lightness)
     return {
         'initial_accent_color': accent,
         'initial_accent_rgb': f'{r}, {g}, {b}',
         'initial_accent_light_rgb': f'{light[0]}, {light[1]}, {light[2]}',
         'initial_accent_neon_rgb': f'{neon[0]}, {neon[1]}, {neon[2]}',
+        'initial_accent_on_light_rgb': f'{on_light[0]}, {on_light[1]}, {on_light[2]}',
         'initial_particles_enabled': particles_enabled,
         'initial_worker_orbs_enabled': worker_orbs_enabled,
         'initial_reduce_effects': reduce_effects,

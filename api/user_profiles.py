@@ -612,6 +612,11 @@ def update_profile(profile_id):
             kwargs['avatar_color'] = data['avatar_color']
         if 'avatar_url' in data:
             kwargs['avatar_url'] = data['avatar_url'] or None
+        if 'theme' in data:
+            tv = str(data['theme'] or '').strip().lower()
+            if tv not in ('system', 'dark', 'light', 'dim', 'oled'):
+                return jsonify({'success': False, 'error': 'Invalid theme'}), 400
+            kwargs['theme'] = tv
         if 'is_admin' in data and current['is_admin'] and data['is_admin'] \
                 and not (database.get_profile(profile_id) or {}).get('is_admin'):
             # making someone an admin is the biggest change there is: confirm it's you
@@ -946,6 +951,28 @@ def get_current_profile():
         })
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
+
+
+@bp.route('/api/profiles/current/theme', methods=['PUT'])
+@self_only
+def set_current_profile_theme():
+    """Save the active profile's theme preference ('system'|'dark'|'light'|'dim'|'oled')."""
+    try:
+        pid = get_current_profile_id()
+        if not pid:
+            return jsonify({'success': False, 'error': 'No profile selected'}), 401
+        data = request.get_json(silent=True) or {}
+        theme = str(data.get('theme') or '').strip().lower()
+        if theme not in ('system', 'dark', 'light', 'dim', 'oled'):
+            return jsonify({'success': False, 'error': 'Invalid theme'}), 400
+        database = get_database()
+        ok = database.update_profile(int(pid), theme=theme)
+        if not ok:
+            return jsonify({'success': False, 'error': 'Profile not found'}), 404
+        return jsonify({'success': True, 'theme': theme})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
 
 @bp.route('/api/profiles/verify-launch-pin', methods=['POST'])
 @public

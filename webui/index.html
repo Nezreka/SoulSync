@@ -115,6 +115,24 @@
         window.SOULSYNC_BOOT_PROFILE = {{ boot_profile | tojson }};
         (function (p) {
             if (!p || !(p.is_admin || String(p.id) === '1')) document.documentElement.classList.add('nav-pending');
+            try {
+                var valid = { system: 1, dark: 1, light: 1, dim: 1, oled: 1 };
+                var existing = document.documentElement.dataset.theme;
+                var pref = (p && typeof p.theme === 'string' && valid[p.theme]) ? p.theme : null;
+                if (!pref && existing && valid[existing]) {
+                    pref = document.documentElement.dataset.themePref || existing;
+                } else if (!pref) {
+                    var stored = localStorage.getItem('soulsync-theme');
+                    pref = (stored && valid[stored]) ? stored : 'system';
+                } else {
+                    localStorage.setItem('soulsync-theme', pref);
+                }
+                var resolved = pref === 'system'
+                    ? (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+                    : pref;
+                document.documentElement.dataset.theme = resolved;
+                document.documentElement.dataset.themePref = pref;
+            } catch (e) { /* storage blocked: default dark */ }
         })(window.SOULSYNC_BOOT_PROFILE);
     </script>
     <!-- Starts the page's first api calls now, while the stylesheets and
@@ -168,11 +186,16 @@
             --accent-rgb: {{ initial_accent_rgb }};
             --accent-light-rgb: {{ initial_accent_light_rgb }};
             --accent-neon-rgb: {{ initial_accent_neon_rgb }};
+            --accent-on-light-rgb: {{ initial_accent_on_light_rgb }};
         }
     </style>
     <style id="soulsync-player-boot">
         html.ss-player-boot,
         html.ss-player-boot body { background: #000000 !important; }
+        html.ss-player-boot[data-theme="light"],
+        html.ss-player-boot[data-theme="light"] body { background: #f2f3f5 !important; }
+        html.ss-player-boot[data-theme="dim"],
+        html.ss-player-boot[data-theme="dim"] body { background: #1b1f29 !important; }
         /* opacity, not visibility: a child can set itself visible again (the
            manager's nav does), but nothing inside can undo its parent's opacity.
            the profile layers (a pin pad, a forgotten pin) open over the picker

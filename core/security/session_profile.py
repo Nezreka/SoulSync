@@ -150,7 +150,7 @@ __all__ = ['resolve_session_profile', 'no_profile_request_is_blocked', 'is_open_
 # what the page shell needs to draw the sidebar before the profile fetch
 # lands (#2156). nothing secret: the same fields /api/profiles/current hands
 # this session anyway.
-_BOOT_PROFILE_FIELDS = ('id', 'is_admin', 'allowed_pages', 'allowed_sides', 'can_download', 'home_page')
+_BOOT_PROFILE_FIELDS = ('id', 'is_admin', 'allowed_pages', 'allowed_sides', 'can_download', 'home_page', 'theme')
 
 
 # the permissions webui/static/early-data.js checks before it asks for a
@@ -183,6 +183,7 @@ def boot_profile(profile_id, get_profile, can=None) -> Optional[dict]:
     out = {k: profile.get(k) for k in _BOOT_PROFILE_FIELDS}
     out['is_admin'] = bool(out['is_admin'])
     out['can_download'] = out['can_download'] is not False and out['can_download'] != 0
+    out['theme'] = out.get('theme') or 'system'
     if can is not None:
         granted = {}
         for perm in EARLY_DATA_PERMISSIONS:

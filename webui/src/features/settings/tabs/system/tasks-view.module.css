@@ -26,7 +26,7 @@
 
 .side {
   padding: 1px 7px;
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   border-radius: var(--radius-pill);
   color: var(--text-3);
   font-size: 11px;

@@ -12,7 +12,7 @@
   border-radius: var(--radius-card);
   background:
     radial-gradient(120% 140% at 0% 0%, rgba(var(--tone-rgb), 0.11), transparent 55%),
-    var(--white-a03);
+    var(--elev-a03);
 }
 
 .hero[data-tone='ok'] {
@@ -78,7 +78,7 @@
 }
 
 .eyebrow {
-  color: var(--white-a50);
+  color: var(--fg-a50);
   font-size: 11.5px;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -97,7 +97,7 @@
 .words {
   max-width: 70ch;
   margin: 2px 0 0;
-  color: var(--white-a75);
+  color: var(--fg-a75);
   font-size: 13px;
   line-height: 1.55;
 }
@@ -144,11 +144,11 @@
   gap: 12px;
   align-items: baseline;
   padding: 8px 0;
-  border-top: 1px solid var(--white-a06);
+  border-top: 1px solid var(--line-a06);
 }
 
 .factLabel {
-  color: var(--white-a50);
+  color: var(--fg-a50);
   font-size: 12.5px;
 }
 

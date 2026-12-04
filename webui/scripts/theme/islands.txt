@@ -1,0 +1,4 @@
+# prototype: selectors whose content sits on artwork and keeps the dark tokens in
+# every theme. production: a data-tone="dark" attribute on these elements instead.
+.library-artist-card
+.dsc-quick-tile--flow

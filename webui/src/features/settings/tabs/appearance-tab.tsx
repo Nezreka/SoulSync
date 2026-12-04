@@ -15,6 +15,7 @@
 import { type KeyboardEvent, useEffect, useReducer, useRef, useState } from 'react';
 
 import { useFeaturesLocked } from '@/platform/features';
+import { THEME_OPTIONS, type ThemePreference, useThemePreference } from '@/platform/theme';
 
 import type { SettingsTabProps } from '../host';
 import type { SettingsStore } from '../settings-store';
@@ -374,11 +375,71 @@ function AccentSwatches({
   );
 }
 
+function ThemeSwatches({
+  value,
+  onPick,
+}: {
+  value: ThemePreference;
+  onPick: (value: ThemePreference) => void;
+}) {
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const step =
+      event.key === 'ArrowRight' || event.key === 'ArrowDown'
+        ? 1
+        : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
+          ? -1
+          : 0;
+    if (!step) return;
+    event.preventDefault();
+    const at = THEME_OPTIONS.findIndex((o) => o.value === value);
+    const next = THEME_OPTIONS[(at + step + THEME_OPTIONS.length) % THEME_OPTIONS.length];
+    onPick(next.value);
+    event.currentTarget
+      .querySelector<HTMLElement>(`[data-value="${CSS.escape(next.value)}"]`)
+      ?.focus();
+  };
+  return (
+    <div
+      id="profile-theme-picker"
+      className={s.themeGrid}
+      role="radiogroup"
+      aria-label="Theme"
+      data-value={value}
+      onKeyDown={onKeyDown}
+    >
+      {THEME_OPTIONS.map((option) => {
+        const on = option.value === value;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            title={option.hint}
+            tabIndex={on ? 0 : -1}
+            data-value={option.value}
+            data-theme-opt={option.value}
+            className={s.themeOpt}
+            onClick={() => onPick(option.value)}
+          >
+            <span className={s.themeChip} data-chip={option.value} aria-hidden="true" />
+            <span>{option.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function LookCard({ store }: { store: SettingsStore }) {
   const { state } = useValues(store);
   const values = resolveAppearance(state.settings);
+  const [theme, setTheme] = useThemePreference();
   const changed = (key: string) => useChanged(store, 'ui_appearance', key); // eslint-disable-line react-hooks/rules-of-hooks
 
+  const pickTheme = (next: ThemePreference) => {
+    void setTheme(next);
+  };
   const pickPreset = (preset: string) => {
     window.applyAccentColor?.(preset === 'custom' ? values.custom : preset);
     store.set('ui_appearance', 'accent_preset', preset);
@@ -389,7 +450,17 @@ function LookCard({ store }: { store: SettingsStore }) {
   };
 
   return (
-    <Card title="Look" hint="The color of the app and what plays on the sidebar">
+    <Card
+      title="Look"
+      hint="Your profile's theme, the app's accent color, and the sidebar visualizer"
+    >
+      <Row
+        field
+        label="Theme"
+        help="Saved per profile and followed by the player too. System switches automatically with your device."
+      >
+        <ThemeSwatches value={theme} onPick={pickTheme} />
+      </Row>
       <Row
         field
         label="Accent color"

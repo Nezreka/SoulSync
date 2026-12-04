@@ -16,7 +16,7 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-xl);
   background: var(--sa-sheet);
-  box-shadow: 0 24px 80px var(--black-a60);
+  box-shadow: 0 24px 80px var(--shadow-a60);
   color: var(--text-1);
   font-style: normal;
   text-align: left;
@@ -92,7 +92,7 @@
   font-weight: 700;
   letter-spacing: 0.7px;
   text-transform: uppercase;
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
 }
 
 .slotTitle {
@@ -157,7 +157,7 @@
   gap: 12px;
   min-width: 0;
   padding: 10px 12px;
-  border: 1px solid var(--white-a05);
+  border: 1px solid var(--line-a05);
   border-radius: var(--radius-control);
   background: var(--surface-1);
   cursor: pointer;
@@ -182,7 +182,7 @@
   flex: 0 0 auto;
   width: 15px;
   height: 15px;
-  border: 1px solid var(--white-a30);
+  border: 1px solid var(--line-a30);
   border-radius: var(--radius-circle);
 }
 
@@ -365,7 +365,7 @@
   padding: 0;
   border: 0;
   background: none;
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
   font: inherit;
   font-size: 12px;
   cursor: pointer;
@@ -413,7 +413,7 @@
 
 .tabActive {
   background: rgba(var(--accent-rgb), 0.16);
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
 }
 
 .crumbs {
@@ -476,7 +476,7 @@
   gap: 6px;
   min-width: 0;
   padding: 12px;
-  border: 1px solid var(--white-a05);
+  border: 1px solid var(--line-a05);
   border-radius: var(--radius-control);
   background: var(--surface-1);
   color: var(--text-1);
@@ -521,7 +521,7 @@
   flex: 0 0 auto;
   width: 16px;
   height: 16px;
-  fill: rgba(var(--accent-rgb), 0.75);
+  fill: rgba(var(--accent-ink-rgb), 0.75);
 }
 
 .folderRow {
@@ -542,7 +542,7 @@
 
 .folderRow:hover:not(:disabled),
 .folderRow:focus-visible {
-  border-color: var(--white-a05);
+  border-color: var(--line-a05);
   background: var(--surface-1);
   outline: none;
 }

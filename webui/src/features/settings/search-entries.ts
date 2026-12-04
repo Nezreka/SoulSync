@@ -1226,6 +1226,14 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
 
   // ── Appearance ──
   {
+    label: 'Theme',
+    tab: 'appearance',
+    anchor: id('profile-theme-picker'),
+    file: 'appearance-tab.tsx',
+    hint: 'system, light, dim, dark or oled',
+    keywords: 'theme light mode dark mode dim oled system appearance',
+  },
+  {
     label: 'Accent color',
     tab: 'appearance',
     anchor: id('accent-preset'),

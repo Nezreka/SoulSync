@@ -32,7 +32,7 @@
   margin: 0 0 12px;
   padding: 10px 14px;
   border-radius: var(--radius-md);
-  background: var(--white-a06);
+  background: var(--elev-a06);
   color: var(--danger-soft);
   font-size: 13px;
 }
@@ -73,7 +73,7 @@
   padding: 4px 12px 4px 4px;
   border: 0;
   border-radius: var(--radius-pill);
-  background: var(--white-a06);
+  background: var(--elev-a06);
   color: var(--text-2);
   font: inherit;
   font-size: 13px;
@@ -82,7 +82,7 @@
 }
 
 .strip:hover {
-  background: var(--white-a10);
+  background: var(--elev-a10);
   color: var(--text-1);
 }
 

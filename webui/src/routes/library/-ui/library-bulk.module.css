@@ -13,7 +13,7 @@
   border: 1px solid rgba(var(--accent-rgb), 0.35);
   border-radius: var(--radius-lg);
   background: var(--bg-raised);
-  box-shadow: 0 14px 40px var(--black-a60);
+  box-shadow: 0 14px 40px var(--shadow-a60);
 }
 
 .lead,
@@ -38,7 +38,7 @@
   padding: 0;
   border: 0;
   background: none;
-  color: rgb(var(--accent-rgb));
+  color: var(--accent-ink);
   font: inherit;
   font-size: 13px;
   font-weight: 600;
@@ -70,7 +70,7 @@
   height: 4px;
   overflow: hidden;
   border-radius: var(--radius-pill);
-  background: var(--white-a10);
+  background: var(--elev-a10);
 }
 
 .fill {
@@ -118,7 +118,7 @@
 :global(.library-artist-card)[data-selected] {
   box-shadow:
     0 0 0 2px rgba(var(--accent-rgb), 0.85),
-    0 4px 16px var(--black-a30);
+    0 4px 16px var(--shadow-a30);
 }
 
 @media (hover: none) {
