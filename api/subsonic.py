@@ -514,6 +514,50 @@ def _search(ctx):
                           song_count=_int("songCount", 20, 0, MAX_LIST), song_offset=_int("songOffset", 0))
 
 
+# apps that scrobble (device + client name). for them an on-the-fly song's
+# play counts at the scrobble, never at the stream start: an app that loads
+# the next song early (feishin keeps it in a second player) started the
+# stream long before the song played, and a song skipped twice was counted
+# twice and sent to the wishlist (#2439). kept across restarts
+_SCROBBLER_KEY = "subsonic_scrobbling_clients"
+_scrobblers: Optional[set] = None
+_scrobblers_lock = threading.Lock()
+
+
+def _client_key(ctx) -> str:
+    return "%s:%s" % (int((ctx.device or {}).get("id") or 0), (request.args.get("c") or "").strip().lower())
+
+
+def _known_scrobblers(ctx) -> set:
+    global _scrobblers
+    with _scrobblers_lock:
+        if _scrobblers is None:
+            try:
+                _scrobblers = set(json.loads(ctx.db.get_metadata(_SCROBBLER_KEY) or "[]"))
+            except Exception:  # noqa: BLE001 - none known: count at the stream start
+                _scrobblers = set()
+        return _scrobblers
+
+
+def _mark_scrobbler(ctx) -> None:
+    key = _client_key(ctx)
+    known = _known_scrobblers(ctx)
+    if key in known:
+        return
+    with _scrobblers_lock:
+        known.add(key)
+        try:
+            ctx.db.set_metadata(_SCROBBLER_KEY, json.dumps(sorted(known)))
+        except Exception:  # noqa: BLE001 - kept for this run at least
+            logger.debug("couldn't keep the scrobbling client", exc_info=True)
+
+
+def _counts_at_stream_start(ctx) -> bool:
+    """an on-the-fly play counts when the stream starts only for an app that
+    never scrobbles; a scrobbling app's play counts at its scrobble (#2439)"""
+    return _client_key(ctx) not in _known_scrobblers(ctx)
+
+
 def _otf_on(ctx) -> bool:
     """unowned songs for this request: the on-the-fly switch is on, and this
     profile may have music at all (#2436). a profile that hides explicit songs
@@ -854,8 +898,11 @@ def scrobble(ctx):
             if not otf_row:
                 raise R.not_found("Song")
             if submission:
-                # the stream start may have counted this listen already (#2433)
-                updated = OTF.record_play(ctx.db, tid, same_listen_ok=True) or otf_row
+                # this app scrobbles: its plays count here from now on (#2439).
+                # the first time, its stream start may have counted already (#2433)
+                first = _client_key(ctx) not in _known_scrobblers(ctx)
+                _mark_scrobbler(ctx)
+                updated = OTF.record_play(ctx.db, tid, same_listen_ok=first) or otf_row
                 if int(updated.get("play_count") or 0) >= 2:
                     _promote_otf(ctx, updated, "Replayed on-the-fly track in music app")
             continue
@@ -1847,7 +1894,7 @@ def _stream_otf(ctx, otf_id: int) -> tuple[Dict[str, Any], str]:
     if not local:
         raise R.SubsonicError(R.NOT_FOUND, "Could not fetch this song on the fly right now.")
     updated = otf_row
-    if _is_initial_play_request():
+    if _is_initial_play_request() and _counts_at_stream_start(ctx):
         updated = OTF.record_play(ctx.db, otf_id) or otf_row
         if int(updated.get("play_count") or 0) >= 2:
             _promote_otf(ctx, updated, "Replayed on-the-fly track in music app")
@@ -1900,7 +1947,7 @@ def _try_direct_otf_stream(ctx, otf_id: int) -> Optional[Response]:
         return None
     # Fill the local cache in parallel for replays & wishlist promotion.
     OTF.start_background_cache(ctx.db, otf_row)
-    if _is_initial_play_request():
+    if _is_initial_play_request() and _counts_at_stream_start(ctx):
         updated = OTF.record_play(ctx.db, otf_id) or otf_row
         if int(updated.get("play_count") or 0) >= 2:
             _promote_otf(ctx, updated, "Replayed on-the-fly track in music app")

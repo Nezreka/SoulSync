@@ -157,3 +157,26 @@ def test_the_match_check_reads_any_script_collabs_and_whole_words_2437():
     assert pick([disco], "Discovery Channel Theme", "Some Band", 180000) is disco
     live = {"title": "One More Time (Live)", "channel": "Daft Punk", "duration": 320}
     assert pick([live], "One More Time", "Daft Punk", 320000) is None
+
+
+def test_a_scrobbling_app_counts_at_the_scrobble_not_the_stream_start_2439(monkeypatch):
+    """feishin loads the next song early: its stream starts long before the
+    song plays, so for an app that scrobbles the play counts at the scrobble"""
+    from flask import Flask
+
+    from api import subsonic as API
+    store = {}
+    db = SimpleNamespace(get_metadata=lambda k: store.get(k), set_metadata=lambda k, v: store.__setitem__(k, v))
+    monkeypatch.setattr(API, "_scrobblers", None)
+    app = Flask(__name__)
+    feishin = SimpleNamespace(db=db, device={"id": 7})
+    with app.test_request_context("/rest/stream?c=Feishin"):
+        assert API._counts_at_stream_start(feishin) is True        # not known yet
+        API._mark_scrobbler(feishin)
+        assert API._counts_at_stream_start(feishin) is False       # now: at its scrobble
+    with app.test_request_context("/rest/stream?c=SomeOtherApp"):
+        assert API._counts_at_stream_start(feishin) is True        # another app on that device
+    # remembered across a restart
+    monkeypatch.setattr(API, "_scrobblers", None)
+    with app.test_request_context("/rest/stream?c=feishin"):
+        assert API._counts_at_stream_start(feishin) is False

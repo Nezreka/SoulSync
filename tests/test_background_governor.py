@@ -165,6 +165,10 @@ def test_a_running_job_is_suspended_and_resumed_and_its_pause_isnt_its_timeout()
         gov.refresh()
         assert gov.is_suspended(pid)
         if sys.platform != "win32":  # windows reports a suspended process as running
+            # the os applies the stop a beat later on a busy box (a flaky CI run)
+            deadline = time.monotonic() + 2.0
+            while psutil.Process(pid).status() != psutil.STATUS_STOPPED and time.monotonic() < deadline:
+                time.sleep(0.02)
             assert psutil.Process(pid).status() == psutil.STATUS_STOPPED
         time.sleep(3.5)  # longer than its timeout, all of it paused
         assert t.is_alive(), "the pause counted toward its timeout"
