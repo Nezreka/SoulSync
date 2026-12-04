@@ -8393,18 +8393,18 @@
       "kind": "radiogroup",
       "sides": ["music", "video"],
       "scenario": "music",
-      "from": "system",
-      "to": "light",
+      "from": "dark",
+      "to": "dim",
       "saves": {
         "requests": [
           {
             "method": "PUT",
             "url": "/api/profiles/current/theme",
-            "body": "{\"theme\":\"light\"}"
+            "body": "{\"theme\":\"dim\"}"
           }
         ]
       },
-      "asked": "light"
+      "asked": "dim"
     },
     "#accent-preset": {
       "sel": "#accent-preset",

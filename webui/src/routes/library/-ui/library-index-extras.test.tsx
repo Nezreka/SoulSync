@@ -262,7 +262,7 @@ describe('filters', () => {
     expect(screen.getByRole('button', { name: /Filters/ }).textContent).toContain('1');
     fireEvent.click(chip);
     await waitFor(() => expect(router.state.location.search).toMatchObject({ quality: '' }));
-  });
+  }, 30_000); // a busy CI box took over 15s to draw the grid
 
   it('the filters menu closes on Escape and a click outside', async () => {
     renderPage();
