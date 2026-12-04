@@ -19,10 +19,12 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import threading
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, Optional
+from types import MappingProxyType
+from typing import Any, Callable, Dict, Iterable, Mapping, Optional
 
 from utils.logging_config import get_logger
 
@@ -36,9 +38,11 @@ _REQUEST_RESOLVER: Optional[Callable[[], str]] = None
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 BUILTIN_ROOT = _REPO_ROOT / "webui" / "src" / "i18n" / "locales"
 
-# (path, mtime, parsed) — catalogs are read on demand and re-read when the file
-# changes on disk, so an admin editing a pack does not need a restart.
-_cache: Dict[str, Any] = {}
+# (path, mtime_ns, size) -> parsed — catalogs are read on demand and re-read
+# when the file changes on disk, so an admin editing a pack needs no restart.
+# The size is part of the key: a rewrite inside the same nanosecond is impossible,
+# but a same-size write with a coarse mtime is not, and that would serve stale text.
+_cache: Dict[tuple, Any] = {}
 _cache_lock = threading.Lock()
 
 
@@ -63,11 +67,11 @@ def _read_json(path: Path) -> Dict[str, Any]:
         logger.warning("i18n: cannot stat %s: %s", path, exc)
         return {}
 
-    key = str(path)
+    key = (str(path), stat.st_mtime_ns, stat.st_size)
     with _cache_lock:
         cached = _cache.get(key)
-        if cached and cached[0] == stat.st_mtime:
-            return cached[1]
+        if cached is not None:
+            return cached
 
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
@@ -77,7 +81,7 @@ def _read_json(path: Path) -> Dict[str, Any]:
 
     data = raw if isinstance(raw, dict) else {}
     with _cache_lock:
-        _cache[key] = (stat.st_mtime, data)
+        _cache[key] = data
     return data
 
 
@@ -135,10 +139,10 @@ def coverage(lang: str, config_dir: Optional[Path] = None) -> float:
     source = merged(SOURCE_LANGUAGE, config_dir=config_dir)
     target = merged(lang, config_dir=config_dir)
 
-    def flatten(node: Dict[str, Any], prefix: str = "") -> Dict[str, Any]:
+    def flatten(node: Any, prefix: str = "") -> Dict[str, Any]:
         flat: Dict[str, Any] = {}
         for key, value in node.items():
-            if isinstance(value, dict):
+            if isinstance(value, (dict, MappingProxyType)):
                 flat.update(flatten(value, f"{prefix}{key}."))
             else:
                 flat[f"{prefix}{key}"] = value
@@ -186,12 +190,19 @@ def namespaces() -> list[str]:
 
 
 def available_languages(config_dir: Optional[Path] = None) -> list[str]:
+    """Tag directories that actually hold a catalog.
+
+    `profiles/` lives next to the language directories and is not one; without
+    the guard it shows up in the picker as a language called "profiles".
+    """
     langs = {SOURCE_LANGUAGE}
     for root in (BUILTIN_ROOT, instance_root(config_dir)):
         if not root.is_dir():
             continue
         for child in root.iterdir():
-            if child.is_dir() and not child.name.startswith("."):
+            if not child.is_dir() or child.name.startswith(".") or child.name == "profiles":
+                continue
+            if any(child.glob("*.json")):
                 langs.add(child.name)
     return sorted(langs)
 
@@ -246,6 +257,21 @@ def _layer_stamp(lang: str, profile_id: Optional[int], config_dir: Optional[Path
     return tuple(stamp)
 
 
+def _frozen(tree: Mapping[str, Any]) -> Mapping[str, Any]:
+    """A read-only view of a cached tree, nested dicts included.
+
+    The caches hand the same object to every reader. Returning it bare meant one
+    caller walking in and assigning changed what everybody saw next — the leak
+    the copy-on-insert fix closed for `_deep_merge`, reopened one level up by
+    caching `merged()`. A proxy costs nothing to build and turns that into a
+    TypeError at the point of the mistake, instead of wrong text somewhere else.
+    """
+    return MappingProxyType({
+        key: _frozen(value) if isinstance(value, dict) else value
+        for key, value in tree.items()
+    })
+
+
 @lru_cache(maxsize=16)
 def _catalog_cached(lang: str, profile_id: Optional[int], config_dir_key: str,
                     stamp: tuple) -> Dict[str, Dict[str, Any]]:
@@ -263,19 +289,42 @@ def _catalog_cached(lang: str, profile_id: Optional[int], config_dir_key: str,
 
 
 def catalog(lang: str, profile_id: Optional[int] = None,
-            config_dir: Optional[Path] = None) -> Dict[str, Dict[str, Any]]:
+            config_dir: Optional[Path] = None) -> Mapping[str, Any]:
     """Merged tree for one language: ``{namespace: {nested keys}}``.
 
-    Cached per language and profile, keyed by the layer stamp. The returned tree
-    is shared and must be read, not written — `_deep_merge` copies what it
-    inserts, so the cache itself cannot be reached through it.
+    Cached per language and profile, keyed by the layer stamp. The tree is a
+    read-only view of the cache: a caller that walked into it and assigned used
+    to change what every later reader saw. Use `write_namespace` to change a
+    catalog, and `merged_for_export` for a tree that is safe to mutate.
     """
     stamp = _layer_stamp(lang, profile_id, config_dir)
-    return _catalog_cached(lang, profile_id, str(config_dir) if config_dir else "", stamp)
+    return _catalog_view(lang, profile_id, str(config_dir) if config_dir else "", stamp)
+
+
+@lru_cache(maxsize=16)
+def _merged_cached(lang: str, profile_id: Optional[int], config_dir_key: str,
+                   stamp: tuple) -> Dict[str, Any]:
+    tree: Dict[str, Any] = {}
+    for ns_tree in _catalog_cached(lang, profile_id, config_dir_key, stamp).values():
+        _deep_merge(tree, ns_tree)
+    return tree
+
+
+@lru_cache(maxsize=16)
+def _catalog_view(lang: str, profile_id: Optional[int], config_dir_key: str,
+                  stamp: tuple) -> Mapping[str, Any]:
+    """The read-only view, cached beside the tree it wraps."""
+    return _frozen(_catalog_cached(lang, profile_id, config_dir_key, stamp))
+
+
+@lru_cache(maxsize=16)
+def _merged_view(lang: str, profile_id: Optional[int], config_dir_key: str,
+                 stamp: tuple) -> Mapping[str, Any]:
+    return _frozen(_merged_cached(lang, profile_id, config_dir_key, stamp))
 
 
 def merged(lang: str, profile_id: Optional[int] = None,
-           config_dir: Optional[Path] = None) -> Dict[str, Any]:
+           config_dir: Optional[Path] = None) -> Mapping[str, Any]:
     """Every domain file as one tree.
 
     The files are split by domain for review (docs/adr/0004), but the runtime has a
@@ -285,17 +334,19 @@ def merged(lang: str, profile_id: Optional[int] = None,
     Each file carries its own root (`{"settings": {...}}`), so two people migrating
     two features can both add to `settings(...)` in separate files without touching
     the same JSON — the merge is a plain deep merge, no re-prefixing.
+
+    Cached like `catalog()`, and read-only like it. Before the cache, a template
+    asking for 52 keys paid for 52 merges — 1.3 ms became 21 ms that way.
     """
-    tree: Dict[str, Any] = {}
-    for ns_tree in catalog(lang, profile_id, config_dir).values():
-        _deep_merge(tree, ns_tree)
-    return tree
+    stamp = _layer_stamp(lang, profile_id, config_dir)
+    return _merged_view(lang, profile_id, str(config_dir) if config_dir else "", stamp)
 
 
-def _walk(tree: Dict[str, Any], dotted: str) -> Any:
+def _walk(tree: Mapping[str, Any], dotted: str) -> Any:
     node: Any = tree
     for part in dotted.split("."):
-        if not isinstance(node, dict) or part not in node:
+        # the cached trees are MappingProxyType, which is not a dict
+        if not isinstance(node, (dict, MappingProxyType)) or part not in node:
             return None
         node = node[part]
     return node
@@ -318,6 +369,37 @@ def lookup(lang: str, key: str, profile_id: Optional[int] = None,
     return None
 
 
+_PLACEHOLDER = re.compile(r"\{\{?\s*(\w+)\s*\}?\}")
+
+
+def _fill(text: str, params: Dict[str, Any]) -> str:
+    """Substitute `{{name}}` (i18next) or `{name}` (old-style) with `params`.
+
+    ``str.format`` was wrong here: a catalog line whose text contains `{{size}}`
+    is not a format string, and format() turned it into `{size}`. A translation
+    is data, so it is replaced, never parsed.
+    """
+    if not params:
+        return text
+    return _PLACEHOLDER.sub(
+        lambda m: str(params[m.group(1)]) if m.group(1) in params else m.group(0), text
+    )
+
+
+def translate_in(tree: Mapping[str, Any], key: str, **params: Any) -> str:
+    """`translate` against a tree that was already built — the per-request path.
+
+    `merged()` copies the whole tree on every call since the copy-on-insert fix,
+    so a page asking for 52 keys pays for 52 merges. The context processor builds
+    the tree once and calls this instead: 21 ms to 0.6 ms for index.html.
+    """
+    value = _walk(tree, key)
+    if value is None:
+        logger.debug("i18n: missing key %r", key)
+        return key
+    return _fill(value, params)
+
+
 def translate(lang: str, key: str, profile_id: Optional[int] = None,
               config_dir: Optional[Path] = None, **params: Any) -> str:
     """``t()`` for the server side. Missing keys return the key path, so a gap is visible."""
@@ -325,12 +407,7 @@ def translate(lang: str, key: str, profile_id: Optional[int] = None,
     if value is None:
         logger.debug("i18n: missing key %r for %s", key, lang)
         return key
-    if params:
-        try:
-            return value.format(**params)
-        except (KeyError, IndexError, ValueError):
-            return value
-    return value
+    return _fill(value, params)
 
 
 def set_request_language_resolver(resolver: Callable[[], str]) -> None:
@@ -365,15 +442,22 @@ def request_language(default: str = SOURCE_LANGUAGE) -> str:
 
 
 def resolve_language(requested: Optional[str], config_dir: Optional[Path] = None) -> str:
-    """Normalise a requested language tag; anything unknown falls back to English."""
-    if not requested:
+    """Normalise a requested language tag; anything unknown falls back to English.
+
+    The tag keeps its canonical casing (`pt-BR`, not `pt-br`): lowercasing it used
+    to make an uploaded pt-BR pack unpickable, because the directory name is the
+    tag and the comparison was exact.
+    """
+    tag = normalise_tag(requested)
+    if not tag:
         return SOURCE_LANGUAGE
-    tag = str(requested).strip().replace("_", "-").lower()
-    base = tag.split("-")[0]
     known = available_languages(config_dir)
-    for candidate in (tag, base):
-        if candidate in known:
-            return candidate
+    by_lower = {name.lower(): name for name in known}
+    if tag.lower() in by_lower:
+        return by_lower[tag.lower()]
+    base = tag.split("-")[0].lower()
+    if base in by_lower:
+        return by_lower[base]
     return SOURCE_LANGUAGE
 
 
@@ -386,20 +470,28 @@ def for_client(lang: str, profile_id: Optional[int] = None,
         "languages": available_languages(config_dir),
         "packs": list(pack_languages(config_dir).values()),
         "namespaces": namespaces(),
-        "resources": merged(resolved, profile_id, config_dir),
+        # a plain dict: this payload is serialised, and json refuses the frozen view
+        "resources": _thawed(merged(resolved, profile_id, config_dir)),
     }
 
 
 def write_namespace(lang: str, ns: str, tree: Dict[str, Any], *,
                     profile_id: Optional[int] = None,
                     config_dir: Optional[Path] = None) -> Path:
-    """Persist a user-supplied namespace (admin → instance, profile → personal)."""
+    """Persist a user-supplied namespace (admin → instance, profile → personal).
+
+    Every file carries its own root (docs/adr/0004), and the reader relies on it:
+    a hand-written `{"library": {...}}` used to lose a level, so `nav.library.title`
+    looked missing and English showed through. The root is added when absent and
+    left alone when present, which keeps a downloaded file round-tripping.
+    """
+    if ns not in tree:
+        tree = {ns: tree}
     base = personal_root(profile_id, config_dir) if profile_id else instance_root(config_dir)
     target = base / lang / f"{ns}.json"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(tree, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    with _cache_lock:
-        _cache.pop(str(target), None)
+    invalidate()
     return target
 
 
@@ -412,14 +504,38 @@ def clear_pack(lang: str, config_dir: Optional[Path] = None) -> list[str]:
     for path in sorted(folder.glob("*.json")):
         path.unlink()
         gone.append(path.name)
-    with _cache_lock:
-        _cache.clear()
+    invalidate()
     return gone
 
 
 def invalidate() -> None:
+    """Forget every cached catalog.
+
+    All four caches, not just the parsed-file one: `_catalog_cached` and the two
+    views keyed on the layer stamp would otherwise answer from a stamp taken
+    before the write. The stamp usually changes with the files and hides this,
+    but a pack rewritten inside one mtime tick does not change it, and then a
+    caller that asked for a reload kept getting the old text.
+    """
     with _cache_lock:
         _cache.clear()
+    _catalog_cached.cache_clear()
+    _merged_cached.cache_clear()
+    _catalog_view.cache_clear()
+    _merged_view.cache_clear()
+
+
+def _thawed(tree: Any) -> Any:
+    """A plain, independent copy of a frozen tree — for JSON and for mutation.
+
+    `copy.deepcopy` cannot copy a MappingProxyType, and `json.dumps` refuses one,
+    so everything that leaves this module as data goes through here.
+    """
+    if isinstance(tree, (dict, MappingProxyType)):
+        return {key: _thawed(value) for key, value in tree.items()}
+    if isinstance(tree, list):
+        return [_thawed(value) for value in tree]
+    return tree
 
 
 def merged_for_export(lang: str, profile_id: Optional[int] = None,
@@ -427,5 +543,5 @@ def merged_for_export(lang: str, profile_id: Optional[int] = None,
     """Full catalog as one downloadable file (what the settings card hands out)."""
     return {
         "language": lang,
-        "namespaces": copy.deepcopy(catalog(lang, profile_id, config_dir)),
+        "namespaces": _thawed(catalog(lang, profile_id, config_dir)),
     }

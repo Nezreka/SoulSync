@@ -1,13 +1,17 @@
 // INITIALIZATION
 // ===============================
 
-/* Translations for the DOM this file draws. window.t comes from i18n.js, which
- * the server renders with this request's language; a key it does not have falls
- * back to the English written here. On window, because the scripts in this
- * folder share one global scope: a top-level const would collide with the same
- * helper in another file and take the whole script down. */
-// the bridge itself lives in i18n.js, loaded before this file
-var __t = window.__t;
+/* Translations for the DOM this file draws. window.__t comes from i18n.js,
+ * which the server renders with this request's language; a key it does not have
+ * falls back to the English written here. A local fallback keeps tests that load
+ * this file on its own (without i18n.js) from throwing on a bare __t. */
+var __t = window.__t || function (key, fallback, params) {
+  var text = fallback === undefined ? key : String(fallback);
+  if (!params) return text;
+  return text.replace(/\{\{?\s*(\w+)\s*\}?\}/g, function (match, name) {
+    return Object.prototype.hasOwnProperty.call(params, name) ? params[name] : match;
+  });
+};
 let navigationEpoch = 0;
 let _optimisticNavPageId = null;
 
@@ -2616,7 +2620,9 @@ function openInviteCreator() {
     const note = pfEl('input', { type: 'text', id: noteId, class: 'pf-input', maxlength: '200', autocomplete: 'off', placeholder: __t('shell.invite.notePlaceholder', 'For Kim') });
     const expiry = pfEl('div', { class: 'pf-seg', role: 'group', 'aria-label': __t('shell.invite.runsOut', 'Runs out after') });
     const expiryButtons = PF_INVITE_EXPIRY.map(([h, label]) => {
-        const btn = pfEl('button', { type: 'button', text: label() });
+        // labels are thunks so the text follows the language at render time; the
+        // tests pass plain strings, so accept both
+        const btn = pfEl('button', { type: 'button', text: typeof label === 'function' ? label() : label });
         btn.addEventListener('click', () => { hours = h; sync(); });
         expiry.append(btn);
         return [btn, h];

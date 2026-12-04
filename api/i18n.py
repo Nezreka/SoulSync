@@ -147,8 +147,17 @@ def i18n_upload():
 @bp.route("/api/i18n/<lang>", methods=["DELETE"])
 @admin_only
 def i18n_remove(lang):
-    """Delete a language pack from config/i18n. Built-ins cannot be removed."""
-    resolved = i18n.resolve_language(lang, _config_dir())
+    """Delete a language pack from config/i18n. Built-ins cannot be removed.
+
+    The tag must name a pack that exists. `resolve_language` falls back to English
+    for anything it does not know, and passing its answer on meant a typo in the
+    URL (`DELETE /api/i18n/xx`) removed the English pack instead.
+    """
+    tag = i18n.normalise_tag(lang)
+    by_lower = {name.lower(): name for name in i18n.available_languages(_config_dir())}
+    resolved = by_lower.get(tag.lower()) if tag else None
+    if not resolved:
+        return jsonify({"success": False, "error": "no such pack"}), 404
     result = i18n.remove_language(resolved, _config_dir())
     if not result.get("removed"):
         reason = result.get("reason")

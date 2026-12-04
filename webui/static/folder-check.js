@@ -1,7 +1,12 @@
-/* Translations for the lines this file draws; window.t comes from i18n.js.
- * On window: these scripts share one global scope. */
-// the bridge itself lives in i18n.js, loaded before this file
-var __t = window.__t;
+/* Translations for the lines this file draws. window.__t comes from i18n.js;
+ * a local fallback keeps tests that load this file on its own from throwing. */
+var __t = window.__t || function (key, fallback, params) {
+  var text = fallback === undefined ? key : String(fallback);
+  if (!params) return text;
+  return text.replace(/\{\{?\s*(\w+)\s*\}?\}/g, function (match, name) {
+    return Object.prototype.hasOwnProperty.call(params, name) ? params[name] : match;
+  });
+};
 
 // Live folder checks for Settings > Folders. Any input marked
 // data-folder-check="<group>" gets a status line under it: ready and how much

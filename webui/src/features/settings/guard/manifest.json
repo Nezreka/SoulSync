@@ -8465,10 +8465,10 @@
       "from": "en",
       "to": null,
       "saves": null,
-      "noSave": "Interface language: switching it posts /api/i18n/preference and reloads the page, it writes no /api/settings key"
+      "noSave": "Interface language: picking one posts /api/i18n/preference and reloads the page, it writes no /api/settings key"
     },
-    "input[type=\"file\"]": {
-      "sel": "input[type=\"file\"]",
+    "[data-card=\"common.language.title\"] [data-row] input[type=\"file\"]": {
+      "sel": "[data-card=\"common.language.title\"] [data-row] input[type=\"file\"]",
       "weak": "context",
       "kind": "file",
       "sides": ["music", "video"],

@@ -199,7 +199,7 @@
       "why": "Interface language: picking one posts /api/i18n/preference and reloads the page, it writes no /api/settings key"
     },
     {
-      "match": "^input\\[type=\"file\"\\]$",
+      "match": "^\\[data-card=\"common\\.language\\.title\"\\] \\[data-row\\] input\\[type=\"file\"\\]$",
       "why": "Load a translation file: the picker posts the pack to /api/i18n/upload, it writes no /api/settings key"
     },
     {

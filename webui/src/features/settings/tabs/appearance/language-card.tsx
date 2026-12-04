@@ -7,6 +7,20 @@ import { Btn, Card, FieldLine, Note, Row, Select } from '../../ui';
 
 type LanguageOption = { value: string; label: string };
 
+type ProfileContext = { profileId: number; isAdmin: boolean };
+
+type Shell = Window & {
+  getCurrentProfileContext?: () => ProfileContext | null;
+  showToast?: (message: string, type?: string) => void;
+  showConfirmDialog?: (options: {
+    title: string;
+    message: string;
+    confirmText?: string;
+    cancelText?: string;
+    destructive?: boolean;
+  }) => Promise<boolean>;
+};
+
 /** Language names are written in their own language — a person looking for
  *  Russian should not have to read "Russian" in English. */
 const LANGUAGE_NAMES: Record<string, string> = {
@@ -34,10 +48,29 @@ function nameFor(code: string): string {
   }
 }
 
+/** The app's confirm sheet, not `window.confirm` — the native dialog ignores the
+ *  app's styling, blocks the tab and cannot be translated by the page. */
+function ask(opts: {
+  title: string;
+  message: string;
+  confirmText?: string;
+  cancelText?: string;
+}): Promise<boolean> {
+  const shell = window as Shell;
+  if (typeof shell.showConfirmDialog === 'function') {
+    return shell.showConfirmDialog({ ...opts, destructive: true });
+  }
+  return Promise.resolve(window.confirm(opts.message));
+}
+
 /** The language picker, download and upload controls (Settings → Appearance). */
 export function LanguageCard() {
   const { t, i18n } = useTranslation();
   const [packs, setPacks] = useState<LanguagePack[]>(() => availablePacks());
+  // Uploading, removing and resetting are admin-only on the server; showing the
+  // controls to everyone else just gives them a 403.
+  const isAdmin = (window as Shell).getCurrentProfileContext?.()?.isAdmin === true;
+
   const languages: LanguageOption[] = packs.map((pack) => ({
     value: pack.code,
     label:
@@ -60,7 +93,13 @@ export function LanguageCard() {
   };
 
   const remove = async (pack: LanguagePack) => {
-    if (!window.confirm(t('common.language.removeAsk', { name: nameFor(pack.code) }))) return;
+    const confirmed = await ask({
+      title: t('common.action.delete'),
+      message: t('common.language.removeAsk', { name: nameFor(pack.code) }),
+      confirmText: t('common.action.confirm'),
+      cancelText: t('common.action.cancel'),
+    });
+    if (!confirmed) return;
     try {
       const response = await fetch(`/api/i18n/${encodeURIComponent(pack.code)}`, {
         method: 'DELETE',
@@ -80,7 +119,13 @@ export function LanguageCard() {
 
   /** Remove every uploaded pack: the interface goes back to what the app ships. */
   const resetAll = async () => {
-    if (!window.confirm(t('common.language.resetAllAsk'))) return;
+    const confirmed = await ask({
+      title: t('common.language.resetAll'),
+      message: t('common.language.resetAllAsk'),
+      confirmText: t('common.action.confirm'),
+      cancelText: t('common.action.cancel'),
+    });
+    if (!confirmed) return;
     try {
       const response = await fetch('/api/i18n/reset', {
         method: 'POST',
@@ -109,7 +154,13 @@ export function LanguageCard() {
 
   /** Drop the pack on top of this language and fall back to what ships. */
   const restore = async () => {
-    if (!window.confirm(t('common.language.restoreAsk', { name: nameFor(current) }))) return;
+    const confirmed = await ask({
+      title: t('common.language.restore'),
+      message: t('common.language.restoreAsk', { name: nameFor(current) }),
+      confirmText: t('common.action.confirm'),
+      cancelText: t('common.action.cancel'),
+    });
+    if (!confirmed) return;
     try {
       const response = await fetch(`/api/i18n/${encodeURIComponent(current)}`, {
         method: 'DELETE',
@@ -168,14 +219,14 @@ export function LanguageCard() {
           <Btn small kind="ghost" onClick={download}>
             {t('common.action.download')} {current}.json
           </Btn>
-          {packs.find((pack) => pack.code === current)?.removable ? (
+          {isAdmin && packs.find((pack) => pack.code === current)?.removable ? (
             <Btn small kind="ghost" onClick={() => void restore()}>
               {t('common.language.restore')}
             </Btn>
           ) : null}
         </FieldLine>
       </Row>
-      {packs.some((pack) => pack.removable) ? (
+      {isAdmin && packs.some((pack) => pack.removable) ? (
         <Row label={t('common.language.installed')} help={t('common.language.installedHint')}>
           <FieldLine>
             {packs
@@ -188,7 +239,7 @@ export function LanguageCard() {
           </FieldLine>
         </Row>
       ) : null}
-      {packs.some((pack) => pack.removable) ? (
+      {isAdmin && packs.some((pack) => pack.removable) ? (
         <Row label={t('common.language.resetAll')} help={t('common.language.resetAllHint')}>
           <FieldLine>
             <Btn small kind="danger" onClick={() => void resetAll()}>
@@ -198,19 +249,21 @@ export function LanguageCard() {
         </Row>
       ) : null}
       <Note>{t('common.language.restart')}</Note>
-      <Row label={t('common.language.upload')} help={t('common.language.uploadHint')}>
-        <FieldLine>
-          <input
-            type="file"
-            accept=".json,application/json"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (file) void upload(file);
-              event.target.value = '';
-            }}
-          />
-        </FieldLine>
-      </Row>
+      {isAdmin ? (
+        <Row label={t('common.language.upload')} help={t('common.language.uploadHint')}>
+          <FieldLine>
+            <input
+              type="file"
+              accept=".json,application/json"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) void upload(file);
+                event.target.value = '';
+              }}
+            />
+          </FieldLine>
+        </Row>
+      ) : null}
     </Card>
   );
 }
