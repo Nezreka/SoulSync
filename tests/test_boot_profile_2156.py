@@ -32,6 +32,8 @@ def test_member_gets_their_permissions():
         'id': 3, 'is_admin': False,
         'allowed_pages': ['video-search', 'video-discover', 'video-library'],
         'allowed_sides': 'video', 'can_download': False, 'home_page': None,
+        # the theme too, so the page paints in it from the start (no flash)
+        'theme': 'dark',
     }
 
 

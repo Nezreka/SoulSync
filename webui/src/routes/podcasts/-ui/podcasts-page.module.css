@@ -156,7 +156,11 @@
   min-height: 320px;
   width: 100% !important;
   max-width: 100% !important;
-  background: linear-gradient(135deg, rgba(var(--d-1c1c2a-rgb), 0.9) 0%, rgba(var(--c14-rgb), 0.97) 100%);
+  background: linear-gradient(
+    135deg,
+    rgba(var(--d-1c1c2a-rgb), 0.9) 0%,
+    rgba(var(--c14-rgb), 0.97) 100%
+  );
   border: 1px solid var(--line-a12);
   border-top: 1px solid var(--line-a22);
   border-radius: 24px;
@@ -172,7 +176,11 @@
 }
 
 .spotlightCard:hover {
-  background: linear-gradient(135deg, rgba(var(--d-242436-rgb), 0.92) 0%, rgba(var(--b18-rgb), 0.98) 100%);
+  background: linear-gradient(
+    135deg,
+    rgba(var(--d-242436-rgb), 0.92) 0%,
+    rgba(var(--b18-rgb), 0.98) 100%
+  );
   border-color: rgba(var(--accent-rgb), 0.5);
   transform: translateY(-2px);
   box-shadow:
@@ -585,11 +593,7 @@
 }
 
 .showCard {
-  background: linear-gradient(
-    180deg,
-    var(--elev-a045) 0%,
-    var(--elev-a015) 100%
-  );
+  background: linear-gradient(180deg, var(--elev-a045) 0%, var(--elev-a015) 100%);
   border: 1px solid var(--line-a08);
   border-top: 1px solid var(--line-a16);
   border-radius: 20px;
@@ -606,11 +610,7 @@
 }
 
 .showCard:hover {
-  background: linear-gradient(
-    180deg,
-    var(--elev-a085) 0%,
-    var(--elev-a035) 100%
-  );
+  background: linear-gradient(180deg, var(--elev-a085) 0%, var(--elev-a035) 100%);
   border-color: rgba(var(--accent-rgb), 0.45);
   border-top-color: var(--line-a30);
   transform: translateY(-5px) scale(1.012);
@@ -907,7 +907,11 @@
   width: 100% !important;
   max-width: 100% !important;
   box-sizing: border-box;
-  background: linear-gradient(135deg, rgba(var(--d-1e1e2c-rgb), 0.88) 0%, rgba(var(--c14-rgb), 0.97) 100%);
+  background: linear-gradient(
+    135deg,
+    rgba(var(--d-1e1e2c-rgb), 0.88) 0%,
+    rgba(var(--c14-rgb), 0.97) 100%
+  );
   border: 1px solid var(--white-a12);
   border-top: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: 24px;
@@ -1457,11 +1461,7 @@
 }
 
 .episodeRow:hover {
-  background: linear-gradient(
-    180deg,
-    var(--elev-a075) 0%,
-    var(--elev-a035) 100%
-  );
+  background: linear-gradient(180deg, var(--elev-a075) 0%, var(--elev-a035) 100%);
   border-color: rgba(var(--accent-rgb), 0.35);
   transform: translateY(-2px);
   box-shadow:

@@ -97,9 +97,7 @@
   cursor: pointer;
   &:hover {
     border-color: var(--line-a16);
-    background:
-      linear-gradient(180deg, var(--elev-a075), var(--elev-a045)),
-      var(--elev-a06);
+    background: linear-gradient(180deg, var(--elev-a075), var(--elev-a045)), var(--elev-a06);
   }
 
   &:focus {
@@ -313,8 +311,7 @@
   &:hover {
     transform: translateY(-1px);
     border-color: var(--line-a14);
-    background:
-      linear-gradient(180deg, var(--elev-a075), var(--elev-a04)), var(--elev-a04);
+    background: linear-gradient(180deg, var(--elev-a075), var(--elev-a04)), var(--elev-a04);
     box-shadow: 0 12px 28px var(--shadow-a22);
   }
 

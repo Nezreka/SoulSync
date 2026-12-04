@@ -239,7 +239,8 @@
   gap: 10px;
   color: var(--text-2);
   background:
-    radial-gradient(ellipse at top left, rgba(var(--accent-rgb), 0.22), transparent 80%), rgb(var(--c40-rgb));
+    radial-gradient(ellipse at top left, rgba(var(--accent-rgb), 0.22), transparent 80%),
+    rgb(var(--c40-rgb));
   box-sizing: border-box;
 }
 .coverFallback svg {

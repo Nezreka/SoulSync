@@ -23,7 +23,11 @@
   flex-direction: column;
   border-radius: 28px;
   border: 1px solid var(--line-a10);
-  background: linear-gradient(180deg, rgba(var(--d-101622-rgb), 0.98), rgba(var(--d-0c1019-rgb), 0.98));
+  background: linear-gradient(
+    180deg,
+    rgba(var(--d-101622-rgb), 0.98),
+    rgba(var(--d-0c1019-rgb), 0.98)
+  );
   box-shadow: 0 28px 90px var(--shadow-a45);
 }
 

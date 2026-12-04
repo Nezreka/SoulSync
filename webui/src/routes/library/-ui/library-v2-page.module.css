@@ -1022,7 +1022,10 @@ button.albumRenameBadge:focus-visible {
 .cardMonitor .monitorBtn {
   width: 30px;
   height: 30px;
-  background: rgba(var(--d-0f172a-rgb), 0.85); /* Slightly darker slate background for extra contrast */
+  background: rgba(
+    var(--d-0f172a-rgb),
+    0.85
+  ); /* Slightly darker slate background for extra contrast */
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   border: 1px solid var(--line-a20); /* Sharper border */
@@ -8640,7 +8643,9 @@ textarea.searchInput {
 .bandPopular {
   display: flex;
   flex-direction: column;
-  background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.1), var(--elev-a02) 55%), rgb(var(--d-11141c-rgb));
+  background:
+    linear-gradient(135deg, rgba(var(--accent-rgb), 0.1), var(--elev-a02) 55%),
+    rgb(var(--d-11141c-rgb));
 }
 
 .bandCollection {
@@ -8648,7 +8653,8 @@ textarea.searchInput {
   flex-direction: column;
   justify-content: space-between;
   gap: 18px;
-  background: linear-gradient(140deg, rgba(162, 56, 255, 0.18), var(--elev-a02) 62%), rgb(var(--d-14131d-rgb));
+  background:
+    linear-gradient(140deg, rgba(162, 56, 255, 0.18), var(--elev-a02) 62%), rgb(var(--d-14131d-rgb));
 }
 
 .bandEyebrow,

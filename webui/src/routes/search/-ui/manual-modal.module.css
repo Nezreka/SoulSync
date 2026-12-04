@@ -98,11 +98,7 @@
   aspect-ratio: 1;
   border: 1.5px dashed var(--line-strong);
   border-radius: var(--radius-card);
-  background: repeating-linear-gradient(
-    135deg,
-    var(--elev-a015) 0 10px,
-    transparent 10px 20px
-  );
+  background: repeating-linear-gradient(135deg, var(--elev-a015) 0 10px, transparent 10px 20px);
   overflow: hidden;
   cursor: pointer;
 }
