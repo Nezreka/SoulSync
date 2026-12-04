@@ -86,7 +86,7 @@ export const RELEASES: Release[] = [
       "ALAC, AIFF, WMA and other songs a browser can't decode now play, converted once and kept, and bilingual lyrics show the translation under each line.",
       "A fuller Requests page: who asked, who approved, quality profile, library, seasons, source, sorting, filters and each request's history (#2416).",
       'Watched bars and checks on movie, episode and YouTube cards across Home.',
-      "Fixes across #2387 to #2428, including download clients per library (#2336), AcoustID keys (#2390, #2404, #2411), Feishin's jukebox error (#2412), WAV and AIFF in the browser (#2417), Deezer export (#2419), last played, faster first loads, shorter database locks, the music app play queue (#2421), Deezer placeholder artists (#2420) and one decision for artist credits (#2153, #2372).",
+      "Fixes across #2387 to #2428, Whisper lyrics (#2427), unowned songs in music apps (#2422 to #2425), release dates players can read (#2426), including download clients per library (#2336), AcoustID keys (#2390, #2404, #2411), Feishin's jukebox error (#2412), WAV and AIFF in the browser (#2417), Deezer export (#2419), last played, faster first loads, shorter database locks, the music app play queue (#2421), Deezer placeholder artists (#2420) and one decision for artist credits (#2153, #2372).",
     ],
     items: [
       {
