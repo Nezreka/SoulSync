@@ -16,6 +16,8 @@
 
 **Downloads and requests.** One tidy Downloads page with clients and folders per library (#2415), per-source pacing (#2414), a fuller Requests page (#2416), Use a file I have and edition retags. Thanks @fuzzcrash, @Beehtrix and @SeadogsBooty.
 
-**Fixes.** #2387 to #2428, Whisper lyrics for songs with none online, unowned songs in music app search, mixes and radio, including artist credits getting one decision (thanks @nick2000713), the music app play queue, scripts without a token on single-user installs, AcoustID keys, WAV in the browser and Deezer export.
+**Lyrics and music apps.** Whisper lyrics for songs with none online, and unowned songs in music app search, mixes and radio.
+
+**Fixes.** #2387 to #2428, including artist credits getting one decision (thanks @nick2000713), the music app play queue, scripts without a token on single-user installs, AcoustID keys, WAV in the browser and Deezer export.
 
 Full notes on GitHub.
