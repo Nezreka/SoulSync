@@ -488,7 +488,7 @@ export function SourcesView({
           field
           mark={<SourceMark id="prowlarr" size="sm" />}
           label="Indexers (Prowlarr)"
-          help={prowlarrUrl || 'Not set up yet — searched by Torrent and Usenet'}
+          help={prowlarrUrl || 'Not set up yet, searched by Torrent and Usenet'}
         >
           <StatusWords tone={prowlarr.tone}>{prowlarr.text}</StatusWords>
           <Btn

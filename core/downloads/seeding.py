@@ -249,7 +249,7 @@ def sweep_audiobooks() -> Dict[str, Any]:
         if _remove(adapter, ref, bool(cfg.get("seed_remove_data", True))):
             _released_ab_hashes.add(ref)
             released += 1
-            logger.info("seeding (audiobooks): released '%s' — %s", row.get("title") or ref[:8], reason)
+            logger.info("seeding (audiobooks): released '%s' (%s)", row.get("title") or ref[:8], reason)
         else:
             seeding += 1
     return {"status": "completed", "checked": checked,

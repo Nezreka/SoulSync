@@ -247,7 +247,7 @@ export function PoliciesView({
         <div className={s.cards}>
           <Card
             title="Audiobook torrent seeding and retention"
-            hint="Dedicated seeding rules for audiobook downloads — separate from Music and Video"
+            hint="Dedicated seeding rules for audiobook downloads, separate from Music and Video"
           >
             <div className={s.cardPad}>
               <Note info>

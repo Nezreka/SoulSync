@@ -74,16 +74,6 @@ afterEach(async () => {
 });
 
 const input = (id: string) => document.getElementById(id) as HTMLInputElement;
-/** the sheet group a control sits under: the nearest group title above it */
-function groupOf(el: Element): string {
-  const panel = el.closest('[data-react-panel]')!;
-  let title = '';
-  for (const node of panel.querySelectorAll('h4, [data-row], [data-field], [id]')) {
-    if (node.tagName === 'H4') title = node.textContent ?? '';
-    if (node === el) return title;
-  }
-  return title;
-}
 function saved(): SettingsPayload {
   const merged: SettingsPayload = {};
   for (const body of posted)

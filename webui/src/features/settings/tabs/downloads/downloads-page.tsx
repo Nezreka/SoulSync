@@ -1,6 +1,6 @@
 /**
  * The Downloads tab (#2415): Sources, Clients, Indexers, Library Downloads,
- * Policies, and Filtering — one pill each. Every pill stays mounted while
+ * Policies, and Filtering: one pill each. Every pill stays mounted while
  * another is shown, so an edit that has not saved yet survives any switch,
  * and Settings Search / the Settings Key Guard find every control.
  */

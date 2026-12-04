@@ -309,7 +309,7 @@ export function ClientsView({
             </Row>
             <Row
               label="Seeding, stall timeouts and cleanup"
-              help="Rules governing release selection, stalled torrents, seeding goals, and post-import cleanup live in Policies — separate from client credentials."
+              help="Rules governing release selection, stalled torrents, seeding goals, and post-import cleanup live in Policies, separate from client credentials."
             >
               <Btn small kind="ghost" onClick={() => nav.go('downloads', 'policies')}>
                 Open Policies
