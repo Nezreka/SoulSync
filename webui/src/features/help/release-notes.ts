@@ -80,7 +80,9 @@ export const RELEASES: Release[] = [
       'Shared playlists, coming from Lidarr, read-only library folders, one music queue across your devices, and no more rescans every time something reads a file.',
       'Use a file I have: link a file you already own to a wanted song, checked by its fingerprint first. Switching an album to another edition can retag its files, with a preview and undo.',
       "ALAC, AIFF, WMA and other songs a browser can't decode now play, converted once and kept, and bilingual lyrics show the translation under each line.",
-      "Fixes across #2387 to #2412, including download clients per library (#2336), AcoustID keys (#2390, #2404, #2411), Feishin's jukebox error (#2412) and wrong movie matches.",
+      "A fuller Requests page: who asked, who approved, quality profile, library, seasons, source, sorting, filters and each request's history (#2416).",
+      'Watched bars and checks on movie, episode and YouTube cards across Home.',
+      "Fixes across #2387 to #2419, including download clients per library (#2336), AcoustID keys (#2390, #2404, #2411), Feishin's jukebox error (#2412), WAV and AIFF in the browser (#2417), Deezer export (#2419), last played, faster first loads and shorter database locks.",
     ],
     items: [
       {
@@ -161,9 +163,21 @@ export const RELEASES: Release[] = [
         page: 'settings',
       },
       {
+        title: 'A fuller Requests page',
+        icon: 'inbox',
+        desc: 'Each request shows who asked and when, who approved or last changed it, its quality profile, library, seasons and source, with sorting, filters and a history of what happened to it (#2416).',
+        page: 'requests',
+      },
+      {
+        title: 'Watched bars on Home',
+        icon: 'film',
+        desc: 'Movie, episode and YouTube cards on Home and every row show how far you got, and a check once watched. A rewatch shows the bar.',
+        anchor: 'shell.open-player',
+      },
+      {
         title: 'Fixes',
         icon: 'wrench',
-        desc: "Download clients per library (#2336), AcoustID keys (#2390, #2404, #2411), Feishin's jukebox error (#2412), private torrents downloaded whole, wrong movie matches, rescans on every file read, and settings cleanups across #2387 to #2414.",
+        desc: "Download clients per library (#2336), AcoustID keys (#2390, #2404, #2411), Feishin's jukebox error (#2412), WAV and AIFF in the browser (#2417), season buttons on phones (#2418), Deezer playlist export (#2419), last played that stays put, faster first loads, shorter database locks, private torrents downloaded whole, and settings cleanups across #2387 to #2419.",
         page: 'library',
       },
     ],

@@ -12,8 +12,8 @@
 
 **Security.** Confirm it's you for sensitive changes, your own API keys per profile, auth proxy profiles and OIDC sign-out. Sign-in can be turned on with the Guest profile around.
 
-**Library and downloads.** Use a file I have (fingerprint checked), edition switches that retag your files, Coming from Lidarr, read-only folders, shared playlists, private torrents downloaded whole, and no more rescans on every file read. Thanks @fuzzcrash (#2384) and @Beehtrix (#2394).
+**Library and downloads.** Use a file I have, edition switches that retag your files, Coming from Lidarr, read-only folders, shared playlists, private torrents downloaded whole, and no more rescans on every file read. Thanks @fuzzcrash (#2384) and @Beehtrix (#2394).
 
-**Fixes.** #2387 to #2414, including per-source download pacing (#2414), download clients per library (#2336), AcoustID keys (#2390, #2404, #2411), wrong movie matches and settings cleanups.
+**Requests and fixes.** A fuller Requests page with filters and history (#2416), watched bars on Home cards, faster first loads, and #2387 to #2419: download pacing (#2414), clients per library (#2336), AcoustID keys, WAV in the browser and Deezer export.
 
 Full notes on GitHub.

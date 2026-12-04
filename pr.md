@@ -90,6 +90,10 @@
 - **multi-disc albums** reuse the album folder when the template keeps discs in one folder. thanks @fuzzcrash (#2384).
 - **soulseek artist folders filed in kana** pass the artist check. thanks @Beehtrix (#2392, #2394).
 
+## requests
+
+- **a fuller requests page (#2416).** each request shows who asked and when (every requester when several people ask for the same thing), who approved it or last changed it, its quality profile, target library, requested seasons and where it came from (soulsync or seerr). sort and filter by requester, kind, library and profile, hover a date for the exact time, and open a request's history: asked, approved, declined, downloading, available. thanks @SeadogsBooty for the idea.
+
 ## fixes
 
 - **video.** the wrong-match check now uses the imdb id first and a year gate (the super was matched to super mario), and its first run only lists what it found. a french film's french name is its original (#2401), manual search leaves out other titles' releases (#2399) and shows season pack details (#2395), a pack grabbed again shows as downloading (#2397), and episode rows and failed download rows fit a phone (#2396, #2398).
@@ -98,5 +102,11 @@
 - **metadata and import.** album batches pick the right edition (#2391), a hand-set track artist beats the import's guests (#2388), a replaced album artist takes the credited name (#2389), artist.nfo and pictures no longer hang (#2393), and a disc 2 track never joins an old disc 1 folder.
 - **settings.** connections shows metasync, give back and notifications on both sides (#2403, #2406), the music and video settings use the same titles (#2405, #2407), the i no longer repeats the line above it (#2402), and every sheet moves the floating buttons off its foot (#2409).
 - **the public api's settings hide every secret.** `GET /api/v1/settings` only hid its own short list, so the deezer arl, torrent and usenet passwords and other saved secrets went out to any api key. it now hides everything soulsync keeps encrypted. if you've handed api keys to anything you don't fully trust, rotating those secrets is a good idea.
+- **watched bars on home.** movie and episode cards on home and every row now show how far you got and a check once watched, like youtube cards already did. a rewatch shows the bar, not the check. the app does the same from 0.6.4.
+- **browser playback (#2417).** a wav a browser can refuse (24 or 32 bit, float, more than two channels) plays from a lossless copy like aiff does. plain 16 bit wavs still play as they are, and your files are never touched.
+- **deezer export (#2419).** exporting a playlist to deezer failed with an internal error. soulsync sent a field deezer doesn't take; it now sends the one it expects.
+- **season buttons on phones (#2418).** a show's season rows ran off the screen and the floating buttons covered the last one. the buttons now wrap under the season name and the list scrolls clear.
+- **last played stays put.** the library's last played date was cleared every 30 minutes by the play count sync. it now only writes what changed, and a one-time pass fills it back in from your listening history.
+- **faster and smoother.** the first load of a page draws from data sent with it, settings no longer searches the disk for ffmpeg on every load, the devices tab shows your devices at once, and the hourly database tidy-up and the retry cleanup hold the database for a moment instead of up to 40 seconds.
 - **music apps.** feishin no longer shows a jukebox error on every start (#2412), and a compilation song is its performer's, with that artist opening on the albums they're on.
 - **and more.** loudness has an off switch and what it measures reaches the files (#2408), jellyfin 12.1 playlists no longer empty (#2400), a quarantined grab fails instead of parking forever (#2387), tags are never written into a fragmented mp4 as it is, expired cached albums are served at once and renewed in the background, and song.link works again after odesli's public api went away.
