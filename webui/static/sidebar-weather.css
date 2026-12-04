@@ -17,7 +17,7 @@
     background: transparent;
     border: 0;
     cursor: pointer;
-    color: #aeb4c2;
+    color: var(--text-2);
     font-family: inherit;
     font-size: 11.5px;
     line-height: 1;
@@ -73,7 +73,7 @@ html[data-sidebar="collapsed"] #sidebar-weather-line {
     box-shadow: 0 14px 34px var(--shadow-a55);
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
-    color: #e9e9ee;
+    color: var(--text-1);
     font-size: 12px;
     line-height: 1.35;
 }
@@ -116,7 +116,7 @@ html[data-sidebar="collapsed"] #sidebar-weather-line {
 }
 
 .sidebar-weather-cond {
-    color: #b6b6c0;
+    color: var(--text-2);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -157,6 +157,15 @@ html[data-sidebar="collapsed"] #sidebar-weather-line {
 
 .sidebar-weather-scene.is-visible {
     opacity: 1;
+}
+
+:root[data-theme="light"] .sidebar-weather-scene.is-visible {
+    background: none;
+    filter: invert(0.82) hue-rotate(180deg) saturate(1.4);
+}
+
+:root[data-theme="light"] .holiday-candle {
+    mix-blend-mode: normal;
 }
 
 /* ── holiday decorations (webui/src/shell/sidebar-holiday.ts) ───────────────

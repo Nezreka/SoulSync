@@ -85,9 +85,13 @@ export function CalendarHero({
     );
   };
   if (list.length === 1)
-    return <section className={styles.hero}>{panel(list[0], 0, false)}</section>;
+    return (
+      <section className={styles.hero} data-tone="dark">
+        {panel(list[0], 0, false)}
+      </section>
+    );
   return (
-    <section className={styles.hero}>
+    <section className={styles.hero} data-tone="dark">
       <div className={styles.bbMulti} data-count={list.length}>
         {list.map((ep, i) => panel(ep, i, true))}
       </div>

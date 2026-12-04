@@ -489,7 +489,7 @@ opened from Add) ---------- */
   border-radius: var(--radius-circle);
   border: 0;
   background: var(--accent-light);
-  color: var(--bg-primary);
+  color: var(--black-a90);
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -510,8 +510,8 @@ opened from Add) ---------- */
   padding: 0 10px;
   border-radius: var(--radius-pill);
   border: 0;
-  background: var(--elev-a90);
-  color: var(--bg-primary);
+  background: var(--inverse-bg);
+  color: var(--inverse-fg);
   font: inherit;
   font-weight: 700;
   font-size: 12.5px;
@@ -531,7 +531,7 @@ opened from Add) ---------- */
 }
 .primLive {
   background: var(--accent-light);
-  color: var(--bg-primary);
+  color: var(--black-a90);
 }
 .kebab {
   position: absolute;
@@ -543,7 +543,7 @@ opened from Add) ---------- */
   border-radius: var(--radius-circle);
   border: 0;
   background: var(--black-a70);
-  color: var(--text-1);
+  color: var(--white-a90);
   display: grid;
   place-items: center;
   cursor: pointer;

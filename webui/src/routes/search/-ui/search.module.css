@@ -10,8 +10,8 @@
   --sp-surface: rgb(var(--c20-rgb));
   --sp-raised: rgb(var(--c28-rgb));
   --sp-raised-2: rgb(var(--d-22242d-rgb));
-  --sp-text: #f3f4f8;
-  --sp-faint: #6b6d7c;
+  --sp-text: var(--text-1);
+  --sp-faint: var(--text-secondary);
   --sp-mono: 'SF Mono', ui-monospace, 'Cascadia Code', Consolas, monospace;
 
   display: flex;

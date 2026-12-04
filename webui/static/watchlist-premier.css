@@ -9,9 +9,9 @@
   --wl-surface: rgba(var(--d-141821-rgb), 0.75);
   --wl-surface-elevated: rgba(var(--d-1a202d-rgb), 0.92);
   --wl-surface-hover: var(--elev-a075);
-  --wl-text-primary: #f8f9fc;
-  --wl-text-secondary: #9ea6b5;
-  --wl-text-muted: #6b7280;
+  --wl-text-primary: var(--text-1);
+  --wl-text-secondary: var(--text-2);
+  --wl-text-muted: var(--text-3);
   --wl-shadow-card: 0 4px 20px -2px var(--shadow-a40), 0 0 0 1px var(--line);
   --wl-shadow-hover: 0 12px 32px -4px var(--shadow-a55), 0 0 0 1px var(--elev-a18), 0 0 24px -6px rgba(var(--accent-rgb), 0.22);
 

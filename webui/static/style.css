@@ -20765,7 +20765,7 @@ body:has(.discog-modal-overlay.visible) .activity-float-btn {
 }
 
 .download-missing-modal-hero-subtitle {
-    color: #e0e0e0;
+    color: var(--text-2);
     font-size: 16px;
     font-weight: 500;
     margin: 0;

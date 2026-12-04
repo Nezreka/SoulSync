@@ -4,7 +4,7 @@
   margin: -40px -40px 0;
   padding: 26px 34px 70px;
   min-height: 100%;
-  color: #f3f3f3;
+  color: var(--text-1);
   font-size: 14px;
 }
 
@@ -646,7 +646,7 @@ button.featureTag:disabled {
 .albumHeadTitleButton {
   font-weight: 600;
   font-size: 14px;
-  color: #f3f3f3;
+  color: var(--text-1);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -883,7 +883,7 @@ button.albumRenameBadge:focus-visible {
   table-layout: fixed;
   border-collapse: collapse;
   font-size: 12.5px;
-  color: #dcdcdc;
+  color: var(--fg-a85);
   cursor: default;
 }
 
@@ -1103,7 +1103,7 @@ button.albumRenameBadge:focus-visible {
   width: 100%;
   border-collapse: collapse;
   font-size: 13px;
-  color: #e9e9e9;
+  color: var(--text-1);
   cursor: default;
 }
 
@@ -3623,7 +3623,7 @@ button.statusWarn:disabled {
   border-radius: 10px;
   border: 1px solid var(--line-a10);
   background: var(--elev-a03);
-  color: #eee;
+  color: var(--text-1);
   cursor: pointer;
 }
 
@@ -3725,7 +3725,7 @@ button.statusWarn:disabled {
   border: 1px solid rgba(148, 163, 184, 0.25);
   border-radius: 999px;
   background: rgba(148, 163, 184, 0.1);
-  color: #cbd5e1;
+  color: var(--text-2);
   padding: 3px 7px;
   font-size: 9px;
   font-weight: 700;
