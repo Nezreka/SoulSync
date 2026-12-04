@@ -14,7 +14,7 @@
 
 import { Dialog } from '@base-ui/react/dialog';
 import { type CSSProperties, useId, useRef, useState } from 'react';
-import { createRoot } from 'react-dom/client';
+import { createRoot, type Root } from 'react-dom/client';
 import { create } from 'zustand';
 
 import { Icon } from './icons';
@@ -70,12 +70,24 @@ export const useReleaseModal = create<ReleaseModalState>((set) => ({
 
 const ROOT_ID = 'soulsync-release-modal-root';
 
+// the one root: a page that lost its element (a test clearing the body) gets
+// a new one, and the old root is unmounted rather than left rendering
+let mounted: Root | null = null;
+
+function unmountRoot(): void {
+  mounted?.unmount();
+  mounted = null;
+  document.getElementById(ROOT_ID)?.remove();
+}
+
 function ensureRoot(): void {
   if (typeof document === 'undefined' || document.getElementById(ROOT_ID)) return;
+  if (mounted) unmountRoot();
   const el = document.createElement('div');
   el.id = ROOT_ID;
   document.body.appendChild(el);
-  createRoot(el).render(<ReleaseModal />);
+  mounted = createRoot(el);
+  mounted.render(<ReleaseModal />);
 }
 
 export function openReleaseModal(options?: ReleaseModalOptions): void {
@@ -322,7 +334,9 @@ function UpdateBanner({ update }: { update: ReleaseModalUpdate }) {
   );
 }
 
-/** for tests: unmounts nothing, just resets the store */
+/** for tests: resets the store and unmounts the modal's own root, so no
+ *  render is left queued after a test's page is torn down */
 export function resetReleaseModal(): void {
   useReleaseModal.setState({ open: false, version: null, update: null });
+  if (typeof document !== 'undefined') unmountRoot();
 }

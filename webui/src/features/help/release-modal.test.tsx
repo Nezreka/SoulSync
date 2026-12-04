@@ -30,6 +30,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // the modal's own root too, before the page goes
+  act(() => resetReleaseModal());
   cleanup();
   document.body.innerHTML = '';
   vi.restoreAllMocks();
