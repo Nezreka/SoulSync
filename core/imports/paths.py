@@ -17,7 +17,7 @@ from utils.logging_config import get_logger
 # imported helper because the path builder still needs it.
 from core.imports.album_naming import resolve_album_group
 from core.imports.album_types import album_types_config, format_album_types
-from core.imports.collab_artist import collab_primary, library_has_artist, library_has_identified_artist
+from core.imports.collab_artist import collab_primary, library_has_artist, library_has_identified_artist, library_has_name
 from core.imports.compilation import is_various_artists_credit, is_various_artists_name
 from core.imports.library_names import library_names, swap_credit
 from core.library.case_folding import resolve_existing_case_dir
@@ -904,7 +904,8 @@ def _replace_template_variables(template: str, context: dict) -> str:
         primary = collab_primary(
             _raw_album_artist, artists_list, context.get("_track_artists_list"),
             known_names=context.get("_collab_known_names") or (),
-            library_has=library_has_artist, library_knows=library_has_identified_artist)
+            library_has=library_has_artist, library_knows=library_has_identified_artist,
+            library_names=library_has_name)
         if primary:
             # the list's name is raw: unsanitized, a collab album went to
             # "L.A.B." and a solo one to "L.A.B" (#1954), and a "/" in it
@@ -1916,9 +1917,9 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
             _album_artist_name = _artist_name
 
         # Check if the release or album artist indicates a compilation
+        from core.imports.compilation import is_various_artists_name
         if (not raw_album_type or raw_album_type == "album") and (
-            str(_album_artist_name or "").strip().lower() in ("various artists", "various", "va", "v.a.")
-            or str(artist_name or "").strip().lower() in ("various artists", "various", "va", "v.a.")
+            is_various_artists_name(_album_artist_name) or is_various_artists_name(artist_name)
         ):
             raw_album_type = "compilation"
             album_type_display = "Compilation"

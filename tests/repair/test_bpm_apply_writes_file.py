@@ -1,5 +1,7 @@
 """applying a BPM Backfill finding puts the bpm in the file, not only the db
-(discord, Specialmed: "the found BPM is not written into the files").
+(discord, Specialmed: "the found BPM is not written into the files"). the
+write goes through Re-tag's own writer (retag.write_approved), never a tag
+codec of the repair worker's.
 
 _fix_metadata_gap wrote lib2_tracks.bpm and stopped, so players and media servers
 never saw it, though the job's help text said file tags got updated. these
@@ -242,7 +244,10 @@ def test_mapped_library_file_uses_the_common_path_resolver(worker, tmp_path, mon
     _flac(actual)
     stored = "/container/music/song.flac"
     add_track(stored)
+    # the finding's check and Re-tag's writer both map the stored path
     monkeypatch.setattr("core.repair_worker._resolve_file_path", lambda path, *a, **kw: str(actual) if path == stored else None)
+    monkeypatch.setattr("core.library2.paths.resolve_lib2_path",
+                        lambda path, *a, **kw: str(actual) if path == stored else None)
     out = _apply(w, stored)
     assert out["success"], out
     assert _read_bpm(actual) == "128"
