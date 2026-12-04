@@ -887,15 +887,22 @@ def _load_play_queue(ctx):
     q = S.load_queue(ctx.db, ctx.profile_id, int(ctx.device.get("id") or 0))
     if not q:
         return None
-    ids = []
+    from core.subsonic import on_the_fly as OTF
+    parsed = []
     for raw in q["track_ids"]:
         try:
-            ids.append(L.parse_id(raw, L.TRACK)[1])
+            parsed.append(L.parse_id(raw, L.TRACK, L.OTF))
         except R.SubsonicError:
             continue
-    # in order, a song that's in it twice included twice
-    by_id = {str(e.get("id")): e for e in ctx.lib.songs(list(dict.fromkeys(ids)))}
-    entries = [by_id[L.sid(L.TRACK, t)] for t in ids if L.sid(L.TRACK, t) in by_id]
+    # in order, a song that's in it twice included twice. an on-the-fly song
+    # comes back the way getSong gives it (#2421); one whose row is gone drops
+    tracks = [n for kind, n in parsed if kind == L.TRACK]
+    by_id = {str(e.get("id")): e for e in ctx.lib.songs(list(dict.fromkeys(tracks)))}
+    for n in dict.fromkeys(n for kind, n in parsed if kind == L.OTF):
+        row = OTF.get_track(ctx.db, n)
+        if row:
+            by_id[L.sid(L.OTF, n)] = OTF.to_subsonic_song(row)
+    entries = [by_id[L.sid(kind, n)] for kind, n in parsed if L.sid(kind, n) in by_id]
     out = {"playQueue": {"current": q.get("current_id") or None, "position": int(q.get("position_ms") or 0),
                          "username": ctx.profile_name, "changed": L._iso(q.get("changed_at")),
                          "changedBy": q.get("changed_by") or "", "entry": entries}}
@@ -904,16 +911,20 @@ def _load_play_queue(ctx):
     return out
 
 
+def _queue_id(raw) -> str:
+    """a queue entry's id as it's kept: a library song or an on-the-fly one
+    (otf-, #2421: one unowned song used to fail the whole save)"""
+    kind, n = L.parse_id(raw, L.TRACK, L.OTF)
+    return L.sid(kind, n)
+
+
 @method("savePlayQueue")
 def save_play_queue(ctx):
     from core.subsonic import store as S
-    ids = []
-    for raw in _ids("id"):
-        _, tid = L.parse_id(raw, L.TRACK)
-        ids.append(L.sid(L.TRACK, tid))
+    ids = [_queue_id(raw) for raw in _ids("id")]
     current = _one("current")
     if current:
-        current = L.sid(L.TRACK, L.parse_id(current, L.TRACK)[1])
+        current = _queue_id(current)
     S.save_queue(ctx.db, ctx.profile_id, int(ctx.device.get("id") or 0), ids, current,
                  _int("position", 0), changed_by=_one("c") or ctx.device.get("name") or "")
 
@@ -940,10 +951,7 @@ def get_play_queue_by_index(ctx):
 @method("savePlayQueueByIndex")
 def save_play_queue_by_index(ctx):
     from core.subsonic import store as S
-    ids = []
-    for raw in _ids("id"):
-        _, tid = L.parse_id(raw, L.TRACK)
-        ids.append(L.sid(L.TRACK, tid))
+    ids = [_queue_id(raw) for raw in _ids("id")]
     index = _one("currentIndex")
     current = None
     if index not in (None, "") and ids:
