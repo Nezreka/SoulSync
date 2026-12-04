@@ -1,0 +1,88 @@
+{
+  "----:com.apple.iTunes:ALBUM_ARTISTS": [
+    "Alpha One",
+    "Beta Two"
+  ],
+  "----:com.apple.iTunes:ARTISTS": [
+    "Alpha One",
+    "Beta Two"
+  ],
+  "----:com.apple.iTunes:COMPILATION": [
+    "True"
+  ],
+  "----:com.apple.iTunes:COMPOSER": [
+    "composer value é ü 日本"
+  ],
+  "----:com.apple.iTunes:CONDUCTOR": [
+    "conductor value é ü 日本"
+  ],
+  "----:com.apple.iTunes:GROUPING": [
+    "grouping value é ü 日本"
+  ],
+  "----:com.apple.iTunes:ISRC": [
+    "isrc value é ü 日本"
+  ],
+  "----:com.apple.iTunes:KEY": [
+    "key value é ü 日本"
+  ],
+  "----:com.apple.iTunes:LABEL": [
+    "label value é ü 日本"
+  ],
+  "----:com.apple.iTunes:LANGUAGE": [
+    "language value é ü 日本"
+  ],
+  "----:com.apple.iTunes:LYRICIST": [
+    "lyricist value é ü 日本"
+  ],
+  "----:com.apple.iTunes:MOVEMENT": [
+    "movement value é ü 日本"
+  ],
+  "----:com.apple.iTunes:QUALITY": [
+    "quality value é ü 日本"
+  ],
+  "----:com.apple.iTunes:REMIXER": [
+    "remixer value é ü 日本"
+  ],
+  "----:com.apple.iTunes:WORK": [
+    "work value é ü 日本"
+  ],
+  "aART": [
+    "album_artist value é ü 日本"
+  ],
+  "covr": [
+    {
+      "cover_format": 14,
+      "data": "bytes:sha1:4a5eb7171b58e08a6881721e3b43d5a44419a2be"
+    }
+  ],
+  "cprt": [
+    "copyright value é ü 日本"
+  ],
+  "soaa": [
+    "albumartistsort value é ü 日本"
+  ],
+  "soar": [
+    "artistsort value é ü 日本"
+  ],
+  "tmpo": [
+    128
+  ],
+  "©ART": [
+    "artist value é ü 日本"
+  ],
+  "©alb": [
+    "album value é ü 日本"
+  ],
+  "©day": [
+    "2021-03-14"
+  ],
+  "©gen": [
+    "genre value é ü 日本"
+  ],
+  "©lyr": [
+    "line one\nline two"
+  ],
+  "©nam": [
+    "title value é ü 日本"
+  ]
+}
