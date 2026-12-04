@@ -794,6 +794,9 @@ class ConfigManager:
                 "root_folder": "",
                 "quality_profile": "Any",
                 "cleanup_after_import": True,
+                # delete lidarr's own copy when it cleans up: only for a root
+                # folder that is just a download area (#2441). off by default
+                "cleanup_delete_files": False,
                 # The download dialogs' "Whole album via Lidarr" toggle starts
                 # on; automatic (wishlist) downloads use this value too. Off,
                 # Lidarr is skipped and the next hybrid source is used.

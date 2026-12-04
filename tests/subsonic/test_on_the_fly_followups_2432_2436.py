@@ -180,3 +180,21 @@ def test_a_scrobbling_app_counts_at_the_scrobble_not_the_stream_start_2439(monke
     monkeypatch.setattr(API, "_scrobblers", None)
     with app.test_request_context("/rest/stream?c=feishin"):
         assert API._counts_at_stream_start(feishin) is False
+
+
+def test_an_app_that_posts_its_calls_is_known_by_its_form_2440(monkeypatch):
+    """feishin sends every call, the scrobble too, as a form POST: its client
+    name is in the form, not the query string"""
+    from flask import Flask
+
+    from api import subsonic as API
+    store = {}
+    db = SimpleNamespace(get_metadata=lambda k: store.get(k), set_metadata=lambda k, v: store.__setitem__(k, v))
+    monkeypatch.setattr(API, "_scrobblers", None)
+    app = Flask(__name__)
+    feishin = SimpleNamespace(db=db, device={"id": 1})
+    with app.test_request_context("/rest/scrobble.view", method="POST", data={"c": "Feishin", "id": "otf-1"}):
+        API._mark_scrobbler(feishin)
+    with app.test_request_context("/rest/stream.view", method="POST", data={"c": "Feishin", "id": "otf-2"}):
+        assert API._counts_at_stream_start(feishin) is False
+    assert "1:feishin" in store["subsonic_scrobbling_clients"]

@@ -104,6 +104,11 @@ class LidarrDownloadClient(DownloadSourcePlugin):
         self._owns_library = config_manager.get('lidarr_download.import_through_lidarr', False) is True
         self._cleanup = (config_manager.get('lidarr_download.cleanup_after_import', True)
                          and not self._owns_library)
+        # the cleanup takes lidarr's files too: for a root folder that is only
+        # a download area, so they don't pile up beside SoulSync's copy (#2441).
+        # never when lidarr owns the library, and off unless asked for
+        self._delete_files = (config_manager.get('lidarr_download.cleanup_delete_files', False) is True
+                              and not self._owns_library)
         try:
             self._download_timeout = int(config_manager.get('lidarr_download.download_timeout', 21600) or 21600)
         except (TypeError, ValueError):
@@ -458,7 +463,7 @@ class LidarrDownloadClient(DownloadSourcePlugin):
             # so leave it until the last one is done.
             if self._cleanup and not self._album_in_use(album_foreign_id, download_id):
                 try:
-                    self._api_delete(f'album/{lidarr_album_id}', params={'deleteFiles': 'false'})
+                    self._api_delete(f'album/{lidarr_album_id}', params=self._cleanup_params())
                     logger.debug(f"Cleaned up album {lidarr_album_id} from Lidarr")
                 except Exception as e:
                     logger.debug("Lidarr album cleanup failed: %s", e)
@@ -578,7 +583,7 @@ class LidarrDownloadClient(DownloadSourcePlugin):
 
         expected = stats.get('trackCount') or stats.get('totalTrackCount') or len(files)
         if self._cleanup and not self._album_in_use(foreign_album_id):
-            self._api_delete(f'album/{lidarr_album_id}', params={'deleteFiles': 'false'})
+            self._api_delete(f'album/{lidarr_album_id}', params=self._cleanup_params())
 
         logger.info(f"[Lidarr album] staged {len(files)} files for {release}")
         result.update({
@@ -1438,6 +1443,11 @@ class LidarrDownloadClient(DownloadSourcePlugin):
             return resp.ok
         except Exception:
             return False
+
+    def _cleanup_params(self) -> dict:
+        """what the cleanup asks lidarr to do with the album's files: keep
+        them, unless "delete lidarr's copy after import" is on (#2441)"""
+        return {'deleteFiles': 'true' if getattr(self, '_delete_files', False) else 'false'}
 
     def _get_root_folder(self) -> str:
         if self._root_folder:

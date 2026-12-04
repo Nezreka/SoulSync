@@ -525,7 +525,9 @@ _scrobblers_lock = threading.Lock()
 
 
 def _client_key(ctx) -> str:
-    return "%s:%s" % (int((ctx.device or {}).get("id") or 0), (request.args.get("c") or "").strip().lower())
+    # query or form: feishin sends every call, the scrobble too, as a form
+    # POST, so the client name was never in request.args (#2440)
+    return "%s:%s" % (int((ctx.device or {}).get("id") or 0), (_one("c") or "").strip().lower())
 
 
 def _known_scrobblers(ctx) -> set:

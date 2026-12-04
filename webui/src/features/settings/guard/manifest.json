@@ -1906,6 +1906,23 @@
       "asked": true,
       "shows": ["lidarr_download.import_through_lidarr"]
     },
+    "#lidarr-cleanup-delete-files": {
+      "sel": "#lidarr-cleanup-delete-files",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "settings": {
+          "lidarr_download": {
+            "cleanup_delete_files": true
+          }
+        }
+      },
+      "asked": true,
+      "shows": ["lidarr_download.cleanup_delete_files"]
+    },
     "#lidarr-download-path": {
       "sel": "#lidarr-download-path",
       "kind": "text",

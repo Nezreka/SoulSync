@@ -18,6 +18,6 @@
 
 **Lyrics and music apps.** Whisper lyrics for songs with none online, and unowned songs in music app search, mixes and radio.
 
-**Fixes.** #2387 to #2439, including artist credits getting one decision (thanks @nick2000713), the music app play queue, scripts without a token on single-user installs, AcoustID keys, WAV in the browser and Deezer export.
+**Fixes.** #2387 to #2441, including artist credits getting one decision (thanks @nick2000713), the music app play queue, scripts without a token on single-user installs, AcoustID keys, WAV in the browser and Deezer export.
 
 Full notes on GitHub.
