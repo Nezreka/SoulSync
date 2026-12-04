@@ -2011,6 +2011,10 @@ Remove a track from the wishlist by its Spotify track ID.
 
 Trigger wishlist download processing (retries all failed tracks). `409 CONFLICT` while a run is already in progress.
 
+Send `{"track_ids": [...], "profile_id": n}` (or `X-Profile-Id`) to download just those tracks of that profile's wishlist now, grouped by album where they form one, the same as the app's "download these" run, instead of waiting for the timer's next cycle. An admin-scope key may name any profile; a read key is refused (#2429).
+
+The session routes a request front end uses take a profile the same way for an admin session or admin-scope key: `POST /api/wishlist/download_missing` (`profile_id` in the body or `X-Profile-Id`) and `POST /api/enhanced-search/library-check`, whose `in_wishlist` then follows that profile's wishlist (#2430). A member always gets their own.
+
 ---
 
 ### Watchlist

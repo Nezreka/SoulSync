@@ -7459,11 +7459,13 @@ def enhanced_search_library_check():
     """
     try:
         data = request.get_json() or {}
+        # an admin or admin key may ask for another profile's wishlist (#2430)
+        from api.helpers import named_profile_id
         result = _search_library_check.check_library_presence(
             database=get_database(),
             plex_client=media_server_engine.client('plex') if media_server_engine else None,
             config_manager=config_manager,
-            profile_id=get_current_profile_id(),
+            profile_id=named_profile_id(request, data) or get_current_profile_id(),
             albums=data.get('albums', []),
             tracks=data.get('tracks', []),
         )

@@ -166,6 +166,24 @@ def register_routes(bp):
             from api import wishlist_routes as internal
             from core.wishlist.routes import process_wishlist_api
 
+            # {track_ids, profile_id}: download just those tracks of that
+            # profile's wishlist now, grouped by album the way the manual
+            # "download these" run is, instead of the timer's next cycle (#2429)
+            body = request.get_json(silent=True) or {}
+            track_ids = body.get("track_ids") if isinstance(body, dict) else None
+            if track_ids:
+                from api.helpers import acting_profile_id
+                if callable(internal.is_wishlist_actually_processing) and internal.is_wishlist_actually_processing():
+                    return api_error("CONFLICT", "Wishlist processing is already running.", 409)
+                runtime = internal._build_wishlist_manual_runtime(
+                    acting_profile_id(request, body.get("profile_id")))
+                payload, status = internal._start_manual_wishlist_download_batch(
+                    runtime, track_ids=track_ids, category=None,
+                    force_download_all=False, lidarr_whole_album=None)
+                if status != 200:
+                    return api_error("WISHLIST_ERROR", (payload or {}).get("error", "Could not start."), status)
+                return api_success({"message": "Download started.", **{k: v for k, v in (payload or {}).items() if k != "success"}})
+
             if internal._process_wishlist_automatically is None:
                 return api_error("NOT_AVAILABLE", "Wishlist processing is not wired up yet.", 503)
 
