@@ -194,3 +194,12 @@ def boot_profile(profile_id, get_profile, can=None) -> Optional[dict]:
                 granted[perm] = False
         out['can'] = granted
     return out
+
+
+def counted_profiles(profiles) -> int:
+    """the profiles that decide whether a request with no session is the
+    admin's: every one but the built-in guest while it's switched off. 3.7.1
+    made the guest on first boot, which made every single-user install look
+    like two profiles, and their tokenless scripts got 401 (#2428)"""
+    return sum(1 for p in (profiles or [])
+               if not ((p or {}).get('is_guest') and (p or {}).get('disabled')))

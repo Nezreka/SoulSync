@@ -1350,7 +1350,8 @@ def _set_profile_context():
     _profile_count = 2
     if _session_pid is None:
         try:
-            _profile_count = len(get_database().get_all_profiles())
+            from core.security.session_profile import counted_profiles
+            _profile_count = counted_profiles(get_database().get_all_profiles())
         except Exception as e:
             logger.debug("profile count for session resolve: %s", e)
     pid = resolve_session_profile(session_pid=_session_pid,
@@ -24864,7 +24865,8 @@ def _ws_session_profile():
     _count = 2
     if _session_pid is None:
         try:
-            _count = len(get_database().get_all_profiles())
+            from core.security.session_profile import counted_profiles
+            _count = counted_profiles(get_database().get_all_profiles())
         except Exception:
             _count = 2
     pid = resolve_session_profile(session_pid=_session_pid,
