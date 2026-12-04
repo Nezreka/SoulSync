@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 from contextlib import closing
@@ -513,10 +514,25 @@ def _search(ctx):
                           song_count=_int("songCount", 20, 0, MAX_LIST), song_offset=_int("songOffset", 0))
 
 
+def _otf_on(ctx) -> bool:
+    """unowned songs for this request: the on-the-fly switch is on, and this
+    profile may have music at all (#2436). a profile that hides explicit songs
+    (a kid's) gets none either: an on-the-fly song's explicit flag isn't known"""
+    from core.subsonic import on_the_fly as OTF
+    if not OTF.enabled(_cfg) or getattr(ctx, "hide_explicit", False):
+        return False
+    try:
+        from core.permission_store import music_rights
+        profile = ctx.db.get_profile(ctx.profile_id) or {}
+        return ((music_rights(ctx.db, profile) or {}).get("mode") or "none") != "none"
+    except Exception:  # noqa: BLE001 - can't tell: off, the safe side
+        return False
+
+
 def _search_songs(ctx, songs: List[int]) -> List[Dict[str, Any]]:
     from core.subsonic import on_the_fly as OTF
     owned = ctx.lib.songs(songs)
-    if not OTF.enabled(_cfg):
+    if not _otf_on(ctx):
         return owned
     q = (_one("query", "") or "").strip()
     song_count = _int("songCount", 20, 0, MAX_LIST)
@@ -686,8 +702,13 @@ def _promote_otf(ctx, row: Dict[str, Any], reason: str) -> str:
     if mode == "none":
         return "none"
     artist = row.get("artist") or ""
+    # the song's real id and where it's from, so a deezer / itunes song isn't
+    # wished for as a spotify id or as otf:<n> (#2435)
+    provider = "spotify" if row.get("spotify_id") else (row.get("provider") or None)
+    real_id = row.get("spotify_id") or (row.get("provider_id") if provider else None)
     track_data = {
-        "id": row.get("spotify_id") or f"otf:{row['id']}",
+        "id": real_id or f"otf:{row['id']}",
+        **({"provider": provider, "source": provider} if provider and real_id else {}),
         "name": row.get("title") or "",
         "artists": [{"name": artist}],
         "duration_ms": int(row.get("duration_ms") or 0),
@@ -833,7 +854,8 @@ def scrobble(ctx):
             if not otf_row:
                 raise R.not_found("Song")
             if submission:
-                updated = OTF.record_play(ctx.db, tid) or otf_row
+                # the stream start may have counted this listen already (#2433)
+                updated = OTF.record_play(ctx.db, tid, same_listen_ok=True) or otf_row
                 if int(updated.get("play_count") or 0) >= 2:
                     _promote_otf(ctx, updated, "Replayed on-the-fly track in music app")
             continue
@@ -992,7 +1014,7 @@ def _mix_songs(ctx, mix) -> List[Dict[str, Any]]:
     """
     from core.subsonic import on_the_fly as OTF
 
-    otf_on = OTF.enabled(_cfg)
+    otf_on = _otf_on(ctx)
     raw_tracks = mix.get("tracks") or []
     owned_ids: List[int] = []
     resolved_owned: List[Optional[int]] = []
@@ -1046,8 +1068,15 @@ def _mix_songs(ctx, mix) -> List[Dict[str, Any]]:
             if isinstance(imgs, list) and imgs and isinstance(imgs[0], dict):
                 cover_url = imgs[0].get("url")
         prov = str(t.get("source") or t.get("provider") or "").strip().lower() or None
+        if not prov:
+            # a deezer / itunes discovery track says where it's from in its uri
+            # ("deezer:track:3135556"); the mix's clean-up drops _source (#2435)
+            head = str(t.get("uri") or "").split(":", 1)[0].strip().lower()
+            prov = head if head in ("spotify", "deezer", "itunes", "tidal", "qobuz") else None
         raw_id = str(t.get("id") or "").strip() or None
-        sp_id = raw_id if (prov == "spotify" or (not prov and raw_id)) else None
+        # with no source at all, only a spotify-shaped id is taken for spotify
+        looks_spotify = bool(raw_id and re.fullmatch(r"[A-Za-z0-9]{22}", raw_id))
+        sp_id = raw_id if (prov == "spotify" or (not prov and looks_spotify)) else None
         otf = OTF.register_track(
             ctx.db,
             title=title,
@@ -1093,7 +1122,7 @@ def _mix_entry(ctx, n, mix, songs) -> Dict[str, Any]:
 def _playlist_songs(ctx, p) -> List[Dict[str, Any]]:
     from core.subsonic import on_the_fly as OTF
     pairs = _playlist_track_ids(ctx, p)
-    if not OTF.enabled(_cfg):
+    if not _otf_on(ctx):
         return ctx.lib.songs([tid for tid, _ in pairs if tid is not None])
     owned_ids = [tid for tid, _ in pairs if tid is not None]
     owned_by_id = {s["id"]: s for s in ctx.lib.songs(owned_ids)}
@@ -1248,7 +1277,7 @@ def update_playlist(ctx):
     removes = sorted({int(x) for x in _ids("songIndexToRemove") if str(x).isdigit()}, reverse=True)
     if removes:
         from core.subsonic import on_the_fly as OTF
-        otf_on = OTF.enabled(_cfg)
+        otf_on = _otf_on(ctx)
         # positions in what the app was shown: only the rows this profile sees
         shown = {s["id"] for s in _playlist_songs(ctx, p)}
         visible = [
@@ -1657,7 +1686,7 @@ def _similar_songs(ctx) -> List[Dict[str, Any]]:
     elif kind != L.OTF:
         raise R.not_found()
 
-    if not OTF.enabled(_cfg):
+    if not _otf_on(ctx):
         return owned[:count]
 
     # Blend in unowned discovery_pool tracks when on-the-fly is enabled (#2425)
@@ -1808,7 +1837,7 @@ def _proxy_with_headers(url: str, headers: Optional[Dict[str, str]] = None) -> O
 
 def _stream_otf(ctx, otf_id: int) -> tuple[Dict[str, Any], str]:
     from core.subsonic import on_the_fly as OTF
-    if not OTF.enabled(_cfg):
+    if not _otf_on(ctx):
         raise R.not_found("Song")
     OTF.maybe_prune(ctx.db, _cfg)
     otf_row = OTF.get_track(ctx.db, otf_id)
@@ -1835,7 +1864,7 @@ def _try_direct_otf_stream(ctx, otf_id: int) -> Optional[Response]:
     from core.subsonic import on_the_fly as OTF
     from core.subsonic import transcode as X
 
-    if not OTF.enabled(_cfg):
+    if not _otf_on(ctx):
         raise R.not_found("Song")
     # If a custom downloader hook was injected (e.g. tests), use the local-file path.
     if _hooks.get("otf_downloader") is not None or not _hooks.get("proxy_url"):

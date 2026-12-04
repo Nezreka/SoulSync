@@ -17,6 +17,7 @@ from dataclasses import dataclass
 import hashlib
 import json
 import os
+import re
 import random
 import shutil
 import tempfile
@@ -256,6 +257,9 @@ def register_track(
                  cover_url, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(track_key) DO UPDATE SET
+                -- listed again (a playlist, a mix, search, radio): it's still in
+                -- use, so the stale-row prune counts from now (#2432)
+                created_at = MAX(subsonic_otf_tracks.created_at, excluded.created_at),
                 cover_url = COALESCE(NULLIF(subsonic_otf_tracks.cover_url, ''), excluded.cover_url),
                 release_year = COALESCE(subsonic_otf_tracks.release_year, excluded.release_year),
                 provider = COALESCE(subsonic_otf_tracks.provider, excluded.provider),
@@ -311,14 +315,13 @@ def lookup_library_ids(conn, artist_name: str, album_name: str = "") -> Dict[str
             logger.debug("library artist lookup skipped for %r: %s", a, exc)
     if al:
         try:
+            # only an album of the artist that matched: by title alone an
+            # unowned "Greatest Hits" linked to your Queen one (#2436)
+            row = None
             if "artist_id" in out:
                 row = conn.execute(
                     "SELECT id FROM lib2_albums WHERE primary_artist_id = ? AND LOWER(title) = ? LIMIT 1",
                     (out["artist_id"], al),
-                ).fetchone()
-            else:
-                row = conn.execute(
-                    "SELECT id FROM lib2_albums WHERE LOWER(title) = ? LIMIT 1", (al,)
                 ).fetchone()
             if row:
                 out["album_id"] = int(row["id"])
@@ -408,6 +411,45 @@ def _default_downloader(row: Dict[str, Any], cache_dir: str) -> Optional[str]:
         return final_path
     finally:
         shutil.rmtree(stage_dir, ignore_errors=True)
+
+
+_ODD_TAKES = ("live", "cover", "karaoke", "remix", "slowed", "sped up", "reverb", "8d", "instrumental", "nightcore")
+
+
+def _fold(text: Any) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", str(text or "").lower()).strip()
+
+
+def _best_candidate(entries, title: str, artist: str, duration_ms: int) -> Optional[Dict[str, Any]]:
+    """the search result that is this song, or None (#2434): its title holds
+    the song's, the artist is in its title or channel, its length is within
+    15s or 10% when both are known, and it isn't a live take, cover, remix or
+    sped-up version unless the song itself says so"""
+    want_t, want_a = _fold(title), _fold(artist)
+    if not want_t:
+        return None
+    best, best_score = None, 0.0
+    for e in entries:
+        got_t = _fold(e.get("title"))
+        where = got_t + " " + _fold(e.get("channel") or e.get("uploader"))
+        if want_t not in got_t:
+            continue
+        if want_a and want_a not in where:
+            continue
+        if any(w in got_t and w not in want_t for w in _ODD_TAKES):
+            continue
+        score = 1.0
+        dur = e.get("duration")
+        if duration_ms and dur:
+            diff = abs(float(dur) - duration_ms / 1000.0)
+            if diff > max(15.0, duration_ms / 1000.0 * 0.10):
+                continue
+            score += 1.0 - min(diff, 15.0) / 15.0
+        if "topic" in _fold(e.get("channel") or e.get("uploader")):
+            score += 0.5            # youtube music's own upload of the track
+        if score > best_score:
+            best, best_score = e, score
+    return best
 
 
 def _pick_audio_stream(info: Dict[str, Any]) -> Optional[ResolvedOtfStream]:
@@ -526,9 +568,26 @@ def resolve_stream(
             if hit and now - hit[0] < _STREAM_CACHE_TTL_S:
                 return hit[1]
 
+        # the first hit used to play unchecked: a music video with an intro, a
+        # live take, a cover or another song (#2434). a few results are scored
+        # on title, artist and length; none good enough and the fast start
+        # steps aside for the normal download, which picks by confidence
         try:
-            with ydl_factory(opts) as ydl:
-                info = ydl.extract_info(f"ytsearch1:{query}", download=False)
+            with ydl_factory(dict(opts, extract_flat="in_playlist")) as ydl:
+                found = ydl.extract_info(f"ytsearch5:{query}", download=False)
+            entries = [e for e in ((found or {}).get("entries") or [found]) if isinstance(e, dict)]
+            best = _best_candidate(entries, title, artist, int(row.get("duration_ms") or 0))
+            if best is None:
+                logger.debug("OTF fast start: no result close enough for otf-%s (%s)", otf_id, query)
+                return None
+            info = best
+            if not best.get("formats"):
+                target = best.get("webpage_url") or best.get("url") or (
+                    f"https://www.youtube.com/watch?v={best['id']}" if best.get("id") else None)
+                if not target:
+                    return None
+                with ydl_factory(opts) as ydl:
+                    info = ydl.extract_info(target, download=False)
         except Exception as exc:  # noqa: BLE001
             logger.debug("OTF direct stream resolve failed for otf-%s: %s", otf_id, exc)
             return None
@@ -641,10 +700,24 @@ def fetch_audio(
         return path
 
 
-def record_play(db, otf_id: int) -> Optional[Dict[str, Any]]:
+def record_play(db, otf_id: int, *, same_listen_ok: bool = False) -> Optional[Dict[str, Any]]:
+    """count a play. ``same_listen_ok``: the scrobble at a listen's end. the
+    stream start already counted that listen when it came within one song
+    length (plus a minute) of it, so it isn't counted twice: two counts are
+    what sends a song to the wishlist (#2433). a replay after it ended counts"""
     now = time.time()
     with _conn(db) as conn:
         ensure_table(conn.cursor())
+        if same_listen_ok:
+            cur = conn.execute(
+                "SELECT last_played_at, duration_ms FROM subsonic_otf_tracks WHERE id = ?",
+                (int(otf_id),)).fetchone()
+            if cur and cur["last_played_at"]:
+                window = max(int(cur["duration_ms"] or 0) / 1000.0, 120.0) + 60.0
+                if now - float(cur["last_played_at"]) <= window:
+                    row = conn.execute("SELECT * FROM subsonic_otf_tracks WHERE id = ?",
+                                       (int(otf_id),)).fetchone()
+                    return dict(row) if row else None
         conn.execute(
             "UPDATE subsonic_otf_tracks SET play_count = play_count + 1, last_played_at = ? WHERE id = ?",
             (now, int(otf_id)),
