@@ -10,10 +10,10 @@ own address; they paste it into Settings and their own server trades it.
 pkce (S256) guards the code. scopes: ``submit_isrc`` to send isrcs,
 ``profile`` to show whose account is linked.
 
-TODO(maintainer): register soulsync once at
-https://musicbrainz.org/account/applications as a "Web application" with the
-callback ``https://www.ssync.net/musicbrainz-callback/``, then fill in
-``SOULSYNC_MB_CLIENT_ID`` and ``SOULSYNC_MB_CLIENT_SECRET`` below. the secret
+soulsync is registered at https://musicbrainz.org/account/applications as a
+"Web application" with the callback
+``https://www.ssync.net/musicbrainz-callback/`` (``SOULSYNC_MB_CLIENT_ID`` and
+``SOULSYNC_MB_CLIENT_SECRET`` below). the secret
 ships in the code like the acoustid application key; pkce means a code is
 useless to anyone but the server that asked for it. until then the env
 vars ``MUSICBRAINZ_OAUTH_CLIENT_ID`` / ``MUSICBRAINZ_OAUTH_CLIENT_SECRET``,
@@ -39,9 +39,10 @@ from utils.logging_config import get_logger
 
 logger = get_logger("giveback.musicbrainz_oauth")
 
-# TODO(maintainer): soulsync's registered musicbrainz application (see above)
-SOULSYNC_MB_CLIENT_ID = ''
-SOULSYNC_MB_CLIENT_SECRET = ''
+# soulsync's registered musicbrainz application (a web application whose
+# callback is https://www.ssync.net/musicbrainz-callback/, registered Dec 4 2026)
+SOULSYNC_MB_CLIENT_ID = 'ZyA-iXD64a8S4Fu2s9xqeiXdz_WoS1QzhTFXbU2ek2A'
+SOULSYNC_MB_CLIENT_SECRET = 'erECI4ZzBkc83rFI_yG3f6ORhUKyP_UNJCVsgo_ByQw'
 
 CLIENT_ID_ENV = 'MUSICBRAINZ_OAUTH_CLIENT_ID'
 CLIENT_SECRET_ENV = 'MUSICBRAINZ_OAUTH_CLIENT_SECRET'
