@@ -451,8 +451,41 @@ export function MusicTags({ store }: { store: SettingsStore }) {
   const meta = (settings.metadata_enhancement || {}) as Section_;
   const post = (settings.post_processing || {}) as Section_;
   const loudness = (settings.loudness || {}) as Section_;
+  const [whisperStatus, setWhisperStatus] = useState<{
+    available: boolean;
+    active_model?: string | null;
+    reason?: string;
+  } | null>(null);
+  useEffect(() => {
+    if (!loads) return;
+    let live = true;
+    void (async () => {
+      try {
+        const res = await fetch('/api/library/v2/lyrics/whisper/status');
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          available?: boolean;
+          active_model?: string | null;
+          reason?: string;
+        };
+        if (live && typeof data.available === 'boolean') {
+          setWhisperStatus({
+            available: data.available,
+            active_model: data.active_model ?? null,
+            reason: typeof data.reason === 'string' ? data.reason : undefined,
+          });
+        }
+      } catch {
+        // leave status null when offline or mocked without this endpoint
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [loads]);
   // before a load the markup's own defaults show (most switches on)
   const enabled = loads ? meta.enabled !== false : true;
+  const whisperEnabled = loads ? meta.whisper_lyrics_enabled === true : false;
   const duration = useLoadedDraft(store, text(post.duration_tolerance_seconds ?? 0), (raw) =>
     store.set('post_processing', 'duration_tolerance_seconds', parseFloat(raw) || 0),
   );
@@ -548,6 +581,29 @@ export function MusicTags({ store }: { store: SettingsStore }) {
               id="lrclib-cache-player"
               checked={loads ? meta.lrclib_cache_player !== false : true}
               onChange={(event) => setMeta('lrclib_cache_player')(event.target.checked)}
+            />
+          </Row>
+          <Row
+            label="Generate synced lyrics locally with Whisper"
+            htmlFor="whisper-lyrics-enabled"
+            help="When LRClib has no lyrics for a song, transcribe the audio locally with faster-whisper into a synced .lrc file and embed it."
+            more={
+              whisperStatus
+                ? whisperStatus.available
+                  ? `Whisper ready (model: ${whisperStatus.active_model || 'installed'}). Reuses models from Library > Import and files > Video > Subtitles.`
+                  : `Whisper is not ready yet: ${(whisperStatus.reason || 'install faster-whisper and a model').replace(/\.+$/, '')}. Configure models in Library > Import and files > Video > Subtitles.`
+                : 'Reuses the local faster-whisper engine and models from Video Subtitles settings. Off by default because local transcription uses CPU or GPU.'
+            }
+            warn={
+              whisperEnabled && whisperStatus && !whisperStatus.available
+                ? `Whisper is enabled, but not ready: ${(whisperStatus.reason || 'install faster-whisper and a model in Video Subtitles settings').replace(/\.+$/, '')}.`
+                : undefined
+            }
+          >
+            <Switch
+              id="whisper-lyrics-enabled"
+              checked={whisperEnabled}
+              onChange={(event) => setMeta('whisper_lyrics_enabled')(event.target.checked)}
             />
           </Row>
           <Row

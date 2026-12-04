@@ -1105,6 +1105,14 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     keywords: 'tags tagging cover art lyrics replaygain',
   },
   {
+    label: 'Generate synced lyrics locally with Whisper',
+    tab: 'library',
+    anchor: id('whisper-lyrics-enabled'),
+    file: 'library-processing.tsx',
+    hint: 'Post-Processing, local lyrics transcription',
+    keywords: 'whisper lyrics lrc transcribe automatic generate speech',
+  },
+  {
     label: 'Import',
     tab: 'library',
     anchor: id('import-folder-artist-override'),

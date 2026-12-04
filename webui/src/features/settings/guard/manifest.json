@@ -5649,6 +5649,23 @@
       "asked": false,
       "shows": ["metadata_enhancement.lrclib_cache_player"]
     },
+    "#whisper-lyrics-enabled": {
+      "sel": "#whisper-lyrics-enabled",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "settings": {
+          "metadata_enhancement": {
+            "whisper_lyrics_enabled": true
+          }
+        }
+      },
+      "asked": true,
+      "shows": ["metadata_enhancement.whisper_lyrics_enabled"]
+    },
     "#replaygain-enabled": {
       "sel": "#replaygain-enabled",
       "kind": "checkbox",
@@ -15379,7 +15396,7 @@
     "#post-processing-options \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "post-processing-options",
-      "count": 10,
+      "count": 11,
       "sides": ["music", "video"],
       "scenario": "music"
     },
@@ -15840,15 +15857,8 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
-    "#profile-theme-picker \"System\"": {
-      "label": "System",
-      "anchor": "profile-theme-picker",
-      "count": 1,
-      "sides": ["music", "video"],
-      "scenario": "music"
-    },
-    "#profile-theme-picker \"Light\"": {
-      "label": "Light",
+    "#profile-theme-picker \"Dark\"": {
+      "label": "Dark",
       "anchor": "profile-theme-picker",
       "count": 1,
       "sides": ["music", "video"],
@@ -15861,15 +15871,106 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
-    "#profile-theme-picker \"Dark\"": {
-      "label": "Dark",
+    "#profile-theme-picker \"OLED\"": {
+      "label": "OLED",
       "anchor": "profile-theme-picker",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
     },
-    "#profile-theme-picker \"OLED\"": {
-      "label": "OLED",
+    "#profile-theme-picker \"Light\"": {
+      "label": "Light",
+      "anchor": "profile-theme-picker",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#profile-theme-picker \"System\"": {
+      "label": "System",
+      "anchor": "profile-theme-picker",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#profile-theme-picker \"Nord\"": {
+      "label": "Nord",
+      "anchor": "profile-theme-picker",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#profile-theme-picker \"Catppuccin\"": {
+      "label": "Catppuccin",
+      "anchor": "profile-theme-picker",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#profile-theme-picker \"Forest\"": {
+      "label": "Forest",
+      "anchor": "profile-theme-picker",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#profile-theme-picker \"High Contrast\"": {
+      "label": "High Contrast",
+      "anchor": "profile-theme-picker",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#profile-theme-picker \"Warm Paper\"": {
+      "label": "Warm Paper",
+      "anchor": "profile-theme-picker",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#profile-theme-picker \"Neo-Brutalist\"": {
+      "label": "Neo-Brutalist",
+      "anchor": "profile-theme-picker",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#profile-theme-picker \"Frutiger Aero\"": {
+      "label": "Frutiger Aero",
+      "anchor": "profile-theme-picker",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#profile-theme-picker \"Retro 90s\"": {
+      "label": "Retro 90s",
+      "anchor": "profile-theme-picker",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#profile-theme-picker \"Synthwave\"": {
+      "label": "Synthwave",
+      "anchor": "profile-theme-picker",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#profile-theme-picker \"Terminal\"": {
+      "label": "Terminal",
+      "anchor": "profile-theme-picker",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#profile-theme-picker \"Amber CRT\"": {
+      "label": "Amber CRT",
+      "anchor": "profile-theme-picker",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#profile-theme-picker \"Game Boy\"": {
+      "label": "Game Boy",
       "anchor": "profile-theme-picker",
       "count": 1,
       "sides": ["music", "video"],

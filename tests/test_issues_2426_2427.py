@@ -137,3 +137,260 @@ def test_resolve_canonical_album_year_disambiguates_single_vs_album_2426():
     assert full_date == "2024-02-14"
     assert rel_id == "rel-single"
     assert rg_id == "rg-single"
+
+
+def test_missing_lyrics_job_whisper_fallback_surfaces_absent_tracks_2427(tmp_path, monkeypatch):
+    """#2427: when whisper_lyrics_enabled is True and Whisper is available,
+    MissingLyricsJob surfaces LRClib-absent tracks as Whisper findings."""
+    from types import SimpleNamespace
+    from core.repair_jobs.base import JobContext
+    from core.repair_jobs.missing_lyrics import MissingLyricsJob
+    from core import lyrics_client as LC
+    from core import whisper_lyrics as WL
+
+    audio = tmp_path / "rare.flac"
+    audio.write_bytes(b"fLaC")
+
+    class _FakeConfig:
+        def get(self, key, default=None):
+            if key == "metadata_enhancement.lrclib_enabled":
+                return True
+            if key == "metadata_enhancement.whisper_lyrics_enabled":
+                return True
+            return default
+
+    class _FakeDB:
+        def _get_connection(self):
+            raise RuntimeError("no sqlite needed for this unit test")
+
+    subject = {
+        "track_id": 42,
+        "file_id": 99,
+        "album_id": 7,
+        "artist_id": 3,
+        "title": "Rare Track",
+        "artist_name": "Underground",
+        "album_title": "Demo",
+        "path": str(audio),
+        "duration": 180000,
+    }
+    monkeypatch.setattr(
+        "core.library2.maintenance_subjects.active_file_subjects",
+        lambda db, cfg: [subject],
+    )
+    monkeypatch.setattr(
+        "core.library2.paths.resolve_lib2_path",
+        lambda path, config_manager=None: path,
+    )
+    monkeypatch.setattr(
+        "core.repair_jobs.missing_lyrics.MissingLyricsJob._load_pending_keys",
+        lambda self, db: (set(), set()),
+    )
+    monkeypatch.setattr(
+        "core.repair_jobs.missing_lyrics.MissingLyricsJob._get_settings",
+        lambda self, ctx: {},
+    )
+    monkeypatch.setattr(WL, "status", lambda cfg=None, model_name=None: {"available": True, "active_model": "base"})
+
+    fake_client = SimpleNamespace(
+        api=object(),
+        check_remote_lyrics=lambda *a, **k: SimpleNamespace(status="absent", reason="not found", error_kind="not_found"),
+    )
+    monkeypatch.setattr(LC, "lyrics_client", fake_client)
+
+    findings = []
+    ctx = JobContext(
+        db=_FakeDB(),
+        transfer_folder=str(tmp_path),
+        config_manager=_FakeConfig(),
+        create_finding=lambda **kwargs: (findings.append(kwargs) or True),
+    )
+
+    res = MissingLyricsJob().scan(ctx)
+    assert res.findings_created == 1
+    assert len(findings) == 1
+    assert findings[0]["details"]["source"] == "whisper"
+    assert "Whisper" in findings[0]["description"]
+
+
+def test_missing_lyrics_job_whisper_disabled_skips_absent_tracks_2427(tmp_path, monkeypatch):
+    """#2427: when whisper_lyrics_enabled is False, LRClib-absent tracks stay skipped."""
+    from types import SimpleNamespace
+    from core.repair_jobs.base import JobContext
+    from core.repair_jobs.missing_lyrics import MissingLyricsJob
+    from core import lyrics_client as LC
+
+    audio = tmp_path / "instrumental.flac"
+    audio.write_bytes(b"fLaC")
+
+    class _FakeConfig:
+        def get(self, key, default=None):
+            if key == "metadata_enhancement.lrclib_enabled":
+                return True
+            if key == "metadata_enhancement.whisper_lyrics_enabled":
+                return False
+            return default
+
+    class _FakeDB:
+        def _get_connection(self):
+            raise RuntimeError("no sqlite needed for this unit test")
+
+    subject = {
+        "track_id": 43,
+        "file_id": 100,
+        "album_id": 7,
+        "artist_id": 3,
+        "title": "Instrumental",
+        "artist_name": "Underground",
+        "album_title": "Demo",
+        "path": str(audio),
+        "duration": 180000,
+    }
+    monkeypatch.setattr(
+        "core.library2.maintenance_subjects.active_file_subjects",
+        lambda db, cfg: [subject],
+    )
+    monkeypatch.setattr(
+        "core.library2.paths.resolve_lib2_path",
+        lambda path, config_manager=None: path,
+    )
+    monkeypatch.setattr(
+        "core.repair_jobs.missing_lyrics.MissingLyricsJob._load_pending_keys",
+        lambda self, db: (set(), set()),
+    )
+    monkeypatch.setattr(
+        "core.repair_jobs.missing_lyrics.MissingLyricsJob._get_settings",
+        lambda self, ctx: {},
+    )
+
+    fake_client = SimpleNamespace(
+        api=object(),
+        check_remote_lyrics=lambda *a, **k: SimpleNamespace(status="absent", reason="not found", error_kind="not_found"),
+    )
+    monkeypatch.setattr(LC, "lyrics_client", fake_client)
+
+    findings = []
+    ctx = JobContext(
+        db=_FakeDB(),
+        transfer_folder=str(tmp_path),
+        config_manager=_FakeConfig(),
+        create_finding=lambda **kwargs: (findings.append(kwargs) or True),
+    )
+
+    res = MissingLyricsJob().scan(ctx)
+    assert res.findings_created == 0
+    assert res.skipped == 1
+    assert findings == []
+
+
+def test_missing_lyrics_job_lrclib_disabled_still_surfaces_whisper_2427(tmp_path, monkeypatch):
+    """#2427: when LRClib is disabled but whisper_lyrics_enabled is True and
+    available, MissingLyricsJob skips LRClib probes and surfaces Whisper findings."""
+    from core.repair_jobs.base import JobContext
+    from core.repair_jobs.missing_lyrics import MissingLyricsJob
+    from core import whisper_lyrics as WL
+
+    audio = tmp_path / "local_only.flac"
+    audio.write_bytes(b"fLaC")
+
+    class _FakeConfig:
+        def get(self, key, default=None):
+            if key == "metadata_enhancement.lrclib_enabled":
+                return False
+            if key == "metadata_enhancement.whisper_lyrics_enabled":
+                return True
+            return default
+
+    class _FakeDB:
+        def _get_connection(self):
+            raise RuntimeError("no sqlite needed")
+
+    subject = {
+        "track_id": 44,
+        "file_id": 101,
+        "album_id": 8,
+        "artist_id": 4,
+        "title": "Local Song",
+        "artist_name": "Indie",
+        "album_title": "EP",
+        "path": str(audio),
+        "duration": 120000,
+    }
+    monkeypatch.setattr(
+        "core.library2.maintenance_subjects.active_file_subjects",
+        lambda db, cfg: [subject],
+    )
+    monkeypatch.setattr(
+        "core.library2.paths.resolve_lib2_path",
+        lambda path, config_manager=None: path,
+    )
+    monkeypatch.setattr(
+        "core.repair_jobs.missing_lyrics.MissingLyricsJob._load_pending_keys",
+        lambda self, db: (set(), set()),
+    )
+    monkeypatch.setattr(
+        "core.repair_jobs.missing_lyrics.MissingLyricsJob._get_settings",
+        lambda self, ctx: {},
+    )
+    monkeypatch.setattr(WL, "status", lambda cfg=None, model_name=None: {"available": True, "active_model": "base"})
+
+    findings = []
+    ctx = JobContext(
+        db=_FakeDB(),
+        transfer_folder=str(tmp_path),
+        config_manager=_FakeConfig(),
+        create_finding=lambda **kwargs: (findings.append(kwargs) or True),
+    )
+    res = MissingLyricsJob().scan(ctx)
+    assert res.findings_created == 1
+    assert findings[0]["details"]["source"] == "whisper"
+
+
+def test_repair_worker_fix_missing_lyrics_whisper_direct_2427(tmp_path, monkeypatch):
+    """#2427: _fix_missing_lyrics calls whisper_lyrics directly for source='whisper',
+    respects _explicit_single_fix, and surfaces Whisper errors instead of LRClib text."""
+    from core.repair_worker import RepairWorker
+    from core import whisper_lyrics as WL
+
+    audio = tmp_path / "song.flac"
+    audio.write_bytes(b"fLaC")
+
+    worker = RepairWorker.__new__(RepairWorker)
+    fake_cfg = object()
+    worker._config_manager = fake_cfg
+    worker._resolve_finding_path = lambda entity_id, raw_path: (str(audio), 42)
+    refreshed = []
+    worker._refresh_lib2_tag_cache = lambda details, resolved: refreshed.append(resolved)
+
+    calls = []
+
+    def _fake_ok(path, config_manager=None, embed=True, background=True):
+        calls.append((path, config_manager, embed, background))
+        return {"success": True, "model": "base"}
+
+    monkeypatch.setattr(WL, "generate_lyrics_for_file", _fake_ok)
+    out = worker._fix_missing_lyrics(
+        "track",
+        "lib2:42",
+        str(audio),
+        {"file_path": str(audio), "source": "whisper", "_explicit_single_fix": True},
+    )
+    assert out["success"] is True
+    assert "Whisper (base)" in out["message"]
+    assert calls == [(str(audio), fake_cfg, True, False)]
+    assert refreshed == [str(audio)]
+
+    # Error propagation
+    monkeypatch.setattr(
+        WL,
+        "generate_lyrics_for_file",
+        lambda *a, **k: {"success": False, "error": "No vocals detected in this track."},
+    )
+    err = worker._fix_missing_lyrics(
+        "track",
+        "lib2:42",
+        str(audio),
+        {"file_path": str(audio), "source": "whisper"},
+    )
+    assert err["success"] is False
+    assert err["error"] == "No vocals detected in this track."

@@ -89,6 +89,7 @@ import {
   fillLibraryV2TagGaps,
   fetchLibraryV2TrackHistory,
   fetchLibraryV2TrackLyrics,
+  generateLibraryV2TrackLyrics,
   fetchLibraryV2TrackVersions,
   LIBRARY_V2_ALBUM_TYPES,
   LIBRARY_V2_QUERY_KEY,
@@ -14274,7 +14275,7 @@ function TrackDetailModal({
             </section>
           </div>
         ) : null}
-        {tab === 'lyrics' ? <TrackLyricsPanel query={fileTagsQuery} /> : null}
+        {tab === 'lyrics' ? <TrackLyricsPanel query={fileTagsQuery} trackId={trackId} /> : null}
       </div>
     </ModalShell>
   );
@@ -14850,7 +14851,49 @@ function TrackTagsPanel({
   );
 }
 
-function TrackLyricsPanel({ query }: { query: FileTagsQuery }) {
+function TrackLyricsPanel({ query, trackId }: { query: FileTagsQuery; trackId: number | null }) {
+  const queryClient = useQueryClient();
+  const canWrite = useLibraryV2CanWrite();
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const fetchMutation = useMutation({
+    mutationFn: () => fetchLibraryV2TrackLyrics(trackId as number),
+    onMutate: () => setActionError(null),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
+      void query.refetch();
+      window.showToast?.('Lyrics fetched and embedded.', 'success');
+    },
+    onError: (error) => {
+      const msg = mutationErrorMessage(error, 'Lyrics fetch failed');
+      setActionError(msg);
+      window.showToast?.(msg, 'error');
+    },
+  });
+
+  const whisperMutation = useMutation({
+    mutationFn: () => generateLibraryV2TrackLyrics(trackId as number, { overwrite: true }),
+    onMutate: () => setActionError(null),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
+      void query.refetch();
+      const suffix = res.model ? ` (${res.model})` : '';
+      if (res.embedded === false) {
+        window.showToast?.(
+          `Synced lyrics saved as .lrc with Whisper${suffix}, but embedding into the audio tag failed.`,
+          'warning',
+        );
+      } else {
+        window.showToast?.(`Synced lyrics generated with Whisper${suffix}.`, 'success');
+      }
+    },
+    onError: (error) => {
+      const msg = mutationErrorMessage(error, 'Whisper lyrics generation failed');
+      setActionError(msg);
+      window.showToast?.(msg, 'error');
+    },
+  });
+
   if (query.isLoading) {
     return <div className={styles.inlineLoading}>Reading lyrics from file…</div>;
   }
@@ -14866,10 +14909,45 @@ function TrackLyricsPanel({ query }: { query: FileTagsQuery }) {
     return <p>{data?.reason || 'File tags not available.'}</p>;
   }
   const text = data.tags?.lyrics || data.tags?.unsyncedlyrics || '';
-  if (!text.trim()) {
-    return <p className={styles.muted}>No lyrics embedded in this file.</p>;
-  }
-  return <div className={styles.lyricsText}>{text}</div>;
+  const hasLyrics = Boolean(text.trim());
+  const busy = fetchMutation.isPending || whisperMutation.isPending;
+
+  return (
+    <div>
+      {canWrite && trackId ? (
+        <div className={styles.tagEditActions} style={{ marginBottom: '0.75rem' }}>
+          {!hasLyrics ? (
+            <button
+              type="button"
+              className={styles.btnTagCancel}
+              disabled={busy}
+              onClick={() => fetchMutation.mutate()}
+            >
+              {fetchMutation.isPending ? 'Fetching from LRClib…' : 'Fetch from LRClib'}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className={hasLyrics ? styles.btnTagCancel : styles.btnTagSave}
+            disabled={busy}
+            onClick={() => whisperMutation.mutate()}
+          >
+            {whisperMutation.isPending
+              ? 'Transcribing with Whisper…'
+              : hasLyrics
+                ? 'Regenerate with Whisper'
+                : 'Generate with Whisper'}
+          </button>
+        </div>
+      ) : null}
+      {actionError ? <p className={styles.sourceInfoError}>{actionError}</p> : null}
+      {hasLyrics ? (
+        <div className={styles.lyricsText}>{text}</div>
+      ) : (
+        <p className={styles.muted}>No lyrics embedded in this file.</p>
+      )}
+    </div>
+  );
 }
 
 const SOURCE_SERVICE_LABELS: Record<string, string> = {
