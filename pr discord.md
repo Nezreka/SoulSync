@@ -1,6 +1,6 @@
 **SoulSync 3.7.2 is out** :musical_note:
 
-**Light mode.** Light, dim, dark and OLED themes on every page and the player, per profile. Dark stays the default.
+**Light mode and themes.** Light, dim, dark, OLED and twelve more (Nord, Catppuccin, Synthwave, Game Boy...) on every page and the player, per profile. Dark stays the default.
 
 **Ratings and reviews.** Half stars and reviews on anything the player plays, shared with your server, with spoilers blurred and a quick "how was it?" at the credits.
 
@@ -16,6 +16,6 @@
 
 **Downloads and requests.** One tidy Downloads page with clients and folders per library (#2415), per-source pacing (#2414), a fuller Requests page (#2416), Use a file I have and edition retags. Thanks @fuzzcrash, @Beehtrix and @SeadogsBooty.
 
-**Fixes.** #2387 to #2419, including AcoustID keys, WAV in the browser and Deezer export.
+**Fixes.** #2387 to #2421, including artist credits getting one decision (thanks @nick2000713), the music app play queue, AcoustID keys, WAV in the browser and Deezer export.
 
 Full notes on GitHub.

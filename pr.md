@@ -5,6 +5,7 @@
 ## light mode and themes
 
 - **light, dim, dark and oled.** every page and the player have a native light theme now, plus a softer dim and a true black oled. each profile picks its own, dark stays the default and looks exactly as it did. a theme picker sits in the dashboard footer, the sidebar weather crossfades between themes, and artwork keeps its dark overlay so titles stay readable on any theme.
+- **sixteen themes.** beyond those four: nord, catppuccin, forest, high contrast, warm paper, brutalist, aero, retro 90s, synthwave, terminal, amber and game boy, each with its own styling across the app, grouped in settings > appearance.
 
 ## background work and auto quality
 
@@ -120,6 +121,9 @@
 - **watched bars on home.** movie and episode cards on home and every row now show how far you got and a check once watched, like youtube cards already did. a rewatch shows the bar, not the check. the app does the same from 0.6.4.
 - **browser playback (#2417).** a wav a browser can refuse (24 or 32 bit, float, more than two channels) plays from a lossless copy like aiff does. plain 16 bit wavs still play as they are, and your files are never touched.
 - **deezer export (#2419).** exporting a playlist to deezer failed with an internal error. soulsync sent a field deezer doesn't take; it now sends the one it expects.
+- **play queue in music apps (#2421).** saving the play queue failed as soon as it held an on-the-fly song. savePlayQueue and savePlayQueueByIndex now keep them, and getPlayQueue gives them back. thanks @PfannkuchenWolf.
+- **deezer placeholder artists (#2420).** the album catalogue backfill turned deezer's combined "a, b, c & d" placeholder into a real library artist. it now splits it, only links artists you already have, and never mints the placeholder. thanks @PfannkuchenWolf.
+- **one decision for artist credits (#2153, #2372).** every place that reads an artist credit asks one kernel now, so a duo at the front of a list ("krept & konan, abra cadabra") and names with " x " ("a1 x j1") land on the right artist. an artist's name has one key, compilations heal in the catalogue, and files are only written through re-tag and reorganize. thanks @nick2000713 for sticking with this one.
 - **season buttons on phones (#2418).** a show's season rows ran off the screen and the floating buttons covered the last one. the buttons now wrap under the season name and the list scrolls clear.
 - **last played stays put.** the library's last played date was cleared every 30 minutes by the play count sync. it now only writes what changed, and a one-time pass fills it back in from your listening history.
 - **faster and smoother.** the first load of a page draws from data sent with it, settings no longer searches the disk for ffmpeg on every load, the devices tab shows your devices at once, and the hourly database tidy-up and the retry cleanup hold the database for a moment instead of up to 40 seconds.

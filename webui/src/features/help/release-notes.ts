@@ -68,7 +68,7 @@ export const RELEASES: Release[] = [
     summary:
       'Everyone on your server can rate and review what they watch and listen to. Discover gets one row up top for Discover, Charts and News, plus concerts near you. The player learns Resume or Start over, YouTube progress and autoplay, richer person pages, and collections as their own Home and Guide rows. Servers behind CGNAT get a guided way in through Tailscale or a Cloudflare Tunnel, and the whole server backs up and restores from one file.',
     features: [
-      'Light, dim, dark and OLED themes on every page and in the player, per profile, with dark as the default.',
+      'Light, dim, dark, OLED and twelve more themes on every page and in the player, per profile, with dark as the default.',
       'Smart background work: song analysis, loudness and preview thumbnails run when the server is quiet and step aside while you watch.',
       'Auto quality picks the copy and quality for the screen and connection, and the admin decides whether 4K is converted.',
       'One Downloads page: sources, clients, indexers, library downloads, policies and filtering (#2415).',
@@ -86,13 +86,13 @@ export const RELEASES: Release[] = [
       "ALAC, AIFF, WMA and other songs a browser can't decode now play, converted once and kept, and bilingual lyrics show the translation under each line.",
       "A fuller Requests page: who asked, who approved, quality profile, library, seasons, source, sorting, filters and each request's history (#2416).",
       'Watched bars and checks on movie, episode and YouTube cards across Home.',
-      "Fixes across #2387 to #2419, including download clients per library (#2336), AcoustID keys (#2390, #2404, #2411), Feishin's jukebox error (#2412), WAV and AIFF in the browser (#2417), Deezer export (#2419), last played, faster first loads and shorter database locks.",
+      "Fixes across #2387 to #2421, including download clients per library (#2336), AcoustID keys (#2390, #2404, #2411), Feishin's jukebox error (#2412), WAV and AIFF in the browser (#2417), Deezer export (#2419), last played, faster first loads, shorter database locks, the music app play queue (#2421), Deezer placeholder artists (#2420) and one decision for artist credits (#2153, #2372).",
     ],
     items: [
       {
         title: 'Light mode and themes',
         icon: 'spark',
-        desc: 'Light, dim, dark and OLED on every page and in the player, picked per profile from the dashboard footer. Dark stays the default and looks exactly as it did.',
+        desc: 'Light, dim, dark, OLED and twelve more, from Nord and Catppuccin to Synthwave and Game Boy, on every page and in the player, picked per profile. Dark stays the default and looks exactly as it did.',
         page: 'dashboard',
       },
       {
@@ -205,7 +205,7 @@ export const RELEASES: Release[] = [
       {
         title: 'Fixes',
         icon: 'wrench',
-        desc: "Download clients per library (#2336), AcoustID keys (#2390, #2404, #2411), Feishin's jukebox error (#2412), WAV and AIFF in the browser (#2417), season buttons on phones (#2418), Deezer playlist export (#2419), last played that stays put, faster first loads, shorter database locks, private torrents downloaded whole, and settings cleanups across #2387 to #2419.",
+        desc: "Download clients per library (#2336), AcoustID keys (#2390, #2404, #2411), Feishin's jukebox error (#2412), WAV and AIFF in the browser (#2417), season buttons on phones (#2418), Deezer playlist export (#2419), the music app play queue (#2421), Deezer placeholder artists (#2420), artist credits that get one decision (#2372), last played that stays put, faster first loads, shorter database locks, private torrents downloaded whole, and settings cleanups across #2387 to #2421.",
         page: 'library',
       },
     ],
