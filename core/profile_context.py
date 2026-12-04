@@ -136,6 +136,17 @@ def is_admin_profile(profile_id, *, database=None) -> bool:
         return False
 
 
+def all_profiles() -> list:
+    """every profile row (id, name, avatar...), for code outside the music side
+    that names who did something. empty when the profiles db can't be read"""
+    try:
+        from database.music_database import get_database
+        db = get_database()
+        return list(db.get_all_profiles() or []) if db and hasattr(db, "get_all_profiles") else []
+    except Exception:  # noqa: BLE001 - a name is a nicety, never a failure
+        return []
+
+
 def is_admin_request() -> bool:
     """Is the current request from an admin profile?
 

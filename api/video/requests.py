@@ -48,9 +48,8 @@ def _actor_name() -> str | None:
 def _profiles_by_id() -> dict:
     """{profile_id: {id, name, avatar_url, avatar_color}} for request avatars & names (#2416)."""
     try:
-        from database.music_database import get_database
-        db = get_database()
-        profiles = db.get_all_profiles() if db and hasattr(db, "get_all_profiles") else []
+        from core.profile_context import all_profiles
+        profiles = all_profiles()
         return {
             int(p["id"]): {
                 "id": int(p["id"]),
