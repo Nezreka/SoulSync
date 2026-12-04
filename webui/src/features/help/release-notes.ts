@@ -68,6 +68,10 @@ export const RELEASES: Release[] = [
     summary:
       'Everyone on your server can rate and review what they watch and listen to. Discover gets one row up top for Discover, Charts and News, plus concerts near you. The player learns Resume or Start over, YouTube progress and autoplay, richer person pages, and collections as their own Home and Guide rows. Servers behind CGNAT get a guided way in through Tailscale or a Cloudflare Tunnel, and the whole server backs up and restores from one file.',
     features: [
+      'Light, dim, dark and OLED themes on every page and in the player, per profile, with dark as the default.',
+      'Smart background work: song analysis, loudness and preview thumbnails run when the server is quiet and step aside while you watch.',
+      'Auto quality picks the copy and quality for the screen and connection, and the admin decides whether 4K is converted.',
+      'One Downloads page: sources, clients, indexers, library downloads, policies and filtering (#2415).',
       'Ratings and reviews: half stars and reviews on anything the player plays, the server score on title pages, Rate beside Watchlist, and a quick "how was it?" at the credits that fades after 30 seconds.',
       'Resume or Start over on title pages, in the player and in menus, with an optional ask every time.',
       "YouTube: watched bars, marking videos and channels watched, and autoplay into the channel's next video.",
@@ -85,6 +89,30 @@ export const RELEASES: Release[] = [
       "Fixes across #2387 to #2419, including download clients per library (#2336), AcoustID keys (#2390, #2404, #2411), Feishin's jukebox error (#2412), WAV and AIFF in the browser (#2417), Deezer export (#2419), last played, faster first loads and shorter database locks.",
     ],
     items: [
+      {
+        title: 'Light mode and themes',
+        icon: 'spark',
+        desc: 'Light, dim, dark and OLED on every page and in the player, picked per profile from the dashboard footer. Dark stays the default and looks exactly as it did.',
+        page: 'dashboard',
+      },
+      {
+        title: 'Smart background work',
+        icon: 'pulse',
+        desc: 'Song analysis, loudness, intros and credits, and preview thumbnails run when the server is quiet and step aside while someone watches. Settings shows what runs, live.',
+        page: 'settings',
+      },
+      {
+        title: 'Auto quality',
+        icon: 'film',
+        desc: 'The player picks the copy and quality for your screen and connection and steps down when it stalls. You decide whether 4K is ever converted.',
+        anchor: 'shell.open-player',
+      },
+      {
+        title: 'One place for downloads',
+        icon: 'sliders',
+        desc: 'Downloads settings are Sources, Clients, Indexers, Library Downloads, Policies and Filtering, with a client and folder per library. Nothing was lost, it moved (#2415).',
+        page: 'settings',
+      },
       {
         title: 'Ratings and reviews',
         icon: 'star',

@@ -2,6 +2,17 @@
 
 **ratings and reviews, music news, charts and concerts near you, resume or start over, remote access behind cgnat, one-file backups and a lot of fixes.** everyone on your server can now rate and review what they watch and listen to. discover gets a row up top for discover, charts and news, plus shows near you. the player learns resume or start over, youtube progress and autoplay, richer person pages and collections as their own home and guide rows. servers behind cgnat get a guided way in through tailscale or a cloudflare tunnel with a devices tab that says plainly what's wrong, a whole server backs up and restores from one file, and songs a browser can't decode now play.
 
+## light mode and themes
+
+- **light, dim, dark and oled.** every page and the player have a native light theme now, plus a softer dim and a true black oled. each profile picks its own, dark stays the default and looks exactly as it did. a theme picker sits in the dashboard footer, the sidebar weather crossfades between themes, and artwork keeps its dark overlay so titles stay readable on any theme.
+
+## background work and auto quality
+
+- **smart background work.** a governor runs the heavy jobs (song analysis, loudness, intros and credits, preview thumbnails) when the server is quiet and steps aside the moment someone is watching or the player runs dry. settings > background work shows what's running live, with pause and resume per side.
+- **song analysis.** tempo, key, a waveform and where each song really starts and ends, worked out in its own process for the whole library.
+- **preview thumbnails.** the scrubber shows a picture as you drag, made in the background for the videos you play. jellyfin's own are never touched, and a nas that's off isn't counted as a failure.
+- **auto quality.** the web player picks the copy and the quality for the screen and connection, and steps down when it stalls. the admin decides whether 4k is ever converted (ask, allow or never). the app does the same from 0.6.7.
+
 ## ratings and reviews
 
 - **half stars on anything the player plays.** one rating per profile per title: movies, shows, seasons, episodes, albums, songs and audiobooks. songs and albums share the music apps' own stars, so a subsonic app's rating and the player's are the same one.
@@ -89,6 +100,10 @@
 - **two long titles never land on one file.** a name cut to fit gets a short hash of the whole name.
 - **multi-disc albums** reuse the album folder when the template keeps discs in one folder. thanks @fuzzcrash (#2384).
 - **soulseek artist folders filed in kana** pass the artist check. thanks @Beehtrix (#2392, #2394).
+
+## download settings
+
+- **one place for downloads (#2415).** settings > downloads is now sources, clients, indexers, library downloads, policies and filtering. prowlarr has its own indexers pill, each library picks its download client and folder, and seeding, stalls and usenet cleanup sit together under policies. nothing was lost, it moved. audiobook usenet cleanup after import now actually runs. thanks @SeadogsBooty for the idea.
 
 ## requests
 
