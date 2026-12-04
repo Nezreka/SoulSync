@@ -175,8 +175,14 @@ def test_it_is_never_the_admin_key(token):
 def test_the_prompt_carries_links_with_the_token(client, monkeypatch):
     import core.profile_context as profile_context
     monkeypatch.setattr(profile_context, "is_admin_request", lambda: True)
+    # signed in as the admin profile: a bare session only counts as the admin
+    # while there's one profile, and earlier tests can leave more behind
+    with client.session_transaction() as sess:
+        sess["profile_id"] = 1
     try:
-        data = client.post("/api/help/triage").get_json()
+        resp = client.post("/api/help/triage")
+        data = resp.get_json()
+        assert "text" in data, (resp.status_code, data)   # what refused it, if anything
         text = data["text"]
         tokens = set(re.findall(r"help_token=(hl_[\w-]+)", text))
         assert len(tokens) == 1
