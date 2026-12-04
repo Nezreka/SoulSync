@@ -33,11 +33,17 @@ const THEMES: Record<string, Vars> = {
   oled: { ...ROOT, ...block(':root[data-theme="oled"]') },
   dim: { ...ROOT, ...block(':root[data-theme="dim"]') },
   nord: { ...ROOT, ...block(':root[data-theme="nord"]') },
+  catppuccin: { ...ROOT, ...block(':root[data-theme="catppuccin"]') },
   forest: { ...ROOT, ...block(':root[data-theme="forest"]') },
+  'high-contrast': { ...ROOT, ...block(':root[data-theme="high-contrast"]') },
   synthwave: { ...ROOT, ...block(':root[data-theme="synthwave"]') },
   terminal: { ...ROOT, ...block(':root[data-theme="terminal"]') },
+  amber: { ...ROOT, ...block(':root[data-theme="amber"]') },
   paper: { ...ROOT, ...block(':root[data-theme="paper"]') },
+  brutalist: { ...ROOT, ...block(':root[data-theme="brutalist"]') },
+  aero: { ...ROOT, ...block(':root[data-theme="aero"]') },
   retro: { ...ROOT, ...block(':root[data-theme="retro"]') },
+  gameboy: { ...ROOT, ...block(':root[data-theme="gameboy"]') },
 };
 
 function resolveVar(vars: Vars, value: string, depth = 0): string {

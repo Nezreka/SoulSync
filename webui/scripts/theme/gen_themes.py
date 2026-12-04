@@ -107,6 +107,73 @@ def ramp_terminal(level, cool):
     return (round(v * 0.6 + 3), round(v * 1.05 + 10), round(v * 0.65 + 4))
 
 
+def ramp_catppuccin(level, cool):
+    v = level * 0.85
+    return (round(v + 24), round(v + 24), round(v + 38 + (4 if cool else 0)))
+
+
+def ramp_high_contrast(level, cool):
+    if level <= 16:
+        return (0, 0, 0)
+    if level <= 36:
+        return (10, 10, 14)
+    return (24, 24, 30)
+
+
+def ramp_amber(level, cool):
+    v = level * 0.72
+    return (round(v * 1.05 + 11), round(v * 0.78 + 7), round(v * 0.38 + 3))
+
+
+BRUTAL_INK = (0, 0, 0)
+BRUTAL_INK_S = '0, 0, 0'
+BRUTAL_CANVAS = (247, 244, 234)
+BRUTAL_CARD = (255, 255, 255)
+
+
+def ramp_brutalist(level, cool):
+    if level <= 13:
+        return BRUTAL_CANVAS
+    if level <= 34:
+        return BRUTAL_CARD
+    if level <= 48:
+        return (238, 233, 218)
+    return (226, 220, 202)
+
+
+AERO_INK = (13, 35, 58)
+AERO_INK_S = '13, 35, 58'
+AERO_CANVAS = (223, 242, 255)
+AERO_CARD = (248, 253, 255)
+AERO_SHADOW_S = '12, 74, 110'
+
+
+def ramp_aero(level, cool):
+    if level <= 13:
+        return AERO_CANVAS
+    if level <= 34:
+        return AERO_CARD
+    if level <= 48:
+        return (212, 235, 250)
+    return (196, 226, 246)
+
+
+GB_INK = (15, 56, 15)
+GB_INK_S = '15, 56, 15'
+GB_CANVAS = (196, 207, 161)
+GB_CARD = (211, 221, 179)
+
+
+def ramp_gameboy(level, cool):
+    if level <= 13:
+        return GB_CANVAS
+    if level <= 34:
+        return GB_CARD
+    if level <= 48:
+        return (180, 194, 142)
+    return (164, 180, 124)
+
+
 PAPER_INK = (34, 27, 20)
 PAPER_INK_S = '34, 27, 20'
 PAPER_CANVAS = (243, 236, 224)
@@ -188,6 +255,17 @@ RETRO_ROLES = role_block(RETRO_INK_S, fg_light, lambda a: min(1.0, a * 1.4), ('2
                          RETRO_SHADOW_S, lambda a: a * 0.25, RETRO_INK_S, lambda a: a * 0.14, lambda a: 0)
 TERM_ROLES = role_block('167, 243, 208', lambda a: min(1.0, a * 1.15), ident, ('134, 239, 172', ident), '0, 0, 0', ident,
                         '0, 0, 0', ident, ident)
+AMBER_ROLES = role_block('253, 230, 138', lambda a: min(1.0, a * 1.15), ident, ('251, 191, 36', ident), '0, 0, 0', ident,
+                         '0, 0, 0', ident, ident)
+HC_ROLES = role_block('255, 255, 255', lambda a: min(1.0, a * 1.35), lambda a: min(1.0, a * 2.2),
+                      ('255, 255, 255', ident), '0, 0, 0', ident, '0, 0, 0', ident, ident)
+BRUTAL_ROLES = role_block(BRUTAL_INK_S, fg_light, lambda a: min(1.0, a * 1.8), ('255, 255, 255', elev_light),
+                          BRUTAL_INK_S, lambda a: a * 0.45, BRUTAL_INK_S, well_light, lambda a: 0)
+AERO_ROLES = role_block(AERO_INK_S, fg_light, line_light, ('255, 255, 255', elev_light), AERO_SHADOW_S, shadow_light,
+                        AERO_INK_S, well_light, lambda a: 0)
+GB_ROLES = role_block(GB_INK_S, lambda a: min(1.0, a + (1 - a) * a * 1.1), lambda a: min(1.0, a * 1.6),
+                      ('224, 232, 196', elev_light), GB_INK_S, lambda a: a * 0.25, GB_INK_S, lambda a: a * 0.14,
+                      lambda a: 0)
 
 DARK_SEMANTIC = [
     # the player's own layer (player.module.css .app) re-resolved inside an island
@@ -337,6 +415,37 @@ def tint_retro(hx):
     return (v, v, v)
 
 
+def tint_catppuccin(hx):
+    h, l, s = _hls(hx)
+    return _rgb(0.67, l * 0.78 + 0.12, min(s, 0.45) * 0.5 + 0.18)
+
+
+def tint_high_contrast(hx):
+    _, l, _ = _hls(hx)
+    v = round(l * 45)
+    return (v, v, v)
+
+
+def tint_amber(hx):
+    _, l, _ = _hls(hx)
+    return _rgb(0.09, l * 0.62 + 0.05, 0.42)
+
+
+def tint_brutalist(hx):
+    _, l, _ = _hls(hx)
+    return _rgb(0.12, 0.97 - l * 0.32, 0.26)
+
+
+def tint_aero(hx):
+    _, l, _ = _hls(hx)
+    return _rgb(0.56, 0.95 - l * 0.34, 0.55)
+
+
+def tint_gameboy(hx):
+    _, l, _ = _hls(hx)
+    return _rgb(0.22, 0.84 - l * 0.30, 0.32)
+
+
 def tint_block(fn):
     return [f'--d-{hx}-rgb: {rgb(fn(hx))};' for hx in tinted]
 
@@ -458,6 +567,112 @@ RETRO_SEMANTIC = [
 INV_RETRO = [f'--{n}-rgb: 255, 255, 255;' for n in inv] + [
     '--inverse-bg-rgb: 0, 0, 128;', '--inverse-bg: #000080;', '--inverse-fg: #ffffff;']
 out.append(block(':root[data-theme="retro"]', RETRO_SEMANTIC + RETRO_ROLES + ramp_block(ramp_retro) + INV_RETRO + PL_LIGHT + tint_block(tint_retro)))
+
+out.append(block(':root[data-theme="catppuccin"]', ramp_block(ramp_catppuccin) + tint_block(tint_catppuccin) + [
+    '--bg-primary: #181825;', '--bg-surface: #1e1e2e;', '--bg-raised: #26263a;', '--bg-raised-2: #313244;',
+    '--bg-secondary: #2b2b40;', '--sa-panel: #1e1e2e;', '--sa-panel-deep: #181825;', '--sa-card: #26263a;',
+    '--sa-card-raised: #313244;', '--sa-sheet: #1e1e2e;', '--sa-well: #11111b;', '--help-sheet: #232336;',
+    '--text-1: #cdd6f4;', '--text-primary: #cdd6f4;', '--text-bright: #cdd6f4;',
+    '--text-3: rgba(205, 214, 244, 0.62);', '--fg-a50: rgba(205, 214, 244, 0.62);',
+    '--text-secondary: #a6adc8;', '--text-soft: #bac2de;',
+    '--info: #89dceb;', '--success: #a6e3a1;', '--warning: #f9e2af;', '--danger: #f38ba8;']))
+
+out.append(block(':root[data-theme="high-contrast"]', HC_ROLES + ramp_block(ramp_high_contrast) + tint_block(tint_high_contrast) + [
+    '--bg-primary: #000000;', '--bg-surface: #000000;', '--bg-raised: #0a0a0e;', '--bg-raised-2: #181820;',
+    '--bg-secondary: #0f0f14;', '--sa-panel: #000000;', '--sa-panel-deep: #000000;', '--sa-card: #0a0a0e;',
+    '--sa-card-raised: #14141c;', '--sa-sheet: #000000;', '--sa-well: #000000;', '--help-sheet: #000000;',
+    '--text-1: #ffffff;', '--text-2: #f0f0f0;', '--text-3: #d4d4d8;',
+    '--text-primary: #ffffff;', '--text-secondary: #e4e4e7;', '--text-muted: #d4d4d8;',
+    '--text-bright: #ffffff;', '--text-soft: #f4f4f5;',
+    '--line: rgba(255, 255, 255, 0.45);', '--line-strong: rgba(255, 255, 255, 0.78);',
+    '--info: #7dd3fc;', '--success: #86efac;', '--warning: #fde047;', '--danger: #fca5a5;']))
+
+out.append(block(':root[data-theme="amber"]', AMBER_ROLES + ramp_block(ramp_amber) + tint_block(tint_amber) + [
+    '--fg-rgb: 253, 230, 138;',
+    '--bg-primary: #0b0804;', '--bg-surface: #120d06;', '--bg-raised: #1c1409;', '--bg-raised-2: #291d0d;',
+    '--bg-secondary: #20160a;', '--sa-panel: #130e06;', '--sa-panel-deep: #0b0804;', '--sa-card: #1c1409;',
+    '--sa-card-raised: #241a0b;', '--sa-sheet: #100b05;', '--sa-well: #070502;', '--help-sheet: #161007;',
+    '--text-1: #fef08a;', '--text-2: rgba(253, 230, 138, 0.80);', '--text-3: rgba(253, 230, 138, 0.64);',
+    '--text-primary: #fef08a;', '--text-secondary: #fcd34d;', '--text-muted: rgba(253, 230, 138, 0.64);',
+    '--text-bright-rgb: 254, 240, 138;', '--text-bright: #fef08a;', '--text-soft: #fde68a;',
+    '--line: rgba(251, 191, 36, 0.16);', '--line-strong: rgba(251, 191, 36, 0.28);',
+    '--surface-1: rgba(251, 191, 36, 0.04);', '--surface-2: rgba(251, 191, 36, 0.08);',
+    '--surface-3: rgba(251, 191, 36, 0.12);',
+    '--sa-text: #fef08a;']))
+
+BRUTAL_SEMANTIC = [
+    f'--fg-rgb: {BRUTAL_INK_S};',
+    '--text-1: #000000;', f'--text-2: rgba({BRUTAL_INK_S}, 0.80);', f'--text-3: rgba({BRUTAL_INK_S}, 0.65);',
+    '--text-primary: #000000;', '--text-secondary: #333333;', f'--text-muted: rgba({BRUTAL_INK_S}, 0.65);',
+    f'--text-bright-rgb: {BRUTAL_INK_S};', '--text-bright: #000000;', '--text-soft: #262626;',
+    '--surface-1: #ffffff;', '--surface-2: #ffffff;', '--surface-3: #efe9d8;',
+    '--line: rgba(0, 0, 0, 0.25);', '--line-strong: #000000;',
+    '--bg-primary: #f7f4ea;', '--bg-secondary: #ffffff;',
+    '--bg-surface: #faf8f1;', '--bg-raised: #ffffff;', '--bg-raised-2: #ece6d4;',
+    '--sa-panel: #ffffff;', '--sa-panel-deep: #f4efe0;', '--sa-card: #ffffff;', '--sa-card-raised: #faf8f1;',
+    '--sa-sheet: #ffffff;', '--sa-well: #efe9d8;', '--sa-text: #000000;', '--help-sheet: #ffffff;',
+    '--accent-ink-rgb: var(--accent-on-light-rgb, 21, 128, 61);',
+    '--accent-light-ink-rgb: var(--accent-on-light-rgb, 21, 128, 61);',
+    '--accent-neon-ink-rgb: var(--accent-on-light-rgb, 21, 128, 61);',
+    '--accent-ink: rgb(var(--accent-ink-rgb));', '--accent-light-ink: rgb(var(--accent-light-ink-rgb));',
+    '--accent-neon-ink: rgb(var(--accent-neon-ink-rgb));',
+    '--danger: #dc2626;', '--danger-light: #b91c1c;', '--warning: #b45309;', '--success: #15803d;',
+    '--info: #0369a1;', '--danger-soft: #dc2626;', '--warning-strong: #b45309;', '--success-strong: #15803d;',
+    '--gold: #a16207;', '--hires: #4d7c0f;',
+    'color-scheme: light;',
+]
+INV_BRUTAL = [f'--{n}-rgb: 255, 255, 255;' for n in inv] + [
+    '--inverse-bg-rgb: 0, 0, 0;', '--inverse-bg: #000000;', '--inverse-fg: #ffffff;']
+out.append(block(':root[data-theme="brutalist"]', BRUTAL_SEMANTIC + BRUTAL_ROLES + ramp_block(ramp_brutalist) + INV_BRUTAL + PL_LIGHT + tint_block(tint_brutalist)))
+
+AERO_SEMANTIC = [
+    f'--fg-rgb: {AERO_INK_S};',
+    '--text-1: #0d233a;', f'--text-2: rgba({AERO_INK_S}, 0.78);', f'--text-3: rgba({AERO_INK_S}, 0.66);',
+    '--text-primary: #0d233a;', '--text-secondary: #34526f;', f'--text-muted: rgba({AERO_INK_S}, 0.66);',
+    f'--text-bright-rgb: {AERO_INK_S};', '--text-bright: #0d233a;', '--text-soft: #2c4a66;',
+    '--surface-1: #f8fdff;', '--surface-2: #ffffff;', '--surface-3: #d9effc;',
+    f'--line: rgba({AERO_INK_S}, 0.14);', f'--line-strong: rgba({AERO_INK_S}, 0.24);',
+    '--bg-primary: #dff2ff;', '--bg-secondary: #f4fbff;',
+    '--bg-surface: #ebf7ff;', '--bg-raised: #f8fdff;', '--bg-raised-2: #d2ecfc;',
+    '--sa-panel: #f4fbff;', '--sa-panel-deep: #dff2ff;', '--sa-card: #f8fdff;', '--sa-card-raised: #ffffff;',
+    '--sa-sheet: #f4fbff;', '--sa-well: #d9effc;', '--sa-text: #0d233a;', '--help-sheet: #f8fdff;',
+    '--accent-ink-rgb: var(--accent-on-light-rgb, 3, 105, 161);',
+    '--accent-light-ink-rgb: var(--accent-on-light-rgb, 3, 105, 161);',
+    '--accent-neon-ink-rgb: var(--accent-on-light-rgb, 3, 105, 161);',
+    '--accent-ink: rgb(var(--accent-ink-rgb));', '--accent-light-ink: rgb(var(--accent-light-ink-rgb));',
+    '--accent-neon-ink: rgb(var(--accent-neon-ink-rgb));',
+    '--danger: #b91c1c;', '--danger-light: #991b1b;', '--warning: #92400e;', '--success: #15803d;',
+    '--info: #0369a1;', '--danger-soft: #b91c1c;', '--warning-strong: #92400e;', '--success-strong: #15803d;',
+    '--gold: #854d0e;', '--hires: #3f6212;',
+    'color-scheme: light;',
+]
+INV_AERO = [f'--{n}-rgb: 248, 253, 255;' for n in inv] + [
+    f'--inverse-bg-rgb: {AERO_INK_S};', '--inverse-bg: #0d233a;', '--inverse-fg: #f8fdff;']
+out.append(block(':root[data-theme="aero"]', AERO_SEMANTIC + AERO_ROLES + ramp_block(ramp_aero) + INV_AERO + PL_LIGHT + tint_block(tint_aero)))
+
+GB_SEMANTIC = [
+    f'--fg-rgb: {GB_INK_S};',
+    '--text-1: #0f380f;', f'--text-2: rgba({GB_INK_S}, 0.84);', f'--text-3: rgba({GB_INK_S}, 0.76);',
+    '--text-primary: #0f380f;', '--text-secondary: #224a22;', f'--text-muted: rgba({GB_INK_S}, 0.76);',
+    f'--text-bright-rgb: {GB_INK_S};', '--text-bright: #0f380f;', '--text-soft: #1d441d;',
+    '--surface-1: #d3ddb3;', '--surface-2: #dce5bf;', '--surface-3: #b4c28e;',
+    f'--line: rgba({GB_INK_S}, 0.28);', f'--line-strong: rgba({GB_INK_S}, 0.55);',
+    '--bg-primary: #c4cfa1;', '--bg-secondary: #d3ddb3;',
+    '--bg-surface: #cbd6aa;', '--bg-raised: #d3ddb3;', '--bg-raised-2: #b4c28e;',
+    '--sa-panel: #d3ddb3;', '--sa-panel-deep: #c4cfa1;', '--sa-card: #d8e1ba;', '--sa-card-raised: #e0e8c6;',
+    '--sa-sheet: #d3ddb3;', '--sa-well: #b8c594;', '--sa-text: #0f380f;', '--help-sheet: #d3ddb3;',
+    '--accent-ink-rgb: 15, 56, 15;',
+    '--accent-light-ink-rgb: 15, 56, 15;',
+    '--accent-neon-ink-rgb: 15, 56, 15;',
+    '--accent-ink: #0f380f;', '--accent-light-ink: #0f380f;', '--accent-neon-ink: #0f380f;',
+    '--danger: #7f1d1d;', '--danger-light: #7f1d1d;', '--warning: #713f12;', '--success: #14532d;',
+    '--info: #1e3a5f;', '--danger-soft: #7f1d1d;', '--warning-strong: #713f12;', '--success-strong: #14532d;',
+    '--gold: #713f12;', '--hires: #14532d;',
+    'color-scheme: light;',
+]
+INV_GB = [f'--{n}-rgb: 211, 221, 179;' for n in inv] + [
+    f'--inverse-bg-rgb: {GB_INK_S};', '--inverse-bg: #0f380f;', '--inverse-fg: #d3ddb3;']
+out.append(block(':root[data-theme="gameboy"]', GB_SEMANTIC + GB_ROLES + ramp_block(ramp_gameboy) + INV_GB + PL_LIGHT + tint_block(tint_gameboy)))
 
 text = '\n'.join(out)
 START, END = '/* @@THEMES-START@@ */', '/* @@THEMES-END@@ */'

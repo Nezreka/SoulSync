@@ -6349,7 +6349,9 @@ class MusicDatabase:
 
     _VALID_THEMES = (
         'system', 'dark', 'light', 'dim', 'oled',
-        'nord', 'forest', 'synthwave', 'terminal', 'paper', 'retro',
+        'nord', 'catppuccin', 'forest', 'high-contrast',
+        'paper', 'brutalist', 'aero', 'retro',
+        'synthwave', 'terminal', 'amber', 'gameboy',
     )
 
     def _add_profile_theme(self, cursor):

@@ -1,7 +1,19 @@
 import { useEffect, useState } from 'react';
 
 export type CoreThemePreference = 'system' | 'light' | 'dim' | 'dark' | 'oled';
-export type ExtraThemePreference = 'nord' | 'forest' | 'synthwave' | 'terminal' | 'paper' | 'retro';
+export type ExtraThemePreference =
+  | 'nord'
+  | 'catppuccin'
+  | 'forest'
+  | 'high-contrast'
+  | 'paper'
+  | 'brutalist'
+  | 'aero'
+  | 'retro'
+  | 'synthwave'
+  | 'terminal'
+  | 'amber'
+  | 'gameboy';
 export type ThemePreference = CoreThemePreference | ExtraThemePreference;
 
 export interface ThemeOption {
@@ -9,7 +21,7 @@ export interface ThemeOption {
   label: string;
   hint: string;
   swatch?: string;
-  group: 'core' | 'extra';
+  group: 'core' | 'classics' | 'daylight' | 'vibes';
 }
 
 export const CORE_THEME_OPTIONS: readonly ThemeOption[] = [
@@ -27,41 +39,83 @@ export const CORE_THEME_OPTIONS: readonly ThemeOption[] = [
 ] as const;
 
 export const EXTRA_THEME_OPTIONS: readonly ThemeOption[] = [
-  { value: 'nord', label: 'Nord', hint: 'Arctic blue-slate', swatch: '#2e3440', group: 'extra' },
+  { value: 'nord', label: 'Nord', hint: 'Arctic blue-slate', swatch: '#2e3440', group: 'classics' },
+  {
+    value: 'catppuccin',
+    label: 'Catppuccin',
+    hint: 'Warm Mocha charcoal',
+    swatch: '#1e1e2e',
+    group: 'classics',
+  },
   {
     value: 'forest',
     label: 'Forest',
     hint: 'Deep evergreen slate',
     swatch: '#0c1410',
-    group: 'extra',
+    group: 'classics',
   },
   {
-    value: 'synthwave',
-    label: 'Synthwave',
-    hint: '80s midnight neon',
-    swatch: '#160d2b',
-    group: 'extra',
-  },
-  {
-    value: 'terminal',
-    label: 'Terminal',
-    hint: 'Phosphor CRT monospace',
-    swatch: '#09130b',
-    group: 'extra',
+    value: 'high-contrast',
+    label: 'High Contrast',
+    hint: 'Pure black, bold borders, max readability',
+    swatch: '#000000',
+    group: 'classics',
   },
   {
     value: 'paper',
     label: 'Warm Paper',
-    hint: 'Soft sepia daylight',
+    hint: 'Editorial sepia daylight with serif headings',
     swatch: '#f3ece0',
-    group: 'extra',
+    group: 'daylight',
+  },
+  {
+    value: 'brutalist',
+    label: 'Neo-Brutalist',
+    hint: 'Bold ink borders and hard offset shadows',
+    swatch: '#f7f4ea',
+    group: 'daylight',
+  },
+  {
+    value: 'aero',
+    label: 'Frutiger Aero',
+    hint: 'Y2K frosted sky glass and glossy sheen',
+    swatch: '#dff2ff',
+    group: 'daylight',
   },
   {
     value: 'retro',
     label: 'Retro 90s',
-    hint: 'Classic beveled desktop',
+    hint: 'Classic beveled desktop with navy titlebars',
     swatch: '#c6c6c6',
-    group: 'extra',
+    group: 'vibes',
+  },
+  {
+    value: 'synthwave',
+    label: 'Synthwave',
+    hint: '80s midnight violet with neon pink and cyan',
+    swatch: '#160d2b',
+    group: 'vibes',
+  },
+  {
+    value: 'terminal',
+    label: 'Terminal',
+    hint: 'Phosphor green CRT monospace',
+    swatch: '#09130b',
+    group: 'vibes',
+  },
+  {
+    value: 'amber',
+    label: 'Amber CRT',
+    hint: 'Warm retro amber phosphor monospace',
+    swatch: '#0b0804',
+    group: 'vibes',
+  },
+  {
+    value: 'gameboy',
+    label: 'Game Boy',
+    hint: 'Classic 4-shade olive LCD handheld',
+    swatch: '#c4cfa1',
+    group: 'vibes',
   },
 ] as const;
 

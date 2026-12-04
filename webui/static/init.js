@@ -68,7 +68,9 @@ function accentOnLight(h, s, l) {
 /* theme preference: core + extra vibe themes */
 const VALID_THEMES = {
     system: 1, dark: 1, light: 1, dim: 1, oled: 1,
-    nord: 1, forest: 1, synthwave: 1, terminal: 1, paper: 1, retro: 1,
+    nord: 1, catppuccin: 1, forest: 1, 'high-contrast': 1,
+    paper: 1, brutalist: 1, aero: 1, retro: 1,
+    synthwave: 1, terminal: 1, amber: 1, gameboy: 1,
 };
 
 function resolveThemeName(pref, media) {

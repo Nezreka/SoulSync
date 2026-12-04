@@ -73286,14 +73286,20 @@ body.src-modal-open { overflow: hidden; }
 /* the wordmark is a white-to-accent gradient clipped to text */
 :root[data-theme="light"] .app-name,
 :root[data-theme="paper"] .app-name,
-:root[data-theme="retro"] .app-name {
+:root[data-theme="retro"] .app-name,
+:root[data-theme="brutalist"] .app-name,
+:root[data-theme="aero"] .app-name,
+:root[data-theme="gameboy"] .app-name {
     background-image: linear-gradient(90deg, var(--text-1) 0%, var(--accent-ink) 70%, var(--accent-ink) 100%);
 }
 
 /* loading skeletons: a soft ink tint, not white on white */
 :root[data-theme="light"] .dsc-quick-tile--skeleton,
 :root[data-theme="paper"] .dsc-quick-tile--skeleton,
-:root[data-theme="retro"] .dsc-quick-tile--skeleton {
+:root[data-theme="retro"] .dsc-quick-tile--skeleton,
+:root[data-theme="brutalist"] .dsc-quick-tile--skeleton,
+:root[data-theme="aero"] .dsc-quick-tile--skeleton,
+:root[data-theme="gameboy"] .dsc-quick-tile--skeleton {
     background: var(--fg-a04);
 }
 :root[data-theme="light"] .dsc-quick-tile--skeleton .dsc-quick-art,
@@ -73301,7 +73307,13 @@ body.src-modal-open { overflow: hidden; }
 :root[data-theme="paper"] .dsc-quick-tile--skeleton .dsc-quick-art,
 :root[data-theme="paper"] .dsc-quick-skeleton-bar,
 :root[data-theme="retro"] .dsc-quick-tile--skeleton .dsc-quick-art,
-:root[data-theme="retro"] .dsc-quick-skeleton-bar {
+:root[data-theme="retro"] .dsc-quick-skeleton-bar,
+:root[data-theme="brutalist"] .dsc-quick-tile--skeleton .dsc-quick-art,
+:root[data-theme="brutalist"] .dsc-quick-skeleton-bar,
+:root[data-theme="aero"] .dsc-quick-tile--skeleton .dsc-quick-art,
+:root[data-theme="aero"] .dsc-quick-skeleton-bar,
+:root[data-theme="gameboy"] .dsc-quick-tile--skeleton .dsc-quick-art,
+:root[data-theme="gameboy"] .dsc-quick-skeleton-bar {
     background: var(--fg-a06);
 }
 
@@ -73319,12 +73331,20 @@ body.src-modal-open { overflow: hidden; }
     --pl-raise-rgb: 39, 45, 59;
 }
 :root[data-theme="nord"] [data-player-root] {
-    --pl-ink-rgb: 36, 41, 51;
-    --pl-raise-rgb: 51, 58, 72;
+    --pl-ink-rgb: 34, 39, 49;
+    --pl-raise-rgb: 45, 52, 66;
+}
+:root[data-theme="catppuccin"] [data-player-root] {
+    --pl-ink-rgb: 24, 24, 37;
+    --pl-raise-rgb: 38, 38, 58;
 }
 :root[data-theme="forest"] [data-player-root] {
     --pl-ink-rgb: 12, 20, 16;
     --pl-raise-rgb: 24, 38, 30;
+}
+:root[data-theme="high-contrast"] [data-player-root] {
+    --pl-ink-rgb: 0, 0, 0;
+    --pl-raise-rgb: 10, 10, 14;
 }
 :root[data-theme="synthwave"] [data-player-root] {
     --pl-ink-rgb: 16, 9, 31;
@@ -73334,26 +73354,48 @@ body.src-modal-open { overflow: hidden; }
     --pl-ink-rgb: 5, 11, 6;
     --pl-raise-rgb: 15, 31, 18;
 }
+:root[data-theme="amber"] [data-player-root] {
+    --pl-ink-rgb: 11, 8, 4;
+    --pl-raise-rgb: 28, 20, 9;
+}
 :root[data-theme="paper"] [data-player-root] {
     --pl-ink-rgb: 243, 236, 224;
     --pl-raise-rgb: 251, 248, 242;
+}
+:root[data-theme="brutalist"] [data-player-root] {
+    --pl-ink-rgb: 247, 244, 234;
+    --pl-raise-rgb: 255, 255, 255;
+}
+:root[data-theme="aero"] [data-player-root] {
+    --pl-ink-rgb: 223, 242, 255;
+    --pl-raise-rgb: 248, 253, 255;
 }
 :root[data-theme="retro"] [data-player-root] {
     --pl-ink-rgb: 198, 198, 198;
     --pl-raise-rgb: 223, 223, 223;
 }
+:root[data-theme="gameboy"] [data-player-root] {
+    --pl-ink-rgb: 196, 207, 161;
+    --pl-raise-rgb: 211, 221, 179;
+}
 
 /* glyphs drawn as boxes (white bars in dark) are foreground, not surfaces */
 :root[data-theme="light"] .hamburger-line,
 :root[data-theme="paper"] .hamburger-line,
-:root[data-theme="retro"] .hamburger-line {
+:root[data-theme="retro"] .hamburger-line,
+:root[data-theme="brutalist"] .hamburger-line,
+:root[data-theme="aero"] .hamburger-line,
+:root[data-theme="gameboy"] .hamburger-line {
     background: var(--text-1);
 }
 
-/* a black-glass button over the hero: a raised white button on light */
+/* a black-glass button over the hero: a raised light button on light themes */
 :root[data-theme="light"] .discover-feedback-trigger,
 :root[data-theme="paper"] .discover-feedback-trigger,
-:root[data-theme="retro"] .discover-feedback-trigger {
+:root[data-theme="retro"] .discover-feedback-trigger,
+:root[data-theme="brutalist"] .discover-feedback-trigger,
+:root[data-theme="aero"] .discover-feedback-trigger,
+:root[data-theme="gameboy"] .discover-feedback-trigger {
     background: var(--bg-raised);
     box-shadow: 0 0 0 1px var(--line-strong), 0 4px 12px var(--shadow-a10);
 }
@@ -73362,7 +73404,7 @@ body.src-modal-open { overflow: hidden; }
    EXTRA VIBE THEMES: shape, font, and atmosphere overrides
    ====================================== */
 
-/* Retro 90s: sharp corners, classic desktop bevels, crisp system sans */
+/* Retro 90s: Win95 navy titlebars, 0px corners, raised 3D bevel buttons, sunken inputs */
 :root[data-theme="retro"] {
     --radius-xs: 0px;
     --radius-sm: 0px;
@@ -73382,7 +73424,39 @@ body.src-modal-open { overflow: hidden; }
 :root[data-theme="retro"] .dash-card,
 :root[data-theme="retro"] .modal-content {
     border: 1px solid #000000;
+    box-shadow: inset 1px 1px 0 #ffffff, inset -1px -1px 0 #808080, inset 2px 2px 0 #dfdfdf, inset -2px -2px 0 #404040;
+}
+:root[data-theme="retro"] .modal-header {
+    background: linear-gradient(90deg, #000080 0%, #1084d0 100%);
+    color: #ffffff;
+    border-bottom: 1px solid #000000;
+}
+:root[data-theme="retro"] .modal-header h2,
+:root[data-theme="retro"] .modal-header h3,
+:root[data-theme="retro"] .modal-header .modal-title,
+:root[data-theme="retro"] .modal-header button {
+    color: #ffffff;
+}
+:root[data-theme="retro"] .btn,
+:root[data-theme="retro"] .dash-qs-toggle {
+    border: 1px solid #000000;
     box-shadow: inset 1px 1px 0 #ffffff, inset -1px -1px 0 #808080;
+}
+:root[data-theme="retro"] .btn:active,
+:root[data-theme="retro"] .dash-qs-toggle:active {
+    box-shadow: inset 1px 1px 0 #808080, inset -1px -1px 0 #ffffff;
+    transform: translate(1px, 1px);
+}
+:root[data-theme="retro"] .nav-item.active {
+    background: #000080;
+    color: #ffffff;
+}
+:root[data-theme="retro"] .nav-item.active svg {
+    color: #ffffff;
+}
+:root[data-theme="retro"] :focus-visible {
+    outline: 1px dotted #000000;
+    outline-offset: -2px;
 }
 :root[data-theme="retro"] input[type="text"],
 :root[data-theme="retro"] input[type="search"],
@@ -73395,8 +73469,9 @@ body.src-modal-open { overflow: hidden; }
     box-shadow: inset 1px 1px 0 #404040;
 }
 
-/* Terminal CRT: monospace type, tight corners, subtle optional scanlines */
-:root[data-theme="terminal"] {
+/* Terminal Green & Amber CRT: monospace, 2px HUD corners, phosphor hairlines & optional scanlines */
+:root[data-theme="terminal"],
+:root[data-theme="amber"] {
     --radius-xs: 2px;
     --radius-sm: 2px;
     --radius-md: 2px;
@@ -73405,14 +73480,43 @@ body.src-modal-open { overflow: hidden; }
     --radius-2xl: 4px;
     --radius-pill: 3px;
 }
-:root[data-theme="terminal"] body {
+:root[data-theme="terminal"] body,
+:root[data-theme="amber"] body {
     font-family: ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, monospace;
 }
 :root[data-theme="terminal"] .app-name {
     background-image: linear-gradient(90deg, #bbf7d0 0%, #4ade80 70%, #22c55e 100%);
-    text-shadow: 0 0 12px rgba(74, 222, 128, 0.25);
+    text-shadow: 0 0 14px rgba(74, 222, 128, 0.32);
 }
-:root[data-theme="terminal"] body:not(.reduce-effects):not(.max-performance)::after {
+:root[data-theme="terminal"] .dash-card,
+:root[data-theme="terminal"] .modal-content {
+    border: 1px solid rgba(74, 222, 128, 0.24);
+}
+:root[data-theme="terminal"] .sidebar {
+    border-right: 1px solid rgba(74, 222, 128, 0.22);
+}
+:root[data-theme="terminal"] body:not(.reduce-effects):not(.max-performance) h1,
+:root[data-theme="terminal"] body:not(.reduce-effects):not(.max-performance) .page-title {
+    text-shadow: 0 0 10px rgba(74, 222, 128, 0.22);
+}
+
+:root[data-theme="amber"] .app-name {
+    background-image: linear-gradient(90deg, #fef08a 0%, #fbbf24 70%, #f59e0b 100%);
+    text-shadow: 0 0 14px rgba(251, 191, 36, 0.32);
+}
+:root[data-theme="amber"] .dash-card,
+:root[data-theme="amber"] .modal-content {
+    border: 1px solid rgba(251, 191, 36, 0.26);
+}
+:root[data-theme="amber"] .sidebar {
+    border-right: 1px solid rgba(251, 191, 36, 0.24);
+}
+:root[data-theme="amber"] body:not(.reduce-effects):not(.max-performance) h1,
+:root[data-theme="amber"] body:not(.reduce-effects):not(.max-performance) .page-title {
+    text-shadow: 0 0 10px rgba(251, 191, 36, 0.22);
+}
+:root[data-theme="terminal"] body:not(.reduce-effects):not(.max-performance)::after,
+:root[data-theme="amber"] body:not(.reduce-effects):not(.max-performance)::after {
     content: "";
     position: fixed;
     inset: 0;
@@ -73426,20 +73530,125 @@ body.src-modal-open { overflow: hidden; }
     opacity: 0.25;
 }
 @media (prefers-reduced-motion: reduce) {
-    :root[data-theme="terminal"] body::after {
+    :root[data-theme="terminal"] body::after,
+    :root[data-theme="amber"] body::after {
         display: none;
     }
 }
 
-/* Synthwave: subtle neon violet edge glow on navigation and cards */
+/* Synthwave: sunset horizon glow, dual-tone pink/cyan neon card edges */
 :root[data-theme="synthwave"] .app-name {
     background-image: linear-gradient(90deg, #f7f0ff 0%, #f472b6 55%, #38bdf8 100%);
 }
-:root[data-theme="synthwave"] body:not(.reduce-effects):not(.max-performance) .sidebar {
-    box-shadow: inset -1px 0 0 rgba(244, 114, 182, 0.22);
+:root[data-theme="synthwave"] body:not(.reduce-effects):not(.max-performance) .main-content {
+    background-image: radial-gradient(900px 320px at 50% -120px, rgba(244, 114, 182, 0.12), rgba(56, 189, 248, 0.06) 45%, transparent 72%);
 }
-:root[data-theme="synthwave"] body:not(.reduce-effects):not(.max-performance) .dash-card {
-    box-shadow: 0 0 0 1px rgba(192, 132, 252, 0.16), 0 12px 30px rgba(7, 3, 18, 0.45);
+:root[data-theme="synthwave"] body:not(.reduce-effects):not(.max-performance) .sidebar {
+    box-shadow: inset -1px 0 0 rgba(244, 114, 182, 0.26);
+}
+:root[data-theme="synthwave"] body:not(.reduce-effects):not(.max-performance) .dash-card,
+:root[data-theme="synthwave"] body:not(.reduce-effects):not(.max-performance) .modal-content {
+    border-top: 1px solid rgba(244, 114, 182, 0.34);
+    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.16), 0 12px 32px rgba(7, 3, 18, 0.5);
+}
+
+/* Warm Paper: editorial serif headings and crisp flat hairline rules */
+:root[data-theme="paper"] h1,
+:root[data-theme="paper"] h2,
+:root[data-theme="paper"] .page-title,
+:root[data-theme="paper"] .app-name {
+    font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+    letter-spacing: -0.015em;
+}
+:root[data-theme="paper"] .dash-card {
+    border: 1px solid rgba(34, 27, 20, 0.13);
+    box-shadow: 0 1px 2px rgba(45, 32, 18, 0.05);
+}
+
+/* Neo-Brutalist: crisp 2px ink borders and hard zero-blur offset drop shadows */
+:root[data-theme="brutalist"] {
+    --radius-xs: 2px;
+    --radius-sm: 2px;
+    --radius-md: 2px;
+    --radius-lg: 3px;
+    --radius-xl: 3px;
+    --radius-2xl: 4px;
+    --radius-pill: 3px;
+}
+:root[data-theme="brutalist"] .sidebar {
+    border-right: 2px solid #000000;
+}
+:root[data-theme="brutalist"] .dash-card,
+:root[data-theme="brutalist"] .modal-content {
+    border: 2px solid #000000;
+    box-shadow: 4px 4px 0 #000000;
+}
+:root[data-theme="brutalist"] .btn,
+:root[data-theme="brutalist"] .dash-qs-toggle {
+    border: 2px solid #000000;
+    box-shadow: 2px 2px 0 #000000;
+}
+:root[data-theme="brutalist"] .btn:active,
+:root[data-theme="brutalist"] .dash-qs-toggle:active {
+    box-shadow: none;
+    transform: translate(2px, 2px);
+}
+
+/* Frutiger Aero: sky-aqua wash, frosted glass cards, glossy top highlights */
+:root[data-theme="aero"] body {
+    background: linear-gradient(180deg, #ccebff 0%, #e5f5ff 45%, #f1faff 100%) fixed;
+}
+:root[data-theme="aero"] body:not(.reduce-effects):not(.max-performance) .dash-card,
+:root[data-theme="aero"] body:not(.reduce-effects):not(.max-performance) .modal-content {
+    background: rgba(248, 253, 255, 0.8);
+    backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, 0.9);
+    box-shadow: inset 0 1px 0 #ffffff, 0 8px 24px rgba(12, 74, 110, 0.12);
+}
+:root[data-theme="aero"] .btn,
+:root[data-theme="aero"] .nav-item.active {
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), inset 0 -1px 0 rgba(12, 74, 110, 0.14);
+}
+
+/* High Contrast: bold borders and unmistakable focus rings for accessibility */
+:root[data-theme="high-contrast"] .sidebar {
+    border-right: 2px solid rgba(255, 255, 255, 0.7);
+}
+:root[data-theme="high-contrast"] .dash-card,
+:root[data-theme="high-contrast"] .modal-content {
+    border: 2px solid rgba(255, 255, 255, 0.72);
+}
+:root[data-theme="high-contrast"] .btn,
+:root[data-theme="high-contrast"] input,
+:root[data-theme="high-contrast"] select,
+:root[data-theme="high-contrast"] textarea {
+    border: 2px solid rgba(255, 255, 255, 0.75);
+}
+:root[data-theme="high-contrast"] :focus-visible {
+    outline: 3px solid #fde047;
+    outline-offset: 2px;
+}
+
+/* Game Boy DMG: 4-shade olive LCD, 0px corners, crisp pixel borders */
+:root[data-theme="gameboy"] {
+    --radius-xs: 0px;
+    --radius-sm: 0px;
+    --radius-md: 0px;
+    --radius-lg: 0px;
+    --radius-xl: 0px;
+    --radius-2xl: 0px;
+    --radius-pill: 0px;
+}
+:root[data-theme="gameboy"] body {
+    font-family: ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+}
+:root[data-theme="gameboy"] .sidebar {
+    border-right: 2px solid #0f380f;
+}
+:root[data-theme="gameboy"] .dash-card,
+:root[data-theme="gameboy"] .modal-content {
+    border: 2px solid #0f380f;
+    box-shadow: 3px 3px 0 #0f380f;
 }
 
 /* Theme swatch chips in Settings > Appearance > Look */
@@ -73461,8 +73670,29 @@ body.src-modal-open { overflow: hidden; }
 #profile-theme-picker [data-chip="nord"] {
     background: linear-gradient(135deg, #2e3440 55%, #88c0d0 55%);
 }
+#profile-theme-picker [data-chip="catppuccin"] {
+    background: linear-gradient(135deg, #1e1e2e 55%, #cba6f7 55%);
+}
 #profile-theme-picker [data-chip="forest"] {
     background: linear-gradient(135deg, #0c1410 55%, #4ade80 55%);
+}
+#profile-theme-picker [data-chip="high-contrast"] {
+    background: linear-gradient(135deg, #000000 50%, #ffffff 50%);
+    border-color: #ffffff;
+}
+#profile-theme-picker [data-chip="paper"] {
+    background: linear-gradient(135deg, #f3ece0 55%, #5c5144 55%);
+}
+#profile-theme-picker [data-chip="brutalist"] {
+    background: linear-gradient(135deg, #f7f4ea 55%, #000000 55%);
+    border-radius: 2px;
+}
+#profile-theme-picker [data-chip="aero"] {
+    background: linear-gradient(135deg, #dff2ff 50%, #38bdf8 50%);
+}
+#profile-theme-picker [data-chip="retro"] {
+    background: linear-gradient(135deg, #c6c6c6 55%, #000080 55%);
+    border-radius: 0;
 }
 #profile-theme-picker [data-chip="synthwave"] {
     background: linear-gradient(135deg, #160d2b 50%, #f472b6 50%);
@@ -73471,10 +73701,11 @@ body.src-modal-open { overflow: hidden; }
     background: linear-gradient(135deg, #050b06 55%, #4ade80 55%);
     border-radius: 2px;
 }
-#profile-theme-picker [data-chip="paper"] {
-    background: linear-gradient(135deg, #f3ece0 55%, #5c5144 55%);
+#profile-theme-picker [data-chip="amber"] {
+    background: linear-gradient(135deg, #0b0804 55%, #fbbf24 55%);
+    border-radius: 2px;
 }
-#profile-theme-picker [data-chip="retro"] {
-    background: linear-gradient(135deg, #c6c6c6 55%, #000080 55%);
+#profile-theme-picker [data-chip="gameboy"] {
+    background: linear-gradient(135deg, #c4cfa1 55%, #0f380f 55%);
     border-radius: 0;
 }

@@ -309,7 +309,7 @@ export function QuickSettings() {
         ))}
         <select
           aria-label="Special themes"
-          title="Special themes (Nord, Forest, Synthwave, Terminal, Warm Paper, Retro 90s)"
+          title="Special themes"
           className={
             EXTRA_THEME_OPTIONS.some((o) => o.value === theme)
               ? 'dash-qs-theme-more dash-qs-theme-more--active'
@@ -324,11 +324,27 @@ export function QuickSettings() {
           <option value="" disabled>
             More...
           </option>
-          {EXTRA_THEME_OPTIONS.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
+          <optgroup label="Classics">
+            {EXTRA_THEME_OPTIONS.filter((o) => o.group === 'classics').map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </optgroup>
+          <optgroup label="Daylight">
+            {EXTRA_THEME_OPTIONS.filter((o) => o.group === 'daylight').map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </optgroup>
+          <optgroup label="Retro & Wild">
+            {EXTRA_THEME_OPTIONS.filter((o) => o.group === 'vibes').map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </optgroup>
         </select>
       </span>
     </div>

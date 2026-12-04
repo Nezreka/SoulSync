@@ -616,7 +616,9 @@ def update_profile(profile_id):
             tv = str(data['theme'] or '').strip().lower()
             if tv not in (
                 'system', 'dark', 'light', 'dim', 'oled',
-                'nord', 'forest', 'synthwave', 'terminal', 'paper', 'retro',
+                'nord', 'catppuccin', 'forest', 'high-contrast',
+                'paper', 'brutalist', 'aero', 'retro',
+                'synthwave', 'terminal', 'amber', 'gameboy',
             ):
                 return jsonify({'success': False, 'error': 'Invalid theme'}), 400
             kwargs['theme'] = tv
@@ -968,7 +970,9 @@ def set_current_profile_theme():
         theme = str(data.get('theme') or '').strip().lower()
         if theme not in (
             'system', 'dark', 'light', 'dim', 'oled',
-            'nord', 'forest', 'synthwave', 'terminal', 'paper', 'retro',
+            'nord', 'catppuccin', 'forest', 'high-contrast',
+            'paper', 'brutalist', 'aero', 'retro',
+            'synthwave', 'terminal', 'amber', 'gameboy',
         ):
             return jsonify({'success': False, 'error': 'Invalid theme'}), 400
         database = get_database()

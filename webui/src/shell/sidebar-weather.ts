@@ -683,7 +683,13 @@ function startScene(
   const sky = holidaySky(data);
   const layer = sky ? createHolidaySky(ctx, cond, Math.random, sky) : null;
   const theme = document.documentElement.dataset.theme;
-  const light = theme === 'light' || theme === 'paper' || theme === 'retro';
+  const light =
+    theme === 'light' ||
+    theme === 'paper' ||
+    theme === 'retro' ||
+    theme === 'brutalist' ||
+    theme === 'aero' ||
+    theme === 'gameboy';
   const engine = createWeatherScene(ctx, cond, Math.random, {
     ...sceneExtras(data),
     layer,

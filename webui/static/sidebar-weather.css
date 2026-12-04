@@ -161,7 +161,10 @@ html[data-sidebar="collapsed"] #sidebar-weather-line {
 
 :root[data-theme="light"] .sidebar-weather-scene.is-visible,
 :root[data-theme="paper"] .sidebar-weather-scene.is-visible,
-:root[data-theme="retro"] .sidebar-weather-scene.is-visible {
+:root[data-theme="retro"] .sidebar-weather-scene.is-visible,
+:root[data-theme="brutalist"] .sidebar-weather-scene.is-visible,
+:root[data-theme="aero"] .sidebar-weather-scene.is-visible,
+:root[data-theme="gameboy"] .sidebar-weather-scene.is-visible {
     background: none;
 }
 
@@ -173,7 +176,16 @@ html[data-sidebar="collapsed"] #sidebar-weather-line {
 :root[data-theme="paper"] .sidebar-weather-precip,
 :root[data-theme="retro"] #sidebar-weather-line svg,
 :root[data-theme="retro"] .sidebar-weather-glyph,
-:root[data-theme="retro"] .sidebar-weather-precip {
+:root[data-theme="retro"] .sidebar-weather-precip,
+:root[data-theme="brutalist"] #sidebar-weather-line svg,
+:root[data-theme="brutalist"] .sidebar-weather-glyph,
+:root[data-theme="brutalist"] .sidebar-weather-precip,
+:root[data-theme="aero"] #sidebar-weather-line svg,
+:root[data-theme="aero"] .sidebar-weather-glyph,
+:root[data-theme="aero"] .sidebar-weather-precip,
+:root[data-theme="gameboy"] #sidebar-weather-line svg,
+:root[data-theme="gameboy"] .sidebar-weather-glyph,
+:root[data-theme="gameboy"] .sidebar-weather-precip {
     color: var(--info);
 }
 
@@ -182,7 +194,13 @@ html[data-sidebar="collapsed"] #sidebar-weather-line {
 :root[data-theme="paper"] .holiday-candle,
 :root[data-theme="paper"] .holiday-spill-wash,
 :root[data-theme="retro"] .holiday-candle,
-:root[data-theme="retro"] .holiday-spill-wash {
+:root[data-theme="retro"] .holiday-spill-wash,
+:root[data-theme="brutalist"] .holiday-candle,
+:root[data-theme="brutalist"] .holiday-spill-wash,
+:root[data-theme="aero"] .holiday-candle,
+:root[data-theme="aero"] .holiday-spill-wash,
+:root[data-theme="gameboy"] .holiday-candle,
+:root[data-theme="gameboy"] .holiday-spill-wash {
     mix-blend-mode: normal;
 }
 
