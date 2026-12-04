@@ -3313,6 +3313,36 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             return _fail(result["error"] or "Fetch failed")
         return jsonify({"success": True, **result})
 
+    @_route("/api/library/v2/lyrics/whisper/status", methods=["GET"])
+    def lib2_whisper_lyrics_status():
+        """Report local Whisper availability and downloaded models for lyrics generation (#2427)."""
+        from core import whisper_lyrics
+        return jsonify({"success": True, **whisper_lyrics.status(config_manager=config_manager)})
+
+    @_route("/api/library/v2/tracks/<int:track_id>/generate-lyrics", methods=["POST"])
+    def lib2_track_generate_lyrics(track_id):
+        """Generate synced .lrc lyrics for one library track via local Whisper (#2427)."""
+        from core.library2.lyrics import generate_track_lyrics
+
+        body = request.get_json(silent=True) or {}
+        overwrite = bool(body.get("overwrite", False))
+        model_name = body.get("model") or None
+        language = body.get("language") or None
+
+        with closing(_conn()) as conn:
+            res = generate_track_lyrics(
+                conn,
+                track_id,
+                config_manager=config_manager,
+                overwrite=overwrite,
+                model_name=model_name,
+                language=language,
+            )
+        if not res.get("success"):
+            status_code = 404 if res.get("not_found") else 400
+            return _fail(res.get("error") or "Lyrics generation failed", status_code)
+        return jsonify(res)
+
     from api.library2_artist_tools import register_artist_tool_routes
     register_artist_tool_routes(
         _route, get_database=get_database, config_manager=config_manager,

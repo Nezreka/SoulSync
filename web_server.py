@@ -12726,20 +12726,32 @@ _AUDIO_MIME_TYPES = {
 }
 
 
-def _proxy_stream_url_with_range(stream_url):
-    """Proxy a media-server stream URL to the browser, forwarding the Range
-    header so HTML5 seeking works (#809 — Navidrome/Subsonic playback without a
-    disk mount). Streams the upstream response body through without buffering
-    the whole file."""
+def _proxy_stream_url_with_range(stream_url, extra_headers=None):
+    """Proxy a stream URL to the client, forwarding Range and optional upstream
+    headers (needed for YouTube audio CDNs and bridged media servers) without
+    buffering the whole file."""
     upstream_headers = {}
+    if isinstance(extra_headers, dict):
+        for k, v in extra_headers.items():
+            if k and v:
+                upstream_headers[str(k)] = str(v)
     range_header = request.headers.get('Range')
     if range_header:
         upstream_headers['Range'] = range_header
     try:
-        upstream = requests.get(stream_url, headers=upstream_headers, stream=True, timeout=30)
+        upstream = requests.get(stream_url, headers=upstream_headers, stream=True, timeout=(10, 30))
     except Exception as e:
         logger.error(f"Stream proxy upstream error: {e}")
-        return jsonify({"error": "Upstream stream failed"}), 502
+        resp = jsonify({"error": "Upstream stream failed"})
+        resp.status_code = 502
+        return resp
+
+    if upstream.status_code >= 400:
+        code = upstream.status_code
+        upstream.close()
+        resp = jsonify({"error": f"Upstream returned {code}"})
+        resp.status_code = 502
+        return resp
 
     # Pass through the bytes + the headers a media player needs for seeking.
     passthrough = {}
@@ -12747,6 +12759,10 @@ def _proxy_stream_url_with_range(stream_url):
         if h in upstream.headers:
             passthrough[h] = upstream.headers[h]
     passthrough.setdefault('Accept-Ranges', 'bytes')
+
+    if request.method == 'HEAD':
+        upstream.close()
+        return Response(b'', status=upstream.status_code, headers=passthrough)
 
     def _gen():
         try:
@@ -25848,13 +25864,15 @@ app.register_blueprint(_bp_ra())
 # music apps (api/subsonic.py): the Subsonic / OpenSubsonic api at /rest,
 # on the same paired device tokens
 from api.subsonic import configure as _cfg_subsonic, create_blueprint as _bp_subsonic
+from core.subsonic import on_the_fly as _subsonic_otf
 _cfg_subsonic(get_database=get_database, config_manager=config_manager,
               serve_file=lambda path: _serve_audio_file_with_range(path),
               resolve_path=lambda path: _resolve_library_file_path(path),
-              proxy_url=lambda url: _proxy_stream_url_with_range(url),
+              proxy_url=lambda url, headers=None: _proxy_stream_url_with_range(url, extra_headers=headers),
               media_engine=lambda: media_server_engine,
               flush_scrobbles=lambda: listening_stats_worker.request_scrobble_flush()
               if listening_stats_worker is not None else None,
+              otf_search=_subsonic_otf.default_otf_search,
               version=SOULSYNC_VERSION)
 app.register_blueprint(_bp_subsonic())
 

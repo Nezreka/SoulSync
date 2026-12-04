@@ -527,6 +527,7 @@ def _search_songs(ctx, songs: List[int]) -> List[Dict[str, Any]]:
     extra = OTF.search_unowned(
         ctx.conn, ctx.db, q, limit=song_count - len(owned),
         owned_pairs=owned_pairs, external_search=_hooks.get("otf_search"),
+        profile_id=ctx.profile_id,
     )
     return owned + extra
 
@@ -983,18 +984,84 @@ def _mixes(ctx) -> List[Dict[str, Any]]:
     return [m for m in (stored.get("mixes") or []) if isinstance(m, dict)] if isinstance(stored, dict) else []
 
 
-def _mix_ids(ctx, mix) -> List[int]:
-    out = []
-    for t in mix.get("tracks") or []:
-        if not t.get("owned"):
-            continue
-        tid = t.get("lib2_track_id")
-        if tid is None:
-            artists = t.get("artists") or [{}]
-            tid = ctx.lib.find_track(t.get("name") or "", (artists[0] or {}).get("name") or "",
-                                     (t.get("album") or {}).get("name") or "")
+def _mix_songs(ctx, mix) -> List[Dict[str, Any]]:
+    """Return songs for a Daily Mix in mix order.
+
+    When on-the-fly streaming is enabled (#2424), unowned discovery tracks are
+    registered as virtual ``otf-`` songs instead of being dropped.
+    """
+    from core.subsonic import on_the_fly as OTF
+
+    otf_on = OTF.enabled(_cfg)
+    raw_tracks = mix.get("tracks") or []
+    owned_ids: List[int] = []
+    resolved_owned: List[Optional[int]] = []
+    for t in raw_tracks:
+        if t.get("owned"):
+            tid = t.get("lib2_track_id")
+            if tid is None:
+                artists = t.get("artists") or [{}]
+                tid = ctx.lib.find_track(
+                    t.get("name") or "",
+                    (artists[0] or {}).get("name") or "",
+                    (t.get("album") or {}).get("name") or "",
+                )
+            if tid is not None:
+                owned_ids.append(int(tid))
+                resolved_owned.append(int(tid))
+            else:
+                resolved_owned.append(None)
+        else:
+            resolved_owned.append(None)
+
+    owned_by_id = {s["id"]: s for s in ctx.lib.songs(owned_ids)} if owned_ids else {}
+    out: List[Dict[str, Any]] = []
+    for t, tid in zip(raw_tracks, resolved_owned, strict=True):
         if tid is not None:
-            out.append(int(tid))
+            song = owned_by_id.get(L.sid(L.TRACK, tid))
+            if song:
+                out.append(song)
+            continue
+        if not otf_on or t.get("owned"):
+            continue
+        title = str(t.get("name") or t.get("title") or "").strip()
+        if not title:
+            continue
+        artists = t.get("artists") or []
+        first_artist = artists[0] if isinstance(artists, list) and artists else {}
+        artist = (
+            str(first_artist.get("name") if isinstance(first_artist, dict) else first_artist).strip()
+            if first_artist
+            else str(t.get("artist") or "").strip()
+        )
+        album_obj = t.get("album") or {}
+        album_name = (
+            str(album_obj.get("name") or "")
+            if isinstance(album_obj, dict)
+            else str(album_obj or "")
+        )
+        cover_url = t.get("image_url") or t.get("album_cover_url")
+        if not cover_url and isinstance(album_obj, dict):
+            imgs = album_obj.get("images") or []
+            if isinstance(imgs, list) and imgs and isinstance(imgs[0], dict):
+                cover_url = imgs[0].get("url")
+        prov = str(t.get("source") or t.get("provider") or "").strip().lower() or None
+        raw_id = str(t.get("id") or "").strip() or None
+        sp_id = raw_id if (prov == "spotify" or (not prov and raw_id)) else None
+        otf = OTF.register_track(
+            ctx.db,
+            title=title,
+            artist=artist,
+            album=album_name,
+            duration_ms=int(t.get("duration_ms") or 0),
+            spotify_id=sp_id,
+            provider=prov,
+            provider_id=raw_id if prov else None,
+            release_year=t.get("release_date") or (album_obj.get("release_date") if isinstance(album_obj, dict) else None),
+            cover_url=cover_url,
+        )
+        lib_ids = OTF.lookup_library_ids(ctx.conn, artist, album_name)
+        out.append(OTF.to_subsonic_song(otf, library_ids=lib_ids))
     return out
 
 
@@ -1040,15 +1107,23 @@ def _playlist_songs(ctx, p) -> List[Dict[str, Any]]:
         title = (r.get("track_name") or "").strip()
         if not title:
             continue
+        prov = str(p.get("source") or "").strip().lower() or None
+        src_id = r.get("source_track_id") or r.get("spotify_track_id")
+        artist_name = r.get("artist_name") or ""
+        album_name = r.get("album_name") or ""
         otf = OTF.register_track(
             ctx.db,
             title=title,
-            artist=r.get("artist_name") or "",
-            album=r.get("album_name") or "",
+            artist=artist_name,
+            album=album_name,
             duration_ms=int(r.get("duration_ms") or 0),
-            spotify_id=r.get("source_track_id") or r.get("spotify_track_id"),
+            spotify_id=src_id if (not prov or prov == "spotify") else None,
+            provider=prov,
+            provider_id=src_id if prov else None,
+            cover_url=r.get("image_url"),
         )
-        out.append(OTF.to_subsonic_song(otf))
+        lib_ids = OTF.lookup_library_ids(ctx.conn, artist_name, album_name)
+        out.append(OTF.to_subsonic_song(otf, library_ids=lib_ids))
     return out
 
 
@@ -1063,7 +1138,7 @@ def get_playlists(ctx):
     # a mix the profile already keeps as a playlist of its own name shows once
     names = {str(p.get("name") or "").strip().casefold() for p in out}
     for n, mix in enumerate(_mixes(ctx), start=1):
-        entry = _mix_entry(ctx, n, mix, ctx.lib.songs(_mix_ids(ctx, mix)))
+        entry = _mix_entry(ctx, n, mix, _mix_songs(ctx, mix))
         if entry["name"].strip().casefold() not in names:
             out.append(entry)
     return {"playlists": {"playlist": out}}
@@ -1091,7 +1166,7 @@ def get_playlist(ctx):
         mixes = _mixes(ctx)
         if not 1 <= n <= len(mixes):
             raise R.not_found("Playlist")
-        songs = ctx.lib.songs(_mix_ids(ctx, mixes[n - 1]))
+        songs = _mix_songs(ctx, mixes[n - 1])
         entry = _mix_entry(ctx, n, mixes[n - 1], songs)
     else:
         p = _own_playlist(ctx, n)
@@ -1172,10 +1247,16 @@ def update_playlist(ctx):
         up.set_description(ctx.db, p, comment)
     removes = sorted({int(x) for x in _ids("songIndexToRemove") if str(x).isdigit()}, reverse=True)
     if removes:
+        from core.subsonic import on_the_fly as OTF
+        otf_on = OTF.enabled(_cfg)
         # positions in what the app was shown: only the rows this profile sees
         shown = {s["id"] for s in _playlist_songs(ctx, p)}
-        visible = [i for i, (tid, _r) in enumerate(_playlist_track_ids(ctx, p))
-                   if tid is not None and L.sid(L.TRACK, tid) in shown]
+        visible = [
+            i
+            for i, (tid, r) in enumerate(_playlist_track_ids(ctx, p))
+            if (tid is not None and L.sid(L.TRACK, tid) in shown)
+            or (otf_on and tid is None and bool((r.get("track_name") or "").strip()))
+        ]
         for idx in removes:
             if idx < len(visible):
                 up.remove_track(ctx.db, ctx.db.get_mirrored_playlist(p["id"], profile_id=ctx.profile_id),
@@ -1197,10 +1278,96 @@ def delete_playlist(ctx):
 
 # ── artwork and lyrics ───────────────────────────────────────────────────
 
+_ALLOWED_COVER_MIMES = frozenset({"image/jpeg", "image/png", "image/webp", "image/gif"})
+
+
+def _validate_public_http_url(url: str) -> None:
+    import ipaddress
+    import socket
+    from urllib.parse import urlparse
+
+    if not url or not url.startswith(("https://", "http://")):
+        raise R.not_found("Cover art")
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").strip()
+    if not host:
+        raise R.not_found("Cover art")
+    try:
+        for info in socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80)):
+            ip = ipaddress.ip_address(info[4][0])
+            ip = getattr(ip, "ipv4_mapped", None) or ip
+            if not ip.is_global:
+                raise R.not_found("Cover art")
+    except R.SubsonicError:
+        raise
+    except OSError:
+        raise R.not_found("Cover art") from None
+
+
+def _serve_otf_cover(ctx, otf_id: int) -> Response:
+    """Safely fetch and serve a remote raster cover image for an on-the-fly song."""
+    from urllib.parse import urljoin
+    import requests
+    from core.subsonic import on_the_fly as OTF
+
+    row = OTF.get_track(ctx.db, otf_id)
+    url = str((row or {}).get("cover_url") or "").strip()
+    _validate_public_http_url(url)
+
+    # Manually follow up to 3 redirects, re-validating every hop against SSRF.
+    r = None
+    try:
+        current_url = url
+        for _ in range(4):
+            r = requests.get(current_url, timeout=(5, 8), stream=True, allow_redirects=False)
+            if r.status_code in (301, 302, 303, 307, 308):
+                loc = r.headers.get("Location") or ""
+                r.close()
+                r = None
+                if not loc:
+                    raise R.not_found("Cover art")
+                current_url = urljoin(current_url, loc)
+                _validate_public_http_url(current_url)
+                continue
+            break
+        else:
+            raise R.not_found("Cover art")
+
+        if r is None or r.status_code != 200:
+            raise R.not_found("Cover art")
+        ctype = (r.headers.get("Content-Type") or "image/jpeg").split(";")[0].strip().lower()
+        if ctype not in _ALLOWED_COVER_MIMES:
+            raise R.not_found("Cover art")
+        chunks = []
+        total = 0
+        max_bytes = 5 * 1024 * 1024
+        for chunk in r.iter_content(chunk_size=32768):
+            if not chunk:
+                continue
+            total += len(chunk)
+            if total > max_bytes:
+                raise R.not_found("Cover art")
+            chunks.append(chunk)
+    except R.SubsonicError:
+        raise
+    except Exception:  # noqa: BLE001
+        raise R.not_found("Cover art") from None
+    finally:
+        if r is not None:
+            r.close()
+
+    resp = Response(b"".join(chunks), mimetype=ctype)
+    resp.headers["Cache-Control"] = "private, max-age=86400"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    return resp
+
+
 @method("getCoverArt")
 def get_cover_art(ctx):
     from core.subsonic import media as M
-    kind, n = L.parse_id(_required("id"), L.ALBUM, L.ARTIST, L.TRACK, L.PLAYLIST, L.MIX)
+    kind, n = L.parse_id(_required("id"), L.ALBUM, L.ARTIST, L.TRACK, L.PLAYLIST, L.MIX, L.OTF)
+    if kind == L.OTF:
+        return _serve_otf_cover(ctx, n)
     if kind == L.TRACK:
         rows = ctx.lib.song_rows([n])
         if not rows:
@@ -1212,10 +1379,14 @@ def get_cover_art(ctx):
             songs = _playlist_songs(ctx, _own_playlist(ctx, n))
         else:
             mixes = _mixes(ctx)
-            songs = ctx.lib.songs(_mix_ids(ctx, mixes[n - 1])) if 1 <= n <= len(mixes) else []
-        if not songs:
+            songs = _mix_songs(ctx, mixes[n - 1]) if 1 <= n <= len(mixes) else []
+        cover_id = next((s.get("coverArt") for s in songs if s.get("coverArt")), None)
+        if not cover_id:
             raise R.not_found("Cover art")
-        kind, n = L.parse_id(songs[0]["coverArt"], L.ALBUM)
+        ckind, cn = L.parse_id(cover_id, L.ALBUM, L.OTF)
+        if ckind == L.OTF:
+            return _serve_otf_cover(ctx, cn)
+        kind, n = ckind, cn
     elif kind == L.ALBUM:
         if n not in ctx.lib.snap().by_id:
             raise R.not_found("Cover art")
@@ -1244,7 +1415,25 @@ def _local_file(ctx, row) -> Optional[str]:
 @method("getLyricsBySongId")
 def get_lyrics_by_song_id(ctx):
     from core.subsonic import media as M
-    _, tid = L.parse_id(_required("id"), L.TRACK)
+    from core.subsonic import on_the_fly as OTF
+
+    kind, tid = L.parse_id(_required("id"), L.TRACK, L.OTF)
+    if kind == L.OTF:
+        otf = OTF.get_track(ctx.db, tid)
+        if not otf:
+            raise R.not_found("Song")
+        artist = otf.get("artist") or ""
+        title = otf.get("title") or ""
+        local_fp = otf.get("file_path") if otf.get("file_path") and os.path.isfile(str(otf.get("file_path"))) else None
+        synced, plain = M.lyrics_for(
+            local_fp,
+            title=title,
+            artist=artist,
+            album=otf.get("album") or "",
+            duration_s=max(0, int(round(int(otf.get("duration_ms") or 0) / 1000.0))),
+        )
+        return {"lyricsList": {"structuredLyrics": M.structured(synced, plain, artist=artist, title=title)}}
+
     rows = ctx.lib.song_rows([tid])
     if not rows:
         raise R.not_found("Song")
@@ -1378,12 +1567,55 @@ def get_album_info2(ctx):
     return {"albumInfo": _album_info(ctx)}
 
 
+def _interleave_radio(owned: List[Dict[str, Any]], unowned: List[Dict[str, Any]], count: int) -> List[Dict[str, Any]]:
+    """Blend owned radio tracks with unowned discovery tracks smoothly (2 owned : 1 discovery)."""
+    if not unowned:
+        return owned[:count]
+    if not owned:
+        return unowned[:count]
+    out: List[Dict[str, Any]] = []
+    oi = 0
+    ui = 0
+    while len(out) < count and (oi < len(owned) or ui < len(unowned)):
+        for _ in range(2):
+            if oi < len(owned) and len(out) < count:
+                out.append(owned[oi])
+                oi += 1
+        if ui < len(unowned) and len(out) < count:
+            out.append(unowned[ui])
+            ui += 1
+    return out[:count]
+
+
 def _similar_songs(ctx) -> List[Dict[str, Any]]:
-    kind, n = L.parse_id(_required("id"), L.TRACK, L.ALBUM, L.ARTIST)
+    from core.subsonic import on_the_fly as OTF
+
+    kind, n = L.parse_id(_required("id"), L.TRACK, L.ALBUM, L.ARTIST, L.OTF)
     count = _int("count", 50, 1, MAX_LIST)
-    seed = None
-    if kind == L.TRACK:
+    seed: Optional[int] = None
+    seed_artist = ""
+    seed_genres: List[str] = []
+
+    if kind == L.OTF:
+        otf = OTF.get_track(ctx.db, n)
+        if not otf:
+            raise R.not_found()
+        seed_artist = str(otf.get("artist") or "")
+        lib_ids = OTF.lookup_library_ids(ctx.conn, seed_artist, otf.get("album") or "")
+        if lib_ids.get("artist_id"):
+            try:
+                album_ids = ctx.lib.artist_album_ids(lib_ids["artist_id"])
+            except R.SubsonicError:
+                album_ids = []
+            ids = ctx.lib.songs_in_albums(album_ids[:10], limit=50) if album_ids else []
+            if ids:
+                seed = ids[0]
+    elif kind == L.TRACK:
         seed = n
+        rows = ctx.lib.song_rows([n])
+        if rows:
+            seed_artist = str(rows[0].get("track_artist") or rows[0].get("artist_name") or "")
+            seed_genres = L._genres(rows[0].get("genres") or rows[0].get("genre"))
     else:
         album_ids = [n] if kind == L.ALBUM else ctx.lib.artist_album_ids(n)
         ids = ctx.lib.songs_in_albums(album_ids[:20], limit=200)
@@ -1391,21 +1623,58 @@ def _similar_songs(ctx) -> List[Dict[str, Any]]:
         if ids:
             import random
             seed = random.choice(ids)
-    if seed is None:
-        raise R.not_found()
-    try:
-        got = ctx.db.get_radio_tracks(str(seed), limit=count) or {}
-    except Exception:  # noqa: BLE001
-        logger.debug("radio for %s failed", seed, exc_info=True)
-        got = {}
-    ids = []
-    for t in got.get("tracks") or []:
-        tid = t.get("lib2_track_id") or t.get("id")
+        if kind == L.ARTIST:
+            art = ctx.lib.snap().artists.get(n)
+            if art:
+                seed_artist = str(art.get("name") or "")
+        elif kind == L.ALBUM:
+            alb = ctx.lib.snap().by_id.get(n)
+            if alb:
+                seed_artist = str(alb.artist or "")
+                seed_genres = list(alb.genres or [])
+
+    owned: List[Dict[str, Any]] = []
+    if seed is not None:
         try:
-            ids.append(int(tid))
-        except (TypeError, ValueError):
-            continue
-    return ctx.lib.songs([i for i in ids if i != seed])[:count]
+            got = ctx.db.get_radio_tracks(str(seed), limit=count) or {}
+        except Exception:  # noqa: BLE001
+            logger.debug("radio for %s failed", seed, exc_info=True)
+            got = {}
+        ids = []
+        for t in got.get("tracks") or []:
+            tid = t.get("lib2_track_id") or t.get("id")
+            try:
+                ids.append(int(tid))
+            except (TypeError, ValueError):
+                continue
+        owned = ctx.lib.songs([i for i in ids if i != seed])[:count]
+        if not seed_artist and owned:
+            seed_artist = str(owned[0].get("artist") or "")
+        if not seed_genres:
+            for s in owned[:5]:
+                if s.get("genre"):
+                    seed_genres.append(str(s["genre"]))
+    elif kind != L.OTF:
+        raise R.not_found()
+
+    if not OTF.enabled(_cfg):
+        return owned[:count]
+
+    # Blend in unowned discovery_pool tracks when on-the-fly is enabled (#2425)
+    owned_pairs = {(str(s.get("artist") or "").lower(), str(s.get("title") or "").lower()) for s in owned}
+    # Cap unowned share at ~40% when plenty of owned songs exist, or fill up to count if library is small
+    share_cap = max(1, int(round(count * 0.4)))
+    unowned_limit = max(share_cap, count - len(owned))
+    unowned = OTF.similar_unowned(
+        ctx.conn,
+        ctx.db,
+        seed_artist_name=seed_artist,
+        seed_genres=seed_genres,
+        profile_id=ctx.profile_id,
+        limit=unowned_limit,
+        owned_pairs=owned_pairs,
+    )
+    return _interleave_radio(owned, unowned, count)
 
 
 @method("getSimilarSongs")
@@ -1511,8 +1780,36 @@ def _cant_read(ctx, row) -> Response:
     raise R.SubsonicError(R.NOT_FOUND, "SoulSync can't read this file." + tip)
 
 
+def _is_initial_play_request() -> bool:
+    """Return False for HEAD, mid-track Range seeks, or 1-2 byte Range probes
+    so a single playback never increments play_count multiple times."""
+    if request.method == "HEAD":
+        return False
+    rng = (request.headers.get("Range") or "").strip().lower()
+    if not rng:
+        return True
+    if not rng.startswith("bytes=0-"):
+        return False
+    tail = rng[len("bytes=0-"):].split(",", 1)[0].strip()
+    if tail.isdigit() and int(tail) <= 1024:
+        return False
+    return True
+
+
+def _proxy_with_headers(url: str, headers: Optional[Dict[str, str]] = None) -> Optional[Response]:
+    proxy = _hooks.get("proxy_url")
+    if not proxy:
+        return None
+    try:
+        return proxy(url, headers)
+    except TypeError:
+        return proxy(url)
+
+
 def _stream_otf(ctx, otf_id: int) -> tuple[Dict[str, Any], str]:
     from core.subsonic import on_the_fly as OTF
+    if not OTF.enabled(_cfg):
+        raise R.not_found("Song")
     OTF.maybe_prune(ctx.db, _cfg)
     otf_row = OTF.get_track(ctx.db, otf_id)
     if not otf_row:
@@ -1520,9 +1817,11 @@ def _stream_otf(ctx, otf_id: int) -> tuple[Dict[str, Any], str]:
     local = OTF.fetch_audio(ctx.db, otf_row, downloader=_hooks.get("otf_downloader"))
     if not local:
         raise R.SubsonicError(R.NOT_FOUND, "Could not fetch this song on the fly right now.")
-    updated = OTF.record_play(ctx.db, otf_id) or otf_row
-    if int(updated.get("play_count") or 0) >= 2:
-        _promote_otf(ctx, updated, "Replayed on-the-fly track in music app")
+    updated = otf_row
+    if _is_initial_play_request():
+        updated = OTF.record_play(ctx.db, otf_id) or otf_row
+        if int(updated.get("play_count") or 0) >= 2:
+            _promote_otf(ctx, updated, "Replayed on-the-fly track in music app")
     fake_row = {
         "duration": int(updated.get("duration_ms") or 0),
         "bitrate": int(updated.get("bitrate") or 192),
@@ -1530,11 +1829,63 @@ def _stream_otf(ctx, otf_id: int) -> tuple[Dict[str, Any], str]:
     return fake_row, local
 
 
+def _try_direct_otf_stream(ctx, otf_id: int) -> Optional[Response]:
+    """Start streaming an uncached on-the-fly song immediately via direct HTTPS
+    proxy while filling the local cache in the background (#2423)."""
+    from core.subsonic import on_the_fly as OTF
+    from core.subsonic import transcode as X
+
+    if not OTF.enabled(_cfg):
+        raise R.not_found("Song")
+    # If a custom downloader hook was injected (e.g. tests), use the local-file path.
+    if _hooks.get("otf_downloader") is not None or not _hooks.get("proxy_url"):
+        return None
+    # Respect explicit timeOffset requests via the local transcode/seek pipeline.
+    if _int("timeOffset", 0) > 0:
+        return None
+    OTF.maybe_prune(ctx.db, _cfg)
+    otf_row = OTF.get_track(ctx.db, otf_id)
+    if not otf_row:
+        raise R.not_found("Song")
+    # Already cached on disk? Instant local playback/transcoding wins.
+    if otf_row.get("file_path") and os.path.isfile(str(otf_row["file_path"])):
+        return None
+    resolved = OTF.resolve_stream(ctx.db, otf_row)
+    if resolved is None:
+        return None
+    # If the client explicitly asked for a lower bitrate or different format,
+    # fall back to the local transcode path so we never ignore mobile data caps.
+    plan = X.decide(
+        suffix=resolved.suffix,
+        source_kbps=resolved.bitrate,
+        fmt=_one("format", "") or "",
+        max_kbps=_int("maxBitRate", 0),
+        default_fmt=str(_cfg("music_apps.transcode_format", "mp3")),
+        have_ffmpeg=bool(X.ffmpeg()),
+    )
+    if not plan.raw:
+        return None
+    resp = _proxy_with_headers(resolved.url, resolved.headers)
+    if not isinstance(resp, Response) or resp.status_code >= 400:
+        OTF.clear_stream_cache(otf_id)
+        return None
+    # Fill the local cache in parallel for replays & wishlist promotion.
+    OTF.start_background_cache(ctx.db, otf_row)
+    if _is_initial_play_request():
+        updated = OTF.record_play(ctx.db, otf_id) or otf_row
+        if int(updated.get("play_count") or 0) >= 2:
+            _promote_otf(ctx, updated, "Replayed on-the-fly track in music app")
+    return resp
+
+
 @method("stream")
 def stream(ctx):
     from core.subsonic import transcode as X
     kind, tid = L.parse_id(_required("id"), L.TRACK, L.OTF)
     if kind == L.OTF:
+        direct = _try_direct_otf_stream(ctx, tid)
+        if direct is not None:
+            return direct
         row, local = _stream_otf(ctx, tid)
     else:
         row = _stream_row(ctx)

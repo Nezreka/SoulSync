@@ -1214,8 +1214,23 @@ def _write_fields(audio, title, artist, album_artist, album, year, genre,
         written.append('album')
     if year is not None:
         existing = tagfields.read(audio, symbols, 'date')
-        put('date', _date_to_write(existing[0] if existing else None, year))
+        date_val = _date_to_write(existing[0] if existing else None, year)
+        put('date', date_val)
         written.append('year')
+        # Also populate ORIGINALDATE & ORIGINALYEAR when absent or less precise so
+        # players like Feishin/Navidrome sort recent releases (#2426).
+        try:
+            from core.metadata import musicbrainz_tags
+            date_str = str(date_val)
+            existing_orig = musicbrainz_tags.read_tag(audio, 'ORIGINALDATE', symbols)
+            if not existing_orig or (
+                str(existing_orig)[:4] == date_str[:4] and len(date_str) > len(str(existing_orig))
+            ):
+                musicbrainz_tags.write_tag(audio, 'ORIGINALDATE', date_str, symbols)
+                if len(date_str) >= 4 and date_str[:4].isdigit():
+                    musicbrainz_tags.write_tag(audio, 'ORIGINALYEAR', date_str[:4], symbols)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("ORIGINALDATE write skipped: %s", exc)
     if genre:
         put('genre', _genre_frame_values(genre))
         written.append('genre')
