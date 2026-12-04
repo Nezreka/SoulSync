@@ -13,14 +13,14 @@ describe('platform/theme', () => {
     vi.restoreAllMocks();
   });
 
-  it('normalizes valid theme preferences and falls back to system', () => {
+  it('normalizes valid theme preferences and falls back to dark', () => {
     expect(normalizeTheme('light')).toBe('light');
     expect(normalizeTheme('DIM')).toBe('dim');
     expect(normalizeTheme('oled')).toBe('oled');
     expect(normalizeTheme('dark')).toBe('dark');
     expect(normalizeTheme('system')).toBe('system');
-    expect(normalizeTheme('unknown')).toBe('system');
-    expect(normalizeTheme(null)).toBe('system');
+    expect(normalizeTheme('unknown')).toBe('dark');
+    expect(normalizeTheme(null)).toBe('dark');
   });
 
   it('applies theme to documentElement, stores preference, and emits event', () => {

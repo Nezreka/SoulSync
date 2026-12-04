@@ -2930,7 +2930,8 @@ body.max-performance #dashboard-page.dash-room .dash-tile-sub::before {
         gap: 8px;
     }
     #dashboard-page.dash-room .dash-quick-settings-label,
-    #dashboard-page.dash-room .dash-qs-accent {
+    #dashboard-page.dash-room .dash-qs-accent,
+    #dashboard-page.dash-room .dash-qs-theme {
         grid-column: 1 / -1;
     }
     #dashboard-page.dash-room .dash-qs-toggle {
@@ -3443,4 +3444,38 @@ body.max-performance #dashboard-page.dash-room .dash-tile-sub::before {
     #dashboard-page .year-ready-open {
         flex: 1;
     }
+}
+
+/* Dashboard quick-settings theme picker (sits beside the accent swatches) */
+.dash-qs-theme {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border-radius: var(--radius-pill);
+    background: var(--elev-a04);
+    border: 1px solid var(--line-a08);
+}
+
+.dash-qs-theme-btn {
+    border: 0;
+    background: transparent;
+    color: var(--fg-a65);
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 4px 9px;
+    border-radius: var(--radius-pill);
+    cursor: pointer;
+    transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+
+.dash-qs-theme-btn:hover {
+    color: var(--text-1);
+    background: var(--elev-a08);
+}
+
+.dash-qs-theme-btn--active {
+    background: rgba(var(--accent-rgb), 0.18);
+    color: var(--accent-ink);
 }

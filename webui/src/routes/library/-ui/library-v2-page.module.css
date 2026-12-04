@@ -514,7 +514,7 @@
 
 .qualityProfileBadge.qpUnknown {
   background: rgba(59, 130, 246, 0.05);
-  color: rgba(219, 234, 254, 0.85);
+  color: var(--fg-a85);
   border: 1px solid rgba(59, 130, 246, 0.25);
 }
 
@@ -588,7 +588,7 @@ button.featureTag:disabled {
 
 .featureMissing:hover:not(:disabled) {
   background: rgba(148, 163, 184, 0.18);
-  color: rgb(226, 232, 240);
+  color: var(--text-1);
 }
 
 /* --- album blocks (Lidarr-style, expandable) --- */
@@ -3215,7 +3215,7 @@ button.statusWarn:disabled {
 
 .matchProvenancePill[data-origin='legacy'] {
   background: rgba(148, 163, 184, 0.14);
-  color: rgb(203, 213, 225);
+  color: var(--text-2);
 }
 
 .matchResultExtra {
@@ -3459,7 +3459,7 @@ button.statusWarn:disabled {
   padding: 1px 6px;
   border: 1px solid rgba(148, 163, 184, 0.3);
   border-radius: 999px;
-  color: rgb(203, 213, 225);
+  color: var(--text-2);
   font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -4758,7 +4758,7 @@ textarea.searchInput {
 }
 
 .tagAfter {
-  color: #c9e7df;
+  color: var(--text-2);
 }
 
 .tagArrow {

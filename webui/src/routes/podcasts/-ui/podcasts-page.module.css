@@ -3233,7 +3233,7 @@
 .modalTitle {
   font-size: 17px;
   font-weight: 600;
-  color: #f8fafc;
+  color: var(--text-1);
   margin: 0 0 4px 0;
 }
 
@@ -3257,7 +3257,7 @@
 }
 
 .modalCloseButton:hover {
-  color: #f1f5f9;
+  color: var(--text-1);
 }
 
 .modalBody {
@@ -3278,7 +3278,7 @@
 .inputLabel {
   font-size: 13px;
   font-weight: 500;
-  color: #cbd5e1;
+  color: var(--text-2);
 }
 
 .modalInput {
@@ -3325,7 +3325,7 @@
   font-weight: 500;
   background: var(--elev-a06);
   border: 1px solid var(--line-a10);
-  color: #cbd5e1;
+  color: var(--text-2);
   cursor: pointer;
   transition: all var(--dur-fast) ease;
 }
@@ -3384,7 +3384,7 @@
 }
 
 .modalTabBtn:hover {
-  color: #f1f5f9;
+  color: var(--text-1);
 }
 
 .modalTabActive {
@@ -3420,7 +3420,7 @@
 .opmlDropzoneTitle {
   font-size: 15px;
   font-weight: 600;
-  color: #f8fafc;
+  color: var(--text-1);
   margin: 0 0 6px 0;
 }
 
@@ -3450,7 +3450,7 @@
 
 .opmlFoundCount {
   font-size: 13px;
-  color: #e2e8f0;
+  color: var(--text-1);
 }
 
 .opmlSelectedCount {
@@ -3534,7 +3534,7 @@
 .opmlFeedTitle {
   font-size: 13px;
   font-weight: 600;
-  color: #f1f5f9;
+  color: var(--text-1);
   margin: 0;
   white-space: nowrap;
   overflow: hidden;
@@ -3612,7 +3612,7 @@
 .opmlExportTitle {
   font-size: 16px;
   font-weight: 600;
-  color: #f8fafc;
+  color: var(--text-1);
   margin: 0 0 8px 0;
 }
 

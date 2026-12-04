@@ -543,7 +543,7 @@ opened from Add) ---------- */
   border-radius: var(--radius-circle);
   border: 0;
   background: var(--black-a70);
-  color: var(--white-a90);
+  color: var(--fg-a90);
   display: grid;
   place-items: center;
   cursor: pointer;

@@ -190,7 +190,7 @@
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   border: 1px solid var(--line-a12);
-  color: #cfd3da;
+  color: var(--text-2);
   width: 32px;
   height: 32px;
   border-radius: var(--radius-md);
@@ -249,7 +249,7 @@
   background: transparent;
   border: none;
   border-radius: var(--radius-sm);
-  color: #d1d5db;
+  color: var(--text-2);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
@@ -402,7 +402,7 @@
 .retentionPresetBtn {
   background: var(--elev-a06);
   border: 1px solid var(--line-a10);
-  color: #d1d5db;
+  color: var(--text-2);
   padding: 6px 14px;
   border-radius: 20px;
   font-size: 12px;
@@ -435,7 +435,7 @@
 .retentionInputLabel {
   font-size: 13px;
   font-weight: 500;
-  color: #cbd5e1;
+  color: var(--text-2);
 }
 
 .retentionInputWrapper {

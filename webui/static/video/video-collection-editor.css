@@ -16,13 +16,13 @@
 .vce-overlay {
     position: fixed; inset: 0; z-index: 9300;
     --a: var(--accent-rgb);
-    --s1: rgba(255, 255, 255, 0.032);
-    --s2: rgba(255, 255, 255, 0.055);
-    --vce-line: var(--white-a07);
-    --line-lit: var(--white-a05);
-    --ink: #eef1f8;
-    --ink-2: rgba(235, 240, 255, 0.55);
-    --ink-3: rgba(235, 240, 255, 0.38);
+    --s1: var(--elev-a03);
+    --s2: var(--elev-a06);
+    --vce-line: var(--line-a07);
+    --line-lit: var(--line-a05);
+    --ink: var(--text-1);
+    --ink-2: var(--fg-a55);
+    --ink-3: var(--fg-a38);
     display: none; flex-direction: column;
     background:
         radial-gradient(1100px 420px at 50% -180px, rgba(var(--a), 0.07), transparent 70%),
@@ -35,8 +35,8 @@
 .vce-overlay * { box-sizing: border-box; }
 .vce-overlay ::selection { background: rgba(var(--a), 0.35); }
 .vce-overlay ::-webkit-scrollbar { width: 10px; height: 10px; }
-.vce-overlay ::-webkit-scrollbar-thumb { background: var(--white-a12); border-radius: 5px; }
-.vce-overlay ::-webkit-scrollbar-thumb:hover { background: var(--white-a20); }
+.vce-overlay ::-webkit-scrollbar-thumb { background: var(--elev-a12); border-radius: 5px; }
+.vce-overlay ::-webkit-scrollbar-thumb:hover { background: var(--elev-a20); }
 .vce-overlay svg { stroke: currentColor; }
 .vce-overlay :focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(var(--a), 0.35); }
 
@@ -53,7 +53,7 @@
     background: linear-gradient(135deg, rgba(var(--a), 0.95), rgba(var(--a), 0.5));
     box-shadow: 0 4px 16px rgba(var(--a), 0.45), inset 0 1px 0 var(--elev-a25);
 }
-.vce-brand-mark svg { width: 17px; height: 17px; stroke: var(--text-1); }
+.vce-brand-mark svg { width: 17px; height: 17px; stroke: #fff; }
 .vce-brand-name { font-size: 15px; font-weight: 800; letter-spacing: -.01em; white-space: nowrap; }
 .vce-brand-name span { color: var(--ink-3); font-weight: 600; }
 .vce-top-spacer { flex: 1; }
@@ -140,7 +140,7 @@
 .vce-btn:disabled { opacity: .4; cursor: not-allowed; transform: none; }
 .vce-btn--primary {
     background: linear-gradient(180deg, rgba(var(--a), 1), rgba(var(--a), 0.85));
-    border-color: transparent; color: var(--text-1);
+    border-color: transparent; color: #fff;
     box-shadow: 0 4px 16px rgba(var(--a), 0.35), inset 0 1px 0 var(--elev-a22);
 }
 .vce-btn--primary:hover { filter: brightness(1.1); background: linear-gradient(180deg, rgba(var(--a), 1), rgba(var(--a), 0.85)); }
@@ -192,7 +192,7 @@
 .vce-tab:hover { color: var(--text-1); }
 .vce-tab--on {
     background: linear-gradient(180deg, rgba(var(--a), 0.95), rgba(var(--a), 0.75));
-    color: var(--text-1); box-shadow: 0 2px 10px rgba(var(--a), 0.35), inset 0 1px 0 var(--elev-a20);
+    color: #fff; box-shadow: 0 2px 10px rgba(var(--a), 0.35), inset 0 1px 0 var(--elev-a20);
 }
 .vce-search { position: relative; flex: 1; min-width: 180px; max-width: 320px; }
 .vce-search svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); width: 14px; height: 14px; color: var(--ink-3); pointer-events: none; }

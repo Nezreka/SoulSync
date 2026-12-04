@@ -9,7 +9,7 @@
   border: 1px solid var(--line-a08);
   border-radius: 20px;
   background: var(--elev-a03);
-  color: #fafafa;
+  color: var(--text-1);
 }
 
 .head {
@@ -73,7 +73,7 @@
 }
 
 .close:hover {
-  color: #fafafa;
+  color: var(--text-1);
   background: var(--elev-a05);
 }
 
@@ -151,7 +151,7 @@
   border: 1px solid var(--line-a12);
   border-radius: 999px;
   background: transparent;
-  color: #fafafa;
+  color: var(--text-1);
   font: inherit;
   font-size: 13px;
   font-weight: 500;

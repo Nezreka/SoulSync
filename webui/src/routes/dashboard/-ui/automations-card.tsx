@@ -24,6 +24,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useRequestRights } from '@/platform/shell/my-permissions';
+import { THEME_OPTIONS, useThemePreference } from '@/platform/theme';
 
 import type {
   AutomationApiRow,
@@ -159,6 +160,7 @@ export function QuickSettings() {
     () => localStorage.getItem('soulsync-max-performance') === '1',
   );
   const [accent, setAccent] = useState(() => localStorage.getItem('soulsync-accent') || '#1db954');
+  const [theme, setTheme] = useThemePreference();
 
   /** Apply instantly via init.js's own applier, then persist to the server
    *  config (partial POST — the handler merges key-by-key). Without the
@@ -281,6 +283,25 @@ export function QuickSettings() {
           }}
           onChange={(event) => pickAccent((event.target as HTMLInputElement).value, true)}
         />
+      </span>
+      <span className="dash-qs-theme" role="radiogroup" aria-label="Theme">
+        {THEME_OPTIONS.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={theme === option.value}
+            className={
+              theme === option.value
+                ? 'dash-qs-theme-btn dash-qs-theme-btn--active'
+                : 'dash-qs-theme-btn'
+            }
+            title={option.hint}
+            onClick={() => void setTheme(option.value)}
+          >
+            {option.label}
+          </button>
+        ))}
       </span>
     </div>
   );

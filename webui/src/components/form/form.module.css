@@ -519,7 +519,7 @@
   &[data-variant='secondary'] {
     border-color: var(--line-a12);
     background: var(--elev-a08);
-    color: #ccc;
+    color: var(--text-2);
   }
 
   &[data-variant='secondary']:hover:not(:disabled) {

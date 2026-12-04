@@ -4,7 +4,7 @@
 .popup {
   --dc-raised: rgb(var(--c28-rgb));
   --dc-raised-2: rgb(var(--d-22242d-rgb));
-  --dc-text: #f3f4f8;
+  --dc-text: var(--text-1);
   --dc-faint: #6b6d7c;
 
   width: min(560px, 100%) !important;

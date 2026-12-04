@@ -477,7 +477,7 @@
 }
 
 .countdownRow:nth-child(2) .countdownRank {
-  color: #cbd5e1;
+  color: var(--text-2);
 }
 
 .countdownRow:nth-child(3) .countdownRank {

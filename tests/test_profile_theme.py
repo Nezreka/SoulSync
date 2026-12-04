@@ -6,19 +6,19 @@ from core.security.session_profile import boot_profile
 from database.music_database import MusicDatabase
 
 
-def test_profile_theme_defaults_to_system_and_persists(tmp_path):
+def test_profile_theme_defaults_to_dark_and_persists(tmp_path):
     db = MusicDatabase(str(tmp_path / "theme_test.db"))
     admin = db.get_profile(1)
     assert admin is not None
-    assert admin["theme"] == "system"
+    assert admin["theme"] == "dark"
 
     for valid in ("light", "dim", "dark", "oled", "system"):
         assert db.update_profile(1, theme=valid) is True
         assert db.get_profile(1)["theme"] == valid
 
-    # Invalid values fall back safely to 'system'
+    # Invalid values fall back safely to 'dark'
     assert db.update_profile(1, theme="neon-rainbow") is True
-    assert db.get_profile(1)["theme"] == "system"
+    assert db.get_profile(1)["theme"] == "dark"
 
     # Second profile has its own independent theme
     pid2 = db.create_profile("Alex")

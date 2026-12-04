@@ -41,7 +41,7 @@
 .notice[data-tone='danger'] {
   border-color: rgba(255, 120, 120, 0.26);
   background: rgba(255, 120, 120, 0.08);
-  color: rgba(255, 214, 214, 0.94);
+  color: var(--fg-a94);
 }
 
 .badge {

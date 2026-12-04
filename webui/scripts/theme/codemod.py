@@ -39,12 +39,12 @@ def is_border(p):
 
 
 MEDIA_SEL = re.compile(
-    r'overlay|scrim|caption|lightbox|now-?playing|\bnp-|-np-|video-player|billboard|on-art|on-image|on-media|'
+    r'(?<!voe-)(?<!vce-)overlay|scrim|caption|lightbox|now-?playing|\bnp-|-np-|video-player|billboard|on-art|on-image|on-media|'
     r'poster-(?:badge|info|title|meta)|card-info-overlay|play-overlay', re.I)
 # a background that is a solid colour (or an image): the text on it stays white
 ONCOLOR_BG = re.compile(
     r'(?<![\w-])var\(\s*--(?:accent|danger|success|warning|info|gold|wanted)(?:-strong|-light|-soft)?\s*\)|'
-    r'rgba?\(\s*var\(\s*--(?:accent|accent-light|danger|success|warning|info|gold)(?:-strong|-soft)?-rgb\s*\)\s*(?:,\s*(?:0?\.[5-9]\d*|1(?:\.0+)?)\s*)?\)|url\(')
+    r'rgba?\(\s*var\(\s*--(?:accent|accent-light|danger|success|warning|info|gold|a)(?:-strong|-soft)?(?:-rgb)?\s*\)\s*(?:,\s*(?:0?\.[5-9]\d*|1(?:\.0+)?)\s*)?\)|url\(')
 
 STATUS = {
     '#4ade80': 'var(--success)', '#fbbf24': 'var(--warning)', '#ef4444': 'var(--danger)',
@@ -266,6 +266,41 @@ ACC = [
 ACC_A = re.compile(r'rgba\(\s*var\(\s*--accent(-light|-neon)?-rgb\s*\)\s*,\s*([\d.]+)\s*\)')
 
 
+def convert_light_text(prop, value, on_color):
+    """Map off-white / pale-gray text literals to theme foreground tokens."""
+    if on_color:
+        return value
+    if prop not in COLORP and white_family_for(prop) != 'fg':
+        return value
+
+    def rep(m):
+        raw = m.group(0)
+        key = raw.lower().replace(' ', '')
+        if key in STATUS:
+            return raw
+        c = parse(raw)
+        if not c:
+            return raw
+        r, g, b, a = c
+        if (r, g, b) in ((255, 255, 255), (0, 0, 0)):
+            return raw
+        hi, lo = max(r, g, b), min(r, g, b)
+        l = (hi + lo) / 510.0
+        chroma = hi - lo
+        if l < 0.72 or chroma > 42:
+            return raw
+        if a < 1.0:
+            stats['near-white text (alpha) -> fg'] += 1
+            return tok('fg', a)
+        if l >= 0.86:
+            stats['near-white text -> --text-1'] += 1
+            return 'var(--text-1)'
+        stats['pale-gray text -> --text-2'] += 1
+        return 'var(--text-2)'
+
+    return ANY_LIT.sub(rep, value)
+
+
 def convert_accent(prop, value, on_color):
     if prop not in COLORP or on_color:
         return value
@@ -321,6 +356,7 @@ def process_block(selector, body):
             v = convert_white('color', v, on_color)
             return f'{pre}{ws}{prop}{colon}{v}'
         v = convert_white(p, v, on_color)
+        v = convert_light_text(p, v, on_color)
         v = convert_black(p, v)
         if p not in COLORP:
             v = convert_neutrals(p, v)
@@ -366,7 +402,7 @@ for base in ('static', 'src'):
     for dp, dn, fn in os.walk(base):
         dn[:] = [d for d in dn if d not in ('dist', 'node_modules')]
         for f in fn:
-            if f.endswith('.css') and f != 'tokens.css':
+            if f.endswith('.css') and f not in ('tokens.css', 'sidebar-weather.css'):
                 files.append(os.path.join(dp, f))
 
 changed = 0

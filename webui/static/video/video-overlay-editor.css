@@ -10,20 +10,20 @@
     position: fixed; inset: 0; z-index: 9300;
     --a: var(--accent-rgb);
     display: none; flex-direction: column;
-    background: rgb(var(--s10-rgb)); color: #e9ecf3;
+    background: rgb(var(--s10-rgb)); color: var(--text-1);
     opacity: 0; transition: opacity .24s ease;
     font-family: inherit;
 }
 .voe-overlay--on { display: flex; opacity: 1; }
 .voe-overlay * { box-sizing: border-box; }
 .voe-overlay ::-webkit-scrollbar { width: 10px; height: 10px; }
-.voe-overlay ::-webkit-scrollbar-thumb { background: rgba(255,255,255,.13); border-radius: 5px; }
-.voe-overlay ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,.22); }
+.voe-overlay ::-webkit-scrollbar-thumb { background: var(--elev-a13); border-radius: 5px; }
+.voe-overlay ::-webkit-scrollbar-thumb:hover { background: var(--elev-a22); }
 /* The icon set is stroke-based (fill:none) but the strings omit stroke="currentColor",
  * so give every editor/dialog icon a currentColor stroke — otherwise icon-only
  * buttons (card duplicate/delete, undo/redo) render blank. */
 .voe-overlay svg, .voe-confirm-back svg { stroke: currentColor; }
-.voe-topbar .voe-brand-mark svg { stroke: var(--text-1); }
+.voe-topbar .voe-brand-mark svg { stroke: #fff; }
 .voe-lr-grip svg { stroke: none; }   /* fill-based dots — keep them fill-only */
 
 /* ── shared top bar ──────────────────────────────────────────────────────── */
@@ -39,7 +39,7 @@
     background: linear-gradient(135deg, rgba(var(--a),.9), rgba(var(--a),.55));
     box-shadow: 0 4px 14px rgba(var(--a),.4);
 }
-.voe-brand-mark svg { width: 17px; height: 17px; stroke: var(--text-1); }
+.voe-brand-mark svg { width: 17px; height: 17px; stroke: #fff; }
 .voe-brand-name { font-size: 15px; font-weight: 800; letter-spacing: -.01em; }
 .voe-brand-name span { color: var(--fg-a40); font-weight: 600; }
 .voe-top-spacer { flex: 1; }
@@ -63,7 +63,7 @@
 .voe-btn:hover { color: var(--text-1); background: var(--elev-a12); border-color: var(--line-a20); }
 .voe-btn svg { width: 15px; height: 15px; }
 .voe-btn--primary {
-    color: var(--text-1); background: rgb(var(--a)); border-color: transparent;
+    color: #fff; background: rgb(var(--a)); border-color: transparent;
     box-shadow: 0 8px 24px rgba(var(--a),.4);
 }
 .voe-btn--primary:hover { filter: brightness(1.08); background: rgb(var(--a)); transform: translateY(-1px); }
@@ -88,7 +88,7 @@
 .voe-studio-panel { flex: 1 1 300px; min-width: 0; padding: 18px 18px 16px; border-radius: 15px;
     background: var(--elev-a03); border: 1px solid var(--line-a08); }
 .voe-studio-panel--assign { flex: 2 1 460px; }
-.voe-studio-panel-h { display: flex; align-items: baseline; gap: 10px; font-size: 14px; font-weight: 800; color: #f2f4fa; margin-bottom: 14px; }
+.voe-studio-panel-h { display: flex; align-items: baseline; gap: 10px; font-size: 14px; font-weight: 800; color: var(--text-1); margin-bottom: 14px; }
 .voe-studio-panel-tag { font-size: 10.5px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; color: var(--fg-a38); }
 .voe-studio-panel .voe-apply-cards { grid-template-columns: 1fr 1fr; gap: 10px; }
 .voe-studio-note { font-size: 11.5px; color: var(--fg-a42); line-height: 1.5; margin-top: 13px; }
@@ -119,13 +119,13 @@
 .voe-card-thumb--on { opacity: 1; }
 .voe-card-empty-ic { font-size: 30px; opacity: .3; }
 .voe-card-meta { padding: 12px 14px 14px; }
-.voe-card-name { font-size: 14px; font-weight: 700; color: #f2f4fa; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.voe-card-name { font-size: 14px; font-weight: 700; color: var(--text-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .voe-card-info { font-size: 11.5px; color: var(--fg-a42); margin-top: 3px; }
 .voe-card-actions { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; opacity: 0; transition: opacity var(--dur-fast); }
 .voe-card:hover .voe-card-actions { opacity: 1; }
 .voe-card-act {
     width: 30px; height: 30px; border-radius: var(--radius-md); display: grid; place-items: center; cursor: pointer;
-    background: var(--black-a60); border: 1px solid var(--line-a14); color: var(--text-1); backdrop-filter: blur(6px);
+    background: var(--black-a60); border: 1px solid var(--line-a14); color: #fff; backdrop-filter: blur(6px);
     transition: all .13s ease;
 }
 .voe-card-act:hover { background: var(--black-a85); }
@@ -355,7 +355,7 @@
 .voe-lr-ic { flex: 0 0 auto; width: 24px; height: 24px; border-radius: 7px; display: grid; place-items: center;
     background: var(--elev-a06); color: var(--fg-a70); }
 .voe-lr-ic svg { width: 14px; height: 14px; }
-.voe-lr-name { flex: 1; min-width: 0; font-size: 13px; color: #e9ecf3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.voe-lr-name { flex: 1; min-width: 0; font-size: 13px; color: var(--text-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .voe-lr-btn { flex: 0 0 auto; width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center;
     cursor: pointer; color: var(--fg-a40); background: transparent; border: none; transition: all var(--dur-xfast); }
 .voe-lr-btn:hover { color: var(--text-1); background: var(--elev-a10); }
@@ -391,7 +391,7 @@
 .voe-row2 .voe-field { flex: 1; margin-bottom: 10px; }
 .voe-row2 .voe-field-l { flex: 0 0 auto; }
 .voe-input {
-    width: 100%; min-width: 0; font: inherit; font-size: 12.5px; color: #eef1f7;
+    width: 100%; min-width: 0; font: inherit; font-size: 12.5px; color: var(--text-1);
     background: var(--elev-a05); border: 1px solid var(--line-a10); border-radius: var(--radius-md);
     padding: 7px 9px; outline: none; transition: border-color .13s, box-shadow .13s;
 }
@@ -504,7 +504,7 @@ select.voe-input option { background: rgb(var(--c22-rgb)); }
 .voe-pop-result { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 9px; cursor: pointer; }
 .voe-pop-result:hover { background: var(--elev-a06); }
 .voe-pop-result img { width: 30px; height: 45px; object-fit: cover; border-radius: var(--radius-xs); background: rgb(var(--d-22222b-rgb)); flex: 0 0 auto; }
-.voe-pop-result-t { font-size: 13px; color: #eef1f7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.voe-pop-result-t { font-size: 13px; color: var(--text-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .voe-pop-result-m { font-size: 11px; color: var(--fg-a40); }
 .voe-pop-empty { padding: 20px; text-align: center; color: var(--fg-a35); font-size: 12.5px; }
 .voe-pop-grp { font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em;
@@ -549,7 +549,7 @@ select.voe-input option { background: rgb(var(--c22-rgb)); }
     background: var(--elev-a04); border: 1px solid var(--line-a09); transition: all .14s ease; }
 .voe-starter-card:hover { background: rgba(var(--a),.12); border-color: rgba(var(--a),.45); transform: translateY(-2px); }
 .voe-starter-ic { font-size: 22px; margin-bottom: 4px; }
-.voe-starter-name { font-size: 14px; font-weight: 700; color: #f2f4fa; }
+.voe-starter-name { font-size: 14px; font-weight: 700; color: var(--text-1); }
 .voe-starter-desc { font-size: 12px; color: var(--fg-a50); line-height: 1.4; }
 /* template-type selector (Poster / Season / Episode) */
 .voe-type-tabs { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin: 4px 0 18px; }
@@ -563,7 +563,7 @@ select.voe-input option { background: rgb(var(--c22-rgb)); }
 .voe-type-tab--on .voe-type-shape { background: rgba(var(--a),.5); border-color: rgb(var(--a)); }
 .voe-type-shape--tall { width: 22px; height: 33px; }
 .voe-type-shape--wide { width: 40px; height: 22px; margin: 5px 0 6px; }
-.voe-type-name { font-size: 13px; font-weight: 700; color: #f2f4fa; }
+.voe-type-name { font-size: 13px; font-weight: 700; color: var(--text-1); }
 .voe-type-sub { font-size: 10.5px; color: var(--fg-a50); text-align: center; line-height: 1.35; }
 
 /* ── shortcuts dialog ────────────────────────────────────────────────────── */
@@ -573,7 +573,7 @@ select.voe-input option { background: rgb(var(--c22-rgb)); }
 .voe-confirm-back--on .voe-shortcuts-modal { transform: none; }
 .voe-shortcuts-list { margin: 16px 0 4px; }
 .voe-shortcut-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line-a06); }
-.voe-shortcut-k { flex: 0 0 42%; font-size: 12.5px; font-weight: 700; color: #eef1f7; }
+.voe-shortcut-k { flex: 0 0 42%; font-size: 12.5px; font-weight: 700; color: var(--text-1); }
 .voe-shortcut-d { font-size: 12.5px; color: var(--fg-a55); }
 
 /* ── filmstrip: template on real posters ─────────────────────────────────── */
@@ -624,7 +624,7 @@ select.voe-input option { background: rgb(var(--c22-rgb)); }
     background: var(--elev-a035); border: 1px solid var(--line-a08); transition: border-color .14s, background .14s; }
 .voe-apply-card--on { background: rgba(var(--a),.08); border-color: rgba(var(--a),.4); }
 .voe-apply-card-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.voe-apply-card-name { font-size: 14px; font-weight: 700; color: #f2f4fa; }
+.voe-apply-card-name { font-size: 14px; font-weight: 700; color: var(--text-1); }
 .voe-apply-card .voe-input { width: 100%; }
 .voe-apply-card-empty { font-size: 11.5px; color: var(--fg-a40); }
 .voe-apply-card-note { font-size: 11px; color: var(--fg-a40); line-height: 1.45; }

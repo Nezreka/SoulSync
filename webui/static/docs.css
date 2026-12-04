@@ -402,7 +402,7 @@
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 13px;
     line-height: 1.65;
-    color: #d6dae0;
+    color: var(--text-2);
 }
 .dd-codeblock pre code {
     background: none;

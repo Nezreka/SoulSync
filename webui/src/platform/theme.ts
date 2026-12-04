@@ -26,7 +26,7 @@ type ThemeWindow = Window & {
 
 export function normalizeTheme(value: unknown): ThemePreference {
   const s = typeof value === 'string' ? value.trim().toLowerCase() : '';
-  return VALID.has(s) ? (s as ThemePreference) : 'system';
+  return VALID.has(s) ? (s as ThemePreference) : 'dark';
 }
 
 export function readCurrentTheme(): ThemePreference {
@@ -44,7 +44,7 @@ export function readCurrentTheme(): ThemePreference {
   } catch {
     // storage blocked
   }
-  return 'system';
+  return 'dark';
 }
 
 export function applyThemeLocally(pref: ThemePreference): void {

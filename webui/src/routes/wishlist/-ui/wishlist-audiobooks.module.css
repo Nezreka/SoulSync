@@ -335,7 +335,7 @@
 .badgeLooking {
   background: rgba(var(--c10-rgb), 0.82);
   border-color: var(--line-a20);
-  color: #e2e8f0;
+  color: var(--text-1);
 }
 
 /* This tab's command bar carries six status chips where music carries one,

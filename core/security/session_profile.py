@@ -183,7 +183,7 @@ def boot_profile(profile_id, get_profile, can=None) -> Optional[dict]:
     out = {k: profile.get(k) for k in _BOOT_PROFILE_FIELDS}
     out['is_admin'] = bool(out['is_admin'])
     out['can_download'] = out['can_download'] is not False and out['can_download'] != 0
-    out['theme'] = out.get('theme') or 'system'
+    out['theme'] = out.get('theme') or 'dark'
     if can is not None:
         granted = {}
         for perm in EARLY_DATA_PERMISSIONS:

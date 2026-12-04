@@ -2180,7 +2180,7 @@
     align-items: center;
     background: rgba(148, 163, 184, 0.12);
     border: 1px solid rgba(148, 163, 184, 0.35);
-    color: #cbd5e1 !important;
+    color: var(--text-2) !important;
     font-size: 10px;
     font-weight: 700;
     letter-spacing: 0.04em;
@@ -2194,7 +2194,7 @@
 }
 
 .chat-user--dev .chat-user-name {
-    color: #e0e7ff !important;
+    color: var(--text-1) !important;
     font-weight: 700;
 }
 
@@ -3672,7 +3672,7 @@
     filter: drop-shadow(0 0 6px rgba(168, 85, 247, 0.6));
 }
 .chat-line .chat-link--dz:hover {
-    color: #e9d5ff;
+    color: var(--text-1);
     background: linear-gradient(135deg, rgba(168, 85, 247, 0.22), rgba(126, 34, 206, 0.14));
     border-color: rgba(168, 85, 247, 0.65);
     box-shadow: 0 4px 18px rgba(168, 85, 247, 0.32);
@@ -3698,7 +3698,7 @@
 
 /* GitHub */
 .chat-line .chat-link--github {
-    color: #cbd5e1;
+    color: var(--text-2);
     background: linear-gradient(135deg, rgba(148, 163, 184, 0.12), rgba(71, 85, 105, 0.06));
     border-color: rgba(148, 163, 184, 0.3);
 }
@@ -3707,7 +3707,7 @@
     font-size: 0.85em;
 }
 .chat-line .chat-link--github:hover {
-    color: #f8fafc;
+    color: var(--text-1);
     background: linear-gradient(135deg, rgba(148, 163, 184, 0.22), rgba(71, 85, 105, 0.14));
     border-color: rgba(148, 163, 184, 0.6);
     box-shadow: 0 4px 18px rgba(148, 163, 184, 0.3);
@@ -3715,7 +3715,7 @@
 
 /* Wikipedia */
 .chat-line .chat-link--wiki {
-    color: #e2e8f0;
+    color: var(--text-1);
     background: linear-gradient(135deg, rgba(226, 232, 240, 0.1), rgba(148, 163, 184, 0.05));
     border-color: rgba(226, 232, 240, 0.28);
 }
@@ -4875,7 +4875,7 @@
 .chat-emoji-ac-name {
     font-size: 13px;
     font-weight: 600;
-    color: #e2e8f0;
+    color: var(--text-1);
     font-family: monospace;
     flex: 1;
     white-space: nowrap;
@@ -5448,7 +5448,7 @@
 .chat-card-btn--share {
     background: linear-gradient(135deg, rgba(139, 92, 246, 0.25) 0%, rgba(99, 102, 241, 0.35) 100%);
     border-color: rgba(139, 92, 246, 0.55);
-    color: #ddd6fe;
+    color: var(--text-1);
 }
 
 .chat-card-btn--share:hover {
@@ -5592,7 +5592,7 @@
     font-weight: 800;
     text-transform: uppercase;
     letter-spacing: 0.8px;
-    color: #e0f2fe;
+    color: var(--text-1);
     display: inline-flex;
     align-items: center;
     gap: 5px;

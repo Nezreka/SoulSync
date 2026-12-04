@@ -6356,7 +6356,7 @@ class MusicDatabase:
             if cursor.fetchone():
                 return
             try:
-                cursor.execute("ALTER TABLE profiles ADD COLUMN theme TEXT DEFAULT 'system'")
+                cursor.execute("ALTER TABLE profiles ADD COLUMN theme TEXT DEFAULT 'dark'")
             except sqlite3.OperationalError:
                 logger.debug("profiles.theme column already exists")
             cursor.execute(
@@ -6370,7 +6370,7 @@ class MusicDatabase:
     def _profile_theme(cls, row, columns) -> str:
         raw = row['theme'] if 'theme' in columns else None
         val = str(raw or '').strip().lower()
-        return val if val in cls._VALID_THEMES else 'system'
+        return val if val in cls._VALID_THEMES else 'dark'
 
     def _add_profile_sides(self, cursor):
         """Add the allowed_sides column ('music'|'video'|'both') to profiles.
@@ -10239,7 +10239,7 @@ class MusicDatabase:
         updates = {k: v for k, v in kwargs.items() if k in allowed}
         if 'theme' in updates:
             tv = str(updates['theme'] or '').strip().lower()
-            updates['theme'] = tv if tv in self._VALID_THEMES else 'system'
+            updates['theme'] = tv if tv in self._VALID_THEMES else 'dark'
         # Serialize allowed_pages list to JSON string for storage
         if 'allowed_pages' in updates:
             v = updates['allowed_pages']

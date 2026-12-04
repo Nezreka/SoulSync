@@ -8,7 +8,7 @@
   --bs-surface: rgb(var(--c20-rgb));
   --bs-raised: rgb(var(--c28-rgb));
   --bs-raised-2: rgb(var(--d-22242d-rgb));
-  --bs-text: #f3f4f8;
+  --bs-text: var(--text-1);
   --bs-faint: #6b6d7c;
   --bs-mono: 'SF Mono', ui-monospace, 'Cascadia Code', Consolas, monospace;
 

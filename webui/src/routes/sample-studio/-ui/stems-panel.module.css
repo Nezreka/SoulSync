@@ -68,7 +68,7 @@
 }
 
 .ghost:hover {
-  color: #e8e4da;
+  color: var(--text-1);
 }
 
 .progress {
@@ -167,7 +167,7 @@
   text-align: left;
   border: none;
   background: none;
-  color: #e8e4da;
+  color: var(--text-1);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -227,7 +227,7 @@
   margin: 0;
   font-size: 13px;
   font-weight: 600;
-  color: #e8e4da;
+  color: var(--text-1);
 }
 
 .setupCode {

@@ -123,7 +123,7 @@
                     pref = document.documentElement.dataset.themePref || existing;
                 } else if (!pref) {
                     var stored = localStorage.getItem('soulsync-theme');
-                    pref = (stored && valid[stored]) ? stored : 'system';
+                    pref = (stored && valid[stored]) ? stored : 'dark';
                 } else {
                     localStorage.setItem('soulsync-theme', pref);
                 }

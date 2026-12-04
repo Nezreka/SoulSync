@@ -5,7 +5,7 @@
 .popup {
   --em-raised: rgb(var(--c28-rgb));
   --em-raised-2: rgb(var(--d-22242d-rgb));
-  --em-text: #f3f4f8;
+  --em-text: var(--text-1);
   --em-faint: #6b6d7c;
   --em-mono: 'SF Mono', ui-monospace, 'Cascadia Code', Consolas, monospace;
 

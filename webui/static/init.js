@@ -76,7 +76,7 @@ function resolveThemeName(pref, media) {
 function applyThemePreference(pref) {
     const clean = typeof pref === 'string' && VALID_THEMES[pref.trim().toLowerCase()]
         ? pref.trim().toLowerCase()
-        : 'system';
+        : 'dark';
     const media = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
     applyThemePreference._pref = clean;
     const resolved = resolveThemeName(clean, media);
@@ -108,7 +108,7 @@ function getThemePreference() {
         const stored = localStorage.getItem('soulsync-theme');
         if (stored && VALID_THEMES[stored]) return stored;
     } catch (_) { /* storage blocked */ }
-    return 'system';
+    return 'dark';
 }
 
 window.applyThemePreference = applyThemePreference;

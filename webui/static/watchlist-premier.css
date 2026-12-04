@@ -931,7 +931,7 @@
 
 .watchlist-row-stats span:first-child {
   font-weight: 600 !important;
-  color: #cbd5e1 !important;
+  color: var(--text-2) !important;
 }
 
 .watchlist-row-stats span:last-child {
