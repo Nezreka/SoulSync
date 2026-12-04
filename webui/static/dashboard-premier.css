@@ -3479,3 +3479,32 @@ body.max-performance #dashboard-page.dash-room .dash-tile-sub::before {
     background: rgba(var(--accent-rgb), 0.18);
     color: var(--accent-ink);
 }
+
+.dash-qs-theme-more {
+    border: 0;
+    background: transparent;
+    color: var(--fg-a65);
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 4px 8px;
+    border-radius: var(--radius-pill);
+    cursor: pointer;
+    outline: none;
+    transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+
+.dash-qs-theme-more:hover {
+    color: var(--text-1);
+    background: var(--elev-a08);
+}
+
+.dash-qs-theme-more--active {
+    background: rgba(var(--accent-rgb), 0.18);
+    color: var(--accent-ink);
+}
+
+.dash-qs-theme-more option {
+    background: var(--bg-raised);
+    color: var(--text-1);
+}

@@ -1,19 +1,73 @@
 import { useEffect, useState } from 'react';
 
-export type ThemePreference = 'system' | 'light' | 'dim' | 'dark' | 'oled';
+export type CoreThemePreference = 'system' | 'light' | 'dim' | 'dark' | 'oled';
+export type ExtraThemePreference = 'nord' | 'forest' | 'synthwave' | 'terminal' | 'paper' | 'retro';
+export type ThemePreference = CoreThemePreference | ExtraThemePreference;
 
 export interface ThemeOption {
   value: ThemePreference;
   label: string;
   hint: string;
+  swatch?: string;
+  group: 'core' | 'extra';
 }
 
+export const CORE_THEME_OPTIONS: readonly ThemeOption[] = [
+  { value: 'dark', label: 'Dark', hint: 'Classic SoulSync dark', swatch: '#0b0b0f', group: 'core' },
+  { value: 'dim', label: 'Dim', hint: 'Soft slate dark', swatch: '#1b1f29', group: 'core' },
+  { value: 'oled', label: 'OLED', hint: 'True black canvas', swatch: '#000000', group: 'core' },
+  {
+    value: 'light',
+    label: 'Light',
+    hint: 'Clean daylight canvas',
+    swatch: '#f2f3f5',
+    group: 'core',
+  },
+  { value: 'system', label: 'System', hint: 'Matches your device', group: 'core' },
+] as const;
+
+export const EXTRA_THEME_OPTIONS: readonly ThemeOption[] = [
+  { value: 'nord', label: 'Nord', hint: 'Arctic blue-slate', swatch: '#2e3440', group: 'extra' },
+  {
+    value: 'forest',
+    label: 'Forest',
+    hint: 'Deep evergreen slate',
+    swatch: '#0c1410',
+    group: 'extra',
+  },
+  {
+    value: 'synthwave',
+    label: 'Synthwave',
+    hint: '80s midnight neon',
+    swatch: '#160d2b',
+    group: 'extra',
+  },
+  {
+    value: 'terminal',
+    label: 'Terminal',
+    hint: 'Phosphor CRT monospace',
+    swatch: '#09130b',
+    group: 'extra',
+  },
+  {
+    value: 'paper',
+    label: 'Warm Paper',
+    hint: 'Soft sepia daylight',
+    swatch: '#f3ece0',
+    group: 'extra',
+  },
+  {
+    value: 'retro',
+    label: 'Retro 90s',
+    hint: 'Classic beveled desktop',
+    swatch: '#c6c6c6',
+    group: 'extra',
+  },
+] as const;
+
 export const THEME_OPTIONS: readonly ThemeOption[] = [
-  { value: 'system', label: 'System', hint: 'Matches your device' },
-  { value: 'light', label: 'Light', hint: 'Clean daylight canvas' },
-  { value: 'dim', label: 'Dim', hint: 'Soft slate dark' },
-  { value: 'dark', label: 'Dark', hint: 'Classic SoulSync dark' },
-  { value: 'oled', label: 'OLED', hint: 'True black canvas' },
+  ...CORE_THEME_OPTIONS,
+  ...EXTRA_THEME_OPTIONS,
 ] as const;
 
 const VALID = new Set<string>(THEME_OPTIONS.map((o) => o.value));

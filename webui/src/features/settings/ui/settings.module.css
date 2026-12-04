@@ -2142,22 +2142,6 @@ button.chip:hover:not(:disabled) {
   background: linear-gradient(135deg, var(--bg-raised) 50%, var(--text-1) 50%);
 }
 
-.themeChip[data-chip='light'] {
-  background: var(--text-bright);
-}
-
-.themeChip[data-chip='dim'] {
-  background: var(--bg-secondary);
-}
-
-.themeChip[data-chip='dark'] {
-  background: var(--bg-primary);
-}
-
-.themeChip[data-chip='oled'] {
-  background: var(--sa-well);
-}
-
 .swatches {
   display: flex;
   flex-wrap: wrap;

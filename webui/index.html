@@ -116,7 +116,10 @@
         (function (p) {
             if (!p || !(p.is_admin || String(p.id) === '1')) document.documentElement.classList.add('nav-pending');
             try {
-                var valid = { system: 1, dark: 1, light: 1, dim: 1, oled: 1 };
+                var valid = {
+                    system: 1, dark: 1, light: 1, dim: 1, oled: 1,
+                    nord: 1, forest: 1, synthwave: 1, terminal: 1, paper: 1, retro: 1
+                };
                 var existing = document.documentElement.dataset.theme;
                 var pref = (p && typeof p.theme === 'string' && valid[p.theme]) ? p.theme : null;
                 if (!pref && existing && valid[existing]) {

@@ -614,7 +614,10 @@ def update_profile(profile_id):
             kwargs['avatar_url'] = data['avatar_url'] or None
         if 'theme' in data:
             tv = str(data['theme'] or '').strip().lower()
-            if tv not in ('system', 'dark', 'light', 'dim', 'oled'):
+            if tv not in (
+                'system', 'dark', 'light', 'dim', 'oled',
+                'nord', 'forest', 'synthwave', 'terminal', 'paper', 'retro',
+            ):
                 return jsonify({'success': False, 'error': 'Invalid theme'}), 400
             kwargs['theme'] = tv
         if 'is_admin' in data and current['is_admin'] and data['is_admin'] \
@@ -963,7 +966,10 @@ def set_current_profile_theme():
             return jsonify({'success': False, 'error': 'No profile selected'}), 401
         data = request.get_json(silent=True) or {}
         theme = str(data.get('theme') or '').strip().lower()
-        if theme not in ('system', 'dark', 'light', 'dim', 'oled'):
+        if theme not in (
+            'system', 'dark', 'light', 'dim', 'oled',
+            'nord', 'forest', 'synthwave', 'terminal', 'paper', 'retro',
+        ):
             return jsonify({'success': False, 'error': 'Invalid theme'}), 400
         database = get_database()
         ok = database.update_profile(int(pid), theme=theme)

@@ -32,6 +32,12 @@ const THEMES: Record<string, Vars> = {
   light: { ...ROOT, ...block(':root[data-theme="light"]') },
   oled: { ...ROOT, ...block(':root[data-theme="oled"]') },
   dim: { ...ROOT, ...block(':root[data-theme="dim"]') },
+  nord: { ...ROOT, ...block(':root[data-theme="nord"]') },
+  forest: { ...ROOT, ...block(':root[data-theme="forest"]') },
+  synthwave: { ...ROOT, ...block(':root[data-theme="synthwave"]') },
+  terminal: { ...ROOT, ...block(':root[data-theme="terminal"]') },
+  paper: { ...ROOT, ...block(':root[data-theme="paper"]') },
+  retro: { ...ROOT, ...block(':root[data-theme="retro"]') },
 };
 
 function resolveVar(vars: Vars, value: string, depth = 0): string {

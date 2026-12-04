@@ -6347,7 +6347,10 @@ class MusicDatabase:
         if mapped:
             logger.info("permissions: %d profile(s) now follow a template, nothing they can do changed", mapped)
 
-    _VALID_THEMES = ('system', 'dark', 'light', 'dim', 'oled')
+    _VALID_THEMES = (
+        'system', 'dark', 'light', 'dim', 'oled',
+        'nord', 'forest', 'synthwave', 'terminal', 'paper', 'retro',
+    )
 
     def _add_profile_theme(self, cursor):
         """Add per-profile theme preference ('system'|'dark'|'light'|'dim'|'oled') to profiles."""

@@ -65,8 +65,11 @@ function accentOnLight(h, s, l) {
     return [17, 20, 27];
 }
 
-/* theme preference: 'system' | 'light' | 'dim' | 'dark' | 'oled' */
-const VALID_THEMES = { system: 1, dark: 1, light: 1, dim: 1, oled: 1 };
+/* theme preference: core + extra vibe themes */
+const VALID_THEMES = {
+    system: 1, dark: 1, light: 1, dim: 1, oled: 1,
+    nord: 1, forest: 1, synthwave: 1, terminal: 1, paper: 1, retro: 1,
+};
 
 function resolveThemeName(pref, media) {
     if (pref === 'system') return media && media.matches ? 'light' : 'dark';

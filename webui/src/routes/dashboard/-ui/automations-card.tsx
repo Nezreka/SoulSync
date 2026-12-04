@@ -24,7 +24,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useRequestRights } from '@/platform/shell/my-permissions';
-import { THEME_OPTIONS, useThemePreference } from '@/platform/theme';
+import {
+  CORE_THEME_OPTIONS,
+  EXTRA_THEME_OPTIONS,
+  type ThemePreference,
+  useThemePreference,
+} from '@/platform/theme';
 
 import type {
   AutomationApiRow,
@@ -285,7 +290,7 @@ export function QuickSettings() {
         />
       </span>
       <span className="dash-qs-theme" role="radiogroup" aria-label="Theme">
-        {THEME_OPTIONS.map((option) => (
+        {CORE_THEME_OPTIONS.map((option) => (
           <button
             key={option.value}
             type="button"
@@ -302,6 +307,29 @@ export function QuickSettings() {
             {option.label}
           </button>
         ))}
+        <select
+          aria-label="Special themes"
+          title="Special themes (Nord, Forest, Synthwave, Terminal, Warm Paper, Retro 90s)"
+          className={
+            EXTRA_THEME_OPTIONS.some((o) => o.value === theme)
+              ? 'dash-qs-theme-more dash-qs-theme-more--active'
+              : 'dash-qs-theme-more'
+          }
+          value={EXTRA_THEME_OPTIONS.some((o) => o.value === theme) ? theme : ''}
+          onChange={(event) => {
+            const next = event.target.value as ThemePreference | '';
+            if (next) void setTheme(next);
+          }}
+        >
+          <option value="" disabled>
+            More...
+          </option>
+          {EXTRA_THEME_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
       </span>
     </div>
   );

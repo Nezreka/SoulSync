@@ -159,18 +159,30 @@ html[data-sidebar="collapsed"] #sidebar-weather-line {
     opacity: 1;
 }
 
-:root[data-theme="light"] .sidebar-weather-scene.is-visible {
+:root[data-theme="light"] .sidebar-weather-scene.is-visible,
+:root[data-theme="paper"] .sidebar-weather-scene.is-visible,
+:root[data-theme="retro"] .sidebar-weather-scene.is-visible {
     background: none;
 }
 
 :root[data-theme="light"] #sidebar-weather-line svg,
 :root[data-theme="light"] .sidebar-weather-glyph,
-:root[data-theme="light"] .sidebar-weather-precip {
+:root[data-theme="light"] .sidebar-weather-precip,
+:root[data-theme="paper"] #sidebar-weather-line svg,
+:root[data-theme="paper"] .sidebar-weather-glyph,
+:root[data-theme="paper"] .sidebar-weather-precip,
+:root[data-theme="retro"] #sidebar-weather-line svg,
+:root[data-theme="retro"] .sidebar-weather-glyph,
+:root[data-theme="retro"] .sidebar-weather-precip {
     color: var(--info);
 }
 
 :root[data-theme="light"] .holiday-candle,
-:root[data-theme="light"] .holiday-spill-wash {
+:root[data-theme="light"] .holiday-spill-wash,
+:root[data-theme="paper"] .holiday-candle,
+:root[data-theme="paper"] .holiday-spill-wash,
+:root[data-theme="retro"] .holiday-candle,
+:root[data-theme="retro"] .holiday-spill-wash {
     mix-blend-mode: normal;
 }
 
