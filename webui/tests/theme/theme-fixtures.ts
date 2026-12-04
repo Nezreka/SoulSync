@@ -1,4 +1,4 @@
-import { http, HttpResponse, type RequestHandler } from 'msw';
+import { http, HttpResponse, type JsonBodyType, type RequestHandler } from 'msw';
 
 /**
  * Extra api data the theme shots need on top of tests/visual/fixtures.ts.
@@ -7,7 +7,7 @@ import { http, HttpResponse, type RequestHandler } from 'msw';
  * generated art.
  */
 
-const json = (body: unknown) => () => HttpResponse.json(body);
+const json = (body: JsonBodyType) => () => HttpResponse.json(body);
 /** 2025-01-13T10:00Z in unix seconds, minus a number of minutes */
 const NOW_S = 1736762400;
 const ago = (minutes: number) => NOW_S - minutes * 60;
