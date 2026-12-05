@@ -2834,6 +2834,14 @@ describe('the detail renderer', () => {
     expect(detail.textContent).toContain('track 0 → 1');
   });
 
+  it('track_number_mismatch shows no file row when only the library changes', async () => {
+    const detail = await openDetail({
+      finding_type: 'track_number_mismatch',
+      details: { current_track_num: 5, file_track_num: 3, correct_track_num: 3, heal: true },
+    });
+    expect(changeRows(detail)).toEqual([['Library', '5', '3']]);
+  });
+
   it('short_preview_track keeps a 0s file length visible', async () => {
     const detail = await openDetail({
       finding_type: 'short_preview_track',

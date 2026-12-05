@@ -1418,7 +1418,11 @@ function FindingDetailBody({
           after: text(d.correct_track_num),
         });
       }
-      if (d.correct_track_num != null && d.file_track_num != null) {
+      if (
+        d.correct_track_num != null &&
+        d.file_track_num != null &&
+        text(d.file_track_num) !== text(d.correct_track_num)
+      ) {
         numberChange.push({
           key: 'file_track_number',
           label: 'File tag',
