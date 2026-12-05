@@ -244,6 +244,18 @@ def test_turning_sign_in_on_turns_the_guest_off(db, guest, monkeypatch):
     assert db.get_profile(guest)["disabled"]  # offered, not turned on behind the admin's back
 
 
+def test_a_guest_turned_off_first_doesnt_block_sign_in(db, guest, monkeypatch):
+    """#2447: Guest turned off on People, then Require sign-in. a switched-off
+    guest is still the guest: never named, never needs a password"""
+    values = _sign_in_ready(monkeypatch, db, guest)
+    db.update_profile(guest, disabled=1)
+    r = _as(1).post("/api/settings", json={"security": {"require_login": True}})
+    body = r.get_json()
+    assert r.status_code == 200 and body["success"], body
+    assert values["security.require_login"] is True
+    assert db.get_profile(guest)["disabled"]
+
+
 def test_a_real_profile_with_no_password_still_blocks_sign_in(db, guest, monkeypatch):
     _sign_in_ready(monkeypatch, db, guest)
     bare = db.create_profile("NoPassword-guesttest", "#123456", is_admin=False)
