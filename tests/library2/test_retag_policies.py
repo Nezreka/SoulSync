@@ -571,3 +571,28 @@ def test_server_sync_never_edits_an_own_librarys_plex_key(api):
     out = sync_tracks_to_server(db, [track], resolve=lambda: ('plex', plex))
     assert out['synced'] == 1
     assert [key for key, _meta in plex.edits] == ['4242']
+
+
+@pytest.mark.parametrize('library, in_file, after', [
+    ('1978', '1978-11-10', '1978-11-10'),         # a file's more precise date stays
+    ('2003-05', '2003-05-21', '2003-05-21'),
+    ('1978', '1979-03-01', '1978'),               # another year is corrected
+    ('1978-11-10', '1978', '1978-11-10'),         # a more precise library date fills in
+    ('1994-02-01', None, '1994-02-01'),           # a file without one gets it
+])
+def test_the_original_date_keeps_the_files_precision_and_settles(native_audio, library, in_file, after):
+    """Re-tag (a finding's write) and the plain Write Tags agree on
+    ORIGINALDATE, by the date rule the year has (#824), and once written
+    neither finds anything left to write"""
+    from core.tag_writer import read_file_tags, write_tag_fields
+    n = native_audio
+    if in_file:
+        assert write_tag_fields(n.path, {'original_date': in_file})['success']
+    n.conn.execute("UPDATE lib2_albums SET original_release_date=? WHERE id=?", (library, n.album))
+    n.conn.commit()
+    assert retag.write_approved(n.db, [n.track], ['original_date'])['failed'] == 0
+    assert read_file_tags(n.path)['original_date'] == after
+    first = retag.write_tags(n.db, [n.track], embed_cover=False)
+    assert first['failed'] == 0 and read_file_tags(n.path)['original_date'] == after
+    again = retag.write_tags(n.db, [n.track], embed_cover=False)
+    assert again['written'] == 0, again

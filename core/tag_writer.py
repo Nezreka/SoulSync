@@ -768,6 +768,10 @@ def build_tag_diff(file_tags: Dict[str, Any], db_data: Dict[str, Any]) -> List[D
                 db_val = str(db_val)
                 if file_str and file_str[:4] == db_str:
                     file_str = db_str
+        # the original date by the same rule: a file's more precise date of
+        # the same year stays (1978-11-10 is never cut back to 1978)
+        if db_key == 'original_date' and db_str and file_str and _date_to_write(file_str, db_str) == file_str:
+            file_str = db_str
 
         # Only mark as changed if DB has a value AND it differs from file
         # (writer skips fields where DB value is empty, so don't show them as diffs)
@@ -1079,6 +1083,15 @@ def write_tags_to_file(file_path: str, db_data: Dict[str, Any],
                 if value not in (None, ''):
                     write_tag(audio, tag, value, symbols)
                     written.append(key)
+            # the original date the diff compares, by its precision rule
+            original = db_data.get('original_date')
+            if original not in (None, ''):
+                from core.metadata.musicbrainz_tags import read_tag
+                existing = read_tag(audio, 'ORIGINALDATE', symbols) or read_tag(audio, 'ORIGINALYEAR', symbols)
+                value = _date_to_write(existing, original)
+                if value != str(existing or ''):
+                    set_tag_fields(audio, {'original_date': value})
+                    written.append('original_date')
 
         # Embed cover art if requested
         if embed_cover:
