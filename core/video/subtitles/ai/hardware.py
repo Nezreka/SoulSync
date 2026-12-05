@@ -37,12 +37,24 @@ def _mem_bytes() -> int:
         return 0
 
 
-def preload_cuda_libs() -> None:
-    """the ``:cuda`` image ships cublas and cudnn as pip wheels (nvidia-*).
-    ctranslate2 finds them only on the loader path, so load them once by
-    hand before ctranslate2 asks. a no-op everywhere else."""
+def _windows() -> bool:
+    """a seam: the tests run the linux paths on any machine"""
+    return os.name == "nt"
+
+
+def reset_cuda_preload() -> None:
+    """the next preload looks again (a GPU pack was just installed)"""
     global _cuda_preloaded
-    if _cuda_preloaded or os.name == "nt":
+    _cuda_preloaded = False
+
+
+def preload_cuda_libs() -> None:
+    """cublas and cudnn as pip wheels (nvidia-*): the ``:cuda`` build's, or
+    the GPU pack Settings downloads beside the whisper models (gpu_pack.py,
+    #2442). ctranslate2 finds them only on the loader path, so load them once
+    by hand before ctranslate2 asks. a no-op everywhere else."""
+    global _cuda_preloaded
+    if _cuda_preloaded or _windows():
         return
     _cuda_preloaded = True
     try:
@@ -50,6 +62,11 @@ def preload_cuda_libs() -> None:
         import importlib.util
         spec = importlib.util.find_spec("nvidia")
         roots = list(spec.submodule_search_locations or []) if spec else []
+        try:
+            from . import gpu_pack
+            roots += gpu_pack.lib_roots()
+        except Exception:  # noqa: BLE001 - no pack is the normal case
+            logger.debug("gpu pack roots unreadable", exc_info=True)
         for root in roots:
             for sub in ("cuda_runtime", "cublas", "cudnn"):
                 for lib in sorted(glob.glob(os.path.join(root, sub, "lib", "lib*.so*"))):
@@ -71,7 +88,7 @@ CUDA_MATH_LIBS = ("libcublas.so.12", "libcudnn.so.9")
 def cuda_math_missing() -> Optional[str]:
     """None when the cuda math libraries load, else the first one that
     doesn't. windows is left to the load test in engine.load_model."""
-    if os.name == "nt":
+    if _windows():
         return None
     preload_cuda_libs()
     import ctypes
