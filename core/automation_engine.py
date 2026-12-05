@@ -111,6 +111,20 @@ SYSTEM_AUTOMATIONS = [
         'action_type': 'metasync_refresh_charts',
         'initial_delay': 420,  # 7 minutes after startup
     },
+    # a mirrored playlist's tracks were read once, when it was added, and only
+    # an automation the user built re-read them: songs added on Spotify later
+    # never arrived (#2308). once a day every mirror with a source behind it
+    # is read again, one at a time, every profile's; the matching already
+    # running on mirrored tracks takes the new ones from there. a mirror with
+    # nothing upstream (a file import, a pasted list) is skipped
+    {
+        'name': 'Refresh Mirrored Playlists',
+        'trigger_type': 'schedule',
+        'trigger_config': {'interval': 24, 'unit': 'hours'},
+        'action_type': 'refresh_mirrored',
+        'action_config': {'all': True, 'all_profiles': True},
+        'initial_delay': 1500,  # 25 minutes after startup, off the boot path
+    },
     {
         'name': 'Auto-Scan Watchlist',
         'trigger_type': 'schedule',
