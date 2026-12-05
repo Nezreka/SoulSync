@@ -163,6 +163,9 @@ def sync_collection(db, definition: Dict[str, Any], *, source,
                 "name": name, "removed_server": removed_server}
 
     res: ResolvedCollection = resolve_collection(db, definition, list_fetcher=list_fetcher)
+    # the player's collections read these saved members, it never resolves on a request
+    from core.player.collections import remember
+    remember(db, definition, res)
     if not res.ok:
         logger.warning("Collection %s (%s) resolve failed: %s", did, name, res.error)
         return {"ok": False, "definition_id": did, "name": name, "error": res.error}

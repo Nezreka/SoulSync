@@ -38,6 +38,31 @@ def _is_admin():
     return bool(getattr(g, "is_admin", _me() == 1))
 
 
+def _actor_name() -> str | None:
+    name = getattr(g, "profile_name", None)
+    if name:
+        return str(name).strip()[:120] or None
+    return "Admin" if _is_admin() else None
+
+
+def _profiles_by_id() -> dict:
+    """{profile_id: {id, name, avatar_url, avatar_color}} for request avatars & names (#2416)."""
+    try:
+        from core.profile_context import all_profiles
+        profiles = all_profiles()
+        return {
+            int(p["id"]): {
+                "id": int(p["id"]),
+                "name": p.get("name"),
+                "avatar_url": p.get("avatar_url"),
+                "avatar_color": p.get("avatar_color") or "#6366f1",
+            }
+            for p in profiles or [] if p.get("id") is not None
+        }
+    except Exception:  # noqa: BLE001 - requests still load cleanly without music DB
+        return {}
+
+
 def _kind_ok(kind) -> bool:
     """may this profile see requests of this kind (a tv-only profile never
     sees a movie ask, even with see-everyone's on)?"""
@@ -243,13 +268,18 @@ def _land(db, req, claim_pids, body, held=False):
         # the wishlist wants the bare show title
         import re as _re
         show_title = _re.sub(r" S\d+E\d+$", "", req["title"] or "")
-        ep = {"season_number": int(req["season_number"]),
-              "episode_number": int(req["episode_number"])}
+        # the card's title, still and art, like any other wished episode: a
+        # request carries only the numbers, and the app sends no poster
+        from core.video.episode_context import fill_episode_context, show_poster
+        ep = fill_episode_context(int(req["tmdb_id"]), [
+            {"season_number": int(req["season_number"]),
+             "episode_number": int(req["episode_number"])}])[0]
+        poster = req.get("poster_url") or show_poster(req["tmdb_id"])
         ok = True
         for pid in claim_pids:
             w = db.add_episodes_to_wishlist(
                 int(req["tmdb_id"]), show_title or req["title"], [ep],
-                poster_url=req.get("poster_url"),
+                poster_url=poster,
                 profile_id=pid, **hold)
             wished += w
             # idempotent: 0 new rows means already wished — the wish exists,
@@ -296,10 +326,13 @@ def _land(db, req, claim_pids, body, held=False):
                                           int(req["tmdb_id"]), monitor,
                                           date.today().isoformat())
                 if eps:
+                    from core.video.episode_context import fill_episode_context, show_poster
+                    eps = fill_episode_context(int(req["tmdb_id"]), eps)
+                    poster = req.get("poster_url") or show_poster(req["tmdb_id"])
                     for pid in claim_pids:
                         wished += db.add_episodes_to_wishlist(
                             int(req["tmdb_id"]), req["title"], eps,
-                            poster_url=req.get("poster_url"),
+                            poster_url=poster,
                             profile_id=pid, **hold)
             except Exception:   # noqa: BLE001 - expansion is best-effort, approval still lands
                 logger.exception("request approve: policy expansion failed for %s", req["tmdb_id"])
@@ -519,6 +552,12 @@ def file_request(body):
             return jsonify({"success": False, "error": quota_message(quota, limit_kind),
                             "quota": dict(quota_state(quota, used), kind=limit_kind)}), 429
     qp = quality
+    req_seasons = None
+    if kind == "show" and isinstance(body.get("requested_seasons"), list):
+        req_seasons = body.get("requested_seasons")
+    elif kind == "show" and isinstance(body.get("seasons"), list):
+        req_seasons = body.get("seasons")
+    req_source = str(body.get("source") or "soulsync").strip().lower() or "soulsync"
     rid, created = db.add_video_request(
         profile_id=_me(), requester_name=getattr(g, "profile_name", None),
         kind=kind, tmdb_id=tmdb_id, title=title, year=year,
@@ -526,7 +565,8 @@ def file_request(body):
         monitor=monitor, quality_profile_id=qp, season_number=season,
         episode_number=episode, youtube_id=youtube_id,
         channel_youtube_id=(str(channel.get("youtube_id") or "").strip() or None),
-        channel_title=(str(channel.get("title") or "").strip()[:300] or None))
+        channel_title=(str(channel.get("title") or "").strip()[:300] or None),
+        source=req_source, requested_seasons=req_seasons)
     if rid is None:
         return jsonify({"success": False, "error": "Could not file the request."}), 500
     if created:
@@ -750,6 +790,8 @@ def register_routes(bp):
         db.annotate_requests_in_library(rows)
         db.annotate_request_progress(rows)
         _annotate_held(db, rows)
+        if hasattr(db, "annotate_request_enrichment"):
+            db.annotate_request_enrichment(rows, profiles_by_id=_profiles_by_id())
         moderator = access.is_moderator()
         me = _me()
         for r in rows:
@@ -812,6 +854,12 @@ def register_routes(bp):
                 db.add_to_watchlist("show", req["tmdb_id"], req["title"],
                                     poster_url=req.get("poster_url"), profile_id=pid)
         db.set_video_requests_acquisition([r["id"] for r in same], "auto")
+        if hasattr(db, "record_video_request_event"):
+            db.record_video_request_event(
+                [r["id"] for r in same], "modified",
+                actor_id=_me(), actor_name=_actor_name(),
+                source="soulsync", details="Switched to automatic download",
+                touch_modified=True)
         for r in same:
             _notify(r["profile_id"], f"{req['title']} is on the way", "success")
         return jsonify({"success": True, "released": released})
@@ -850,6 +898,7 @@ def register_routes(bp):
                 return bad
         claimed = db.claim_video_requests(
             req["kind"], req["tmdb_id"], resolved_by=_me(),
+            resolved_by_name=_actor_name(),
             admin_response=(body.get("response") or "")[:500] or None,
             **_claim_scope(req))
         if not claimed:
@@ -902,6 +951,13 @@ def register_routes(bp):
         picked = body.get("quality_profile_id") not in (None, "", 0, "0")
         qp, _bad = _approve_quality(db, req, claim_pids, body.get("quality_profile_id"))
         _stamp_quality(db, req, claim_pids, qp, series=picked)
+        if hasattr(db, "update_video_requests_metadata"):
+            over_mon = body.get("monitor") if req["kind"] == "show" and body.get("monitor") else None
+            if picked or over_mon:
+                db.update_video_requests_metadata(
+                    [r["id"] for r in claimed],
+                    quality_profile_id=qp if picked else None,
+                    monitor=over_mon)
         if held:
             db.set_video_requests_acquisition([r["id"] for r in claimed], "manual")
         for r in claimed:
@@ -961,6 +1017,7 @@ def register_routes(bp):
         body = request.get_json(silent=True) or {}
         note = (body.get("response") or "")[:500] or None
         claimed = db.claim_video_requests(req["kind"], req["tmdb_id"], resolved_by=_me(),
+                                          resolved_by_name=_actor_name(),
                                           admin_response=note, status="denied",
                                           **_claim_scope(req))
         if not claimed:

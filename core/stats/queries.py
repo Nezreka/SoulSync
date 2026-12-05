@@ -868,10 +868,8 @@ def _library_artist_picture(cursor, name) -> Optional[str]:
     if not name:
         return None
     try:
-        cursor.execute(
-            "SELECT id FROM lib2_artists WHERE name = ? COLLATE NOCASE "
-            "AND COALESCE(image_url, '') <> '' LIMIT 1", (str(name),))
-        row = cursor.fetchone()
+        from core.library2.artist_lookup import artist_ids_named
+        row = artist_ids_named(cursor, name, where="COALESCE(image_url, '') <> ''")[:1] or None
     except Exception:  # noqa: BLE001 - no catalogue yet
         return None
     return f"/api/library/v2/artwork/artist/{int(row[0])}" if row else None

@@ -103,12 +103,15 @@ const NOT_CONNECTED = {
   },
 };
 let connect: Record<string, unknown> | undefined;
+// /api/devices/remote-access, swapped per test (unset: the server says nothing)
+let remoteAccess: Record<string, unknown> | undefined;
 
 let calls: Array<{ url: string; method: string; body?: unknown }>;
 
 beforeEach(() => {
   calls = [];
   connect = undefined;
+  remoteAccess = undefined;
   shell.getCurrentProfileContext = () => ({ profileId: 1, isAdmin: true });
   shell.showToast = vi.fn();
   shell.showConfirmDialog = vi.fn(() => Promise.resolve(true));
@@ -141,7 +144,9 @@ beforeEach(() => {
           warnings: [],
           connect,
         };
-      else if (url === '/api/devices/server') data = { ...SERVER, connect };
+      else if (url === '/api/devices/server') data = { ...SERVER, connect, upnp: connect?.upnp };
+      else if (url.startsWith('/api/devices/remote-access') && remoteAccess)
+        data = { success: true, ...remoteAccess };
       else if (url === '/api/devices/reachability' && method === 'POST')
         data = {
           success: true,
@@ -215,6 +220,24 @@ describe('Settings > Devices', () => {
     expect(getByText(/runs out in [45]:[0-9]{2} · 2 wrong tries/)).toBeTruthy();
   });
 
+  it("draws the devices before this server's details come back (first loads were slow)", async () => {
+    const real = globalThis.fetch;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => (release = r));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/devices/server') await held;
+        return real(url, init);
+      }),
+    );
+    const { findByText, queryByText } = tab();
+    await findByText('Car');
+    expect(queryByText(/Loading devices/)).toBeNull();
+    release();
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/devices/server')).toBe(true));
+  });
+
   it('shows the server, its addresses and the plain http warning', async () => {
     const { findByText } = tab();
     await findByText('http://192.168.1.5:8008');
@@ -283,6 +306,62 @@ describe('Settings > Devices', () => {
     expect(queryByText('Turn on automatic remote access')).toBeNull();
   });
 
+  it('says home pairing works on the local certificate while the public one waits', async () => {
+    connect = {
+      ...NOT_CONNECTED,
+      state: 'setting_up',
+      ready: false,
+      home_ready: true,
+      certificate: 'local',
+      listening: true,
+      public_wait_until: 1_900_000_000,
+      error: "Let's Encrypt rate limit: too many certificates",
+      words:
+        'Home pairing works now. It uses a local certificate until the public one is issued. ' +
+        'The app works from anywhere now. Browser access from outside waits for the public certificate ' +
+        '(until then a browser shows a certificate warning). ' +
+        "Let's Encrypt's weekly limit for new ssync.net certificates was reached, so SoulSync asks again in about 5 hours (2030-03-17 17:46 UTC). It does that by itself.",
+    };
+    const { findByText, getByText, getByTestId, queryByText } = tab();
+    await findByText('Car');
+    await act(async () => {
+      fireEvent.click(getByText('Add a device'));
+    });
+    const ready = getByTestId('pairing-readiness');
+    expect(ready.textContent).toContain('Home pairing ready');
+    expect(ready.textContent).toContain('uses a local certificate until the public one is issued');
+    expect(ready.textContent).toContain('about 5 hours');
+    // the wait already says it in words, no raw error on top
+    expect(ready.textContent).not.toContain('Last error');
+    expect(queryByText(/can't find this server yet/)).toBeNull();
+  });
+
+  it('connected on the local certificate: the app works anywhere, says what a browser still needs', async () => {
+    connect = {
+      ...NOT_CONNECTED,
+      state: 'connected',
+      ready: true,
+      error: null,
+      home_ready: true,
+      certificate: 'local',
+      listening: true,
+      browser_ready: false,
+      words:
+        'Connected to the pairing service. The app works from anywhere now. ' +
+        'To use a browser from outside, turn on Require sign-in in Settings > Security.',
+    };
+    const { findByText, getByText, getByTestId } = tab();
+    await findByText('Car');
+    await act(async () => {
+      fireEvent.click(getByText('Add a device'));
+    });
+    const ready = getByTestId('pairing-readiness');
+    expect(ready.textContent).toContain('Connected for pairing');
+    expect(ready.textContent).toContain('The app works from anywhere now.');
+    expect(ready.textContent).toContain('turn on Require sign-in in Settings > Security');
+    expect(ready.textContent).not.toContain('Connected to the pairing service.');
+  });
+
   it('says when no home address is known', async () => {
     connect = { ...NOT_CONNECTED, ready: true, state: 'connected', targets: [] };
     const { findByText, getByText, getByTestId } = tab();
@@ -341,6 +420,100 @@ describe('Settings > Devices', () => {
     expect(getByText(/Nothing answered in time/)).toBeTruthy();
     expect(getByText(/Turn wifi off on your phone/)).toBeTruthy();
     expect(getByText(/One private network/)).toBeTruthy();
+  });
+});
+
+// the router's mapping lapsed (Dec 2): upnp on, nothing forwarded
+const LAPSED = {
+  verdict: {
+    state: 'unknown',
+    title: 'Probably not, check from your phone',
+    words: 'Automatic remote access is on, but no router opened port 8443.',
+    reasons: [{ id: 'port_closed', words: 'x' }],
+    via: [],
+  },
+  router: { ip: '81.2.69.160', method: 'upnp', kind: 'public' },
+  public_ip: '81.2.69.160',
+  upnp: { enabled: true, active: false, internal_port: 8443 },
+  tailscale: {
+    state: 'missing',
+    ips: [],
+    dns_name: '',
+    source: 'none',
+    cli: false,
+    peers: [],
+    peer_count: 0,
+    urls: [],
+  },
+  tunnel: { url: '', check: null },
+  require_login: true,
+  env: { docker: true, os: 'linux' },
+  web_port: 8008,
+  tls_port: 8443,
+  probe: null,
+};
+
+describe('the top of the page', () => {
+  it('says the router stopped forwarding, and asking again asks the router', async () => {
+    connect = {
+      ...NOT_CONNECTED,
+      state: 'connected',
+      ready: true,
+      error: null,
+      certificate: 'public',
+      upnp: { ...NOT_CONNECTED.upnp, enabled: true },
+    };
+    remoteAccess = LAPSED;
+    const { findByText, getByTestId } = tab();
+    await findByText("Only at home right now: your router isn't forwarding the port");
+    const top = getByTestId('devices-reach-summary');
+    expect(top.textContent).toContain("On, but your router isn't forwarding port 8443");
+    // the answer is said once, at the top: the card below is only the ways in
+    expect(document.body.textContent).not.toContain('Probably not, check from your phone');
+    expect(
+      [...document.querySelectorAll('button')].filter((b) => b.textContent === 'Check again'),
+    ).toHaveLength(1);
+    await act(async () => {
+      fireEvent.click(top.querySelector('[data-step="upnp-retry"]')!);
+    });
+    const put = calls.find((c) => c.url === '/api/devices/upnp');
+    expect(put?.body).toEqual({ enabled: true });
+    // and it looks again, the router afresh
+    await waitFor(() =>
+      expect(calls.some((c) => c.url === '/api/devices/remote-access?fresh=1')).toBe(true),
+    );
+  });
+
+  it('says the mapped external port when it works', async () => {
+    const mapped = {
+      enabled: true,
+      active: true,
+      method: 'upnp',
+      external_ip: '81.2.69.160',
+      external_port: 8444,
+      internal_port: 8443,
+    };
+    connect = { ...NOT_CONNECTED, state: 'connected', ready: true, error: null, upnp: mapped };
+    remoteAccess = {
+      ...LAPSED,
+      upnp: mapped,
+      verdict: { state: 'direct', title: 'Yes', words: 'A phone got in.', reasons: [], via: [] },
+    };
+    const { findByText, getByTestId } = tab();
+    await findByText('Your devices can reach this server from anywhere');
+    expect(getByTestId('devices-reach-summary').textContent).toContain(
+      "Open: 81.2.69.160:8444 goes to this server's port 8443 (UPnP)",
+    );
+    expect(getByTestId('devices-router-status').textContent).toContain('81.2.69.160:8444');
+  });
+
+  it('keeps the technical details and the music app settings behind a disclosure', async () => {
+    const { findByText, findByLabelText } = tab();
+    await findByText('Car');
+    const fp = (await findByText('ae03 96a6 68c3')).closest('[data-more-body]') as HTMLElement;
+    expect(fp.hidden).toBe(true);
+    const slots = await findByLabelText('Songs converted at once');
+    expect((slots.closest('[data-more-body]') as HTMLElement).hidden).toBe(true);
   });
 });
 

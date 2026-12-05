@@ -9,7 +9,7 @@
   border: none;
   border-radius: var(--radius-circle);
   background: none;
-  color: var(--white-a50);
+  color: var(--fg-a50);
   cursor: pointer;
   transition:
     color var(--dur-fast) ease,
@@ -18,8 +18,8 @@
 
 .button:hover,
 .button:focus-visible {
-  color: #fff;
-  background: var(--white-a08);
+  color: var(--text-1);
+  background: var(--elev-a08);
 }
 
 .picker {
@@ -30,18 +30,18 @@
   max-height: min(480px, calc(100vh - 16px));
   padding: 10px;
   overflow: hidden;
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   border-radius: 20px;
   /* solid on purpose. it was 86% see-through, and where a browser skips the
      backdrop blur the page underneath read straight through the list */
-  background: #17151e;
+  background: rgb(var(--d-17151e-rgb));
   backdrop-filter: blur(24px) saturate(1.4);
   -webkit-backdrop-filter: blur(24px) saturate(1.4);
   box-shadow:
-    0 24px 60px var(--black-a60),
+    0 24px 60px var(--shadow-a60),
     0 0 0 1px rgba(var(--accent-rgb), 0.08),
     0 0 60px rgba(var(--accent-rgb), 0.12);
-  color: #fff;
+  color: var(--text-1);
   font-size: 13px;
   animation: picker-in 0.16s ease-out;
 }
@@ -86,9 +86,9 @@
   inset: 0;
   background: linear-gradient(
     180deg,
-    rgba(23, 21, 30, 0.35) 0%,
-    rgba(23, 21, 30, 0.7) 45%,
-    #17151e 78%
+    rgba(var(--d-17151e-rgb), 0.35) 0%,
+    rgba(var(--d-17151e-rgb), 0.7) 45%,
+    rgb(var(--d-17151e-rgb)) 78%
   );
 }
 
@@ -106,7 +106,7 @@
   flex-shrink: 0;
   border-radius: var(--radius-control);
   object-fit: cover;
-  box-shadow: 0 8px 20px var(--black-a45);
+  box-shadow: 0 8px 20px var(--shadow-a45);
 }
 
 .subjectBlank {
@@ -129,7 +129,7 @@
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: rgb(var(--accent-light-rgb));
+  color: var(--accent-light-ink);
 }
 
 .subject {
@@ -143,7 +143,7 @@
 
 .by {
   overflow: hidden;
-  color: var(--white-a60);
+  color: var(--fg-a60);
   font-size: 12px;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -158,8 +158,8 @@
   padding: 0;
   border: none;
   border-radius: 50%;
-  background: var(--black-a25);
-  color: var(--white-a70);
+  background: var(--well-a25);
+  color: var(--fg-a70);
   cursor: pointer;
   transition:
     color var(--dur-fast) ease,
@@ -168,8 +168,8 @@
 }
 
 .heart:hover:not(:disabled) {
-  color: #fff;
-  background: var(--black-a40);
+  color: var(--text-1);
+  background: var(--well-a40);
   transform: scale(1.06);
 }
 
@@ -180,7 +180,7 @@
 
 .hearted,
 .hearted:hover:not(:disabled) {
-  color: rgb(var(--accent-light-rgb));
+  color: var(--accent-light-ink);
 }
 
 .hearted svg {
@@ -203,8 +203,8 @@
   padding: 0 12px;
   border: 1px solid transparent;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.07);
-  color: var(--white-a50);
+  background: var(--elev-a07);
+  color: var(--fg-a50);
 }
 
 .searchWrap:focus-within {
@@ -216,7 +216,7 @@
   min-width: 0;
   border: none;
   background: none;
-  color: #fff;
+  color: var(--text-1);
   font: inherit;
   outline: none;
 }
@@ -234,8 +234,8 @@
   padding: 0 14px;
   border: 1px solid rgba(var(--accent-rgb), 0.55);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.07);
-  color: #fff;
+  background: var(--elev-a07);
+  color: var(--text-1);
   font: inherit;
   outline: none;
 }
@@ -259,7 +259,7 @@
 
 .section {
   margin: 10px 10px 4px;
-  color: var(--white-a35);
+  color: var(--fg-a35);
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.1em;
@@ -306,7 +306,7 @@
 }
 
 .newRow .name {
-  color: rgb(var(--accent-light-rgb));
+  color: var(--accent-light-ink);
 }
 
 .cover {
@@ -319,7 +319,7 @@
   border-radius: 9px;
   object-fit: cover;
   background: linear-gradient(145deg, rgba(var(--accent-rgb), 0.55), rgba(var(--accent-rgb), 0.1));
-  box-shadow: 0 4px 12px var(--black-a35);
+  box-shadow: 0 4px 12px var(--shadow-a35);
   color: #fff;
   font-weight: 800;
   font-size: 17px;
@@ -341,7 +341,7 @@
   border: 1.5px dashed rgba(var(--accent-rgb), 0.6);
   background: rgba(var(--accent-rgb), 0.12);
   box-shadow: none;
-  color: rgb(var(--accent-light-rgb));
+  color: var(--accent-light-ink);
 }
 
 .rowText {
@@ -361,7 +361,7 @@
 
 .count {
   margin-top: 1px;
-  color: var(--white-a45);
+  color: var(--fg-a45);
   font-size: 11.5px;
 }
 
@@ -401,7 +401,7 @@
 
 .note {
   padding: 14px 8px;
-  color: var(--white-a45);
+  color: var(--fg-a45);
   text-align: center;
 }
 

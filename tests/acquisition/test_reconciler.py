@@ -29,15 +29,15 @@ def conn(tmp_path):
     connection.close()
 
 
-def _grab(conn, download_id="scheduled-1", *, updated_at=None):
+def _grab(conn, download_id="scheduled-1", *, updated_at=None, trigger="scheduled"):
     request, _ = create_request(
         conn,
         profile_id=1,
         scope="recording",
         entity_id=10,
         quality_profile_id=1,
-        trigger="scheduled",
-        idempotency_key=f"scheduled-grab:{download_id}",
+        trigger=trigger,
+        idempotency_key=f"{trigger}-grab:{download_id}",
         search_options={"legacy_task_id": "task-1", "lib2_track_id": 99},
     )
     transition_request(conn, request.id, "searching")
@@ -58,7 +58,10 @@ def _grab(conn, download_id="scheduled-1", *, updated_at=None):
         "soulseek",
         acquisition_request_id=request.id,
         release_candidate_id=candidate.id,
-        context={"legacy_task_id": "task-1", "legacy_download_id": "transfer-1"},
+        context={
+            "legacy_task_id": "task-1", "legacy_download_id": "transfer-1",
+            "manual_pick": trigger == "manual",
+        },
         status="downloading",
     )
     update_grab(
@@ -143,14 +146,14 @@ def test_completed_but_unindexed_client_file_stays_open(conn, tmp_path):
     assert get_request(conn, request.id).status == "grabbing"
 
 
-def test_quarantine_sidecar_wins_over_age_and_keeps_reviewable_state(conn):
-    request = _grab(conn, updated_at="2020-01-01 00:00:00")
+def test_quarantined_manual_pick_keeps_reviewable_state(conn):
+    request = _grab(conn, "manual-1", updated_at="2020-01-01 00:00:00", trigger="manual")
 
     report = reconcile_persistent_grabs(
         conn,
         quarantine_entries=[{
             "id": "q-1",
-            "context": {"_acquisition_grab_download_id": "scheduled-1"},
+            "context": {"_acquisition_grab_download_id": "manual-1"},
         }],
         dry_run=False,
         now=2_000_000_000,
@@ -160,10 +163,46 @@ def test_quarantine_sidecar_wins_over_age_and_keeps_reviewable_state(conn):
 
     assert report.counts["quarantine_review_pending"] == 1
     assert get_request(conn, request.id).status == "grabbing"
-    grab = get_grab(conn, "scheduled-1")
+    grab = get_grab(conn, "manual-1")
     assert grab["status"] == "downloading"
     assert grab["last_client_state"] == "quarantined"
     assert grab["context"]["quarantine_entry_id"] == "q-1"
+
+
+@pytest.mark.parametrize("last_state", ["legacy_dispatched", "quarantined"])
+def test_quarantined_worker_grab_fails_and_blocks_its_candidate(conn, last_state):
+    """#2387 (BlakeB5061): a wishlist-worker grab whose file was quarantined
+    parked at last_client_state=quarantined with action none, so the grab
+    and its request stayed open for good. the second case is a grab an older
+    build already parked."""
+    request = _grab(conn)
+    update_grab(conn, "scheduled-1", last_client_state=last_state)
+    conn.commit()
+    entries = [{
+        "id": "q-1",
+        "context": {"_acquisition_grab_download_id": "scheduled-1"},
+    }]
+
+    report = reconcile_persistent_grabs(
+        conn, quarantine_entries=entries, dry_run=False)
+    conn.commit()
+
+    assert report.applied == 1
+    assert report.counts["quarantine_rejected_candidate"] == 1
+    assert get_request(conn, request.id).status == "failed"
+    grab = get_grab(conn, "scheduled-1")
+    assert grab["status"] == "failed"
+    assert grab["context"]["quarantine_entry_id"] == "q-1"
+    history = conn.execute(
+        "SELECT reason_code FROM acquisition_history WHERE event_type='grab_failed'"
+    ).fetchone()
+    assert history["reason_code"] == "candidate_failure"
+    assert conn.execute("SELECT COUNT(*) FROM release_blocklist").fetchone()[0] == 1
+
+    # a closed grab is not picked up again
+    again = reconcile_persistent_grabs(
+        conn, quarantine_entries=entries, dry_run=False)
+    assert again.observed == 0
 
 
 def test_evidence_less_expiry_is_runtime_failure_without_blocklist(conn):

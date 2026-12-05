@@ -85,7 +85,7 @@
     115deg,
     transparent 30%,
     color-mix(in srgb, bisque 24%, transparent) 44%,
-    color-mix(in srgb, white 72%, transparent) 50%,
+    color-mix(in srgb, var(--elev-a100) 72%, transparent) 50%,
     color-mix(in srgb, paleturquoise 26%, transparent) 56%,
     transparent 70%
   );
@@ -116,7 +116,7 @@
   letter-spacing: 0.42em;
   text-indent: 0.42em;
   text-transform: uppercase;
-  color: color-mix(in srgb, white 76%, transparent);
+  color: color-mix(in srgb, var(--text-1) 76%, transparent);
 }
 
 .hairline {
@@ -126,8 +126,8 @@
   background: linear-gradient(
     90deg,
     transparent,
-    color-mix(in srgb, hotpink 65%, white),
-    color-mix(in srgb, deepskyblue 75%, white),
+    color-mix(in srgb, hotpink 65%, var(--elev-a100)),
+    color-mix(in srgb, deepskyblue 75%, var(--elev-a100)),
     transparent
   );
   opacity: 0.75;

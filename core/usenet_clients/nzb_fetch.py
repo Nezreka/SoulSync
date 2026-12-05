@@ -113,6 +113,16 @@ def fetch_nzb(url: str, timeout: float = FETCH_TIMEOUT) -> Tuple[bytes, str]:
     session = _session()
     try:
         with session.get(url, timeout=timeout, stream=True, allow_redirects=True) as resp:
+            if resp.status_code == 429:
+                # the indexer's download cap: it rests, the others are asked
+                from core.prowlarr_throttle import indexer_id_from_url, note_indexer_rate_limited
+                rest = note_indexer_rate_limited(indexer_id_from_url(url),
+                                                 resp.headers.get("Retry-After"))
+                logger.warning("NZB fetch from %s: the indexer turned it down (HTTP 429)%s",
+                               _log_safe(url),
+                               f", resting it {rest / 60:.0f} min" if rest else "")
+                raise NzbFetchError(
+                    "the indexer turned down the download: too many downloads for now (HTTP 429)")
             if not resp.ok:
                 logger.warning("NZB fetch from %s returned HTTP %s",
                                _log_safe(url), resp.status_code)

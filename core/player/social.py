@@ -83,6 +83,10 @@ def ensure_schema(db: Any) -> None:
                 tell_sender INTEGER NOT NULL DEFAULT 1,
                 updated_at REAL
             )""")
+        cols = {r[1] for r in conn.execute(f"PRAGMA table_info({PREFS})").fetchall()}
+        # "rate it?" after finishing something (core/player/ratings.py)
+        if "rate_prompt" not in cols:
+            conn.execute(f"ALTER TABLE {PREFS} ADD COLUMN rate_prompt INTEGER NOT NULL DEFAULT 1")
         conn.execute(f"""
             CREATE TABLE IF NOT EXISTS {NOTE_REACTIONS} (
                 note_id INTEGER NOT NULL,
@@ -144,11 +148,12 @@ def catalogue() -> Dict[str, Any]:
 def get_prefs(db: Any, profile_id: int) -> Dict[str, Any]:
     ensure_schema(db)
     with db._get_connection() as conn:
-        r = conn.execute(f"SELECT see, tell_sender FROM {PREFS} WHERE profile_id = ?",
+        r = conn.execute(f"SELECT see, tell_sender, rate_prompt FROM {PREFS} WHERE profile_id = ?",
                          (int(profile_id),)).fetchone()
     if not r:
-        return {"see": "everyone", "tell_sender": True}
-    return {"see": r[0] if r[0] in SEE_CHOICES else "everyone", "tell_sender": bool(r[1])}
+        return {"see": "everyone", "tell_sender": True, "rate_prompt": True}
+    return {"see": r[0] if r[0] in SEE_CHOICES else "everyone", "tell_sender": bool(r[1]),
+            "rate_prompt": bool(r[2])}
 
 
 def put_prefs(db: Any, profile_id: int, changes: Any, *, now: Optional[float] = None) -> Dict[str, Any]:
@@ -163,12 +168,18 @@ def put_prefs(db: Any, profile_id: int, changes: Any, *, now: Optional[float] = 
         if not isinstance(changes["tell_sender"], bool):
             raise SocialError("tell_sender is true or false")
         cur["tell_sender"] = changes["tell_sender"]
+    if "rate_prompt" in changes:
+        if not isinstance(changes["rate_prompt"], bool):
+            raise SocialError("rate_prompt is true or false")
+        cur["rate_prompt"] = changes["rate_prompt"]
     with db._get_connection() as conn:
         conn.execute(
-            f"INSERT INTO {PREFS} (profile_id, see, tell_sender, updated_at) VALUES (?, ?, ?, ?) "
+            f"INSERT INTO {PREFS} (profile_id, see, tell_sender, rate_prompt, updated_at) VALUES (?, ?, ?, ?, ?) "
             "ON CONFLICT(profile_id) DO UPDATE SET see = excluded.see, "
-            "tell_sender = excluded.tell_sender, updated_at = excluded.updated_at",
-            (int(profile_id), cur["see"], int(cur["tell_sender"]), time.time() if now is None else now))
+            "tell_sender = excluded.tell_sender, rate_prompt = excluded.rate_prompt, "
+            "updated_at = excluded.updated_at",
+            (int(profile_id), cur["see"], int(cur["tell_sender"]), int(cur["rate_prompt"]),
+             time.time() if now is None else now))
         conn.commit()
     return cur
 

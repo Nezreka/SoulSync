@@ -48,6 +48,8 @@ function all() {
 
 /** every form control each panel had before it was rebuilt (from the
  *  vanilla fixtures this replaces), less the one that moved to Behaviour */
+// torrent safety, seeding and usenet cleanup (music and video) moved to Downloads >
+// Policies (#2415): source-panels-more.test.tsx checks them there
 const HAD: Record<string, string[]> = {
   'soulseek-settings-container': [
     'soulseek-url',
@@ -101,17 +103,6 @@ const HAD: Record<string, string[]> = {
     'torrent-client-save-path',
     'torrent-client-start-torrents',
     'torrent-download-path',
-    'torrent-min-seeders',
-    'torrent-stall-timeout',
-    'torrent-stall-action',
-    'music-seed-ratio',
-    'music-seed-hours',
-    'music-seed-remove-data',
-    'music-seed-mode',
-    'video-seed-ratio',
-    'video-seed-hours',
-    'video-seed-remove-data',
-    'video-seed-mode',
   ],
   'usenet-client-settings-container': [
     'usenet-client-type',
@@ -121,8 +112,6 @@ const HAD: Record<string, string[]> = {
     'usenet-client-password',
     'usenet-client-category',
     'usenet-download-path',
-    'music-usenet-remove-completed',
-    'video-usenet-remove-completed',
   ],
 };
 
@@ -136,11 +125,6 @@ const WRAPPERS = [
   'usenet-apikey-group',
   'usenet-username-group',
   'usenet-password-group',
-  'music-seeding-goals',
-  'video-seeding-goals',
-  'music-usenet-remove-completed-group',
-  'video-usenet-remove-completed-group',
-  'video-seed-idx-rows',
   'hifi-instances-list',
   'hifi-instances-status-panel',
   'prowlarr-indexer-list',
@@ -225,7 +209,6 @@ describe('every panel, on the new parts', () => {
     expect(unitOf('soulseek-search-timeout')).toBe('seconds');
     expect(unitOf('soulseek-download-timeout')).toBe('minutes');
     expect(unitOf('soulseek-min-observed-download-speed')).toBe('KB/s');
-    expect(unitOf('torrent-stall-timeout')).toBe('minutes');
     expect(unitOf('youtube-download-delay')).toBe('seconds');
     const label = document.querySelector('label[for="soulseek-search-timeout"]')!.textContent;
     expect(label).toBe('Search timeout');
@@ -249,31 +232,12 @@ describe('every panel, on the new parts', () => {
 });
 
 describe('torrent and usenet: for music, for video', () => {
-  it('each tuning setting sits under the side it is for', () => {
+  it('each download path sits with where it puts things', () => {
     all();
+    // the tuning (seeding, stall, cleanup) moved to Downloads > Policies (#2415)
     const under = (id: string) => groupOf(document.getElementById(id)!);
-    for (const id of [
-      'torrent-min-seeders',
-      'torrent-stall-timeout',
-      'torrent-stall-action',
-      'music-seed-ratio',
-      'music-seed-hours',
-      'music-seed-remove-data',
-      'music-seed-mode',
-      'torrent-download-path',
-      'music-usenet-remove-completed',
-      'usenet-download-path',
-    ])
-      expect(under(id), id).toBe('For music');
-    for (const id of [
-      'video-seed-ratio',
-      'video-seed-hours',
-      'video-seed-remove-data',
-      'video-seed-mode',
-      'video-usenet-remove-completed',
-    ])
-      expect(under(id), id).toBe('For video');
-    // neither panel still says "Seeding goals (torrents):" twice
+    for (const id of ['torrent-download-path', 'usenet-download-path'])
+      expect(under(id), id).toBe('Where it puts things');
     expect(document.body.textContent).not.toContain('Seeding goals (torrents)');
   });
 });

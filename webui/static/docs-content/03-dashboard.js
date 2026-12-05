@@ -280,7 +280,7 @@ The background repair worker runs automated jobs on configurable schedules, incl
 | Lossy Converter | Finds lossless files with no lossy copy alongside and converts them with ffmpeg using your configured codec/bitrate |
 | Lyrics Filler | Finds tracks with no \`.lrc\` sidecar, checks LRClib so instrumentals are never flagged, then fetches synced lyrics — writes the \`.lrc\` and embeds them |
 | ReplayGain Filler | Finds tracks with no ReplayGain loudness tag, analyzes them, and writes the tags |
-| Zero-Length AAC Fixer | Finds AAC files that play but show 0:00 and can't seek (Tidal AAC saved by older versions), and fixes them in place: the audio is copied, not re-encoded, and every tag is kept. Fix All does the whole library; rescan your media server after |
+| Zero-Length AAC Fixer | Finds AAC files that play but show 0:00 and can't seek (Tidal AAC saved by older versions), and fixes them in place: the audio is copied, not re-encoded, and every tag is kept. Fix All does the whole library; rescan your media server after. Tags are never written into such a file as it is (writing them could stop it playing): any re-tag, lyrics or ReplayGain write makes it a plain MP4 first the same way, or leaves the file alone if that can't be done |
 | Preview Clip Cleanup | Detects ~30s preview clips (some sources deliver samples instead of full songs), compares against the expected length from the metadata source, and re-fetches the full track |
 | Discography Refresh | Re-fetches watchlist artists' discographies so new releases go on the Wishlist. With **Artists** set to library it also walks every artist you own a release by (the old Discography Backfill) and files a finding for each release you don't have (Add to Wishlist on each, or turn on auto add) |
 | Album Completeness | Finds albums you mostly own and wishlists the missing tracks (Fill Album). A song you already have on its single is never downloaded again |
@@ -329,7 +329,7 @@ The bell sits bottom right on every page. The red count is notes you have not se
 
 ## The panel
 
-- **Health** — a pill in the header counts what is down, what is a warning and what is fine. Click it for **System health**: one row per check, the worst first, with the facts of a healthy check as small labels.
+- **Health** — a pill in the header counts what is down, what is a warning and what is fine. Click it for **System health**: one row per check, the worst first, with the facts of a healthy check as small labels. The **storage checks** really write, flush, read back, rename and delete a small hidden file in each music folder, and time it, so a network share that accepts writes but can't rename, or a slow or sleeping mount, shows up. They also say whether finished downloads move into the library instantly (one drive) or get copied (two drives: slower, and room for both while it runs).
 - **Filters** — **All**, **Problems**, **Warnings**, **Done** and **Info**, each with how many it holds. A kind with nothing in it is not offered.
 - **Running now** — a row for every long job (scans, automations, sync, imports, overlays) with its progress and a link to its page. Three show; the rest fold under "and N more running".
 - **New** — notes that arrived since you last closed the panel, marked with a dot. They stay new until you close it, then move under **Earlier today**, **Yesterday** or **Older**.
@@ -389,6 +389,17 @@ On the Stats page click **Import Spotify history**, then drop the zip Spotify se
 
 The admin's import goes into the shared listening history. Anyone else's goes into their own: importing makes your listening history yours, like connecting your own ListenBrainz does, so your stats and mixes read it and nobody else's do. Who can see it follows **Share my listening** like the rest of your history. Importing needs **Listening stats** in the profile's permissions.
 
+## Import your YouTube Music history
+
+At [takeout.google.com](https://takeout.google.com), deselect everything, pick **YouTube and YouTube Music**, open its options and keep only **history**, and set the history format to **JSON**. Google emails a zip.
+
+On the Stats page click **Import YouTube Music history**, then drop the zip (or the \`watch-history.json\` inside it, quicker for a big export) and click **Import**.
+
+- The file is read in your browser. Only YouTube Music plays are sent (time, title, channel). Plain YouTube videos, searches and videos since removed stay on your device.
+- Titles become a plain song and artist before matching: "Watched Schism" from "Tool - Topic" is Schism by Tool, and "Deftones - Change (Official Music Video)" on the band's own channel is Change by Deftones.
+- Takeout doesn't record how long you listened, so every entry counts as a play.
+- It works like the Spotify import otherwise: its own source in your own history, plays ListenBrainz or Last.fm already have are linked not doubled, the same **Count these plays in Stats and Your Year** switch (each import keeps its own), and **Remove this import** takes it back out without touching the Spotify import.
+
 ## Listening tab
 
 Every section below follows the range picker:
@@ -430,7 +441,7 @@ No data yet? You'll see 📊 **"No Listening Data Yet"** — enable Listening St
 
 **Save your year as a playlist.** On the last slide, pick **Top 50** or **Top 100** and **Save as playlist**. It makes a playlist called **Your 2026** (the year of the story) under your playlists. Saving again updates the same playlist instead of making another one, and a renamed one keeps your name.
 
-**Save video.** Next to Save image, **Save video** records the story as a short video ending on your card, in the card's size and theme. It records in real time (about half a minute), as mp4 where your browser can and webm otherwise, with your soundtrack in it when it's playing.
+**Save video.** Next to Save image, **Save video** records the story as a short video ending on your card, in the card's size and theme. It records in real time (about half a minute), as mp4 where your browser can and webm otherwise, with your soundtrack in it when it's playing. With the soundtrack on, the scenes cut on its beat: the song's tempo comes from its BPM tag when it has one (else it's worked out in your browser), each scene lasts whole bars, and cuts land on bar lines. A song with no clear beat keeps the regular cuts.
 
 **December.** From 1 December to 15 January the dashboard shows **Your 2026 is ready** with a button into the story, and you get one note in your notifications. Hide the banner with **×**; it stays hidden until next year. Each profile has its own.
 
@@ -546,6 +557,10 @@ Clicking a gauge opens the **rate detail modal**:
 
 - **24-Hour Call History** — minute-bucketed canvas chart with a red limit line (data from the API rate-monitor history endpoint; 24h of history persists to \`database/api_call_history.json\`).
 - **Per-Endpoint Breakdown** (Spotify only) — refreshed every second.
+
+## When a service is down
+
+A service that keeps failing (can't be reached, times out, or answers with server errors, five times in a row) is **paused** for a while, so nothing waits on it. The rate detail modal and the worker in **Manage Workers** then say "paused until ..." and why, with a **Resume** button. One call goes through when the pause ends, and the service unpauses when that works; otherwise the pause doubles, up to 15 minutes. 4xx answers and rate limits never count. Every service's state, gauge or not, is under [Settings → System → Tasks](#set-tasks).
 
 ## The limits
 
@@ -817,6 +832,8 @@ Empty state: "No blocked sources. Sources can be blacklisted from the Source Inf
             lede: 'Browse, inspect, and clear the cached API responses behind enrichment.',
             body: `
 The **Metadata Cache** card ("Cached API responses from Spotify & iTunes") shows stats for **Artists** / **Albums** / **Tracks** / **Hits** — summed over first-party sources only (Spotify + iTunes + Deezer + Beatport). Discogs and MusicBrainz are deliberately excluded here and appear only in Cache Health.
+
+Expired Deezer and iTunes artists, albums and songs are served from the cache at once and renewed in the background (one at a time, gently), so a page never waits on the provider for something it already knows. Far past its time (four times its lifetime) an entry is fetched fresh as before, and Cache Maintenance keeps renewable entries that long. Spotify entries are never renewed in the background.
 
 ![Metadata Cache browser with cached artists, albums, and tracks by source](dash-metadata-cache.jpg)
 

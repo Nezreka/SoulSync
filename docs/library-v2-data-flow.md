@@ -1,0 +1,349 @@
+# Library v2: who writes, who reads
+
+This is the rule every Library v2 feature follows, and the rule a new one has
+to follow. It exists because the same bugs kept coming back: a tool that asked
+a provider on its own got a different answer than the catalogue held, the
+user's own values lost to it, and each report got its own patch.
+
+## The rule
+
+**The catalogue is the truth.** The `lib2_*` tables hold what the library
+knows: artists, releases, tracks, files, provider ids, credits, the user's own
+values. Everything else (tags on disk, a media server, a provider's live
+answer) is a source that gets written INTO the catalogue, or a projection that
+is written FROM it.
+
+**No band-aid fixes.** A reported case is a symptom of a rule that decided
+wrong. The fix changes that rule where it lives (the kernel, the healer, the
+fetcher that owns the question), so every case of its kind is decided right,
+not just the one in the report. Not acceptable as a fix:
+
+- a check in one caller that the other callers of the same question lack
+  ("only this repair filters out ghost rows")
+- a branch for the reported name, separator or shape that the general rule
+  does not explain
+- a caller deciding on its own after the kernel answered ("the kernel said
+  whole, but here we cut at the first piece anyway")
+- a caller handing data to a kernel at the wrong evidence level (catalogue
+  rows passed as names the context vouches for)
+
+If the right rule cannot be stated in one sentence that also covers cases
+nobody reported, the fix is not done. The report becomes a test in the
+kernel's corpus, next to a test of the general rule (a hostile case: the
+same shape with other names).
+
+## Three responsibilities, one catalogue
+
+Library Overhaul separates three operations. A job can orchestrate them, but
+must delegate each operation to its existing owner:
+
+| Responsibility | Reads | Writes | Existing examples |
+|---|---|---|---|
+| Fetcher / ingestion | providers, imported files, server observations | stored provider evidence, ids, source metadata and provenance | enrichment workers, `provider_credits.ensure_track_credits` |
+| Healer | catalogue, stored evidence, user intent and locks | corrected catalogue identities, relationships and metadata | `native_enrich.heal_combined_artist`, Split Artists, the credit healers |
+| Projection writer | committed effective catalogue | file tags, file names and folders, tag/path observations | the Re-tag job, the Reorganize job |
+
+A healer is the intermediate stage: it may request a scoped fetch when its
+stored evidence is insufficient, then read again. It applies the shared
+identity decision and persists the correction. It never writes file tags or
+moves files itself. A tag writer does not infer a different artist from a
+live provider response or repair a catalogue identity as a side effect.
+
+**The default healer operation changes only the catalogue.** Dry run reports a
+proposed catalogue correction as a finding. Applying it commits the correction;
+it need not run any projection immediately. Later tag validation and path-drift
+jobs compare files with the corrected catalogue and can generate their own
+findings or apply their normal automation policy.
+
+**A healer hands its changes to the projection jobs, it doesn't run them.**
+After the catalogue transaction commits, it may ask the repair worker to run
+Re-tag and / or Reorganize scoped to the files of the tracks it changed
+(`RepairWorker.request_projection(track_ids, retag=..., reorganize=...)`).
+Those jobs then act by their own settings: by default they file findings,
+they write only when the user switched their automatic mode on, and they
+apply their own rules (hand-set values, hand-tagged files, locks, history).
+A job the user switched off is not run (#1207), and a request waits out the
+maintenance pause; whether a heal asks at all is the healer's own setting
+(Split Artists: Request Re-tag / Request Reorganize). Compatible file
+requests for one job add up to one run. When a request only allows findings,
+the combined run keeps that restriction. If a projection
+fails or waits, the corrected catalogue stays, and the next run of the job
+finds the same files again.
+
+**What the job promised the user picks the road.** A heal that says "the
+library changes, the files follow" (Split Artists, the release repair, their
+findings) asks, as above. A finding or a job setting that says "this goes
+into the file" (apply a BPM, Fix Unknown Artists' "fix file tags") hands the
+projection writer exactly that change, `retag.write_approved(db, tracks,
+fields)` or the Reorganize queue, so the file changes now and through the
+writer's own rules (hand-tagged files, locks, the library path resolver).
+Neither road has a tag codec or a file mover in the job.
+
+For a full orchestration, dependency order is fetch -> heal/commit -> optional
+Reorganize/Rename -> optional Retag. Independent jobs can run on their normal
+schedule because they all derive the same intended state from the catalogue.
+No healer silently renames files, and no requirement exists to run every step.
+If a selected album field affects sibling tracks, validate the shared scope
+before changing it; a track-level repair must not rewrite unrelated albums.
+
+**Detection follows the same rule as the fix.** A healer finds its subjects
+in the catalogue, not in the files. A job that detects from file tags or
+folder names but heals the catalogue reports the same subject again until a
+projection job has run (and forever while that job is in dry run). A file
+that disagrees with the catalogue is the projection job's finding.
+
+Scoped operations already available:
+
+- `provider_credits.ensure_track_credits(db, track_id, services, artist_hints=...)`:
+  fetch and store a track's provider credits from every configured credit
+  source (`credit_services()`), matching it first when necessary: by ISRC at
+  MusicBrainz, under the album's artist, then under each hint (the parts of a
+  combined artist)
+- `native_enrich.enrich_native_entity_all_services(conn, type, id, services=...)`:
+  ingest provider identities for one entity
+- `various_artists_guard.queue_findings_followup(conn, track_ids, reason=...)`:
+  for a heal at start, before the repair worker runs: the files wait and the
+  worker hands them to Re-tag and Reorganize as a findings-only run
+- `tag_cache.fetch_tag_snapshot(conn, file_id, path)`: read one file's tags
+  through the canonical engine and store the snapshot, for a healer whose
+  file was never read (`tag_cache.album_artist_of` reads a stored album
+  artist and fetches only when needed)
+- `native_enrich.heal_combined_artist(conn, artist_id, names, lead=...)`: the
+  one catalogue split of a combined-credit artist (locks, hand-set names,
+  watches, aliases); returns the track and album ids it changed. The caller
+  owns the transaction
+- `RepairWorker.request_projection(track_ids, retag=..., reorganize=...)`:
+  queue the projection jobs scoped to those tracks' files
+- `run_job_now(job_id, scope={'file_paths': [...]})`: a scoped run of any
+  job that declares `supports_file_scope`
+
+Split Artists is the reference: it scans library artists, decides with the
+credit kernel (stored credits, the credit fetcher on request, album anchors,
+identified artists, keep-whole names), heals through `heal_combined_artist`,
+and requests Re-tag and Reorganize for the affected files. It has no tag
+codec, no file mover and no provider search of its own.
+
+**One job splits an artist: Split Artists.** No importer, enrichment pass
+or other healer splits a combined artist. One that meets a name reading as a
+list hands it over, `RepairWorker.request_split(artist_ids)` (or
+`repair_worker.request_artist_split` outside a job), the way healers hand
+files to Re-tag and Reorganize: the reconcile, the local credit pass, the
+collaboration ghost clean-up and the step after a download all do. The
+legacy import preserves ambiguous separators such as commas, ampersands and
+slashes. Explicit guest markers, lowercase spaced `x`, `×`, semicolons and
+pipes separate credits at import.
+
+**Automatic splits require provider confirmation.**
+`native_enrich.split_confirmed(conn, artist_id, parts)` uses
+`artist_credit.credits_confirm` to check that one stored provider list credits
+all the proposed artists on the same track.
+Names (a ";", the album's artist inside the name, parts the library knows)
+only propose a split. A split it cannot confirm is a finding the user
+confirms on the finding itself; Fix All and live mode leave it alone. A
+confirmed split of a ghost (a credit no album belongs to and nobody watches)
+is applied on its own, dry run or not (Heal Ghosts, on by default); anything
+else follows dry run.
+
+**Credit sources** are the providers whose track lookup gives a real artist
+list with ids: Spotify, Deezer, MusicBrainz, Tidal, Discogs, JioSaavn
+(`provider_credits.CREDIT_SOURCES`). Each client reads its own format in
+`track_artist_credits(track_id)` into `[{"id", "name"}]`. A source that only
+has a string ("A & B") or one name is not evidence of who is on a track. A
+one-artist answer is stored too: it is what keeps a band whole. The lists
+come in with the data: a download keeps the list its source gave (two or more
+artists with ids; a search result often names only the main artist), every
+track-matching enrichment worker keeps the list of a track it matched
+(`provider_credits.keep_match_credits`), and the credit fetcher asks for the
+rest on request. Discogs supplies credits through release tracklists.
+
+When a needed scoped operation is absent, extend its existing owner rather
+than create another tag writer, rename planner, provider search or identity
+rule inside a job. **A new bug gets a general correction to the owning layer
+and a regression test, not another caller-specific exception.**
+
+## Why
+
+- **One truth, one answer.** When a tool asks a provider on its own, the
+  library page shows one value and the tool acts on another. The reorganize
+  planner did this until it moved files after a live tracklist and had to be
+  patched three times (`_keep_user_casing` twice, `_keep_user_year`) to keep
+  the user's own values. It now reads the catalogue and nothing else.
+- **What one reader learns, every reader has.** A credit list the Split
+  Artists job made the writer fetch is a stored snapshot: the artist pages,
+  the healers and the next job run read it without asking again.
+- **The user's values win.** Writers respect locks
+  (`locks.blocks_entity`) and readers read through `project_metadata`, so a
+  hand-set title or name is the one on disk and on the page.
+- **Offline and fast.** A plan, a preview or a scan that only reads the
+  catalogue needs no network and cannot time out on a provider.
+
+## One question, one kernel
+
+The same question gets one function, used everywhere. Before writing a helper,
+search for the kernel. The ones that exist:
+
+| Question | Kernel |
+|---|---|
+| is this artist string one act or several? | `core/matching/artist_credit.decide_credit` |
+| every name a credit could hold (for comparing) | `core/matching/artist_credit.split_names` |
+| what credits does the library hold for a track? | `core/matching/artist_credit.stored_track_credits` |
+| are these the same artist name? | `core/text/normalize.artist_name_key` (the stored `lib2_artists.name_key`) |
+| which library artists go by this name? | `core/library2/artist_lookup.artist_ids_named` |
+| the same credit, spelling aside (accents, a leading "The")? | `core/text/normalize.credit_name_key` |
+| is this a Various Artists credit? | `core/imports/compilation.is_various_artists_name` |
+| where does this file belong? | `core/imports/paths.build_final_path_for_track` |
+| what is the value the user sees? | `core/library2/metadata_overrides.project_metadata` |
+| which provider id does this entity have? | `core/library2/worker_support.stored_provider_id` |
+| are these the same recording? | `core/library2/importer.dedup_title_key` |
+| what tags does this file get? | `core/tag_writer` (via `core/library2/retag.py`) |
+
+A kernel takes what the caller knows as arguments (evidence, names the context
+vouches for, lookups) and returns a decision with the step that made it. Each
+caller passes its knowledge in; it does not re-implement the rules.
+
+## Evidence before names
+
+When a decision can be made from data or from a name, data wins. Such a
+decision is one chain of steps, most trusted first, and the first step that
+knows decides:
+
+1. what a provider recorded for this entity (a stored credit list, an id)
+2. what the writer stores for it on request (scoped, as above)
+3. what this context vouches for (the album's artist, the artist a download
+   was for)
+4. what the library knows (an identified artist, a known act)
+5. a weaker name check, only where the caller opts in
+6. a lossless default: when nothing knows, nothing is changed
+
+Step 6 matters: an unknown "A & B" stays one credit. A later match can still
+split it; a wrong split leaves artists behind that nothing can merge reliably.
+
+Separators describe syntax, not identities. Before cutting, preserve complete
+artist spans backed by stored provider credits or contextual names. For
+example, a partial credit list naming "Boy Meets Girl" protects that entire
+name inside "Boy Meets Girl feat. X", even though `meets` is a separator.
+The whole string and each smaller piece run through the same recursive
+decision function. There is no separate pre-cut decision engine. After a
+cut, every remaining piece goes through the same evidence checks, including
+the same optional weaker name checks. A stored artist span remains intact
+when embedded in a longer credit; tests cover that property across separators.
+The names in a proposed split must have actual separators between them:
+"Nova" and "Vale" do not explain "NovaVale".
+
+A catalogue row's existence is weaker than a contextual anchor: an old
+"Drake feat. Rihanna" row must not hide Rihanna when the album context names
+Drake. A provider credit explicitly naming the whole string as one artist
+still takes precedence. Keep both cases covered by regression tests.
+
+What a separator needs before it cuts, and what keeps a name whole, is one
+table in the credit kernel, the same for every caller:
+
+| Separator | Cuts | Kept whole by |
+|---|---|---|
+| `feat.`, `ft.`, `featuring`, `;`, a spaced `\|` or `/` | always, and they apply to all that stands before them ("Tyler, The Creator feat. Kali Uchis": the main act keeps its comma) | a provider list, the user's keep-whole name, or a name the context vouches for spanning it; a library row by the whole name is no proof (old name matches gave ghost rows ids) |
+| a spaced lowercase `x`, `×` | yes, between the two names beside it; never into a piece that holds a comma ("Marshmello, SOB x RBE" is Marshmello and SOB x RBE; next to a comma the x is left to the evidence) | as above, and a library artist: x sits inside acts' names ("A1 x J1") |
+| `,`, `&`, `+`, an unspaced `/` | when evidence makes up the pieces: a provider list, a name the context vouches for, an identified act, or (where the caller opts in, `min_runs`) two library artists | anything that names the whole as one act; inside a list, a span the library knows as one act stays one piece ("Krept & Konan, Abra Cadabra" next to library artists Krept and Konan) |
+| a spelled-out `and`, `with`, `w/`, `vs.`, `pres.`, `meets` | only when every piece is an artist by evidence: a provider list on the track, a vouched name, a keep-whole name, or a library artist ("Penny and Sparrow" next to a solo "Penny" stays whole) | as above |
+| an unspaced `\|`, a capital `X`, `Λ` | never: part of the name ("M\|O\|O\|N", "Lil Nas X") | |
+
+A **library artist** is one with a release of its own on disk, in any
+profile's library (`owned_sql('release_artist')`, the rule the Artists list
+and the ghost heal use). Only a file makes it: not a row that only exists as
+a credit, not an id on it (old splits left rows like "Penny" and "Sparrow",
+and a match by name gave some of them ids), not a catalogue a fetch filed
+under it, not a watch. Every automatic decision (the folder's first-listed rule, the release
+repair) asks `collab_artist.library_has_artist`, which is that rule. Split
+Artists only proposes from the library and splits what a provider list
+confirms, so an identified row may raise its proposal.
+
+A caller passes what it holds at the level it is: a provider's stored lists
+as `evidence`, names its own context vouches for (the download's artist) as
+`known`, library artists through `is_artist`, identified acts through
+`is_act`. The catalogue's own track credits are library knowledge, never
+vouched names: they may be what an old split left, and would prove the very
+split they came from. A track's contributor list says who plays on the
+track, never whose album it is ("Angus", "Julia Stone" on an Angus & Julia
+Stone song).
+
+## Existing migration boundary
+
+This document defines the required architecture, not a claim that all older
+jobs already comply. These still detect from files, call providers from the
+scan, or write tags / move files themselves; each needs its detection moved
+to the catalogue as well as its fix, or it reports the same subject again:
+
+- Album Release Year: detects from folder names and date tags, writes date
+  tags with its own codec, renames the album folder itself. The original-date
+  tags it writes (#2053) have no catalogue field yet, so Re-tag cannot project
+  them
+- Track Number Repair: detects from file tags, fetches tracklists in the scan,
+  writes the number tag and renames files itself
+- MBID mismatch: detects from the files (an album's other files, not the
+  catalogue) and writes the album id itself
+- Album Tag Consistency: writes the value most of an album's files hold,
+  not the catalogue's
+- Untagged Downloads: right for files outside the library (staging); a
+  library file belongs to Re-tag
+
+Path Mismatch is Reorganize's own finding and stays its writer. Fix Unknown
+Artists, the BPM apply, AcoustID mismatch "retag" and the release repair
+(#2142) follow the rule now. The map of who
+calls whom, and the plan for the rest, is in
+[library-v2-job-map.md](library-v2-job-map.md).
+
+The credit question ("whose credit is this, who leads it") is not one kernel
+yet either. These answer it on their own, before or beside
+`decide_credit`, and are what a reviewer's large scan keeps finding: a
+kernel fix that one of them overrules.
+
+- `core/imports/collab_artist.py`: a second grammar (`_SEPARATOR_RE`, a
+  prefix regex of its own), and the first-listed rule's steps before the
+  kernel: `first_listed_artist` (the provider's album list taken by
+  position, not as evidence), `listed_primary_of` (a credit that starts
+  with a listed name plus a separator), and the identified-whole guard in
+  `collab_primary`. They should become what they are: the album list and
+  the track's artists as `evidence` / `known`, the guard as the kernel's
+  act step, one tokenizer.
+- `core/library2/artist_merges._same_act`: "this artist with company" read
+  by word prefix. The Artist Merge Review asks it; whose a credit line is,
+  is the kernel's (the release repair compares by `_same_name` only).
+- The library lookups are lambdas each caller builds. One evidence object
+  the kernel gets from the catalogue would stop a caller from handing over
+  another meaning of "artist" or "act".
+- Two kernel rules that still pull against each other, which only data can
+  settle: a known piece cuts an identified whole name ("Øneheart, Malek",
+  e7923c21e), while an identified whole name stays whole against a known
+  piece in the first-listed guard ("Above & Beyond", #2131).
+
+A change to any of these needs the large dev-vs-branch name scan, not only
+the corpus: the corpus holds the cases someone reported, the scan finds the
+ones nobody has yet.
+
+## What a writer stores
+
+- Everything it learns, including answers that change nothing ("this track is
+  credited to one artist", "nothing found"), so a reader never makes it ask
+  twice. `lib2_credit_checks` holds such answers with an age after which they
+  are asked again.
+- With its provenance: which provider, which id, when.
+- Never over a user's value or a lock.
+
+## Checklist for a change (people and agents)
+
+- [ ] Does the code read lib2, or does it call a provider? A catalogue reader that calls
+      a provider directly must delegate to the fetching layer.
+- [ ] Is there a kernel for this question? Use it; extend it if a case is
+      missing, with a test.
+- [ ] Is a missing piece of data fetched by a scoped writer, stored, and read
+      again?
+- [ ] Is a negative answer stored, so the next run doesn't ask again?
+- [ ] Does the user's value (override, lock) still win?
+- [ ] Does a healer commit catalogue changes before delegating file work?
+- [ ] Is the projection optional, scoped, lock-aware and retryable?
+- [ ] Is the root cause fixed in its owning layer rather than patched per caller?
+      Can the rule be said in one sentence that covers the unreported cases
+      of the same kind too (no band-aid fixes, see "The rule")?
+- [ ] Does every caller hand its data to the kernel at the level it is
+      (provider list = evidence, own context = known, library rows = lookups)?
+- [ ] Is a reported case added to that kernel's test corpus
+      (`tests/matching/test_artist_credit_corpus.py` for credits)?

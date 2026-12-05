@@ -17,10 +17,10 @@
   align-items: center;
   gap: calc(var(--u) * 0.65);
   padding: calc(var(--u) * 0.7) calc(var(--u) * 1);
-  border: 1px solid var(--white-a12);
+  border: 1px solid var(--line-a12);
   border-radius: var(--radius-card);
   background: rgba(var(--pl-raise-rgb), 0.96);
-  box-shadow: 0 calc(var(--u) * 0.8) calc(var(--u) * 2.4) var(--black-a45);
+  box-shadow: 0 calc(var(--u) * 0.8) calc(var(--u) * 2.4) var(--shadow-a45);
   color: var(--pl-text);
   font-size: calc(var(--u) * 0.92);
   font-weight: 600;

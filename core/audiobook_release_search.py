@@ -1195,6 +1195,39 @@ def deduplicate(releases: Sequence[AudiobookRelease]) -> List[AudiobookRelease]:
 # Prowlarr
 # ---------------------------------------------------------------------------
 
+def _configured_indexer_ids() -> Optional[List[int]]:
+    """Permitted Prowlarr indexer IDs for audiobooks, intersected with any global
+    Prowlarr allowlist (#2415).
+
+    Returns:
+      - ``None`` when neither global nor audiobook-library restrictions are set (all enabled).
+      - Non-empty ``List[int]`` of permitted indexer IDs.
+      - Empty ``[]`` when both global and library restrictions are set and are disjoint
+        (the caller must skip searching Prowlarr rather than bypassing both lists).
+    """
+    try:
+        from core.settings import config_manager
+        table = config_manager.get("download_routing.libraries", {}) or {}
+        own = table.get("audiobooks") if isinstance(table, dict) else None
+        lib_raw = own.get("prowlarr_indexer_ids") if isinstance(own, dict) else None
+        lib_ids = [int(i) for i in lib_raw if int(i) > 0] if isinstance(lib_raw, list) else []
+
+        raw_global = str(config_manager.get("prowlarr.indexer_ids", "") or "").strip()
+        global_ids: List[int] = []
+        if raw_global:
+            for chunk in raw_global.split(","):
+                chunk = chunk.strip()
+                if chunk.isdigit() and int(chunk) > 0:
+                    global_ids.append(int(chunk))
+
+        if lib_ids and global_ids:
+            gset = set(global_ids)
+            return [i for i in lib_ids if i in gset]
+        return lib_ids or global_ids or None
+    except Exception:                                       # noqa: BLE001
+        return None
+
+
 def _configured_categories() -> List[int]:
     """Indexer categories to search, from settings.
 
@@ -1346,13 +1379,22 @@ def iter_prowlarr_releases(
         return
 
     categories = _configured_categories()
+    indexer_ids = _configured_indexer_ids()
+    if indexer_ids is not None and len(indexer_ids) == 0:
+        logger.warning(
+            "Audiobook Prowlarr search skipped: library indexer selection has no overlap with global prowlarr.indexer_ids"
+        )
+        return
     collected: List[AudiobookRelease] = []
     first_error: Optional[Exception] = None
     answered = 0
 
     for index, query in enumerate(queries):
         try:
-            results = _run(client.search(query, categories=categories, limit=limit * 2))
+            if indexer_ids:
+                results = _run(client.search(query, categories=categories, indexer_ids=indexer_ids, limit=limit * 2))
+            else:
+                results = _run(client.search(query, categories=categories, limit=limit * 2))
         except Exception as exc:                            # noqa: BLE001
             logger.warning("Audiobook release search failed for %r: %s", query, exc)
             first_error = first_error or exc

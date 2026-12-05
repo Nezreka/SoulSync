@@ -33,8 +33,9 @@ def test_each_country_keeps_its_own_names_translation_first():
     assert regional["FR"] == ["Dragons", "Dragons 1"]
     assert regional["DE"] == ["Drachenzähmen leicht gemacht"]
     assert regional["CA"] == ["Dragons"]
-    # the english / original name is never a regional one
-    assert "US" not in regional
+    # a country that knows it by the english name has it as its own (#2401:
+    # leaving it out showed the US an alternative title instead)
+    assert regional["US"] == ["How to Train Your Dragon"]
 
 
 def test_a_response_without_countries_reads_as_before():

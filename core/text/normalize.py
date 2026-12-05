@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import re
+import unicodedata
 from functools import lru_cache
 
 logger = logging.getLogger(__name__)
@@ -47,11 +48,27 @@ def normalize_for_comparison(text: str) -> str:
     return text.lower().strip()
 
 
+def artist_name_key(name: str) -> str:
+    """one artist name, however it was typed: the catalogue's dedup key
+    (``lib2_artists.name_key``) and the credit kernel's. marks folded
+    (``fold_marks``), case folded, whitespace collapsed, comma spacing
+    canonical ("Tyler,The Creator" is "Tyler, The Creator"). letters and
+    punctuation still count, so two names that differ by a real character
+    stay two names. not for display."""
+    text = re.sub(r"\s*,\s*", ", ", fold_marks(name or ""))
+    return " ".join(text.split()).casefold()
+
+
 def credit_name_key(text: str) -> str:
-    """one artist credit, spelling aside: case, accents, spacing and a
-    leading "The". "Chamber Orchestra of London" and "The Chamber Orchestra
-    Of London" are one credit; punctuation still counts (#2217)."""
-    folded = " ".join(normalize_for_comparison(text or "").split())
+    """one artist credit, spelling aside: ``artist_name_key`` with accents
+    and a leading "The" dropped too. "Chamber Orchestra of London" and "The
+    Chamber Orchestra Of London" are one credit, so are "Tōru" and "Toru";
+    punctuation still counts (#2217). only the accent marks go, a letter of
+    another script stays itself: 王菲 is not 王非 because both read "Wang Fei".
+    for comparing names that both stand for one artist (a tag and the
+    catalogue, two spellings of one act), never a dedup key."""
+    decomposed = unicodedata.normalize("NFKD", artist_name_key(text))
+    folded = " ".join("".join(ch for ch in decomposed if not unicodedata.combining(ch)).split())
     return folded[4:] if folded.startswith("the ") and len(folded) > 4 else folded
 
 
@@ -77,23 +94,26 @@ def normalize_key(text: str) -> str:
     return _NON_ALNUM_RE.sub('', normalize_for_comparison(text or ''))
 
 
-# hyphen-shaped characters that mean the same thing as '-' in a name.
-# musicbrainz writes alt-J with a U+2010 hyphen where apple/deezer use ascii
-# (#1797). em dash stays out on purpose, it's usually a separator.
-_DASH_VARIANTS = str.maketrans({
-    '\u2010': '-',  # hyphen
-    '\u2011': '-',  # non-breaking hyphen
-    '\u2012': '-',  # figure dash
-    '\u2013': '-',  # en dash
-    '\u2212': '-',  # minus sign
-    '\ufe63': '-',  # small hyphen-minus
-    '\uff0d': '-',  # fullwidth hyphen-minus
-})
+# one mark typed as several characters. musicbrainz writes alt\u2010J with a
+# real hyphen and 98\u00b0 with a degree sign, a tag or a catalogue writes
+# alt-J and 98\u00ba (the ordinal sign), and each spelling became its own
+# artist (#1797, #2321). only marks that are the same mark go here: letters
+# and other punctuation stay, so two names that differ by a real character
+# are still two names. an em dash stays out on purpose, it's usually a
+# separator. a change here changes every stored ``lib2_artists.name_key``:
+# bump NAME_FOLD_VERSION and the start re-keys them once.
+NAME_FOLD_VERSION = 2
+_NAME_FOLD = {
+    **dict.fromkeys(map(ord, "\u00ba\u02da"), "\u00b0"),
+    **dict.fromkeys(map(ord, "\u2010\u2011\u2012\u2013\u2212\ufe63\uff0d"), "-"),
+    **dict.fromkeys(map(ord, "\u2018\u2019\u201b\u02bc\u2032\uff07"), "'"),
+    **dict.fromkeys(map(ord, "\u201c\u201d\u201f\u2033\uff02"), '"'),
+}
 
 
-def fold_dashes(text: str) -> str:
-    """every hyphen variant becomes an ascii '-', nothing else changes.
-    a grouping key, not a display name: callers keep the original."""
+def fold_marks(text: str) -> str:
+    """every spelling of one mark becomes one character, nothing else
+    changes. a grouping key, not a display name: callers keep the original."""
     if not text:
         return text or ''
-    return text.translate(_DASH_VARIANTS)
+    return text.translate(_NAME_FOLD)

@@ -177,6 +177,7 @@ def test_the_soundtrack_is_the_top_songs_you_own_with_where_to_start(db):
     conn = db._get_connection()
     owned = lib2_seed.track(conn, 'A', 'Al', 'Owned Hit', duration=240_000)
     gone = lib2_seed.track(conn, 'A', 'Al', 'No File', owned=False)
+    conn.execute("UPDATE lib2_tracks SET bpm = 128 WHERE id = ?", (owned,))
     conn.commit()
     conn.close()
     tracks = [
@@ -188,6 +189,7 @@ def test_the_soundtrack_is_the_top_songs_you_own_with_where_to_start(db):
     assert [r['title'] for r in rows] == ['Owned Hit']
     assert rows[0]['file_path'].endswith('.flac')
     assert rows[0]['start_ms'] == 72_000 and rows[0]['plays'] == 7
+    assert rows[0]['bpm'] == 128.0, "the tagged tempo goes along: the video cuts on its beat"
 
 
 # ── the routes ───────────────────────────────────────────────────────────────

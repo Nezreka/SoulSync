@@ -8,12 +8,15 @@
 import { apiClient } from '@/app/api-client';
 import { appURL } from '@/platform/url-base';
 
+import type { FourKQuestion } from '../-ui/playback/fourk-ask';
 import type { EngineDeps, Playable, Quality, SavedPosition, TrackPick } from './engine';
 import type { Loudness } from './loudness';
 import type { Tracks } from './tracks';
 import type { MediaKind, PlayItem } from './types';
 
 import { progressPayload } from '../-lib/progress';
+import { askFourK } from '../-ui/playback/fourk-ask';
+import { deviceCaps, measuredKbps, rememberedFourK } from './auto-caps';
 import { getCachedTrackBlobUrl, getCachedTrackLoudness } from './crossfade';
 
 const STORE_PREFIX = 'ss-player:';
@@ -69,22 +72,64 @@ async function playable(item: PlayItem, quality: Quality, pick: TrackPick): Prom
       duration: item.duration ?? null,
     };
   }
-  const res = await apiClient.get(`player/playable/${item.type}/${encodeURIComponent(item.id)}`, {
-    searchParams: {
-      ...(item.part ? { part: item.part } : {}),
-      ...(quality !== 'original' ? { q: quality } : {}),
-      ...(pick.audio ? { audio: pick.audio } : {}),
-      ...(pick.burn !== null ? { burn: pick.burn } : {}),
-      ...(pick.delay ? { delay: pick.delay } : {}),
-    },
-    throwHttpErrors: false,
-    // finding the file can mean a sleeping drive spinning up (half a minute is normal)
-    timeout: PLAYABLE_TIMEOUT_MS,
-  });
-  const body = (await res.json().catch(() => ({}))) as Partial<Playable> & {
-    success?: boolean;
-    message?: string;
+  // auto quality: what this screen can do and the speed to the server
+  // (videos only; a song plays as it is)
+  const video = item.type !== 'track' && item.type !== 'audiobook';
+  const auto: Record<string, string | number> = {};
+  if (quality === 'auto' && video) {
+    const caps = deviceCaps();
+    const kbps = await measuredKbps();
+    Object.assign(auto, caps, kbps ? { kbps } : {}, pick.cap ? { cap: pick.cap } : {});
+  }
+  // this item's own answer first (a reload mid-movie), then this device's
+  const carried = quality === 'auto' && video ? pick.confirm4k : undefined;
+  let answer: 'convert' | 'original' | null =
+    quality === 'auto' && video ? (carried ?? rememberedFourK()) : null;
+  if (answer) auto.confirm4k = answer;
+  let canConvert: boolean | undefined;
+  const ask = async (extra: Record<string, string | number>) => {
+    // after a step-down: the copy that was playing (pin), not a fresh pick
+    const pin = quality === 'auto' && video ? pick.pin : undefined;
+    const res = await apiClient.get(
+      `player/playable/${item.type}/${encodeURIComponent(pin ? pin.item : item.id)}`,
+      {
+        searchParams: {
+          ...(pin ? { part: pin.part } : item.part ? { part: item.part } : {}),
+          ...(quality !== 'original' ? { q: video ? quality : 'original' } : {}),
+          ...(pick.audio ? { audio: pick.audio } : {}),
+          ...(pick.burn !== null ? { burn: pick.burn } : {}),
+          ...(pick.delay ? { delay: pick.delay } : {}),
+          ...extra,
+        },
+        throwHttpErrors: false,
+        // finding the file can mean a sleeping drive spinning up (half a minute is normal)
+        timeout: PLAYABLE_TIMEOUT_MS,
+      },
+    );
+    return [
+      res,
+      (await res.json().catch(() => ({}))) as Partial<Playable> & {
+        success?: boolean;
+        message?: string;
+        needs_choice?: FourKQuestion;
+      },
+    ] as const;
   };
+  let [res, body] = await ask(auto);
+  if (body.needs_choice) {
+    const q = body.needs_choice;
+    canConvert = q.options.includes('convert');
+    if (carried && q.options.includes('original')) {
+      // a reload mid-movie never asks again: the server won't convert it
+      // (the admin's never), so it carries on as it was
+      answer = 'original';
+    } else {
+      // converting a 4K file: the person's word first
+      answer = await askFourK(q);
+      if (!answer) throw new Error('Not played: converting this 4K video was declined.');
+    }
+    [res, body] = await ask({ ...auto, confirm4k: answer });
+  }
   if (!res.ok || !body.success || !body.url) {
     throw new Error(body.message || "This can't be played right now.");
   }
@@ -92,6 +137,7 @@ async function playable(item: PlayItem, quality: Quality, pick: TrackPick): Prom
     ...body,
     url: tagScreen(appURL(body.url)),
     fallback_url: body.fallback_url ? tagScreen(appURL(body.fallback_url)) : undefined,
+    ...(answer ? { fourK: { answer, ...(canConvert !== undefined ? { canConvert } : {}) } } : {}),
   } as Playable;
 }
 
@@ -191,7 +237,10 @@ function save(item: PlayItem, position: number, duration: number | null, finishe
       body: JSON.stringify({ item_type: item.type, item_id: item.id, meta }),
       keepalive: true,
       credentials: 'same-origin',
-    }).catch(() => undefined);
+    })
+      // saved as finished: now "rate it?" can ask (the server checks it was)
+      .then((res) => res.ok && announceFinished(item, []))
+      .catch(() => undefined);
     return;
   }
   const payload = progressPayload(item.type, item.id, position, duration, meta);
@@ -370,6 +419,7 @@ async function listened(item: PlayItem, duration: number | null): Promise<number
           album: item.parentTitle ?? '',
         },
         duration_ms: duration ? Math.round(duration * 1000) : 0,
+        ...(item.playlistId ? { context: { type: 'playlist', id: item.playlistId } } : {}),
       },
     })
     .json<{ play_id?: number | null }>();
@@ -378,6 +428,18 @@ async function listened(item: PlayItem, duration: number | null): Promise<number
 
 function counted(playId: number) {
   void apiClient.post('library/log-play/eligible', { json: { play_id: playId } }).catch(() => {});
+}
+
+/** the "rate it?" question (-ui/ratings/rate-prompt.tsx) listens for this */
+export const FINISHED_EVENT = 'soulsync-player-finished';
+
+function announceFinished(item: PlayItem, queue: readonly PlayItem[]) {
+  window.dispatchEvent(new CustomEvent(FINISHED_EVENT, { detail: { item, queue } }));
+}
+
+/** a song played to its end: its album may just have been listened through */
+function ended(item: PlayItem, queue: readonly PlayItem[]) {
+  if (item.type === 'track') announceFinished(item, queue);
 }
 
 export function browserDeps(): EngineDeps {
@@ -394,6 +456,7 @@ export function browserDeps(): EngineDeps {
     subtitle,
     saveSubtitleDelay,
     save,
+    ended,
     watched,
     listened,
     counted,

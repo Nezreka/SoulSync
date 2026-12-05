@@ -40,6 +40,12 @@ export interface CatalogMovie {
   collection?: string | null;
   /** the library its files sit in (a title in no library folder is in the main one) */
   library_id?: number | null;
+  /** where this profile is in it: 0 when not started or finished (api/player.py video-catalog) */
+  position_seconds?: number;
+  /** its length in seconds, for the bar */
+  duration_seconds?: number | null;
+  /** finished (false while a rewatch is part way) */
+  watched?: boolean;
 }
 
 /** [episode id, season, episode, seconds, title] */
@@ -78,6 +84,12 @@ export interface CatalogRecentEpisode {
   /** the season's own poster, when it has one: home rows show it like plex */
   season_id?: number | null;
   has_season_poster?: boolean;
+  /** where this profile is in it: 0 when not started or finished (api/player.py video-catalog) */
+  position_seconds?: number;
+  /** its length in seconds, for the bar */
+  duration_seconds?: number | null;
+  /** finished (false while a rewatch is part way) */
+  watched?: boolean;
 }
 
 export interface CatalogYoutube {
@@ -93,6 +105,9 @@ export interface CatalogYoutube {
   added_at: string | null;
   /** the year's season poster soulsync wrote next to the download (api/player.py) */
   season_poster?: string | null;
+  /** where this profile is in it, 0 when not started or finished (core/player/youtube.with_progress) */
+  position_seconds?: number;
+  watched?: boolean;
 }
 
 /**
@@ -135,7 +150,20 @@ export interface VideoCatalog {
   kinds: { movies: boolean; shows: boolean; youtube: boolean };
   /** this profile's watched ids (core/player/watched_overlay.py); none from an older server */
   watched?: { movie: string[]; episode: string[]; youtube: string[] };
+  /** this profile's part watched titles by kind and id; none from an older server */
+  progress?: CatalogProgress;
 }
+
+/** a part watched title's place: the same fields a youtube video or a recent episode carries */
+export interface CatalogPlace {
+  position_seconds: number;
+  duration_seconds: number | null;
+  watched: boolean;
+}
+
+export type CatalogProgress = Partial<
+  Record<'movie' | 'episode' | 'youtube', Record<string, CatalogPlace>>
+>;
 
 // ── music (library v2) ─────────────────────────────────────────────────
 
@@ -265,16 +293,62 @@ export interface CastMember {
   tmdb_id?: number | null;
 }
 
+/** this profile's place in a title you own */
+export interface PersonWatch {
+  state: 'watched' | 'started' | 'new';
+  /** 0..1: how far into a movie, or the share of a show's episodes watched */
+  progress: number;
+  /** a file to play (a movie row can be a wish with no file) */
+  playable?: boolean;
+  episodes?: number;
+  episodes_watched?: number;
+}
+
 export interface PersonCredit {
   kind: 'movie' | 'show';
   tmdb_id: number;
   title: string;
   year?: number | string | null;
+  /** the release or first air date, yyyy-mm-dd */
+  date?: string | null;
   role?: string | null;
   department?: string | null;
+  /** every job on this title: an actor who also produced it has both */
+  jobs?: { department: string; role?: string | null }[] | null;
   poster?: string | null;
+  backdrop?: string | null;
+  popularity?: number | null;
+  /** tmdb's audience score, 0..10, and how many votes it stands on */
+  rating?: number | null;
+  votes?: number | null;
+  episodes?: number | null;
+  /** dated after today */
+  upcoming?: boolean;
   /** the library title when you own it */
   library_id?: number | null;
+  watch?: PersonWatch | null;
+}
+
+/** a title of theirs in your library, from the library's own credits */
+export interface PersonTitle {
+  kind: 'movie' | 'show';
+  library_id: number;
+  tmdb_id?: number | null;
+  title: string;
+  year?: number | string | null;
+  rating?: number | null;
+  poster?: string | null;
+  roles?: string[];
+  watch?: PersonWatch | null;
+}
+
+export interface PersonImage {
+  thumb: string;
+  full: string;
+  /** a still knows the title it's from */
+  kind?: 'movie' | 'show';
+  tmdb_id?: number;
+  title?: string | null;
 }
 
 export interface Person {
@@ -286,9 +360,33 @@ export interface Person {
   known_for?: string | null;
   photo?: string | null;
   /** tmdb profile images, a small and a full copy of each */
-  photos?: { thumb: string; full: string }[] | null;
+  photos?: PersonImage[] | null;
+  /** scenes and stills they're tagged in */
+  stills?: PersonImage[] | null;
+  /** imdb, wikipedia, socials: only the ones tmdb has */
+  links?: { site: string; label: string; url: string }[] | null;
   also_known_as?: string[] | null;
   credits?: PersonCredit[];
+  /** their owned titles this profile hasn't finished, started ones first */
+  up_next?: PersonTitle[];
+}
+
+/** the page's local half: no tmdb call, so it's there first */
+export interface PersonLibrary {
+  name?: string | null;
+  photo?: string | null;
+  titles: PersonTitle[];
+  up_next: PersonTitle[];
+  collaborators: {
+    tmdb_id: number;
+    name: string;
+    photo?: string | null;
+    /** titles in your library they're both on */
+    shared: number;
+    job: string;
+  }[];
+  following: boolean;
+  can_follow: boolean;
 }
 
 export interface VideoDetailBase {
@@ -492,6 +590,8 @@ export interface YtChannel {
   video_count?: number;
   downloaded_count: number;
   latest_at?: string | null;
+  /** how many of its videos this profile hasn't finished; none from an older server */
+  unwatched_count?: number;
   description?: string | null;
 }
 
@@ -506,6 +606,9 @@ export interface YtVideo {
   views: number | null;
   downloaded: boolean;
   downloaded_at?: string | null;
+  /** where this profile is in it, 0 when not started or finished; none from an older server */
+  position_seconds?: number;
+  watched?: boolean;
 }
 
 // ── tmdb extras (the video side's own: trailers, gallery, collection…) ─
@@ -576,6 +679,8 @@ export interface SocialPrefs {
   see: SocialSee;
   /** a sender hears when you watched what they sent */
   tell_sender: boolean;
+  /** "rate it?" after finishing something */
+  rate_prompt?: boolean;
 }
 
 export interface SocialHome {

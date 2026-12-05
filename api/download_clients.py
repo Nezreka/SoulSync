@@ -41,24 +41,62 @@ bp = Blueprint("download_clients_api", __name__)
 def _video_libraries() -> List[Dict[str, Any]]:
     try:
         from api.video import get_video_db
+        from core.video.libraries import list_libraries as _list_video_libraries
         vdb = get_video_db()
         if hasattr(vdb, "list_libraries"):
             libs = vdb.list_libraries() or []
-            return [
-                {
-                    "key": f"video_library:{lib['id']}",
-                    "id": lib["id"],
-                    "name": lib.get("name") or f"Library {lib['id']}",
-                    "media_type": lib.get("media_type") or "video",
-                    "download_category": lib.get("download_category"),
-                    "download_save_path": lib.get("download_save_path"),
-                }
-                for lib in libs
-                if isinstance(lib, dict) and lib.get("id") is not None
-            ]
+        else:
+            libs = _list_video_libraries(vdb) or []
+        out: List[Dict[str, Any]] = []
+        for lib in libs:
+            if not isinstance(lib, dict) or lib.get("id") is None:
+                continue
+            opts = lib.get("options") if isinstance(lib.get("options"), dict) else {}
+            out.append({
+                "key": f"video_library:{lib['id']}",
+                "id": lib["id"],
+                "name": lib.get("name") or f"Library {lib['id']}",
+                "kind": lib.get("kind") or "movie",
+                "media_type": lib.get("media_type") or "video",
+                "builtin": lib.get("builtin"),
+                "enabled": lib.get("enabled", True),
+                "usable": lib.get("usable", True),
+                "is_default": bool(lib.get("is_default", False)),
+                "path": lib.get("path") or "",
+                "options": opts,
+                "torrent_category": opts.get("torrent_category") or lib.get("download_category") or "",
+                "usenet_category": opts.get("usenet_category") or lib.get("download_category") or "",
+                "download_category": lib.get("download_category"),
+                "download_save_path": lib.get("download_save_path"),
+                "indexer_ids": opts.get("indexer_ids") or [],
+                "sources": opts.get("sources") or [],
+            })
+        return out
     except Exception:  # noqa: BLE001
         logger.debug("could not load video libraries for routing list", exc_info=True)
     return []
+
+
+def _global_prowlarr_indexer_ids() -> List[int]:
+    try:
+        from core.settings import config_manager
+        raw = str(config_manager.get("prowlarr.indexer_ids", "") or "").strip()
+        if not raw:
+            return []
+        out: List[int] = []
+        for part in raw.split(","):
+            part = part.strip()
+            if not part:
+                continue
+            try:
+                n = int(part)
+                if n > 0 and n not in out:
+                    out.append(n)
+            except ValueError:
+                continue
+        return out
+    except Exception:  # noqa: BLE001
+        return []
 
 
 @bp.route("/api/download-clients/instances", methods=["GET"])
@@ -130,6 +168,7 @@ def get_routing():
         "libraries": R.list_all_routings(_video_libraries()),
         "torrent": list_torrent_clients(),
         "usenet": list_usenet_clients(),
+        "prowlarr_global_indexer_ids": _global_prowlarr_indexer_ids(),
     })
 
 

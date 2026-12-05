@@ -37,6 +37,8 @@ export interface PlaylistSettingsSheetProps {
   onToggleOrganize: (enabled: boolean) => void;
   /** rotating (#2039); absent hides the row */
   onToggleRotating?: (enabled: boolean) => void;
+  /** "don't count plays from this playlist"; absent hides the row */
+  onTogglePrivatePlays?: (enabled: boolean) => void;
   /** find uncatalogued tracks (#2097); absent hides the row */
   onToggleUncatalogued?: (enabled: boolean) => void;
   /** '' = back to the global mode */
@@ -62,6 +64,7 @@ export function PlaylistSettingsSheet({
   onRename,
   onToggleOrganize,
   onToggleRotating,
+  onTogglePrivatePlays,
   onToggleUncatalogued,
   onSetSyncMode,
   onToggleAutoRemove,
@@ -242,6 +245,32 @@ export function PlaylistSettingsSheet({
             </div>
           ) : null}
         </div>
+
+        {onTogglePrivatePlays && !row.is_request_list ? (
+          <>
+            <div className={styles.groupLabel}>Listening</div>
+            <div className={styles.group}>
+              <div className={styles.row}>
+                <div className={styles.rowText}>
+                  <div className={styles.rowTitle}>Don&apos;t count plays from this playlist</div>
+                  <div className={styles.rowDesc}>
+                    For sleep or kids playlists. Songs you play from here stay out of your history,
+                    stats, mixes and scrobbles
+                  </div>
+                </div>
+                <label className={styles.switch}>
+                  <input
+                    type="checkbox"
+                    aria-label="Don't count plays from this playlist"
+                    checked={Boolean(row.private_plays)}
+                    onChange={(e) => onTogglePrivatePlays(e.target.checked)}
+                  />
+                  <span />
+                </label>
+              </div>
+            </div>
+          </>
+        ) : null}
 
         <div className={styles.groupLabel}>Syncing</div>
         <div className={styles.group}>

@@ -751,6 +751,10 @@ def _fake_whisper(monkeypatch, refuse=()):
             if (device, compute_type) in refuse:
                 raise ValueError(f"Requested {compute_type} compute type, but the target device does not support it")
 
+        def transcribe(self, audio, **kw):
+            # a real model runs: engine.load_model's gpu test (#2442) uses it
+            return iter(()), None
+
     monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=_Model))
     monkeypatch.setattr(hardware, "detect", lambda: {"cuda": True})
     engine.unload_model()

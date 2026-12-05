@@ -19,6 +19,8 @@ function showLegacyPage(pageId) {
     }
 }
 
+const DISCOVER_SUBPAGES = ['charts', 'news', 'shows'];
+
 function setActivePageChrome(pageId) {
     // Only manage MUSIC nav buttons (they carry data-page). The video sidebar owns
     // its own highlight via .nav-button[data-video-page]; clearing those here wiped
@@ -27,8 +29,11 @@ function setActivePageChrome(pageId) {
     document.querySelectorAll('.nav-button[data-page]').forEach(btn => {
         btn.classList.remove('active');
         btn.removeAttribute('aria-current');
+        btn.removeAttribute('data-active-page');
     });
-    const navButton = document.querySelector(`[data-page="${pageId}"]`);
+    // nav buttons only: the hidden-page note carries data-page too, and lit
+    // itself instead of discover on a hidden /news
+    const navButton = document.querySelector(`.nav-button[data-page="${pageId}"]`);
     if (navButton) {
         navButton.classList.add('active');
         navButton.setAttribute('aria-current', 'page');
@@ -38,6 +43,16 @@ function setActivePageChrome(pageId) {
         if (libraryBtn) {
             libraryBtn.classList.add('active');
             libraryBtn.setAttribute('aria-current', 'page');
+        }
+    } else if (DISCOVER_SUBPAGES.includes(pageId)) {
+        // charts, news and shows live under discover (its switcher up top),
+        // so discover stays lit. data-active-page says which one is open, the
+        // hidden-page note reads it.
+        const discoverBtn = document.querySelector('.nav-button[data-page="discover"]');
+        if (discoverBtn) {
+            discoverBtn.classList.add('active');
+            discoverBtn.setAttribute('aria-current', 'page');
+            discoverBtn.setAttribute('data-active-page', pageId);
         }
     } else if (pageId === 'playlist-explorer') {
         // The explorer opens from the Playlists page and has no sidebar entry of

@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 
+import { resumeFrom } from '../-engine/resume';
 import { runtime, shortDate } from '../-lib/format';
 import { backdropSet } from '../-lib/images';
 import { movieItem } from '../-lib/play-items';
@@ -31,10 +32,14 @@ import {
   RelatedDiscoveryRails,
   Section,
 } from '../-ui/detail';
-import { Badge, Hero, PlayButton, VerdictBadge, styles as s } from '../-ui/kit';
+import { Badge, Hero, ResumePlay, VerdictBadge, styles as s } from '../-ui/kit';
 import { CrewList, mergeCrew, StudioLink, VideoGenreLinks } from '../-ui/links';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
 import { playItems } from '../-ui/playback/use-player';
+import { RateButton } from '../-ui/ratings/rate-sheet';
+import { ServerReviews } from '../-ui/ratings/reviews-section';
+import { ServerScore } from '../-ui/ratings/title-rating';
+import { titleReport } from '../-ui/report-issue';
 import { useSections } from '../-ui/sections';
 import { BackgroundTrailer, TrailerButton } from '../-ui/trailer';
 import {
@@ -77,8 +82,7 @@ function MoviePage() {
 
   const best = rankVersions(files.data?.files ?? [])[0];
   const playFile = version ?? best?.id ?? null;
-  const resume = saved.data?.[String(id)];
-  const resuming = !!resume && !resume.finished && resume.position_seconds > 0;
+  const resumeAt = resumeFrom(saved.data?.[String(id)]);
   const director = m.crew?.filter((c) => c.job === 'Director');
   const writers = m.crew?.filter(
     (c) => c.job === 'Screenplay' || c.job === 'Writer' || c.job === 'Story',
@@ -91,6 +95,7 @@ function MoviePage() {
   const owned = ownedByTmdb(catalog.data?.movies ?? []);
   const genreMatches = moreLikeThis(catalog.data?.movies ?? [], { id, genres: m.genres ?? [] });
   const ends = seconds ? new Date(Date.now() + seconds * 1000) : null;
+  const rateMeta = { title: m.title, subtitle: m.year ? String(m.year) : null };
 
   return (
     <>
@@ -120,25 +125,19 @@ function MoviePage() {
               ) : null}
               {m.watched ? <Badge tone="yes">Watched</Badge> : null}
             </div>
-            <Ratings d={m} />
+            <Ratings d={m} extra={<ServerScore kind="movie" id={String(id)} />} />
           </>
         }
         overview={m.overview}
         actions={
           <>
-            <PlayButton
-              label={resuming ? `Resume · ${runtime(resume.position_seconds)}` : 'Play'}
-              onPlay={best ? () => playItems([movieItem(m, playFile)]) : undefined}
+            <ResumePlay
+              at={resumeAt}
+              onPlay={best ? (from) => playItems([movieItem(m, playFile)], 0, { from }) : undefined}
               why="There's no file for this yet."
             />
-            {resuming && best ? (
-              <PlayButton
-                label="Restart"
-                primary={false}
-                onPlay={() => playItems([movieItem(m, playFile)], 0, { startAt: 0 })}
-              />
-            ) : null}
             <WatchlistButton kind="movie" id={id} />
+            <RateButton kind="movie" id={String(id)} meta={rateMeta} />
             <TrailerButton kind="movie" id={id} />
             <MoreButton
               label={m.title}
@@ -150,7 +149,14 @@ function MoviePage() {
                 title: m.title,
                 artwork: m.has_poster ? `/api/video/poster/movie/${id}` : null,
                 download: best ? { type: 'movie', id: String(id) } : null,
-                report: { entityType: 'movie', entityId: id, title: m.title },
+                report: titleReport(
+                  'movie',
+                  id,
+                  m.title,
+                  files.data?.files,
+                  version,
+                  m.year ? String(m.year) : undefined,
+                ),
                 extraActions: best
                   ? [
                       {
@@ -219,6 +225,7 @@ function MoviePage() {
               selfTmdb={tmdbId}
             />
             <Gallery gallery={extras.data?.gallery} />
+            <ServerReviews kind="movie" id={String(id)} title={m.title} meta={rateMeta} />
             <Comments itemType="movie" itemId={String(id)} title={m.title} />
           </>
         }

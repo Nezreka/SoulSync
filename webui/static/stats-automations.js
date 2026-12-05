@@ -2122,7 +2122,7 @@ const _autoIcons = {
     scan_watchlist_podcasts: '\uD83C\uDF99\uFE0F',
     audiobook_process_wishlist: '\uD83D\uDCDA', audiobook_scan_watchlist: '\u270D\uFE0F',
     audiobook_scan_library: '\uD83C\uDFA7', audiobook_purge_recycle: '\uD83D\uDDD1\uFE0F',
-    scan_library: '\uD83D\uDD04', refresh_mirrored: '\uD83D\uDCC2', sync_playlist: '\uD83D\uDD01',
+    scan_library: '\uD83D\uDD04', refresh_mirrored: '\uD83D\uDCC2', refresh_mix_recipes: '\uD83C\uDF9B\uFE0F', sync_playlist: '\uD83D\uDD01',
     discover_playlist: '\uD83D\uDD0D', discovery_completed: '\uD83D\uDD0D',
     notify_only: '\uD83D\uDD14', discord_webhook: '\uD83D\uDCAC', pushbullet: '\uD83D\uDD14', telegram: '\u2709\uFE0F', webhook: '\uD83C\uDF10',
     ntfy: '\uD83D\uDCE1', gotify: '\uD83D\uDCEC',
@@ -3833,7 +3833,7 @@ function _autoFormatAction(type) {
         audiobook_scan_watchlist: 'Scan Followed Authors',
         audiobook_scan_library: 'Scan Audiobook Library',
         audiobook_purge_recycle: 'Empty Audiobook Recycle Bin',
-        scan_library: 'Scan Library', refresh_mirrored: 'Refresh Mirrored',
+        scan_library: 'Scan Library', refresh_mirrored: 'Refresh Mirrored', refresh_mix_recipes: 'Renew Mix Recipes',
         sync_playlist: 'Sync Playlist', discover_playlist: 'Identify Playlist Tracks',
         notify_only: 'Notify Only',
         start_database_update: 'Update Database', start_database_update_hourly: 'Update Database (Hourly)',
@@ -3891,7 +3891,7 @@ async function _autoTestNotify(slotKey) {
     try {
         const resp = await fetch('/api/automations/test-notify', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ type: item.type, config: _readPlacedConfig(slotKey) })
+            body: JSON.stringify({ type: item.type, config: _readPlacedConfig(slotKey), automation_id: _autoBuilder.editId })
         });
         const d = await resp.json();
         if (resEl) resEl.textContent = d.success ? '\u2713 Sent' : ('\u2717 ' + (d.error || 'failed'));
@@ -4541,7 +4541,7 @@ function _renderBuilderCanvas() {
     // Datalist backing the per-step "Only when" field inputs: the selected
     // trigger's event variables + the base run variables.
     {
-        const base = ['status', 'name', 'time', 'run_count'];
+        const base = _autoBaseVars();
         const trigDef = _autoBuilder.when ? _findBlockDef(_autoBuilder.when.type) : null;
         const vars = [...new Set([...base, ...((trigDef && trigDef.variables) || [])])];
         html += '<datalist id="auto-var-list">' + vars.map(v => `<option value="${_escAttr(v)}">`).join('') + '</datalist>';
@@ -4891,14 +4891,27 @@ function _renderBlockConfigFields(slotKey, blockType, config) {
     }
     // Shared variable tags builder for notification types
     function _notifyVarHtml(slotKey) {
-        let allVars = ['time', 'name', 'run_count', 'status'];
+        let allVars = _autoBaseVars();
         const triggerDef = _autoBuilder.when ? _findBlockDef(_autoBuilder.when.type) : null;
         if (triggerDef && triggerDef.variables) {
             triggerDef.variables.forEach(v => { if (!allVars.includes(v)) allVars.push(v); });
         }
+        // what each one means comes from the server's catalogue, the same
+        // one the video builder reads
+        const help = (_autoBlocks && _autoBlocks.variable_help) || {};
         let html = '<div class="variable-tags">';
-        allVars.forEach(v => { html += `<span class="variable-tag" onclick="_autoInsertVar('cfg-${slotKey}-message','{${v}}')">{${v}}</span>`; });
-        return html + '</div>';
+        allVars.forEach(v => {
+            const tip = help[v] ? ` title="${_escAttr(help[v])}"` : '';
+            html += `<span class="variable-tag"${tip} onclick="_autoInsertVar('cfg-${slotKey}-message','{${v}}')">{${v}}</span>`;
+        });
+        html += '</div>';
+        const described = allVars.filter(v => help[v]);
+        if (described.length) {
+            html += '<details class="variable-help"><summary>What these mean</summary><dl>'
+                + described.map(v => `<dt>{${_escAttr(v)}}</dt><dd>${_escAttr(help[v])}</dd>`).join('')
+                + '</dl></details>';
+        }
+        return html;
     }
 
     if (blockType === 'discord_webhook') {
@@ -5561,6 +5574,13 @@ function _readPlacedConfig(slotKey) {
         }
     }
     return {};
+}
+
+// the variables every run has: the notification blocks carry them
+function _autoBaseVars() {
+    const notes = (_autoBlocks && _autoBlocks.notifications) || [];
+    const fromServer = (notes.find(b => Array.isArray(b.variables)) || {}).variables;
+    return (fromServer && fromServer.length) ? [...fromServer] : ['time', 'name', 'run_count', 'status'];
 }
 
 function _findBlockDef(type) {

@@ -186,3 +186,98 @@ def test_a_device_knows_it_is_the_guest(db, guest):
     assert c.get("/api/devices/me", headers=h).get_json()["profile"]["guest"] is True
     r = c.post("/api/devices/me/switch-profile", headers=h, json={"profile_id": guest})
     assert r.get_json()["profile"]["guest"] is True
+
+
+# ── sign-in and the guest (chat, dec 2: "can't enable password login, guest
+# wouldn't be able to login") ─────────────────────────────────────────────
+
+
+def _sign_in_ready(monkeypatch, db, guest):
+    """every real profile has a password, the guest has nothing (as it never
+    does), and the settings write lands in a dict, not the test config"""
+    values = {"security.require_login": False}
+    cm = web_server.config_manager
+    real_get = cm.get
+    monkeypatch.setattr(cm, "get", lambda k, d=None: values[k] if k in values else real_get(k, d))
+    real_set = cm.set
+    monkeypatch.setattr(cm, "set", lambda k, v, *a, **kw: values.__setitem__(k, v)
+                        if k.startswith("security.") else real_set(k, v, *a, **kw))
+    real_methods = type(db).profile_sign_in_methods
+
+    def methods(self, pid):
+        if int(pid) == int(guest):
+            return real_methods(self, pid)
+        return {"password": True, "plex": False, "oidc": False}
+    monkeypatch.setattr(type(db), "profile_sign_in_methods", methods)
+    monkeypatch.setattr(type(db), "profile_has_password", lambda self, pid: True)
+    return values
+
+
+def test_the_guest_never_blocks_sign_in(db, guest):
+    from core.security.login_provisioning import (
+        SignInWays, members_without_a_way_in, profiles_without_oidc)
+    profiles = [{"id": 1, "name": "Admin"}, {"id": guest, "name": "Guest", "is_guest": True},
+                {"id": 7, "name": "Bare"}]
+    none = {"password": False, "plex": False, "oidc": False}
+    # a real profile with no password is still named, the guest isn't
+    assert members_without_a_way_in(profiles, lambda pid: none, SignInWays()) == [{"id": 7, "name": "Bare"}]
+    assert guest not in [m["id"] for m in profiles_without_oidc(profiles, lambda pid: none)]
+
+
+def test_turning_sign_in_on_turns_the_guest_off(db, guest, monkeypatch):
+    values = _sign_in_ready(monkeypatch, db, guest)
+    r = _as(1).post("/api/settings", json={"security": {"require_login": True}})
+    body = r.get_json()
+    assert r.status_code == 200 and body["success"], body
+    assert values["security.require_login"] is True
+    assert body["guest_turned_off"] == "Guest"
+    assert db.get_profile(guest)["disabled"]
+
+    # and off again offers it back
+    admin = _as(1)
+    with admin.session_transaction() as s:
+        s["login_authenticated"] = True
+    monkeypatch.setattr("core.security.step_up.request_refusal", lambda *a, **k: None)
+    r = admin.post("/api/settings", json={"security": {"require_login": False}})
+    body = r.get_json()
+    assert r.status_code == 200 and body["guest_offer"] == {"id": guest, "name": "Guest"}, body
+    assert db.get_profile(guest)["disabled"]  # offered, not turned on behind the admin's back
+
+
+def test_a_guest_turned_off_first_doesnt_block_sign_in(db, guest, monkeypatch):
+    """#2447: Guest turned off on People, then Require sign-in. a switched-off
+    guest is still the guest: never named, never needs a password"""
+    values = _sign_in_ready(monkeypatch, db, guest)
+    db.update_profile(guest, disabled=1)
+    r = _as(1).post("/api/settings", json={"security": {"require_login": True}})
+    body = r.get_json()
+    assert r.status_code == 200 and body["success"], body
+    assert values["security.require_login"] is True
+    assert db.get_profile(guest)["disabled"]
+
+
+def test_a_real_profile_with_no_password_still_blocks_sign_in(db, guest, monkeypatch):
+    _sign_in_ready(monkeypatch, db, guest)
+    bare = db.create_profile("NoPassword-guesttest", "#123456", is_admin=False)
+    real = type(db).profile_sign_in_methods
+
+    def methods(self, pid):
+        if int(pid) == int(bare):
+            return {"password": False, "plex": False, "oidc": False}
+        return real(self, pid)
+    monkeypatch.setattr(type(db), "profile_sign_in_methods", methods)
+    try:
+        r = _as(1).post("/api/settings", json={"security": {"require_login": True}})
+        body = r.get_json()
+        assert r.status_code == 400
+        assert [m["id"] for m in body["stranded"]] == [bare]
+        assert "NoPassword-guesttest" in body["error"] and "Guest" not in body["error"]
+        assert not db.get_profile(guest)["disabled"]  # a refused save leaves the guest alone
+    finally:
+        db.delete_profile(bare)
+
+
+def test_follow_login_mode_leaves_a_guest_the_admin_turned_on(db, guest):
+    # sign-in already on and staying on: the admin's guest choice stands
+    assert G.follow_login_mode(db, before=True, after=True) == {}
+    assert not db.get_profile(guest)["disabled"]

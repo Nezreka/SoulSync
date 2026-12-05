@@ -227,8 +227,9 @@ def check_security_change(config_manager, incoming: Dict[str, Any], db, *,
         if stranded:
             names = ", ".join(str(m.get("name") or "?") for m in stranded)
             if turning_on:
-                msg = (f"These members couldn't sign in once login mode is on: {names}. "
-                       "Give them a password in Manage Profiles, or a Plex or OIDC connection, first.")
+                msg = (f"Sign-in can't go on yet, these profiles have no way to sign in: {names}. "
+                       "Give each one a password in Manage Profiles (or link Plex or OIDC), "
+                       "then turn it on.")
             else:
                 msg = (f"That would leave these members with no way to sign in: {names}. "
                        "Give them a password or another connection first.")

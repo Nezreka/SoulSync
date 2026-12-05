@@ -25,6 +25,8 @@ def test_create_new_playlist():
     assert method == 'playlist.create'
     assert params['title'] == 'My Mix'
     assert params['songs'] == [['100', 0], ['200', 1]]
+    # deezer's gw wants status (0 public, 1 private), never is_public (#2419)
+    assert 'is_public' not in params and params['status'] in (0, 1)
 
 
 def test_update_existing_appends_no_create():

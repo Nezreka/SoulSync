@@ -66,3 +66,28 @@ def test_an_existing_performer_credit_is_left_alone(conn):
         "SELECT ar.name FROM lib2_track_artists ta JOIN lib2_artists ar ON ar.id=ta.artist_id"
         " WHERE ta.track_id=?", (track,))}
     assert names == {"Real Performer"}
+
+
+def _lock_album_of(conn, track_id, scopes="metadata"):
+    from core.library2.locks import LIB2_ENTITY_LOCKS_DDL, invalidate
+    album_id = conn.execute("SELECT album_id FROM lib2_tracks WHERE id=?", (track_id,)).fetchone()[0]
+    conn.execute(LIB2_ENTITY_LOCKS_DDL)
+    conn.execute("INSERT INTO lib2_entity_locks(entity_type, entity_id, scopes) VALUES('album', ?, ?)",
+                 (album_id, scopes))
+    conn.commit()
+    invalidate()
+
+
+def test_a_locked_compilation_keeps_its_credits(conn):
+    """a reviewed album keeps its credits (#2046): the tag scan reads the
+    file but adds no performer to a locked compilation"""
+    comp = lib2_seed.track(conn, "Various Artists", "Trail Songs", "Such Great Heights",
+                           album_cols={"album_type": "compilation"})
+    _lock_album_of(conn, comp)
+
+    persist_tag_cache(conn, _file_id(conn, comp), {"artist": "Iron & Wine",
+                                                   "album_artist": "Various Artists"})
+
+    assert conn.execute("SELECT COUNT(*) FROM lib2_track_artists ta JOIN lib2_artists a"
+                        " ON a.id = ta.artist_id WHERE ta.track_id=? AND a.name='Iron & Wine'",
+                        (comp,)).fetchone()[0] == 0

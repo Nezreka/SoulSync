@@ -60,11 +60,12 @@ def page():
 
 def test_sources_is_a_pill_of_downloads_and_the_old_tab_key_still_opens_it(nav):
     downloads = nav[nav.index("key: 'downloads',"):nav.index("key: 'quality',")]
-    assert "{ key: 'sources', label: 'Sources' }," in downloads
+    for pill in ("sources", "clients", "indexers", "libraries", "policies"):
+        assert f"key: '{pill}'" in downloads, pill
     # switchSettingsTab('sources') from the sidebar, help and the video side
     assert "sources: { tab: 'downloads', view: 'sources' }," in nav
     # the first pill, so opening Downloads opens the order
-    assert downloads.index("key: 'sources'") < downloads.index("key: 'behaviour'")
+    assert downloads.index("key: 'sources'") < downloads.index("key: 'policies'")
 
 
 def test_it_is_shared_by_both_sides(view, nav):
@@ -271,8 +272,8 @@ def test_test_all_sources_is_always_in_reach(view):
 # ── the indexers ──
 
 def test_indexers_are_their_own_group_and_never_a_row_of_an_order(view, model):
-    assert '<SectionLabel title="Indexers" hint="Searched by Torrent and Usenet" />' in view
-    assert "onClick={() => model.openModal('prowlarr')}" in view
+    assert "Indexers (Prowlarr)" in view
+    assert "nav.go('downloads', 'indexers')" in view
     for kind in ("HYBRID_SOURCES", "AUDIOBOOK_SOURCES"):
         body = model.split(f"export const {kind}", 1)[1].split("];", 1)[0]
         assert "prowlarr" not in body
@@ -282,10 +283,11 @@ def test_indexers_are_their_own_group_and_never_a_row_of_an_order(view, model):
     assert "? 'Searched by Torrent and Usenet'" in view
 
 
-def test_the_filesystem_note_is_still_reachable(view):
-    assert '<More label="Filesystem access: the easiest setup"' in view
+def test_the_filesystem_note_is_still_reachable():
+    clients = _read("tabs/downloads/clients-view.tsx")
+    assert '<More label="Filesystem access: the easiest setup"' in clients
     for must in ("their own download folders", "Bare-metal:", "Docker:", "Remote client"):
-        assert must in view
+        assert must in clients
 
 
 # ── the sheet ──
@@ -294,8 +296,10 @@ def test_every_source_panel_is_parked_in_the_page(view, model):
     home = view.split("export function SourcePanelsHome", 1)[1].split("\n}", 1)[0]
     assert '<div id="source-config-home" hidden>' in home
     for part in ("soulseek", "tidal-qobuz", "hifi", "deezer-soundcloud-lidarr", "youtube",
-                 "prowlarr-torrent-usenet"):
+                 "torrent-usenet"):
         assert f'part="{part}"' in home
+    # Prowlarr renders directly on the dedicated Indexers pill (#2415)
+    assert "<ProwlarrPanel" in _read("tabs/downloads/indexers-view.tsx")
     # eleven sources have a panel; External has none
     ids = model.split("export const SOURCE_CONFIG_ID_BY_SRC", 1)[1].split("};", 1)[0]
     assert len(re.findall(r"-container'", ids)) == 11 and "extto" not in ids
@@ -348,25 +352,27 @@ def test_the_sheet_has_one_test_that_saves_first_and_says_what_the_server_said(v
 
 # ── Behaviour, which was the chain's folded neighbour ──
 
-def test_the_behaviour_settings_kept_their_ids(page):
+def test_the_behaviour_settings_kept_their_ids():
     """They save by key now, so a moved field cannot wipe a value, but help
     search and the guard find them by id."""
     behaviour = _read("tabs/downloads/behaviour-view.tsx")
+    policies = _read("tabs/downloads/policies-view.tsx")
     for el in ("stream-source", "max-concurrent-downloads", "source-search-timeout",
                "retry-next-candidate", "retry-exhaustive", "retries-per-query",
                "accept-version-mismatch-fallback", "version-mismatch-min-count",
                "album-atomic-publish", "album-atomic-recover", "video-redownload-failed"):
         assert f'id="{el}"' in behaviour, el
-    # music and video each behind the kind switch, both in the page at once
-    assert 'id="stg-behaviour-music"' in page and 'id="stg-behaviour-video"' in page
-    assert "hidden={kind !== 'music'}" in page and "hidden={kind !== 'video'}" in page
+    # shared, music, video and audiobooks each behind the scope switch, all in the page at once
+    for scope in ("shared", "music", "video", "audiobooks"):
+        assert f'id="stg-behaviour-{scope}"' in policies, scope
+        assert f"hidden={{scope !== '{scope}'}}" in policies, scope
 
 
 def test_hidden_pills_stay_in_the_page(page):
     """An edit that has not saved yet must survive a pill switch."""
     panel = page.split("export function ViewPanel(", 1)[1].split("\n}\n", 1)[0]
     assert "hidden={!open}" in panel
-    for view_name in ("sources", "behaviour", "filtering"):
+    for view_name in ("sources", "clients", "indexers", "libraries", "policies", "filtering"):
         assert f'<ViewPanel tab={{TAB}} view="{view_name}"' in page
     body = page.split("export function DownloadsPage", 1)[1].split("return (", 1)[1]
     assert "? (" not in body and "&& <" not in body, "a pill is rendered conditionally"

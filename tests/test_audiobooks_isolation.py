@@ -475,7 +475,9 @@ def test_the_library_root_is_still_separate_from_the_download_folder():
         and node.args and isinstance(node.args[0], ast.Constant)
         and isinstance(node.args[0].value, str)
     ]
-    assert not [key for key in reads if "path" in key], reads
+    # a download save path (the torrent folder a library downloads into,
+    # #2415) is where books download, not the library: that one is fine
+    assert not [key for key in reads if "path" in key and not key.endswith("save_path")], reads
 
 
 def test_a_search_job_persists_nothing():

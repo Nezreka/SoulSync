@@ -58,10 +58,12 @@ export const TABS: TabDef[] = [
     title: 'Connections',
     sub: 'Your media server, and the accounts and API keys SoulSync connects to',
     views: [
+      // every pill on both sides: which side you're standing on is no reason
+      // to lose a setting (#2403, #2406)
       { key: 'services', label: 'Servers and services' },
-      { key: 'metasync', label: 'MetaSync', side: 'music' },
-      { key: 'giveback', label: 'Give back', side: 'music' },
-      { key: 'notifications', label: 'Notifications', side: 'video' },
+      { key: 'metasync', label: 'MetaSync' },
+      { key: 'giveback', label: 'Give back' },
+      { key: 'notifications', label: 'Notifications' },
     ],
   },
   {
@@ -72,7 +74,10 @@ export const TABS: TabDef[] = [
     sub: 'Where downloads come from, in what order, and what gets skipped',
     views: [
       { key: 'sources', label: 'Sources' },
-      { key: 'behaviour', label: 'Behaviour' },
+      { key: 'clients', label: 'Clients' },
+      { key: 'indexers', label: 'Indexers' },
+      { key: 'libraries', label: 'Library Downloads' },
+      { key: 'policies', label: 'Policies' },
       { key: 'filtering', label: 'Filtering', side: 'music' },
     ],
   },
@@ -101,7 +106,9 @@ export const TABS: TabDef[] = [
       { key: 'naming', label: 'Naming' },
       { key: 'tags', label: 'Tags and artwork' },
       { key: 'import', label: 'Import and files' },
-      { key: 'subtitles', label: 'Subtitles', side: 'video' },
+      // both sides: the music side's Whisper lyrics use the models managed
+      // here (#2442)
+      { key: 'subtitles', label: 'Subtitles' },
     ],
   },
   {
@@ -146,13 +153,14 @@ export const TABS: TabDef[] = [
     label: 'System',
     icon: 'gear',
     title: 'System',
-    sub: 'Security, the database, backups, caches, the API, developer tools and logs',
+    sub: 'Security, the database, backups, caches, background tasks, the API, developer tools and logs',
     views: [
       { key: 'general', label: 'General' },
       { key: 'security', label: 'Security' },
       { key: 'api', label: 'API' },
       { key: 'maintenance', label: 'Maintenance' },
       { key: 'backups', label: 'Backups' },
+      { key: 'tasks', label: 'Tasks' },
       { key: 'activity', label: 'Server Activity' },
       { key: 'developer', label: 'Developer' },
       { key: 'logs', label: 'Logs' },
@@ -198,13 +206,19 @@ const ALIASES: Record<string, { tab: TabKey; view?: string }> = {
   'library-folders': { tab: 'library', view: 'folders' },
 };
 
+/** old pill keys inside a tab that moved (e.g. Downloads > Behaviour became Policies, #2415) */
+const VIEW_ALIASES: Record<string, string> = {
+  'downloads/behaviour': 'policies',
+};
+
 /** a tab key from anywhere (a button, an old caller, the address) as a place */
 export function resolveTab(key: unknown, view?: unknown): { tab: TabKey; view: string } {
   const name = typeof key === 'string' ? key : '';
   const alias = ALIASES[name];
   const def = TABS.find((tab) => tab.key === (alias?.tab ?? name)) ?? TABS[0];
+  const rawView = typeof view === 'string' ? (VIEW_ALIASES[`${def.key}/${view}`] ?? view) : '';
   // a pill named outright wins over the one an old key implies
-  const named = typeof view === 'string' && def.views.some((v) => v.key === view) ? view : null;
+  const named = rawView && def.views.some((v) => v.key === rawView) ? rawView : null;
   const want = named ?? alias?.view ?? '';
   return {
     tab: def.key,

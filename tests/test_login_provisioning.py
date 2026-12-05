@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+import time
 
 import pytest
 
@@ -115,6 +116,8 @@ def _auth(c):
     with c.session_transaction() as sess:
         sess['login_authenticated'] = True
         sess['profile_id'] = 1
+        # and it just confirmed it's the admin (core/security/step_up.py)
+        sess['reauth_at'], sess['reauth_pid'] = time.time(), 1
 
 
 def test_create_without_password_blocked_when_login_on(monkeypatch, client):

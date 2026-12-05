@@ -88,11 +88,11 @@
   padding: 0 7px;
   /* the watchlist eye's chrome, so the two read as a pair. no backdrop-filter:
      a compositing layer in the card darkens the cover (ldp-03) */
-  border: 1px solid var(--white-a20);
+  border: 1px solid var(--line-a20);
   border-radius: 8px;
   background: var(--black-a75);
-  box-shadow: 0 4px 12px var(--black-a50);
-  color: var(--white-a70);
+  box-shadow: 0 4px 12px var(--shadow-a50);
+  color: var(--fg-a70);
   pointer-events: auto;
   cursor: default;
 }
@@ -105,9 +105,9 @@
   gap: 6px;
   min-height: 25px;
   padding: 3px 8px 3px 7px;
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   border-radius: 7px;
-  background: var(--white-a05);
+  background: var(--elev-a05);
   color: var(--text-2);
   font-size: 12px;
   white-space: nowrap;
@@ -135,10 +135,10 @@
   gap: 4px;
   min-height: 22px;
   padding: 2px 6px;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: 6px;
-  background: var(--black-a30);
-  color: var(--white-a60);
+  background: var(--well-a30);
+  color: var(--fg-a60);
   white-space: nowrap;
 }
 

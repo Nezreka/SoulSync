@@ -24,8 +24,16 @@ from the account:
 identity is the issuer plus the account's ``sub``, never an email address:
 a user can often change their email at the provider, and matching on it
 would let them take over whoever had it first. claims never make anyone an
-admin. the admin's own profile gets oidc only by connecting it from my
-account, while already signed in.
+admin, unless the admin turns on admin groups: then a profile sign-in makes
+for someone in one of those groups starts as an admin. only then, never on a
+later sign-in. the admin's own profile gets oidc only by connecting it from
+my account, while already signed in.
+
+a public client (no secret) is allowed when the provider says it checks
+pkce S256, since then pkce is the only thing that protects the code.
+signing out can send the browser to the provider's end_session_endpoint
+with the id token as a hint (rp-initiated logout), so the provider's own
+session ends too.
 """
 
 from __future__ import annotations
@@ -80,9 +88,39 @@ class OidcSettings:
     scopes: str = DEFAULT_SCOPES
     groups_claim: str = DEFAULT_GROUPS_CLAIM
     required_group: str = ""
+    # required_group as typed, split: one of these lets an account in
+    required_groups: List[str] = field(default_factory=list)
     button_label: str = DEFAULT_BUTTON_LABEL
     redirect_uri: str = ""
     icon_url: str = ""
+    # a public client has no secret: pkce (S256) is what protects the code,
+    # so the provider has to say it does S256
+    public_client: bool = False
+    # admin by group, only when the admin turned it on, only for a profile
+    # sign-in makes. never rewritten on later sign-ins
+    admin_groups: List[str] = field(default_factory=list)
+    # send the browser to the provider's end_session_endpoint on sign-out
+    logout_at_provider: bool = True
+
+
+def _group_list(raw: Any) -> List[str]:
+    """several groups, comma separated. a value with "=" in it is one LDAP style
+    name (cn=music,ou=groups,dc=home): split, its "ou=groups" part alone would
+    let in everyone under it"""
+    if isinstance(raw, (list, tuple)):
+        items = [str(x) for x in raw]
+    elif "=" in str(raw or ""):
+        items = [str(raw)]
+    else:
+        items = str(raw or "").split(",")
+    return [g.strip() for g in items if g and g.strip()]
+
+
+def _in_any(account_groups: List[str], wanted: List[str]) -> bool:
+    """the account is in one of ``wanted``, case not counted (providers differ
+    in how they case a group, people type it from memory)"""
+    have = {g.casefold() for g in account_groups}
+    return any(w.casefold() in have for w in wanted)
 
 
 def read_settings(config_manager) -> Optional[OidcSettings]:
@@ -91,16 +129,25 @@ def read_settings(config_manager) -> Optional[OidcSettings]:
         return None
     issuer = (config_manager.get("security.oidc_issuer", "") or "").strip()
     client_id = (config_manager.get("security.oidc_client_id", "") or "").strip()
-    client_secret = config_manager.get("security.oidc_client_secret", "") or ""
-    if not issuer or not client_id or not client_secret:
+    public = bool(config_manager.get("security.oidc_public_client", False))
+    # a public client never sends a secret, even one that's still saved
+    client_secret = "" if public else (config_manager.get("security.oidc_client_secret", "") or "")
+    if not issuer or not client_id or (not public and not client_secret):
         return None
+    admin_groups: List[str] = []
+    if config_manager.get("security.oidc_admin_groups_enabled", False):
+        admin_groups = _group_list(config_manager.get("security.oidc_admin_groups", ""))
     return OidcSettings(
+        public_client=public,
+        admin_groups=admin_groups,
+        logout_at_provider=bool(config_manager.get("security.oidc_logout_at_provider", True)),
         issuer=issuer,
         client_id=client_id,
         client_secret=client_secret,
         scopes=(config_manager.get("security.oidc_scopes", "") or "").strip() or DEFAULT_SCOPES,
         groups_claim=(config_manager.get("security.oidc_groups_claim", "") or "").strip() or DEFAULT_GROUPS_CLAIM,
         required_group=(config_manager.get("security.oidc_required_group", "") or "").strip(),
+        required_groups=_group_list(config_manager.get("security.oidc_required_group", "") or ""),
         button_label=(config_manager.get("security.oidc_button_label", "") or "").strip() or DEFAULT_BUTTON_LABEL,
         redirect_uri=(config_manager.get("security.oidc_redirect_uri", "") or "").strip(),
         icon_url=safe_icon_url(config_manager.get("security.oidc_icon_url", "") or ""),
@@ -196,6 +243,9 @@ def forget_discovery() -> None:
 
 # -- starting a sign-in --
 
+REAUTH = "reauth"
+
+
 def _b64url(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
 
@@ -207,7 +257,7 @@ class Flow:
     nonce: str
     verifier: str
     redirect_uri: str
-    mode: str = "signin"          # or "connect", or "invite" (#1839)
+    mode: str = "signin"          # or "connect", "invite" (#1839), "reauth" (step-up)
     profile_id: Optional[int] = None
     started_at: float = 0.0
 
@@ -234,6 +284,11 @@ def start(settings: OidcSettings, doc: Dict[str, Any], redirect_uri: str, *,
           mode: str = "signin", profile_id: Optional[int] = None,
           now: Optional[float] = None) -> tuple:
     """(the provider url to send the browser to, the Flow to keep in its session)"""
+    if settings.public_client and "S256" not in (doc.get("code_challenge_methods_supported") or []):
+        # with no secret, pkce is the only thing stopping a stolen code from
+        # being used. a provider that doesn't say it checks S256 isn't trusted to
+        raise OidcError("The sign-in provider doesn't say it supports PKCE (S256), "
+                        "which a client without a secret needs")
     verifier = _b64url(secrets.token_bytes(48))
     challenge = _b64url(hashlib.sha256(verifier.encode("ascii")).digest())
     flow = Flow(state=secrets.token_urlsafe(32), nonce=secrets.token_urlsafe(32),
@@ -251,6 +306,11 @@ def start(settings: OidcSettings, doc: Dict[str, Any], redirect_uri: str, *,
         "code_challenge": challenge,
         "code_challenge_method": "S256",
     }
+    if mode == REAUTH:
+        # step-up: a real sign-in at the provider, not its remembered session.
+        # max_age=0 also makes the provider send auth_time, which is checked
+        params["prompt"] = "login"
+        params["max_age"] = "0"
     endpoint = doc["authorization_endpoint"]
     sep = "&" if "?" in endpoint else "?"
     return endpoint + sep + urlencode(params), flow
@@ -269,9 +329,12 @@ def check_callback(flow: Optional[Flow], state: str, *, now: Optional[float] = N
 
 # -- finishing a sign-in --
 
-def _token_auth_method(doc: Dict[str, Any]) -> str:
+def _token_auth_method(doc: Dict[str, Any], settings: Optional[OidcSettings] = None) -> str:
     """client_secret_basic unless the provider only takes the secret in the body.
-    the spec's default when the field is absent is basic"""
+    the spec's default when the field is absent is basic. a public client
+    sends no secret at all ("none"): the provider refuses it if it wants one"""
+    if settings is not None and settings.public_client:
+        return "none"
     methods = doc.get("token_endpoint_auth_methods_supported") or ["client_secret_basic"]
     if "client_secret_basic" in methods:
         return "client_secret_basic"
@@ -280,16 +343,25 @@ def _token_auth_method(doc: Dict[str, Any]) -> str:
     raise OidcError("The sign-in provider needs a client authentication SoulSync doesn't support")
 
 
+def _client_auth(settings: OidcSettings, doc: Dict[str, Any], data: Dict[str, Any]):
+    """fill in how soulsync proves it's the client. returns the basic-auth
+    pair, or None when it goes in the body (or there's no secret at all)"""
+    method = _token_auth_method(doc, settings)
+    if method == "none":
+        data["client_id"] = settings.client_id
+        return None
+    if method == "client_secret_basic":
+        return (settings.client_id, settings.client_secret)
+    data["client_id"] = settings.client_id
+    data["client_secret"] = settings.client_secret
+    return None
+
+
 def exchange_code(settings: OidcSettings, doc: Dict[str, Any], code: str, flow: Flow) -> Dict[str, Any]:
     """swap the one-time code for tokens, server to server"""
     data = {"grant_type": "authorization_code", "code": code,
             "redirect_uri": flow.redirect_uri, "code_verifier": flow.verifier}
-    auth = None
-    if _token_auth_method(doc) == "client_secret_basic":
-        auth = (settings.client_id, settings.client_secret)
-    else:
-        data["client_id"] = settings.client_id
-        data["client_secret"] = settings.client_secret
+    auth = _client_auth(settings, doc, data)
     require_secure(doc["token_endpoint"], "token endpoint")
     try:
         resp = requests.post(doc["token_endpoint"], data=data, auth=auth, timeout=TIMEOUT,
@@ -407,6 +479,7 @@ def token_expiry(tokens: Dict[str, Any], claims: Optional[Dict[str, Any]], *,
 class Renewal:
     expires_at: float
     refresh_token: Optional[str] = None   # None: the provider didn't rotate it
+    id_token: Optional[str] = None        # a new one, kept for signing out at the provider
 
 
 def _identity_sub(identity: str, doc: Dict[str, Any]) -> str:
@@ -426,12 +499,7 @@ def refresh(settings: OidcSettings, doc: Dict[str, Any], refresh_token: str, ide
     if not sub or not refresh_token:
         raise OidcError("The session can't be renewed")
     data = {"grant_type": "refresh_token", "refresh_token": refresh_token}
-    auth = None
-    if _token_auth_method(doc) == "client_secret_basic":
-        auth = (settings.client_id, settings.client_secret)
-    else:
-        data["client_id"] = settings.client_id
-        data["client_secret"] = settings.client_secret
+    auth = _client_auth(settings, doc, data)
     require_secure(doc["token_endpoint"], "token endpoint")
     try:
         resp = requests.post(doc["token_endpoint"], data=data, auth=auth, timeout=TIMEOUT,
@@ -461,14 +529,61 @@ def refresh(settings: OidcSettings, doc: Dict[str, Any], refresh_token: str, ide
             if str(extra.get("sub") or "") != sub:
                 raise OidcError("Couldn't check the account's groups")
             merged.update(extra)
-        if settings.required_group not in _groups_from(merged.get(settings.groups_claim)):
+        if not _in_any(_groups_from(merged.get(settings.groups_claim)), _required(settings)):
             raise OidcError("The account is no longer in the required group")
     expires_at = token_expiry(body, claims, now=now)
     if expires_at is None:
         raise OidcError("The sign-in provider didn't say how long the session lasts")
     rotated = body.get("refresh_token")
     return Renewal(expires_at=expires_at,
-                   refresh_token=rotated if isinstance(rotated, str) and rotated else None)
+                   refresh_token=rotated if isinstance(rotated, str) and rotated else None,
+                   id_token=body["id_token"] if claims is not None else None)
+
+
+# -- step-up and signing out --
+
+def check_reauth(claims: Dict[str, Any], flow: Flow, *, now: Optional[float] = None) -> None:
+    """a step-up sign-in really happened just now at the provider. it was
+    asked for with max_age=0, so the token has to say when the person signed
+    in (auth_time), and that has to be after the flow started. a provider
+    that leaves auth_time out is refused: without it the step-up could be its
+    remembered session"""
+    now = time.time() if now is None else now
+    try:
+        auth_time = float(claims["auth_time"])
+    except (KeyError, TypeError, ValueError) as e:
+        raise OidcError("The sign-in provider didn't say when you signed in, "
+                        "so it can't confirm it's you") from e
+    if auth_time < flow.started_at - CLOCK_SKEW or auth_time > now + CLOCK_SKEW:
+        raise OidcError("The sign-in provider used an old sign-in. Sign in there again.")
+
+
+def end_session_url(settings: OidcSettings, doc: Dict[str, Any], id_token: str,
+                    post_logout_redirect_uri: str) -> Optional[str]:
+    """the provider's sign-out address for this browser (rp-initiated
+    logout), or None when it's turned off, the provider has none, or there's
+    no id token to hint with. https only, like every provider endpoint"""
+    if not settings.logout_at_provider or not id_token:
+        return None
+    endpoint = doc.get("end_session_endpoint")
+    if not endpoint:
+        return None
+    try:
+        require_secure(endpoint, "sign-out address")
+    except OidcError:
+        logger.warning("OIDC sign-out: the provider's end_session_endpoint isn't https, not used")
+        return None
+    params = {"id_token_hint": id_token, "client_id": settings.client_id}
+    if post_logout_redirect_uri:
+        params["post_logout_redirect_uri"] = post_logout_redirect_uri
+    sep = "&" if "?" in endpoint else "?"
+    return endpoint + sep + urlencode(params)
+
+
+def is_admin_by_group(account: "OidcAccount", settings: OidcSettings) -> bool:
+    """the account is in one of the admin groups, and the admin turned that
+    on. read only when sign-in makes a new profile"""
+    return bool(settings.admin_groups) and _in_any(account.groups, settings.admin_groups)
 
 
 # -- who signed in --
@@ -522,8 +637,12 @@ class SignInResult:
     created: bool = False
 
 
+def _required(settings: OidcSettings) -> List[str]:
+    return settings.required_groups or _group_list(settings.required_group)
+
+
 def allowed_in(account: OidcAccount, settings: OidcSettings) -> bool:
-    return not settings.required_group or settings.required_group in account.groups
+    return not settings.required_group or _in_any(account.groups, _required(settings))
 
 
 def sign_in(db, account: OidcAccount, settings: OidcSettings, *,
@@ -557,6 +676,13 @@ def _sign_in(db, account: OidcAccount, settings: OidcSettings, *,
     if profile_id is None:
         return SignInResult(error="Couldn't create a profile for your account")
     db.set_profile_oidc_identity(profile_id, account.identity)
+    if is_admin_by_group(account, settings):
+        # only here, when sign-in makes the profile. a later sign-in never
+        # changes what a profile is allowed, the admin does that in soulsync
+        if db.update_profile(int(profile_id), is_admin=1):
+            logger.info("OIDC sign-in: profile %s made an admin by group", profile_id)
+        else:
+            logger.warning("OIDC sign-in: profile %s should be an admin by group, saving that failed", profile_id)
     logger.info("OIDC sign-in: created profile %s for '%s'", profile_id, account.username)
     return SignInResult(profile_id=profile_id, created=True)
 

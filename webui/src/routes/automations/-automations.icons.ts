@@ -24,6 +24,7 @@ export const AUTOMATION_ICONS: Record<string, string> = {
   scan_watchlist_podcasts: '🎙️',
   scan_library: '🔄',
   refresh_mirrored: '📂',
+  refresh_mix_recipes: '🎛️',
   sync_playlist: '🔁',
   discover_playlist: '🔍',
   discovery_completed: '🔍',

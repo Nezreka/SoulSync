@@ -51,12 +51,12 @@
 }
 
 .alphabet button:hover {
-  background: var(--white-a06);
+  background: var(--elev-a06);
   color: var(--text-1);
 }
 
 .alphabet button.letterActive {
-  background: var(--white-a14);
+  background: var(--elev-a14);
   color: var(--text-1);
   font-weight: 750;
 }
@@ -106,10 +106,10 @@
   max-height: min(78vh, 720px);
   overflow-y: auto;
   padding: 18px;
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   border-radius: var(--radius-lg);
   background: var(--bg-raised);
-  box-shadow: 0 24px 60px var(--black-a60);
+  box-shadow: 0 24px 60px var(--shadow-a60);
   animation: filterIn var(--dur-fast) var(--ease-out);
 }
 
@@ -139,9 +139,9 @@
   width: 100%;
   min-width: 0;
   padding: 6px 8px;
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   border-radius: var(--radius-sm);
-  background: var(--white-a05);
+  background: var(--elev-a05);
   color: var(--text-1);
   font: inherit;
   font-variant-numeric: tabular-nums;
@@ -173,7 +173,7 @@
   gap: 2px;
   padding: 3px;
   border-radius: var(--radius-control);
-  background: var(--white-a05);
+  background: var(--elev-a05);
 }
 
 .segmented button {
@@ -192,7 +192,7 @@
 }
 
 .segmented button[aria-pressed='true'] {
-  background: var(--white-a14);
+  background: var(--elev-a14);
   color: var(--text-1);
 }
 
@@ -231,7 +231,7 @@
   width: 36px;
   height: 22px;
   border-radius: var(--radius-pill);
-  background: var(--white-a14);
+  background: var(--elev-a14);
   transition: background var(--dur-fast) ease;
 }
 
@@ -330,7 +330,7 @@
 .cardPlay {
   width: 26px;
   height: 26px;
-  border: 1px solid var(--white-a25);
+  border: 1px solid var(--line-a25);
   border-radius: var(--radius-pill);
   background: var(--black-a55);
   color: inherit;
@@ -357,7 +357,7 @@
   height: 18px;
   padding: 0 2px;
   border-radius: var(--radius-xs);
-  background: var(--white-a07);
+  background: var(--elev-a07);
   color: inherit;
   font-size: 9px;
   font-weight: 700;

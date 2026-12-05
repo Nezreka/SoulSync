@@ -133,6 +133,7 @@ describe('Tags and artwork, and Import', () => {
     cards();
     fireEvent.click(input('lrclib-enabled'));
     fireEvent.click(input('lrclib-cache-player'));
+    fireEvent.click(input('whisper-lyrics-enabled'));
     fireEvent.click(input('replaygain-enabled'));
     fireEvent.change(input('duration-tolerance-seconds'), { target: { value: 'x' } });
     fireEvent.click(input('embed-qobuz'));
@@ -147,6 +148,7 @@ describe('Tags and artwork, and Import', () => {
       metadata_enhancement: {
         lrclib_enabled: false,
         lrclib_cache_player: false,
+        whisper_lyrics_enabled: true,
         'tags.quality_tag': false,
       },
       post_processing: { replaygain_enabled: true, duration_tolerance_seconds: 0 },
@@ -161,6 +163,21 @@ describe('Tags and artwork, and Import', () => {
       client_id: 'abc',
       tags: { track_id: true, artist_id: false },
     });
+  });
+
+  // #2408: the background loudness check can be turned off, and stays
+  // reachable with post-processing off (it isn't a download step)
+  it('the loudness check has its own switch, on until turned off', async () => {
+    act(() => store.hydrate({ metadata_enhancement: { enabled: false } }));
+    cards();
+    const sw = input('loudness-measure-missing');
+    expect(sw.checked).toBe(true);
+    expect(sw.closest('[hidden]')).toBeNull();
+    fireEvent.click(sw);
+    await waitFor(() => expect(store.hasPending()).toBe(false));
+    expect(saved().loudness).toEqual({ measure_missing: false });
+    act(() => store.hydrate({ loudness: { measure_missing: false } }));
+    expect(input('loudness-measure-missing').checked).toBe(false);
   });
 
   it('the art sources: saved first, connected ones after; moves and switches save the order', async () => {

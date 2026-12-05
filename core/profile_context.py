@@ -136,6 +136,17 @@ def is_admin_profile(profile_id, *, database=None) -> bool:
         return False
 
 
+def all_profiles() -> list:
+    """every profile row (id, name, avatar...), for code outside the music side
+    that names who did something. empty when the profiles db can't be read"""
+    try:
+        from database.music_database import get_database
+        db = get_database()
+        return list(db.get_all_profiles() or []) if db and hasattr(db, "get_all_profiles") else []
+    except Exception:  # noqa: BLE001 - a name is a nicety, never a failure
+        return []
+
+
 def is_admin_request() -> bool:
     """Is the current request from an admin profile?
 
@@ -151,6 +162,17 @@ def is_admin_request() -> bool:
     from flask import g, has_request_context, session
 
     if has_request_context():
+        # a help link's token (core/help/triage.py): its gate already held
+        # the request to a GET under /api/help/, so admin here means that
+        if g.get('help_link_auth'):
+            return True
+        # a per-profile api key has no session: its gate (web_server.
+        # _profile_key_gate) already said whether it acts as an admin
+        try:
+            if getattr(g, 'profile_key', None) is not None:
+                return bool(getattr(g, 'is_admin', False))
+        except RuntimeError:
+            pass
         try:
             from core.settings import config_manager
             req_login = bool(config_manager.get('security.require_login', False)) if config_manager else False

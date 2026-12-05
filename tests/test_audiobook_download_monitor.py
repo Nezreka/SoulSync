@@ -1427,3 +1427,22 @@ def test_a_torrent_import_keeps_its_files_to_seed(db, tmp_path):
     _import_soulseek(db, seeding)
 
     assert seeding.exists()
+
+
+def test_the_usenet_cleanup_call_fits_the_helper_2415():
+    """the monitor's remove_imported_job call binds to the helper's real
+    signature (it passed the adapter first once, threw, and the except hid
+    it: audiobook usenet cleanup never ran)"""
+    import ast
+    import inspect
+
+    import core.audiobook_download_monitor as module
+    from core.usenet_cleanup import remove_imported_job
+
+    sig = inspect.signature(remove_imported_job)
+    calls = [n for n in ast.walk(ast.parse(inspect.getsource(module)))
+             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+             and n.func.attr == "remove_imported_job"]
+    assert calls
+    for call in calls:
+        sig.bind(*[object()] * len(call.args), **{k.arg: object() for k in call.keywords})

@@ -540,6 +540,9 @@ from core.download_plugins.base import DownloadSourcePlugin
 
 _JS_RUNTIME_WARNED = False
 
+# how long a found ffmpeg is trusted before _check_ffmpeg looks again
+_FFMPEG_FOUND_TTL_S = 300.0
+
 
 def _warn_if_no_js_runtime():
     """One-time startup check: YouTube gates downloadable formats behind JS
@@ -1038,6 +1041,20 @@ class YouTubeClient(DownloadSourcePlugin):
 
     def _check_ffmpeg(self) -> bool:
         """Check if ffmpeg is available (system PATH or auto-download to tools folder)"""
+        # is_configured() lands here, and the settings page, the download
+        # source status and every hybrid check ask that: shutil.which walks
+        # PATH x PATHEXT on windows (about 200 stats), which was most of what
+        # GET /api/settings spent. a positive answer holds for a while; a
+        # missing ffmpeg is always looked for again.
+        found_at = getattr(self, '_ffmpeg_found_at', 0.0)
+        if found_at and time.monotonic() - found_at < _FFMPEG_FOUND_TTL_S:
+            return True
+        found = self._check_ffmpeg_uncached()
+        if found:
+            self._ffmpeg_found_at = time.monotonic()
+        return found
+
+    def _check_ffmpeg_uncached(self) -> bool:
         import shutil
         import urllib.request
         import zipfile
@@ -2021,6 +2038,13 @@ class YouTubeClient(DownloadSourcePlugin):
         if not config_manager.get('download_source.youtube_album_bundle', False):
             result['error'] = 'YouTube album download is not enabled'
             return result
+        # a whole album streams track after track. with a download cooldown
+        # on YouTube (#2414) the album goes one track at a time instead, each
+        # start paced by the cooldown
+        from core.downloads.source_cooldown import interval_seconds
+        if interval_seconds('youtube') > 0:
+            result['error'] = 'YouTube has a download cooldown, fetching the album track by track'
+            return result
 
         def _emit(state: str, **extra) -> None:
             if progress_callback:
@@ -2476,42 +2500,3 @@ class YouTubeClient(DownloadSourcePlugin):
             logger.debug("   lyrics_client not available - skipping lyrics")
         except Exception as e:
             logger.warning(f"   Could not create lyrics file: {e}")
-
-    def search_and_download_best(self, spotify_track: SpotifyTrack, min_confidence: float = 0.58) -> Optional[str]:
-        """
-        Complete flow: search, find best match, download (mirrors soulseek flow).
-        Uses production threshold of 0.58 for parity with Soulseek matching.
-
-        Args:
-            spotify_track: Spotify track to download
-            min_confidence: Minimum confidence threshold (default: 0.58, same as production)
-
-        Returns:
-            Path to downloaded file, or None if failed
-        """
-        logger.info(f"Starting YouTube download flow for: {spotify_track.name} by {spotify_track.artists[0]}")
-
-        # Generate search query
-        query = f"{spotify_track.artists[0]} {spotify_track.name}"
-
-        # Search YouTube
-        results = self.search(query, max_results=10)
-
-        if not results:
-            logger.error(f"No YouTube results found for query: {query}")
-            return None
-
-        # Find best matches
-        matches = self.find_best_matches(spotify_track, results, min_confidence=min_confidence)
-
-        if not matches:
-            logger.error(f"No matches above {min_confidence} confidence threshold")
-            return None
-
-        # Try downloading best match
-        best_match = matches[0]
-        logger.info(f"Best match: {best_match.title} (confidence: {best_match.confidence:.2f})")
-
-        downloaded_file = self.download(best_match, spotify_track)
-
-        return downloaded_file

@@ -38,6 +38,8 @@ The \`Authorization: Bearer <key>\` header is preferred — a key in the query s
 
 **What a key can do.** A key has a \`scope\`. An **admin** key (the default) acts with **admin rights** on every key-authenticated request. A **read** key can only \`GET\` (and \`HEAD\`/\`OPTIONS\`) under \`/api/v1\`, and not the sensitive routes: \`/api/v1/settings\`, \`/api/v1/api-keys\`, \`/api/v1/api-keys-internal\`, \`/api/v1/profiles\` and \`/api/v1/video/calendar\`. Every other request with a read key, on any path, gets \`403 INSUFFICIENT_SCOPE\`. Use a read key for dashboards and widgets, for example a Homepage stats widget on \`/api/v1/library/stats\`. Keys created before scopes existed have no \`scope\` and stay admin; a scope the server does not recognise is treated as read. A read key acts as the first profile, so it sees that profile's wishlist and watchlist. Treat keys like passwords: store them in a secrets manager, never commit them to git, and rotate immediately if one leaks. An older SoulSync build run against the same config ignores \`scope\` and treats every key as admin, so revoke read keys before going back.
 
+**Your own keys.** Any profile can also have keys that act as that profile, from My Account (members once the admin allows it). They start with \`spk_\`, only work in a header, and are never more than the profile: **read**, **playback**, **requests**, or **admin** for an admin. A member's key reaches the routes the paired apps use, never \`/api/v1\`. Making any key asks you to confirm it's you first. See Support/API.md for the details.
+
 **Key metadata.** Each stored key records a \`label\`, a \`scope\`, a visible \`key_prefix\` (\`sk_\` plus the first 8 characters of the raw key), \`created_at\`, and \`last_used_at\`. \`last_used_at\` is refreshed on every authenticated request (persisted to disk at most once every 15 minutes per key, so heavy polling does not rewrite the config file constantly).
 
 **Rate limiting.** The whole \`/api/v1\` blueprint is rate-limited (Flask-Limiter). A request with a valid API key gets 600 requests per minute, counted per key. A request with no key or an invalid key gets 60 per minute per client IP — a bogus key never earns the bigger bucket. Exceeding the limit returns \`429\` with code \`RATE_LIMITED\`.
@@ -5065,7 +5067,7 @@ Every emit below is server → client, pushed from a background thread — none 
 | \`logs:live\` | S→C | \`{lines, source}\` | Live log lines — admin only, subscribe with \`logs:subscribe\` first. |
 | \`lastfm:import-progress\` | S→C | import state | Last.fm history import progress (per profile). |
 | \`listenbrainz:import-progress\` | S→C | import state | ListenBrainz import progress (per profile). |
-| \`rate-monitor:update\` | S→C | per-service rate limits | Admins only. API rate-monitor tick. |
+| \`rate-monitor:update\` | S→C | per-service rate limits | Admins only. API rate-monitor tick. Each gauge's entry carries its \`outage\` pause, and \`outages\` lists every service's (\`GET /api/rate-monitor/outages\`, resume one with \`POST /api/rate-monitor/outages/<service>/resume\`). The Tasks view reads \`GET /api/system/tasks\`. |
 | \`chat:room_message\` | S→C | \`{room, messages}\` | New Soulseek chat messages (last 20 decoded). |
 | \`chat:room_protocol\` | S→C | \`{room, events}\` | Soulseek chat protocol events (last 40). |
 | \`chat:unread\` | S→C | \`{pms, users, grew}\` | PM unread count changed. |

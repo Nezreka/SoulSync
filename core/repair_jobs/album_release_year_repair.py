@@ -237,14 +237,18 @@ def read_file_year_tags(file_path: str) -> Dict[str, Optional[str]]:
             day = audio.get('\xa9day')
             if day:
                 res['date'] = str(day[0])
-            orig = audio.get('----:com.apple.iTunes:originaldate')
-            if orig:
-                val = orig[0]
-                res['original_date'] = val.decode('utf-8') if isinstance(val, bytes) else str(val)
-            orig_yr = audio.get('----:com.apple.iTunes:originalyear')
-            if orig_yr:
-                val = orig_yr[0]
-                res['original_year'] = val.decode('utf-8') if isinstance(val, bytes) else str(val)
+            for mp4_orig_key in ('----:com.apple.iTunes:ORIGINALDATE', '----:com.apple.iTunes:originaldate'):
+                orig = audio.get(mp4_orig_key)
+                if orig:
+                    val = orig[0]
+                    res['original_date'] = val.decode('utf-8') if isinstance(val, bytes) else str(val)
+                    break
+            for mp4_yr_key in ('----:com.apple.iTunes:ORIGINALYEAR', '----:com.apple.iTunes:originalyear'):
+                orig_yr = audio.get(mp4_yr_key)
+                if orig_yr:
+                    val = orig_yr[0]
+                    res['original_year'] = val.decode('utf-8') if isinstance(val, bytes) else str(val)
+                    break
 
     except Exception as e:
         logger.debug("Failed to read year tags from %s: %s", file_path, e)
@@ -312,8 +316,8 @@ def write_release_year_tags(
         # MP4 tags
         elif hasattr(symbols, 'MP4') and isinstance(audio, symbols.MP4):
             if write_original:
-                audio['----:com.apple.iTunes:originaldate'] = [symbols.MP4FreeForm(orig_date.encode('utf-8'))]
-                audio['----:com.apple.iTunes:originalyear'] = [symbols.MP4FreeForm(orig_year.encode('utf-8'))]
+                audio['----:com.apple.iTunes:ORIGINALDATE'] = [symbols.MP4FreeForm(orig_date.encode('utf-8'))]
+                audio['----:com.apple.iTunes:ORIGINALYEAR'] = [symbols.MP4FreeForm(orig_year.encode('utf-8'))]
             if update_date_tag:
                 audio['\xa9day'] = [full_date]
 
@@ -485,16 +489,33 @@ def apply_album_year_fix(
         else:
             result['errors'] += 1
 
-    # 2. Update the album's year in the catalogue
+    # 2. Update the album's year and release_date in the catalogue
     if db:
         try:
+            full_db_date = canonical_date if (canonical_date and len(str(canonical_date)) >= 4) else str(year_int)
             with closing(db._get_connection()) as conn:
-                conn.execute(
-                    "UPDATE lib2_albums SET year = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                    (year_int, album_id),
-                )
+                cols = {r[1] for r in conn.execute("PRAGMA table_info(lib2_albums)").fetchall()}
+                if 'release_date' in cols:
+                    # Never downgrade an existing more-precise same-year YYYY-MM-DD release_date
+                    row = conn.execute("SELECT release_date FROM lib2_albums WHERE id = ?", (album_id,)).fetchone()
+                    existing_rd = str(row['release_date'] or '').strip() if row else ''
+                    if (
+                        existing_rd
+                        and extract_year(existing_rd) == str(year_int)
+                        and len(existing_rd) > len(full_db_date)
+                    ):
+                        full_db_date = existing_rd
+                    conn.execute(
+                        "UPDATE lib2_albums SET year = ?, release_date = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        (year_int, full_db_date, album_id),
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE lib2_albums SET year = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        (year_int, album_id),
+                    )
                 conn.commit()
-            result['changes'].append(f"Updated the album year to {year_int}")
+            result['changes'].append(f"Updated the album date to {full_db_date}")
         except Exception as e:
             logger.error("Failed to update database year for album %s: %s", album_id, e)
             result['errors'] += 1
@@ -835,10 +856,41 @@ def resolve_canonical_album_year(
                 for r in (search_results or []) if isinstance(r, dict)
             } - {None}
             if len(same_titled_groups) > 1 and prefer_original_year:
-                # several albums answer to this title. the first hit is a
-                # coin toss, let the tracks decide or don't guess
+                # several releases answer to this title. let the tracks decide first.
                 found = release_group_holding_tracks(mb_client, album_title, artist_name, track_titles)
-                return _cache_and_return(_from_track_group(found) if found else None)
+                if found:
+                    return _cache_and_return(_from_track_group(found))
+                # For 1-track singles sharing a title with an album (#2426), disambiguate
+                # when exactly one matching release group has primary-type 'Single'.
+                if track_count == 1:
+                    single_hits = [
+                        r for r in (search_results or [])
+                        if isinstance(r, dict)
+                        and str((r.get('release-group') or {}).get('primary-type') or '').lower() == 'single'
+                    ]
+                    single_groups = {
+                        (r.get('release-group') or {}).get('id') for r in single_hits
+                    } - {None}
+                    if len(single_groups) == 1:
+                        best = single_hits[0]
+                        rg = best.get('release-group') or {}
+                        rg_date = rg.get('first-release-date')
+                        rel_date = best.get('date')
+                        if prefer_original_year and not rg_date and best.get('id'):
+                            try:
+                                full_rel = mb_client.get_release(best['id'], includes=['release-groups'])
+                                if full_rel:
+                                    rg = full_rel.get('release-group') or rg
+                                    rg_date = rg.get('first-release-date')
+                                    rel_date = full_rel.get('date') or rel_date
+                            except Exception as e:
+                                logger.debug("Failed fetching full release details for single hit: %s", e)
+                        chosen_date = (rg_date if prefer_original_year and rg_date else (rel_date or rg_date))
+                        year = extract_year(chosen_date)
+                        _note_group_types(rg)
+                        if year:
+                            return _cache_and_return((year, chosen_date, best.get('id'), rg.get('id')))
+                return _cache_and_return(None)
             if search_results:
                 best = search_results[0]
                 rg = best.get('release-group') or {}
@@ -886,6 +938,7 @@ def release_group_is_compilation(mb_client: Any, rg_mbid: Optional[str],
 @register_job
 class AlbumReleaseYearRepairJob(RepairJob):
     job_id = 'album_release_year_repair'
+    outage_services = ('musicbrainz',)
     display_name = 'Album Release Year Alignment'
     description = 'Aligns album and track release years to canonical release dates and corrects folder years'
     help_text = (
@@ -981,7 +1034,7 @@ class AlbumReleaseYearRepairJob(RepairJob):
             for idx, al in enumerate(albums):
                 if context.check_stop():
                     break
-                if idx % 10 == 0 and context.wait_if_paused():
+                if (idx % 10 == 0 or context.waiting_on_outage()) and context.wait_if_paused():
                     break
 
                 result.scanned += 1
@@ -1096,12 +1149,15 @@ class AlbumReleaseYearRepairJob(RepairJob):
                     file_year = (extract_year(tag_meta.get('date') or tag_meta.get('year'))
                                  if update_date_tag else None)
 
-                # Check discrepancies
-                missing_original = bool(not tag_meta.get('original_date') and canonical_date)
+                # Check discrepancies (including missing DATE or ORIGINALDATE, #2426)
+                existing_date = str(tag_meta.get('date') or '').strip()
+                existing_orig = str(tag_meta.get('original_date') or '').strip()
+                missing_original = bool(not existing_orig and canonical_date)
+                missing_date = bool(update_date_tag and not existing_date and canonical_date)
                 year_discrepancy = bool(
                     (db_year and db_year != canonical_year)
                     or (file_year and file_year != canonical_year)
-                    or (tracks_to_retag if per_track else missing_original)
+                    or (tracks_to_retag if per_track else (missing_original or missing_date))
                 )
 
                 if not year_discrepancy and not needs_folder_rename:
@@ -1113,6 +1169,8 @@ class AlbumReleaseYearRepairJob(RepairJob):
                     desc_parts = [f"Year {canonical_year} is right"]
                     if not per_track and missing_original:
                         desc_parts.append("the files have no original date tag yet")
+                    if not per_track and missing_date:
+                        desc_parts.append("the files have no DATE tag yet")
                 else:
                     desc_parts = [f"Current year: {current_display_year} → Canonical: {canonical_year}"]
                 if own_years:

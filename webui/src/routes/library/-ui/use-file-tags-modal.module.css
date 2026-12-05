@@ -32,9 +32,9 @@
   overflow-y: auto;
   flex-direction: column;
   max-height: 46vh;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-lg);
-  background: var(--white-a03);
+  background: var(--elev-a03);
 }
 
 .row {
@@ -45,7 +45,7 @@
 }
 
 .row + .row {
-  border-top: 1px solid var(--white-a06);
+  border-top: 1px solid var(--line-a06);
 }
 
 .name {
@@ -79,7 +79,7 @@
 }
 
 .move {
-  color: rgb(var(--accent-light-rgb));
+  color: var(--accent-light-ink);
 }
 
 .note {
@@ -105,9 +105,9 @@
 .held {
   margin: 0;
   padding: 10px 14px;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-lg);
-  background: var(--white-a03);
+  background: var(--elev-a03);
   color: var(--text-2);
   font-size: 13px;
   line-height: 1.5;
@@ -117,7 +117,7 @@
   padding: 0;
   border: 0;
   background: none;
-  color: rgb(var(--accent-light-rgb));
+  color: var(--accent-light-ink);
   font: inherit;
   font-weight: 600;
   cursor: pointer;

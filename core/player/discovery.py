@@ -590,7 +590,10 @@ def _without_blocked(cards: List[Dict[str, Any]], blocked, holiday: Any = None) 
             out.append(c)
             continue
         season = None if c["key"] in _HOLIDAY_CARDS else holiday
-        kept = [t for t in tracks if not blocked.blocks_work(t)
+        blocked.prime(t.get("artist_name") or t.get("artist") for t in tracks if isinstance(t, dict))
+        # a card made from your library keeps its genres (a block shapes suggestions)
+        kept = [t for t in tracks if not (blocked.blocks_work(t)
+                                          or (not c["owned"] and blocked.blocks_genre(t, work=True)))
                 and not (season is not None and season.is_holiday(t))]
         if not kept:
             continue

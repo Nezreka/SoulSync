@@ -14,14 +14,14 @@
   left: calc(var(--sidebar-w, 240px) + 24px);
   right: 24px;
   z-index: var(--z-modal);
-  background: rgba(16, 16, 24, 0.94);
+  background: rgba(var(--c16-rgb), 0.94);
   backdrop-filter: blur(28px);
   -webkit-backdrop-filter: blur(28px);
-  border: 1px solid var(--white-a14);
-  border-top: 1px solid rgba(255, 255, 255, 0.24);
+  border: 1px solid var(--line-a14);
+  border-top: 1px solid var(--line-a24);
   border-radius: var(--radius-sheet);
   box-shadow:
-    0 20px 48px var(--black-a75),
+    0 20px 48px var(--shadow-a75),
     0 0 28px rgba(var(--accent-rgb), 0.18);
   padding: 12px 24px;
   display: flex;
@@ -57,7 +57,7 @@
   border-radius: var(--radius-md);
   object-fit: cover;
   flex-shrink: 0;
-  background: var(--white-a08);
+  background: var(--elev-a08);
 }
 
 .playerTrackMeta {
@@ -70,7 +70,7 @@
 .playerTrackTitle {
   font-size: 13px;
   font-weight: 600;
-  color: #ffffff;
+  color: var(--text-1);
   margin: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -79,7 +79,7 @@
 
 .playerTrackAuthor {
   font-size: 11px;
-  color: var(--white-a55);
+  color: var(--fg-a55);
   margin: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -104,7 +104,7 @@
 .controlBtn {
   background: none;
   border: none;
-  color: var(--white-a75);
+  color: var(--fg-a75);
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -113,7 +113,7 @@
 }
 
 .controlBtn:hover {
-  color: #ffffff;
+  color: var(--text-1);
   transform: scale(1.1);
 }
 
@@ -147,7 +147,7 @@
 
 .timeLabel {
   font-size: 11px;
-  color: var(--white-a50);
+  color: var(--fg-a50);
   font-variant-numeric: tabular-nums;
   width: 40px;
 }
@@ -161,7 +161,7 @@
   height: 4px;
   -webkit-appearance: none;
   appearance: none;
-  background: var(--white-a15);
+  background: var(--elev-a15);
   border-radius: 2px;
   outline: none;
   cursor: pointer;
@@ -191,10 +191,10 @@
 }
 
 .speedToggleBtn {
-  background: var(--white-a08);
-  border: 1px solid var(--white-a12);
+  background: var(--elev-a08);
+  border: 1px solid var(--line-a12);
   border-radius: var(--radius-sm);
-  color: var(--white-a85);
+  color: var(--fg-a85);
   padding: 3px 8px;
   font-size: 11px;
   font-weight: 600;
@@ -203,8 +203,8 @@
 }
 
 .speedToggleBtn:hover {
-  background: var(--white-a15);
-  color: #ffffff;
+  background: var(--elev-a15);
+  color: var(--text-1);
 }
 
 .volumeWrapper {
@@ -214,7 +214,7 @@
 }
 
 .volumeIcon {
-  color: var(--white-a50);
+  color: var(--fg-a50);
   font-size: 13px;
   user-select: none;
 }
@@ -224,7 +224,7 @@
   height: 4px;
   -webkit-appearance: none;
   appearance: none;
-  background: var(--white-a15);
+  background: var(--elev-a15);
   border-radius: 2px;
   outline: none;
   cursor: pointer;
@@ -235,14 +235,14 @@
   width: 10px;
   height: 10px;
   border-radius: var(--radius-circle);
-  background: #ffffff;
+  background: var(--elev-a100);
   cursor: pointer;
 }
 
 .closePlayerBtn {
   background: none;
   border: none;
-  color: var(--white-a40);
+  color: var(--fg-a40);
   cursor: pointer;
   font-size: 18px;
   display: flex;
@@ -251,5 +251,5 @@
 }
 
 .closePlayerBtn:hover {
-  color: #ffffff;
+  color: var(--text-1);
 }

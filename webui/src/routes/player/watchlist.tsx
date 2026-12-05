@@ -5,6 +5,7 @@ import { useMemo } from 'react';
 import type { RailCard } from './-lib/rails';
 import type { WatchlistItem, WatchlistKind } from './-player.api';
 
+import { withWatched } from './-lib/rails';
 import { sortKey } from './-lib/video';
 import { videoCatalogQuery } from './-player.api';
 import { CardGrid, Empty, PageTitle, Tabs, useViewMode, ViewToggle, styles as s } from './-ui/kit';
@@ -52,7 +53,12 @@ function WatchlistPage() {
     if (sort === 'title')
       picked.sort((a, b) => sortKey(a.card.title).localeCompare(sortKey(b.card.title)));
     return {
-      cards: picked.map((x) => ({ ...x.card, key: `${x.item.item_type}:${x.item.item_id}` })),
+      // a saved youtube video you started draws its bar like the movies do
+      cards: withWatched(
+        picked.map((x) => ({ ...x.card, key: `${x.item.item_type}:${x.item.item_id}` })),
+        undefined,
+        catalog.data?.progress,
+      ),
       counts,
       hidden: catalog.data ? watchlist.items.length - all.length : 0,
     };

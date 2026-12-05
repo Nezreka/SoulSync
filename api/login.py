@@ -15,7 +15,7 @@ the limiter dropped its underscore on the way over.
 import threading
 import time
 
-from flask import Blueprint, jsonify, redirect, request, session
+from flask import Blueprint, g, jsonify, redirect, request, session
 
 from core.security.rate_limit import TargetedLimiter
 from utils.logging_config import get_logger
@@ -66,6 +66,11 @@ def _complete_sign_in(database, profile_id):
     session['device_owner'] = profile_id
     # A fresh login also clears any stale launch-PIN flag.
     session.pop('launch_pin_verified', None)
+    # a step-up proof was for whoever was here before, and a sign-in this way
+    # isn't a proxy session (the proxy hook marks its own after this)
+    from core.security import step_up
+    step_up.forget(session)
+    session.pop('proxy_user', None)
 
 
 bp = Blueprint('login', __name__)
@@ -420,6 +425,8 @@ def oidc_signin_callback():
         if not pending:
             return _oidc_done('Sign-in expired. Open the invite link again.')
         return _finish_invite(flow, pending)
+    if mode == oidc_signin.REAUTH:
+        return _finish_reauth(flow)
     settings, account, tokens, claims, error = _provider_account(flow)
     if error:
         return _oidc_done(error, mode)
@@ -530,6 +537,8 @@ def _finish_invite(flow, pending):
 def auth_logout():
     """Log out — clears the authenticated session."""
     try:
+        # where the browser goes next, read before the session is emptied
+        logout_url = _logout_url()
         if session.get('device_id') and session.get('profile_id'):
             get_database().revoke_profile_device(session['profile_id'], session['device_id'])
             # drop the in-process live cache too (the admin revoke endpoint
@@ -544,9 +553,269 @@ def auth_logout():
         session.pop('device_id', None)
         session.pop('device_owner', None)
         session.pop('launch_pin_verified', None)
-        return jsonify({'success': True})
+        session.pop('proxy_user', None)
+        from core.security import step_up
+        step_up.forget(session)
+        out = {'success': True}
+        if logout_url:
+            out['logout_url'] = logout_url
+        return jsonify(out)
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
+
+
+def _app_root_url(settings=None):
+    """this app's root as an absolute url, for the provider to send the
+    browser back to after signing out. from the pinned callback when there is
+    one (proxies that hide the public host), else like the callback is built"""
+    from core.security.oidc_signin import callback_uri
+    pinned = (getattr(settings, 'redirect_uri', '') or '').strip()
+    if pinned.endswith(OIDC_CALLBACK_PATH):
+        return pinned[:-len(OIDC_CALLBACK_PATH)] + '/'
+    return callback_uri('', request.url_root, request.headers.get('X-Forwarded-Proto', ''), '/')
+
+
+def _logout_url():
+    """where signing out sends the browser after soulsync: the auth proxy's
+    sign-out page for a session the proxy signed in (else the proxy signs it
+    straight back in), or the oidc provider's end_session_endpoint for a
+    session that signed in with oidc. None for neither"""
+    from core.security import proxy_signin
+    if session.get('proxy_user') and config_manager:
+        url = proxy_signin.logout_url(config_manager.get)
+        if url:
+            return url
+    device_id = session.get('device_id')
+    if not device_id:
+        return None
+    try:
+        from core.security import oidc_signin
+        settings = oidc_signin.read_settings(config_manager)
+        if settings is None or not settings.logout_at_provider:
+            return None
+        database = get_database()
+        row = database.get_profile_device_oidc(device_id)
+        if not row or not row.get('identity') or row.get('revoked'):
+            return None
+        id_token = database.get_profile_device_id_token(device_id)
+        if not id_token:
+            return None
+        doc = oidc_signin.discover(settings.issuer)
+        return oidc_signin.end_session_url(settings, doc, id_token, _app_root_url(settings))
+    except Exception as e:  # noqa: BLE001 - sign out here anyway
+        logger.info("OIDC sign-out at the provider skipped: %s", e)
+        return None
+
+
+# -- step-up (core/security/step_up.py) --
+
+# wrong passwords and pins at the step-up prompt count against the same
+# per-ip limits as sign-in, under their own name per profile
+reauth_limiter = TargetedLimiter(max_attempts=10, window_seconds=300)
+
+
+def _session_profile():
+    from core.profile_context import get_current_profile_id
+    pid = get_current_profile_id()
+    if pid is None:
+        return None
+    return get_database().get_profile(int(pid))
+
+
+@bp.route('/api/auth/reauth', methods=['GET'])
+@public
+def reauth_status():
+    """does this session need to confirm it's you, how, and for how long the
+    last confirm still counts"""
+    from core.security import step_up
+    profile = _session_profile()
+    minutes = step_up.window_minutes(config_manager.get if config_manager else None)
+    if not profile:
+        return jsonify({'success': True, 'signed_in': False, 'needed': False, 'fresh': False,
+                        'methods': [], 'minutes': minutes})
+    database = get_database()
+    needed = step_up.needs_proof(database, profile)
+    fresh = step_up.is_fresh(session, profile['id'], minutes=minutes)
+    return jsonify({'success': True, 'signed_in': True, 'needed': needed,
+                    'fresh': (not needed) or fresh,
+                    'methods': step_up.methods_for(database, profile, config_manager) if needed else [],
+                    'minutes': minutes,
+                    'expires_in': step_up.expires_in(session, profile['id'], minutes=minutes)})
+
+
+@bp.route('/api/auth/reauth', methods=['POST'])
+@public
+def reauth_confirm():
+    """{password} or {pin}: confirm it's you for the next few minutes"""
+    from core.security import step_up
+    profile = _session_profile()
+    if not profile:
+        return jsonify({'success': False, 'error': 'Sign in first.'}), 401
+    if getattr(g, 'profile_key', None) is not None or getattr(g, 'device_auth', False):
+        return jsonify({'success': False, 'error': 'Sign in first.'}), 401
+    pid = int(profile['id'])
+    database = get_database()
+    methods = step_up.methods_for(database, profile, config_manager)
+    data = request.get_json(silent=True) or {}
+    password = data.get('password') or ''
+    pin = data.get('pin') or ''
+    _ip = request.remote_addr or 'unknown'
+    _who = f'<reauth:{pid}>'
+    _now = time.time()
+    _locked, _retry_after = reauth_limiter.is_locked(_ip, _who, _now)
+    if _locked:
+        return (jsonify({'success': False, 'error': 'Too many attempts — please wait and try again'}),
+                429, {'Retry-After': str(_retry_after)})
+    ok = False
+    if password and step_up.PASSWORD in methods:
+        ok = database.verify_profile_password(pid, str(password))
+    elif pin and step_up.PIN in methods:
+        # verify_profile_pin says yes to a profile with no pin, so the method
+        # list (has_pin) has to be what let this through
+        ok = bool(profile.get('has_pin')) and database.verify_profile_pin(pid, str(pin))
+    else:
+        return jsonify({'success': False, 'error': 'Use one of: ' + (', '.join(methods) or 'nothing here'),
+                        'methods': methods}), 400
+    if not ok:
+        reauth_limiter.record_failure(_ip, _who, _now)
+        return jsonify({'success': False, 'error': 'That isn\'t right.'}), 401
+    reauth_limiter.record_success(_ip, _who)
+    step_up.mark(session, pid)
+    minutes = step_up.window_minutes(config_manager.get if config_manager else None)
+    return jsonify({'success': True, 'minutes': minutes})
+
+
+@bp.route('/api/auth/oidc/reauth/start', methods=['GET'])
+@public
+def oidc_reauth_start():
+    """confirm it's you with a fresh sign-in at the provider. opened in a
+    small window; the callback shows a done page there"""
+    from core.security import oidc_signin, step_up
+    profile = _session_profile()
+    if not profile:
+        return _reauth_page('Sign in first.')
+    if step_up.OIDC not in step_up.methods_for(get_database(), profile, config_manager):
+        return _reauth_page("This profile can't confirm with OIDC.")
+    url, error = oidc_start_url(oidc_signin.REAUTH, int(profile['id']))
+    if error:
+        return _reauth_page(error)
+    return redirect(url)
+
+
+def _reauth_page(error=None):
+    """the small window's last page. the window that opened it watches
+    /api/auth/reauth and closes this itself"""
+    from markupsafe import escape
+    words = escape(error) if error else "Done. You can close this window."
+    return (f"<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+            f"<title>SoulSync</title><body style='font-family:system-ui;padding:24px'>"
+            f"<p>{words}</p>", 200 if not error else 400)
+
+
+def _finish_reauth(flow):
+    """back from a step-up sign-in at the provider: the same account as the
+    profile's link, the same profile that asked, and a real sign-in just now"""
+    from core.security import oidc_signin, step_up
+    settings, account, tokens, claims, error = _provider_account(flow)
+    if error:
+        return _reauth_page(error)
+    pid = session.get('profile_id')
+    if not flow.profile_id or pid is None or int(pid) != int(flow.profile_id):
+        return _reauth_page('Sign-in expired. Try again.')
+    try:
+        oidc_signin.check_reauth(claims, flow)
+    except oidc_signin.OidcError as e:
+        return _reauth_page(str(e))
+    if not oidc_signin.allowed_in(account, settings):
+        # out of the required group since signing in: no confirm
+        return _reauth_page("Your account isn't allowed to use SoulSync any more.")
+    linked = get_database().get_profile_by_oidc_identity(account.identity)
+    if not linked or int(linked['id']) != int(flow.profile_id):
+        return _reauth_page("That isn't the account linked to your profile.")
+    step_up.mark(session, int(flow.profile_id))
+    return _reauth_page()
+
+
+# -- sign in through an auth proxy (core/security/proxy_signin.py) --
+
+@bp.route('/api/auth/proxy', methods=['GET'])
+@public
+def proxy_status():
+    """what the auth proxy says about this browser: its username (only when
+    it comes from a trusted proxy), and whether it's linked to a profile"""
+    from core.security import proxy_signin
+    from core.security.auth_proxy import request_proxy_user
+    user = proxy_signin.clean_user(request_proxy_user(request, config_manager.get if config_manager else None))
+    if not user:
+        return jsonify({'success': True, 'active': False})
+    try:
+        linked = proxy_signin.linked_profile(get_database(), user)
+    except Exception:  # noqa: BLE001
+        linked = None
+    pid = session.get('profile_id')
+    profile = _session_profile() if pid else None
+    can_link = bool(profile and not linked and not profile.get('is_guest')
+                    and (profile.get('has_password') or profile.get('has_pin'))
+                    and not get_database().get_profile_proxy_user(int(profile['id'])))
+    proof = None
+    if profile:
+        proof = 'password' if profile.get('has_password') else ('pin' if profile.get('has_pin') else None)
+    return jsonify({'success': True, 'active': True, 'user': user, 'linked': linked is not None,
+                    'linked_to_you': bool(linked and pid and int(linked['id']) == int(pid)),
+                    'can_link': can_link, 'proof': proof})
+
+
+@bp.route('/api/auth/proxy/link', methods=['POST'])
+@public
+def proxy_link():
+    """{password} or {pin}: link the proxy's username to the profile this
+    browser is signed in as, after proving it's yours. from then on the
+    proxy signs you straight in"""
+    from core.security import proxy_signin
+    from core.security.auth_proxy import request_proxy_user
+    user = proxy_signin.clean_user(request_proxy_user(request, config_manager.get if config_manager else None))
+    if not user:
+        return jsonify({'success': False, 'error': "Your auth proxy didn't say who you are."}), 400
+    from core.security.oidc_only import is_on as _oidc_only_on
+    if _oidc_only_on(config_manager):
+        return jsonify({'success': False, 'error': 'Sign-in is OIDC only on this server.'}), 403
+    profile = _session_profile()
+    if not profile or getattr(g, 'profile_key', None) is not None or getattr(g, 'device_auth', False):
+        return jsonify({'success': False, 'error': 'Sign in first.'}), 401
+    pid = int(profile['id'])
+    if profile.get('is_guest'):
+        return jsonify({'success': False, 'error': "The Guest profile can't be linked."}), 400
+    database = get_database()
+    current = database.get_profile_proxy_user(pid)
+    if current and current != user:
+        return jsonify({'success': False, 'error': 'This profile is linked to another proxy username. '
+                        'Ask your admin.'}), 409
+    data = request.get_json(silent=True) or {}
+    password = data.get('password') or ''
+    pin = data.get('pin') or ''
+    _ip = request.remote_addr or 'unknown'
+    _who = f'<proxy-link:{pid}>'
+    _now = time.time()
+    _locked, _retry_after = reauth_limiter.is_locked(_ip, _who, _now)
+    if _locked:
+        return (jsonify({'success': False, 'error': 'Too many attempts — please wait and try again'}),
+                429, {'Retry-After': str(_retry_after)})
+    if profile.get('has_password'):
+        ok = bool(password) and database.verify_profile_password(pid, str(password))
+    elif profile.get('has_pin'):
+        ok = bool(pin) and database.verify_profile_pin(pid, str(pin))
+    else:
+        # nothing to prove it with: only an admin can link this one
+        return jsonify({'success': False, 'error': 'Set a password or PIN first, or ask your admin to link it.'}), 400
+    if not ok:
+        reauth_limiter.record_failure(_ip, _who, _now)
+        return jsonify({'success': False, 'error': 'That isn\'t right.'}), 401
+    reauth_limiter.record_success(_ip, _who)
+    result = proxy_signin.link(database, pid, user)
+    if not result.ok:
+        return jsonify({'success': False, 'error': result.error}), result.status
+    session['proxy_user'] = user
+    return jsonify({'success': True})
 
 
 @bp.route('/api/auth/recovery-question', methods=['GET'])

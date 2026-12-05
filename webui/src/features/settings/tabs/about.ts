@@ -15,7 +15,11 @@ export const ABOUT: Record<string, string> = {
   'connections/notifications': 'Where SoulSync sends a message when something happens.',
 
   'downloads/sources': 'Connect each one, tune its settings, and test them all.',
-  'downloads/behaviour': 'How downloads run, retry and reach your library.',
+  'downloads/clients': 'Set up torrent and usenet clients once, then share them.',
+  'downloads/indexers': 'Connect your indexer hub, pick trackers by name, and pace searches.',
+  'downloads/libraries':
+    'See every library setup and override clients, indexers, categories and paths.',
+  'downloads/policies': 'Rules for retries, stalls, seeding goals and cleanup after import.',
   'downloads/filtering': 'Explicit versions, size limits, a preferred version and genres.',
 
   'quality/music': 'Which music formats SoulSync takes, and when it upgrades.',
@@ -50,6 +54,7 @@ export const ABOUT: Record<string, string> = {
   'advanced/api': 'Keys that let other apps talk to SoulSync.',
   'advanced/maintenance': 'Keep the database and artwork cache tidy, and reset things.',
   'advanced/backups': 'Back up and restore every database, and download your key.',
+  'advanced/tasks': 'Everything running in the background, and the outside services it calls.',
   'advanced/activity': 'The play log, and what Now playing shows about streams.',
   'advanced/developer': 'Developer mode, preview tools and experimental features.',
   'advanced/logs': 'What the server writes to its log, and the live viewer.',

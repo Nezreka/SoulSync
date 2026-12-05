@@ -1,20 +1,23 @@
-**SoulSync 3.7.1 is out** :musical_note:
+**SoulSync 3.7.2 is out** :musical_note:
 
-**Live TV & DVR.** HDHomeRun, M3U/IPTV and XMLTV with a shared HLS relay, timeshift pause/rewind and DVR rules that record into your library.
+**Light mode and themes.** Light, dim, dark, OLED and twelve more (Nord, Catppuccin, Synthwave, Game Boy...) on every page and the player, per profile. Dark stays the default.
 
-**Transcoding & AI subtitles.** Real GPU transcoding with CPU fallback, HLS quality switching with HDR tonemapping, Trickplay previews, skip intro/recap/credits, and a Whisper subtitle queue with auto-sync and translation.
+**Ratings and reviews.** Half stars and reviews on anything the player plays, shared with your server, with spoilers blurred and a quick "how was it?" at the credits.
 
-**Music analysis.** Waveforms, BPM/key, Sweet Fades, Sonic Radio and ReplayGain levelling, plus holiday music in season (#2332) and genres that roll up to their parent (#2373).
+**The player.** Resume or Start over, Auto quality, preview thumbnails on the scrubber, richer person pages, collections as Home and Guide rows, and ALAC, AIFF, WAV and WMA songs in the browser.
 
-**Reactions & Send to.** React while you watch with animated emoji, see when others reacted on the seek bar, and send anyone a title or one moment in it with a note. Comments get reactions and replies.
+**Smart background work.** Song analysis, loudness and thumbnails run when the server is quiet and step aside while you watch.
 
-**The player.** Plex-style title pages, Play version, a Guest profile, Play on (your phone drives the TV), two-way Plex/Jellyfin Continue Watching, and auto-play next.
+**Discover, Charts and News.** Your country's charts, music news for your artists, concerts near you, Further out and a release calendar.
 
-**Player App 0.6.0.** Picture in picture, home screen widgets, Android Auto, Play on, skip intro, voice search, reactions and Send to on Android and Shield TV.
-<https://github.com/Nezreka/soulsync-mobile-app/releases/latest>
+**Remote access behind CGNAT.** Settings > Devices says why the outside can't reach you, with guided Tailscale and Cloudflare Tunnel setup.
 
-**Playlists & downloads.** Your playlist order reaches the server (#2374), rotating personalized playlists (#2351), Apple Music ID matching (#2377), pipelines for every profile (#2378), multiple download clients (#2336) and Subsonic streaming (#2341).
+**Backups, Tasks and Security.** The whole server in one backup file, every background worker in one list, confirm it's you for sensitive changes and API keys per profile.
 
-**Fixes.** Re-tag findings that close (#2381, #2383), the cleaner keeps hand-picked songs (#2382), a gated remote access port, and fixes across #2327 to #2383.
+**Downloads and requests.** One tidy Downloads page with clients and folders per library (#2415), per-source pacing (#2414), a fuller Requests page (#2416), Use a file I have and edition retags. Thanks @fuzzcrash, @Beehtrix and @SeadogsBooty.
+
+**Lyrics and music apps.** Whisper lyrics for songs with none online, and unowned songs in music app search, mixes and radio.
+
+**Fixes.** #2387 to #2441, including artist credits getting one decision (thanks @nick2000713), the music app play queue, scripts without a token on single-user installs, AcoustID keys, WAV in the browser and Deezer export.
 
 Full notes on GitHub.

@@ -15,6 +15,10 @@ Type an artist, album, or track name and results appear in a categorized dropdow
 
 With nothing typed, the page offers browse tiles (Top trending, New releases and six genres). They show what's charting on Deezer right now (its public charts, no account needed, refreshed every few hours), with a genre tile blending its Deezer genres. When Deezer is off, unreachable or has nothing for a tile (Ambient has no Deezer genre), the tile falls back to what your own metadata sources know. Everything opens in the normal result cards, so preview and download work the same.
 
+## Paste a link
+
+Paste a Spotify, Apple Music, Deezer or MusicBrainz link (or a MusicBrainz id) into the search box and SoulSync opens that exact song, album or artist on its own service. A **song.link** or **album.link** link works too: SoulSync opens that page once, reads which song or album it is, and opens it on Spotify, Apple Music or Deezer, whichever you have set up. Only the pasted link is opened, and what it says is kept for an hour.
+
 ## Result categories
 
 - **In Your Library** — matches already in your collection, marked with ownership badges
@@ -87,6 +91,18 @@ Torrent and Usenet search each Prowlarr indexer on its own, so one slow or broke
 
 > [!TIP]
 > **Hybrid mode** is recommended for most users. It tries your primary source first, then falls back through your configured priority order. Order all sources via drag-and-drop in Settings → Downloads.
+
+## Download pacing
+
+Some services watch how much an account streams. Every streaming source (Qobuz, Tidal, Deezer, HiFi, SoundCloud, YouTube) has a **Download pacing** section in its settings sheet (Settings → Downloads → Sources, the source's **Settings**): **Start at most one track every N minutes**. 0 is off, and off is the default.
+
+- A search costs nothing, and neither does a track that fails before it starts streaming. Once a stream starts, the wait stands, even if the download then fails or you cancel it.
+- **One source:** the next track waits and starts when the time is up.
+- **Hybrid:** the sources after the cooling one are tried in order. When none of them has the track, it waits for the cooling source and starts by itself when it is free. Nothing goes back to the wishlist for this.
+- **Best-quality search mode:** when the best file is on the cooling source, the track waits for it rather than taking a worse file elsewhere. A file just as good on another source is taken at once.
+- Waiting tracks start oldest first, one at a time, and keep waiting through a restart.
+- They show on the **Downloads** page as **Waiting for Qobuz, starts in 23 min**, with a cancel button. The source's sheet says **Cooling down until 14:32** and how many wait, and Settings → System → Tasks lists it under **Downloads**.
+- With pacing on for YouTube, a whole-album YouTube Music download goes track by track instead, so each start is paced.
 
 ## YouTube settings
 

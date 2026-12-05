@@ -556,6 +556,14 @@ def register_routes(bp):
                         updated += 1
                     if ep.get("overview"):
                         db.set_wishlist_episode_overview(grp["tmdb_id"], grp["season_number"], en, ep["overview"])
+                    if (ep.get("title") or ep.get("air_date")) and db.set_wishlist_episode_details(
+                            grp["tmdb_id"], grp["season_number"], en,
+                            title=ep.get("title"), air_date=ep.get("air_date")):
+                        updated += 1
+            # the show's own poster, missing on episodes an app request wished for
+            from core.video.episode_context import show_poster
+            for show_id in db.wishlist_shows_missing_poster():
+                updated += db.set_wishlist_show_poster(show_id, show_poster(show_id, engine=lambda: eng))
             return jsonify({"success": True, "updated": updated})
         except Exception:
             logger.exception("wishlist art backfill failed")

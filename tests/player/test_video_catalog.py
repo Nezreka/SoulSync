@@ -255,7 +255,6 @@ def test_collections_route_shows_only_members_the_profile_can_see(monkeypatch):
     ], "partial": False}
     monkeypatch.setattr(coll, "read", lambda db, **_kw: shelves)
     monkeypatch.setattr(player_api, "get_video_db", lambda: None)
-    player_api._collections_cache.clear()
     # movies 10 and 11 pass the cap, 12 is over it; tv isn't part of the profile
     monkeypatch.setattr(player_api, "_video_view", lambda: (True, False, False, VideoCap(movie=13)))
     monkeypatch.setattr(player_api, "_read_catalog", lambda *a: {
@@ -269,36 +268,3 @@ def test_collections_route_shows_only_members_the_profile_can_see(monkeypatch):
     app.register_blueprint(player_api.create_blueprint())
     body = app.test_client().get("/api/player/collections").get_json()
     assert [(c["name"], c["members"]) for c in body["collections"]] == [("Heists", [10, 11])]
-
-
-def test_a_partial_collections_answer_is_kept_and_completed_behind(monkeypatch):
-    """389 collections never fit the 12s budget: every answer was partial,
-    partial answers weren't cached, and every call spent the 12s again. the
-    last answer is served at once now, and a complete resolve runs behind."""
-    import threading
-
-    import api.player as player_api
-    from core.player import collections as coll
-
-    calls = []
-    done = threading.Event()
-
-    def read(db, budget_s=12.0):
-        calls.append(budget_s)
-        if budget_s == float("inf"):
-            done.set()
-            return {"collections": [{"id": 1}], "partial": False}
-        return {"collections": [], "partial": True}
-
-    monkeypatch.setattr(coll, "read", read)
-    monkeypatch.setattr(player_api, "get_video_db", lambda: None)
-    player_api._collections_cache.clear()
-    player_api._collections_refreshing.clear()
-
-    first = player_api._collections_data()
-    assert done.wait(5)
-    second = player_api._collections_data()
-    assert first["partial"] is True              # a cold start answers quickly
-    assert second == {"collections": [{"id": 1}], "partial": False}
-    # one quick read and one full one, not a 12s read per call
-    assert sorted(calls) == [3.0, float("inf")]

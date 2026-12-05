@@ -563,7 +563,7 @@ describe('Test all sources', () => {
     view();
     await act(() => model.loadChain());
     const prowlarr = () =>
-      screen.getByRole('button', { name: 'Prowlarr settings' }).parentElement!.textContent;
+      screen.getByRole('button', { name: 'Open Indexers settings' }).parentElement!.textContent;
     expect(prowlarr()).toContain('Not tested yet');
     routes['POST /api/test-connection'] = (body) =>
       (body as { service: string }).service === 'prowlarr'

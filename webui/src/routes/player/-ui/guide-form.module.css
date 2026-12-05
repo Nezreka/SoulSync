@@ -45,7 +45,7 @@
 .chip {
   height: calc(var(--u) * 2);
   padding: 0 calc(var(--u) * 0.8);
-  border: 1px solid var(--white-a12);
+  border: 1px solid var(--line-a12);
   border-radius: var(--radius-pill);
   background: none;
   color: var(--pl-text-2);
@@ -60,7 +60,7 @@
 }
 
 .chip:hover {
-  border-color: var(--white-a25);
+  border-color: var(--line-a25);
   color: var(--pl-text);
 }
 
@@ -108,7 +108,7 @@
 
 .line:hover,
 .line:focus-within {
-  background: var(--white-a05);
+  background: var(--elev-a05);
 }
 
 .line[data-hidden='true'] .lineName {
@@ -134,8 +134,8 @@
 
 .lineName:hover,
 .lineName:focus {
-  border-color: var(--white-a15);
-  background: var(--white-a04);
+  border-color: var(--line-a15);
+  background: var(--elev-a04);
   outline: none;
 }
 
@@ -161,7 +161,7 @@
 }
 
 .tool:hover:not(:disabled) {
-  background: var(--white-a10);
+  background: var(--elev-a10);
   color: var(--pl-text);
 }
 
@@ -182,7 +182,7 @@
 .tag {
   padding: calc(var(--u) * 0.1) calc(var(--u) * 0.45);
   border-radius: var(--radius-pill);
-  background: var(--white-a08);
+  background: var(--elev-a08);
   color: var(--pl-text-3);
   font-size: calc(var(--u) * 0.68);
   font-weight: 700;
@@ -205,10 +205,10 @@
   max-height: calc(var(--u) * 14);
   overflow-y: auto;
   padding: calc(var(--u) * 0.3);
-  border: 1px solid var(--white-a15);
+  border: 1px solid var(--line-a15);
   border-radius: var(--radius-md);
   background: var(--pl-panel-solid);
-  box-shadow: 0 calc(var(--u) * 0.6) calc(var(--u) * 1.6) var(--black-a60);
+  box-shadow: 0 calc(var(--u) * 0.6) calc(var(--u) * 1.6) var(--shadow-a60);
 }
 
 .foundRow {
@@ -228,5 +228,5 @@
 
 .foundRow:hover,
 .foundRow:focus-visible {
-  background: var(--white-a08);
+  background: var(--elev-a08);
 }

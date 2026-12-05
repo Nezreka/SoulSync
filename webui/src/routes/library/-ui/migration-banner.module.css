@@ -10,11 +10,11 @@
   max-width: min(720px, calc(100vw - 32px));
   padding: 10px 14px;
   border-radius: 10px;
-  background: rgba(20, 20, 24, 0.96);
+  background: rgba(var(--s20-rgb), 0.96);
   border: 1px solid rgba(var(--accent-rgb), 0.45);
-  color: var(--text-primary, #fff);
+  color: var(--text-primary, var(--text-1));
   font-size: 13px;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 28px var(--shadow-a45);
 }
 
 .failed {

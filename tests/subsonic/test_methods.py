@@ -9,7 +9,7 @@ from api import subsonic as API
 
 PINNED = {
     # system
-    "ping", "getLicense", "getOpenSubsonicExtensions", "getScanStatus", "startScan", "tokenInfo", "getUser",
+    "ping", "getLicense", "getOpenSubsonicExtensions", "getScanStatus", "startScan", "tokenInfo", "getUser", "jukeboxControl",
     "getMusicFolders", "getBookmarks", "getPodcasts", "getNewestPodcasts", "getInternetRadioStations", "getShares",
     # browsing
     "getIndexes", "getArtists", "getArtist", "getAlbum", "getSong", "getMusicDirectory", "getGenres",
@@ -20,6 +20,7 @@ PINNED = {
     "getStarred", "getStarred2", "getNowPlaying",
     # the profile's own things
     "star", "unstar", "setRating", "scrobble", "getPlayQueue", "savePlayQueue",
+    "getPlayQueueByIndex", "savePlayQueueByIndex",
     "getPlaylists", "getPlaylist", "createPlaylist", "updatePlaylist", "deletePlaylist",
     # media
     "stream", "download", "getCoverArt", "getLyrics", "getLyricsBySongId",

@@ -68,7 +68,7 @@ _POLICY_DATA_KEYS = {
     'track_number': 'track_number', 'disc_number': 'disc_number',
     'total_tracks': 'track_count', 'total_discs': 'total_discs',
     'bpm': 'bpm', 'style': 'style', 'mood': 'mood', 'copyright': 'copyright',
-    'isrc': 'isrc', 'lyrics': 'lyrics',
+    'isrc': 'isrc', 'lyrics': 'lyrics', 'artists': 'artists_list',
 }
 
 
@@ -134,33 +134,15 @@ def scan_finding_options(details: Dict[str, Any], *, fill_only: bool = False) ->
     return retag_options({'fields': fields, 'cover_art': 'fill_missing', 'lyrics': 'skip'})
 
 
-def keeps_various_artists(file_value: Any, db_data: Dict[str, Any]) -> bool:
-    """the file says Various Artists and the library files the track under its
-    own performer: a compilation the old wishlist add split over its
-    performers. the file is right, so it is never offered the performer."""
-    from core.imports.compilation import is_various_artists_name
-    album_artist = db_data.get('artist_name')
-    if not is_various_artists_name(file_value) or not album_artist:
-        return False
-    if is_various_artists_name(album_artist):
-        return False
-    try:
-        from core.tag_writer import _artist_name_set
-        return bool(_artist_name_set(album_artist)
-                    & _artist_name_set(db_data.get('track_artist') or ''))
-    except Exception:  # noqa: BLE001 - unsure: the file keeps its tag
-        return True
-
-
 def _policy_diff(file_tags, db_data, options):
     from core.tag_writer import build_tag_diff
     selected = options.get('fields')
     diff = build_tag_diff(file_tags, db_data)
     for item in diff:
         key = item['file_key']
-        if key == 'album_artist' and keeps_various_artists(item.get('file_value'), db_data):
-            item['changed'] = False
-        elif selected is not None and key not in selected and _POLICY_DATA_KEYS.get(key) not in selected:
+        # the ARTISTS list belongs to the artist field
+        chosen = 'artist' if key == 'artists' else key
+        if selected is not None and chosen not in selected and _POLICY_DATA_KEYS.get(chosen) not in selected:
             item['changed'] = False
         elif key == 'cover_art':
             item['changed'] = (options['cover_art'] != 'skip' and bool(db_data.get('thumb_url'))
@@ -425,7 +407,8 @@ def _apply_overrides(conn, row: Any, data: Dict[str, Any]) -> Dict[str, str]:
     return manual
 
 
-def _performers(artists: List[str], album_artist: Any, own_artist: Any) -> List[str]:
+def _performers(artists: List[str], album_artist: Any, own_artist: Any,
+                source_album_artist: Any = None) -> List[str]:
     """the credits that belong in the ARTIST tag.
 
     the upgrade import credits every track to its album artist as well as to
@@ -439,6 +422,11 @@ def _performers(artists: List[str], album_artist: Any, own_artist: Any) -> List[
         return artists
     try:
         from core.tag_writer import _artist_name_set
+        # Membership comes from the catalogue's source credit; a manual
+        # display-name override must not turn the album performer into an
+        # unrelated curator and remove them from ARTIST/ARTISTS.
+        if source_album_artist and _artist_name_set(source_album_artist) & _artist_name_set(own_artist):
+            return artists
         album_names = _artist_name_set(album_artist)
         if not album_names or album_names & _artist_name_set(own_artist):
             return artists
@@ -476,7 +464,7 @@ def _db_data_for_row(conn, row: Any) -> Dict[str, Any]:
     album_artist_name = effective_artist_name(
         conn, row["album_artist_id"], row["album_artist_name"])
     own_artist = row["own_artist"] if "own_artist" in row.keys() else None
-    artists = _performers(artists, album_artist_name, own_artist)
+    artists = _performers(artists, album_artist_name, own_artist, row['album_artist_name'])
     track_artist = _artist_joiner().join(artists) if artists else (album_artist_name or "")
     data: Dict[str, Any] = {
         "title": row["title"],
@@ -935,8 +923,11 @@ def _change_record(file, diff, written, before, after, cover):
             new = written[key]
         if isinstance(new, (list, tuple)):
             new = ', '.join(str(v) for v in new)
-        rows.append({'key': key, 'label': item.get('field') or key,
-                     'before': item.get('file_value') or '', 'after': str(new)})
+        row = {'key': key, 'label': item.get('field') or key,
+               'before': item.get('file_value') or '', 'after': str(new)}
+        if key == 'artists':
+            row['before_values'] = before.get(key) or None
+        rows.append(row)
     return {'file_id': file['id'], 'path': file['path'], 'fields': rows,
             'cover': ('replaced' if before.get('has_cover_art') else 'added') if cover else None}
 
@@ -955,6 +946,12 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
     changes = stats.setdefault('changes', []) if record_changes else None
     selected = set(file_ids) if file_ids is not None else None
     covers = {}
+    # #2408: with "Apply ReplayGain tags" on, a file the loudness check
+    # measured gets that ReplayGain too. never over what the file has
+    from core.library2 import loudness_worker as loud
+    from core.metadata.common import get_config_manager
+    fill_replaygain = loud.writes_on(get_config_manager())
+    rg_keys = None
     from core.library2 import locks
     with closing(database._get_connection()) as conn:
         rows = track_contexts(conn, track_ids, lyrics=policy['lyrics'] == 'fetch')
@@ -995,7 +992,16 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                         keys = hand_tagged_path_keys(database)
                         if is_hand_tagged_path(file['path'], keys) or is_hand_tagged_path(path, keys):
                             stats['skipped'] += 1
+                            # counted apart, like a lock: a caller can say why
+                            stats['hand_tagged'] = stats.get('hand_tagged', 0) + 1
                             continue
+                    rg_written = False
+                    if fill_replaygain:
+                        if rg_keys is None:
+                            rg_keys = hand_tagged_path_keys(database)
+                        rg_written = loud.write_stored(database, file['id'], row['id'], file['path'],
+                                                       local=path, keys=rg_keys)
+                        stats['replaygain'] = stats.get('replaygain', 0) + int(rg_written)
                     tags = read_tag_snapshot(path)
                     if tags.get('error') and not legacy:
                         raise ValueError(tags['error'])
@@ -1021,7 +1027,7 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                     if legacy:
                         if not legacy_changed and not cover and index == 0:
                             _persist_file_tags(database, file['id'], tags)
-                            stats['skipped'] += 1
+                            stats['written' if rg_written else 'skipped'] += 1
                             continue
                         result = write_tags_to_file(path, data, embed_cover=bool(cover), cover_data=cover)
                         if result.get('success'):
@@ -1052,11 +1058,9 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                             value = value or data.get('artist_name')
                         if value is not None:
                             fields[key] = value
-                    if 'artist' in fields and data.get('artists_list') and _multi_artist_write_enabled():
-                        fields['artists'] = data['artists_list']
                     if not fields and not cover:
                         _persist_file_tags(database, file['id'], tags)
-                        stats['skipped'] += 1
+                        stats['written' if rg_written else 'skipped'] += 1
                         continue
                     result = write_tag_fields(path, fields, cover_data=cover)
                     if not result.get('success'):
@@ -1117,7 +1121,24 @@ def write_tags(database, track_ids: List[int], *, embed_cover: bool = True,
                               record_changes=record_changes)
 
 
+def write_approved(database, track_ids: List[int], fields: List[str], *,
+                   file_ids=None, cover: bool = False) -> Dict[str, Any]:
+    """the file write a finding the user approved asks for: exactly
+    ``fields``, the catalogue's effective values (overrides win), through
+    this writer's own rules (hand-tagged files, album locks, the library path
+    resolver). a healer calls this instead of a tag codec of its own when the
+    user said the file changes now; a heal nobody asked about goes through
+    ``RepairWorker.request_projection`` and this job's own settings.
+    ``cover`` embeds the album's cover where the file has none."""
+    fields = list(fields) + (['cover_art'] if cover else [])
+    return write_tags(database, list(track_ids), embed_cover=cover, file_ids=file_ids,
+                      protect_hand_tagged=True,
+                      options={'fields': fields, 'cover_art': 'fill_missing' if cover else 'skip',
+                               'lyrics': 'skip'})
+
+
 __all__ = [
+    "write_approved",
     "tag_preview",
     "track_contexts",
     "write_tags",

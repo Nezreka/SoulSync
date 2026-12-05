@@ -50,13 +50,13 @@ describe('fading scrollbar — the style.css baseline it builds on', () => {
   it('style.css carries the global * scrollbar design at (0,0,1)', () => {
     expect(ruleBodyIn(STYLE_CSS, '*::-webkit-scrollbar {')).toContain('width: 12px');
     const thumb = ruleBodyIn(STYLE_CSS, '*::-webkit-scrollbar-thumb {');
-    expect(thumb).toContain('background: var(--white-a30)');
-    expect(thumb).toContain('border: 2px solid var(--white-a10)');
+    expect(thumb).toContain('background: var(--elev-a30)');
+    expect(thumb).toContain('border: 2px solid var(--line-a10)');
     expect(ruleBodyIn(STYLE_CSS, '*::-webkit-scrollbar-track {')).toContain(
-      'background: var(--white-a10)',
+      'background: var(--elev-a10)',
     );
     expect(ruleBodyIn(STYLE_CSS, '*::-webkit-scrollbar-thumb:hover {')).toContain(
-      'background: var(--white-a50)',
+      'background: var(--elev-a50)',
     );
   });
 
@@ -85,8 +85,8 @@ describe('fading scrollbar — CSS contract', () => {
     // Line-anchored: a bare substring search would land on component rules
     // like `.vd-rail::-webkit-scrollbar-thumb` first.
     const body = ruleBody('\n::-webkit-scrollbar-thumb {', SECTION4_AT);
-    expect(body).toContain('background-color: var(--white-a10)');
-    expect(body).toContain('border-color: var(--white-a10)');
+    expect(body).toContain('background-color: var(--elev-a10)');
+    expect(body).toContain('border-color: var(--line-a10)');
     expect(body).toContain('background-color 0.4s ease');
     expect(body).toContain('border-color 0.4s ease');
   });
@@ -106,8 +106,8 @@ describe('fading scrollbar — CSS contract', () => {
     // in both states and is never flattened; the tie inside section 4 is
     // decided by source order (active after rest).
     const body = ruleBody(':where(.is-scrolling)::-webkit-scrollbar-thumb {', SECTION4_AT);
-    expect(body).toContain('background-color: var(--white-a40)');
-    expect(body).toContain('border-color: var(--white-a40)');
+    expect(body).toContain('background-color: var(--elev-a40)');
+    expect(body).toContain('border-color: var(--line-a40)');
   });
 
   it('section 4 declares no size rule and no !important', () => {
@@ -138,15 +138,15 @@ describe('fading scrollbar — CSS contract', () => {
   it('reduced motion pins the pre-existing design in both states, hover included', () => {
     const reduced = section4.slice(section4.indexOf('@media (prefers-reduced-motion: reduce)'));
     const rest = ruleBodyIn(reduced, '\n  ::-webkit-scrollbar-thumb {');
-    expect(rest).toContain('background-color: var(--white-a30)');
-    expect(rest).toContain('border-color: var(--white-a10)');
+    expect(rest).toContain('background-color: var(--elev-a30)');
+    expect(rest).toContain('border-color: var(--line-a10)');
     expect(rest).toContain('transition: none');
     expect(ruleBodyIn(reduced, '\n  ::-webkit-scrollbar-thumb:hover {')).toContain(
-      'background-color: var(--white-a30)',
+      'background-color: var(--elev-a30)',
     );
     const active = ruleBodyIn(reduced, ':where(.is-scrolling)::-webkit-scrollbar-thumb {');
-    expect(active).toContain('background-color: var(--white-a30)');
-    expect(active).toContain('border-color: var(--white-a10)');
+    expect(active).toContain('background-color: var(--elev-a30)');
+    expect(active).toContain('border-color: var(--line-a10)');
   });
 
   it('horizontal thumbs stay pinned by section 1 — the fade is vertical-only', () => {
@@ -154,7 +154,7 @@ describe('fading scrollbar — CSS contract', () => {
     // the visibility Broque asked for in #1637; section 4 must not grow a
     // horizontal variant that fights it.
     expect(CSS).toContain('html ::-webkit-scrollbar-thumb:horizontal');
-    expect(ruleBody('html ::-webkit-scrollbar-thumb:horizontal,')).toContain('var(--white-a25)');
+    expect(ruleBody('html ::-webkit-scrollbar-thumb:horizontal,')).toContain('var(--elev-a25)');
     expect(section4).not.toContain(':horizontal');
   });
 });

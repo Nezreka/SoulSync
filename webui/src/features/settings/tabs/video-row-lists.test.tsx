@@ -327,9 +327,49 @@ describe('Notifications', () => {
       url: 'https://d/hook',
       token: '',
       chat_id: '',
+      server: '',
+      topic: '',
+      priority: '',
       enabled: true,
       events: ['video_download_completed', 'video_watchlist_added'],
     });
+  });
+
+  it('ntfy and gotify draw a server, ntfy a topic, discord neither', async () => {
+    render(<NotificationsCard />);
+    shown();
+    await waitFor(() => expect(document.querySelectorAll('[data-vq-notify]')).toHaveLength(2));
+    expect(gone('[data-vq-notify="4"] [data-vq-nt-f="server"]')).toBe(true);
+    answers['POST /api/video/notifications'] = {
+      ...CONNS[0],
+      type: 'ntfy',
+      topic: 'films',
+      success: true,
+    };
+    fireEvent.change(q('[data-vq-notify="4"] [data-vq-nt-f="type"]'), {
+      target: { value: 'ntfy' },
+    });
+    await waitFor(() => expect(gone('[data-vq-notify="4"] [data-vq-nt-f="topic"]')).toBe(false));
+    expect(gone('[data-vq-notify="4"] [data-vq-nt-f="server"]')).toBe(false);
+    expect(gone('[data-vq-notify="4"] [data-vq-nt-f="url"]')).toBe(true);
+    expect(gone('[data-vq-notify="4"] [data-vq-nt-f="chat_id"]')).toBe(true);
+  });
+
+  it('a refused save says why', async () => {
+    render(<NotificationsCard />);
+    shown();
+    await waitFor(() => expect(document.querySelectorAll('[data-vq-notify]')).toHaveLength(2));
+    answers['POST /api/video/notifications'] = {
+      success: false,
+      error: "The saved URL couldn't be matched. Type it in again.",
+    };
+    fireEvent.click(q('[data-vq-notify="4"] [data-vq-nt-ev="video_watchlist_added"]'));
+    await waitFor(() =>
+      expect(shell.showToast).toHaveBeenCalledWith(
+        "The saved URL couldn't be matched. Type it in again.",
+        'error',
+      ),
+    );
   });
 
   it('a new type is drawn again, so its fields swap', async () => {

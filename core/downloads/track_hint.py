@@ -143,7 +143,9 @@ def hint_from_track(track_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         duration_ms = int(track_data.get("duration_ms") or 0)
     except (TypeError, ValueError):
         duration_ms = 0
+    album_info = _album_download_info(track_data)
     return {
+        **album_info,
         "catalogue_context": catalogue_context,
         "title": title,
         "artist": artist,
@@ -152,6 +154,41 @@ def hint_from_track(track_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "deezer_id": deezer_track_id(track_data),
         "tidal_id": tidal_track_id(track_data),
     }
+
+
+def _int(value: Any) -> Optional[int]:
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
+
+def _album_download_info(track_data: Dict[str, Any]) -> Dict[str, Any]:
+    """what a catalogue source needs to take the song from its album (#2443):
+    whether the task is part of an album download (the artist page's album
+    download, the wishlist's album grouping), the album's own artist (a
+    compilation's track artist isn't it), its track count, the song's isrc
+    and number. a single song from a playlist is no album download, so a
+    source doesn't spend an album lookup on it"""
+    explicit = bool(track_data.get("_is_explicit_album_download"))
+    album_ctx = track_data.get("_explicit_album_context") if explicit else None
+    album_ctx = album_ctx if isinstance(album_ctx, dict) else {}
+    plain_album = track_data.get("album") if isinstance(track_data.get("album"), dict) else {}
+    artist_ctx = track_data.get("_explicit_artist_context") if explicit else None
+    album_artist = _artist_name(artist_ctx) if artist_ctx else ""
+    external = track_data.get("external_ids") if isinstance(track_data.get("external_ids"), dict) else {}
+    isrc = str(track_data.get("isrc") or external.get("isrc") or "").strip().upper() or None
+    out: Dict[str, Any] = {
+        "album_download": explicit,
+        "album_artist": album_artist,
+        "album_tracks": _int(album_ctx.get("total_tracks") or plain_album.get("total_tracks")),
+        "track_number": _int(track_data.get("track_number")),
+        "isrc": isrc,
+    }
+    if explicit and album_ctx.get("name"):
+        out["album_name"] = str(album_ctx["name"]).strip()
+    return out
 
 
 __all__ = ["track_hint_context", "current_track_hint", "hint_from_track", "deezer_track_id", "tidal_track_id"]

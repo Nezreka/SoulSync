@@ -36,6 +36,13 @@ import {
   videoLevelDb,
 } from './loudness';
 import * as Q from './queue';
+import {
+  ASK_AUTOPLAY_TIMEOUT_MS,
+  holdReleased,
+  resumePoint,
+  RESUME_MIN,
+  showsChip,
+} from './resume';
 import { bookTime, creditsStart, locate, nextChapterStart, previousChapterStart } from './timeline';
 import { pickAudio, pickSubtitle } from './tracks';
 import { LONG_FORM, MEDIA_KIND } from './types';
@@ -64,8 +71,25 @@ export interface TranscodeInfo {
   encoder?: string | null;
 }
 
-export type Quality = 'original' | '1080p' | '720p' | '480p';
-export const QUALITIES: Quality[] = ['original', '1080p', '720p', '480p'];
+/**
+ * a song a browser can't play as it is (alac, aiff, wma): the server
+ * converts it once into a file it can (core/player/song_convert.py)
+ */
+export interface ConvertedInfo {
+  /** what the file is: 'ALAC', 'AIFF', 'WMA' */
+  from: string;
+  /** what the browser gets: 'FLAC', 'AAC' */
+  to: string;
+  /** converted already (a later play): it starts at once */
+  ready: boolean;
+}
+
+export type Quality = 'auto' | 'original' | '1080p' | '720p' | '480p';
+/** auto: the server picks the copy and the quality for this screen and
+ *  connection (core/player/auto_quality.py), the default */
+export const QUALITIES: Quality[] = ['auto', 'original', '1080p', '720p', '480p'];
+/** the converter's rungs, tallest first: auto steps down them after stalling */
+export const RUNGS = ['1080p', '720p', '480p'] as const;
 
 export interface Playable {
   url: string;
@@ -75,6 +99,8 @@ export interface Playable {
   fallback_url?: string;
   /** why a file that needs converting can't be (no ffmpeg) */
   transcode_unavailable?: string;
+  /** a song converted for this browser: the url is its converted copy (a real file, it seeks) */
+  converted?: ConvertedInfo | null;
   /** where the bytes come from: 'disk', or the media server ('plex', 'jellyfin', 'navidrome') */
   via?: string;
   /** how long the server took to find the file (a sleeping drive shows here) */
@@ -89,6 +115,19 @@ export interface Playable {
   verdict?: Verdict | null;
   /** how loud it is, for volume levelling: a song's gains, or a video's measurement */
   loudness?: Loudness | VideoLoudness | null;
+  /** auto quality: what the server picked and why */
+  auto?: {
+    file_id?: number;
+    /** the item the picked copy belongs to (another library's copy has its own) */
+    item_id?: string | number;
+    height?: number;
+    quality: string;
+    converts: boolean;
+    why: string;
+  } | null;
+  /** the answer to "convert this 4K file?" this play went with, and whether
+   *  the server would convert it at all (false: the admin's never) */
+  fourK?: { answer: 'convert' | 'original'; canConvert?: boolean };
 }
 
 export interface SavedPosition {
@@ -114,6 +153,11 @@ export interface EngineDeps {
   save: (item: PlayItem, position: number, duration: number | null, finished: boolean) => void;
   /** a movie or episode is into its credits: mark it watched (library + media server) */
   watched?: (item: PlayItem) => void;
+  /**
+   * something played to its end (not skipped): the "rate it?" question
+   * hears of it (a song: to tell when its album was listened through)
+   */
+  ended?: (item: PlayItem, queue: readonly PlayItem[]) => void;
   /**
    * a song has really been listened to (ten seconds in): it goes into the
    * listening history. resolves to the play's id, or null when it wasn't
@@ -191,6 +235,10 @@ export interface PlayerState {
   stillWatching: boolean;
   /** a video plays on into the next (the profile's setting) */
   autoplayNext: boolean;
+  /** it picked up where it was left ("Resumed at 42:10 · Start over"), for a few seconds */
+  resumed: { at: number; key: string; since: number } | null;
+  /** the profile asks resume or start over: waiting for the answer (``auto``: autoplay, it resumes by itself soon) */
+  resumeAsk: { at: number; key: string; auto?: boolean } | null;
   /** volume levelling on what's playing: dB, and what it's from (null: not levelled) */
   level: LevelInfo | null;
 }
@@ -216,6 +264,15 @@ export interface TrackPick {
   burn: number | null;
   /** audio sync: the sound moved this many ms (later +, earlier -) */
   delay?: number;
+  /** auto quality, after stalling: no taller than this rung */
+  cap?: string;
+  /** auto quality, after stalling: the copy that was playing, converted
+   *  down rather than swapped for another (another copy can sit on a
+   *  sleeping drive that takes half a minute to wake) */
+  pin?: { item: string; part: string };
+  /** this item's answer to the 4K question, carried into its reloads so a
+   *  step-down or a track change never asks again mid-movie */
+  confirm4k?: 'convert' | 'original';
 }
 
 /** how loud it can go: past 1, the sound is amplified (a gain node) */
@@ -230,6 +287,8 @@ export interface SourceInfo {
   fileId?: number | null;
   file?: FileFacts | null;
   mime?: string | null;
+  /** a song converted for this browser (alac to flac): what, and whether it was ready */
+  converted?: ConvertedInfo | null;
 }
 
 export interface FileFacts {
@@ -246,13 +305,22 @@ export interface PlayOptions {
   live?: boolean;
   /** the same item again (a track, a quality): keep its tracks and picks */
   keepTracks?: boolean;
+  /**
+   * someone already chose: 'saved' resumes where it was left, 'start' plays
+   * from the top (and holds the old place, see resume.ts). no ask either way
+   */
+  from?: 'saved' | 'start';
+  /** the queue moved on by itself (autoplay): an ask doesn't wait forever */
+  auto?: boolean;
 }
 
 const SAVE_EVERY_MS = 10_000;
 /** how long a seek past a converted stream's buffer waits for the next one */
 const RESTART_SETTLE_MS = 350;
-/** within this of the start, there's nothing worth resuming */
-const RESUME_MIN = 15;
+
+function itemKey(item: PlayItem) {
+  return `${item.type}:${item.id}`;
+}
 
 function clampVolume(v: number) {
   return Math.min(MAX_VOLUME, Math.max(0, Number.isFinite(v) ? v : 1));
@@ -276,6 +344,13 @@ export class PlayerEngine {
   private streamOffset = 0;
   /** what the converter is asked for (another audio track, a subtitle drawn in) */
   private pick: TrackPick = { audio: 0, burn: null };
+  /** auto quality: real stalls lately, and the rung it stepped down to */
+  private stalls: number[] = [];
+  private autoCap: { rung: string; until: number } | null = null;
+  /** the copy a step-down keeps playing, for this item only */
+  private autoPin: { for: string; item: string; part: string } | null = null;
+  /** this item's answer to the 4K question */
+  private fourK: { for: string; answer: 'convert' | 'original'; canConvert: boolean } | null = null;
   /** the item the tracks above were read for */
   private tracksFor: string | null = null;
 
@@ -303,7 +378,7 @@ export class PlayerEngine {
       transcode: null,
       quality: (QUALITIES as string[]).includes(deps.store.get('quality') ?? '')
         ? (deps.store.get('quality') as Quality)
-        : 'original',
+        : 'auto',
       tracks: null,
       audioTrack: 0,
       subtitle: null,
@@ -315,6 +390,8 @@ export class PlayerEngine {
       stillWatching: false,
       autoplayNext: true,
       level: null,
+      resumed: null,
+      resumeAsk: null,
     };
     this.bindMediaSession();
   }
@@ -469,6 +546,71 @@ export class PlayerEngine {
     this.seek(this.state.position + delta);
   }
 
+  /**
+   * back to the top of what's playing: the same item, tracks, subtitle and
+   * audio sync. the place it was at is held, so a start over you walk away
+   * from doesn't wipe continue watching (resume.ts HOLD_COMMIT)
+   */
+  startOver() {
+    const { item, live, status } = this.state;
+    if (!item || live || !this.isLongForm(item) || status === 'error') return;
+    this.chosen();
+    this.saveNow();
+    const key = itemKey(item);
+    const at = Math.max(
+      this.hold?.key === key ? this.hold.at : 0,
+      this.state.resumed?.key === key ? this.state.resumed.at : 0,
+      this.lastSaved,
+      this.state.position,
+    );
+    if (at > RESUME_MIN) this.hold = { key, at };
+    this.set({ resumed: null });
+    // still opening: there's nothing to seek in yet, so open it again from the top
+    if (!this.playable || status === 'loading') {
+      void this.load({ startAt: 0, keepTracks: true });
+      return;
+    }
+    this.seek(0);
+  }
+
+  /** the "Resumed at" chip went away on its own */
+  dismissResumed() {
+    if (this.state.resumed) this.set({ resumed: null });
+  }
+
+  /** the resume or start over sheet's answer */
+  answerResume(choice: 'resume' | 'start') {
+    this.answerPending(choice);
+  }
+
+  private pendingAnswer: ((choice: 'resume' | 'start') => void) | null = null;
+  /** started over: where it was, held until holdReleased (resume.ts) */
+  private hold: { key: string; at: number } | null = null;
+
+  private answerPending(choice: 'resume' | 'start') {
+    const answer = this.pendingAnswer;
+    this.pendingAnswer = null;
+    answer?.(choice);
+  }
+
+  /** the profile asks every time: wait for the sheet */
+  private ask(key: string, at: number, auto: boolean): Promise<'resume' | 'start' | 'timeout'> {
+    this.setPhase(null);
+    this.set({ resumeAsk: auto ? { at, key, auto } : { at, key } });
+    return new Promise((done) => {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const finish = (choice: 'resume' | 'start' | 'timeout') => {
+        if (timer) clearTimeout(timer);
+        this.pendingAnswer = null;
+        if (this.state.resumeAsk?.key === key) this.set({ resumeAsk: null });
+        done(choice);
+      };
+      this.pendingAnswer = finish;
+      // autoplay: nobody may be watching, so it doesn't stall the run
+      if (auto) timer = setTimeout(() => finish('timeout'), ASK_AUTOPLAY_TIMEOUT_MS);
+    });
+  }
+
   nextChapter() {
     const to = nextChapterStart(this.state.chapters, this.state.position);
     if (to !== null) this.seek(to);
@@ -587,7 +729,8 @@ export class PlayerEngine {
     if (!item || this.state.kind !== 'video') return;
     const delay = Math.max(-10_000, Math.min(10_000, Math.round(ms)));
     if (delay === (this.pick.delay ?? 0)) return;
-    this.deps.store.set(`delay:${item.type}:${item.id}`, String(delay));
+    // per file: another copy of this title, or another title, keeps its own
+    this.deps.store.set(audioDelayKey(item, this.state.source?.fileId ?? null), String(delay));
     this.pick = { ...this.pick, delay };
     this.set({ audioDelay: delay });
     void this.load({ startAt: this.state.position, live: this.state.live, keepTracks: true });
@@ -705,6 +848,69 @@ export class PlayerEngine {
     }
   }
 
+  /** the pick, with auto's stall cap while it lasts (10 minutes) */
+  private capped(): TrackPick {
+    if (this.state.quality !== 'auto') return this.pick;
+    const said =
+      this.fourK && this.fourK.for === this.state.item?.id ? this.fourK.answer : undefined;
+    const pick = said ? { ...this.pick, confirm4k: said } : this.pick;
+    const cap =
+      this.autoCap && this.autoCap.until > this.deps.now() ? this.autoCap.rung : undefined;
+    if (!cap) return pick;
+    const pin =
+      this.autoPin && this.autoPin.for === this.state.item?.id
+        ? { item: this.autoPin.item, part: this.autoPin.part }
+        : undefined;
+    return pin ? { ...pick, cap, pin } : { ...pick, cap };
+  }
+
+  /** auto quality: a second real stall within a minute steps one rung down
+   *  and carries on at the same spot. the cap lasts ten minutes, so the
+   *  next video starts there too */
+  private stalled() {
+    if (this.state.quality !== 'auto' || this.state.kind !== 'video' || !this.state.item) return;
+    const now = this.deps.now();
+    this.stalls = [...this.stalls.filter((t) => now - t < 60_000), now];
+    if (this.stalls.length < 2) return;
+    const item = this.state.item;
+    const said = this.fourK && this.fourK.for === item.id ? this.fourK : null;
+    // a 4K file played as it is, and the server won't convert it (the
+    // admin's never): stepping down would only reload the same file
+    if (said?.answer === 'original' && !said.canConvert) return;
+    const auto = this.playable?.auto;
+    const height = auto?.height ?? 1080;
+    // the rung playing now; a file taller than every rung (4K played as it
+    // is) is above them all, so its first step is the top rung
+    const playingRung =
+      this.autoCap && this.autoCap.until > now
+        ? this.autoCap.rung
+        : auto && auto.quality !== 'original'
+          ? auto.quality
+          : height > 1080 + 40
+            ? null
+            : (RUNGS.find((r) => parseInt(r, 10) <= height + 40) ?? '1080p');
+    const at = playingRung ? RUNGS.indexOf(playingRung as (typeof RUNGS)[number]) : -1;
+    const lower = RUNGS[Math.min(RUNGS.length - 1, at + 1)];
+    if (lower === playingRung) return;
+    this.stalls = [];
+    this.autoCap = { rung: lower, until: now + 600_000 };
+    // "play the original" isn't working: converting at the cap is what's left
+    if (said?.answer === 'original') this.fourK = { ...said, answer: 'convert' };
+    // keep the copy that was playing: it converts down on the fly
+    // (a movie's or episode's part is its file id)
+    const playingFile = auto?.file_id ?? this.playable?.file_id;
+    const kind = this.state.item.type;
+    this.autoPin =
+      playingFile != null && (kind === 'movie' || kind === 'episode')
+        ? {
+            for: this.state.item.id,
+            item: String(auto?.item_id ?? this.state.item.id),
+            part: String(playingFile),
+          }
+        : null;
+    void this.load({ startAt: this.state.position, live: this.state.live, keepTracks: true });
+  }
+
   /** the video quality: kept on this device, applied now at the same spot */
   setQuality(quality: Quality) {
     if (quality === this.state.quality) return;
@@ -764,7 +970,10 @@ export class PlayerEngine {
       subtitle: null,
       cues: [],
       subtitleLoading: false,
+      resumed: null,
     });
+    this.hold = null;
+    this.answerPending('resume');
   }
 
   private setPhase(phase: Phase) {
@@ -799,7 +1008,13 @@ export class PlayerEngine {
     for (const el of Object.values(this.media)) el?.pause();
     this.playable = null;
     this.lastSaved = -1;
+    // a sheet still asking about the last item: that load is over
+    this.answerPending('resume');
+    // the same item again keeps its start over (and its chip); anything else starts clean
+    if (!options.keepTracks) this.hold = null;
     this.set({
+      ...(options.keepTracks ? {} : { resumed: null }),
+      resumeAsk: null,
       item,
       kind,
       status: 'loading',
@@ -827,7 +1042,8 @@ export class PlayerEngine {
     this.setPhase('locating');
     const key = `${item.type}:${item.id}:${item.part ?? ''}`;
     if (!options.keepTracks || this.tracksFor !== key) {
-      const saved = Number(this.deps.store.get(`delay:${item.type}:${item.id}`)) || 0;
+      // the copy asked for is known now; the default copy only once the server answers (below)
+      const saved = Number(this.deps.store.get(audioDelayKey(item, null))) || 0;
       this.pick = { audio: 0, burn: null, delay: kind === 'video' ? saved : 0 };
       this.tracksFor = null;
       this.set({
@@ -861,7 +1077,7 @@ export class PlayerEngine {
     let saved: SavedPosition | null = null;
     try {
       [playable, saved] = await Promise.all([
-        this.deps.playable(item, this.state.quality, this.pick),
+        this.deps.playable(item, this.state.quality, this.capped()),
         options.startAt !== undefined || options.live || !this.isLongForm(item)
           ? Promise.resolve(null)
           : this.deps.progress(item).catch(() => null),
@@ -881,6 +1097,26 @@ export class PlayerEngine {
       return;
     }
     if (token !== this.loadToken) return;
+    // the server picked the copy: if that file has its own audio sync, ask again with it
+    if (kind === 'video' && playable.file_id != null && !item.part) {
+      const own = Number(this.deps.store.get(audioDelayKey(item, playable.file_id))) || 0;
+      if (own !== (this.pick.delay ?? 0)) {
+        this.pick = { ...this.pick, delay: own };
+        this.set({ audioDelay: own });
+        try {
+          playable = await this.deps.playable(item, this.state.quality, this.pick);
+        } catch (error) {
+          if (token !== this.loadToken) return;
+          this.set({
+            status: 'error',
+            phase: null,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          return;
+        }
+        if (token !== this.loadToken) return;
+      }
+    }
     if (playable.verdict?.verdict === 'no' && !playable.transcode) {
       // can't play as it is, and the server can't convert it: say so, never a silent picture
       this.set({
@@ -893,7 +1129,32 @@ export class PlayerEngine {
       });
       return;
     }
+    const itemAt = itemKey(item);
+    const point = saved ? resumePoint(saved.position, saved.finished) : null;
+    let start = options.startAt ?? 0;
+    let chip = false;
+    if (options.startAt === undefined && point !== null) {
+      let choice: 'resume' | 'start' = options.from === 'start' ? 'start' : 'resume';
+      if (!options.from && this.prefsAuto.askResume) {
+        const answer = await this.ask(itemAt, point, !!options.auto);
+        if (token !== this.loadToken) return;
+        // nobody answered the autoplay ask: it resumed, so the chip offers the start
+        chip = answer === 'timeout';
+        choice = answer === 'start' ? 'start' : 'resume';
+      } else chip = choice === 'resume';
+      if (choice === 'start') this.hold = { key: itemAt, at: point };
+      else start = point;
+    }
     this.playable = playable;
+    // the 4K answer this play went with, kept for this item's reloads
+    if (playable.fourK) {
+      const was = this.fourK && this.fourK.for === item.id ? this.fourK : null;
+      this.fourK = {
+        for: item.id,
+        answer: playable.fourK.answer,
+        canConvert: playable.fourK.canConvert ?? was?.canConvert ?? true,
+      };
+    } else if (this.fourK && this.fourK.for !== item.id) this.fourK = null;
     // levelling: album or track decided now, for the whole song (a queue
     // edit mid-song never makes it jump); put on before a sound plays
     this.albumContext = item.type === 'track' && inAlbumContext(this.state.queue);
@@ -907,10 +1168,10 @@ export class PlayerEngine {
       : [{ index: 0, start: 0, duration: playable.duration ?? 0 }];
     const duration =
       playable.duration ?? item.duration ?? (options.keepTracks ? this.state.duration : 0);
-    const start =
-      options.startAt ??
-      (saved && !saved.finished && saved.position > RESUME_MIN ? saved.position : 0);
     this.set({
+      ...(chip && showsChip(start)
+        ? { resumed: { at: start, key: itemAt, since: this.deps.now() } }
+        : {}),
       parts: playable.parts ?? [],
       // a book's chapters come with it; a video's are read off the file with its tracks
       chapters: playable.chapters?.length
@@ -927,6 +1188,7 @@ export class PlayerEngine {
         fileId: playable.file_id ?? null,
         file: playable.file ?? null,
         mime: playable.mime ?? null,
+        converted: playable.converted ?? null,
       },
       transcode: playable.transcode ?? null,
     });
@@ -1035,8 +1297,10 @@ export class PlayerEngine {
         this.state.phase !== 'seeking' &&
         this.state.phase !== 'resuming' &&
         this.state.phase !== 'opening'
-      )
+      ) {
         this.setPhase('buffering');
+        this.stalled();
+      }
     });
     el.addEventListener('seeked', () => {
       if (mine() && this.state.phase === 'seeking' && !el.paused) this.setPhase(null);
@@ -1071,7 +1335,9 @@ export class PlayerEngine {
       }
       this.set({
         status: 'error',
-        error: "This couldn't be played. The file may be gone or unreadable.",
+        error: p?.converted
+          ? "This song couldn't be converted for this browser. Try again, or check the server's log."
+          : "This couldn't be played. The file may be gone or unreadable.",
       });
     });
   }
@@ -1116,7 +1382,9 @@ export class PlayerEngine {
   private checkWatched(position: number) {
     const item = this.state.item;
     const duration = this.state.duration;
-    if (!item || (item.type !== 'movie' && item.type !== 'episode')) return;
+    // a youtube video too: its card and the app go by the same mark
+    if (!item || (item.type !== 'movie' && item.type !== 'episode' && item.type !== 'youtube'))
+      return;
     if (this.state.live && item.type !== 'movie') return;
     if (!duration) return;
     // the credits starting counts as watched, when a marker says where they start
@@ -1156,9 +1424,13 @@ export class PlayerEngine {
   };
 
   /** the profile's playback settings (player settings): a video plays on into the next, and when to ask */
-  private prefsAuto = { autoplayNext: true, stillWatchingAfter: STILL_WATCHING_AFTER };
+  private prefsAuto = {
+    autoplayNext: true,
+    stillWatchingAfter: STILL_WATCHING_AFTER,
+    askResume: false,
+  };
 
-  configure(next: { autoplayNext?: boolean; stillWatchingAfter?: number }) {
+  configure(next: { autoplayNext?: boolean; stillWatchingAfter?: number; askResume?: boolean }) {
     this.prefsAuto = { ...this.prefsAuto, ...next };
     this.set({ autoplayNext: this.prefsAuto.autoplayNext });
   }
@@ -1190,6 +1462,7 @@ export class PlayerEngine {
     }
     this.save(true);
     this.stopSaving();
+    this.tellEnded();
     if (this.state.sleep && 'endOfItem' in this.state.sleep) {
       this.set({ status: 'ended', sleep: null });
       return;
@@ -1216,7 +1489,7 @@ export class PlayerEngine {
       this.autoRun++;
     }
     this.set({ queue: Q.goTo(this.state.queue, to) });
-    void this.load({ live: this.state.live });
+    void this.load({ live: this.state.live, auto: true });
   }
 
   private crossfadeInFlightKey: string | null = null;
@@ -1256,6 +1529,7 @@ export class PlayerEngine {
     });
     this.save(true);
     this.stopSaving();
+    this.tellEnded();
     this.set({ queue: Q.goTo(this.state.queue, to) });
     void this.load({ live: this.state.live });
   }
@@ -1286,6 +1560,17 @@ export class PlayerEngine {
     this.save(false);
   }
 
+  /** played to its end: whoever listens (the "rate it?" question) hears it */
+  private tellEnded() {
+    const item = this.state.item;
+    if (!item || this.state.live) return;
+    try {
+      this.deps.ended?.(item, this.state.queue.items);
+    } catch {
+      /* a listener's trouble never stops the next song */
+    }
+  }
+
   private save(finished: boolean) {
     const { item, position, duration, live } = this.state;
     if (!item || live || !this.isLongForm(item)) return;
@@ -1293,6 +1578,11 @@ export class PlayerEngine {
     if (!finished && Math.abs(position - this.lastSaved) < 1) return;
     // the very start is only news when it moved back there (a restart)
     if (!finished && position < 1 && this.lastSaved < 1) return;
+    // started over: the old place stays until you're back there or two minutes in
+    if (this.hold && !finished) {
+      if (this.hold.key === itemKey(item) && !holdReleased(position, this.hold.at)) return;
+      this.hold = null;
+    }
     this.lastSaved = position;
     this.deps.save(item, position, duration || null, finished);
   }
@@ -1351,4 +1641,13 @@ function withParam(url: string, key: string, value: string | null) {
 function withPart(url: string, index: number) {
   const u = url.replace(/([?&])part=[^&]*/, '').replace(/[?&]$/, '');
   return `${u}${u.includes('?') ? '&' : '?'}part=${index}`;
+}
+
+/** where a video's audio sync is kept: per file (two copies of a movie can
+ *  need different sync, and another title never inherits it) */
+export function audioDelayKey(item: PlayItem, fileId: number | null): string {
+  const file = fileId ?? (item.part ? Number(item.part) : null);
+  return file != null && Number.isFinite(file)
+    ? `delay:file:${file}`
+    : `delay:${item.type}:${item.id}:default`;
 }

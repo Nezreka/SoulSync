@@ -20,7 +20,7 @@
 .count {
   padding: 0 calc(var(--u) * 0.5);
   border-radius: var(--radius-pill);
-  background: var(--white-a10);
+  background: var(--elev-a10);
   color: var(--pl-text-2);
   font-size: calc(var(--u) * 0.8);
 }
@@ -35,9 +35,9 @@
   width: 100%;
   min-height: calc(var(--u) * 3.6);
   padding: calc(var(--u) * 0.7) calc(var(--u) * 0.9);
-  border: 1px solid var(--white-a12);
+  border: 1px solid var(--line-a12);
   border-radius: var(--radius-lg);
-  background: var(--white-a04);
+  background: var(--elev-a04);
   color: var(--pl-text);
   font: inherit;
   line-height: 1.5;
@@ -45,7 +45,7 @@
 }
 
 .input:focus {
-  border-color: var(--white-a25);
+  border-color: var(--line-a25);
   outline: none;
 }
 
@@ -100,7 +100,7 @@
   display: flex;
   gap: calc(var(--u) * 0.8);
   padding: calc(var(--u) * 0.7) 0;
-  border-top: 1px solid var(--white-a06);
+  border-top: 1px solid var(--line-a06);
 }
 
 .face {
@@ -182,7 +182,7 @@
 .markAt {
   flex: none;
   min-width: calc(var(--u) * 3);
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
@@ -236,9 +236,9 @@
   gap: calc(var(--u) * 0.3);
   height: calc(var(--u) * 1.8);
   padding: 0 calc(var(--u) * 0.55) 0 calc(var(--u) * 0.4);
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   border-radius: var(--radius-pill);
-  background: var(--white-a04);
+  background: var(--elev-a04);
   color: var(--pl-text-2);
   font: inherit;
   font-size: calc(var(--u) * 0.8);
@@ -251,7 +251,7 @@
 }
 
 .chip:hover:not(:disabled) {
-  background: var(--white-a08);
+  background: var(--elev-a08);
   transform: translateY(-1px);
 }
 
@@ -293,7 +293,7 @@
 .addReaction[aria-expanded='true'],
 .replyBtn:hover,
 .replyBtn[aria-expanded='true'] {
-  background: var(--white-a06);
+  background: var(--elev-a06);
   color: var(--pl-text);
 }
 
@@ -310,7 +310,7 @@
   gap: calc(var(--u) * 0.2);
   margin: calc(var(--u) * 0.6) 0 0;
   padding: 0 0 0 calc(var(--u) * 1);
-  border-left: 2px solid var(--white-a08);
+  border-left: 2px solid var(--line-a08);
   list-style: none;
 }
 

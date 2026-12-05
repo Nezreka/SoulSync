@@ -32,6 +32,15 @@ function serve(healthy: boolean | null, repair: Record<string, unknown> = {}) {
       HttpResponse.json({ success: true, companions: [] }),
     ),
     http.get('*/api/video/backups', () => HttpResponse.json({ success: true, backups: [] })),
+    http.get('*/api/database/bundle', () =>
+      HttpResponse.json({
+        success: true,
+        export: null,
+        upload: null,
+        staged: null,
+        key_file: true,
+      }),
+    ),
   );
   return calls;
 }
@@ -48,6 +57,8 @@ describe('database health on the Backups page', () => {
     render(<BackupsView shown opened={1} />);
     expect(await screen.findByText('Healthy')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Check now' })).toBeInTheDocument();
+    // everything in one file sits on the same page
+    expect(await screen.findByText('Everything in one file')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Repair' })).toBeNull();
   });
 

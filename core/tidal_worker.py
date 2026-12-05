@@ -6,9 +6,11 @@ from typing import Optional, Dict, Any
 from datetime import datetime, timedelta
 from core.text.title_match import numbers_conflict
 from utils.logging_config import get_logger
+from utils.log_context import item_ident, with_job
 from database.music_database import MusicDatabase
 from core.tidal_client import TidalClient
 from core.worker_utils import idle_backoff_seconds, interruptible_sleep
+from core.item_clock import ItemClock
 from core.library2.worker_support import (
     MATCHED,
     accept_artist_match,
@@ -44,6 +46,9 @@ def _parse_duration_to_ms(duration) -> Optional[int]:
 
 class TidalWorker:
     """Background worker for enriching library artists, albums, and tracks with Tidal metadata"""
+
+    # timed, for the tasks view (core/item_clock.py)
+    current_item = ItemClock()
 
     def __init__(self, database: MusicDatabase, client: TidalClient = None):
         self.db = database
@@ -339,6 +344,7 @@ class TidalWorker:
             if conn:
                 conn.close()
 
+    @with_job("tidal", item_ident)
     def _process_item(self, item: Dict[str, Any]):
         """Process a single item (artist, album, or track)"""
         try:
@@ -687,6 +693,11 @@ class TidalWorker:
         finally:
             if conn:
                 conn.close()
+        if entity_type == 'track' and provider_id:
+            # every artist Tidal credits on it: the evidence the credit
+            # decisions read (Split Artists' confirmation among them)
+            from core.library2.provider_credits import keep_match_credits
+            keep_match_credits(self.db, 'track', entity_id, 'tidal', str(provider_id))
 
     def _mark_status(self, entity_type: str, entity_id: int, status: str):
         """Record the outcome of an attempt in the provider ledger.

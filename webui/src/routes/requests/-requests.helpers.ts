@@ -4,6 +4,8 @@ import type {
   MusicRequestRow,
   MusicRequestStatus,
   MusicVideoRequest,
+  RequestEnrichmentFields,
+  RequestHistoryEvent,
   RequestItem,
   RequestQuota,
   RequestTab,
@@ -306,6 +308,207 @@ export function relativeTime(value: string | null | undefined, now = Date.now())
   if (months < 12) return `${months} month${months === 1 ? '' : 's'} ago`;
   const years = Math.round(months / 12);
   return `${years} year${years === 1 ? '' : 's'} ago`;
+}
+
+export function exactTime(value: string | null | undefined): string {
+  const ms = parseServerTime(value);
+  if (ms == null) return '';
+  try {
+    return new Date(ms).toLocaleString(undefined, {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+  } catch {
+    return new Date(ms).toISOString();
+  }
+}
+
+export type RequestSortKey =
+  | 'requested_desc'
+  | 'requested_asc'
+  | 'modified_desc'
+  | 'requester_asc'
+  | 'status_asc';
+
+export interface RequestFilters {
+  requester: string;
+  kind: string;
+  library: string;
+  quality: string;
+}
+
+export function itemMeta(item: RequestItem): RequestEnrichmentFields & {
+  requester_name?: string | null;
+  created_at?: string | null;
+  resolved_at?: string | null;
+  available_at?: string | null;
+  admin_response?: string | null;
+} {
+  if (item.source === 'pending') return item.group;
+  if (item.source === 'history') return item.row;
+  if (item.source === 'media-pending' || item.source === 'media-history') return item.media;
+  return item.video;
+}
+
+export function itemTargetLibrary(item: RequestItem): string {
+  const m = itemMeta(item);
+  if (m.target_library_name) return m.target_library_name;
+  const kind = itemKind(item);
+  if (kind === 'audiobook') return 'Audiobooks';
+  if (kind === 'podcast') return 'Podcasts';
+  if (kind === 'video') return 'Music Videos';
+  return 'Music';
+}
+
+export function itemQualityProfile(item: RequestItem): string {
+  const m = itemMeta(item);
+  if (m.quality_profile_name) return m.quality_profile_name;
+  const kind = itemKind(item);
+  if (kind === 'video') return 'Video';
+  if (kind === 'audiobook' || kind === 'podcast') return 'Audio';
+  return 'Default';
+}
+
+export function itemSourceLabel(item: RequestItem): string {
+  const m = itemMeta(item);
+  if (m.source_label) return m.source_label;
+  return m.source?.toLowerCase() === 'seerr' ? 'Seerr' : 'SoulSync';
+}
+
+export function itemRequesterName(item: RequestItem): string {
+  return itemMeta(item).requester_name || 'Someone';
+}
+
+export function itemRequestedAt(item: RequestItem): string | null {
+  const m = itemMeta(item);
+  return m.created_at ?? m.resolved_at ?? null;
+}
+
+export function itemLastModifiedAt(item: RequestItem): string | null {
+  const m = itemMeta(item);
+  return m.last_modified_at ?? m.available_at ?? m.resolved_at ?? null;
+}
+
+export function itemHistoryEvents(item: RequestItem): RequestHistoryEvent[] {
+  const m = itemMeta(item);
+  if (Array.isArray(m.history) && m.history.length > 0) return m.history;
+  const events: RequestHistoryEvent[] = [];
+  if (m.created_at) {
+    events.push({
+      event_type: 'submitted',
+      actor_id: itemOwner(item),
+      actor_name: m.requester_name || 'Someone',
+      actor_avatar_url: m.requester_avatar_url,
+      actor_avatar_color: m.requester_avatar_color,
+      source: m.source || 'soulsync',
+      details: null,
+      created_at: m.created_at,
+    });
+  }
+  if (
+    (item.status === 'approved' ||
+      item.status === 'awaiting_selection' ||
+      item.status === 'available' ||
+      item.status === 'removed') &&
+    m.resolved_at
+  ) {
+    events.push({
+      event_type: 'approved',
+      actor_name: m.approved_by_name || 'Admin',
+      actor_avatar_url: m.approved_by_avatar_url,
+      actor_avatar_color: m.approved_by_avatar_color,
+      source: 'soulsync',
+      details:
+        item.status === 'awaiting_selection' ? 'Held for release pick' : (m.admin_response ?? null),
+      created_at: m.resolved_at,
+    });
+  } else if (item.status === 'declined' && m.resolved_at) {
+    events.push({
+      event_type: 'declined',
+      actor_name: m.approved_by_name || 'Admin',
+      actor_avatar_url: m.approved_by_avatar_url,
+      actor_avatar_color: m.approved_by_avatar_color,
+      source: 'soulsync',
+      details: m.admin_response ?? null,
+      created_at: m.resolved_at,
+    });
+  }
+  if (m.available_at) {
+    events.push({
+      event_type: 'available',
+      actor_name: 'System',
+      source: 'system',
+      details: `Available in ${itemTargetLibrary(item)}`,
+      created_at: m.available_at,
+    });
+  }
+  return events;
+}
+
+const STATUS_RANK: Record<MusicRequestStatus, number> = {
+  pending: 0,
+  awaiting_selection: 1,
+  approved: 2,
+  available: 3,
+  declined: 4,
+  removed: 5,
+};
+
+export function applyFiltersAndSort(
+  items: RequestItem[],
+  filters: RequestFilters,
+  sort: RequestSortKey,
+): RequestItem[] {
+  let out = items;
+  if (filters.requester) {
+    out = out.filter((item) => itemRequesterName(item) === filters.requester);
+  }
+  if (filters.kind) {
+    out = out.filter((item) => itemKind(item) === filters.kind);
+  }
+  if (filters.library) {
+    out = out.filter((item) => itemTargetLibrary(item) === filters.library);
+  }
+  if (filters.quality) {
+    out = out.filter((item) => itemQualityProfile(item) === filters.quality);
+  }
+  if (sort === 'requested_desc') {
+    return [...out].sort(
+      (a, b) =>
+        (parseServerTime(itemRequestedAt(b)) ?? 0) - (parseServerTime(itemRequestedAt(a)) ?? 0),
+    );
+  }
+  if (sort === 'requested_asc') {
+    return [...out].sort(
+      (a, b) =>
+        (parseServerTime(itemRequestedAt(a)) ?? 0) - (parseServerTime(itemRequestedAt(b)) ?? 0),
+    );
+  }
+  if (sort === 'modified_desc') {
+    return [...out].sort(
+      (a, b) =>
+        (parseServerTime(itemLastModifiedAt(b) ?? itemRequestedAt(b)) ?? 0) -
+        (parseServerTime(itemLastModifiedAt(a) ?? itemRequestedAt(a)) ?? 0),
+    );
+  }
+  if (sort === 'requester_asc') {
+    return [...out].sort(
+      (a, b) =>
+        itemRequesterName(a).localeCompare(itemRequesterName(b)) ||
+        (parseServerTime(itemRequestedAt(b)) ?? 0) - (parseServerTime(itemRequestedAt(a)) ?? 0),
+    );
+  }
+  if (sort === 'status_asc') {
+    return [...out].sort(
+      (a, b) =>
+        (STATUS_RANK[a.status] ?? 9) - (STATUS_RANK[b.status] ?? 9) ||
+        (parseServerTime(itemRequestedAt(b)) ?? 0) - (parseServerTime(itemRequestedAt(a)) ?? 0),
+    );
+  }
+  return out;
 }
 
 export function emptyText(tab: RequestTab, isAdmin: boolean, asksFirst: boolean): string {

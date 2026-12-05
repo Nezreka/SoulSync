@@ -31,6 +31,8 @@ export interface InboxItem {
     url?: string;
     entity_type?: string;
     explanation?: Explanation | null;
+    /** artist news: the site it's from (Pitchfork, NME) */
+    site?: string | null;
   };
 }
 
@@ -47,7 +49,7 @@ export interface InboxPayload {
 export const INBOX_PREVIEW = 6;
 
 export const INBOX_EMPTY: Record<InboxView, string> = {
-  new: 'Nothing new. Releases from artists you watch land here, and so does anything you save.',
+  new: 'Nothing new. Releases and news from artists you watch land here, and so does anything you save.',
   saved: 'Nothing saved. Use ⋯ → Save for later on any recommendation.',
 };
 
@@ -112,8 +114,11 @@ export function inboxWhen(item: InboxItem, today: Date = new Date()): string {
     }
     case 'concert':
       return day ? `Live ${shortDate(day)}` : 'Live';
-    case 'artist_news':
-      return day ? `News · ${shortDate(day)}` : 'News';
+    case 'artist_news': {
+      // the site says more than the word news does
+      const from = item.payload?.site || 'News';
+      return day ? `${from} · ${shortDate(day)}` : from;
+    }
     case 'saved_rec':
       return explanationLine(item.payload?.explanation ?? undefined) || 'Saved';
     default:

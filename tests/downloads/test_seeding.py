@@ -223,7 +223,8 @@ def test_settings_ui_has_the_goal_fields():
     # the torrent client panel is React now (SETTINGS_PORT.md step 7g)
     panel = (_ROOT / "webui" / "src" / "features" / "settings" / "tabs" / "source-panels-more.tsx").read_text(
         encoding="utf-8")
-    torrent = panel.split("export function TorrentPanel(", 1)[1].split("\nexport function", 1)[0]
+    # the goals moved to Downloads > Policies (#2415): MusicSeedingPolicies
+    torrent = panel.split("export function MusicSeedingPolicies(", 1)[1].split("\nexport function", 1)[0]
     assert 'id="music-seed-ratio"' in torrent and 'id="music-seed-hours"' in torrent
     assert 'id="music-seed-remove-data"' in torrent
     assert "set('seed_ratio_goal'" in torrent and "set('seed_time_goal_hours'" in torrent

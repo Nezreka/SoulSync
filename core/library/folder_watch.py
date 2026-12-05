@@ -19,8 +19,8 @@ Two ways to watch, picked per folder and shown in Settings > Library > Folders:
   program watch, and when watchdog is not installed.
 
 What is never acted on: temp and partial files, dotfiles and system folders,
-files still growing, and paths SoulSync itself is writing
-(``core.library.own_writes``). A library folder that vanished is an outage:
+files still growing, a read windows reports as a change (``not_an_edit``),
+and paths SoulSync itself is writing (``core.library.own_writes``). A library folder that vanished is an outage:
 nothing in it is marked missing, the watcher waits for it to come back.
 
 Resource limits: one worker thread plus watchdog's own; pending changes are a
@@ -73,6 +73,11 @@ POLL_VANISH_MIN = 20
 INOTIFY_SHARE = 0.8
 #: polling rounds it takes to check every file's size and date once
 STAT_SLICES = 12
+#: a "modified" file event whose file was last written longer ago than this is
+#: not an edit. windows reports a read as a change (watchdog asks for last
+#: access, attribute and security changes too), so every reader of the
+#: library, a repair job, the loudness worker, a player, started a rescan
+STALE_MODIFIED_SECONDS = 120.0
 
 LIBRARY = "library"
 IMPORT = "import"
@@ -189,6 +194,21 @@ class PendingChanges:
             if root is not None:
                 return len(self._units.get(root, {}))
             return sum(len(u) for u in self._units.values())
+
+
+def not_an_edit(path: str, now: Optional[float] = None) -> bool:
+    """A "modified" event on a file whose contents weren't written: its date
+    is older than ``STALE_MODIFIED_SECONDS``. that's a read bumping the last
+    access time, or an attribute or permission change. a file that can't be
+    read counts as an edit, the rescan sorts it out."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    if not os.path.isfile(path):
+        return False
+    now = time.time() if now is None else now
+    return now - st.st_mtime > STALE_MODIFIED_SECONDS
 
 
 def folder_snapshot(folder: str, recursive: bool) -> Tuple[Tuple, float]:
@@ -344,6 +364,8 @@ def _make_handler(service: "FolderWatchService", root: str):
                 src = os.fsdecode(event.src_path)
                 if kind == "moved":
                     service.on_move(root, src, os.fsdecode(event.dest_path), event.is_directory)
+                elif kind == "modified":
+                    service.on_modified(root, src, event.is_directory)
                 else:
                     service.on_change(root, src, event.is_directory)
             except Exception as exc:  # noqa: BLE001 - one odd event never stops the watch
@@ -587,6 +609,15 @@ class FolderWatchService:
             return False
         self.pending.add(root, unit[0], unit[1], now)
         return True
+
+    def on_modified(self, root: str, path: str, is_dir: bool,
+                    now: Optional[float] = None) -> bool:
+        """A "modified" event. a file nobody wrote to is dropped here: on
+        windows reading a file fires one, and the rescan it started read the
+        whole album again and held the write lock for seconds."""
+        if not is_dir and not_an_edit(path):
+            return False
+        return self.on_change(root, path, is_dir, now)
 
     def on_move(self, root: str, src: str, dst: str, is_dir: bool,
                 now: Optional[float] = None) -> bool:
@@ -964,6 +995,8 @@ class _TestHandler:
     def dispatch(self, event_type: str, src: str, is_dir: bool = False, dest: Optional[str] = None):
         if event_type == "moved":
             return self.service.on_move(self.root, src, dest or "", is_dir)
+        if event_type == "modified":
+            return self.service.on_modified(self.root, src, is_dir)
         return self.service.on_change(self.root, src, is_dir)
 
 
@@ -996,6 +1029,6 @@ def status() -> Dict[str, Any]:
 
 __all__ = [
     "DirectoryPoller", "FolderWatchService", "PendingChanges", "configured_folders",
-    "count_folders", "folder_snapshot", "get_service", "install", "status",
+    "count_folders", "folder_snapshot", "get_service", "install", "not_an_edit", "status",
     "watchdog_available",
 ]

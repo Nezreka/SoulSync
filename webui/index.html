@@ -102,6 +102,49 @@
             };
         })();
     </script>
+    <script>
+        // what profile-api-gate.js holds before a profile is picked (#1763)
+        window.SOULSYNC_PROFILE_GATE = {{ profile_gate_rules | tojson }};
+        // the signed-in profile, so the sidebar shows only their pages from
+        // the first frame (#2156). null when the server knows nobody yet
+        // (picker, sign-in, launch pin). anyone but an admin starts with the
+        // nav hidden: profile-nav.js is a separate file under the nav, and
+        // chrome paints the half-loaded page while it fetches, so the full nav
+        // showed for a frame. it shows again only once a real profile has cut
+        // it down.
+        window.SOULSYNC_BOOT_PROFILE = {{ boot_profile | tojson }};
+        (function (p) {
+            if (!p || !(p.is_admin || String(p.id) === '1')) document.documentElement.classList.add('nav-pending');
+            try {
+                var valid = {
+                    system: 1, dark: 1, light: 1, dim: 1, oled: 1,
+                    nord: 1, catppuccin: 1, forest: 1, 'high-contrast': 1,
+                    paper: 1, brutalist: 1, aero: 1, retro: 1,
+                    synthwave: 1, terminal: 1, amber: 1, gameboy: 1
+                };
+                var existing = document.documentElement.dataset.theme;
+                var pref = (p && typeof p.theme === 'string' && valid[p.theme]) ? p.theme : null;
+                if (!pref && existing && valid[existing]) {
+                    pref = document.documentElement.dataset.themePref || existing;
+                } else if (!pref) {
+                    var stored = localStorage.getItem('soulsync-theme');
+                    pref = (stored && valid[stored]) ? stored : 'dark';
+                } else {
+                    localStorage.setItem('soulsync-theme', pref);
+                }
+                var resolved = pref === 'system'
+                    ? (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+                    : pref;
+                document.documentElement.dataset.theme = resolved;
+                document.documentElement.dataset.themePref = pref;
+            } catch (e) { /* storage blocked: default dark */ }
+        })(window.SOULSYNC_BOOT_PROFILE);
+    </script>
+    <!-- Starts the page's first api calls now, while the stylesheets and
+         scripts below download; the page picks the answers up when it asks.
+         Inline and before every stylesheet: a script after a stylesheet waits
+         for it. See static/early-data.js. -->
+    <script>{% include 'static/early-data.js' %}</script>
     <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png', v=static_v) }}">
     <link rel="manifest" href="{{ url_for('static', filename='manifest.json', v=static_v) }}">
     <meta name="theme-color" content="{{ initial_accent_color }}">
@@ -148,11 +191,16 @@
             --accent-rgb: {{ initial_accent_rgb }};
             --accent-light-rgb: {{ initial_accent_light_rgb }};
             --accent-neon-rgb: {{ initial_accent_neon_rgb }};
+            --accent-on-light-rgb: {{ initial_accent_on_light_rgb }};
         }
     </style>
     <style id="soulsync-player-boot">
         html.ss-player-boot,
         html.ss-player-boot body { background: #000000 !important; }
+        html.ss-player-boot[data-theme="light"],
+        html.ss-player-boot[data-theme="light"] body { background: #f2f3f5 !important; }
+        html.ss-player-boot[data-theme="dim"],
+        html.ss-player-boot[data-theme="dim"] body { background: #1b1f29 !important; }
         /* opacity, not visibility: a child can set itself visible again (the
            manager's nav does), but nothing inside can undo its parent's opacity.
            the profile layers (a pin pad, a forgotten pin) open over the picker
@@ -194,18 +242,8 @@
         window._workerOrbsEnabled = {{ initial_worker_orbs_enabled | tojson }};
         window._reduceEffectsActive = {{ initial_reduce_effects | tojson }};
         window._maxPerfActive = {{ initial_max_performance | tojson }};
-        // what profile-api-gate.js holds before a profile is picked (#1763)
-        window.SOULSYNC_PROFILE_GATE = {{ profile_gate_rules | tojson }};
-        // the signed-in profile, so the sidebar shows only their pages from
-        // the first frame (#2156). null when the server knows nobody yet
-        // (picker, sign-in). anyone but an admin starts with the nav hidden:
-        // profile-nav.js is a separate file under the nav, and chrome paints
-        // the half-loaded page while it fetches, so the full nav showed for a
-        // frame. it shows again only once a real profile has cut it down.
-        window.SOULSYNC_BOOT_PROFILE = {{ boot_profile | tojson }};
-        (function (p) {
-            if (!p || !(p.is_admin || String(p.id) === '1')) document.documentElement.classList.add('nav-pending');
-        })(window.SOULSYNC_BOOT_PROFILE);
+        // SOULSYNC_PROFILE_GATE and SOULSYNC_BOOT_PROFILE (and nav-pending)
+        // are set at the top of <head>, for early-data.js.
         // Side-access flash guard: the profile arrives over fetch, so on a
         // reload the Music↔Video switcher would render for a beat before the
         // single-side hiding kicks in. The last profile-apply cached its sides
@@ -3824,29 +3862,6 @@
                     </span>
                     <span class="support-project-go" aria-hidden="true">&#8599;</span>
                 </a>
-            </div>
-        </div>
-    </div>
-
-    <!-- Version Info Modal -->
-    <div class="version-modal-overlay hidden" id="version-modal-overlay" onclick="closeVersionModal()">
-        <div class="version-modal" onclick="event.stopPropagation()">
-            <!-- Header -->
-            <div class="version-modal-header">
-                <h2 class="version-modal-title">What's New in SoulSync</h2>
-                <div class="version-modal-subtitle">Version {{ soulsync_base_version }} — Latest Changes</div>
-            </div>
-
-            <!-- Content Area with Scroll -->
-            <div class="version-modal-content">
-                <div class="version-content-container" id="version-content-container">
-                    <!-- Content will be populated by JavaScript -->
-                </div>
-            </div>
-
-            <!-- Footer -->
-            <div class="version-modal-footer">
-                <button class="version-modal-close" onclick="closeVersionModal()">Close</button>
             </div>
         </div>
     </div>

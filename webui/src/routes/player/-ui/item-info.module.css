@@ -7,9 +7,9 @@
   width: calc(var(--u) * 2);
   height: calc(var(--u) * 2);
   padding: 0;
-  border: 1px solid var(--white-a12);
+  border: 1px solid var(--line-a12);
   border-radius: var(--radius-circle);
-  background: var(--white-a06);
+  background: var(--elev-a06);
   color: var(--pl-text-2);
   cursor: pointer;
   transition:
@@ -19,7 +19,7 @@
 
 .button:hover,
 .button:focus-visible {
-  background: var(--white-a12);
+  background: var(--elev-a12);
   color: var(--pl-text);
 }
 
@@ -55,7 +55,7 @@
 
 .section[data-first-of-group='true'] {
   padding-top: calc(var(--u) * 0.9);
-  border-top: 1px solid var(--white-a08);
+  border-top: 1px solid var(--line-a08);
 }
 
 .heading {
@@ -76,7 +76,7 @@
   gap: calc(var(--u) * 0.8);
   align-items: baseline;
   padding: calc(var(--u) * 0.32) 0;
-  border-bottom: 1px solid var(--white-a05);
+  border-bottom: 1px solid var(--line-a05);
 }
 
 .row:last-child {
@@ -121,14 +121,14 @@
   padding: 0;
   border: none;
   border-radius: var(--radius-sm);
-  background: var(--white-a06);
+  background: var(--elev-a06);
   color: var(--pl-text-2);
   cursor: pointer;
 }
 
 .copy:hover,
 .copy:focus-visible {
-  background: var(--white-a12);
+  background: var(--elev-a12);
   color: var(--pl-text);
 }
 

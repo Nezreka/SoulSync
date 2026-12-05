@@ -12,7 +12,7 @@ import { ActionMenu, type ActionMenuItem } from '../../artist-detail/-ui/action-
 import { HaveTrackModal } from '../../artist-detail/-ui/missing-track-modals';
 import { ReidentifyModal } from '../../artist-detail/-ui/reidentify-modal';
 import styles from './library-v2-page.module.css';
-import { MoveTrackHereModal } from './move-track-here-modal';
+import { UseFileModal } from './use-file-modal';
 
 // the per-track extras dev's artist page had and the owned view lost:
 // play next, add to queue, re-identify, and "i have this" on a missing slot.
@@ -96,13 +96,14 @@ export function OwnedTrackMoreMenu({
   } else if (admin && albumId) {
     items.push({
       key: 'move',
-      label: 'Move a track here…',
-      title: 'Move a track you already have into this slot: the file moves, nothing is copied',
+      label: 'Use a file I have…',
+      title:
+        'Fill this slot from a file you already have, in your library or your folders, instead of downloading it',
       onSelect: () => void openMove(),
     });
-    // #2241: both fill the slot from a track you have. Move takes it out of
-    // its old album; Copy keeps it there too (a song on a single and on the
-    // album), so the menu says which one does which.
+    // #2241: both fill the slot from a track you have. Use a file moves it
+    // out of its old album; Copy keeps it there too (a song on a single and
+    // on the album), so the menu says which one does which.
     items.push({
       key: 'have',
       label: 'Copy a track here…',
@@ -127,7 +128,7 @@ export function OwnedTrackMoreMenu({
       return;
     }
     if (!albumId || track.track_number == null) {
-      window.showToast?.('This slot has no track number to move a track into', 'error');
+      window.showToast?.('This slot has no track number to link a file to', 'error');
       return;
     }
     try {
@@ -179,13 +180,13 @@ export function OwnedTrackMoreMenu({
         />
       ) : null}
       {dialog === 'move' && slotId != null ? (
-        <MoveTrackHereModal
-          missingTrackId={slotId}
-          missingTitle={track.title ?? ''}
-          missingNumber={track.track_number}
+        <UseFileModal
+          trackId={slotId}
+          title={track.title ?? ''}
+          trackNumber={track.track_number ?? null}
           albumTitle={albumTitle}
           artistName={artistName}
-          onMoved={refresh}
+          onLinked={refresh}
           onClose={() => setDialog(null)}
         />
       ) : null}

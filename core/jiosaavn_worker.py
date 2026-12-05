@@ -6,9 +6,11 @@ from datetime import datetime, timedelta
 
 from core.text.title_match import numbers_conflict
 from utils.logging_config import get_logger
+from utils.log_context import item_ident, with_job
 from database.music_database import MusicDatabase
 from core.metadata.registry import get_jiosaavn_client, is_jiosaavn_enabled
 from core.worker_utils import artist_name_matches, interruptible_sleep
+from core.item_clock import ItemClock
 from core.library2.worker_support import (
     MATCHED, accept_artist_match, honor_stored_match,
 )
@@ -18,6 +20,9 @@ logger = get_logger("jiosaavn_worker")
 
 class JioSaavnWorker:
     """Background worker for enriching library artists, albums, and tracks with JioSaavn metadata."""
+
+    # timed, for the tasks view (core/item_clock.py)
+    current_item = ItemClock()
 
     def __init__(self, database: MusicDatabase):
         self.db = database
@@ -216,6 +221,7 @@ class JioSaavnWorker:
             return False
         return any(artist_name_matches(artist_name, a) for a in result_artists)
 
+    @with_job("jiosaavn", item_ident)
     def _process_item(self, item: Dict[str, Any]):
         try:
             item_type = item['type']
@@ -468,6 +474,10 @@ class JioSaavnWorker:
             record_attempt(conn, entity_type=entity_type, entity_id=entity_id,
                            service='jiosaavn', status='matched')
             conn.commit()
+            if entity_type == 'track' and provider_id:
+                # every artist JioSaavn credits on it, the credit evidence
+                from core.library2.provider_credits import keep_match_credits
+                keep_match_credits(self.db, 'track', entity_id, 'jiosaavn', str(provider_id))
 
         except Exception as e:
             logger.error("Error updating %s #%s with JioSaavn data: %s",

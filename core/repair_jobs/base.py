@@ -70,6 +70,21 @@ def get_scope_artist(context: Any) -> Optional[str]:
     return None
 
 
+def get_scope_artist_ids(context: Any) -> Optional[frozenset]:
+    """The catalogue artists a run was asked for by id (another job handing
+    its candidates to the job that owns them), or None for a normal run."""
+    scope = getattr(context, "scope", None)
+    if not isinstance(scope, dict) or "artist_ids" not in scope:
+        return None
+    out = set()
+    for value in scope.get("artist_ids") or ():
+        try:
+            out.add(int(value))
+        except (TypeError, ValueError):
+            continue
+    return frozenset(out)
+
+
 def scope_findings_only(context: Any) -> bool:
     """A run that may only file findings, whatever the job's own auto-apply
     or live setting says: the repair worker hands a library repair's files
@@ -479,6 +494,8 @@ class JobContext:
     # {track_id: [server playlist titles]}, read lazily by jobs that care
     # (duplicate detector keeps the copy a playlist points at). None = unknown
     playlist_membership: Optional[Callable[[], Dict[str, List[str]]]] = None
+    # the job's outside services (RepairJob.outage_services)
+    outage_services: tuple = ()
 
     def check_stop(self) -> bool:
         """Return True if the worker should stop."""
@@ -502,9 +519,23 @@ class JobContext:
         except Exception:
             return False
 
+    def waiting_on_outage(self) -> bool:
+        """whether a service this job depends on is paused for an outage."""
+        if not self.outage_services:
+            return False
+        try:
+            from core import outage
+            return any(outage.blocked(key) for key in self.outage_services)
+        except Exception:   # noqa: BLE001 - never stop a job over this
+            return False
+
     def wait_if_paused(self):
-        """Block until unpaused or stopped. Returns True if should stop."""
-        while self.is_paused and self.is_paused():
+        """Block until unpaused or stopped. Returns True if should stop.
+
+        also waits out an outage pause on a service the job declared
+        (RepairJob.outage_services): calls to it fail at once while paused, and
+        a scan racing through its list would read every one as "nothing there"."""
+        while (self.is_paused and self.is_paused()) or self.waiting_on_outage():
             if self.check_stop():
                 return True
             if self.stop_event:
@@ -596,6 +627,10 @@ class RepairJob(ABC):
     # "Auto Apply" sent the stale value back on every save, so the new switch
     # snapped back off.
     retired_settings: tuple = ()
+    # outside services the scan can't do without (core/outage.py keys).
+    # wait_if_paused waits while one is paused for an outage. leave out a
+    # source the job only falls back to, or its pause would stall the job
+    outage_services: tuple = ()
 
     @abstractmethod
     def scan(self, context: JobContext) -> JobResult:

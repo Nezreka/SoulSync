@@ -61,8 +61,8 @@
   outline: none;
   background: var(--help-sheet);
   box-shadow:
-    0 30px 80px var(--black-a60),
-    0 0 0 1px var(--white-a07);
+    0 30px 80px var(--shadow-a60),
+    0 0 0 1px var(--line-a07);
   color: var(--text-bright);
   font-family: var(--font-sans);
   font-size: 14px;
@@ -87,8 +87,8 @@
   gap: 12px;
   height: 58px;
   padding: 0 18px;
-  border-bottom: 1px solid var(--white-a06);
-  color: var(--white-a55);
+  border-bottom: 1px solid var(--line-a06);
+  color: var(--fg-a55);
 }
 
 .palInput {
@@ -120,7 +120,7 @@
 }
 
 .palInput::placeholder {
-  color: var(--white-a40);
+  color: var(--fg-a40);
 }
 
 .palInput::-webkit-search-cancel-button {
@@ -138,7 +138,7 @@
 
 .pg {
   padding: 14px 10px 5px;
-  color: var(--white-a55);
+  color: var(--fg-a55);
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.08em;
@@ -157,7 +157,7 @@
 }
 
 .pr[data-active] {
-  background: var(--white-a08);
+  background: var(--elev-a08);
 }
 
 .prIcon {
@@ -167,13 +167,13 @@
   width: 28px;
   height: 28px;
   border-radius: var(--radius-md);
-  background: var(--white-a06);
-  color: var(--white-a70);
+  background: var(--elev-a06);
+  color: var(--fg-a70);
 }
 
 .pr[data-active] .prIcon {
   background: rgba(var(--accent-rgb), 0.18);
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .prT {
@@ -188,7 +188,7 @@
 
 .prSub {
   margin-left: 8px;
-  color: var(--white-a55);
+  color: var(--fg-a55);
   font-size: 12.5px;
   font-weight: 400;
 }
@@ -198,7 +198,7 @@
   flex: none;
   align-items: center;
   gap: 4px;
-  color: var(--white-a40);
+  color: var(--fg-a40);
   font-size: 11.5px;
   white-space: nowrap;
 }
@@ -210,8 +210,8 @@
   align-items: center;
   gap: 16px;
   padding: 10px 18px;
-  border-top: 1px solid var(--white-a06);
-  color: var(--white-a55);
+  border-top: 1px solid var(--line-a06);
+  color: var(--fg-a55);
   font-size: 11.5px;
 }
 
@@ -238,7 +238,7 @@
 
 .emptyText {
   margin: 4px 0 0;
-  color: var(--white-a55);
+  color: var(--fg-a55);
   font-size: 12.5px;
 }
 
@@ -247,7 +247,7 @@
   align-items: center;
   gap: 8px;
   padding: 8px 10px;
-  color: var(--white-a55);
+  color: var(--fg-a55);
   font-size: 12px;
 }
 
@@ -274,7 +274,7 @@
 
 .inlineEmpty {
   margin: 4px 4px 12px;
-  color: var(--white-a70);
+  color: var(--fg-a70);
   font-size: 13px;
 }
 

@@ -18,7 +18,8 @@ import time
 from typing import Any, Dict, List, Optional
 
 TABLE = "player_notes"
-KINDS = ("movie", "show", "episode", "track", "album", "audiobook", "youtube", "podcast_episode")
+KINDS = ("movie", "show", "season", "episode", "track", "album", "audiobook", "youtube", "podcast_episode")
+REVIEW_BODY, REVIEW_REPLY = 1, 2
 MAX_BODY = 1000
 MAX_PER_TITLE = 500
 
@@ -51,6 +52,10 @@ def ensure_schema(db: Any) -> None:
             conn.execute(f"ALTER TABLE {TABLE} ADD COLUMN emoji TEXT")
         if "parent_id" not in cols:
             conn.execute(f"ALTER TABLE {TABLE} ADD COLUMN parent_id INTEGER")
+        # 1: the words of a review (core/player/reviews.py), 2: a reply on
+        # one. both live in the Reviews section, not with the comments
+        if "review" not in cols:
+            conn.execute(f"ALTER TABLE {TABLE} ADD COLUMN review INTEGER NOT NULL DEFAULT 0")
         conn.execute(f"CREATE INDEX IF NOT EXISTS {TABLE}_item ON {TABLE} (item_type, item_id, created_at)")
         conn.execute(f"CREATE INDEX IF NOT EXISTS {TABLE}_profile ON {TABLE} (profile_id)")
         conn.execute(f"CREATE INDEX IF NOT EXISTS {TABLE}_parent ON {TABLE} (parent_id)")
@@ -102,7 +107,7 @@ def list_for(db: Any, viewer_id: int, item_type: Any, item_id: Any) -> List[Dict
     with db._get_connection() as conn:
         rows = conn.execute(
             f"SELECT {COLS} FROM {TABLE} WHERE item_type = ? AND item_id = ? AND emoji IS NULL "
-            "AND (profile_id = ? OR shared = 1) ORDER BY created_at DESC LIMIT ?",
+            "AND review = 0 AND (profile_id = ? OR shared = 1) ORDER BY created_at DESC LIMIT ?",
             (kind, ident, int(viewer_id), MAX_PER_TITLE)).fetchall()
     notes = [_row(r, viewer_id) for r in rows]
     comments = [n for n in notes if n["at"] is None and n["parent_id"] is None]
@@ -134,20 +139,24 @@ def add(db: Any, profile_id: int, item_type: Any, item_id: Any, body: Any = None
             raise NoteError("reply to what?") from None
     ensure_schema(db)
     t = time.time() if now is None else now
+    review = 0
     with db._get_connection() as conn:
         if parent is not None:
             p = _get(conn, parent)
             # only a comment (no moment, not itself a reply) on this title
             if not p or p[2] != kind or p[3] != ident or p[4] is not None or p[10] is not None:
                 raise NoteError("that comment isn't there any more")
+            # a reply on a review stays with the review
+            if review_flag(conn, parent) == REVIEW_BODY:
+                review = REVIEW_REPLY
         count = conn.execute(f"SELECT COUNT(*) FROM {TABLE} WHERE profile_id = ? AND item_type = ? "
                              "AND item_id = ?", (int(profile_id), kind, ident)).fetchone()[0]
         if count >= MAX_PER_TITLE:
             raise NoteError("that's a lot of notes on one title: take some out first")
         cur = conn.execute(
             f"INSERT INTO {TABLE} (profile_id, item_type, item_id, at_seconds, body, shared, created_at, "
-            "emoji, parent_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (int(profile_id), kind, ident, when, text, int(share), t, emoji, parent))
+            "emoji, parent_id, review) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (int(profile_id), kind, ident, when, text, int(share), t, emoji, parent, review))
         conn.commit()
         row = conn.execute(f"SELECT {COLS} FROM {TABLE} WHERE id = ?", (cur.lastrowid,)).fetchone()
     return _row(row, profile_id)
@@ -161,6 +170,21 @@ def _get(conn, note_id: Any):
     return conn.execute(f"SELECT {COLS} FROM {TABLE} WHERE id = ?", (nid,)).fetchone()
 
 
+def review_flag_of(db: Any, note_id: Any) -> int:
+    ensure_schema(db)
+    with db._get_connection() as conn:
+        return review_flag(conn, note_id)
+
+
+def review_flag(conn, note_id: Any) -> int:
+    """0 a plain note, 1 a review's words, 2 a reply on a review"""
+    try:
+        r = conn.execute(f"SELECT review FROM {TABLE} WHERE id = ?", (int(note_id),)).fetchone()
+    except (TypeError, ValueError):
+        return 0
+    return int(r[0] or 0) if r else 0
+
+
 def edit(db: Any, profile_id: int, note_id: Any, body: Any = None, shared: Any = None,
          *, now: Optional[float] = None) -> Optional[Dict[str, Any]]:
     """change your own note; None: no such note of yours"""
@@ -168,6 +192,9 @@ def edit(db: Any, profile_id: int, note_id: Any, body: Any = None, shared: Any =
     with db._get_connection() as conn:
         r = _get(conn, note_id)
         if not r or int(r[1]) != int(profile_id):
+            return None
+        # a review's words change through the review (its own length, spoiler)
+        if review_flag(conn, r[0]) == REVIEW_BODY:
             return None
         is_mark = r[4] is not None
         text = r[5] if body is None else _body(body, need=not is_mark)
@@ -178,12 +205,16 @@ def edit(db: Any, profile_id: int, note_id: Any, body: Any = None, shared: Any =
         return _row(_get(conn, r[0]), profile_id)
 
 
-def remove(db: Any, profile_id: int, note_id: Any, *, moderator: bool = False) -> bool:
-    """take a note down: your own, or anyone's for a moderator (a shared one)"""
+def remove(db: Any, profile_id: int, note_id: Any, *, moderator: bool = False,
+           review_body: bool = False) -> bool:
+    """take a note down: your own, or anyone's for a moderator (a shared one).
+    a review's words only go with the review (``review_body``, reviews.py)"""
     ensure_schema(db)
     with db._get_connection() as conn:
         r = _get(conn, note_id)
         if not r:
+            return False
+        if review_flag(conn, r[0]) == REVIEW_BODY and not review_body:
             return False
         if int(r[1]) != int(profile_id) and not (moderator and r[6]):
             return False

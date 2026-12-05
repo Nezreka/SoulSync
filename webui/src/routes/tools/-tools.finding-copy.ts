@@ -317,14 +317,24 @@ const WRITERS: Record<string, Writer> = {
     };
   },
 
-  missing_lyrics: (finding, _d, s, verb) => ({
-    title: s.track || withoutPrefix(finding.title),
-    sub: joinSub(s.artist, s.album),
-    problem: /found on lrclib/i.test(finding.description || '')
-      ? 'No lyrics saved for this track. LRClib has them.'
-      : 'No lyrics saved for this track.',
-    fix: `${verb} saves the lyrics beside the track and inside its tags.`,
-  }),
+  missing_lyrics: (finding, d, s, verb) => {
+    const desc = finding.description || '';
+    const isWhisper =
+      d.source === 'whisper' ||
+      (!/found on lrclib/i.test(desc) && /whisper can generate/i.test(desc));
+    return {
+      title: s.track || withoutPrefix(finding.title),
+      sub: joinSub(s.artist, s.album),
+      problem: isWhisper
+        ? 'No lyrics saved for this track. Whisper can transcribe them locally.'
+        : /found on lrclib/i.test(desc)
+          ? 'No lyrics saved for this track. LRClib has them.'
+          : 'No lyrics saved for this track.',
+      fix: isWhisper
+        ? `${verb} transcribes the audio with Whisper and saves the synced lyrics beside the track and inside its tags.`
+        : `${verb} saves the lyrics beside the track and inside its tags.`,
+    };
+  },
 
   missing_cover_art: (finding, d, s, verb) => {
     const places = [
@@ -530,13 +540,19 @@ const WRITERS: Record<string, Writer> = {
 
   comma_artist_split: (finding, d, _s, verb) => {
     const parts = arr(d.split_artists).map(str).filter(Boolean);
-    const next = first(d.new_display_artist) || parts.join('; ');
     const count = Number(d.track_count);
+    // names alone proposed it: no provider credits these artists on its tracks
+    const unconfirmed = Boolean(d.needs_confirmation);
     return {
       title: first(d.combined_name) || withoutPrefix(finding.title),
       sub: count > 0 ? `${count} track${count === 1 ? '' : 's'}` : '',
-      problem: `This artist is really ${parts.length || 'several'} artists in one name.`,
-      fix: next ? `${verb} changes the artist tag to “${next}”.` : '',
+      problem: unconfirmed
+        ? `This may be ${parts.length || 'several'} artists in one name. No provider confirms it.`
+        : `This artist is really ${parts.length || 'several'} artists in one name.`,
+      // the split happens in the library; Re-tag and Reorganize bring the files along
+      fix: parts.length
+        ? `${unconfirmed ? 'Check it first. ' : ''}${verb} splits it into ${listWords(parts)} in your library.`
+        : '',
     };
   },
 

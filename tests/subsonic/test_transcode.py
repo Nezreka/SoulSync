@@ -229,3 +229,24 @@ def test_a_real_conversion(tmp_path):
     data = b"".join(X.open_stream(str(src), plan, 1))
     assert data[:3] == b"ID3" or data[:2] in (b"\xff\xfb", b"\xff\xf3", b"\xff\xf2")
     assert 0 < len(data) < 3 * 64 * 1000 // 8 + 4096
+
+
+def test_aac_is_offered_for_ios_apps_in_adts():
+    p = X.decide(suffix="flac", source_kbps=900, fmt="aac", max_kbps=256)
+    assert (p.raw, p.fmt, p.kbps, p.mime) == (False, "aac", 192, "audio/aac")
+    cmd = X.command("ffmpeg", "/m/a.flac", p)
+    assert cmd[cmd.index("-c:a") + 1] == "aac" and cmd[cmd.index("-f") + 1] == "adts"
+    # an app that only says maxBitRate can be given aac by default too
+    assert X.decide(suffix="flac", source_kbps=900, max_kbps=128, default_fmt="aac").fmt == "aac"
+
+
+def test_flac_only_from_a_lossless_file_that_isnt_flac():
+    wav = X.decide(suffix="wav", source_kbps=1411, fmt="flac")
+    assert (wav.raw, wav.fmt, wav.kbps) == (False, "flac", 0)
+    cmd = X.command("ffmpeg", "/m/a.wav", wav)
+    assert "-b:a" not in cmd and cmd[cmd.index("-f") + 1] == "flac"
+    assert X.decide(suffix="flac", source_kbps=900, fmt="flac").raw
+    # converting a lossy file to flac only makes it bigger
+    assert X.decide(suffix="mp3", source_kbps=320, fmt="flac").raw
+    # flac is never what a lower bitrate is turned into
+    assert X.decide(suffix="flac", source_kbps=900, max_kbps=128, default_fmt="flac").fmt == "mp3"

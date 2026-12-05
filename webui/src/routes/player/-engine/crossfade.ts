@@ -171,17 +171,47 @@ export function getCachedTrackLoudness(trackId: string): Loudness | null {
   return blobLoudness.get(trackId) ?? null;
 }
 
+/**
+ * a song's bytes as a browser plays them: one it can't (alac, aiff, wma)
+ * comes converted (the server converts it once and keeps it)
+ */
+export function browserTrackUrl(id: string): string {
+  return appURL(`/api/player/stream/track/${encodeURIComponent(id)}?convert=1`);
+}
+
+const warmed = new Set<string>();
+
+/**
+ * nothing fetched ahead (pre-cache off, or saving data): still ask the
+ * server to get the next song ready, so one it has to convert starts at
+ * once. a HEAD: the server converts it if it must, no bytes come back
+ */
+function warmNext(items: readonly PlayItem[], currentIndex: number) {
+  const next = items[currentIndex + 1];
+  if (!next || next.type !== 'track' || warmed.has(next.id)) return;
+  if (warmed.size > 500) warmed.clear();
+  warmed.add(next.id);
+  void fetch(browserTrackUrl(next.id), { method: 'HEAD', credentials: 'same-origin' }).catch(
+    () => undefined,
+  );
+}
+
 export function prefetchUpcomingTracks(items: readonly PlayItem[], currentIndex: number) {
   if (typeof window === 'undefined' || typeof fetch !== 'function') return;
   const count = getPrefetchCount();
-  if (count <= 0 || currentIndex < 0 || savingData()) return;
+  if (currentIndex < 0) return;
+  if (count <= 0 || savingData()) {
+    warmNext(items, currentIndex);
+    return;
+  }
   const upcoming = items
     .slice(currentIndex + 1, currentIndex + 1 + count)
     .filter((it) => it.type === 'track' && !blobCache.has(it.id) && !inflight.has(it.id));
 
   for (const track of upcoming) {
     inflight.add(track.id);
-    const url = appURL(`/api/player/stream/track/${encodeURIComponent(track.id)}`);
+    // converted when a browser can't play the file: the blob must be something it plays
+    const url = browserTrackUrl(track.id);
     let loud: Loudness | null = null;
     void fetch(url, { credentials: 'same-origin' })
       .then((res) => {

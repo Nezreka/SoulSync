@@ -79,16 +79,23 @@ def list_configured_clients(*, include_secrets: bool = False) -> List[Dict[str, 
     out: List[Dict[str, Any]] = []
     default_type = (config_manager.get("torrent_client.type", "") or "").strip().lower()
     if default_type:
+        custom_name = (config_manager.get("torrent_client.name", "") or "").strip()
+        completed_path = (
+            config_manager.get("torrent_client.completed_path", "")
+            or config_manager.get("download_source.torrent_download_path", "")
+            or ""
+        )
         item: Dict[str, Any] = {
             "id": "default",
-            "name": f"Default ({default_type})",
+            "name": custom_name or f"Default ({default_type})",
+            "custom_name": custom_name,
             "type": default_type,
             "url": config_manager.get("torrent_client.url", "") or "",
             "username": config_manager.get("torrent_client.username", "") or "",
             "has_password": bool(config_manager.get("torrent_client.password", "")),
             "category": config_manager.get("torrent_client.category", "soulsync") or "soulsync",
             "save_path": config_manager.get("torrent_client.save_path", "") or "",
-            "completed_path": config_manager.get("torrent_client.completed_path", "") or "",
+            "completed_path": completed_path,
             "start_torrents": bool(config_manager.get("torrent_client.start_torrents", False)),
             "is_default": True,
         }

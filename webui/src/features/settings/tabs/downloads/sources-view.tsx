@@ -14,14 +14,13 @@ import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react
 import type { SettingsTabProps } from '../../host';
 import type { SettingsStore } from '../../settings-store';
 
+import { nav } from '../../nav';
 import {
   Btn,
   Card,
   KindBar,
   KindSay,
   Mark,
-  More,
-  Note,
   type OrderChange,
   type OrderItem,
   OrderList,
@@ -34,7 +33,7 @@ import {
   StatusWords,
   type Tone,
 } from '../../ui';
-import { AudiobookDownloadOptions } from '../library-audiobooks';
+import { AudiobookMarketplaceCard } from '../library-audiobooks';
 import { SourcePanels } from '../source-panels';
 import { MoreSourcePanels } from '../source-panels-more';
 import {
@@ -46,6 +45,8 @@ import {
   chainUses,
   sourcesModel,
 } from '../sources-model';
+import { AlbumOrder } from './album-order';
+import { downloadRoutingStore } from './download-routing-store';
 import {
   KIND_WORD,
   changeText,
@@ -122,6 +123,7 @@ async function refreshReadiness(store: SettingsStore, model: SourcesModel) {
   } catch {
     // the next settings load says it
   }
+  void downloadRoutingStore.loadRouting();
 }
 
 // ── the sheet ──
@@ -250,7 +252,8 @@ export function SourceSheet({
 }
 
 /** every source's settings panel, parked hidden until its sheet opens (the
- *  open one moves itself into the sheet's body, source-panels.tsx Panel) */
+ *  open one moves itself into the sheet's body, source-panels.tsx Panel).
+ *  Prowlarr renders directly on the Downloads > Indexers pill (#2415). */
 export function SourcePanelsHome(props: SettingsTabProps) {
   return (
     <div id="source-config-home" hidden>
@@ -259,7 +262,7 @@ export function SourcePanelsHome(props: SettingsTabProps) {
       <SourcePanels {...props} part="hifi" />
       <SourcePanels {...props} part="deezer-soundcloud-lidarr" />
       <MoreSourcePanels {...props} part="youtube" />
-      <MoreSourcePanels {...props} part="prowlarr-torrent-usenet" />
+      <MoreSourcePanels {...props} part="torrent-usenet" />
     </div>
   );
 }
@@ -455,19 +458,37 @@ export function SourcesView({
         </div>
       </div>
 
-      {/* where books come from, besides the order (DESIGN 3.3: from Library) */}
-      <div hidden={kind !== 'audiobooks'} data-audiobook-options="">
-        <SectionLabel title="Audiobook download options" hint="Only books use these" />
-        <AudiobookDownloadOptions store={store} />
+      {/* whole albums can take the music sources in their own order */}
+      <div hidden={kind !== 'music'}>
+        <AlbumOrder store={store} music={state.music} />
       </div>
 
-      <SectionLabel title="Indexers" hint="Searched by Torrent and Usenet" />
+      {/* Audible marketplace storefront: where audiobook catalogues come from */}
+      <div hidden={kind !== 'audiobooks'}>
+        <SectionLabel title="Audiobook catalogue" hint="Only books use this" />
+        <AudiobookMarketplaceCard store={store} />
+      </div>
+
+      <SectionLabel
+        title="Shared download infrastructure"
+        hint="Clients, indexers, and per-library overrides are configured once and shared across Music, Video, and Audiobooks"
+      />
       <Card>
         <Row
           field
+          mark={<SourceMark id="torrent" size="sm" />}
+          label="Download clients"
+          help="Manage all default and additional Torrent & Usenet client connections in one place."
+        >
+          <Btn small kind="ghost" onClick={() => nav.go('downloads', 'clients')}>
+            Open Clients
+          </Btn>
+        </Row>
+        <Row
+          field
           mark={<SourceMark id="prowlarr" size="sm" />}
-          label="Prowlarr"
-          help={prowlarrUrl || 'Not set up yet'}
+          label="Indexers (Prowlarr)"
+          help={prowlarrUrl || 'Not set up yet, searched by Torrent and Usenet'}
         >
           <StatusWords tone={prowlarr.tone}>{prowlarr.text}</StatusWords>
           <Btn
@@ -475,46 +496,21 @@ export function SourcesView({
             small
             icon="gear"
             data-open-source="prowlarr"
-            aria-label="Prowlarr settings"
-            onClick={() => model.openModal('prowlarr')}
+            aria-label="Open Indexers settings"
+            onClick={() => nav.go('downloads', 'indexers')}
           >
-            Settings
+            Open Indexers
           </Btn>
         </Row>
-        <More label="Filesystem access: the easiest setup" names="read once when you install">
-          <Row
-            stack
-            label="Point every downloader at the same folder"
-            help={
-              <>
-                Torrent and usenet clients write files to{' '}
-                <strong>their own download folders</strong>, not Soulseek&apos;s. SoulSync needs
-                read access to those folders to import the files. The simplest fix: point all your
-                downloaders (Soulseek, qBittorrent, SABnzbd or NZBGet) at the <em>same</em> download
-                folder. One folder, one path to get right.
-              </>
-            }
-          >
-            <Note info>
-              <ul>
-                <li>
-                  <strong>Bare-metal:</strong> set every client&apos;s download path to the same
-                  folder (your existing slskd folder works).
-                </li>
-                <li>
-                  <strong>Docker:</strong> reuse the <code>./downloads</code> mount you already have
-                  for slskd, and point qBit and SAB at <code>/downloads</code> inside their
-                  containers too. Or use the commented placeholders in{' '}
-                  <code>docker-compose.yml</code> if you want separate folders.
-                </li>
-                <li>
-                  <strong>Remote client (NAS or another host):</strong> mount the remote folder
-                  locally (SMB, NFS or rclone) before SoulSync can see it.
-                </li>
-              </ul>
-            </Note>
-          </Row>
-        </More>
+        <Row
+          field
+          label="Per-library source and client overrides"
+          help="Override source priority, client assignments, indexers, categories, and save paths for individual libraries."
+        >
+          <Btn small kind="ghost" onClick={() => nav.go('downloads', 'libraries')}>
+            Open Library Downloads
+          </Btn>
+        </Row>
       </Card>
     </>
   );

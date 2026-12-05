@@ -116,7 +116,7 @@ export function AccountStep() {
             />
             <p className={s.note}>
               You sign in as {account.name.trim() || 'your name'}. Everyone you invite gets their
-              own.
+              own. Guest turns off, so nobody gets in without signing in.
             </p>
           </div>
         ) : null}

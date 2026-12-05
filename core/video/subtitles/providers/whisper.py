@@ -588,6 +588,12 @@ def status_payload(get_setting: Callable[[str, Any], Any]) -> dict:
     except Exception:  # noqa: BLE001
         hw, hw_line, recommended = {}, "", DEFAULT_WHISPER_MODEL
     try:
+        # the NVIDIA libraries a visible card needs, offered as a download (#2442)
+        from core.video.subtitles.ai import gpu_pack
+        pack = gpu_pack.status(hw)
+    except Exception:  # noqa: BLE001
+        pack = {"offer": False, "installed": False, "state": "idle", "error": None}
+    try:
         from core.video.subtitles import autosync
         sync_ok = autosync.ffsubsync_available()
     except Exception:  # noqa: BLE001
@@ -619,6 +625,7 @@ def status_payload(get_setting: Callable[[str, Any], Any]) -> dict:
         "recommended": recommended,
         "device": str(_g("whisper_device", "auto") or "auto"),
         "download": _public_download_status(),
+        "gpu_pack": pack,
     }
 
 

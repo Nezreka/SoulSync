@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from requests.adapters import HTTPAdapter
 from urllib3.util import Retry
 from core.http_error_status import http_error_status
+from core.outage import ServicePausedError, blocked as outage_blocked, guard_session
 from utils.logging_config import get_logger
 from core.metadata.artist_album_cache import get_cached_artist_album_items, store_artist_album_items
 from core.metadata.cache import get_metadata_cache
@@ -25,6 +26,10 @@ def rate_limited(func):
     """
     @wraps(func)
     def wrapper(*args, **kwargs):
+        if outage_blocked('deezer'):
+            # paused: no slot to wait for, the call fails at once inside and
+            # the method answers the way it does for any failed request
+            return func(*args, **kwargs)
         from core.deezer_throttle import wait_for_slot
         wait_for_slot()
 
@@ -149,6 +154,9 @@ def resolve_album_track_positions(session, base_url, album_ids, cache=None, prog
             except Exception:   # noqa: BLE001 - cache is best-effort
                 at_list = None
         if at_list is None:
+            if outage_blocked('deezer'):
+                # paused, the rest would each fail the same way
+                break
             try:
                 # Shared budget rather than a private sleep. The old fixed 0.2s
                 # was invisible to every other Deezer caller and to the call
@@ -461,6 +469,7 @@ class DeezerClient:
         )
         self.session.mount('https://', adapter)
         self.session.mount('http://', adapter)
+        guard_session(self.session, 'deezer')
         self.session.headers.update({
             'User-Agent': 'SoulSync/1.0',
             'Accept': 'application/json',
@@ -547,6 +556,9 @@ class DeezerClient:
 
                 return data
 
+            except ServicePausedError as e:
+                logger.debug("Deezer request skipped (%s): %s", endpoint, e)
+                return None
             except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
                 if attempt < max_retries:
                     logger.warning(

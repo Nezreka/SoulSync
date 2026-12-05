@@ -14,6 +14,7 @@ import { SettingsPage } from '../settings-page';
 import { settingsStore } from '../settings-store';
 import * as shellModule from '../shell';
 import { servicesModel } from '../tabs/connections-services';
+import { downloadRoutingStore } from '../tabs/downloads/download-routing-store';
 import { resetLibraryIndexers } from '../tabs/library-video-folders';
 import { videoDownloads } from '../tabs/video-downloads';
 import { videoKeys } from '../tabs/video-keys';
@@ -140,6 +141,7 @@ function resetModels() {
   importLists.reset();
   notifications.reset();
   servicesModel.reset();
+  downloadRoutingStore.reset();
   resetLibraryIndexers();
   for (const flag of Object.values(EFFECT_FLAGS)) delete globals()[flag];
 }

@@ -1491,7 +1491,9 @@ function WatchlistRecentReleasesShelf({
   loading: boolean;
   onOpenArtist: (artistName: string | null | undefined) => void;
 }) {
-  if (!loading && releases.length === 0) return null;
+  // nothing to show yet: no heading that says Loading and then vanishes when
+  // there were none (the page jumped, and the screenshot raced it)
+  if (releases.length === 0) return null;
 
   return (
     <section className={home.sect} aria-label="New releases from your artists">

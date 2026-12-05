@@ -106,13 +106,16 @@ def _match_online(name: str, album: str, source: str = "", source_id: str = "") 
 
 
 def _mbids_named(cursor, name: str) -> list:
-    # LOWER(name) rides idx_lib2_artists_name_lower; NOCASE had no index and
-    # range-scanned every artist with an mbid, ~0.7s a lookup on a big library
-    # (review 5 R5-D-4). both fold ascii only, so the match is the same.
-    cursor.execute(
-        "SELECT DISTINCT musicbrainz_id FROM lib2_artists WHERE LOWER(name) = LOWER(?) "
-        "AND musicbrainz_id IS NOT NULL AND musicbrainz_id != ''", (name,))
-    return [str(r[0]) for r in cursor.fetchall()]
+    # the catalogue's own key, through its index (review 5 R5-D-4: NOCASE
+    # range-scanned every artist). LOWER() folded A-Z only and no #2321 mark
+    from core.library2.artist_lookup import artist_ids_named
+    ids = artist_ids_named(cursor, name, where="musicbrainz_id IS NOT NULL AND musicbrainz_id != ''")
+    if not ids:
+        return []
+    rows = cursor.execute(
+        f"SELECT DISTINCT musicbrainz_id FROM lib2_artists WHERE id IN ({','.join('?' * len(ids))})",
+        ids).fetchall()
+    return [str(r[0]) for r in rows]
 
 
 def _first_genre(cursor, mbid: str, payload: dict) -> str:

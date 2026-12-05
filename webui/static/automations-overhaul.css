@@ -14,13 +14,13 @@
    ═══════════════════════════════════════════════════════════════════════════ */
 
 .automx {
-  --automx-panel: var(--white-a03);
-  --automx-panel-2: var(--white-a05);
-  --automx-line: var(--white-a08);
-  --automx-line-2: var(--white-a14);
+  --automx-panel: var(--elev-a03);
+  --automx-panel-2: var(--elev-a05);
+  --automx-line: var(--line-a08);
+  --automx-line-2: var(--line-a14);
   --automx-fg: var(--text-1);
-  --automx-fg-2: var(--white-a65);
-  --automx-fg-3: var(--white-a45);
+  --automx-fg-2: var(--fg-a65);
+  --automx-fg-3: var(--fg-a45);
   --automx-capsule: var(--white-a10);
   --automx-danger: var(--danger-rgb);
   --automx-ease: var(--ease-emphasized);
@@ -100,7 +100,7 @@
 }
 .automx .automx-head-sub i {
   font-style: normal;
-  color: rgb(var(--accent-rgb));
+  color: var(--accent-ink);
 }
 .automx .automx-head-sub b {
   font-weight: 500;
@@ -132,7 +132,7 @@
   transition: background var(--dur-base), color var(--dur-base);
 }
 .automx .automx-cap:hover {
-  background: var(--white-a16);
+  background: var(--elev-a16);
 }
 .automx .automx-cap:disabled {
   opacity: 0.5;
@@ -212,7 +212,7 @@
   width: 34px;
   height: 20px;
   border-radius: 10px;
-  background: var(--white-a16);
+  background: var(--elev-a16);
   transition: background var(--dur-base);
 }
 .automx .automx-master-sw::after,
@@ -350,7 +350,7 @@
   font-weight: 600;
 }
 .automx .automx-none-good b {
-  color: rgb(var(--accent-rgb));
+  color: var(--accent-ink);
 }
 .automx .automx-paused {
   display: flex;
@@ -416,7 +416,7 @@
 }
 .automx .automx-axis-tick:first-child b {
   transform: none;
-  color: rgb(var(--accent-rgb));
+  color: var(--accent-ink);
 }
 .automx .automx-axis-tick:nth-last-child(2) b {
   transform: translateX(-100%);
@@ -481,7 +481,7 @@
   min-height: 0;
   border: 2px solid var(--bg-primary);
   border-radius: 50%;
-  background: var(--white-a80);
+  background: var(--elev-a80);
   cursor: pointer;
   transition: transform var(--dur-base), background var(--dur-base);
 }
@@ -541,7 +541,7 @@
   cursor: pointer;
 }
 .automx .automx-line:hover .automx-line-name {
-  color: rgb(var(--accent-light-rgb));
+  color: var(--accent-light-ink);
 }
 .automx .automx-tile {
   width: 40px;
@@ -659,12 +659,12 @@
   place-self: center;
   width: 30px;
   height: 30px;
-  color: var(--white-a50);
+  color: var(--fg-a50);
 }
 .automx .automx-art-name {
   align-self: start;
   padding: 12px;
-  color: var(--white-a85);
+  color: var(--fg-a85);
   font-size: 17px;
   font-weight: 600;
   line-height: 1.15;
@@ -806,7 +806,7 @@
   padding: 0 12px;
   border: 1px solid rgba(var(--accent-rgb), 0.6);
   border-radius: 10px;
-  background: var(--black-a30);
+  background: var(--well-a30);
   color: var(--automx-fg);
   font: inherit;
   font-size: 15px;
@@ -833,7 +833,7 @@
 }
 .automx .automx-chip.ok {
   background: rgba(var(--accent-rgb), 0.14);
-  color: rgb(var(--accent-rgb));
+  color: var(--accent-ink);
 }
 
 /* one automation */
@@ -875,7 +875,7 @@
   cursor: pointer;
 }
 .automx .automx-row:hover {
-  background: var(--white-a03);
+  background: var(--elev-a03);
 }
 .automx .automx-row-text {
   min-width: 0;
@@ -903,7 +903,7 @@
   color: rgb(var(--automx-danger));
 }
 .automx .automx-row-last.run {
-  color: rgb(var(--accent-rgb));
+  color: var(--accent-ink);
 }
 .automx .automx-item.off .automx-row-name,
 .automx .automx-item.off .automx-tile {
@@ -925,7 +925,7 @@
 }
 .automx .automx-next.running,
 .automx .automx-next.due {
-  color: rgb(var(--accent-rgb));
+  color: var(--accent-ink);
   font-family: inherit;
 }
 .automx .automx-row-when small {
@@ -967,7 +967,7 @@
   padding: 10px 14px;
   border: 1px solid var(--automx-line-2);
   border-radius: 12px;
-  background: var(--black-a20);
+  background: var(--well-a20);
   color: inherit;
   font: inherit;
   text-align: left;
@@ -1005,7 +1005,7 @@
   padding: 0 10px;
   border: 1px solid var(--automx-line-2);
   border-radius: 10px;
-  background: var(--black-a30);
+  background: var(--well-a30);
   color: var(--automx-fg);
   font: inherit;
   font-size: 13px;
@@ -1166,13 +1166,13 @@
   animation-delay: calc(var(--automx-i, 0) * 30ms);
 }
 .automx .automx-bar-ok {
-  background: var(--white-a25);
+  background: var(--elev-a25);
 }
 .automx .automx-bar-bad {
   background: rgb(var(--automx-danger));
 }
 .automx .automx-bar-skip {
-  background: var(--white-a09);
+  background: var(--elev-a09);
 }
 .automx .automx-bar-labels {
   margin-top: 6px;
@@ -1220,7 +1220,7 @@
   cursor: pointer;
 }
 .automx .automx-tr:hover .automx-td-name {
-  color: rgb(var(--accent-light-rgb));
+  color: var(--accent-light-ink);
 }
 .automx .automx-th {
   padding-top: 0;
@@ -1250,6 +1250,34 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* notes that didn't go out: rows don't open anything */
+.automx .automx-notes .automx-tr {
+  grid-template-columns: minmax(160px, 1.2fr) 90px 210px minmax(200px, 2fr) 70px 76px;
+  cursor: default;
+}
+.automx .automx-notes .automx-tr:hover .automx-td-name {
+  color: inherit;
+}
+.automx .automx-replay {
+  justify-self: end;
+  padding: 4px 12px;
+  border: 1px solid var(--automx-line);
+  border-radius: 999px;
+  background: none;
+  color: var(--automx-fg-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.automx .automx-replay:hover:not(:disabled) {
+  border-color: rgba(var(--accent-rgb), 0.5);
+  color: var(--accent-light-ink);
+}
+.automx .automx-replay:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 /* the hub is shared with the video side and keeps its own look */

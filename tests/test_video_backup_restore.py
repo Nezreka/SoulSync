@@ -76,6 +76,10 @@ def test_api_admin_gate_and_flow(env_db, monkeypatch):
     import api.video as videoapi
     import core.video.sources as sources
     monkeypatch.setattr(sources, "resolve_video_server", lambda: "plex")
+    # restore and download ask you to confirm it's you; tests/test_step_up.py
+    # covers that. this one is about the flow
+    import core.security.step_up as step_up
+    monkeypatch.setattr(step_up, "_request_refusal", lambda: None)
     videoapi._video_db = db
     app = Flask(__name__)
     app.register_blueprint(videoapi.create_video_blueprint(), url_prefix="/api/video")

@@ -48,28 +48,14 @@ def _category(kind: str) -> str:
 
 
 def audiobook_download_path() -> Optional[str]:
-    """The save path to hand the download client. Always None.
+    """The save path to hand the download client.
 
-    In-progress books belong in the UNIVERSAL download folder with everything
-    else, and the client already knows where that is, so nothing is passed and
-    the client's own (per-category) path applies. This is exactly what the
-    video side does in core/video/client_grab.py.
-
-    It used to pass ``audiobooks.download_path``, which the settings page fills
-    from the SAME input as ``library.audiobooks_path`` — so torrents and NZBs
-    downloaded straight into the finished library and organize_download then
-    copied them into a subfolder of the same tree. Every book on disk twice,
-    with half-finished ones sitting in the library.
-
-    The reasoning behind that was wrong too: the shared download folder is not
-    a music root. It is transient, music's own in-progress files already live
-    there, and the library scanner never looks at it.
-
-    Kept as a function rather than deleted because the grab path reads better
-    naming the decision than hiding it, and a future per-category override for
-    audiobooks would go here.
+    Returns the per-library torrent save path override when configured under
+    Library Downloads (``download_routing.libraries.audiobooks.torrent_save_path``),
+    otherwise None so the client's own (per-category) download path applies.
     """
-    return None
+    own = str(_routing().get("torrent_save_path") or "").strip()
+    return own or None
 
 
 def has_room() -> tuple:
@@ -87,6 +73,40 @@ def has_room() -> tuple:
     return music_has_room()
 
 
+def _routing() -> Dict[str, Any]:
+    """The audiobooks library's download routing (Settings > Downloads, per
+    library, #2336). Read from the setting itself: audiobooks stay out of the
+    music download modules (core.downloads.routing writes the same key)."""
+    from core.settings import config_manager
+    try:
+        table = config_manager.get("download_routing.libraries", {}) or {}
+        own = table.get("audiobooks") if isinstance(table, dict) else None
+    except Exception:                                       # noqa: BLE001 - the default client
+        own = None
+    return own if isinstance(own, dict) else {}
+
+
+def routed_client(side: str) -> Optional[str]:
+    """The download client instance audiobooks are routed to, or None for the
+    default client."""
+    cid = _routing().get(f"{side}_client_id")
+    if not cid:
+        from core.settings import config_manager
+        try:
+            assigned = config_manager.get(f"{side}_client.library_assignments", {}) or {}
+            cid = assigned.get("audiobooks") if isinstance(assigned, dict) else None
+        except Exception:                                   # noqa: BLE001
+            cid = None
+    cid = str(cid or "").strip()
+    return cid if cid and cid != "default" else None
+
+
+def _routed_category(side: str) -> str:
+    """the audiobooks routing's own category, else the audiobook setting's"""
+    own = str(_routing().get(f"{side}_category") or "").strip()
+    return own or _category(side)
+
+
 def grab_torrent(url_or_magnet: str, *, save_path: Optional[str] = None,
                  fallback_magnet: Optional[str] = None) -> Dict[str, Any]:
     """Add a magnet or .torrent URL to the active torrent client.
@@ -98,9 +118,10 @@ def grab_torrent(url_or_magnet: str, *, save_path: Optional[str] = None,
     hit. The .torrent URL goes first so it can be fetched server-side, but a URL
     this process cannot reach would be a dead end where the magnet still works.
     """
-    from core.torrent_clients import get_active_adapter
+    from core.torrent_clients import get_adapter_for_client
 
-    adapter = get_active_adapter()
+    instance = routed_client("torrent")
+    adapter = get_adapter_for_client(instance)
     if adapter is None or not adapter.is_configured():
         return {"ok": False,
                 "error": "No torrent client configured — set one on Settings → Downloads."}
@@ -108,7 +129,7 @@ def grab_torrent(url_or_magnet: str, *, save_path: Optional[str] = None,
         from core.torrent_clients.base import add_torrent_smart
         ref = _run(add_torrent_smart(
             adapter, url_or_magnet,
-            category=_category("torrent"),
+            category=_routed_category("torrent"),
             save_path=save_path,
             fallback_magnet=fallback_magnet,
             adopt_existing=True,
@@ -118,9 +139,21 @@ def grab_torrent(url_or_magnet: str, *, save_path: Optional[str] = None,
         return {"ok": False, "error": f"Torrent client: {exc}"}
     if not ref:
         return {"ok": False, "error": "The torrent client didn't accept the release."}
+    # Apply client-enforced audiobook share limits when configured (#2415)
+    try:
+        from core.settings import config_manager
+        if str(config_manager.get("audiobooks.seed_mode", "soulsync") or "").strip().lower() == "client":
+            ratio = config_manager.get("audiobooks.seed_ratio_goal", 0) or 0
+            hours = config_manager.get("audiobooks.seed_time_goal_hours", 0) or 0
+            if ratio or hours:
+                from core.torrent_clients.share_limits import push_seed_goal
+                push_seed_goal(adapter, str(ref), ratio, hours)
+    except Exception:                                       # noqa: BLE001 - best-effort
+        logger.debug("Could not push audiobook share limits for %s", str(ref)[:8], exc_info=True)
     from core.torrent_clients.base import AdoptedRef
     # the client already had it: tracked from where it is, finished or not
-    return {"ok": True, "ref": str(ref), "adopted": isinstance(ref, AdoptedRef)}
+    return {"ok": True, "ref": str(ref), "adopted": isinstance(ref, AdoptedRef),
+            "client_instance": instance or ""}
 
 
 def grab_usenet(url_or_nzb: Any, *, save_path: Optional[str] = None) -> Dict[str, Any]:
@@ -129,16 +162,17 @@ def grab_usenet(url_or_nzb: Any, *, save_path: Optional[str] = None) -> Dict[str
     Returns ``{ok, ref}`` where ref is the nzo_id to poll, or
     ``{ok: False, error}``.
     """
-    from core.usenet_clients import get_active_adapter
+    from core.usenet_clients import get_adapter_for_client
     from core.usenet_clients.nzb_fetch import NzbFetchError
 
-    adapter = get_active_adapter()
+    instance = routed_client("usenet")
+    adapter = get_adapter_for_client(instance)
     if adapter is None or not adapter.is_configured():
         return {"ok": False,
                 "error": "No usenet client configured — set one on Settings → Downloads."}
     try:
         ref = _run(adapter.add_nzb(
-            url_or_nzb, category=_category("usenet"), save_path=save_path,
+            url_or_nzb, category=_routed_category("usenet"), save_path=save_path,
         ))
     except NzbFetchError as exc:
         # #2030: the nzb never reached the client
@@ -148,7 +182,7 @@ def grab_usenet(url_or_nzb: Any, *, save_path: Optional[str] = None) -> Dict[str
         return {"ok": False, "error": f"Usenet client: {exc}"}
     if not ref:
         return {"ok": False, "error": "The usenet client didn't accept the NZB."}
-    return {"ok": True, "ref": str(ref)}
+    return {"ok": True, "ref": str(ref), "client_instance": instance or ""}
 
 
 def grab_release(release: Any, save_path: Optional[str] = None) -> Dict[str, Any]:
@@ -235,7 +269,8 @@ def _field(release: Any, name: str) -> Any:
 
 def record_grab(db: Any, *, asin: str, ref: str, client_ref: str, release: Dict[str, Any],
                 title: str = "", author: str = "", cover_url: str = "",
-                book: Optional[Dict[str, Any]] = None, profile_id: Any = None) -> None:
+                book: Optional[Dict[str, Any]] = None, profile_id: Any = None,
+                client_instance: str = "") -> None:
     """Write down a grab so the monitor follows it to the library.
 
     Shared by a normal grab and a clients-tab match, so a matched download is
@@ -276,6 +311,7 @@ def record_grab(db: Any, *, asin: str, ref: str, client_ref: str, release: Dict[
             author=author,
             bytes_total=int(release.get("size_bytes") or 0),
             book=book,
+            client_instance=client_instance,
         )
 
     if ref:

@@ -1,8 +1,8 @@
 /**
- * The Downloads tab (settings-bic DESIGN.md 3.1): Sources, Behaviour and
- * Filtering, one pill each. Every pill stays mounted while another is shown,
- * so an edit that has not saved yet is still there on the way back, and the
- * source panels stay in the page for the sheet to show.
+ * The Downloads tab (#2415): Sources, Clients, Indexers, Library Downloads,
+ * Policies, and Filtering: one pill each. Every pill stays mounted while
+ * another is shown, so an edit that has not saved yet survives any switch,
+ * and Settings Search / the Settings Key Guard find every control.
  */
 
 import { type ReactNode, useEffect, useRef, useSyncExternalStore } from 'react';
@@ -10,15 +10,19 @@ import { type ReactNode, useEffect, useRef, useSyncExternalStore } from 'react';
 import type { SettingsTabProps } from '../../host';
 
 import { TABS, nav, useNav } from '../../nav';
-import { Hero, KindBar, KindSay, Segmented } from '../../ui';
+import { Hero } from '../../ui';
 import s from '../../ui/settings.module.css';
 import { aboutOf } from '../about';
 import { CHAIN_KINDS, type SourcesModel, sourcesModel } from '../sources-model';
-import { MusicBehaviour, VideoBehaviour } from './behaviour-view';
+import { ClientsView } from './clients-view';
 import { FilteringView } from './filtering-view';
+import { IndexersView } from './indexers-view';
+import { LibraryDownloadsView } from './library-downloads-view';
+import { type PolicyScope, PoliciesView } from './policies-view';
 import { SourcePanelsHome, SourceSheet, SourcesView } from './sources-view';
 
 const TAB = 'downloads';
+const POLICY_SCOPES = new Set<string>(['shared', 'music', 'video', 'audiobooks']);
 
 /** one pill's page: in the document always, on screen when it is the open
  *  one. It opens with what the pill is for (about.ts); a pill whose kinds
@@ -91,6 +95,15 @@ function useAddressSync(model: SourcesModel) {
   useEffect(() => {
     const was = addressOpen.current;
     addressOpen.current = state.open;
+    // Prowlarr moved inline onto the dedicated Indexers pill (#2415)
+    if (state.tab === TAB && state.open === 'prowlarr') {
+      if (model.getState().open) {
+        fromAddress.current.open = true;
+        model.closeModal();
+      }
+      nav.go(TAB, 'indexers');
+      return;
+    }
     const now = model.getState().open;
     if (state.open === now) return;
     // opened from somewhere else (window.openSourceModal) as the tab arrived:
@@ -116,10 +129,16 @@ function useAddressSync(model: SourcesModel) {
       fromAddress.current.open = false;
       return;
     }
+    if (open === 'prowlarr') {
+      fromAddress.current.open = true;
+      model.closeModal();
+      nav.go(TAB, 'indexers');
+      return;
+    }
     const at = nav.get();
     if (open === at.open) return;
-    // opened from somewhere else on the page (window.openSourceModal): the
-    // sheet lives on Downloads > Sources
+    // opened from somewhere else on the page (window.openSourceModal): land on
+    // Downloads > Sources (or stay on Clients if editing default torrent/usenet)
     if (open && at.tab !== TAB) nav.go(TAB, 'sources', { open });
     else nav.patch({ open });
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -131,10 +150,10 @@ export function DownloadsPage(props: SettingsTabProps & { model?: SourcesModel }
   useAddressSync(model);
   const here = state.tab === TAB;
   const view = here ? state.view : 'sources';
-  // Behaviour's kind: the address when it names one, the side otherwise
-  const kind =
-    here && view === 'behaviour' && (state.kind === 'music' || state.kind === 'video')
-      ? state.kind
+  // Policies' scope: the address when it names one, the active side otherwise
+  const policyScope: PolicyScope =
+    here && view === 'policies' && state.kind && POLICY_SCOPES.has(state.kind)
+      ? (state.kind as PolicyScope)
       : side();
 
   return (
@@ -143,35 +162,31 @@ export function DownloadsPage(props: SettingsTabProps & { model?: SourcesModel }
         <SourcesView {...props} model={model} active={props.active && view === 'sources'} />
       </ViewPanel>
 
-      <ViewPanel tab={TAB} view="behaviour" open={view === 'behaviour'}>
-        <KindBar>
-          <Segmented
-            id="stg-behaviour-kind"
-            label="Which downloads these settings are for"
-            value={kind}
-            options={[
-              { value: 'music', label: 'Music' },
-              { value: 'video', label: 'Video' },
-            ]}
-            panel={(value) => `stg-behaviour-${value}`}
-            onChange={(next) => nav.patch({ kind: next })}
-          />
-          <KindSay>
-            {kind === 'music'
-              ? 'How music downloads run. These save with the page.'
-              : 'How movie and TV downloads run. These save at once.'}
-          </KindSay>
-        </KindBar>
-        <div id="stg-behaviour-music" role="tabpanel" aria-label="Music" hidden={kind !== 'music'}>
-          <div className={s.cards}>
-            <MusicBehaviour store={store} />
-          </div>
-        </div>
-        <div id="stg-behaviour-video" role="tabpanel" aria-label="Video" hidden={kind !== 'video'}>
-          <div className={s.cards}>
-            <VideoBehaviour />
-          </div>
-        </div>
+      <ViewPanel tab={TAB} view="clients" open={view === 'clients'}>
+        <ClientsView
+          onOpenDefault={(kind) => model.openModal(kind)}
+          active={props.active && view === 'clients'}
+        />
+      </ViewPanel>
+
+      <ViewPanel tab={TAB} view="indexers" open={view === 'indexers'}>
+        <IndexersView store={store} model={model} active={props.active && view === 'indexers'} />
+      </ViewPanel>
+
+      <ViewPanel tab={TAB} view="libraries" open={view === 'libraries'}>
+        <LibraryDownloadsView
+          store={store}
+          model={model}
+          active={props.active && view === 'libraries'}
+        />
+      </ViewPanel>
+
+      <ViewPanel tab={TAB} view="policies" open={view === 'policies'}>
+        <PoliciesView
+          store={store}
+          scope={policyScope}
+          onScopeChange={(next) => nav.patch({ kind: next })}
+        />
       </ViewPanel>
 
       <ViewPanel tab={TAB} view="filtering" open={view === 'filtering'}>

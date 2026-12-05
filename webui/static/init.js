@@ -40,6 +40,86 @@ function getAccentFallbackColors() {
     return [accent, lighter];
 }
 
+/* the accent darkened until it reads as text on white (WCAG AA, 4.5:1) */
+function accentOnLight(h, s, l) {
+    const lin = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+    const lum = (c) => 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+    const toRgb = (hh, ss, ll) => {
+        if (ss === 0) { const v = Math.round(ll * 255); return [v, v, v]; }
+        const q = ll < 0.5 ? ll * (1 + ss) : ll + ss - ll * ss;
+        const p = 2 * ll - q;
+        const f = (t) => {
+            if (t < 0) t += 1;
+            if (t > 1) t -= 1;
+            if (t < 1 / 6) return p + (q - p) * 6 * t;
+            if (t < 1 / 2) return q;
+            if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+            return p;
+        };
+        return [f(hh + 1 / 3), f(hh), f(hh - 1 / 3)].map((v) => Math.round(v * 255));
+    };
+    for (let L = Math.min(l, 0.6); L > 0.05; L -= 0.01) {
+        const c = toRgb(h, s, L);
+        if (1.05 / (lum(c) + 0.05) >= 4.5) return c;
+    }
+    return [17, 20, 27];
+}
+
+/* theme preference: core + extra vibe themes */
+const VALID_THEMES = {
+    system: 1, dark: 1, light: 1, dim: 1, oled: 1,
+    nord: 1, catppuccin: 1, forest: 1, 'high-contrast': 1,
+    paper: 1, brutalist: 1, aero: 1, retro: 1,
+    synthwave: 1, terminal: 1, amber: 1, gameboy: 1,
+};
+
+function resolveThemeName(pref, media) {
+    if (pref === 'system') return media && media.matches ? 'light' : 'dark';
+    return VALID_THEMES[pref] ? pref : 'dark';
+}
+
+function applyThemePreference(pref) {
+    const clean = typeof pref === 'string' && VALID_THEMES[pref.trim().toLowerCase()]
+        ? pref.trim().toLowerCase()
+        : 'dark';
+    const media = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
+    applyThemePreference._pref = clean;
+    const resolved = resolveThemeName(clean, media);
+    document.documentElement.dataset.theme = resolved;
+    document.documentElement.dataset.themePref = clean;
+    try { localStorage.setItem('soulsync-theme', clean); } catch (_) { /* storage blocked */ }
+    if (media && !applyThemePreference._listening) {
+        applyThemePreference._listening = true;
+        const onChange = () => {
+            if (applyThemePreference._pref !== 'system') return;
+            const next = resolveThemeName('system', media);
+            document.documentElement.dataset.theme = next;
+            window.dispatchEvent(new CustomEvent('soulsync:theme-changed', { detail: { pref: 'system', resolved: next } }));
+        };
+        if (typeof media.addEventListener === 'function') media.addEventListener('change', onChange);
+        else if (typeof media.addListener === 'function') media.addListener(onChange);
+    }
+    window.dispatchEvent(new CustomEvent('soulsync:theme-changed', { detail: { pref: clean, resolved } }));
+    return resolved;
+}
+
+function getThemePreference() {
+    if (applyThemePreference._pref) return applyThemePreference._pref;
+    const boot = window.SOULSYNC_BOOT_PROFILE && window.SOULSYNC_BOOT_PROFILE.theme;
+    if (typeof boot === 'string' && VALID_THEMES[boot]) return boot;
+    const attrPref = document.documentElement.dataset.themePref || document.documentElement.dataset.theme;
+    if (typeof attrPref === 'string' && VALID_THEMES[attrPref]) return attrPref;
+    try {
+        const stored = localStorage.getItem('soulsync-theme');
+        if (stored && VALID_THEMES[stored]) return stored;
+    } catch (_) { /* storage blocked */ }
+    return 'dark';
+}
+
+window.applyThemePreference = applyThemePreference;
+window.getThemePreference = getThemePreference;
+try { applyThemePreference(getThemePreference()); } catch (_) { /* ignore early init error */ }
+
 function applyAccentColor(hex) {
     // Validate hex format — reject corrupt values
     if (typeof hex !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(hex)) {
@@ -92,6 +172,8 @@ function applyAccentColor(hex) {
     root.setProperty('--accent-rgb', `${r}, ${g}, ${b}`);
     root.setProperty('--accent-light-rgb', `${light[0]}, ${light[1]}, ${light[2]}`);
     root.setProperty('--accent-neon-rgb', `${neon[0]}, ${neon[1]}, ${neon[2]}`);
+    const onLight = accentOnLight(h, s, l);
+    root.setProperty('--accent-on-light-rgb', `${onLight[0]}, ${onLight[1]}, ${onLight[2]}`);
 
     // Store for instant restore on next page load
     localStorage.setItem('soulsync-accent', hex);
@@ -604,6 +686,15 @@ function isPageAllowed(pageId) {
         if (!ap) return true;
         return ap.includes('library') || ap.includes('search');
     }
+    // the music release calendar reads the library's catalogue and opens its
+    // pages, so it goes with the library
+    if (normalizedPageId === 'releases') return isPageAllowed('library');
+    // the charts page goes with discover (its shelf lives there)
+    if (normalizedPageId === 'charts') return isPageAllowed('discover');
+    // shows near you go with discover too (concerts are discovery)
+    if (normalizedPageId === 'shows') return isPageAllowed('discover');
+    // music news goes with discover too (its shelf and the inbox live there)
+    if (normalizedPageId === 'news') return isPageAllowed('discover');
     if (normalizedPageId === 'label-detail') {
         const ap = normalizeProfilePageList(currentProfile.allowed_pages);
         if (!ap) return true;
@@ -805,8 +896,18 @@ async function submitLogin() {
 }
 
 async function soulsyncLogout() {
-    try { await fetch('/api/auth/logout', { method: 'POST' }); } catch (e) { /* reload anyway */ }
-    window.location.reload();
+    let next = null;
+    try {
+        const res = await fetch('/api/auth/logout', { method: 'POST' });
+        const data = await res.json().catch(() => ({}));
+        // signing out at the auth proxy or the oidc provider too, so it
+        // doesn't sign this browser straight back in
+        if (data && typeof data.logout_url === 'string' && /^(https?:\/\/|\/(?!\/))/i.test(data.logout_url)) {
+            next = data.logout_url;
+        }
+    } catch (e) { /* reload anyway */ }
+    if (next) window.location.assign(next);
+    else window.location.reload();
 }
 
 function showLoginRecovery() {
@@ -3066,7 +3167,9 @@ function pfLimitsLine(p) {
 // the switches worth showing a profile with these sides and pages. mirrors
 // ui_features.offered so the list follows the form before it's saved
 function pfFeaturesOffered(features, sides, allowedPages) {
-    return (features || []).filter(f => {
+    const out = (features || []).filter(f => {
+        // charts and news ride on discover's permission, checked below
+        if (f.parent) return true;
         // a video-only profile can't hide its only side
         if (f.id === 'video' && sides === 'video') return false;
         const pages = f.pages.filter(pg => sides === 'both' || profilePageSide(pg) === sides);
@@ -3075,6 +3178,8 @@ function pfFeaturesOffered(features, sides, allowedPages) {
         if (Array.isArray(allowedPages) && pages.length && !pages.some(pg => allowedPages.includes(pg))) return false;
         return true;
     }).map(f => f.id);
+    const parentOf = Object.fromEntries((features || []).filter(f => f.parent).map(f => [f.id, f.parent]));
+    return out.filter(id => !parentOf[id] || out.includes(parentOf[id]));
 }
 
 // "Simple, locked" / "Everything" / "3 parts hidden"
@@ -3113,15 +3218,18 @@ function pfFeatureChooser(payload, fst, { offered = null, lockTitle = 'Lock it',
         (payload.groups || []).forEach(group => {
             const rows = (payload.features || []).filter(f => f.group === group.id
                 && (!shown || shown.includes(f.id))
-                // the video side's own switches mean nothing while it's off
-                && !(f.group === 'video' && fst.off.includes('video')));
+                // the video side's own switches mean nothing while it's off,
+                // same for charts and news while discover is
+                && !(f.group === 'video' && fst.off.includes('video'))
+                && !(f.parent && fst.off.includes(f.parent)));
             if (!rows.length) return;
             box.append(pfEl('div', { class: 'pf-pages-group', text: group.label }));
             box.append(pfEl('div', { class: 'pf-group' }, rows.map(f => pfSwitch({
                 title: f.label, desc: f.desc, checked: !fst.off.includes(f.id),
                 onChange: (on) => {
                     fst.off = on ? fst.off.filter(x => x !== f.id) : fst.off.concat(f.id);
-                    changed(f.id === 'video');
+                    // a parent's switch redraws, its children come and go with it
+                    changed(f.id === 'video' || (payload.features || []).some(c => c.parent === f.id));
                 },
             }).row)));
         });

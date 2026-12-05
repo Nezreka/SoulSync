@@ -347,6 +347,9 @@ def get_mirrored_playlists_endpoint():
         if is_req_param is not None:
             is_req_filter = is_req_param.lower() in ('1', 'true', 'yes')
         playlists = database.get_mirrored_playlists(profile_id=profile_id, is_request_list=is_req_filter)
+        # My Playlists asks for the ones other profiles shared with this one too
+        shared = _shared_rows(database, profile_id) if _wants_shared(is_req_filter) else []
+        _stamp_member_counts(database, playlists)
         # Single batched query instead of N per-playlist round-trips. Used to
         # take ~50ms per playlist (new connection + 4 sub-queries) — at 30
         # playlists that's 1.5s of modal load time just for status counts.
@@ -385,10 +388,65 @@ def get_mirrored_playlists_endpoint():
             pl['display_name'] = effective_mirrored_name(pl)
             pl['sync_name'] = sync_names.get(pl['id']) or pl['display_name']
             pl['pipeline_state'] = _snapshot_playlist_pipeline_state(pl['id'])
-        return jsonify(playlists)
+        return jsonify(playlists + shared)
     except Exception as e:
         logger.error(f"Error getting mirrored playlists: {e}")
         return jsonify({"error": str(e)}), 500
+
+def _wants_shared(is_req_filter):
+    return (request.args.get('include_shared') or '').lower() in ('1', 'true', 'yes') \
+        and is_req_filter is not True
+
+
+def _stamp_member_counts(database, playlists):
+    """how many people each of your user playlists is shared with (0 = just you)."""
+    try:
+        from core.playlists import collab
+        counts = collab.shared_flags(database, [p['id'] for p in playlists if _up.is_user_playlist(p)])
+    except Exception as e:  # noqa: BLE001 - the cards just don't say "shared"
+        logger.debug(f"mirrored list: member counts unavailable: {e}")
+        counts = {}
+    for pl in playlists:
+        if _up.is_user_playlist(pl):
+            pl['member_count'] = counts.get(int(pl['id']), 0)
+
+
+def _shared_rows(database, profile_id):
+    """the user playlists other profiles shared with this one, as list rows:
+    whose it is (owner_profile), this profile's role, and enough of the counts
+    for the card. the owner's sync state isn't theirs, so none of it comes."""
+    from core.playlists import collab
+    from core.playlists.naming import effective_mirrored_name
+    pid = profile_id if profile_id is not None else get_current_profile_id()
+    out = []
+    try:
+        pairs = collab.shared_with(database, pid)
+        with database._get_connection() as conn:
+            faces = collab._profiles(conn, [p.get('profile_id') for p, _role in pairs])
+    except Exception as e:  # noqa: BLE001
+        logger.debug(f"mirrored list: shared playlists unavailable: {e}")
+        return out
+    for pl, role in pairs:
+        try:
+            discovered, total = database.get_mirrored_playlist_discovery_counts(pl['id'])
+        except Exception:  # noqa: BLE001
+            discovered, total = 0, int(pl.get('track_count') or 0)
+        pl.update({
+            'my_role': role,
+            'my_profile_id': pid,
+            'owner_profile': faces.get(int(pl.get('profile_id') or 1)),
+            'member_count': None,
+            'discovered_count': discovered, 'total_count': total, 'wishlisted_count': 0,
+            'in_library_count': 0, 'library_checked_count': 0, 'needs_match_count': 0,
+            'display_name': effective_mirrored_name(pl),
+            'sync_name': effective_mirrored_name(pl),
+            'pipeline_state': None,
+            'source_ref': None, 'source_ref_kind': None, 'source_ref_status': None,
+            'source_ref_error': None,
+        })
+        out.append(pl)
+    return out
+
 
 def _mirror_scope_profile_id():
     """None for admin, else the active profile.
@@ -421,16 +479,18 @@ def _owned_mirrored_playlist(database, playlist_id):
     return database.get_mirrored_playlist(playlist_id, profile_id=_mirror_scope_profile_id())
 
 
-def _stamp_track_statuses(database, playlist):
+def _stamp_track_statuses(database, playlist, viewer=None):
     """where each track stands, on the track, plus the totals (#1721).
-    best effort: the tracks still show without it."""
+    best effort: the tracks still show without it. viewer: a member reading
+    someone else's playlist sees their own wishlist, not the owner's."""
     try:
         from core.playlists.track_status import (
             parse_extra, placement_counts, server_placement, status_counts, track_status,
             wishlist_ids)
         tracks = playlist.get('tracks') or []
         ids = {i for t in tracks for i in wishlist_ids(t)}
-        wishlisted = database.get_wishlisted_ids(ids, profile_id=playlist.get('profile_id'))
+        wishlisted = database.get_wishlisted_ids(
+            ids, profile_id=viewer if viewer is not None else playlist.get('profile_id'))
         for t in tracks:
             t['status'] = track_status(t, wishlisted)
             # in the library is not on the server playlist (#2235)
@@ -486,10 +546,21 @@ def get_mirrored_playlist_endpoint(playlist_id):
     try:
         from core.playlists.source_refs import describe_mirrored_source_ref
         from core.playlists.naming import effective_mirrored_name
+        from core.playlists import collab
         database = get_database()
+        me = get_current_profile_id()
         playlist = _owned_mirrored_playlist(database, playlist_id)
-        if not playlist:
-            return jsonify({"error": "Playlist not found"}), 404
+        if playlist:
+            # the owner, or an admin looking after it. an admin on it as a
+            # member gets that role, like anyone else
+            role = collab.role_of(database, playlist, me) or collab.OWNER
+        else:
+            # a user playlist shared with this profile reads too, nothing else
+            playlist = database.get_mirrored_playlist(playlist_id)
+            role = collab.role_of(database, playlist, me) if playlist else None
+            if role is None:
+                return jsonify({"error": "Playlist not found"}), 404
+        member = role in collab.MEMBER_ROLES
         source_ref = describe_mirrored_source_ref(playlist)
         playlist['source_ref'] = source_ref.source_ref
         playlist['source_ref_kind'] = source_ref.source_ref_kind
@@ -498,7 +569,31 @@ def get_mirrored_playlist_endpoint(playlist_id):
         playlist['display_name'] = effective_mirrored_name(playlist)
         playlist['pipeline_state'] = _snapshot_playlist_pipeline_state(playlist_id)
         playlist['tracks'] = database.get_mirrored_playlist_tracks(playlist_id)
-        _stamp_track_statuses(database, playlist)
+        playlist['my_role'] = role
+        if member:
+            # a kids profile on someone else's playlist: the owner's explicit
+            # songs keep their place, not their names (the player hides them too)
+            from core.player.sources.music import hides_explicit
+            if hides_explicit():
+                playlist['hidden_count'] = collab.mask_explicit(database, playlist['tracks'])
+            # the owner's sync state and pipeline are theirs
+            playlist['pipeline_state'] = None
+        _stamp_track_statuses(database, playlist, viewer=me if member else None)
+        if member:
+            playlist.pop('placement_counts', None)
+            # the library check stamps the owner's rows; that's the owner's to run
+            playlist['library_check_due'] = 0
+        if collab.shareable(playlist):
+            # who's on it and what changed lately, for the faces on each song
+            # and the activity line. the share sheet reads the rest
+            try:
+                playlist['sharing'] = {
+                    'me': me,
+                    **collab.members(database, playlist),
+                    'activity': collab.recent_activity(database, playlist, limit=3, viewer=me),
+                }
+            except Exception as e:  # noqa: BLE001 - the playlist still opens
+                logger.debug(f"sharing unavailable for playlist {playlist_id}: {e}")
         return jsonify(playlist)
     except Exception as e:
         logger.error(f"Error getting mirrored playlist: {e}")
@@ -611,6 +706,7 @@ def generate_mirrored_cover_art(playlist_id):
         result = cover_art.make_preview(
             database, playlist, api_key=api_key, attempt=max(0, attempt),
             show_name=data.get('show_name') is not False, base_dir=_cover_base_dir(),
+            style='ai' if data.get('style') == 'ai' else 'local',
         )
         return jsonify({"success": True, **result})
     except cover_art.CoverArtError as e:
@@ -708,7 +804,7 @@ def update_mirrored_playlist_preferences_endpoint(playlist_id):
     try:
         data = request.get_json() or {}
         if not ({'organize_by_playlist', 'quality_profile_id', 'sync_mode', 'rotating',
-                 'allow_uncatalogued'} & set(data)):
+                 'allow_uncatalogued', 'private_plays'} & set(data)):
             return jsonify({"error": "No supported preference supplied"}), 400
 
         database = get_database()
@@ -760,6 +856,14 @@ def update_mirrored_playlist_preferences_endpoint(playlist_id):
             if allow_uncatalogued is None:
                 return jsonify({"error": "Invalid allow_uncatalogued"}), 400
 
+        # "don't count plays from this playlist": a play started from it stays
+        # out of history, stats, taste and scrobbles (core/playback/record_play)
+        private_plays = None
+        if 'private_plays' in data:
+            private_plays = parse_strict_bool(data.get('private_plays'))
+            if private_plays is None:
+                return jsonify({"error": "Invalid private_plays"}), 400
+
         # Both fields are validated and written in ONE transaction: a rejected
         # Quality Profile used to leave the already-committed organize toggle
         # behind while the response said 400 (P2-02).
@@ -771,6 +875,7 @@ def update_mirrored_playlist_preferences_endpoint(playlist_id):
             sync_mode=sync_mode,
             rotating=rotating,
             allow_uncatalogued=allow_uncatalogued,
+            private_plays=private_plays,
         )
         if allow_uncatalogued is not None and outcome == 'ok':
             from core.playlists import uncatalogued

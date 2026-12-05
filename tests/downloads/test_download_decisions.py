@@ -356,6 +356,14 @@ def test_too_large(env):
     assert d.detail == '90 MB, over the 10 MB/min limit'
 
 
+def test_too_small_for_lossless(env):
+    # a "flac" of 238 s in 2 MB is 67 kbit/s: no real lossless file is that small
+    stub = _row(username='erin', size=2_000_000)
+    d = _decision_for(evaluate_candidates([stub], WANT, 'q'), stub)
+    assert d.code == 'too_small' and d.stage == 'quality'
+    assert d.detail.startswith('claims FLAC but its size is only 67 kbit/s')
+
+
 # ---------------------------------------------------------------------------
 # parity: evaluate_candidates must not change what gets downloaded
 # ---------------------------------------------------------------------------

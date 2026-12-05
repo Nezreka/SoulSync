@@ -920,6 +920,8 @@ The **Downloads** page is the mission-control view for video acquisition. Every 
 4. **Organize** — finished files are renamed and moved into your library according to your [organization settings](#vdl-organize), then your media server is told to scan.
 :::
 
+**Torrents keep seeding without taking the disk twice.** A torrent's file is never moved out from under your client. With **Hardlink torrents instead of copying** on (Settings > Library > Video organization, on by default), it goes into your library as a hardlink: the library and the torrent share one file, so a 40 GB film uses 40 GB, not 80. When the seeding rules later remove the torrent's data, the library keeps the film. A hardlink needs the download and library folders on the same drive (in Docker, one mount holding both); when they aren't, the file is copied like before.
+
 > [!NOTE]
 > Grabbing from the download modal's read-only lookups is open to any video-enabled profile. Actions that actually start a download require the profile's **download permission**; changing profiles, formats, and client config is admin-only.
 
@@ -1503,6 +1505,19 @@ The manager shows you what's *missing* from a collection — and lets you **wish
 
 A list collection (franchise, universe, chart, keyword or imported list) can also **wishlist its missing titles on every sync** — the *Wishlist members I don't own* box in the editor, or *Wishlist the movies I'm missing* when creating from a preset pack. It's always off unless you tick it, and the picker tells you how many titles that means before you create anything. Imported collections always land with it off.
 
+## Home and the Guide
+
+Every collection has two switches in the editor, under *In the SoulSync player*:
+
+- **Show on Home**: the collection gets its own row on the player's home page (web, phone and TV), titled with its name, posters in its sort order, *See all* opens the collection. The rows sit together right after the *Collections* row, pinned ones first. A row only shows when the profile can see at least 3 of its titles, so the kids cap still holds. When two home rows would share a name (a movie and a TV *Trending This Week*), the row title says which: *Trending movies this week* and *Trending shows this week*.
+- **Show in Guide**: the collection becomes a live TV channel in the Guide, on the web and in the app alike. Switch one off and its channel just goes, even if someone added it to their lineup.
+
+Each switch is **Default**, **On** or **Off**. Default follows the kind of collection: pinned ones and seasonal ones (while in season) get both, the two *Trending* charts get a home row, franchises and studios get a channel, and people, networks, themes, the other charts and lists get neither. The editor shows what the default is right now, e.g. *Default (on)*.
+
+Admins can also flip both from the player's *All collections* page: each card's menu has *Show on Home*, *Show in the Guide* and, once you've chosen, *back to default*. Each profile can still hide or move a collection's row in *Customize home*.
+
+The chart presets are named by kind now (*Trending Movies This Week*, *Top Rated Shows*). Charts made from the old presets that still have the old name and the preset's own settings were renamed once; anything you renamed or changed was left alone.
+
 Each collection hands a title to the wishlist **once**. Remove it from the wishlist (or delete the movie) and the nightly sync won't add it back; the collection's *wishlist all* button is the way to re-add on purpose. To stop a collection acquiring entirely, untick its wishlist box, untick *Include in daily sync*, or delete it.
 
 > [!WARNING]
@@ -1698,6 +1713,18 @@ Enter API keys for **TMDB, TVDB, OMDb, fanart.tv, OpenSubtitles, SubDL, SubSourc
 `
         },
         {
+            id: 'vset-titles',
+            title: 'Titles Shown As',
+            lede: 'Show movies and shows by your server\'s title, the original one, or the name a country knows them by.',
+            body: `
+**Settings › Library › Naming**, with **Movies and TV** picked, has **Titles shown as**: your server's title (the default), the **original title**, or **the title in** a country (How to Train Your Dragon is "Dragons" in France). It is the same on the music and video sides.
+
+The names come from TMDB and fill in over a few minutes. A film made in that country goes by its original title there, and working titles are never used. A title without a name keeps your server's.
+
+Only what you see changes: the library, the library manager, the detail pages and the player. The library sorts by the name it shows, and searching finds a title by its original name or the picked country's too. File names and searches keep your server's title; to also search under a country's names, pick it under **Downloads › Behaviour**.
+`
+        },
+        {
             id: 'vset-subtitles',
             title: 'Subtitles',
             lede: 'Bazarr built in: fetch only what is missing, upgrade what is weak, and keep forced tracks alongside full ones.',
@@ -1727,9 +1754,13 @@ A hearing-impaired track counts for a plain request. A forced track never does, 
             title: 'Notifications',
             lede: 'Get pinged when grabs land, imports finish, and upgrades arrive.',
             body: `
-Wire up event **notifications** — Discord, webhook, Telegram — for grabs, imports, and upgrades, and send a **test** to verify delivery before you rely on it.
+Wire up event **notifications** for grabs, imports, and upgrades: Discord, a webhook (it gets the raw event as JSON), Telegram, ntfy, Gotify or Pushbullet. Send a **test** to verify delivery before you rely on it. They live on **Settings › Connections › Notifications**, on either side of the app. Music sends its own from **Automations** with a Notify step.
 
-![Notification settings live on the Notifications pill of the video side's Connections](vset-notify.jpg)
+They go out the same way automation notes do: a note that fails because the other end is down or busy tries again a few times, and one that still fails waits on the video **Automations** page under **Activity**, with the reason and a **Replay** button.
+
+URLs and tokens are encrypted where they're saved and show masked here. Leave a masked field alone to keep it; **Test** uses the saved one.
+
+![Notification settings live on the Notifications pill of Connections](vset-notify.jpg)
 
 > [!WARNING]
 > Notification config exposes webhook URLs and bot tokens, so it's **admin-only**.

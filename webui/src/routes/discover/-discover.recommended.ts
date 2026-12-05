@@ -63,7 +63,10 @@ export interface RecommendedSectionDef {
  * Both hide when empty rather than showing an empty state — a user who has not
  * run a scan should not see a titled box explaining that they have nothing.
  */
-export const RECOMMENDED_SECTIONS: Record<'recommended' | 'listening', RecommendedSectionDef> = {
+export const RECOMMENDED_SECTIONS: Record<
+  'recommended' | 'listening' | 'further',
+  RecommendedSectionDef
+> = {
   recommended: {
     id: 'recommended-artists',
     sectionEl: '#recommended-artists-section',
@@ -82,6 +85,16 @@ export const RECOMMENDED_SECTIONS: Record<'recommended' | 'listening', Recommend
     loadingMessage: 'Reading your listening...',
     emptyMessage: 'Play more music and run a watchlist scan to see picks based on your listening',
     errorMessage: 'Failed to load listening recommendations',
+    hideWhenEmpty: true,
+  },
+  further: {
+    id: 'further-out',
+    sectionEl: '#further-out',
+    contentEl: '#further-out-carousel',
+    fetchUrl: '/api/discover/further-out',
+    loadingMessage: 'Looking a step further out...',
+    emptyMessage: 'Nothing further out yet: it builds from your recommendations',
+    errorMessage: 'Failed to load further out',
     hideWhenEmpty: true,
   },
 };

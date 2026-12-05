@@ -19,7 +19,8 @@ LIVE_HASH = "ab" * 32
 @pytest.fixture
 def server(monkeypatch):
     identity = ServerIdentity(key=bytes([3] * 32).hex())
-    store = SimpleNamespace(fingerprint=lambda: "ef" * 32)
+    store = SimpleNamespace(fingerprint=lambda: "ef" * 32, serving_fingerprint=lambda: "ef" * 32,
+                            serving=lambda: ("public", None))
     monkeypatch.setattr(rendezvous, "_identity_and_store", lambda gd, cm: (identity, store))
     monkeypatch.setattr(rendezvous, "_registrations", lambda db: [(LIVE_HASH, 540)])
     monkeypatch.setattr(rendezvous, "_lan_ips_with_hint", lambda cm=None: ["192.168.1.50"])
@@ -58,6 +59,8 @@ def test_nothing_for_a_wrong_selector_a_bad_key_or_no_certificate(server):
     assert rendezvous.local_answer(lambda: None, None, rendezvous.local_selector(LIVE_HASH), b"x" * 31) is None
     assert rendezvous.local_answer(lambda: None, None, "", app_pk) is None
     server.store.fingerprint = lambda: None
+    server.store.serving_fingerprint = lambda: ""
+    server.store.serving = lambda: ("", None)
     assert rendezvous.local_answer(lambda: None, None, rendezvous.local_selector(LIVE_HASH), app_pk) is None
     assert rendezvous.local_hello(lambda: None, None) is None
 

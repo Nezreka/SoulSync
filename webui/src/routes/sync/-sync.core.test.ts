@@ -311,6 +311,8 @@ describe('downloadTaskStatusText', () => {
     expect(downloadTaskStatusText('not_found')).toBe('🔇 Not Found');
     expect(downloadTaskStatusText('failed')).toBe('❌ Failed');
     expect(downloadTaskStatusText('cancelled')).toBe('🚫 Cancelled');
+    // waits for a source with a download cooldown (#2414)
+    expect(downloadTaskStatusText('waiting_source')).toBe('⏳ Waiting');
     expect(downloadTaskStatusText('imported')).toBe('⚪ imported');
   });
 });

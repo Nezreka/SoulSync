@@ -450,8 +450,42 @@ export function MusicTags({ store }: { store: SettingsStore }) {
   const loads = useLoads(store);
   const meta = (settings.metadata_enhancement || {}) as Section_;
   const post = (settings.post_processing || {}) as Section_;
+  const loudness = (settings.loudness || {}) as Section_;
+  const [whisperStatus, setWhisperStatus] = useState<{
+    available: boolean;
+    active_model?: string | null;
+    reason?: string;
+  } | null>(null);
+  useEffect(() => {
+    if (!loads) return;
+    let live = true;
+    void (async () => {
+      try {
+        const res = await fetch('/api/library/v2/lyrics/whisper/status');
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          available?: boolean;
+          active_model?: string | null;
+          reason?: string;
+        };
+        if (live && typeof data.available === 'boolean') {
+          setWhisperStatus({
+            available: data.available,
+            active_model: data.active_model ?? null,
+            reason: typeof data.reason === 'string' ? data.reason : undefined,
+          });
+        }
+      } catch {
+        // leave status null when offline or mocked without this endpoint
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [loads]);
   // before a load the markup's own defaults show (most switches on)
   const enabled = loads ? meta.enabled !== false : true;
+  const whisperEnabled = loads ? meta.whisper_lyrics_enabled === true : false;
   const duration = useLoadedDraft(store, text(post.duration_tolerance_seconds ?? 0), (raw) =>
     store.set('post_processing', 'duration_tolerance_seconds', parseFloat(raw) || 0),
   );
@@ -550,9 +584,33 @@ export function MusicTags({ store }: { store: SettingsStore }) {
             />
           </Row>
           <Row
+            label="Generate synced lyrics locally with Whisper"
+            htmlFor="whisper-lyrics-enabled"
+            help="When LRClib has no lyrics for a song, transcribe the audio locally with faster-whisper into a synced .lrc file and embed it."
+            more={
+              whisperStatus
+                ? whisperStatus.available
+                  ? `Whisper ready (model: ${whisperStatus.active_model || 'installed'}). Uses the models in Library > Subtitles.`
+                  : `Whisper is not ready yet: ${(whisperStatus.reason || 'install faster-whisper and a model').replace(/\.+$/, '')}. Get a model in Library > Subtitles.`
+                : 'Uses the local Whisper engine and the models in Library > Subtitles. Off by default because local transcription uses the CPU or GPU.'
+            }
+            warn={
+              whisperEnabled && whisperStatus && !whisperStatus.available
+                ? `Whisper is enabled, but not ready: ${(whisperStatus.reason || 'get a model in Library > Subtitles').replace(/\.+$/, '')}.`
+                : undefined
+            }
+          >
+            <Switch
+              id="whisper-lyrics-enabled"
+              checked={whisperEnabled}
+              onChange={(event) => setMeta('whisper_lyrics_enabled')(event.target.checked)}
+            />
+          </Row>
+          <Row
             label="Apply ReplayGain tags after download"
             htmlFor="replaygain-enabled"
-            help="Measures loudness and writes ReplayGain track gain and peak tags. Needs ffmpeg; adds a few seconds per track. Songs the background loudness check measures get their tags written too."
+            help="Measures loudness and writes ReplayGain track gain and peak tags. Needs ffmpeg; adds a few seconds per track. Songs the background loudness check measures get their tags written too, and so does Write Tags."
+            more="Turning it on later writes what the loudness check already measured, without measuring again. A file that already has ReplayGain keeps its own."
           >
             <Switch
               id="replaygain-enabled"
@@ -635,6 +693,22 @@ export function MusicTags({ store }: { store: SettingsStore }) {
           </Row>
         </Card>
       </div>
+
+      <SectionLabel title="Loudness" hint="Levelling for songs that came without ReplayGain" />
+      <Card>
+        <Row
+          label="Measure loudness in the background"
+          htmlFor="loudness-measure-missing"
+          help="Songs with no ReplayGain are measured with ffmpeg, one at a time, so the player can level them. Songs that have ReplayGain are never measured."
+          more="Off stops the measuring. What was already measured is kept, and still goes into the files when Apply ReplayGain tags is on."
+        >
+          <Switch
+            id="loudness-measure-missing"
+            checked={loads ? loudness.measure_missing !== false : true}
+            onChange={(event) => store.set('loudness', 'measure_missing', event.target.checked)}
+          />
+        </Row>
+      </Card>
 
       <SectionLabel title="Genres" hint="Which genre tags are kept when music is tagged" />
       <GenresCard store={store} />
