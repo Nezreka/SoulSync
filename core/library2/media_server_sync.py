@@ -557,6 +557,13 @@ def adopt_scanned_file(cursor, path: Optional[str], server_path: Optional[str],
     """
     if not path:
         return False
+    # the import pipeline is working on it (copied in, being tagged, about to
+    # move): it links the file itself where it lands. adopted here it became
+    # a loose song on a "Various Artists" album that the move then stranded
+    from core.imports.in_flight import is_held
+    if is_held(path) or (server_path and is_held(server_path)):
+        logger.debug("%s scan left %s to the import pipeline", server_source, path)
+        return False
     # every spelling of both paths: a file stored as H:/Music/a.flac was not
     # found as H:\Music\a.flac and was adopted a second time
     from core.library2.track_files import path_spellings

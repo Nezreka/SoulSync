@@ -1402,6 +1402,12 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
         file_lock = post_process_locks[context_key]
 
     file_lock.acquire()
+    # the folder watcher leaves this file alone while the pipeline owns it
+    # (core/imports/in_flight.py): in a transfer folder that is the library
+    # itself it adopted it as a loose song, then the move stranded that row
+    from core.imports import in_flight as _in_flight
+    _in_flight.hold(file_path)
+    _held_final = None
     try:
         if not os.path.exists(file_path):
             existing_final = context.get('_final_processed_path')
@@ -2453,6 +2459,9 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
             final_path = _maybe_stage_album_track(context, final_path)
         logger.info(f"Resolved path: '{final_path}'")
         context['_final_processed_path'] = final_path
+        # where it lands too, until the pipeline has linked it there
+        _in_flight.hold(final_path)
+        _held_final = final_path
 
         try:
             logger.warning(f"[Metadata Input] artist: '{artist_context.get('name', 'MISSING')}' (id: {artist_context.get('id', 'MISSING')})")
@@ -2961,6 +2970,8 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                 )
                 logger.warning(f"Source file gone, not retrying: {context_key}")
     finally:
+        _in_flight.release(file_path)
+        _in_flight.release(_held_final)
         file_lock.release()
         with post_process_locks_lock:
             post_process_locks.pop(context_key, None)
