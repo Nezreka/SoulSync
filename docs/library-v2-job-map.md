@@ -117,8 +117,9 @@ Every box carries its status twice, as a colour and as a symbol, so it reads
 the same in light and dark mode. Fetchers that run on their own (the
 enrichment workers, the library scan, the server sync) are left out: they
 store evidence and nothing in this map changes them. Nobody but Re-tag and
-Reorganize moves a library file now, and only Album Tag Consistency's split
-findings (#2072) still write tags themselves.
+Reorganize moves a library file now. Album Tag Consistency's split findings
+(#2072), the edition switch and the user's own Analyze ReplayGain click still
+write tags themselves (see "Left, files").
 
 ## One heal, start to finish
 
@@ -240,6 +241,7 @@ Their file writes pass Gate 2 like every other.
 | MBID Mismatch | read every file's ids, asked MusicBrainz about every embedded id on every run, stripped / rewrote tags with its own codec | checks the library's recording id once (`mb_recordings`, stored); a wrong id is cleared in the library, Re-tag takes it out of the files (`write_approved(clear=...)`); an album's files with another release id get the library's | 🟣 this PR |
 | Album Tag Consistency (one album) | opened every file, took the majority as the truth and wrote it with its own codec | reads the stored snapshots; the library is the reference (`stored_differences`), applying hands those tags to Re-tag | 🟣 this PR |
 | Album Tag Consistency (a release split over several albums, #2072) | writes the majority's album tags into all their files so a media server shows one album; the library keeps several | unchanged: Re-tag has nothing to write while the library holds several albums. Settling which release they are in the library is its own change | 🚧 to do |
+| Loudness worker, ReplayGain Filler (#2408) | the worker wrote the ReplayGain it measured with its own call, past album locks (#2046); the Filler's fix wrote into any file its finding named, a hand-tagged one too, outside the file lock Reorganize's mover holds (a bulk run already left locked albums alone) | both measure and keep (`store_measurement`); Re-tag writes it (`write_through_retag`; the Filler's approved finding with `write_approved(['replaygain'])`, over the file's own), under its file lock, album locks and the hand-tagged guards | 🟣 this PR |
 | Compilation Origins | asked MusicBrainz about every compilation every run; wrote the original album into the song's tags with its own call, then the library followed the file | the answer is a stored provider snapshot; the library moves first (Use File Tags' move, handed the reviewed values: the original album under the same artist), then Re-tag writes album, date, numbers and release id, Reorganize files it | 🟣 this PR |
 
 ## Why this is the better architecture
@@ -420,9 +422,15 @@ release they are in the library (merging is not it: the two Major Lazer
 "Extended" albums on the dev data are two editions with different
 tracklists, and a merge made one album of 24 tracks). Untagged Downloads
 writes tags into files outside the library (staging), which is right.
-Two writers came with 3.7.2: the edition switch writes the pinned release
-into the files with its own field set (`edition_retag`), and the loudness
-worker writes the ReplayGain it measured itself as well as through Re-tag.
+The edition switch (3.7.2) writes the pinned release into the files with its
+own field set (`edition_retag`): the pressing's label, barcode and numbering
+are read from the provider when the user switches and kept in memory, not in
+the catalogue, so Re-tag has nothing to write them from until a fetcher
+stores them. The user's own Analyze
+ReplayGain click on an album or track still writes what it measured itself,
+into a hand-tagged file too, with its own album gain (data-flow doc). The loudness
+worker and the ReplayGain Filler measure and keep; Re-tag writes the
+ReplayGain (`write_through_retag`).
 
 Left, credits: the list steps' own separator grammar, the Artist Merge
 Review's `_same_act`, #2420's placeholder split and the Øneheart / Above &

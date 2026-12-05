@@ -301,13 +301,41 @@ jobs already comply. These still write tags on their own:
   are in the library is its own change
 - Untagged Downloads: right for files outside the library (staging); a
   library file belongs to Re-tag
-- the edition switch (`core/library2/edition_retag.py`, 3.7.2): writes the
-  pinned release's ids, numbers, date, label and barcode with
-  `write_tag_fields` after its own preview. The catalogue already holds the
-  pinned edition, so Re-tag could write them
-- the loudness worker writes the ReplayGain it measured
-  (`loudness_worker.write_stored`) on its own as well as through Re-tag; one
-  codec, two writers
+- the edition switch (`core/library2/edition_retag.py`, 3.7.2): reads the
+  pinned release from its provider when the user switches (kept in memory
+  for an hour, not in the catalogue), matches the songs to it itself and
+  writes that pressing's ids, numbers, date, label and barcode with
+  `write_tag_fields` after its own preview. The catalogue keeps the pin, not
+  that read, so Re-tag would write the library's values, not the pressing's.
+  The change is a fetcher that stores the pinned release's facts, then
+  Re-tag writes them
+- the user's own clicks on one album or track: Analyze ReplayGain
+  (`core/library2/replaygain.py`) writes what it just measured under the file
+  lock (a person's click passes an album lock anyway), but into a hand-tagged
+  file too, and with an album gain of its own (the plain mean of the songs' LUFS; the loudness worker uses
+  `loudness.album_loudness`, the length-weighted energy mean). Moving it to
+  the worker's measurement and Re-tag changes that album gain. Fetch lyrics
+  and Whisper (`core/library2/lyrics.py`) write `.lrc` sidecars and embed
+  the lyrics
+
+ReplayGain from the jobs has one writer now: the loudness worker and the
+ReplayGain Filler measure and keep the result in `lib2_track_analysis`
+(`loudness_worker.store_measurement`); Re-tag writes it
+(`loudness_worker.write_through_retag`, `write_approved(['replaygain'])` for
+an approved finding, over the file's own), under its file lock, album locks
+and the hand-tagged guards. A file the library doesn't hold (a Filler
+finding on a stray path) is still written directly.
+
+A file changed outside SoulSync reaches the catalogue's view within a day:
+Dead File Cleaner reads every file (`rescan_files`), the snapshot takes the
+new tags and the tag check (`validate_tags`) files a Re-tag finding, which
+closes by itself once the file agrees again. The tag check knows the nine
+core fields (`EXPECTED_TAGS`) only: an id, ORIGINALDATE, ISRC or BPM changed
+outside lands in the snapshot without a finding until Re-tag or MBID
+Mismatch runs, and both are off by default. Giving the tag check Re-tag's
+whole field list would file findings in every library at once (on one real
+library 181 of 782 files carry an id that differs from the catalogue, 132 of
+them Spotify track ids a relink changed), so it waits for a decision.
 
 Path Mismatch is Reorganize's own finding and stays its writer. Track Number
 Repair, Album Release Year, MBID Mismatch, Album Tag Consistency (one album)
