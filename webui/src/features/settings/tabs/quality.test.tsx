@@ -793,6 +793,8 @@ describe('the lossless check on its own switch (#2444)', () => {
 
   it('the settings config reads off only when it says false', () => {
     expect(extrasFromConfig({}).losslessVerify).toBe(true);
-    expect(extrasFromConfig({ post_processing: { lossless_check: false } }).losslessVerify).toBe(false);
+    expect(extrasFromConfig({ post_processing: { lossless_check: false } }).losslessVerify).toBe(
+      false,
+    );
   });
 });

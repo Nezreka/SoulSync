@@ -202,7 +202,8 @@ export function extrasFrom(profile: ServerProfile, previous: Extras): Extras {
     downsample: flag('downsample_enabled', previous.downsample),
     deepVerify: flag('deep_audio_verify', previous.deepVerify),
     // only an explicit false turns it off: a profile from before #2444 has no key
-    losslessVerify: 'lossless_verify' in profile ? profile.lossless_verify !== false : previous.losslessVerify,
+    losslessVerify:
+      'lossless_verify' in profile ? profile.lossless_verify !== false : previous.losslessVerify,
     replaceLower: flag('replace_lower_quality', previous.replaceLower),
     lossyEnabled: flag('lossy_copy_enabled', previous.lossyEnabled),
     lossyCodec: text('lossy_copy_codec', previous.lossyCodec),
