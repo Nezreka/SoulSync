@@ -389,7 +389,10 @@ def credits_cover(name: Any, credits: Iterable[Any]) -> Optional[List[str]]:
     text = name_key(name)
     original = text
     found = []
-    for credit in sorted({c for c in _names_of(credits)}, key=len, reverse=True):
+    # longest first, ties in the list's own order: a set's order hung on
+    # the hash seed, so "Drake, drake & DRAKE" came back in another order
+    # each run
+    for credit in sorted(dict.fromkeys(_names_of(credits)), key=len, reverse=True):
         key = name_key(credit)
         at = text.find(key)
         if at < 0:
