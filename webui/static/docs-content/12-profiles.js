@@ -635,9 +635,9 @@ Home pairing works right away, and so does the app away from home. Until your se
 
 A browser away from home needs two things: **Require sign-in** turned on in Settings > Security (without it SoulSync turns browsers away on that port), and the public certificate from Let's Encrypt (until then the browser shows a certificate warning). Settings > Devices says which one is missing. Casting to a Chromecast uses your home address until the public certificate is there.
 
-Let's Encrypt only hands out so many new certificates a week for one domain, and every SoulSync server gets its name under the shared ssync.net, so some servers may wait a while for theirs. SoulSync waits it out by itself and Settings > Devices says how long. Renewals don't count against it, so once a server has its certificate it keeps it.
+Every SoulSync server gets its name under the shared ssync.net, so they share one Let's Encrypt allowance for new certificates. That allowance is several thousand a week now, so a new server gets its certificate in a few minutes. If a limit is ever hit, SoulSync waits it out by itself and Settings > Devices says how long. Renewals don't count against it, so once a server has its certificate it keeps it.
 
-The fix (each server counts on its own) is waiting on the Public Suffix List: [publicsuffix/list#3703](https://github.com/publicsuffix/list/pull/3703). Until then, Tailscale or a Cloudflare Tunnel work for browsers away from home.
+Later each server will count on its own, once ssync.net is on the Public Suffix List: [publicsuffix/list#3703](https://github.com/publicsuffix/list/pull/3703).
 
 ## Check reachability
 
