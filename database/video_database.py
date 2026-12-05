@@ -14702,7 +14702,10 @@ class VideoDatabase:
                 "WHERE kind='episode' AND tmdb_id IS NOT NULL AND season_number IS NOT NULL "
                 "AND ((still_url IS NULL OR still_url='') OR "
                 "     (season_poster_url IS NULL OR season_poster_url='') OR "
-                "     (episode_overview IS NULL OR episode_overview=''))").fetchall()
+                "     (episode_overview IS NULL OR episode_overview='') OR "
+                # a request from the app landed with numbers only (title too)
+                "     (episode_title IS NULL OR episode_title='') OR "
+                "     (air_date IS NULL OR air_date=''))").fetchall()
             return [{"tmdb_id": r["tmdb_id"], "season_number": r["season_number"]} for r in rows]
         finally:
             conn.close()
@@ -14754,6 +14757,53 @@ class VideoDatabase:
                 (still_url, int(show_tmdb_id), int(season_number), int(episode_number)))
             conn.commit()
             return cur.rowcount > 0
+        finally:
+            conn.close()
+
+    def set_wishlist_episode_details(self, show_tmdb_id, season_number, episode_number,
+                                     title=None, air_date=None) -> bool:
+        """Fill a single episode's title / air date where they are blank."""
+        if not title and not air_date:
+            return False
+        conn = self._get_connection()
+        try:
+            cur = conn.execute(
+                "UPDATE video_wishlist SET "
+                "episode_title=CASE WHEN episode_title IS NULL OR episode_title='' THEN ? ELSE episode_title END, "
+                "air_date=CASE WHEN air_date IS NULL OR air_date='' THEN ? ELSE air_date END "
+                "WHERE kind='episode' AND tmdb_id=? AND season_number=? AND episode_number=? "
+                "AND ((episode_title IS NULL OR episode_title='') OR (air_date IS NULL OR air_date=''))",
+                (title or None, air_date or None, int(show_tmdb_id), int(season_number), int(episode_number)))
+            conn.commit()
+            return cur.rowcount > 0
+        finally:
+            conn.close()
+
+    def wishlist_shows_missing_poster(self, limit: int = 40) -> list:
+        """Shows whose wished episodes carry no show poster (an app request sent
+        none). Bounded, like the movie art backfill."""
+        conn = self._get_connection()
+        try:
+            return [r["tmdb_id"] for r in conn.execute(
+                "SELECT DISTINCT tmdb_id FROM video_wishlist WHERE kind='episode' AND tmdb_id IS NOT NULL "
+                "AND (poster_url IS NULL OR TRIM(poster_url)='') LIMIT ?", (int(limit),))]
+        except sqlite3.Error:
+            logger.exception("wishlist_shows_missing_poster failed")
+            return []
+        finally:
+            conn.close()
+
+    def set_wishlist_show_poster(self, show_tmdb_id, poster_url) -> int:
+        """Fill the show poster on every wished episode of it that has none."""
+        if not poster_url:
+            return 0
+        conn = self._get_connection()
+        try:
+            cur = conn.execute(
+                "UPDATE video_wishlist SET poster_url=? WHERE kind='episode' AND tmdb_id=? "
+                "AND (poster_url IS NULL OR TRIM(poster_url)='')", (poster_url, int(show_tmdb_id)))
+            conn.commit()
+            return cur.rowcount
         finally:
             conn.close()
 
