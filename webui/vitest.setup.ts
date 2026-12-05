@@ -13,6 +13,23 @@ import { afterAll, afterEach, beforeAll, beforeEach, vi } from 'vitest';
 
 import { HttpResponse, http, server } from './src/test/msw';
 
+// The vanilla scripts (init.js, folder-check.js) call __t directly. In the
+// browser i18n.js defines window.__t; here the vanilla tests load those files
+// on their own, and some (via vanilla-extract) even run the functions in a bare
+// new Function() where the file's own top-level `var __t` is out of scope. Give
+// both slots the same fallback i18n.js would, so an extracted function finds a
+// __t no matter how it is loaded. English passes through unchanged: no test
+// should depend on a Russian string.
+function testT(key: string, fallback?: string, params?: Record<string, unknown>): string {
+  const text = fallback === undefined ? key : String(fallback);
+  if (!params) return text;
+  return text.replace(/\{\{?\s*(\w+)\s*\}?\}/g, (match, name: string) =>
+    Object.prototype.hasOwnProperty.call(params, name) ? String(params[name]) : match,
+  );
+}
+(globalThis as unknown as { __t: typeof testT }).__t = testT;
+window.__t = testT;
+
 // findBy/waitFor give up after 1s by default. a route test on the 4-core ci
 // runner can take longer than that to render, and failed at random on
 // branches that never touched it. a missing element still fails, just later.

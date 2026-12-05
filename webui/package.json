@@ -14,7 +14,8 @@
     "test:e2e": "playwright test",
     "test:visual": "npm run build && node scripts/visual.mjs",
     "test:visual:update": "npm run build && node scripts/visual.mjs --update-snapshots=all",
-    "test:visual:compare": "node scripts/visual-compare.mjs"
+    "test:visual:compare": "node scripts/visual-compare.mjs",
+    "i18n:check": "python3 ../scripts/i18n_check.py"
   },
   "dependencies": {
     "@base-ui/react": "^1.4.1",
@@ -22,10 +23,12 @@
     "@tanstack/react-query": "^5.100.5",
     "@tanstack/react-router": "^1.168.24",
     "clsx": "^2.1.1",
+    "i18next": "^25.10.10",
     "ky": "^2.0.2",
     "lottie-web": "5.12.2",
     "react": "^19.2.5",
     "react-dom": "^19.2.5",
+    "react-i18next": "^16.6.6",
     "recharts": "^3.8.1",
     "zod": "^4.4.2",
     "zustand": "^5.0.13"

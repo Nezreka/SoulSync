@@ -1,0 +1,51 @@
+{
+  "common": {
+    "action": {
+      "cancel": "Cancel",
+      "close": "Close",
+      "confirm": "Confirm",
+      "delete": "Delete",
+      "download": "Download",
+      "retry": "Retry",
+      "save": "Save",
+      "search": "Search",
+      "upload": "Upload"
+    },
+    "app": {
+      "name": "SoulSync",
+      "tagline": "Music Sync & Manager"
+    },
+    "language": {
+      "download": "Download translation file",
+      "downloadHint": "Download the current catalog to edit it offline.",
+      "hint": "Which language the interface is shown in. A catalog in config/i18n overrides the built-in text and survives updates.",
+      "installed": "Your own languages",
+      "installedHint": "Packs on this server that you added. Removing one leaves the built-in languages alone.",
+      "label": "Language",
+      "removeAsk": "Remove the {{name}} translation from this server?",
+      "removeFailed": "That pack could not be removed",
+      "removed": "{{name}} removed",
+      "resetAll": "Reset all translations",
+      "resetAllAsk": "Remove every uploaded translation and go back to the built-in text?",
+      "resetAllButton": "Reset to defaults",
+      "resetAllHint": "Removes every pack uploaded to this server and leaves what the app ships with.",
+      "resetDone": "{{count}} pack(s) removed",
+      "restart": "A new file in config/i18n shows up here after the page reloads. Nothing is lost when the app updates: the folder is yours.",
+      "restore": "Restore default",
+      "restoreAsk": "Remove your {{name}} pack and go back to the built-in text?",
+      "title": "Interface language",
+      "upload": "Load your own translation",
+      "uploadFailed": "Could not load that file",
+      "uploadHint": "The file replaces this language's pack. A language the list does not have is added by the upload.",
+      "uploaded": "Translation loaded"
+    },
+    "state": {
+      "empty": "Nothing here yet",
+      "error": "Something went wrong",
+      "loading": "Loading…",
+      "saving": "Saving…",
+      "unknownArtist": "Unknown artist",
+      "untitled": "Untitled"
+    }
+  }
+}

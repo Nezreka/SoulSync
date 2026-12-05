@@ -8510,6 +8510,27 @@
       "asked": "bars",
       "shows": ["ui_appearance.sidebar_visualizer"]
     },
+    "#i18n-language": {
+      "sel": "#i18n-language",
+      "kind": "select",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "en",
+      "to": null,
+      "saves": null,
+      "noSave": "Interface language: picking one posts /api/i18n/preference and reloads the page, it writes no /api/settings key"
+    },
+    "[data-card=\"common.language.title\"] [data-row] input[type=\"file\"]": {
+      "sel": "[data-card=\"common.language.title\"] [data-row] input[type=\"file\"]",
+      "weak": "context",
+      "kind": "file",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": null,
+      "saves": null,
+      "noSave": "Load a translation file: the picker posts the pack to /api/i18n/upload, it writes no /api/settings key"
+    },
     "#particles-enabled": {
       "sel": "#particles-enabled",
       "kind": "checkbox",
@@ -16064,6 +16085,13 @@
     "#accent-preset \"Custom\"": {
       "label": "Custom",
       "anchor": "accent-preset",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-view-appearance-all \"common.action.download en.json\"": {
+      "label": "common.action.download en.json",
+      "anchor": "stg-view-appearance-all",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
