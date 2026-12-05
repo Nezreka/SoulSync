@@ -4718,7 +4718,9 @@ body.max-performance .nav-button.active:hover {
     position: fixed;
     width: 408px;
     max-width: 95vw;
-    max-height: min(680px, 74vh);
+    /* taller since the tray holds three kinds at once; the bell's own room
+       is set in js (_openNotifPanel), this is the cap */
+    max-height: min(820px, calc(100vh - 48px));
     background: var(--bg-surface);
     border: 1px solid var(--line-a10);
     border-radius: 20px;
@@ -4910,7 +4912,11 @@ body.max-performance .nav-button.active:hover {
 .notif-sys-item--link:hover,
 .notif-sys-item--link:hover b { color: var(--text-1); }
 
-.notif-panel-body { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 6px; }
+/* the tray holds three kinds at once: Working in the background, Running
+   now and the notifications. the list gives up room first, down to about
+   four notifications; only then do the two live sections (each capped at a
+   share of the screen) give way, scrolling inside themselves */
+.notif-panel-body { flex: 1 1 auto; min-height: 200px; overflow-y: auto; padding-bottom: 6px; }
 .notif-panel-body::-webkit-scrollbar,
 .notif-history-body::-webkit-scrollbar { width: 4px; }
 .notif-panel-body::-webkit-scrollbar-thumb,
@@ -4993,7 +4999,7 @@ body.max-performance .nav-button.active:hover {
 /* Working in the background — the live strip above Running now: music, video
    and enrichment, each with what it is on, how far, and why it waits. */
 .notif-live-host:empty { display: none; }
-.notif-live-host { flex: none; border-bottom: 1px solid var(--white-a08); padding-bottom: 4px; }
+.notif-live-host { flex: 0 0.01 auto; min-height: 0; max-height: 22vh; overflow-y: auto; border-bottom: 1px solid var(--white-a08); padding-bottom: 4px; }
 .notif-live { display: flex; gap: 12px; align-items: flex-start; padding: 8px 16px; }
 .notif-live-art {
     flex: none;
@@ -5053,7 +5059,9 @@ body.max-performance .nav-button.active:hover {
 /* Running now — a long job is a row: its name and how far, a thin line, what
    it is on. The bell wears a ring while any of them runs. */
 .notif-active-host:empty { display: none; }
-.notif-active-host { flex: none; max-height: 44%; overflow-y: auto; }
+/* a % max-height never applied here (the panel has no set height), so this
+   grew over the list; it shrinks and scrolls like the live strip instead */
+.notif-active-host { flex: 0 0.01 auto; min-height: 0; max-height: 22vh; overflow-y: auto; }
 .notif-active { padding: 7px 16px; }
 .notif-active--folded { display: none; }
 .notif-active-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }

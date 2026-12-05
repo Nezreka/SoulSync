@@ -6430,6 +6430,8 @@ function _openNotifPanel() {
         const rect = btn.getBoundingClientRect();
         panel.style.right = (window.innerWidth - rect.right) + 'px';
         panel.style.bottom = (window.innerHeight - rect.top + 8) + 'px';
+        // the room above the bell, so a tall tray never runs off the top
+        panel.style.maxHeight = Math.max(320, Math.min(820, rect.top - 24)) + 'px';
     }
 
     requestAnimationFrame(() => { panel.classList.add('visible'); panel.focus({ preventScroll: true }); });
