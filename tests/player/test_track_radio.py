@@ -152,3 +152,66 @@ def test_the_route_answers_for_a_device(mdb, lib, monkeypatch):
     body = resp.get_json()
     assert body["success"] is True and body["kind"] == "sonic"
     assert seen == {"tid": 5, "scope": "shared", "hide_explicit": True, "count": 7}
+
+
+# ── sonic adventure ──────────────────────────────────────────────────────
+
+def _path(monkeypatch, ids):
+    from core.analysis import sonic
+    monkeypatch.setattr(sonic, "sonic_adventure",
+                        lambda db, a, b, **k: [{"track_id": i, "step": n} for n, i in enumerate(ids)])
+
+
+def _go(mdb, a, b, **kw):
+    with mdb._get_connection() as conn:
+        return radio.adventure(conn, mdb, a, b, scope="shared", **kw)
+
+
+def test_an_adventure_walks_from_one_song_to_the_other(mdb, lib, monkeypatch):
+    _path(monkeypatch, [lib["Geyser"], lib["Nobody"], lib["Kyoto"], lib["ICU"]])
+    out = _go(mdb, lib["Geyser"], lib["ICU"], hide_explicit=False)
+    assert out["kind"] == "adventure" and out["reason"] is None
+    assert [t["title"] for t in out["tracks"]] == ["Geyser", "Nobody", "Kyoto", "ICU"]
+    assert out["tracks"][2]["artist"] == "Phoebe Bridgers"
+
+
+def test_a_step_this_profile_may_not_play_is_left_out(mdb, lib, monkeypatch):
+    _path(monkeypatch, [lib["Geyser"], lib["Explicit"], lib["NoFile"], lib["Kyoto"], lib["ICU"]])
+    out = _go(mdb, lib["Geyser"], lib["ICU"], hide_explicit=True)
+    assert [t["title"] for t in out["tracks"]] == ["Geyser", "Kyoto", "ICU"]
+
+
+def test_an_end_it_may_not_play_is_no_adventure(mdb, lib, monkeypatch):
+    _path(monkeypatch, [lib["Geyser"], lib["Explicit"]])
+    out = _go(mdb, lib["Geyser"], lib["Explicit"], hide_explicit=True)
+    assert out == {"kind": "none", "reason": "not_playable", "tracks": []}
+
+
+def test_songs_the_analysis_hasnt_reached_say_so(mdb, lib, monkeypatch):
+    _path(monkeypatch, [])
+    out = _go(mdb, lib["Geyser"], lib["ICU"], hide_explicit=False)
+    assert out == {"kind": "none", "reason": "not_analysed", "tracks": []}
+
+
+def test_the_adventure_route_wires_scope_and_steps(mdb, lib, monkeypatch):
+    import api.player as AP
+    seen = {}
+
+    def fake(conn, db, a, b, **kw):
+        seen.update(kw, a=a, b=b)
+        return {"kind": "adventure", "reason": None, "tracks": []}
+    monkeypatch.setattr(radio, "adventure", fake)
+    monkeypatch.setattr("core.player.sources.music._scope", lambda: "shared")
+    monkeypatch.setattr("core.player.sources.music.hides_explicit", lambda: True)
+    from flask import Flask
+    app = Flask(__name__)
+    fn = AP.music_sonic_adventure
+    while hasattr(fn, "__wrapped__"):
+        fn = fn.__wrapped__
+    with app.test_request_context("/api/player/music/adventure?from=3&to=9&steps=10"):
+        body = fn().get_json()
+    assert body["success"] is True and body["kind"] == "adventure"
+    assert seen == {"a": 3, "b": 9, "scope": "shared", "hide_explicit": True, "steps": 10}
+    with app.test_request_context("/api/player/music/adventure?from=3"):
+        resp = fn()
+    assert resp[1] == 400

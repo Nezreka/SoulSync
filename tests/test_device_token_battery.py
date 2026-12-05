@@ -123,6 +123,8 @@ OPTED_IN = {
     "player.artist_top_tracks": A.PLAYBACK,
     # radio from a song (core/player/radio.py): the app's Start radio
     "player.music_track_radio": A.PLAYBACK,
+    # a sonic adventure between two songs (the app's Sonic adventure)
+    "player.music_sonic_adventure": A.PLAYBACK,
     "player.get_player_settings": A.PLAYBACK,
     "player.put_player_settings": A.PLAYBACK,
     "player.presence_beat": A.PLAYBACK,

@@ -59,6 +59,37 @@ def track_radio(conn, music_db: Any, seed_id: int, *, scope: Any, hide_explicit:
     return {"kind": kind if tracks else "none", "seed": seed, "tracks": tracks}
 
 
+def adventure(conn, music_db: Any, from_id: int, to_id: int, *, scope: Any, hide_explicit: bool,
+              steps: int = 12) -> Dict[str, Any]:
+    """plexamp's sonic adventure: a path of songs from one to another, each
+    step the song nearest the point that far along (core/analysis/sonic).
+    {"kind": "adventure" | "none", "reason": why none, "tracks": [rows]} with
+    both ends included. only songs this profile may play; a step it may not
+    play is left out, so a kids profile gets a shorter path, never a refused
+    song. "reason" is "not_analysed" when the analysis hasn't reached one of
+    the two songs yet, "not_playable" when one of them isn't this profile's"""
+    from core.player.playlists import _facts, playable_ids
+    from_id, to_id = int(from_id), int(to_id)
+    steps = max(3, min(int(steps or 12), 30))
+    ends = playable_ids(conn, [from_id, to_id], scope=scope, hide_explicit=hide_explicit)
+    if from_id not in ends or to_id not in ends or from_id == to_id:
+        return {"kind": "none", "reason": "not_playable", "tracks": []}
+    try:
+        from core.analysis import sonic
+        path = [int(p["track_id"]) for p in sonic.sonic_adventure(music_db, from_id, to_id, steps=steps)]
+    except Exception:  # noqa: BLE001 - no analysis tables yet reads as not analysed
+        path = []
+    if not path:
+        return {"kind": "none", "reason": "not_analysed", "tracks": []}
+    allowed = playable_ids(conn, path, scope=scope, hide_explicit=hide_explicit)
+    kept: List[int] = []
+    for i in path:
+        if i in allowed and i not in kept:
+            kept.append(i)
+    info = _facts(conn, kept)
+    return {"kind": "adventure", "reason": None, "tracks": [_row(i, info[i]) for i in kept if i in info]}
+
+
 def _row(track_id: int, f: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     f = f or {}
     return {"track_id": int(track_id), "title": f.get("title") or "", "artist": f.get("artist") or "",
@@ -66,4 +97,4 @@ def _row(track_id: int, f: Optional[Dict[str, Any]]) -> Dict[str, Any]:
             "album": f.get("album"), "artist_id": f.get("artist_id")}
 
 
-__all__ = ["track_radio", "MIN_SONIC", "MAX_COUNT"]
+__all__ = ["track_radio", "adventure", "MIN_SONIC", "MAX_COUNT"]
