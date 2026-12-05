@@ -18,6 +18,8 @@
 
 **Lyrics and music apps.** Whisper lyrics for songs with none online, and unowned songs in music app search, mixes and radio.
 
-**Fixes.** #2387 to #2441, including artist credits getting one decision (thanks @nick2000713), the music app play queue, scripts without a token on single-user installs, AcoustID keys, WAV in the browser and Deezer export.
+**Player app 0.7.5.** Radio from any song, Play next, an equalizer, smart filters for movies and shows, and chapters in the player.
+
+**Fixes.** #2387 to #2448, including Whisper lyrics that hear singing (#2448), whole Tidal albums (#2443), a fairer lossless check (#2444), artist credits getting one decision (thanks @nick2000713), the music app play queue, scripts without a token on single-user installs, AcoustID keys, WAV in the browser and Deezer export.
 
 Full notes on GitHub.
