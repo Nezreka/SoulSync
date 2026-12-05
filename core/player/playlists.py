@@ -119,6 +119,19 @@ def playable_ids(conn, ids: Iterable[int], *, scope: Any, hide_explicit: bool) -
     return out
 
 
+def playable_shuffle(conn, count: int, *, scope: Any, hide_explicit: bool, rng: Any = None) -> List[int]:
+    """"shuffle my library" for this profile: songs from all over the
+    library, only ones it may play (a kids profile hides explicit songs, a
+    profile with its own library plays only that). the stream refuses the
+    rest, and the app's queue stopped dead on the first one. draws extra so
+    a filtered draw still fills"""
+    from core.library2.queries import shuffle_song_ids
+    count = max(1, min(int(count), 500))
+    drawn = shuffle_song_ids(conn, count=min(500, count * 2), rng=rng)
+    ok = playable_ids(conn, drawn, scope=scope, hide_explicit=hide_explicit)
+    return [i for i in drawn if i in ok][:count]
+
+
 def _facts(conn, ids: Iterable[int]) -> Dict[int, Dict[str, Any]]:
     """title, artist, album and length of library tracks, by id"""
     wanted = sorted({int(i) for i in ids if i is not None})

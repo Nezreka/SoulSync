@@ -1808,7 +1808,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         if not 1 <= count <= 500:
             return _fail("count must be between 1 and 500")
         with closing(_conn()) as conn:
-            songs = Q.song_rows(conn, Q.shuffle_song_ids(conn, count=count))
+            from core.player.playlists import playable_shuffle
+            from core.player.sources.music import _scope, hides_explicit
+            songs = Q.song_rows(conn, playable_shuffle(conn, count, scope=_scope(), hide_explicit=hides_explicit()))
         _song_payload(songs)
         return jsonify({"success": True, "songs": songs})
 
