@@ -1,0 +1,133 @@
+{
+  "nav": {
+    "audiobooks": {
+      "title": "Аудиокниги"
+    },
+    "automations": {
+      "title": "Автоматизации"
+    },
+    "chat": {
+      "title": "Чат"
+    },
+    "customize": {
+      "title": "Настроить"
+    },
+    "dashboard": {
+      "title": "Панель"
+    },
+    "discover": {
+      "title": "Находки"
+    },
+    "downloads": {
+      "title": "Загрузки"
+    },
+    "help": {
+      "title": "Справка"
+    },
+    "hydrabase": {
+      "title": "Hydrabase"
+    },
+    "import": {
+      "title": "Импорт"
+    },
+    "issues": {
+      "title": "Проблемы"
+    },
+    "library": {
+      "title": "Библиотека"
+    },
+    "player": {
+      "open": "Открыть плеер",
+      "watchListen": "Смотреть и слушать"
+    },
+    "podcasts": {
+      "title": "Подкасты"
+    },
+    "requests": {
+      "title": "Запросы"
+    },
+    "sampleStudio": {
+      "title": "Студия сэмплов"
+    },
+    "search": {
+      "title": "Поиск"
+    },
+    "section": {
+      "collect": "Собрать",
+      "manage": "Управлять",
+      "system": "Система"
+    },
+    "settings": {
+      "title": "Настройки"
+    },
+    "side": {
+      "audio": "Аудио",
+      "video": "Видео"
+    },
+    "stats": {
+      "title": "Статистика"
+    },
+    "sync": {
+      "title": "Плейлисты"
+    },
+    "tools": {
+      "title": "Инструменты"
+    },
+    "video": {
+      "automations": {
+        "title": "Автоматизации"
+      },
+      "calendar": {
+        "title": "Календарь"
+      },
+      "chat": {
+        "title": "Чат"
+      },
+      "dashboard": {
+        "title": "Панель"
+      },
+      "discover": {
+        "title": "Находки"
+      },
+      "downloads": {
+        "title": "Загрузки"
+      },
+      "help": {
+        "title": "Справка"
+      },
+      "import": {
+        "title": "Импорт"
+      },
+      "issues": {
+        "title": "Проблемы"
+      },
+      "library": {
+        "title": "Библиотека"
+      },
+      "requests": {
+        "title": "Запросы"
+      },
+      "search": {
+        "title": "Поиск"
+      },
+      "settings": {
+        "title": "Настройки"
+      },
+      "tools": {
+        "title": "Инструменты"
+      },
+      "watchlist": {
+        "title": "Список просмотра"
+      },
+      "wishlist": {
+        "title": "Список желаний"
+      }
+    },
+    "watchlist": {
+      "title": "Список просмотра"
+    },
+    "wishlist": {
+      "title": "Список желаний"
+    }
+  }
+}

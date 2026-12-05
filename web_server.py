@@ -308,6 +308,12 @@ app = Flask(
     static_folder=os.path.join(base_dir, 'webui', 'static')
 )
 
+# The catalogs go into the document as window.__I18N__, and the bundle is the one
+# place where unescaped UTF-8 is worth it — escaped Cyrillic tripled the payload.
+# It is serialised in `_inject_shell_i18n`, not via `app.json`: making the whole
+# app skip escaping breaks every response that carries a filename Linux hands back
+# as surrogate escapes, because those cannot be encoded at all.
+
 # The browser's media engine buffers audio in bursts: it opens a Range
 # request, kills it once its internal buffer is full, and re-requests as
 # playback drains it — up to a few times per SECOND. Correct behavior on
@@ -27538,6 +27544,68 @@ try:
                          name='PopularityBackfillAutostart').start()
 except Exception as _pb_autostart_err:
     logger.debug(f"could not start popularity backfill autostart: {_pb_autostart_err}")
+
+
+# --- Interface translations (docs/adr/0001-0008) ---
+from core import i18n as _i18n_core
+from api import i18n as _i18n_api
+
+_i18n_api.configure(config_manager=config_manager, get_database=get_database)
+app.register_blueprint(_i18n_api.bp)
+
+
+def _i18n_config_dir():
+    path = getattr(config_manager, "config_path", None)
+    return _i18n_core.Path(path).parent if path else None
+
+
+def _shell_language() -> str:
+    """The language the shell is rendered in: the profile's, else the cookie hint."""
+    lang = None
+    try:
+        profile_id = get_current_profile_id()
+        if profile_id:
+            row = get_database().get_profile(profile_id)
+            if isinstance(row, dict):
+                lang = row.get("language")
+    except Exception as exc:            # never let a language lookup break a page
+        logger.debug("i18n: shell language lookup failed: %s", exc)
+    if not lang:
+        lang = request.cookies.get("soulsync_lang")
+    return _i18n_core.resolve_language(lang, _i18n_config_dir())
+
+
+_i18n_core.set_request_language_resolver(_shell_language)
+
+
+@app.context_processor
+def _inject_shell_i18n():
+    language = _shell_language()
+    config_dir = _i18n_config_dir()
+
+    # One merged tree per request, walked per key. Asking `translate` for each of
+    # the 52 keys in index.html re-scanned the layer folders and copied the tree
+    # every time.
+    tree = _i18n_core.merged(language, None, config_dir)
+
+    def t(key: str, **params) -> str:
+        return _i18n_core.translate_in(tree, key, **params)
+
+    bundle = _i18n_core.for_client(language, config_dir=config_dir)
+    # `ensure_ascii=False` is worth it just here: escaped Cyrillic tripled the
+    # payload to 17 KB. The `tojson` filter escapes what could close the script
+    # tag, so those characters are escaped by hand instead.
+    bundle_json = json.dumps(bundle, ensure_ascii=False, separators=(",", ":"))
+    for raw, escaped in (("<", "\\u003c"), (">", "\\u003e"), ("&", "\\u0026"),
+                         ("\u2028", "\\u2028"), ("\u2029", "\\u2029")):
+        bundle_json = bundle_json.replace(raw, escaped)
+
+    return {
+        "t": t,
+        "shell_lang": language,
+        "i18n_bundle": bundle,
+        "i18n_bundle_json": bundle_json,
+    }
 
 
 # Direct execution: python web_server.py (dev/Windows fallback)
