@@ -2,12 +2,12 @@
   "album": [
     "Al"
   ],
-  "album_artists": [
-    "Alpha One",
-    "Beta Two"
-  ],
   "albumartist": [
     "A"
+  ],
+  "albumartists": [
+    "Alpha One",
+    "Beta Two"
   ],
   "albumartistsort": [
     "albumartistsort value é ü 日本"
@@ -26,7 +26,7 @@
     "128"
   ],
   "compilation": [
-    "True"
+    "1"
   ],
   "composer": [
     "composer value é ü 日本"
@@ -49,11 +49,11 @@
   "grouping": [
     "grouping value é ü 日本"
   ],
+  "initialkey": [
+    "key value é ü 日本"
+  ],
   "isrc": [
     "isrc value é ü 日本"
-  ],
-  "key": [
-    "key value é ü 日本"
   ],
   "label": [
     "label value é ü 日本"
@@ -70,7 +70,7 @@
   "metadata_block_picture": [
     "AAAAAwAAAAlpbWFnZS9wbmcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEaJUE5HDQoaCgAAAA1JSERSAAAAAQAAAAEIBgAAAB8VxIkAAAANSURBVHjaY2T4z1APAAOGAYBaNH1rAAAAAElFTkSuQmCC"
   ],
-  "movement": [
+  "movementname": [
     "movement value é ü 日本"
   ],
   "quality": [

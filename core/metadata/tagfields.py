@@ -115,12 +115,28 @@ def _id3_user_text_keys(tags: Any, address: str) -> List[str]:
     return sorted(keys, key=lambda key: key != address)
 
 
+_FLAG_OFF = {"", "0", "false", "no", "none", "off"}
+
+
+def _flag_off(value: Any) -> bool:
+    """False, 0, "False", "0", "no"... (one value or the first of several)"""
+    if isinstance(value, (list, tuple)):
+        value = value[0] if value else None
+    if value is None or value is False:
+        return True
+    return str(value).strip().lower() in _FLAG_OFF
+
+
 def write_at(audio: Any, symbols: Any, field: Field, value: Any) -> bool:
     """write ``value`` (one or several) at this field's address, replacing
     what is there. nothing is written for an empty value. False when the file
     has no container for it."""
-    values = _values(value)
     kind = container(audio, symbols)
+    if field.kind == "flag" and kind is not None and _flag_off(value):
+        # a flag set to false is no flag: this wrote "on" whatever it was
+        # given, so False marked a file a compilation (tagging phase 2)
+        return remove_at(audio, symbols, field)
+    values = _values(value)
     if not values or kind is None:
         return False
     if kind == "id3":

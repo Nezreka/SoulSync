@@ -11,6 +11,12 @@
       "128"
     ]
   },
+  "TCOM": {
+    "frame": "TCOM",
+    "text": [
+      "Real Composer"
+    ]
+  },
   "TCON": {
     "frame": "TCON",
     "text": [
@@ -23,10 +29,22 @@
       "2019-11-02"
     ]
   },
+  "TIT1": {
+    "frame": "TIT1",
+    "text": [
+      "Old Group"
+    ]
+  },
   "TIT2": {
     "frame": "TIT2",
     "text": [
       "Song Title (Remix) é"
+    ]
+  },
+  "TKEY": {
+    "frame": "TKEY",
+    "text": [
+      "Am"
     ]
   },
   "TPE1": {

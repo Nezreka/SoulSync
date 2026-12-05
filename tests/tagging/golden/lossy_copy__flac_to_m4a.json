@@ -1,5 +1,5 @@
 {
-  "----:com.apple.iTunes:ALBUM_ARTISTS": [
+  "----:com.apple.iTunes:ALBUMARTISTS": [
     "Alpha One",
     "Beta Two"
   ],
@@ -7,20 +7,14 @@
     "Alpha One",
     "Beta Two"
   ],
-  "----:com.apple.iTunes:COMPILATION": [
-    "True"
-  ],
   "----:com.apple.iTunes:CONDUCTOR": [
     "conductor value é ü 日本"
   ],
-  "----:com.apple.iTunes:GROUPING": [
-    "grouping value é ü 日本"
+  "----:com.apple.iTunes:INITIALKEY": [
+    "key value é ü 日本"
   ],
   "----:com.apple.iTunes:ISRC": [
     "isrc value é ü 日本"
-  ],
-  "----:com.apple.iTunes:KEY": [
-    "key value é ü 日本"
   ],
   "----:com.apple.iTunes:LABEL": [
     "label value é ü 日本"
@@ -31,7 +25,7 @@
   "----:com.apple.iTunes:LYRICIST": [
     "lyricist value é ü 日本"
   ],
-  "----:com.apple.iTunes:MOVEMENT": [
+  "----:com.apple.iTunes:MOVEMENTNAME": [
     "movement value é ü 日本"
   ],
   "----:com.apple.iTunes:QUALITY": [
@@ -39,9 +33,6 @@
   ],
   "----:com.apple.iTunes:REMIXER": [
     "remixer value é ü 日本"
-  ],
-  "----:com.apple.iTunes:WORK": [
-    "work value é ü 日本"
   ],
   "aART": [
     "A"
@@ -52,6 +43,7 @@
       "data": "bytes:sha1:4a5eb7171b58e08a6881721e3b43d5a44419a2be"
     }
   ],
+  "cpil": true,
   "cprt": [
     "copyright value é ü 日本"
   ],
@@ -88,11 +80,17 @@
   "©gen": [
     "genre value é ü 日本"
   ],
+  "©grp": [
+    "grouping value é ü 日本"
+  ],
   "©lyr": [
     "line one\nline two"
   ],
   "©nam": [
     "T"
+  ],
+  "©wrk": [
+    "work value é ü 日本"
   ],
   "©wrt": [
     "composer value é ü 日本"

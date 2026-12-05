@@ -51,7 +51,32 @@ _ID3_TEXT_FRAMES = {
     "TCOP": "copyright",
     "TPUB": "publisher",
     "TLAN": "language",
+    # the credits and classical fields, in their standard frames (tagging
+    # phase 2 moved them out of TXXX:COMPOSER and friends; the labels are the
+    # ones the TXXX walk gave them, so callers read the same keys)
+    "TCOM": "composer",
+    "TIT1": "grouping",
+    "TKEY": "key",
+    "TPE3": "conductor",
+    "TPE4": "remixer",
+    "TEXT": "lyricist",
+    "MVNM": "movement",
+    "TCMP": "compilation",
+    "TSOP": "artistsort",
+    "TSO2": "albumartistsort",
 }
+
+# the inspector labels the shared writer places natively (musicbrainz_tags)
+_NATIVE_EDIT_FIELDS = {
+    "composer": "COMPOSER", "grouping": "GROUPING", "key": "KEY", "conductor": "CONDUCTOR",
+    "remixer": "REMIXER", "lyricist": "LYRICIST", "language": "LANGUAGE", "work": "WORK",
+    "movement": "MOVEMENT", "compilation": "COMPILATION", "album_artists": "ALBUM_ARTISTS",
+    "artistsort": "ARTISTSORT", "albumartistsort": "ALBUMARTISTSORT",
+}
+
+# a few keys mean the same field under two spellings: one label for both,
+# the one the old custom-tag walk produced
+_LABEL_ALIASES = {"initialkey": "key", "movementname": "movement", "albumartists": "album_artists"}
 
 
 # TXXX-style ID3 frames carry user-defined keys via their `desc`
@@ -133,6 +158,9 @@ _VORBIS_ALLOWED_KEYS = frozenset({
     "replaygain_track_gain", "replaygain_track_peak",
     "replaygain_album_gain", "replaygain_album_peak",
     "lyrics", "unsyncedlyrics",
+    "grouping", "conductor", "remixer", "lyricist", "initialkey", "key",
+    "movementname", "movement", "work", "albumartists", "album_artists",
+    "compilation", "artistsort", "albumartistsort",
 })
 
 
@@ -301,6 +329,13 @@ def _extract_tags(audio: Any, symbols: Any) -> Dict[str, str]:
             "\xa9lyr": "lyrics",
             "tmpo": "bpm",
             "cprt": "copyright",
+            "\xa9wrt": "composer",
+            "\xa9grp": "grouping",
+            "\xa9wrk": "work",
+            "\xa9mvn": "movement",
+            "cpil": "compilation",
+            "soar": "artistsort",
+            "soaa": "albumartistsort",
         }
         for key, label in _MP4_MAP.items():
             if key in tags:
@@ -312,6 +347,7 @@ def _extract_tags(audio: Any, symbols: Any) -> Dict[str, str]:
             if not isinstance(k, str) or not k.startswith("----"):
                 continue
             label = k.split(":")[-1].lower()
+            label = _LABEL_ALIASES.get(label, label)
             val = _stringify(tags[k])
             if val:
                 out[label] = val
@@ -333,7 +369,7 @@ def _extract_tags(audio: Any, symbols: Any) -> Dict[str, str]:
                     continue
             val = _stringify(tags[raw_key])
             if val:
-                out[lower] = val
+                out[_LABEL_ALIASES.get(lower, lower)] = val
     except Exception as exc:  # noqa: S110 — optional vorbis walk
         logger.debug("Vorbis tag walk failed: %s", exc)
     return out
@@ -439,8 +475,19 @@ def write_embedded_tag(file_path: str, tag_key: str, value: str | None) -> Dict[
     from core.metadata.common import save_audio_file
 
     try:
+        # the credits, classical and flag fields go through the shared writer
+        # every other path uses: their standard frame, the old custom-tag copy
+        # taken out, a false compilation removed (tagging phase 2). edits used
+        # to write the old custom keys beside the standard ones
+        native = _NATIVE_EDIT_FIELDS.get(tag_key)
+        if native is not None and tags is not None:
+            from core.metadata import musicbrainz_tags as MBT
+            if value:
+                MBT.write_tag(audio, native, value, symbols)
+            else:
+                MBT.remove_tag(audio, native, symbols)
         # ID3 (MP3)
-        if tags is not None and isinstance(tags, symbols.ID3):
+        elif tags is not None and isinstance(tags, symbols.ID3):
             desc = txxx_friendly_to_desc.get(tag_key)
             if desc is None and tag_key not in friendly_to_id3 and tag_key != "lyrics":
                 desc = tag_key.replace("_", " ").title()

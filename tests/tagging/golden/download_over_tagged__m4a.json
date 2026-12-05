@@ -1,4 +1,7 @@
 {
+  "----:com.apple.iTunes:initialkey": [
+    "Am"
+  ],
   "aART": [
     "Album Artist"
   ],
@@ -29,7 +32,13 @@
   "©gen": [
     "Electronic"
   ],
+  "©grp": [
+    "Old Group"
+  ],
   "©nam": [
     "Song Title (Remix) é"
+  ],
+  "©wrt": [
+    "Real Composer"
   ]
 }

@@ -1,4 +1,10 @@
 {
+  "MVNM": {
+    "frame": "MVNM",
+    "text": [
+      "movement value é ü 日本"
+    ]
+  },
   "TALB": {
     "frame": "TALB",
     "text": [
@@ -9,6 +15,18 @@
     "frame": "TBPM",
     "text": [
       "128"
+    ]
+  },
+  "TCMP": {
+    "frame": "TCMP",
+    "text": [
+      "1"
+    ]
+  },
+  "TCOM": {
+    "frame": "TCOM",
+    "text": [
+      "composer value é ü 日本"
     ]
   },
   "TCON": {
@@ -29,10 +47,34 @@
       "2020"
     ]
   },
+  "TEXT": {
+    "frame": "TEXT",
+    "text": [
+      "lyricist value é ü 日本"
+    ]
+  },
+  "TIT1": {
+    "frame": "TIT1",
+    "text": [
+      "grouping value é ü 日本"
+    ]
+  },
   "TIT2": {
     "frame": "TIT2",
     "text": [
       "New Title"
+    ]
+  },
+  "TKEY": {
+    "frame": "TKEY",
+    "text": [
+      "key value é ü 日本"
+    ]
+  },
+  "TLAN": {
+    "frame": "TLAN",
+    "text": [
+      "language value é ü 日本"
     ]
   },
   "TPE1": {
@@ -45,6 +87,18 @@
     "frame": "TPE2",
     "text": [
       "New Artist"
+    ]
+  },
+  "TPE3": {
+    "frame": "TPE3",
+    "text": [
+      "conductor value é ü 日本"
+    ]
+  },
+  "TPE4": {
+    "frame": "TPE4",
+    "text": [
+      "remixer value é ü 日本"
     ]
   },
   "TPUB": {
@@ -77,8 +131,8 @@
       "isrc value é ü 日本"
     ]
   },
-  "TXXX:ALBUM_ARTISTS": {
-    "desc": "ALBUM_ARTISTS",
+  "TXXX:Album Artists": {
+    "desc": "Album Artists",
     "frame": "TXXX",
     "text": [
       "Alpha One",
@@ -93,74 +147,11 @@
       "Beta Two"
     ]
   },
-  "TXXX:COMPILATION": {
-    "desc": "COMPILATION",
-    "frame": "TXXX",
-    "text": [
-      "True"
-    ]
-  },
-  "TXXX:COMPOSER": {
-    "desc": "COMPOSER",
-    "frame": "TXXX",
-    "text": [
-      "composer value é ü 日本"
-    ]
-  },
-  "TXXX:CONDUCTOR": {
-    "desc": "CONDUCTOR",
-    "frame": "TXXX",
-    "text": [
-      "conductor value é ü 日本"
-    ]
-  },
-  "TXXX:GROUPING": {
-    "desc": "GROUPING",
-    "frame": "TXXX",
-    "text": [
-      "grouping value é ü 日本"
-    ]
-  },
-  "TXXX:KEY": {
-    "desc": "KEY",
-    "frame": "TXXX",
-    "text": [
-      "key value é ü 日本"
-    ]
-  },
-  "TXXX:LANGUAGE": {
-    "desc": "LANGUAGE",
-    "frame": "TXXX",
-    "text": [
-      "language value é ü 日本"
-    ]
-  },
-  "TXXX:LYRICIST": {
-    "desc": "LYRICIST",
-    "frame": "TXXX",
-    "text": [
-      "lyricist value é ü 日本"
-    ]
-  },
-  "TXXX:MOVEMENT": {
-    "desc": "MOVEMENT",
-    "frame": "TXXX",
-    "text": [
-      "movement value é ü 日本"
-    ]
-  },
   "TXXX:QUALITY": {
     "desc": "QUALITY",
     "frame": "TXXX",
     "text": [
       "quality value é ü 日本"
-    ]
-  },
-  "TXXX:REMIXER": {
-    "desc": "REMIXER",
-    "frame": "TXXX",
-    "text": [
-      "remixer value é ü 日本"
     ]
   },
   "TXXX:WORK": {
