@@ -60,9 +60,10 @@ def retag_options(options=None) -> Dict[str, Any]:
             raise ValueError('Retag fields must be a list')
         result['fields'] = list(raw['fields'])
     if raw.get('approved') is True:
-        # a finding the user approved, its fields listed: the #800 guard
-        # (never a placeholder over a real file value) protects writes nobody
-        # reviewed. the user saw "album artist -> Various Artists" and said yes
+        # a finding the user approved: its ReplayGain goes over the file's
+        # own. the #800 guard holds here too: a finding shows only what
+        # ``stored_differences`` calls a change, never a placeholder over a
+        # real file value, so the write may not do more than that
         result['approved'] = True
     if raw.get('clear'):
         # identity tags the catalogue holds no value for any more: an approved
@@ -154,9 +155,6 @@ def _policy_diff(file_tags, db_data, options):
         chosen = 'artist' if key == 'artists' else key
         if selected is not None and chosen not in selected and _POLICY_DATA_KEYS.get(chosen) not in selected:
             item['changed'] = False
-        elif (options.get('approved') and selected is not None and item.get('protected')
-              and item.get('db_value') and item.get('file_value') != item.get('db_value')):
-            item['changed'] = True
         elif key == 'cover_art':
             item['changed'] = (options['cover_art'] != 'skip' and bool(db_data.get('thumb_url'))
                                and (options['cover_art'] == 'replace' or not file_tags.get('has_cover_art')))

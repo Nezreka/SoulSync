@@ -573,6 +573,24 @@ def test_server_sync_never_edits_an_own_librarys_plex_key(api):
     assert [key for key, _meta in plex.edits] == ['4242']
 
 
+@pytest.mark.parametrize('table, column, attr, tag, kept', [
+    ('lib2_albums', 'title', 'album', 'album', 'Original'),
+    ('lib2_tracks', 'title', 'track', 'title', 'Handwritten file title'),
+])
+@pytest.mark.parametrize('placeholder', ['[Unknown Album]', 'Unknown', 'Various Artists'])
+def test_an_approved_write_never_puts_a_placeholder_over_a_real_value(
+        native_audio, table, column, attr, tag, kept, placeholder):
+    """#800 holds for a finding's write too: a finding shows only what
+    stored_differences calls a change, and that never is a placeholder over a
+    real file value, so the write may not do more than the user saw"""
+    n = native_audio
+    n.conn.execute(f"UPDATE {table} SET {column}=? WHERE id=?", (placeholder, getattr(n, attr)))
+    n.conn.commit()
+    stats = retag.write_approved(n.db, [n.track], [tag])
+    assert stats['failed'] == 0, stats
+    assert File(n.path)[tag] == [kept]
+
+
 @pytest.mark.parametrize('library, in_file, after', [
     ('1978', '1978-11-10', '1978-11-10'),         # a file's more precise date stays
     ('2003-05', '2003-05-21', '2003-05-21'),

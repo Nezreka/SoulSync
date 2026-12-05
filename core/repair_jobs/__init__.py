@@ -107,7 +107,8 @@ JOB_LIBRARY_V2_EFFECTS: dict[str, frozenset[str]] = {
     'fake_lossless_detector': frozenset({'observe', 'delete', 'wanted'}),
     'lossy_converter': frozenset({'observe', 'new_file', 'tags'}),
     # reads the stored snapshots; a fix has Re-tag write the library's album
-    # tags, or joins a split release in the library first (Reorganize files it)
+    # tags. a release the library holds as several albums gets #2072's
+    # unify tags (the majority's), no join in the library
     'album_tag_consistency': frozenset({'observe', 'metadata', 'tags'}),
     # reads tags, and an approved finding saves them as manual edits. no file is written
     'use_file_tags': frozenset({'observe', 'metadata'}),
