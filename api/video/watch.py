@@ -380,21 +380,8 @@ def register_routes(bp):
         show_title = (d or {}).get("title") or fb_title
         if not show_title:
             return jsonify({"success": False, "error": "no title context"}), 400
-        ep = {"season_number": season_n, "episode_number": episode_n}
-        try:
-            from core.video.enrichment.engine import get_video_enrichment_engine
-            season = get_video_enrichment_engine().tmdb_season(tmdb_id, season_n)
-        except Exception:
-            logger.exception("watch grab: tmdb season failed for %s S%s", tmdb_id, season_n)
-            season = None
-        if season:
-            ep["season_poster_url"] = season.get("poster_url")
-            for row in season.get("episodes") or []:
-                if row.get("episode_number") == episode_n:
-                    ep.update({"title": row.get("title"), "overview": row.get("overview"),
-                               "air_date": row.get("air_date"),
-                               "still_url": row.get("still_url")})
-                    break
+        from core.video.episode_context import fill_episode_context
+        ep = fill_episode_context(tmdb_id, [{"season_number": season_n, "episode_number": episode_n}])[0]
         n = db.add_episodes_to_wishlist(
             tmdb_id, show_title, [ep],
             poster_url=(d or {}).get("poster_url") or fb_poster,

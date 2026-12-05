@@ -268,13 +268,18 @@ def _land(db, req, claim_pids, body, held=False):
         # the wishlist wants the bare show title
         import re as _re
         show_title = _re.sub(r" S\d+E\d+$", "", req["title"] or "")
-        ep = {"season_number": int(req["season_number"]),
-              "episode_number": int(req["episode_number"])}
+        # the card's title, still and art, like any other wished episode: a
+        # request carries only the numbers, and the app sends no poster
+        from core.video.episode_context import fill_episode_context, show_poster
+        ep = fill_episode_context(int(req["tmdb_id"]), [
+            {"season_number": int(req["season_number"]),
+             "episode_number": int(req["episode_number"])}])[0]
+        poster = req.get("poster_url") or show_poster(req["tmdb_id"])
         ok = True
         for pid in claim_pids:
             w = db.add_episodes_to_wishlist(
                 int(req["tmdb_id"]), show_title or req["title"], [ep],
-                poster_url=req.get("poster_url"),
+                poster_url=poster,
                 profile_id=pid, **hold)
             wished += w
             # idempotent: 0 new rows means already wished — the wish exists,
@@ -321,10 +326,13 @@ def _land(db, req, claim_pids, body, held=False):
                                           int(req["tmdb_id"]), monitor,
                                           date.today().isoformat())
                 if eps:
+                    from core.video.episode_context import fill_episode_context, show_poster
+                    eps = fill_episode_context(int(req["tmdb_id"]), eps)
+                    poster = req.get("poster_url") or show_poster(req["tmdb_id"])
                     for pid in claim_pids:
                         wished += db.add_episodes_to_wishlist(
                             int(req["tmdb_id"]), req["title"], eps,
-                            poster_url=req.get("poster_url"),
+                            poster_url=poster,
                             profile_id=pid, **hold)
             except Exception:   # noqa: BLE001 - expansion is best-effort, approval still lands
                 logger.exception("request approve: policy expansion failed for %s", req["tmdb_id"])

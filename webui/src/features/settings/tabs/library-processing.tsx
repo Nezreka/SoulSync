@@ -445,6 +445,57 @@ export function fillEmptyTags(raw: unknown): string {
   return FILL_EMPTY_TAGS_OPTIONS.some((o) => o.value === value) ? value : 'fill';
 }
 
+/** the lyrics model setting: '' is automatic (the subtitle model) */
+export function whisperLyricsModel(raw: unknown): string {
+  return typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+}
+
+/** automatic, then the models on disk; a saved model that is no longer on
+ *  disk stays listed so the select shows what is really saved */
+export function whisperLyricsModelOptions(installed: string[], saved: string) {
+  const names = [...installed];
+  if (saved && !names.includes(saved)) names.push(saved);
+  return [
+    { value: '', label: 'Automatic (the subtitle model)' },
+    ...names.map((n) => ({
+      value: n,
+      label: installed.includes(n) ? n : `${n} (not downloaded)`,
+    })),
+  ];
+}
+
+export const WHISPER_LYRICS_LANGUAGES = [
+  { value: '', label: 'Detect for each song' },
+  { value: 'en', label: 'English' },
+  { value: 'es', label: 'Spanish' },
+  { value: 'fr', label: 'French' },
+  { value: 'it', label: 'Italian' },
+  { value: 'de', label: 'German' },
+  { value: 'pt', label: 'Portuguese' },
+  { value: 'nl', label: 'Dutch' },
+  { value: 'sv', label: 'Swedish' },
+  { value: 'pl', label: 'Polish' },
+  { value: 'ru', label: 'Russian' },
+  { value: 'tr', label: 'Turkish' },
+  { value: 'ja', label: 'Japanese' },
+  { value: 'ko', label: 'Korean' },
+  { value: 'zh', label: 'Chinese' },
+  { value: 'hi', label: 'Hindi' },
+  { value: 'ar', label: 'Arabic' },
+] as const;
+
+export function whisperLyricsLanguage(raw: unknown): string {
+  return typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+}
+
+/** the list, plus a saved code it doesn't have (so the select shows what
+ *  the server really uses) */
+export function whisperLyricsLanguageOptions(saved: string) {
+  const list: { value: string; label: string }[] = WHISPER_LYRICS_LANGUAGES.map((o) => ({ ...o }));
+  if (saved && !list.some((o) => o.value === saved)) list.push({ value: saved, label: saved });
+  return list;
+}
+
 export function MusicTags({ store }: { store: SettingsStore }) {
   const settings = useSettings(store);
   const loads = useLoads(store);
@@ -455,6 +506,7 @@ export function MusicTags({ store }: { store: SettingsStore }) {
     available: boolean;
     active_model?: string | null;
     reason?: string;
+    installed_models?: string[];
   } | null>(null);
   useEffect(() => {
     if (!loads) return;
@@ -467,12 +519,16 @@ export function MusicTags({ store }: { store: SettingsStore }) {
           available?: boolean;
           active_model?: string | null;
           reason?: string;
+          installed_models?: unknown;
         };
         if (live && typeof data.available === 'boolean') {
           setWhisperStatus({
             available: data.available,
             active_model: data.active_model ?? null,
             reason: typeof data.reason === 'string' ? data.reason : undefined,
+            installed_models: Array.isArray(data.installed_models)
+              ? data.installed_models.filter((m): m is string => typeof m === 'string')
+              : [],
           });
         }
       } catch {
@@ -590,13 +646,13 @@ export function MusicTags({ store }: { store: SettingsStore }) {
             more={
               whisperStatus
                 ? whisperStatus.available
-                  ? `Whisper ready (model: ${whisperStatus.active_model || 'installed'}). Reuses models from Library > Import and files > Video > Subtitles.`
-                  : `Whisper is not ready yet: ${(whisperStatus.reason || 'install faster-whisper and a model').replace(/\.+$/, '')}. Configure models in Library > Import and files > Video > Subtitles.`
-                : 'Reuses the local faster-whisper engine and models from Video Subtitles settings. Off by default because local transcription uses CPU or GPU.'
+                  ? `Whisper ready (model: ${whisperStatus.active_model || 'installed'}). Uses the models in Library > Subtitles.`
+                  : `Whisper is not ready yet: ${(whisperStatus.reason || 'install faster-whisper and a model').replace(/\.+$/, '')}. Get a model in Library > Subtitles.`
+                : 'Uses the local Whisper engine and the models in Library > Subtitles. Off by default because local transcription uses the CPU or GPU.'
             }
             warn={
               whisperEnabled && whisperStatus && !whisperStatus.available
-                ? `Whisper is enabled, but not ready: ${(whisperStatus.reason || 'install faster-whisper and a model in Video Subtitles settings').replace(/\.+$/, '')}.`
+                ? `Whisper is enabled, but not ready: ${(whisperStatus.reason || 'get a model in Library > Subtitles').replace(/\.+$/, '')}.`
                 : undefined
             }
           >
@@ -606,6 +662,54 @@ export function MusicTags({ store }: { store: SettingsStore }) {
               onChange={(event) => setMeta('whisper_lyrics_enabled')(event.target.checked)}
             />
           </Row>
+          {whisperEnabled && (
+            <>
+              <Row
+                field
+                label="Whisper model for lyrics"
+                htmlFor="whisper-lyrics-model"
+                help="Which downloaded model writes song lyrics. Automatic uses the subtitle model."
+                more="Singing over a band is harder than speech. large-v3 hears the most words; the turbo and distil models are quicker but drop lines in songs. Download models in Library > Subtitles."
+              >
+                <Select
+                  id="whisper-lyrics-model"
+                  value={whisperLyricsModel(meta.whisper_lyrics_model)}
+                  options={whisperLyricsModelOptions(
+                    whisperStatus?.installed_models ?? [],
+                    whisperLyricsModel(meta.whisper_lyrics_model),
+                  )}
+                  onChange={(event) => setMeta('whisper_lyrics_model')(event.target.value)}
+                />
+              </Row>
+              <Row
+                field
+                label="Lyrics language"
+                htmlFor="whisper-lyrics-language"
+                help="Detect works out each song's language. Pick one if most of your music is in it; Whisper guesses wrong more often on sung words than on speech."
+              >
+                <Select
+                  id="whisper-lyrics-language"
+                  value={whisperLyricsLanguage(meta.whisper_lyrics_language)}
+                  options={whisperLyricsLanguageOptions(
+                    whisperLyricsLanguage(meta.whisper_lyrics_language),
+                  )}
+                  onChange={(event) => setMeta('whisper_lyrics_language')(event.target.value)}
+                />
+              </Row>
+              <Row
+                label="Skip the quiet parts first"
+                htmlFor="whisper-lyrics-vad"
+                help="Runs a speech detector first and only transcribes what it hears as voice. Saves time on a server without a graphics card."
+                more="Off by default: the detector was trained on talking and can miss singing over loud music, which leaves a song with only a line or two."
+              >
+                <Switch
+                  id="whisper-lyrics-vad"
+                  checked={meta.whisper_lyrics_vad === true}
+                  onChange={(event) => setMeta('whisper_lyrics_vad')(event.target.checked)}
+                />
+              </Row>
+            </>
+          )}
           <Row
             label="Apply ReplayGain tags after download"
             htmlFor="replaygain-enabled"

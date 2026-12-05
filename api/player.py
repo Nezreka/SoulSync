@@ -1522,6 +1522,46 @@ def artist_top_tracks(artist_id):
     return jsonify({"success": True, "tracks": rows})
 
 
+@bp.route("/api/player/music/radio/<int:track_id>", methods=["GET"])
+@device_playback
+@requires("music.access")
+def music_track_radio(track_id):
+    """a radio from one song: the songs that sound like it (the sonic index),
+    or the artist's songs while the analysis hasn't reached it. ?count= up to 100"""
+    from core.player import radio
+    from core.player.sources.music import _scope, hides_explicit
+    try:
+        with get_database()._get_connection() as conn:
+            out = radio.track_radio(conn, get_database(), track_id, scope=_scope(),
+                                    hide_explicit=hides_explicit(),
+                                    count=request.args.get("count", 50, type=int) or 50)
+    except Exception:  # noqa: BLE001
+        return _failed("radio", "Couldn't start a radio from this song.")
+    return jsonify({"success": True, **out})
+
+
+@bp.route("/api/player/music/adventure", methods=["GET"])
+@device_playback
+@requires("music.access")
+def music_sonic_adventure():
+    """a sonic adventure: ?from=<track id>&to=<track id>&steps= (3 to 30), the
+    path of songs between them, only ones this profile may play"""
+    from core.player import radio
+    from core.player.sources.music import _scope, hides_explicit
+    start = request.args.get("from", type=int)
+    end = request.args.get("to", type=int)
+    if not start or not end:
+        return jsonify({"success": False, "error": "from and to are required"}), 400
+    try:
+        with get_database()._get_connection() as conn:
+            out = radio.adventure(conn, get_database(), start, end, scope=_scope(),
+                                  hide_explicit=hides_explicit(),
+                                  steps=request.args.get("steps", 12, type=int) or 12)
+    except Exception:  # noqa: BLE001
+        return _failed("adventure", "Couldn't plan that journey.")
+    return jsonify({"success": True, **out})
+
+
 @bp.route("/api/player/music/request-track", methods=["POST"])
 @device_playback
 @requires("music.access")

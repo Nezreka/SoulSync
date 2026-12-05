@@ -4,10 +4,10 @@ import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 
 import { routeHandlers, shellHandlers } from '../visual/fixtures';
+import { ORIGIN } from '../visual/harness';
 import { findLowContrast } from './contrast-probe';
 import { extraHandlers } from './theme-fixtures';
 import { installThemeShell, local } from './theme-harness';
-import { ORIGIN } from '../visual/harness';
 
 /**
  * Light-mode design shots: every key page in each theme (the project name),
@@ -29,7 +29,12 @@ interface Shot {
 const SHOTS: Shot[] = [
   { name: 'dashboard', path: '/dashboard', full: true },
   { name: 'library', path: '/library', handlers: routeHandlers.library },
-  { name: 'artist', path: '/artist-detail/library/42', handlers: routeHandlers['artist-detail'], full: true },
+  {
+    name: 'artist',
+    path: '/artist-detail/library/42',
+    handlers: routeHandlers['artist-detail'],
+    full: true,
+  },
   { name: 'discover', path: '/discover', handlers: routeHandlers.discover, full: true },
   {
     name: 'settings-devices',
@@ -37,12 +42,28 @@ const SHOTS: Shot[] = [
     handlers: routeHandlers.settings,
     act: async (page) => {
       await page.evaluate(() =>
-        (window as unknown as { switchSettingsTab?: (t: string) => void }).switchSettingsTab?.('devices'),
+        (window as unknown as { switchSettingsTab?: (t: string) => void }).switchSettingsTab?.(
+          'devices',
+        ),
       );
       await page.waitForTimeout(600);
     },
   },
   { name: 'downloads', path: '/active-downloads' },
+  // the version button's release notes: the big version number in the corner
+  // was a white outline and vanished on light
+  {
+    name: 'release-modal',
+    path: '/dashboard',
+    act: async (page) => {
+      await page.evaluate(() =>
+        (
+          window as unknown as { SoulSyncReleaseModal?: { open: (o?: unknown) => void } }
+        ).SoulSyncReleaseModal?.open({ version: '3.7.2' }),
+      );
+      await page.waitForTimeout(800);
+    },
+  },
   { name: 'player-home', path: '/player' },
   { name: 'player-album', path: '/player/music/album/7' },
   { name: 'video-title', path: '/player/title/movie/603' },
@@ -91,7 +112,11 @@ const OUT = local.out ?? '../scrap/light-mode/shots';
 
 for (const vp of VIEWPORTS) {
   test.describe(vp.name, () => {
-    test.use({ viewport: { width: vp.width, height: vp.height }, isMobile: vp.name === 'phone', hasTouch: vp.name === 'phone' });
+    test.use({
+      viewport: { width: vp.width, height: vp.height },
+      isMobile: vp.name === 'phone',
+      hasTouch: vp.name === 'phone',
+    });
     for (const shot of SHOTS) {
       test(shot.name, async ({ page }, info) => {
         const theme = info.project.name;
@@ -100,7 +125,12 @@ for (const vp of VIEWPORTS) {
         await shot.init?.(page);
         await installThemeShell(
           page,
-          [...(extraHandlers[shot.name] ?? []), ...(shot.handlers ?? []), ...extraHandlers.shell, ...shellHandlers],
+          [
+            ...(extraHandlers[shot.name] ?? []),
+            ...(shot.handlers ?? []),
+            ...extraHandlers.shell,
+            ...shellHandlers,
+          ],
           unmatched,
           { theme },
         );
@@ -124,7 +154,10 @@ for (const vp of VIEWPORTS) {
           if (await main.count()) {
             const overflow = await main.evaluate((el) => el.scrollHeight - el.clientHeight);
             if (overflow > 0) {
-              await page.setViewportSize({ width: vp.width, height: Math.min(vp.height + overflow, 4000) });
+              await page.setViewportSize({
+                width: vp.width,
+                height: Math.min(vp.height + overflow, 4000),
+              });
               await page.waitForTimeout(500);
               await freeze(page);
               await page.screenshot({ path: `${OUT}/${theme}/${vp.name}-${shot.name}-full.png` });

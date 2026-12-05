@@ -421,6 +421,29 @@ def test_a_spotify_edition_keeps_the_musicbrainz_release_the_library_still_links
     assert tag(lib.paths[1], 'BARCODE') == ['0111']
 
 
+def test_a_release_with_no_first_release_date_leaves_the_files_original_date(tmp_path, monkeypatch):
+    """the original date belongs to the album on every edition: a release group
+    with no first-release-date on MusicBrainz says nothing about it, so the date
+    the file has stays. one that has a date still replaces it"""
+    lib = _build(tmp_path, monkeypatch)
+    for path in lib.paths.values():
+        assert write_tag_fields(str(path), {'ORIGINALDATE': '2011-03-01', 'ORIGINALYEAR': '2011'})['success']
+    bare = mb_payload()
+    bare['release-group'] = {'id': 'rg-1', 'primary-type': 'Album'}
+    lib.fetch = lambda s, r: edition_retag.release_from_musicbrainz(bare) if s == 'musicbrainz' else None
+    write(lib, preview(lib))
+    assert tag(lib.paths[1], 'MUSICBRAINZ_RELEASE_ID') == ['mb-new']
+    assert tag(lib.paths[1], 'ORIGINALDATE') == ['2011-03-01'] and tag(lib.paths[1], 'ORIGINALYEAR') == ['2011']
+    assert tag(lib.paths[1], 'BARCODE') == []   # a pressing tag the release lacks still comes out
+
+
+def test_a_release_with_a_first_release_date_writes_it(tmp_path, monkeypatch):
+    lib = _build(tmp_path, monkeypatch)
+    assert write_tag_fields(str(lib.paths[1]), {'ORIGINALDATE': '1999', 'ORIGINALYEAR': '1999'})['success']
+    write(lib, preview(lib))
+    assert tag(lib.paths[1], 'ORIGINALDATE') == ['2011-03-01'] and tag(lib.paths[1], 'ORIGINALYEAR') == ['2011']
+
+
 def test_a_release_tag_switched_off_in_settings_is_not_touched(tmp_path, monkeypatch):
     lib = _build(tmp_path, monkeypatch, settings=None)
     lib.config.values['musicbrainz.tags.barcode'] = False

@@ -353,6 +353,7 @@ def register_routes(bp):
         _display_titles(get_video_db(), "show", [data])
         # a profile with no watch state of its own gets no watched toggle (#1941)
         data["can_mark_watched"] = watcher.can_mark
+        _episode_places(data, watcher)
         # kids profiles: over the cap (or unrated) is a hard no
         cap = video_cap()
         if cap is not None and not rating_allowed(cap, "show", data.get("content_rating")):
@@ -646,3 +647,35 @@ def register_routes(bp):
         except Exception:
             logger.exception("extras failed for %s %s", kind, item_id)
             return jsonify({})
+
+
+def _episode_places(data, watcher) -> None:
+    """this profile's place on each episode of a show page, the same three
+    fields Home's recently added episodes carry (position_seconds,
+    duration_seconds, watched) from the same merge of the player's progress
+    and the media server's (core/player/watched_overlay.home_overlay). the
+    page only had the server's own watched flag, so a part-watched episode
+    showed no bar (Dec 4). the guest records nothing, so it's shown nothing"""
+    try:
+        from api.player import _is_guest, _profile, player_db
+        from core.player.watched_overlay import home_overlay
+        from . import get_video_db
+        eps = [e for s in (data.get("seasons") or []) for e in (s.get("episodes") or []) if isinstance(e, dict)]
+        pid = _profile()
+        if not eps or _is_guest(pid):
+            return
+        watched, places = home_overlay(get_video_db(), player_db(), watcher.rows, pid,
+                                       movie_ids=[], episode_ids=[e.get("id") for e in eps])
+        done, on = set(watched.get("episode") or ()), places.get("episode") or {}
+        for e in eps:
+            place = on.get(str(e.get("id")))
+            runtime = (e.get("runtime_minutes") or 0) * 60 or None
+            e["position_seconds"] = place["position_seconds"] if place else 0
+            e["duration_seconds"] = (place and place["duration_seconds"]) or runtime
+            if place:
+                e["watched"] = False        # a rewatch part way shows its bar
+            elif str(e.get("id")) in done:
+                e["watched"] = True
+    except Exception:  # noqa: BLE001 - the page without bars, never a broken page
+        import logging
+        logging.getLogger("api.video.detail").debug("episode places unreadable", exc_info=True)

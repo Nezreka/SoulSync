@@ -60,6 +60,15 @@ export interface WhisperStatus {
     total_bytes?: number;
     downloaded_bytes?: number;
   };
+  /** the NVIDIA libraries a visible card needs, as a download (#2442) */
+  gpu_pack?: {
+    offer?: boolean;
+    installed?: boolean;
+    working?: boolean;
+    state?: 'idle' | 'installing' | 'failed';
+    error?: string | null;
+    size_bytes?: number;
+  };
 }
 
 export interface Job {
@@ -101,6 +110,7 @@ export const WHISPER_ORDER = [
   'small',
   'medium',
   'large-v3-turbo',
+  'large-v3',
   'distil-large-v3',
 ];
 
@@ -627,7 +637,7 @@ function createVideoOrganization() {
           whisper: d,
           whisperError: dl.state === 'error' && dl.error ? `Download failed: ${dl.error}` : '',
         });
-        if (dl.state === 'downloading') {
+        if (dl.state === 'downloading' || d.gpu_pack?.state === 'installing') {
           if (!poll) poll = setInterval(() => void loadWhisper(), 2000);
         } else stopPoll();
       }
@@ -742,6 +752,18 @@ function createVideoOrganization() {
         'DELETE',
       );
       if (!r.ok) set({ whisperError: `Could not remove ${model}: ${r.error || r.status}` });
+      await loadWhisper();
+    },
+    /** the GPU pack: downloads the NVIDIA libraries beside the models */
+    installGpuPack: async () => {
+      set({ whisperError: '' });
+      const r = await post(`${WHISPER_URL}/gpu-pack`);
+      if (!r.ok) set({ whisperError: `Could not add GPU support: ${r.error || r.status}` });
+      await loadWhisper();
+    },
+    removeGpuPack: async () => {
+      const r = await post(`${WHISPER_URL}/gpu-pack`, undefined, 'DELETE');
+      if (!r.ok) set({ whisperError: `Could not remove GPU support: ${r.error || r.status}` });
       await loadWhisper();
     },
     /** the 30 second quick test: how fast this server runs the model */

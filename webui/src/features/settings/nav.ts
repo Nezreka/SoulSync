@@ -106,7 +106,9 @@ export const TABS: TabDef[] = [
       { key: 'naming', label: 'Naming' },
       { key: 'tags', label: 'Tags and artwork' },
       { key: 'import', label: 'Import and files' },
-      { key: 'subtitles', label: 'Subtitles', side: 'video' },
+      // both sides: the music side's Whisper lyrics use the models managed
+      // here (#2442)
+      { key: 'subtitles', label: 'Subtitles' },
     ],
   },
   {

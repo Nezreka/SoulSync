@@ -794,6 +794,9 @@ class ConfigManager:
                 "root_folder": "",
                 "quality_profile": "Any",
                 "cleanup_after_import": True,
+                # delete lidarr's own copy when it cleans up: only for a root
+                # folder that is just a download area (#2441). off by default
+                "cleanup_delete_files": False,
                 # The download dialogs' "Whole album via Lidarr" toggle starts
                 # on; automatic (wishlist) downloads use this value too. Off,
                 # Lidarr is skipped and the next hybrid source is used.
@@ -1005,6 +1008,9 @@ class ConfigManager:
                 "whisper_lyrics_enabled": False,
                 "whisper_lyrics_model": "",
                 "whisper_lyrics_language": "",
+                # skip quiet parts with a speech detector first: off, it
+                # misses singing over music (#2448)
+                "whisper_lyrics_vad": False,
                 "post_process_order": ["musicbrainz", "deezer", "audiodb", "tidal", "qobuz", "lastfm", "genius"],
                 # Ordered preferred cover-art sources (empty = use the
                 # download's own art, i.e. today's behavior). Resolved + walked

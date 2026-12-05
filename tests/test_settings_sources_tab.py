@@ -492,8 +492,9 @@ def test_the_library_tab_speaks_one_card_language():
         ("import", "Import and files"),
         ("subtitles", "Subtitles"),
     ], pills
-    # the subtitles are the video side's own pill
-    assert "{ key: 'subtitles', label: 'Subtitles', side: 'video' }" in library
+    # subtitles shows on both sides: the music side's whisper lyrics use its
+    # models (#2442)
+    assert "{ key: 'subtitles', label: 'Subtitles' }" in library
     # every pill but Subtitles has its music and video kinds side by side
     page = _read("webui/src/features/settings/tabs/library/library-page.tsx")
     pages = page.split("const PAGES", 1)[1].split("\n};", 1)[0]

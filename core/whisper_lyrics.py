@@ -38,6 +38,18 @@ _HALLUCINATION_RE = re.compile(
 _MAX_NO_SPEECH_PROB = 0.78
 _MIN_AVG_LOGPROB = -1.15
 _MAX_COMPRESSION_RATIO = 2.6
+# whisper's "no speech" score runs high on singing over a band, so a high
+# score alone isn't silence: a line whisper was also sure of the words of
+# (average log probability above this) is a sung line, and is kept (#2448)
+_CONFIDENT_LOGPROB = -0.6
+
+# songs aren't speech (#2448). the video subtitle settings run a speech
+# detector (silero vad) first and only transcribe what it calls speech; it was
+# trained on talking, so over drums and guitars it misses most of the singing
+# and a song came back with one or two lines and "no vocals detected". songs
+# skip it unless the admin turns it on (it saves cpu on long instrumentals);
+# when on, it is set far looser than for talking.
+SONG_VAD_PARAMETERS = {"threshold": 0.25, "min_silence_duration_ms": 2000, "speech_pad_ms": 600}
 
 # Serialize heavy Whisper runs so concurrent requests cannot OOM the host.
 _transcribe_lock = threading.Lock()
@@ -71,7 +83,7 @@ def _is_hallucination(
     clean = text.strip()
     if not clean:
         return True
-    if no_speech_prob > _MAX_NO_SPEECH_PROB:
+    if no_speech_prob > _MAX_NO_SPEECH_PROB and avg_logprob < _CONFIDENT_LOGPROB:
         return True
     if avg_logprob < _MIN_AVG_LOGPROB and no_speech_prob > 0.4:
         return True
@@ -145,6 +157,33 @@ def _resolve_model_name(config_manager=None, requested: Optional[str] = None) ->
     if installed:
         return installed[0]
     return W.DEFAULT_WHISPER_MODEL
+
+
+def vad_enabled(config_manager=None) -> bool:
+    """skip the quiet parts first (silero vad). off by default for songs"""
+    cm = _default_config_manager(config_manager)
+    if cm is None:
+        return False
+    return bool(cm.get("metadata_enhancement.whisper_lyrics_vad", False))
+
+
+def song_transcribe_options(*, lang: str = "", vad: bool = False) -> Dict[str, Any]:
+    """the video subtitle options, tuned for a song (#2448): no speech
+    detector unless asked for (and a loose one then), line timestamps only"""
+    from core.video.subtitles.ai import engine as ai_engine
+
+    opts = dict(ai_engine.TRANSCRIBE_OPTIONS)
+    opts["word_timestamps"] = False
+    # only works with word timestamps; dropped so it never half-applies
+    opts.pop("hallucination_silence_threshold", None)
+    opts["vad_filter"] = bool(vad)
+    if vad:
+        opts["vad_parameters"] = dict(SONG_VAD_PARAMETERS)
+    else:
+        opts.pop("vad_parameters", None)
+    if lang:
+        opts["language"] = lang
+    return opts
 
 
 def is_enabled(config_manager=None) -> bool:
@@ -232,15 +271,13 @@ def _run_transcribe(
     lang: str,
     background: bool,
     cancel_check: Optional[Callable[[], bool]],
+    vad: bool = False,
 ) -> Optional[str]:
     from core.video.subtitles.ai import engine as ai_engine
 
     _extract_mono_wav(audio_path, tmp_wav, background=background)
     model, _dev = ai_engine.load_model(model_dir, device_pref=device)
-    opts = dict(ai_engine.TRANSCRIBE_OPTIONS)
-    opts["word_timestamps"] = False
-    if lang:
-        opts["language"] = lang
+    opts = song_transcribe_options(lang=lang, vad=vad)
     seg_iter, _info = model.transcribe(tmp_wav, **opts)
     segs: List[Dict[str, Any]] = []
     for seg in seg_iter:
@@ -306,6 +343,7 @@ def transcribe_to_lrc(
                 lang=lang,
                 background=background,
                 cancel_check=cancel_check,
+                vad=vad_enabled(cm),
             )
     finally:
         try:

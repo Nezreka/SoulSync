@@ -502,6 +502,20 @@ export function LidarrPanel({ store }: { store: SettingsStore }) {
           }
         />
       </Row>
+      <Row
+        label="Delete Lidarr's copy after import"
+        htmlFor="lidarr-cleanup-delete-files"
+        help="When SoulSync has imported an album from Lidarr, Lidarr's own files are deleted too, so they don't pile up beside SoulSync's copy."
+        more="For a Lidarr root folder that is only a download area. Leave it off if that folder is your library. It never applies while Lidarr imports every download. With hardlinks, your download client keeps seeding its own copy."
+      >
+        <Switch
+          id="lidarr-cleanup-delete-files"
+          checked={settings.lidarr_download?.cleanup_delete_files === true}
+          onChange={(event) =>
+            store.set('lidarr_download', 'cleanup_delete_files', event.target.checked)
+          }
+        />
+      </Row>
       <SheetField
         label="Lidarr download folder"
         htmlFor="lidarr-download-path"

@@ -239,14 +239,19 @@ def _run_wishlist_cycle(
                 return {'submitted': [], 'album_batches': 0, 'residual_count': 0}
 
     extra_fields = dict(batch_extra_fields or {})
+    # every wishlist batch is force_download_all, so the download master skips
+    # its own library check. the batch checks each track against the library
+    # just before it would download it: on the timer that covers what the
+    # cycle-start sweep (#2221) didn't reach; a run started by hand or through
+    # /api/v1/wishlist/process has no sweep at all, and downloaded a second
+    # copy of a song the library already owned (#2445). upgrade wishes are
+    # never checked (owning it is the point)
+    extra_fields.setdefault('check_owned_before_download', True)
     if auto_initiated:
         extra_fields.update({
             'auto_initiated': True,
             'auto_processing_timestamp': runtime.current_time_fn(),
             'current_cycle': cycle,
-            # the cycle-start sweep stops at its time budget (#2221): the
-            # batch checks the tracks it did not reach before downloading
-            'check_owned_before_download': True,
         })
 
     # Reuse the caller-provided placeholder id for the FIRST batch created; every

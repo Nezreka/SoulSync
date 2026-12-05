@@ -107,6 +107,16 @@ WHISPER_MODELS: dict[str, dict[str, Any]] = {
         "label": "large-v3-turbo",
         "blurb": "~1.6 GB · the best, and fast on an NVIDIA graphics card",
     },
+    # the full large-v3 (#2448): turbo and distil are cut-down versions of it
+    # and lose words when a band plays under the voice; for songs this one
+    # hears the most. slow without a graphics card
+    "large-v3": {
+        "repo": "Systran/faster-whisper-large-v3",
+        "size_bytes": 3090839273,
+        "ram_bytes": 4_500_000_000,
+        "label": "large-v3",
+        "blurb": "~3.1 GB · the most accurate, best for song lyrics. slow without a graphics card",
+    },
     "distil-large-v3": {
         "repo": "Systran/faster-distil-whisper-large-v3",
         "size_bytes": 1516482645,
@@ -588,6 +598,12 @@ def status_payload(get_setting: Callable[[str, Any], Any]) -> dict:
     except Exception:  # noqa: BLE001
         hw, hw_line, recommended = {}, "", DEFAULT_WHISPER_MODEL
     try:
+        # the NVIDIA libraries a visible card needs, offered as a download (#2442)
+        from core.video.subtitles.ai import gpu_pack
+        pack = gpu_pack.status(hw)
+    except Exception:  # noqa: BLE001
+        pack = {"offer": False, "installed": False, "state": "idle", "error": None}
+    try:
         from core.video.subtitles import autosync
         sync_ok = autosync.ffsubsync_available()
     except Exception:  # noqa: BLE001
@@ -619,6 +635,7 @@ def status_payload(get_setting: Callable[[str, Any], Any]) -> dict:
         "recommended": recommended,
         "device": str(_g("whisper_device", "auto") or "auto"),
         "download": _public_download_status(),
+        "gpu_pack": pack,
     }
 
 

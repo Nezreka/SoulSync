@@ -621,10 +621,35 @@ def _holiday_card(db: Any, pid: int, *, cached_only: bool = True) -> List[Dict[s
     return [_card("holiday", "Holiday", "The holiday music in your library", "made", tracks, owned=True)]
 
 
+def _flow_tiles(db: Any, pid: int) -> List[str]:
+    """flow is made when it's opened, so its card had no songs to take
+    pictures from and showed none. the albums this profile played most in
+    its last 500 plays stand in (an index read, no mix built)"""
+    from core.listening_scope import listening_owner
+    try:
+        owner = listening_owner(db, pid)
+        with db._get_connection() as conn:
+            rows = conn.execute(
+                "SELECT t.album_id, COUNT(*) AS n FROM ("
+                " SELECT lib2_track_id, played_at FROM listening_history"
+                " WHERE profile_id = ? AND lib2_track_id IS NOT NULL"
+                " ORDER BY played_at DESC LIMIT 500) h"
+                " JOIN lib2_tracks t ON t.id = h.lib2_track_id"
+                " WHERE t.album_id IS NOT NULL"
+                " GROUP BY t.album_id ORDER BY n DESC, MAX(h.played_at) DESC LIMIT 4",
+                (owner,)).fetchall()
+    except Exception:  # noqa: BLE001 - no pictures is the old card
+        logger.debug("flow tiles failed", exc_info=True)
+        return []
+    return [f"/api/library/v2/artwork/album/{int(r[0])}?size=thumb" for r in rows]
+
+
 def _flow_card(db: Any, pid: int) -> List[Dict[str, Any]]:
     if not _has_history(db, pid):
         return []
-    return [_card("flow", "Flow", "Your songs, nonstop", "made", None, owned=True)]
+    card = _card("flow", "Flow", "Your songs, nonstop", "made", None, owned=True)
+    card["cover_tiles"] = _flow_tiles(db, pid)
+    return [card]
 
 
 # every family in shelf order, and the key prefix each one answers for

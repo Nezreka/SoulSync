@@ -71,6 +71,11 @@ SKIP_REASONS = {
 
 _RELEASE_CACHE_KEY = "edition_retag_release"
 
+#: the album's first release: the same on every edition. a release whose
+#: release group has no first-release-date on MusicBrainz says nothing about
+#: it, so the date the file has stays; one that has a date still replaces it
+ALBUM_DATE_TAGS = ("ORIGINALDATE", "ORIGINALYEAR")
+
 #: the release tags that name one pressing. switching to another source's
 #: edition takes these out when nothing in the library points at that
 #: MusicBrainz release; the release group, its type and original date are
@@ -493,7 +498,7 @@ def _release_tags_for(release: Dict[str, Any], album, target: Dict[str, Any], co
                     continue
                 if tag in wanted:
                     write[tag] = wanted[tag]
-                else:
+                elif tag not in ALBUM_DATE_TAGS:
                     clear.append(tag)
         return write, clear, note
     album_tag = get_source_tag_names(source).get("album")

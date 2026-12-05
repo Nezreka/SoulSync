@@ -15,6 +15,7 @@ import {
   musicChannelsQuery,
   musicListeningQuery,
   playlistsQuery,
+  recentAlbumsQuery,
 } from '../-player.api';
 import {
   CardGrid,
@@ -113,7 +114,7 @@ function MusicBrowse() {
   const [albumSort, setAlbumSort] = useState<'added' | 'title' | 'year'>('added');
 
   const needArtists = sections.music && (tab === 'artists' || tab === 'foryou');
-  const needAlbums = sections.music && (tab === 'albums' || tab === 'foryou');
+  const needAlbums = sections.music && tab === 'albums';
   const needSongs = sections.music && (tab === 'songs' || tab === 'foryou');
 
   const artists = usePaged<LibArtist>('artists', 'name', needArtists);
@@ -125,6 +126,13 @@ function MusicBrowse() {
   });
   const musicStations = useQuery({
     ...musicChannelsQuery(),
+    enabled: sections.music && tab === 'foryou',
+  });
+  // the newest albums off the added index: the album list sorted by added
+  // counts the whole catalogue first (5s+ on a big library), so the row came
+  // late or not at all
+  const recentAlbums = useQuery({
+    ...recentAlbumsQuery(20),
     enabled: sections.music && tab === 'foryou',
   });
   const playlists = useQuery({
@@ -162,7 +170,7 @@ function MusicBrowse() {
     href: `/player/music/artist/${a.id}`,
     shape: 'square',
   }));
-  const albumCards: RailCard[] = (albums.data?.items ?? []).map((a) => ({
+  const albumCardOf = (a: LibAlbum): RailCard => ({
     key: `al${a.id}`,
     title: a.title,
     subtitle: [a.artist_name, a.year].filter(Boolean).join(' · '),
@@ -170,7 +178,8 @@ function MusicBrowse() {
     href: `/player/music/album/${a.id}`,
     play: { kind: 'album' as const, id: Number(a.id) },
     shape: 'square',
-  }));
+  });
+  const albumCards: RailCard[] = (albums.data?.items ?? []).map(albumCardOf);
 
   const current =
     tab === 'artists' ? artists : tab === 'albums' ? albums : tab === 'songs' ? songs : null;
@@ -288,7 +297,7 @@ function MusicBrowse() {
           })),
         );
       else if (r.id === 'recent-albums')
-        row('Recently added albums', albumCards.slice(0, 20), {
+        row('Recently added albums', (recentAlbums.data?.albums ?? []).map(albumCardOf), {
           to: '/player/music?tab=albums',
           label: 'All albums',
         });
