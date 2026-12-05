@@ -9,10 +9,11 @@ gain too, and kept in lib2_track_analysis, the working copy.
 
 analysis lives with the files when there's a standard for it: with "Apply
 ReplayGain tags" on (post_processing.replaygain_enabled, the same switch the
-import uses) a new measurement is also written into the file as ReplayGain
-tags (R128 for Opus) through core.replaygain.write_replaygain_tags, and the
-file's tags are read back into the tag cache, as a rescan would. off, nothing
-is written. a hand-tagged file, or any file on an album with one, is never
+import uses) a new measurement also goes into the file as ReplayGain tags (R128
+for Opus). this worker measures and keeps; Re-tag writes (``write_through_retag``),
+the one writer of a library file's tags, under its rules: its file lock, a
+locked album (#2046), a hand-tagged file or any file on an album with one,
+and the tags read back into the tag cache, as a rescan would. off, nothing is
 written. turn the switch on later and what was measured while it was off goes
 into the files too, from the db, without running ffmpeg again (#2408). a
 file that already has ReplayGain is never written over.
@@ -115,13 +116,13 @@ def album_files(conn, album_id: int) -> List[Dict[str, Any]]:
 def measure_album(db: Any, album_id: int, *, extra_file_id: Optional[int] = None,
                   measure: Optional[MeasureFn] = None, resolve: Optional[Callable] = None,
                   reference: Optional[float] = None, should_stop: Callable[[], bool] = lambda: False,
-                  pace: Callable[[], None] = lambda: None, write_tags: bool = False,
-                  write: Optional[WriteFn] = None) -> Dict[str, int]:
+                  pace: Callable[[], None] = lambda: None, write_tags: bool = False) -> Dict[str, int]:
     """measure what an album lacks, then give the album its album gain.
 
     ffmpeg runs with no connection held; each result is written in its own
     short transaction. ``write_tags``: what was measured here also goes into
-    the files as ReplayGain tags (see the module notes). returns counts."""
+    the files as ReplayGain tags, through Re-tag (see the module notes).
+    returns counts."""
     import json
 
     from core import loudness as L
@@ -131,8 +132,8 @@ def measure_album(db: Any, album_id: int, *, extra_file_id: Optional[int] = None
     resolve = resolve or _default_resolve
     ref = L.reference_lufs() if reference is None else reference
     stats = {"measured": 0, "from_tags": 0, "failed": 0, "album": 0}
-    # what this pass measured: file_id -> (local path, stored path, track id, gain, true peak dB)
-    fresh: Dict[int, tuple] = {}
+    # what this pass measured: file_id -> track id
+    fresh: Dict[int, int] = {}
 
     with db._get_connection() as conn:
         files = album_files(conn, album_id)
@@ -203,23 +204,11 @@ def measure_album(db: Any, album_id: int, *, extra_file_id: Optional[int] = None
             logger.debug("loudness: file %s couldn't be measured: %s", fid, e)
             pace()
             continue
-        peak = round(10 ** (tp_db / 20.0), 6)
         with db._get_connection() as conn:
-            conn.execute(
-                f"""INSERT INTO {L.TABLE} (file_id, track_id, analyzer_version, analyzed_at, integrated_lufs,
-                                           true_peak_db, track_gain, track_peak, reference_lufs, source,
-                                           attempts, error)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'measured', 0, NULL)
-                    ON CONFLICT(file_id) DO UPDATE SET analyzer_version = excluded.analyzer_version,
-                        analyzed_at = excluded.analyzed_at, integrated_lufs = excluded.integrated_lufs,
-                        true_peak_db = excluded.true_peak_db, track_gain = excluded.track_gain,
-                        track_peak = excluded.track_peak, reference_lufs = excluded.reference_lufs,
-                        source = 'measured', error = NULL""",
-                (fid, f["track_id"], L.ANALYZER_VERSION, time.time(), integrated, tp_db,
-                 round(ref - integrated, 2), peak, ref))
+            peak = store_measurement(conn, fid, f["track_id"], integrated, tp_db, ref)
             conn.commit()
         stats["measured"] += 1
-        fresh[fid] = (local, f["path"], f["track_id"], round(ref - integrated, 2), tp_db)
+        fresh[fid] = int(f["track_id"])
         lufs[fid] = integrated
         peaks[fid] = peak
         pace()
@@ -250,10 +239,8 @@ def measure_album(db: Any, album_id: int, *, extra_file_id: Optional[int] = None
                     stats["album"] += 1
                 conn.commit()
     if write_tags and fresh:
-        album_ids = {f["file_id"] for f in on_album}
-        stats["written"] = write_measured_tags(
-            db, fresh, album_gain=album_gain, album_peak=album_peak, album_files=album_ids,
-            write=write)
+        # after the album gain is stored: Re-tag writes what the db holds
+        stats["written"] = write_through_retag(db, fresh)
     return stats
 
 
@@ -264,24 +251,41 @@ def _peak_db(linear: Optional[float]) -> Optional[float]:
     return 20.0 * math.log10(linear)
 
 
-def write_measured_tags(db: Any, fresh: Dict[int, tuple], *, album_gain: Optional[float] = None,
-                        album_peak: Optional[float] = None, album_files=(),
-                        write: Optional[WriteFn] = None) -> int:
-    """write what was just measured into the files as ReplayGain tags, then
-    read the files' tags back into the tag cache. a hand-tagged file, or a
-    file on an album with one, is left alone. returns how many were written"""
-    from core.repair_jobs.base import hand_tagged_path_keys
+def store_measurement(conn, file_id: int, track_id: int, integrated: float, tp_db: float,
+                      reference: float) -> float:
+    """one file's ffmpeg measurement, kept as the library's: the row Re-tag
+    writes ReplayGain from (``write_stored``). returns the linear peak. does
+    not commit"""
+    from core import loudness as L
+    peak = round(10 ** (float(tp_db) / 20.0), 6)
+    conn.execute(
+        f"""INSERT INTO {L.TABLE} (file_id, track_id, analyzer_version, analyzed_at, integrated_lufs,
+                                   true_peak_db, track_gain, track_peak, reference_lufs, source,
+                                   attempts, error)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'measured', 0, NULL)
+            ON CONFLICT(file_id) DO UPDATE SET analyzer_version = excluded.analyzer_version,
+                analyzed_at = excluded.analyzed_at, integrated_lufs = excluded.integrated_lufs,
+                true_peak_db = excluded.true_peak_db, track_gain = excluded.track_gain,
+                track_peak = excluded.track_peak, reference_lufs = excluded.reference_lufs,
+                source = 'measured', error = NULL""",
+        (int(file_id), int(track_id), L.ANALYZER_VERSION, time.time(), float(integrated), float(tp_db),
+         round(float(reference) - float(integrated), 2), peak, float(reference)))
+    return peak
 
-    keys = hand_tagged_path_keys(db)
-    album_peak_db = _peak_db(album_peak)
-    written = 0
-    for fid, (local, stored, track_id, gain, tp_db) in fresh.items():
-        with_album = album_gain is not None and fid in album_files
-        if _write_file(db, fid, local, stored, track_id, gain, tp_db,
-                       album_gain if with_album else None,
-                       album_peak_db if with_album else None, keys=keys, write=write):
-            written += 1
-    return written
+
+def write_through_retag(db: Any, file_tracks: Dict[int, int]) -> int:
+    """the ReplayGain stored for these files (``{file id: track id}``) goes
+    into them through Re-tag, the one writer of a library file's tags: its
+    file lock, a locked album (#2046), hand-tagged files, the path resolver,
+    and the tags read back into the tag cache. Re-tag writes it with "Apply
+    ReplayGain tags" on and never over a file's own. returns how many files
+    got it"""
+    if not file_tracks:
+        return 0
+    from core.library2.retag import write_approved
+    stats = write_approved(db, sorted({int(t) for t in file_tracks.values()}), [],
+                           file_ids=sorted(int(f) for f in file_tracks))
+    return int(stats.get("replaygain") or 0)
 
 
 def _write_file(db: Any, fid: int, local: str, stored: str, track_id: int, gain: float,
@@ -367,11 +371,12 @@ def _file_has_replaygain(local: str) -> bool:
 
 def write_stored(db: Any, file_id: int, track_id: int, stored_path: str, *, local: Optional[str] = None,
                  resolve: Optional[Callable] = None, reference: Optional[float] = None, keys=None,
-                 write: Optional[WriteFn] = None) -> bool:
+                 write: Optional[WriteFn] = None, replace: bool = False) -> bool:
     """put what's already measured for a file into it as ReplayGain, no
-    ffmpeg. never a file that already has ReplayGain (its own tags win, like
-    everywhere else), a hand-tagged file, or one on a hand-tagged album.
-    True when it was written"""
+    ffmpeg: Re-tag's ReplayGain step, under its file lock. never a file that
+    already has ReplayGain (its own tags win, like everywhere else) unless
+    ``replace`` (the user approved this write), a hand-tagged file, or one
+    on a hand-tagged album. True when it was written"""
     from core import loudness as L
     local = local or (resolve or _default_resolve)(stored_path)
     if not local:
@@ -381,7 +386,7 @@ def write_stored(db: Any, file_id: int, track_id: int, stored_path: str, *, loca
         have = stored_measurement(conn, file_id, ref)
     if not have:
         return False
-    if _file_has_replaygain(local):
+    if not replace and _file_has_replaygain(local):
         # the tag cache missed it: catch it up so it leaves the queue
         try:
             from core.library2.tag_cache import read_and_persist_tag_cache
@@ -519,11 +524,7 @@ class LoudnessWorker:
             self._write_cursor = 0
             self._write_idle_until = time.time() + IDLE_SLEEP_S
             return 0
-        from core import loudness as L
         from core.library_scope import library_scope
-        from core.repair_jobs.base import hand_tagged_path_keys
-        ref = L.reference_lufs(self.config_manager)
-        keys = hand_tagged_path_keys(self.db)
         seen = 0
         with library_scope(None):
             for row in rows:
@@ -531,8 +532,7 @@ class LoudnessWorker:
                     break
                 self._write_cursor = int(row["file_id"])
                 seen += 1
-                if write_stored(self.db, int(row["file_id"]), int(row["track_id"]), row["path"],
-                                resolve=self._resolve, reference=ref, keys=keys):
+                if write_through_retag(self.db, {int(row["file_id"]): int(row["track_id"])}):
                     self.stats["written"] += 1
                 self._stop.wait(BETWEEN_FILES_S)
         return seen
@@ -650,4 +650,4 @@ def bump_track(conn, track_id: int, file_id: Optional[int]) -> None:
 
 __all__ = ["LoudnessWorker", "album_files", "bump_track", "get_worker", "measure_album",
            "next_backlog_file", "next_unwritten", "start_worker", "stored_measurement",
-           "write_measured_tags", "write_stored", "writes_on"]
+           "store_measurement", "write_stored", "write_through_retag", "writes_on"]

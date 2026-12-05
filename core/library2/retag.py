@@ -974,10 +974,14 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
     selected = set(file_ids) if file_ids is not None else None
     covers = {}
     # #2408: with "Apply ReplayGain tags" on, a file the loudness check
-    # measured gets that ReplayGain too. never over what the file has
+    # measured gets that ReplayGain too, never over what the file has. a
+    # write the user approved for ReplayGain (a ReplayGain Filler finding)
+    # writes the stored measurement whatever the switch says, over the
+    # file's own: that is what the finding offered
     from core.library2 import loudness_worker as loud
     from core.metadata.common import get_config_manager
-    fill_replaygain = loud.writes_on(get_config_manager())
+    approved_rg = bool(policy.get('approved')) and 'replaygain' in (policy.get('fields') or ())
+    fill_replaygain = approved_rg or loud.writes_on(get_config_manager())
     rg_keys = None
     from core.library2 import locks
     with closing(database._get_connection()) as conn:
@@ -1032,7 +1036,7 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                             if rg_keys is None:
                                 rg_keys = hand_tagged_path_keys(database)
                             rg_written = loud.write_stored(database, file['id'], row['id'], file['path'],
-                                                           local=path, keys=rg_keys)
+                                                           local=path, keys=rg_keys, replace=approved_rg)
                             stats['replaygain'] = stats.get('replaygain', 0) + int(rg_written)
                         tags = read_tag_snapshot(path)
                         if tags.get('error') and not legacy:
@@ -1166,7 +1170,10 @@ def write_approved(database, track_ids: List[int], fields: List[str], *,
     ``cover`` embeds the album's cover where the file has none. ``clear``
     names identity tags (``MUSICBRAINZ_RECORDING_ID``) to take out of the
     file where the catalogue no longer holds a value for them: the approved
-    half of a heal that rejected an id."""
+    half of a heal that rejected an id. ``replaygain`` among the fields
+    writes the loudness the library measured for the file, over its own.
+    With no fields only what the settings add goes in (ReplayGain with
+    "Apply ReplayGain tags" on, never over the file's own)."""
     fields = list(fields) + (['cover_art'] if cover else [])
     return write_tags(database, list(track_ids), embed_cover=cover, file_ids=file_ids,
                       protect_hand_tagged=True,

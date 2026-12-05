@@ -6539,7 +6539,9 @@ class RepairWorker:
 
     def _fix_missing_replaygain(self, entity_type, entity_id, file_path, details):
         """Apply a missing-ReplayGain finding: run the same ffmpeg ebur128 loudness
-        analysis the import pipeline uses and write the RG tags in place (#437)."""
+        analysis the import pipeline uses and write the RG tags in place (#437).
+        A library file gets it through Re-tag (``_replaygain_through_retag``);
+        the direct write below is for a file the library doesn't hold."""
         raw_path = details.get('file_path') or file_path
         if not raw_path:
             return {'success': False, 'error': 'No file path in finding'}
@@ -6549,24 +6551,19 @@ class RepairWorker:
             # the finding obsolete instead of leaving it pending forever (#1143).
             return {'success': False, 'stale': True,
                     'error': f'File not found on disk: {os.path.basename(raw_path)}'}
+        file_id, track_id = self._finding_library_file(details, raw_path, resolved)
+        if file_id and (native_track_id or track_id):
+            return self._replaygain_through_retag(native_track_id or track_id, file_id, resolved)
         try:
             from core.replaygain import (analyze_track, write_replaygain_tags,
                                          is_ffmpeg_available, get_target_lufs)
             target = get_target_lufs(self._config_manager)
-            # #2408: the background loudness check may have measured this file
-            # already. use that, ffmpeg on the whole file again buys nothing
-            stored = self._stored_loudness(details, raw_path, resolved, target)
-            if stored:
-                gain_db = stored['track_gain']
-                ok = write_replaygain_tags(resolved, gain_db, stored['track_peak_db'],
-                                           stored['album_gain'], stored['album_peak_db'])
-            else:
-                if not is_ffmpeg_available():
-                    return {'success': False, 'error': 'ffmpeg not available — cannot analyze ReplayGain'}
-                lufs, peak_dbfs = analyze_track(resolved)
-                # same formula as the import pipeline; target honours #1060's setting
-                gain_db = target - lufs
-                ok = write_replaygain_tags(resolved, gain_db, peak_dbfs)
+            if not is_ffmpeg_available():
+                return {'success': False, 'error': 'ffmpeg not available — cannot analyze ReplayGain'}
+            lufs, peak_dbfs = analyze_track(resolved)
+            # same formula as the import pipeline; target honours #1060's setting
+            gain_db = target - lufs
+            ok = write_replaygain_tags(resolved, gain_db, peak_dbfs)
         except Exception as e:
             logger.error("ReplayGain fix failed for %s: %s", os.path.basename(raw_path), e)
             return {'success': False, 'error': str(e)}
@@ -6577,26 +6574,68 @@ class RepairWorker:
         return {'success': True, 'action': 'applied_replaygain',
                 'message': f'Wrote ReplayGain ({gain_db:+.2f} dB)'}
 
-    def _stored_loudness(self, details, raw_path, resolved, target):
-        """what the loudness worker measured for this file, at ``target``, or
-        None. the row goes when the file changes, so it's this file's"""
+    def _finding_library_file(self, details, raw_path, resolved):
+        """``(file id, track id)`` of the library file a finding is about: its
+        ``library_v2`` file id, or the active file at its path. ``(None, None)``
+        when the library holds none"""
         file_id = (details.get('library_v2') or {}).get('file_id')
         try:
-            from core.library2.loudness_worker import stored_measurement
             conn = self.db._get_connection()
             try:
-                if not file_id:
-                    row = conn.execute(
-                        "SELECT id FROM lib2_track_files WHERE path IN (?, ?) "
-                        "AND COALESCE(file_state, 'active') = 'active' LIMIT 1",
-                        (raw_path, resolved)).fetchone()
-                    file_id = row[0] if row else None
-                return stored_measurement(conn, int(file_id), target) if file_id else None
+                row = (conn.execute("SELECT id, track_id FROM lib2_track_files WHERE id = ?",
+                                    (int(file_id),)).fetchone() if file_id else
+                       conn.execute("SELECT id, track_id FROM lib2_track_files WHERE path IN (?, ?) "
+                                    "AND COALESCE(file_state, 'active') = 'active' LIMIT 1",
+                                    (raw_path, resolved)).fetchone())
             finally:
                 conn.close()
-        except Exception as e:  # noqa: BLE001 - nothing stored: measure it
-            logger.debug("stored loudness lookup failed for %s: %s", os.path.basename(raw_path), e)
-            return None
+        except Exception as e:  # noqa: BLE001 - no library file to name
+            logger.debug("library file lookup failed for %s: %s", os.path.basename(raw_path), e)
+            return None, None
+        if not row:
+            return None, None
+        return int(row[0]), (int(row[1]) if row[1] is not None else None)
+
+    def _replaygain_through_retag(self, track_id, file_id, resolved):
+        """a library file's ReplayGain: what the loudness check measured, or a
+        measurement taken now and kept the same way, then written by Re-tag,
+        the one writer of a library file's tags (its file lock, a locked
+        album, hand-tagged files), over the file's own ReplayGain: that is
+        what the finding offered (#1060 re-analyses at a new target)"""
+        from core.library2 import loudness_worker as loud
+        from core.library2.retag import write_approved
+        from core.replaygain import analyze_track, get_target_lufs, is_ffmpeg_available
+        target = get_target_lufs(self._config_manager)
+        try:
+            conn = self.db._get_connection()
+            try:
+                have = loud.stored_measurement(conn, int(file_id), target)
+                if not have:
+                    # #2408: nothing measured yet. one ffmpeg run, kept as
+                    # the library's like the background check's
+                    if not is_ffmpeg_available():
+                        return {'success': False, 'error': 'ffmpeg not available — cannot analyze ReplayGain'}
+                    lufs, peak_dbfs = analyze_track(resolved)
+                    loud.store_measurement(conn, int(file_id), int(track_id), lufs, peak_dbfs, target)
+                    conn.commit()
+                    have = loud.stored_measurement(conn, int(file_id), target)
+            finally:
+                conn.close()
+            stats = write_approved(self.db, [int(track_id)], ['replaygain'], file_ids=[int(file_id)])
+        except Exception as e:
+            logger.error("ReplayGain fix failed for %s: %s", os.path.basename(resolved), e)
+            return {'success': False, 'error': str(e)}
+        if not stats.get('replaygain'):
+            if stats.get('locked'):
+                return {'success': False, 'error': 'The album is locked for tag writes'}
+            if stats.get('hand_tagged'):
+                return {'success': False, 'error': 'The file is hand-tagged, so its tags are yours'}
+            errors = stats.get('errors') or []
+            return {'success': False, 'error': (errors[0].get('error') if errors else None)
+                    or 'Could not write ReplayGain tags'}
+        gain_db = (have or {}).get('track_gain') or 0.0
+        return {'success': True, 'action': 'applied_replaygain',
+                'message': f'Wrote ReplayGain ({gain_db:+.2f} dB)'}
 
     def _fix_zero_length_mp4(self, entity_type, entity_id, file_path, details):
         """Remux an AAC file that reads no length into a plain MP4 and put its
