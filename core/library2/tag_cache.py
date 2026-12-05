@@ -35,10 +35,6 @@ def normalized_tag_snapshot(file_tags: Dict[str, Any]) -> Dict[str, Any]:
         "total_tracks": file_tags.get("total_tracks"),
         "total_discs": file_tags.get("total_discs"),
         "cover_sidecar": file_tags.get("cover_sidecar"),
-        # the provider ids the file carries ({} when it has none): what Re-tag
-        # compares them with, so MBID Mismatch and Album Tag Consistency read
-        # them from the catalogue's snapshot instead of opening the file
-        "source_ids": dict(file_tags.get("source_ids") or {}),
         "original_date": file_tags.get("original_date"),
     }
     for k in (
@@ -56,11 +52,12 @@ def normalized_tag_snapshot(file_tags: Dict[str, Any]) -> Dict[str, Any]:
     for k in ("isrc", "bpm"):
         if file_tags.get(k) not in (None, ""):
             res[k] = file_tags[k]
+    # the provider ids, always, {} when the file has none: MBID Mismatch and
+    # Album Tag Consistency read them here instead of opening the file, and
+    # a snapshot without the key is one stored before it was kept
     ids = file_tags.get("source_ids")
-    if isinstance(ids, dict):
-        kept = {str(k): v for k, v in ids.items() if v not in (None, "")}
-        if kept:
-            res["source_ids"] = kept
+    res["source_ids"] = ({str(k): v for k, v in ids.items() if v not in (None, "")}
+                         if isinstance(ids, dict) else {})
     return res
 
 

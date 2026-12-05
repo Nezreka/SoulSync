@@ -361,10 +361,41 @@ def resolve_canonical_album_year(
                 for r in (search_results or []) if isinstance(r, dict)
             } - {None}
             if len(same_titled_groups) > 1 and prefer_original_year:
-                # several albums answer to this title. the first hit is a
-                # coin toss, let the tracks decide or don't guess
+                # several releases answer to this title. let the tracks decide first.
                 found = release_group_holding_tracks(mb_client, album_title, artist_name, track_titles)
-                return _cache_and_return(_from_track_group(found) if found else None)
+                if found:
+                    return _cache_and_return(_from_track_group(found))
+                # For 1-track singles sharing a title with an album (#2426), disambiguate
+                # when exactly one matching release group has primary-type 'Single'.
+                if track_count == 1:
+                    single_hits = [
+                        r for r in (search_results or [])
+                        if isinstance(r, dict)
+                        and str((r.get('release-group') or {}).get('primary-type') or '').lower() == 'single'
+                    ]
+                    single_groups = {
+                        (r.get('release-group') or {}).get('id') for r in single_hits
+                    } - {None}
+                    if len(single_groups) == 1:
+                        best = single_hits[0]
+                        rg = best.get('release-group') or {}
+                        rg_date = rg.get('first-release-date')
+                        rel_date = best.get('date')
+                        if prefer_original_year and not rg_date and best.get('id'):
+                            try:
+                                full_rel = mb_client.get_release(best['id'], includes=['release-groups'])
+                                if full_rel:
+                                    rg = full_rel.get('release-group') or rg
+                                    rg_date = rg.get('first-release-date')
+                                    rel_date = full_rel.get('date') or rel_date
+                            except Exception as e:
+                                logger.debug("Failed fetching full release details for single hit: %s", e)
+                        chosen_date = (rg_date if prefer_original_year and rg_date else (rel_date or rg_date))
+                        year = extract_year(chosen_date)
+                        _note_group_types(rg)
+                        if year:
+                            return _cache_and_return((year, chosen_date, best.get('id'), rg.get('id')))
+                return _cache_and_return(None)
             if search_results:
                 best = search_results[0]
                 rg = best.get('release-group') or {}

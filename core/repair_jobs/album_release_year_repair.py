@@ -77,6 +77,7 @@ def describe(behind: List[Dict[str, Any]]) -> List[str]:
 @register_job
 class AlbumReleaseYearRepairJob(RepairJob):
     job_id = 'album_release_year_repair'
+    outage_services = ('musicbrainz',)
     display_name = 'Album Release Year Alignment'
     description = 'Puts when each album first came out into its files (ORIGINALDATE / ORIGINALYEAR)'
     help_text = (
@@ -146,7 +147,9 @@ class AlbumReleaseYearRepairJob(RepairJob):
                                     log_line=f'Starting scan in {mode} mode ({total} albums)',
                                     log_type='info', scanned=0, total=total)
         for idx, album in enumerate(albums):
-            if context.check_stop() or (idx % 10 == 0 and context.wait_if_paused()):
+            # and on any album while musicbrainz is paused, not 9 albums later
+            if context.check_stop() or ((idx % 10 == 0 or context.waiting_on_outage())
+                                        and context.wait_if_paused()):
                 break
             result.scanned += 1
             album_id = int(album['album_id'])
