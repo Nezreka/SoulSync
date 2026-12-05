@@ -49,11 +49,11 @@ def clean_musicmap_artist_name(artist_name: str) -> Optional[str]:
         return None
 
     # the lead artist (#1178): MusicMap has no page for a joined string
-    from core.imports.collab_artist import library_has_identified_artist
+    from core.library2.artist_lookup import credit_knowledge
     from core.matching.artist_credit import lookup_name
     # a band the library knows stays whole in the query, a spaced "|" cuts
     # and an unspaced one is part of the name ("M|O|O|N")
-    name = lookup_name(name, is_act=library_has_identified_artist) or name
+    name = lookup_name(name, is_act=credit_knowledge()["is_act"]) or name
     normalized = _normalize_artist_name(name)
     if not normalized or normalized in _PLACEHOLDER_ARTIST_NAMES:
         return None

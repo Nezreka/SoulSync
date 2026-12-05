@@ -17,7 +17,8 @@ from utils.logging_config import get_logger
 # imported helper because the path builder still needs it.
 from core.imports.album_naming import resolve_album_group
 from core.imports.album_types import album_types_config, format_album_types
-from core.imports.collab_artist import collab_primary, library_has_artist, library_has_identified_artist, library_has_name
+from core.imports.collab_artist import collab_primary
+from core.library2.artist_lookup import credit_knowledge
 from core.imports.compilation import is_various_artists_credit, is_various_artists_name
 from core.imports.library_names import library_names, swap_credit
 from core.library.case_folding import resolve_existing_case_dir
@@ -903,9 +904,7 @@ def _replace_template_variables(template: str, context: dict) -> str:
         # names the primary on its own, or no list splits it at all (#2028)
         primary = collab_primary(
             _raw_album_artist, artists_list, context.get("_track_artists_list"),
-            known_names=context.get("_collab_known_names") or (),
-            library_has=library_has_artist, library_knows=library_has_identified_artist,
-            library_names=library_has_name)
+            known_names=context.get("_collab_known_names") or (), **credit_knowledge())
         if primary:
             # the list's name is raw: unsanitized, a collab album went to
             # "L.A.B." and a solo one to "L.A.B" (#1954), and a "/" in it

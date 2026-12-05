@@ -302,12 +302,24 @@ def test_a_file_held_by_another_writer_is_skipped(lib):
     from core.metadata.common import get_file_lock
     result = preview(lib)
     path = str(lib.paths[1])
-    lock = get_file_lock(path)
-    lock.acquire()
+    # another writer is another thread: the file lock is reentrant, so the
+    # thread that holds it may write on
+    import threading
+    held, done = threading.Event(), threading.Event()
+
+    def other_writer():
+        with get_file_lock(path):
+            held.set()
+            done.wait(30)
+
+    holder = threading.Thread(target=other_writer)
+    holder.start()
+    held.wait(30)
     try:
         out = write(lib, result)
     finally:
-        lock.release()
+        done.set()
+        holder.join(30)
     assert out['written'] == 2
     assert [s['reason'] for s in out['skipped'] if s['track_id'] == 1] == ['in_progress']
     assert tag(path, 'MUSICBRAINZ_RELEASE_ID') == ['mb-old']

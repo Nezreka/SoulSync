@@ -18,6 +18,7 @@ import core.imports.paths as import_paths
 from core.imports.library_names import library_artist_name, swap_credit
 from core.imports.paths import build_final_path_for_track
 from database.music_database import MusicDatabase
+from tests.credit_knowledge_fakes import knowledge
 
 MGK_DZ = "1135797"
 
@@ -267,8 +268,8 @@ def _tags(context, **settings):
     cfg = MagicMock()
     cfg.get.side_effect = lambda key, default=None: values.get(key, default)
     with patch.object(src_module, "get_config_manager", return_value=cfg), \
-            patch.object(src_module, "library_has_artist", lambda n: False), \
-            patch.object(src_module, "library_has_identified_artist", lambda n: False), \
+            patch.object(src_module, "credit_knowledge",
+                         knowledge(is_artist=lambda n: False, is_act=lambda n: False)), \
             patch.object(metadata_pkg, "get_deezer_client", lambda: None):
         return src_module.extract_source_metadata(
             context, context["artist"], {"is_album": True, "album_name": "Lost Americana",

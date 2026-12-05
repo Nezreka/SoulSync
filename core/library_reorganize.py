@@ -12,6 +12,13 @@ file's tags, and to send every file through staging and the download
 post-processing. Neither is reached any more: a provider or a tag reader
 could disagree with the catalogue the Library page shows, and the
 preview with the move.
+
+With Re-tag it is one of the two projection writers
+(docs/library-v2-data-flow.md): the one that moves a library file to where
+the catalogue and the template put it. A job that changed where a file
+belongs queues the album
+(``reorganize_bridge.enqueue_album_reorganize``, via ``follow.follow_approved``
+or ``RepairWorker.request_projection``) instead of renaming it.
 """
 
 import errno
@@ -854,6 +861,22 @@ def _case_rename(current_abs: str, new_abs: str, sibling_paths=()) -> Dict[str, 
 
 
 def _rename_track_in_place(
+    current_abs: str, new_abs: str, *, sibling_paths=(), moved_paths=None,
+    created_dirs: Optional[List[str]] = None,
+) -> Tuple[bool, Optional[str]]:
+    """``_move_one_track_file`` under the file's lock (``get_file_lock``): a
+    tag write Re-tag or Fill empty tags runs on the same file finishes
+    first, or starts after the move and finds the file gone."""
+    if not current_abs:
+        return _move_one_track_file(current_abs, new_abs, sibling_paths=sibling_paths,
+                                    moved_paths=moved_paths, created_dirs=created_dirs)
+    from core.metadata.common import get_file_lock
+    with get_file_lock(current_abs):
+        return _move_one_track_file(current_abs, new_abs, sibling_paths=sibling_paths,
+                                    moved_paths=moved_paths, created_dirs=created_dirs)
+
+
+def _move_one_track_file(
     current_abs: str, new_abs: str, *, sibling_paths=(), moved_paths=None,
     created_dirs: Optional[List[str]] = None,
 ) -> Tuple[bool, Optional[str]]:

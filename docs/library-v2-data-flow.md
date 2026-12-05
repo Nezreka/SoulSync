@@ -116,6 +116,24 @@ Scoped operations already available:
   queue the projection jobs scoped to those tracks' files
 - `run_job_now(job_id, scope={'file_paths': [...]})`: a scoped run of any
   job that declares `supports_file_scope`
+- `follow.follow_approved(context, track_ids, fields, reorganize=...)`: the
+  approved road in one call: `retag.write_approved` for exactly `fields`,
+  and the albums to the Reorganize queue for files in SoulSync's own folders
+- `retag.write_approved(..., clear=[...])`: take an identity tag the
+  catalogue no longer holds (a rejected MusicBrainz id) out of the files
+- `tag_cache.stored_snapshot(conn, file_id, path, tags_json, need=..., budget=...)`:
+  a file's stored tag snapshot, read once through the snapshot fetcher when
+  it was never read or predates a key the caller needs (`source_ids`)
+- `retag.stored_differences(conn, track_id, snapshot, fields)`: Re-tag's own
+  comparison of a stored snapshot with the catalogue, for a job that checks a
+  few fields of many files without opening them
+- `mb_recordings.recording_answer(conn, track_id, mbid, client)`: what
+  MusicBrainz says a recording id is, stored and reused
+- `original_dates.ensure_original_dates(conn, album, tracks, client, per_track=...)`:
+  when the album (and a compilation's songs) first came out, stored as a
+  provider snapshot and in `original_release_date`; `mb_reconcile` fills the
+  album's from the release group it matches
+
 
 Split Artists is the reference: it scans library artists, decides with the
 credit kernel (stored credits, the credit fetcher on request, album anchors,
@@ -185,6 +203,9 @@ search for the kernel. The ones that exist:
 | Question | Kernel |
 |---|---|
 | is this artist string one act or several? | `core/matching/artist_credit.decide_credit` |
+| who leads a release credited to this string (its folder, its album artist tag, whose album it is)? | `core/matching/artist_credit.release_lead` (the import calls it `collab_artist.collab_primary`) |
+| what does the library know about a name: an act, an artist, any row? | `core/library2/artist_lookup.credit_knowledge` |
+| did a provider identify this artist row? (SQL) | `core/library2/artist_lookup.identified_sql` |
 | every name a credit could hold (for comparing) | `core/matching/artist_credit.split_names` |
 | what credits does the library hold for a track? | `core/matching/artist_credit.stored_track_credits` |
 | are these the same artist name? | `core/text/normalize.artist_name_key` (the stored `lib2_artists.name_key`) |
@@ -196,6 +217,9 @@ search for the kernel. The ones that exist:
 | which provider id does this entity have? | `core/library2/worker_support.stored_provider_id` |
 | are these the same recording? | `core/library2/importer.dedup_title_key` |
 | what tags does this file get? | `core/tag_writer` (via `core/library2/retag.py`) |
+| does this file's stored snapshot differ from the catalogue? | `core/library2/retag.stored_differences` |
+| what do a file's tags say, without opening it? | `core/library2/tag_cache.stored_snapshot` |
+| where does the release place this track? | `core/repair_jobs/track_number_repair.release_numbering` |
 
 A kernel takes what the caller knows as arguments (evidence, names the context
 vouches for, lookups) and returns a decision with the step that made it. Each
@@ -268,52 +292,86 @@ Stone song).
 ## Existing migration boundary
 
 This document defines the required architecture, not a claim that all older
-jobs already comply. These still detect from files, call providers from the
-scan, or write tags / move files themselves; each needs its detection moved
-to the catalogue as well as its fix, or it reports the same subject again:
+jobs already comply. These still write tags on their own:
 
-- Album Release Year: detects from folder names and date tags, writes date
-  tags with its own codec, renames the album folder itself. The original-date
-  tags it writes (#2053) have no catalogue field yet, so Re-tag cannot project
-  them
-- Track Number Repair: detects from file tags, fetches tracklists in the scan,
-  writes the number tag and renames files itself
-- MBID mismatch: detects from the files (an album's other files, not the
-  catalogue) and writes the album id itself
-- Album Tag Consistency: writes the value most of an album's files hold,
-  not the catalogue's
+- Album Tag Consistency's split findings (#2072): one release the library
+  holds as several albums gets the same album tags in all its files (the
+  majority's), so a media server shows one album, while the library keeps
+  several. Re-tag has nothing to write there; settling which release they
+  are in the library is its own change
 - Untagged Downloads: right for files outside the library (staging); a
   library file belongs to Re-tag
+- the edition switch (`core/library2/edition_retag.py`, 3.7.2): reads the
+  pinned release from its provider when the user switches (kept in memory
+  for an hour, not in the catalogue), matches the songs to it itself and
+  writes that pressing's ids, numbers, date, label and barcode with
+  `write_tag_fields` after its own preview. The catalogue keeps the pin, not
+  that read, so Re-tag would write the library's values, not the pressing's.
+  The change is a fetcher that stores the pinned release's facts, then
+  Re-tag writes them
+- the user's own clicks on one album or track: Analyze ReplayGain
+  (`core/library2/replaygain.py`) writes what it just measured under the file
+  lock (a person's click passes an album lock anyway), but into a hand-tagged
+  file too, and with an album gain of its own (the plain mean of the songs' LUFS; the loudness worker uses
+  `loudness.album_loudness`, the length-weighted energy mean). Moving it to
+  the worker's measurement and Re-tag changes that album gain. Fetch lyrics
+  and Whisper (`core/library2/lyrics.py`) write `.lrc` sidecars and embed
+  the lyrics
 
-Path Mismatch is Reorganize's own finding and stays its writer. Fix Unknown
-Artists, the BPM apply, AcoustID mismatch "retag" and the release repair
-(#2142) follow the rule now. The map of who
-calls whom, and the plan for the rest, is in
-[library-v2-job-map.md](library-v2-job-map.md).
+ReplayGain from the jobs has one writer now: the loudness worker and the
+ReplayGain Filler measure and keep the result in `lib2_track_analysis`
+(`loudness_worker.store_measurement`); Re-tag writes it
+(`loudness_worker.write_through_retag`, `write_approved(['replaygain'])` for
+an approved finding, over the file's own), under its file lock, album locks
+and the hand-tagged guards. A file the library doesn't hold (a Filler
+finding on a stray path) is still written directly.
 
-The credit question ("whose credit is this, who leads it") is not one kernel
-yet either. These answer it on their own, before or beside
-`decide_credit`, and are what a reviewer's large scan keeps finding: a
-kernel fix that one of them overrules.
+A file changed outside SoulSync reaches the catalogue's view within a day:
+Dead File Cleaner reads every file (`rescan_files`), the snapshot takes the
+new tags and the tag check (`validate_tags`) files a Re-tag finding, which
+closes by itself once the file agrees again. The tag check knows the nine
+core fields (`EXPECTED_TAGS`) only: an id, ORIGINALDATE, ISRC or BPM changed
+outside lands in the snapshot without a finding until Re-tag or MBID
+Mismatch runs, and both are off by default. Giving the tag check Re-tag's
+whole field list would file findings in every library at once (on one real
+library 181 of 782 files carry an id that differs from the catalogue, 132 of
+them Spotify track ids a relink changed), so it waits for a decision.
 
-- `core/imports/collab_artist.py`: a second grammar (`_SEPARATOR_RE`, a
-  prefix regex of its own), and the first-listed rule's steps before the
-  kernel: `first_listed_artist` (the provider's album list taken by
-  position, not as evidence), `listed_primary_of` (a credit that starts
-  with a listed name plus a separator), and the identified-whole guard in
-  `collab_primary`. They should become what they are: the album list and
-  the track's artists as `evidence` / `known`, the guard as the kernel's
-  act step, one tokenizer.
+Path Mismatch is Reorganize's own finding and stays its writer. Track Number
+Repair, Album Release Year, MBID Mismatch, Album Tag Consistency (one album)
+and Compilation Origins heal the catalogue and hand the files to Re-tag and
+Reorganize since the follow-up to #2372; Fix Unknown Artists, the BPM apply,
+AcoustID mismatch "retag" and the release repair (#2142) since #2372. The map
+of who calls whom is in [library-v2-job-map.md](library-v2-job-map.md).
+
+The credit question ("whose credit is this, who leads it") has one kernel
+module now: the first-listed chain (album list, the identified-whole guard,
+the track's first artist, then `decide_credit`) is `release_lead`, and every
+caller asks the library through one `credit_knowledge` (before, each built its
+own lookups). Moving them changed no answer: the dev-vs-branch scan over 61k
+real names, 149k built ones and 85k provider lists shows 0 differences. What
+still answers the question its own way, each one a change of answers that
+needs a decision, measured by the same scan:
+
+- `release_lead`'s list steps read "a listed name, then a separator" with a
+  grammar of their own (`_LISTED_SEPARATOR_RE`): a capital "X" cuts there
+  ("Lil Nas X & Cardi B" with "Lil Nas" listed), " | ", "w/", "pres." and
+  "meets" do not. The tokenizer in its place changes no answer on the 68k
+  (credit, listed name) pairs providers gave; on built ones it keeps the
+  capital X whole and cuts after "pres.", "meets" and " | " ("Boy Meets
+  Girl" with only "Boy" listed). A listed name decided by `decide_credit`
+  instead changes 222 real ones ("Ariana Grande & The Weeknd" would stay
+  whole, `leads_a_band`)
 - `core/library2/artist_merges._same_act`: "this artist with company" read
-  by word prefix. The Artist Merge Review asks it; whose a credit line is,
-  is the kernel's (the release repair compares by `_same_name` only).
-- The library lookups are lambdas each caller builds. One evidence object
-  the kernel gets from the catalogue would stop a caller from handing over
-  another meaning of "artist" or "act".
+  by word prefix. The Artist Merge Review asks it; the release repair
+  compares by `_same_name` only
+- `core/library2/completeness._split_placeholder_credit` (#2420): Deezer's
+  placeholder artist named after the whole line is cut at commas and " & "
+  by its own regex, when the album's artist leads the line
 - Two kernel rules that still pull against each other, which only data can
   settle: a known piece cuts an identified whole name ("Øneheart, Malek",
-  e7923c21e), while an identified whole name stays whole against a known
-  piece in the first-listed guard ("Above & Beyond", #2131).
+  e7923c21e, Split Artists), while an identified whole name stays whole
+  against a known piece in `release_lead`'s guard ("Above & Beyond", #2131)
 
 A change to any of these needs the large dev-vs-branch name scan, not only
 the corpus: the corpus holds the cases someone reported, the scan finds the
@@ -339,6 +397,13 @@ ones nobody has yet.
 - [ ] Is a negative answer stored, so the next run doesn't ask again?
 - [ ] Does the user's value (override, lock) still win?
 - [ ] Does a healer commit catalogue changes before delegating file work?
+- [ ] Does anything but Re-tag write a library file's tags, or anything but
+      Reorganize move one? A job hands its files on (`follow.follow_approved`
+      for an approved finding, `RepairWorker.request_projection` for a live
+      run) and finds its cases in the catalogue and the stored tag snapshots,
+      not by opening every file.
+- [ ] A new job: is it in every manifest of `core/repair_jobs/__init__.py`
+      (data basis, effects, lock scope), with the effects it really has?
 - [ ] Is the projection optional, scoped, lock-aware and retryable?
 - [ ] Is the root cause fixed in its owning layer rather than patched per caller?
       Can the rule be said in one sentence that covers the unreported cases

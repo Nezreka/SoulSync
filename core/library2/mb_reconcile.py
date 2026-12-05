@@ -486,6 +486,19 @@ def reconcile_artist_release_groups(database: Any, artist_id: int, *,
                 continue
             _assign(album, rg_mbid)
 
+        # #2053: a group's first release is the album's original release
+        # date, the fact Re-tag writes as ORIGINALDATE. Kept with the group id
+        # it came from; a date the library already holds stays
+        firsts = {str(g["id"]).lower(): str(g.get("first-release-date") or "").strip()
+                  for g in groups if g.get("id") and str(g.get("first-release-date") or "")[:4].isdigit()}
+        for album in _album_rows(conn, artist_id):
+            first = firsts.get(str(album[_RG_COLUMN] or "").lower())
+            if first:
+                cursor.execute(
+                    "UPDATE lib2_albums SET original_release_date=? "
+                    "WHERE id=? AND COALESCE(original_release_date,'')=''", (first, album["id"]))
+                stats["original_dates"] = stats.get("original_dates", 0) + cursor.rowcount
+
         shared: Dict[str, List[Dict[str, Any]]] = {}
         for album in _album_rows(conn, artist_id):
             if album[_RG_COLUMN]:

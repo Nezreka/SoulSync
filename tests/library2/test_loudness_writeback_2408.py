@@ -127,13 +127,21 @@ def test_a_file_never_measured_here_is_left_alone(legacy_db, imported_conn, monk
 
 
 def test_turning_replaygain_on_later_writes_the_backlog_with_measuring_off(
-        legacy_db, imported_conn, monkeypatch):
-    """the loop itself: writing on, measuring off, ffmpeg must not run"""
+        legacy_db, imported_conn, monkeypatch, tmp_path):
+    """the loop itself: writing on, measuring off, ffmpeg must not run. Re-tag
+    writes it, so the files are where the library says"""
     _, files = _measured_with_writing_off(legacy_db, imported_conn, monkeypatch)
     writes, _ = _writes(monkeypatch)
+    local = {stored: tmp_path / stored.rsplit("/", 1)[1] for stored in _LOUD}
+    for path in local.values():
+        path.write_bytes(b"fake")
+    monkeypatch.setattr("core.library2.paths.resolve_lib2_path",
+                        lambda raw, config_manager=None: str(local[raw]) if raw in local else None)
+    monkeypatch.setattr("core.tag_writer.read_file_tags", lambda _p: {"error": None})
     monkeypatch.setattr(W, "BETWEEN_FILES_S", 0)
     monkeypatch.setattr(L, "reference_lufs", lambda config_manager=None: -18.0)
     cfg = _Cfg(**{W.WRITE_KEY: True, W.CONFIG_KEY: False})
+    monkeypatch.setattr("core.metadata.common.get_config_manager", lambda: cfg)
     worker = W.LoudnessWorker(legacy_db, cfg, measure=_never_measure, resolve=lambda p: p,
                               ffmpeg_ok=lambda: True)
     sleeps = []
@@ -144,7 +152,7 @@ def test_turning_replaygain_on_later_writes_the_backlog_with_measuring_off(
             worker._stop.set()
     worker._sleep = sleep
     worker._run()
-    assert sorted(w[0] for w in writes) == ["/m/01.flac", "/m/02.flac"]
+    assert sorted(w[0] for w in writes) == sorted(str(p) for p in local.values())
     assert worker.stats["written"] == 2
 
 
@@ -212,6 +220,32 @@ def test_the_filler_still_measures_a_file_with_nothing_stored(legacy_db, importe
         "track", f"lib2:{track_id}", path,
         {"file_path": path, "library_v2": {"file_id": file_id}})
     assert res["success"] is True and writes[0][1:3] == (-6.0, -1.5)
+
+
+def test_the_filler_leaves_a_hand_tagged_file_alone(legacy_db, imported_conn, monkeypatch, tmp_path):
+    """the Filler wrote ReplayGain into any file its finding named, a
+    hand-tagged one too, outside the file lock Reorganize's mover holds.
+    through Re-tag a hand-tagged file keeps its tags; the finding says why"""
+    from database.music_database import MusicDatabase
+    from core.repair_worker import RepairWorker
+    _, files = _measured_with_writing_off(legacy_db, imported_conn, monkeypatch)
+    track_id, file_id, path = files[0]
+    local = tmp_path / "01.flac"
+    local.write_bytes(b"\x00" * 64)
+    monkeypatch.setattr("core.library2.paths.resolve_lib2_path",
+                        lambda raw, config_manager=None: str(local))
+    monkeypatch.setattr("core.replaygain.analyze_track", _never_measure)
+    monkeypatch.setattr("core.replaygain.RG_REFERENCE_LUFS", -18.0)
+    monkeypatch.setattr(legacy_db, "manual_path_keys",
+                        lambda: {MusicDatabase.manual_path_key(path)}, raising=False)
+    writes, _ = _writes(monkeypatch)
+    worker = RepairWorker(database=legacy_db)
+    worker._config_manager = None
+    res = worker._fix_missing_replaygain(
+        "track", f"lib2:{track_id}", path,
+        {"file_path": path, "library_v2": {"file_id": file_id}})
+    assert res["success"] is False and "hand-tagged" in res["error"]
+    assert writes == []
 
 
 # ── Write Tags includes it ──

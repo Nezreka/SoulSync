@@ -35,6 +35,7 @@ def normalized_tag_snapshot(file_tags: Dict[str, Any]) -> Dict[str, Any]:
         "total_tracks": file_tags.get("total_tracks"),
         "total_discs": file_tags.get("total_discs"),
         "cover_sidecar": file_tags.get("cover_sidecar"),
+        "original_date": file_tags.get("original_date"),
     }
     for k in (
         "duration_ms",
@@ -51,11 +52,12 @@ def normalized_tag_snapshot(file_tags: Dict[str, Any]) -> Dict[str, Any]:
     for k in ("isrc", "bpm"):
         if file_tags.get(k) not in (None, ""):
             res[k] = file_tags[k]
+    # the provider ids, always, {} when the file has none: MBID Mismatch and
+    # Album Tag Consistency read them here instead of opening the file, and
+    # a snapshot without the key is one stored before it was kept
     ids = file_tags.get("source_ids")
-    if isinstance(ids, dict):
-        kept = {str(k): v for k, v in ids.items() if v not in (None, "")}
-        if kept:
-            res["source_ids"] = kept
+    res["source_ids"] = ({str(k): v for k, v in ids.items() if v not in (None, "")}
+                         if isinstance(ids, dict) else {})
     return res
 
 
@@ -251,6 +253,31 @@ def fetch_tag_snapshot(conn, file_id: int, path: str) -> bool:
     from core.library2.paths import resolve_lib2_path
     resolved = resolve_lib2_path(path) or path
     return persist_tag_cache(conn, int(file_id), read_tag_snapshot(resolved))
+
+
+def stored_snapshot(conn, file_id: int, path: Any, tags_json: Any = None, *,
+                    missing_tags_json: Any = None, need: Optional[str] = None,
+                    budget: Optional[list] = None) -> Dict[str, Any]:
+    """a file's stored tag snapshot, the way a healer reads a file's word.
+    Read once through ``fetch_tag_snapshot`` when the file was never read,
+    or (``need``) when the snapshot was stored before it kept that key
+    ("source_ids"), while ``budget`` (a one-item list the caller's run counts
+    down) lasts. ``{}`` for a file nothing could read. Does not commit."""
+    from core.library2.status import _coerce_tags
+    snapshot = _coerce_tags(tags_json)
+    stale = (not snapshot and never_read(path, True, missing_tags_json)) or (
+        need is not None and bool(snapshot) and need not in snapshot)
+    if not stale or not path or (budget is not None and budget[0] <= 0):
+        return snapshot
+    if budget is not None:
+        budget[0] -= 1
+    try:
+        fetch_tag_snapshot(conn, int(file_id), str(path))
+        row = conn.execute("SELECT tags_json FROM lib2_track_files WHERE id=?", (int(file_id),)).fetchone()
+        return _coerce_tags(row[0] if row else None)
+    except Exception as exc:  # noqa: BLE001 - an unreadable file says nothing
+        logger.debug("snapshot of %s not read: %s", path, exc)
+        return {}
 
 
 def album_artist_value(value: Any) -> str:
