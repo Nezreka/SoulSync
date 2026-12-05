@@ -61,6 +61,28 @@ def preload_cuda_libs() -> None:
         logger.debug("cuda preload skipped", exc_info=True)
 
 
+# what ctranslate2 needs on top of the driver to run on an nvidia card. the
+# nvidia container runtime mounts the driver alone, so the card is counted
+# while these are missing, and the first real job then dies with "Library
+# libcublas.so.12 is not found" (#2442)
+CUDA_MATH_LIBS = ("libcublas.so.12", "libcudnn.so.9")
+
+
+def cuda_math_missing() -> Optional[str]:
+    """None when the cuda math libraries load, else the first one that
+    doesn't. windows is left to the load test in engine.load_model."""
+    if os.name == "nt":
+        return None
+    preload_cuda_libs()
+    import ctypes
+    for lib in CUDA_MATH_LIBS:
+        try:
+            ctypes.CDLL(lib, mode=ctypes.RTLD_GLOBAL)
+        except OSError:
+            return lib
+    return None
+
+
 def _gpu_name() -> Optional[str]:
     try:
         out = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"],
@@ -99,6 +121,13 @@ def detect(refresh: bool = False) -> Dict[str, Any]:
             n = int(ctranslate2.get_cuda_device_count())
             info["cuda_devices"] = n
             info["cuda"] = n > 0
+            missing = cuda_math_missing() if n > 0 else None
+            if missing:
+                # the card is there, the libraries to use it aren't: the cpu
+                # does the work, and the page says why
+                info["cuda"] = False
+                info["cuda_problem"] = (f"your NVIDIA card is visible, but {missing} isn't installed, "
+                                        "so the CPU does the work")
     except Exception as e:  # noqa: BLE001
         info["cuda_problem"] = str(e)[:200]
     if info["cuda"]:
@@ -107,7 +136,7 @@ def detect(refresh: bool = False) -> Dict[str, Any]:
         # a card is there but ctranslate2 can't use it: the plain image has
         # no cuda libraries. say so in plain words
         info["gpu"] = _gpu_name()
-        info["cuda_problem"] = info["cuda_problem"] or "the cuda libraries aren't installed (use the :cuda image)"
+        info["cuda_problem"] = info["cuda_problem"] or "the CUDA libraries aren't installed, so the CPU does the work"
     with _cache_lock:
         _cache.clear()
         _cache.update(info)

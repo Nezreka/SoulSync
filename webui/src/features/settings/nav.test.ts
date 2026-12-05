@@ -169,3 +169,12 @@ describe('moving', () => {
     expect(heard).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('pills both sides need', () => {
+  it('shows Library > Subtitles on the music side too: Whisper lyrics use its models (#2442)', () => {
+    const library = TABS.find((t) => t.key === 'library')!;
+    const subtitles = library.views.find((v) => v.key === 'subtitles');
+    expect(subtitles).toBeDefined();
+    expect(subtitles!.side).toBeUndefined();
+  });
+});

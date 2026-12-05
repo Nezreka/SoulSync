@@ -590,13 +590,13 @@ export function MusicTags({ store }: { store: SettingsStore }) {
             more={
               whisperStatus
                 ? whisperStatus.available
-                  ? `Whisper ready (model: ${whisperStatus.active_model || 'installed'}). Reuses models from Library > Import and files > Video > Subtitles.`
-                  : `Whisper is not ready yet: ${(whisperStatus.reason || 'install faster-whisper and a model').replace(/\.+$/, '')}. Configure models in Library > Import and files > Video > Subtitles.`
-                : 'Reuses the local faster-whisper engine and models from Video Subtitles settings. Off by default because local transcription uses CPU or GPU.'
+                  ? `Whisper ready (model: ${whisperStatus.active_model || 'installed'}). Uses the models in Library > Subtitles.`
+                  : `Whisper is not ready yet: ${(whisperStatus.reason || 'install faster-whisper and a model').replace(/\.+$/, '')}. Get a model in Library > Subtitles.`
+                : 'Uses the local Whisper engine and the models in Library > Subtitles. Off by default because local transcription uses the CPU or GPU.'
             }
             warn={
               whisperEnabled && whisperStatus && !whisperStatus.available
-                ? `Whisper is enabled, but not ready: ${(whisperStatus.reason || 'install faster-whisper and a model in Video Subtitles settings').replace(/\.+$/, '')}.`
+                ? `Whisper is enabled, but not ready: ${(whisperStatus.reason || 'get a model in Library > Subtitles').replace(/\.+$/, '')}.`
                 : undefined
             }
           >
