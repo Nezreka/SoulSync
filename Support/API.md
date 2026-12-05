@@ -904,6 +904,7 @@ Phones, tablets and the web player keep downloads; the TV app sends things to an
 #### An artist's popular songs
 
 - `GET /api/player/music/artist/<artist_id>/top?limit=10`: the artist's most played songs this profile can play (play count, then newest), their own albums and the songs they're credited on. A song on two releases shows once, its most played copy. `[{track_id, title, artist, duration_ms, album_id, album, plays, explicit}]`.
+- `GET /api/player/music/radio/<track_id>?count=50`: a radio from one song (up to 100). The songs that sound like it, from the sonic index the music analysis builds; a song the analysis hasn't reached yet gets the artist's own songs instead, and a thin sonic answer is topped up from them. Only songs this profile may play. `{kind: "sonic" | "artist" | "none", seed: {...} | null, tracks: [{track_id, title, artist, artist_id, duration_ms, album_id, album}]}`; the seed is never in `tracks`.
 
 #### Lyrics
 
