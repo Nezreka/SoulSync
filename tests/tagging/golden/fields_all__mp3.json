@@ -1,0 +1,184 @@
+{
+  "APIC:Cover": {
+    "data": "bytes:sha1:4a5eb7171b58e08a6881721e3b43d5a44419a2be",
+    "desc": "Cover",
+    "frame": "APIC",
+    "mime": "image/png",
+    "type": 3
+  },
+  "TALB": {
+    "frame": "TALB",
+    "text": [
+      "album value é ü 日本"
+    ]
+  },
+  "TBPM": {
+    "frame": "TBPM",
+    "text": [
+      "128"
+    ]
+  },
+  "TCON": {
+    "frame": "TCON",
+    "text": [
+      "genre value é ü 日本"
+    ]
+  },
+  "TCOP": {
+    "frame": "TCOP",
+    "text": [
+      "copyright value é ü 日本"
+    ]
+  },
+  "TDRC": {
+    "frame": "TDRC",
+    "text": [
+      "2021-03-14"
+    ]
+  },
+  "TIT2": {
+    "frame": "TIT2",
+    "text": [
+      "title value é ü 日本"
+    ]
+  },
+  "TPE1": {
+    "frame": "TPE1",
+    "text": [
+      "artist value é ü 日本"
+    ]
+  },
+  "TPE2": {
+    "frame": "TPE2",
+    "text": [
+      "album_artist value é ü 日本"
+    ]
+  },
+  "TPUB": {
+    "frame": "TPUB",
+    "text": [
+      "label value é ü 日本"
+    ]
+  },
+  "TSO2": {
+    "frame": "TSO2",
+    "text": [
+      "albumartistsort value é ü 日本"
+    ]
+  },
+  "TSOP": {
+    "frame": "TSOP",
+    "text": [
+      "artistsort value é ü 日本"
+    ]
+  },
+  "TSRC": {
+    "frame": "TSRC",
+    "text": [
+      "isrc value é ü 日本"
+    ]
+  },
+  "TXXX:ALBUM_ARTISTS": {
+    "desc": "ALBUM_ARTISTS",
+    "frame": "TXXX",
+    "text": [
+      "Alpha One",
+      "Beta Two"
+    ]
+  },
+  "TXXX:Artists": {
+    "desc": "Artists",
+    "frame": "TXXX",
+    "text": [
+      "Alpha One",
+      "Beta Two"
+    ]
+  },
+  "TXXX:COMPILATION": {
+    "desc": "COMPILATION",
+    "frame": "TXXX",
+    "text": [
+      "True"
+    ]
+  },
+  "TXXX:COMPOSER": {
+    "desc": "COMPOSER",
+    "frame": "TXXX",
+    "text": [
+      "composer value é ü 日本"
+    ]
+  },
+  "TXXX:CONDUCTOR": {
+    "desc": "CONDUCTOR",
+    "frame": "TXXX",
+    "text": [
+      "conductor value é ü 日本"
+    ]
+  },
+  "TXXX:GROUPING": {
+    "desc": "GROUPING",
+    "frame": "TXXX",
+    "text": [
+      "grouping value é ü 日本"
+    ]
+  },
+  "TXXX:KEY": {
+    "desc": "KEY",
+    "frame": "TXXX",
+    "text": [
+      "key value é ü 日本"
+    ]
+  },
+  "TXXX:LANGUAGE": {
+    "desc": "LANGUAGE",
+    "frame": "TXXX",
+    "text": [
+      "language value é ü 日本"
+    ]
+  },
+  "TXXX:LYRICIST": {
+    "desc": "LYRICIST",
+    "frame": "TXXX",
+    "text": [
+      "lyricist value é ü 日本"
+    ]
+  },
+  "TXXX:MOVEMENT": {
+    "desc": "MOVEMENT",
+    "frame": "TXXX",
+    "text": [
+      "movement value é ü 日本"
+    ]
+  },
+  "TXXX:QUALITY": {
+    "desc": "QUALITY",
+    "frame": "TXXX",
+    "text": [
+      "quality value é ü 日本"
+    ]
+  },
+  "TXXX:REMIXER": {
+    "desc": "REMIXER",
+    "frame": "TXXX",
+    "text": [
+      "remixer value é ü 日本"
+    ]
+  },
+  "TXXX:WORK": {
+    "desc": "WORK",
+    "frame": "TXXX",
+    "text": [
+      "work value é ü 日本"
+    ]
+  },
+  "USLT::eng": {
+    "desc": "",
+    "frame": "USLT",
+    "lang": "eng",
+    "text": "line one\nline two"
+  },
+  "__id3_version__": [
+    2,
+    4
+  ]
+}

@@ -1,0 +1,97 @@
+{
+  "album": [
+    "Al"
+  ],
+  "album_artists": [
+    "Alpha One",
+    "Beta Two"
+  ],
+  "albumartist": [
+    "A"
+  ],
+  "albumartistsort": [
+    "albumartistsort value é ü 日本"
+  ],
+  "artist": [
+    "A"
+  ],
+  "artists": [
+    "Alpha One",
+    "Beta Two"
+  ],
+  "artistsort": [
+    "artistsort value é ü 日本"
+  ],
+  "bpm": [
+    "128"
+  ],
+  "compilation": [
+    "True"
+  ],
+  "composer": [
+    "composer value é ü 日本"
+  ],
+  "conductor": [
+    "conductor value é ü 日本"
+  ],
+  "copyright": [
+    "copyright value é ü 日本"
+  ],
+  "date": [
+    "2021-03-14"
+  ],
+  "discnumber": [
+    "1"
+  ],
+  "genre": [
+    "genre value é ü 日本"
+  ],
+  "grouping": [
+    "grouping value é ü 日本"
+  ],
+  "isrc": [
+    "isrc value é ü 日本"
+  ],
+  "key": [
+    "key value é ü 日本"
+  ],
+  "label": [
+    "label value é ü 日本"
+  ],
+  "language": [
+    "language value é ü 日本"
+  ],
+  "lyricist": [
+    "lyricist value é ü 日本"
+  ],
+  "lyrics": [
+    "line one\nline two"
+  ],
+  "metadata_block_picture": [
+    "AAAAAwAAAAlpbWFnZS9wbmcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEaJUE5HDQoaCgAAAA1JSERSAAAAAQAAAAEIBgAAAB8VxIkAAAANSURBVHjaY2T4z1APAAOGAYBaNH1rAAAAAElFTkSuQmCC"
+  ],
+  "movement": [
+    "movement value é ü 日本"
+  ],
+  "quality": [
+    "AAC-256"
+  ],
+  "remixer": [
+    "remixer value é ü 日本"
+  ],
+  "title": [
+    "T"
+  ],
+  "totaltracks": [
+    "10"
+  ],
+  "tracknumber": [
+    "2"
+  ],
+  "tracktotal": [
+    "10"
+  ],
+  "work": [
+    "work value é ü 日本"
+  ]
+}

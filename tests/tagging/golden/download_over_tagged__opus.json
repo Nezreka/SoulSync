@@ -1,0 +1,47 @@
+{
+  "album": [
+    "The Album: Deluxe"
+  ],
+  "albumartist": [
+    "Album Artist"
+  ],
+  "artist": [
+    "Track Artist"
+  ],
+  "bpm": [
+    "128"
+  ],
+  "composer": [
+    "Real Composer"
+  ],
+  "date": [
+    "2019-11-02"
+  ],
+  "discnumber": [
+    "1"
+  ],
+  "disctotal": [
+    "2"
+  ],
+  "genre": [
+    "Electronic"
+  ],
+  "grouping": [
+    "Old Group"
+  ],
+  "title": [
+    "Song Title (Remix) é"
+  ],
+  "totaldiscs": [
+    "2"
+  ],
+  "totaltracks": [
+    "12"
+  ],
+  "tracknumber": [
+    "3"
+  ],
+  "tracktotal": [
+    "12"
+  ]
+}
