@@ -170,6 +170,10 @@ def test_the_shelf_reads_stored_rows_in_section_order(mdb, lib, monkeypatch):
     assert keys["listenbrainz"] == [f"lb-{lb}"]
     cards = {p["key"]: p for s in sections for p in s["playlists"]}
     assert cards["flow"]["track_count"] is None and cards["flow"]["owned"] is True
+    # made when it's opened, so its pictures are the albums this profile plays most
+    with mdb._get_connection() as conn:
+        album = conn.execute("SELECT album_id FROM lib2_tracks WHERE id = ?", (lib["Geyser"],)).fetchone()[0]
+    assert cards["flow"]["cover_tiles"] == [f"/api/library/v2/artwork/album/{album}?size=thumb"]
     assert cards["daily-2"]["cover_tiles"] == ["/a.jpg"] and cards["daily-2"]["owned"] is True
     assert cards["curated-release_radar"]["track_count"] == 2 and cards["curated-release_radar"]["owned"] is False
     assert cards["curated-discovery_weekly"]["track_count"] == 1
