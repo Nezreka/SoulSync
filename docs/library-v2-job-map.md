@@ -7,8 +7,9 @@ Reorganize) make the files match it. Each job does its own thing and asks the
 owner of everything else.
 
 It also shows where the code base stands: what follows the rule since the
-artist-credit work (#2153) and #2372, what this change moves over (the four
-jobs that still wrote tags or moved files themselves), and what is left.
+artist-credit work (#2153) and #2372, what this change moves over (the jobs
+that still wrote tags or moved files themselves, and the credit question's
+last steps outside its kernel), and what is left.
 
 ## The map
 
@@ -64,6 +65,8 @@ flowchart LR
 
     subgraph K["Kernels: one question, one function"]
         DC["✅ decide_credit · #2153"]:::done
+        RL["🟣 release_lead<br/>the first-listed chain"]:::thispr
+        CK["🟣 credit_knowledge<br/>act · artist · name"]:::thispr
         NK["🔷 artist_name_key · #2372"]:::prev
         SD["🟣 retag.stored_differences<br/>does a file differ from the library?"]:::thispr
         RN["🟣 release_numbering<br/>where does the release place a track?"]:::thispr
@@ -89,6 +92,8 @@ flowchart LR
     end
 
     SA --> CF & DC
+    RL --> DC
+    RL & DC -.-> CK
     RR --> TS & NK
     TNR --> RN
     RN --> TL
@@ -274,6 +279,8 @@ copy that went had already drifted:
 | same credit, spelling aside? | 2 copies: Re-tag's and Artist Merge Review's | one transliterated with unidecode (王菲 and 王非 became one credit), the other did not |
 | a Various Artists credit? | hand lists in the path planner, the VA guard, the repair worker | each list knew other spellings: the repair worker's had no "VA" or "V.A.", the path planner's no "Various Artist" or "Diverse Interpreten" |
 | is this album locked? | own SQL in the release repair and release kind, no question at all in two heals | a locked album got new credits behind the user's back |
+| who leads this release credit? (this PR) | the first-listed chain in `collab_artist`, beside the kernel | nothing yet: moved as it was, the credit scan shows 0 changed answers. It is where the next fix lands once (`release_lead`) |
+| what does the library know about this name? (this PR) | a lookup lambda per caller (8 callers) | a caller could hand the kernel "has an id" where it meant "has a release on disk"; now `credit_knowledge` |
 
 What one kernel buys:
 
@@ -405,7 +412,7 @@ What changes for users, job by job:
   the files follow through Re-tag and Reorganize. Its MusicBrainz answer is
   stored, so a monthly run does not look every song up again.
 
-Left: Album Tag Consistency's split findings (#2072) still write the
+Left, files: Album Tag Consistency's split findings (#2072) still write the
 majority's album tags into the files of a release the library holds as
 several albums, so a media server shows one album. Re-tag cannot do that
 while the library says several albums; the change is to settle which
@@ -413,3 +420,11 @@ release they are in the library (merging is not it: the two Major Lazer
 "Extended" albums on the dev data are two editions with different
 tracklists, and a merge made one album of 24 tracks). Untagged Downloads
 writes tags into files outside the library (staging), which is right.
+Two writers came with 3.7.2: the edition switch writes the pinned release
+into the files with its own field set (`edition_retag`), and the loudness
+worker writes the ReplayGain it measured itself as well as through Re-tag.
+
+Left, credits: the list steps' own separator grammar, the Artist Merge
+Review's `_same_act`, #2420's placeholder split and the Øneheart / Above &
+Beyond pull (data-flow doc, "Existing migration boundary"). Each changes
+answers, so each waits for a decision with the credit scan's numbers.

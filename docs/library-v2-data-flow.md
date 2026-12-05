@@ -203,6 +203,9 @@ search for the kernel. The ones that exist:
 | Question | Kernel |
 |---|---|
 | is this artist string one act or several? | `core/matching/artist_credit.decide_credit` |
+| who leads a release credited to this string (its folder, its album artist tag, whose album it is)? | `core/matching/artist_credit.release_lead` (the import calls it `collab_artist.collab_primary`) |
+| what does the library know about a name: an act, an artist, any row? | `core/library2/artist_lookup.credit_knowledge` |
+| did a provider identify this artist row? (SQL) | `core/library2/artist_lookup.identified_sql` |
 | every name a credit could hold (for comparing) | `core/matching/artist_credit.split_names` |
 | what credits does the library hold for a track? | `core/matching/artist_credit.stored_track_credits` |
 | are these the same artist name? | `core/text/normalize.artist_name_key` (the stored `lib2_artists.name_key`) |
@@ -298,6 +301,13 @@ jobs already comply. These still write tags on their own:
   are in the library is its own change
 - Untagged Downloads: right for files outside the library (staging); a
   library file belongs to Re-tag
+- the edition switch (`core/library2/edition_retag.py`, 3.7.2): writes the
+  pinned release's ids, numbers, date, label and barcode with
+  `write_tag_fields` after its own preview. The catalogue already holds the
+  pinned edition, so Re-tag could write them
+- the loudness worker writes the ReplayGain it measured
+  (`loudness_worker.write_stored`) on its own as well as through Re-tag; one
+  codec, two writers
 
 Path Mismatch is Reorganize's own finding and stays its writer. Track Number
 Repair, Album Release Year, MBID Mismatch, Album Tag Consistency (one album)
@@ -306,29 +316,34 @@ Reorganize since the follow-up to #2372; Fix Unknown Artists, the BPM apply,
 AcoustID mismatch "retag" and the release repair (#2142) since #2372. The map
 of who calls whom is in [library-v2-job-map.md](library-v2-job-map.md).
 
-The credit question ("whose credit is this, who leads it") is not one kernel
-yet either. These answer it on their own, before or beside
-`decide_credit`, and are what a reviewer's large scan keeps finding: a
-kernel fix that one of them overrules.
+The credit question ("whose credit is this, who leads it") has one kernel
+module now: the first-listed chain (album list, the identified-whole guard,
+the track's first artist, then `decide_credit`) is `release_lead`, and every
+caller asks the library through one `credit_knowledge` (before, each built its
+own lookups). Moving them changed no answer: the dev-vs-branch scan over 61k
+real names, 149k built ones and 85k provider lists shows 0 differences. What
+still answers the question its own way, each one a change of answers that
+needs a decision, measured by the same scan:
 
-- `core/imports/collab_artist.py`: a second grammar (`_SEPARATOR_RE`, a
-  prefix regex of its own), and the first-listed rule's steps before the
-  kernel: `first_listed_artist` (the provider's album list taken by
-  position, not as evidence), `listed_primary_of` (a credit that starts
-  with a listed name plus a separator), and the identified-whole guard in
-  `collab_primary`. They should become what they are: the album list and
-  the track's artists as `evidence` / `known`, the guard as the kernel's
-  act step, one tokenizer.
+- `release_lead`'s list steps read "a listed name, then a separator" with a
+  grammar of their own (`_LISTED_SEPARATOR_RE`): a capital "X" cuts there
+  ("Lil Nas X & Cardi B" with "Lil Nas" listed), " | ", "w/", "pres." and
+  "meets" do not. The tokenizer in its place changes no answer on the 68k
+  (credit, listed name) pairs providers gave; on built ones it keeps the
+  capital X whole and cuts after "pres.", "meets" and " | " ("Boy Meets
+  Girl" with only "Boy" listed). A listed name decided by `decide_credit`
+  instead changes 222 real ones ("Ariana Grande & The Weeknd" would stay
+  whole, `leads_a_band`)
 - `core/library2/artist_merges._same_act`: "this artist with company" read
-  by word prefix. The Artist Merge Review asks it; whose a credit line is,
-  is the kernel's (the release repair compares by `_same_name` only).
-- The library lookups are lambdas each caller builds. One evidence object
-  the kernel gets from the catalogue would stop a caller from handing over
-  another meaning of "artist" or "act".
+  by word prefix. The Artist Merge Review asks it; the release repair
+  compares by `_same_name` only
+- `core/library2/completeness._split_placeholder_credit` (#2420): Deezer's
+  placeholder artist named after the whole line is cut at commas and " & "
+  by its own regex, when the album's artist leads the line
 - Two kernel rules that still pull against each other, which only data can
   settle: a known piece cuts an identified whole name ("Øneheart, Malek",
-  e7923c21e), while an identified whole name stays whole against a known
-  piece in the first-listed guard ("Above & Beyond", #2131).
+  e7923c21e, Split Artists), while an identified whole name stays whole
+  against a known piece in `release_lead`'s guard ("Above & Beyond", #2131)
 
 A change to any of these needs the large dev-vs-branch name scan, not only
 the corpus: the corpus holds the cases someone reported, the scan finds the
