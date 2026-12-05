@@ -27,7 +27,8 @@ from core.imports.context import (
     is_real_provider_album_id,
     normalize_import_context,
 )
-from core.imports.collab_artist import collab_primary, library_has_artist, library_has_identified_artist, library_has_name
+from core.imports.collab_artist import collab_primary
+from core.library2.artist_lookup import credit_knowledge
 from core.imports.compilation import VARIOUS_ARTIST_NAMES
 from core.imports.library_names import library_names, swap_credit, swap_names
 from core.metadata.artist_resolution import resolve_track_artists
@@ -2935,8 +2936,7 @@ def extract_source_metadata(context: dict, artist: dict, album_info: dict) -> di
         primary = collab_primary(
             raw_album_artist, context_artists, _track_artists,
             known_names=[n for n in (artist_dict.get("name"), *(all_artists or [])) if n],
-            library_has=library_has_artist, library_knows=library_has_identified_artist,
-            library_names=library_has_name)
+            **credit_knowledge())
         if primary:
             raw_album_artist = primary
         elif len(context_artists) == 1 and ("," in raw_album_artist or " & " in raw_album_artist):

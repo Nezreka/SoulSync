@@ -4576,7 +4576,7 @@ class RepairWorker:
         """the first name in ``combined`` that is one artist (kept whole by
         the user, or identified in the library) but that ``parts`` breaks
         up. '' when the split leaves every such name whole (#2150)."""
-        from core.imports.collab_artist import library_has_identified_artist
+        from core.library2.artist_lookup import credit_knowledge
         from core.matching.artist_credit import known_act_keys, name_key as _key, split_names
 
         keys = known_act_keys(self._config_manager)
@@ -4585,6 +4585,7 @@ class RepairWorker:
             conn = self.db._get_connection()
 
             whole = _key(combined)
+            is_act = credit_knowledge(conn)["is_act"]
 
             def _known(name):
                 if _key(name) in keys:
@@ -4592,7 +4593,7 @@ class RepairWorker:
                 # the combined artist's own row vouches for nothing: its id may
                 # be one it picked up by name ("Øneheart, Malek"), and the scan
                 # already weighed it (the album's artist inside the name wins)
-                return _key(name) != whole and library_has_identified_artist(name, conn=conn)
+                return _key(name) != whole and is_act(name)
 
             have = {_key(p) for p in parts}
             for name in split_names(combined, known=_known):
