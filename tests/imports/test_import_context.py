@@ -394,3 +394,94 @@ def test_cover_art_tolerates_junk_entries():
 
     assert _fetchable_album_image_url(None) == ""
     assert _fetchable_album_image_url([None, {}, {"url": ""}]) == ""
+
+
+# A selected release arrives with one album context and, per track, a search
+# result that still names that track's own single or original album.
+# ``_is_explicit_album_download`` is the flag the download pipeline sets when
+# the user picked the release (core/downloads/candidates.py).
+
+
+def _selected_release_track(release_name, search_album, title, number, artist, album_type, total_tracks, source="deezer"):
+    return {
+        "source": source,
+        "is_album_download": True,
+        "artist": {"name": artist},
+        "album": {
+            "name": release_name,
+            "album_type": album_type,
+            "total_tracks": total_tracks,
+        },
+        "track_info": {
+            "name": title,
+            "track_number": number,
+            "artists": [{"name": artist}],
+            "_is_explicit_album_download": True,
+        },
+        "original_search_result": {
+            "title": title,
+            "artist": artist,
+            "album": search_album,
+            "clean_album": search_album,
+            "clean_title": title,
+            "track_number": number,
+        },
+    }
+
+
+def test_selected_release_tracks_keep_one_album_name_and_their_positions():
+    """Two tracks of one EP, each search result naming its own single, stay
+    on the EP. A compilation does the same when the track artists differ."""
+    first, second = (
+        _selected_release_track("Mirror", "Mirror - Single", "Glass", 2, "Makeup and Vanity Set", "ep", 4),
+        _selected_release_track("Mirror", "Vanity - Single", "Chrome", 4, "Makeup and Vanity Set", "ep", 4),
+    )
+
+    first_info = build_import_album_info(first)
+    second_info = build_import_album_info(second)
+
+    assert first_info["album_name"] == "Mirror"
+    assert second_info["album_name"] == "Mirror"
+    assert first_info["track_number"] == 2
+    assert second_info["track_number"] == 4
+
+    comp_a = _selected_release_track("Chronicle", "Cosmo's Factory", "Travelin' Band", 3, "Creedence Clearwater Revival", "compilation", 20)
+    comp_b = _selected_release_track("Chronicle", "Green River", "Bad Moon Rising", 7, "John Fogerty", "compilation", 20)
+    assert build_import_album_info(comp_a)["album_name"] == "Chronicle"
+    assert build_import_album_info(comp_b)["album_name"] == "Chronicle"
+    assert build_import_album_info(comp_a)["track_number"] == 3
+    assert build_import_album_info(comp_b)["track_number"] == 7
+
+
+def test_single_and_placeholder_release_keep_the_search_album():
+    """A standalone single, and a release context that only holds the
+    placeholder, still take a usable album off the search result."""
+    single = _selected_release_track("Context Single", "Usable Single", "Only Song", 1, "Artist One", "single", 1)
+    assert build_import_album_info(single)["album_name"] == "Usable Single"
+
+    placeholder = _selected_release_track("Unknown Album", "Usable Album", "Song", 1, "Artist One", "ep", 4)
+    assert build_import_album_info(placeholder)["album_name"] == "Usable Album"
+
+
+def test_spotify_ep_labeled_single_keeps_the_selected_release():
+    """Spotify has no EP label, so a multi-track EP arrives as
+    album_type 'single'. Both tracks stay on the release the user
+    selected instead of splitting onto each search result's single."""
+    first, second = (
+        _selected_release_track(
+            "Mirror", "Mirror - Single", "Glass", 2,
+            "Makeup and Vanity Set", "single", 5, source="spotify",
+        ),
+        _selected_release_track(
+            "Mirror", "Vanity - Single", "Chrome", 4,
+            "Makeup and Vanity Set", "single", 5, source="spotify",
+        ),
+    )
+
+    first_info = build_import_album_info(first)
+    second_info = build_import_album_info(second)
+
+    assert first_info["album_name"] == "Mirror"
+    assert second_info["album_name"] == "Mirror"
+    assert first_info["track_number"] == 2
+    assert second_info["track_number"] == 4
