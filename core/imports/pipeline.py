@@ -1583,13 +1583,27 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
             config_manager.get('post_processing.audio_completeness_check', False))
         _skip_audio = (not _audio_guard_enabled) or _should_skip_quarantine_check(context, 'silence')
         audio_reason = None if _skip_audio else detect_broken_audio(file_path)
-        if not _skip_audio and not audio_reason:
+        _lossless_enabled = _resolve_context_quality_profile(context).get(
+            'lossless_verify',
+            config_manager.get('post_processing.lossless_check', True)) is not False
+        if not _skip_audio and not audio_reason and _lossless_enabled:
             # the same opt-in look inside the file: a lossless file cut from a
             # lossy one (core/imports/lossless_check.py). nothing checked the
             # quality a file CLAIMED against what is in it, so a FLAC made from
             # a 128 kbps MP3 met a lossless target and counted as an upgrade.
-            from core.imports.lossless_check import detect_lossy_transcode
-            audio_reason = detect_lossy_transcode(file_path)
+            # it has its own switch under deep verify (#2444)
+            from core.imports.lossless_check import detect_lossy_transcode, is_official_store
+            transcode_reason = detect_lossy_transcode(file_path)
+            _source = context.get('_download_username')
+            if transcode_reason and is_official_store(_source):
+                # the label's own file through the store: a dark master, not a
+                # rip. throwing it out swapped a tidal flac for a soulseek mp3
+                # (#2444), so it's kept and the doubt goes in the log
+                logger.warning(f"[AudioGuard] Kept {_basename} from {_source} despite the lossless check "
+                               f"(official store, the release as delivered): {transcode_reason}")
+                context['_lossless_doubt'] = transcode_reason
+            else:
+                audio_reason = transcode_reason
         if audio_reason:
             logger.error(f"[AudioGuard] Rejected {_basename}: {audio_reason}")
             context['_silence_rejected'] = True

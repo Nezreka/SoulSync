@@ -1269,6 +1269,21 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
               onChange={(event) => editExtras({ deepVerify: event.target.checked })}
             />
           </Row>
+          {extras.deepVerify && (
+            <Row
+              sub
+              label="Also check lossless files are really lossless"
+              htmlFor="lossless-transcode-check"
+              help="Turns away a FLAC made from a low-bitrate MP3 or AAC. Off keeps the checks for previews and silence."
+              more="Three parts of each song are measured, and a file is only turned away when every part shows the cut an MP3 encoder makes. A file from Tidal, Qobuz, Deezer or Amazon is never turned away for this: it is the release as the label delivered it, and the next candidate is often an MP3. It is kept and the doubt is written to the log."
+            >
+              <Switch
+                id="lossless-transcode-check"
+                checked={extras.losslessVerify}
+                onChange={(event) => editExtras({ losslessVerify: event.target.checked })}
+              />
+            </Row>
+          )}
           <Row
             label={
               <>

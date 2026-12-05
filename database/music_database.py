@@ -16420,6 +16420,8 @@ class MusicDatabase:
             "acoustid_required": bool(row["acoustid_required"]),
             "downsample_enabled": bool(row["downsample_enabled"]),
             "deep_audio_verify": bool(row["deep_audio_verify"]),
+            # NULL (never set) is on: the lossless check rode deep verify before #2444
+            "lossless_verify": _row_value(row, "lossless_verify") is None or bool(_row_value(row, "lossless_verify")),
             "replace_lower_quality": bool(row["replace_lower_quality"]),
             "lossy_copy_enabled": bool(row["lossy_copy_enabled"]),
             "lossy_copy_codec": row["lossy_copy_codec"] or "mp3",
@@ -16454,6 +16456,8 @@ class MusicDatabase:
             "acoustid_required": 1 if profile.get("acoustid_required") else 0,
             "downsample_enabled": 1 if profile.get("downsample_enabled") else 0,
             "deep_audio_verify": 1 if profile.get("deep_audio_verify") else 0,
+            # absent keeps it on (an older page or bundle never sends it)
+            "lossless_verify": 0 if profile.get("lossless_verify") is False else 1,
             "replace_lower_quality": 1 if profile.get("replace_lower_quality") else 0,
             "lossy_copy_enabled": 1 if profile.get("lossy_copy_enabled") else 0,
             "lossy_copy_codec": str(profile.get("lossy_copy_codec") or "mp3"),
@@ -16493,6 +16497,8 @@ class MusicDatabase:
                 for col in self._QUALITY_PROFILE_BOOL_COLUMNS:
                     if col in profile:
                         profile[col] = bool(profile[col])
+                # never set is on (#2444), not the falsy NULL
+                profile["lossless_verify"] = profile.get("lossless_verify") is None or bool(profile["lossless_verify"])
                 profiles.append(profile)
             return profiles
         finally:
@@ -16515,13 +16521,13 @@ class MusicDatabase:
                        (name, description, ranked_targets, fallback_enabled,
                         search_mode, rank_candidates_by_quality, upgrade_policy,
                         upgrade_cutoff_index, acoustid_required, downsample_enabled, deep_audio_verify,
-                        replace_lower_quality, lossy_copy_enabled, lossy_copy_codec,
+                        lossless_verify, replace_lower_quality, lossy_copy_enabled, lossy_copy_codec,
                         lossy_copy_bitrate, lossy_copy_delete_original, release_import_mode,
                         upgrade_whole_albums, is_default)
                    VALUES (:name, :description, :ranked_targets, :fallback_enabled,
                            :search_mode, :rank_candidates_by_quality, :upgrade_policy,
                            :upgrade_cutoff_index, :acoustid_required, :downsample_enabled, :deep_audio_verify,
-                           :replace_lower_quality, :lossy_copy_enabled, :lossy_copy_codec,
+                           :lossless_verify, :replace_lower_quality, :lossy_copy_enabled, :lossy_copy_codec,
                            :lossy_copy_bitrate, :lossy_copy_delete_original, :release_import_mode,
                            COALESCE(:upgrade_whole_albums, 0), 0)""",
                 {"name": name, "description": "Custom profile", **params},
@@ -16547,7 +16553,7 @@ class MusicDatabase:
                           search_mode=:search_mode, rank_candidates_by_quality=:rank_candidates_by_quality,
                           upgrade_policy=:upgrade_policy, upgrade_cutoff_index=:upgrade_cutoff_index,
                           acoustid_required=:acoustid_required, downsample_enabled=:downsample_enabled,
-                          deep_audio_verify=:deep_audio_verify,
+                          deep_audio_verify=:deep_audio_verify, lossless_verify=:lossless_verify,
                           replace_lower_quality=:replace_lower_quality, lossy_copy_enabled=:lossy_copy_enabled,
                           lossy_copy_codec=:lossy_copy_codec, lossy_copy_bitrate=:lossy_copy_bitrate,
                           lossy_copy_delete_original=:lossy_copy_delete_original,
@@ -16592,6 +16598,7 @@ class MusicDatabase:
             config_manager.set("acoustid.require_verified", profile["acoustid_required"])
             config_manager.set("lossy_copy.downsample_hires", profile["downsample_enabled"])
             config_manager.set("post_processing.audio_completeness_check", profile["deep_audio_verify"])
+            config_manager.set("post_processing.lossless_check", profile["lossless_verify"])
             config_manager.set("import.replace_lower_quality", profile["replace_lower_quality"])
             config_manager.set("lossy_copy.enabled", profile["lossy_copy_enabled"])
             config_manager.set("lossy_copy.codec", profile["lossy_copy_codec"])
@@ -16622,6 +16629,7 @@ class MusicDatabase:
                 "acoustid_required": 1 if config_manager.get("acoustid.require_verified", False) else 0,
                 "downsample_enabled": 1 if config_manager.get("lossy_copy.downsample_hires", False) else 0,
                 "deep_audio_verify": 1 if config_manager.get("post_processing.audio_completeness_check", False) else 0,
+                "lossless_verify": 0 if config_manager.get("post_processing.lossless_check", True) is False else 1,
                 "replace_lower_quality": 1 if config_manager.get("import.replace_lower_quality", False) else 0,
                 "lossy_copy_enabled": 1 if config_manager.get("lossy_copy.enabled", False) else 0,
                 "lossy_copy_codec": str(config_manager.get("lossy_copy.codec", "mp3") or "mp3"),
@@ -16635,6 +16643,7 @@ class MusicDatabase:
                           SET acoustid_required=:acoustid_required,
                               downsample_enabled=:downsample_enabled,
                               deep_audio_verify=:deep_audio_verify,
+                              lossless_verify=:lossless_verify,
                               replace_lower_quality=:replace_lower_quality,
                               lossy_copy_enabled=:lossy_copy_enabled,
                               lossy_copy_codec=:lossy_copy_codec,

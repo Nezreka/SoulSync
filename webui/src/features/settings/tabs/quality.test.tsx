@@ -375,6 +375,7 @@ describe('the values', () => {
       acoustid_required: false,
       downsample_enabled: false,
       deep_audio_verify: true,
+      lossless_verify: true,
       replace_lower_quality: true,
       lossy_copy_enabled: false,
       lossy_copy_codec: 'mp3',
@@ -774,5 +775,24 @@ describe('the profile cards and their menu', () => {
       'Auto-Import now uses the default profile',
       'success',
     );
+  });
+});
+
+describe('the lossless check on its own switch (#2444)', () => {
+  it('a profile saved before it existed has it on', () => {
+    const extras = extrasFrom({ ...DEFAULT }, extrasFromConfig({}));
+    expect(extras.losslessVerify).toBe(true);
+  });
+
+  it('an explicit off survives a save', () => {
+    const extras = extrasFrom({ ...DEFAULT, lossless_verify: false }, extrasFromConfig({}));
+    expect(extras.losslessVerify).toBe(false);
+    const bundle = collectBundle(ladderFrom({ ...DEFAULT }, EMPTY_LADDER), extras);
+    expect(bundle.lossless_verify).toBe(false);
+  });
+
+  it('the settings config reads off only when it says false', () => {
+    expect(extrasFromConfig({}).losslessVerify).toBe(true);
+    expect(extrasFromConfig({ post_processing: { lossless_check: false } }).losslessVerify).toBe(false);
   });
 });
