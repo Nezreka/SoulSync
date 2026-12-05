@@ -16,6 +16,8 @@ import {
   artList,
   fillEmptyTags,
   postProcessingSummary,
+  whisperLyricsLanguageOptions,
+  whisperLyricsModelOptions,
 } from './library-processing';
 
 let store: SettingsStore;
@@ -271,5 +273,50 @@ describe('Fill empty tags automatically', () => {
     act(() => store.hydrate({ metadata_enhancement: { enabled: false } }));
     cards();
     expect(select().closest('#post-processing-options')!.hasAttribute('hidden')).toBe(true);
+  });
+});
+
+describe('Whisper lyrics (#2448)', () => {
+  it('the model, language and quiet-parts rows show only while Whisper is on', () => {
+    act(() => store.hydrate({ metadata_enhancement: { whisper_lyrics_enabled: false } }));
+    cards();
+    expect(input('whisper-lyrics-model')).toBeNull();
+    expect(input('whisper-lyrics-language')).toBeNull();
+    expect(input('whisper-lyrics-vad')).toBeNull();
+  });
+
+  it('lists the downloaded models from the status, and saves the picks', async () => {
+    available = { available: true, active_model: 'small', installed_models: ['small', 'large-v3'] };
+    act(() => store.hydrate({ metadata_enhancement: { whisper_lyrics_enabled: true } }));
+    cards();
+    await waitFor(() =>
+      expect(
+        [...(input('whisper-lyrics-model') as unknown as HTMLSelectElement).options].map(
+          (o) => o.value,
+        ),
+      ).toEqual(['', 'small', 'large-v3']),
+    );
+    expect(input('whisper-lyrics-vad').checked).toBe(false);
+    fireEvent.change(input('whisper-lyrics-model'), { target: { value: 'large-v3' } });
+    fireEvent.change(input('whisper-lyrics-language'), { target: { value: 'it' } });
+    fireEvent.click(input('whisper-lyrics-vad'));
+    await waitFor(() => expect(store.hasPending()).toBe(false));
+    expect(saved()).toEqual({
+      metadata_enhancement: {
+        whisper_lyrics_model: 'large-v3',
+        whisper_lyrics_language: 'it',
+        whisper_lyrics_vad: true,
+      },
+    });
+  });
+
+  it('a saved model or language the lists lack stays shown as saved', () => {
+    expect(whisperLyricsModelOptions(['small'], 'medium').map((o) => o.label)).toEqual([
+      'Automatic (the subtitle model)',
+      'small',
+      'medium (not downloaded)',
+    ]);
+    expect(whisperLyricsLanguageOptions('ca').at(-1)).toEqual({ value: 'ca', label: 'ca' });
+    expect(whisperLyricsLanguageOptions('it').filter((o) => o.value === 'it')).toHaveLength(1);
   });
 });

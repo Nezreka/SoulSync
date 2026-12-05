@@ -19,7 +19,7 @@ def test_whisper_lrc_formatting_and_hallucination_filtering():
         # Immediate stutter duplicate within 1.5s should be dropped
         {"start": 5.0, "end": 6.0, "text": "Hello from the other side", "no_speech_prob": 0.05},
         # High no_speech_prob should be dropped
-        {"start": 10.0, "end": 12.0, "text": "ghost words", "no_speech_prob": 0.9},
+        {"start": 10.0, "end": 12.0, "text": "ghost words", "no_speech_prob": 0.9, "avg_logprob": -1.0},
         # Common YouTube/Whisper outro hallucination should be dropped
         {"start": 15.0, "end": 17.0, "text": "Thank you for watching!", "no_speech_prob": 0.1},
         # Real chorus repeat spaced > 1.5s apart must be preserved
@@ -34,6 +34,55 @@ def test_whisper_lrc_formatting_and_hallucination_filtering():
     # Boundary rounding must carry into minutes, never produce [00:60.00]
     assert WL.format_lrc_timestamp(59.999) == "[01:00.00]"
     assert WL.format_lrc_timestamp(0.0) == "[00:00.00]"
+
+
+def test_a_sung_line_whisper_is_sure_of_is_kept_2448():
+    """#2448: over a band whisper's no-speech score runs high on real singing.
+    a high score alone isn't silence; a line it was also sure of is kept"""
+    segs = [
+        {"start": 1.0, "end": 4.0, "text": "we were young and so in love", "no_speech_prob": 0.92,
+         "avg_logprob": -0.25},
+        {"start": 6.0, "end": 8.0, "text": "ghost words", "no_speech_prob": 0.92, "avg_logprob": -0.9},
+    ]
+    lines = WL.segments_to_lrc(segs).strip().splitlines()
+    assert lines[1:] == ["[00:01.00] we were young and so in love"]
+
+
+def test_songs_skip_the_speech_detector_unless_asked_2448():
+    """#2448: the video subtitle options ran silero vad, trained on talking,
+    which misses singing over music. songs leave it off by default; on, it is
+    looser than for talking. line timestamps only, language passed through"""
+    from core.video.subtitles.ai import engine as E
+    off = WL.song_transcribe_options()
+    assert off["vad_filter"] is False and "vad_parameters" not in off
+    assert off["word_timestamps"] is False and "hallucination_silence_threshold" not in off
+    assert "language" not in off
+    on = WL.song_transcribe_options(lang="it", vad=True)
+    assert on["vad_filter"] is True and on["language"] == "it"
+    assert on["vad_parameters"]["threshold"] < E.VAD_PARAMETERS["threshold"]
+    # the video side's own options are untouched
+    assert E.TRANSCRIBE_OPTIONS["vad_filter"] is True and E.TRANSCRIBE_OPTIONS["word_timestamps"] is True
+
+
+def test_the_transcribe_call_follows_the_vad_setting_2448(tmp_path, monkeypatch):
+    from core.video.subtitles.ai import engine as E
+    seen = []
+
+    class _Model:
+        def transcribe(self, path, **opts):
+            seen.append(opts)
+            seg = type("S", (), {"start": 0.5, "end": 2.0, "text": "la la la love",
+                                 "avg_logprob": -0.2, "no_speech_prob": 0.9, "compression_ratio": 1.2})
+            return iter([seg]), None
+    monkeypatch.setattr(E, "load_model", lambda *a, **k: (_Model(), "cpu"))
+    monkeypatch.setattr(WL, "_extract_mono_wav", lambda *a, **k: None)
+    lrc = WL._run_transcribe("x.flac", str(tmp_path / "x.wav"), str(tmp_path), device="auto", lang="",
+                             background=False, cancel_check=None)
+    assert seen[-1]["vad_filter"] is False
+    assert "[00:00.50] la la la love" in lrc
+    WL._run_transcribe("x.flac", str(tmp_path / "x.wav"), str(tmp_path), device="auto", lang="fr",
+                       background=False, cancel_check=None, vad=True)
+    assert seen[-1]["vad_filter"] is True and seen[-1]["language"] == "fr"
 
 
 def test_whisper_default_config_import_and_lock_check(tmp_path, monkeypatch):

@@ -110,6 +110,7 @@ export const WHISPER_ORDER = [
   'small',
   'medium',
   'large-v3-turbo',
+  'large-v3',
   'distil-large-v3',
 ];
 

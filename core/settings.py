@@ -1008,6 +1008,9 @@ class ConfigManager:
                 "whisper_lyrics_enabled": False,
                 "whisper_lyrics_model": "",
                 "whisper_lyrics_language": "",
+                # skip quiet parts with a speech detector first: off, it
+                # misses singing over music (#2448)
+                "whisper_lyrics_vad": False,
                 "post_process_order": ["musicbrainz", "deezer", "audiodb", "tidal", "qobuz", "lastfm", "genius"],
                 # Ordered preferred cover-art sources (empty = use the
                 # download's own art, i.e. today's behavior). Resolved + walked
