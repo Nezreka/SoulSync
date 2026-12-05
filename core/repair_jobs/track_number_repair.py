@@ -19,6 +19,9 @@ gets the number"), hands the track's files to Re-tag's writer for the number
 fields and, with Reorganize files on, the album to the Reorganize queue
 (``follow.follow_approved``). A file whose number is behind a library that is
 already right is the same finding: there is nothing to heal, the files follow.
+
+The rule this job follows, and a new one has to: docs/library-v2-data-flow.md
+(its checklist at the end) and docs/library-v2-job-map.md.
 """
 
 from __future__ import annotations

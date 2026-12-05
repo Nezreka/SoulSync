@@ -4109,6 +4109,12 @@ class RepairWorker:
         it used to keep a second hardcoded tuple that silently fell behind
         (genre_cleanup / replaygain_retag findings matched Fix All's count
         but were skipped by the fix loop, so "Fixed 0 of N").
+
+        A new handler follows docs/library-v2-data-flow.md: it changes the
+        catalogue, commits, and hands the files on (``follow.follow_approved``
+        or ``_follow_tags``), never through a tag codec or a file move of its
+        own. The few that still write files are listed there under "Existing
+        migration boundary", each with the reason; it is not a pattern to copy.
         """
         return {
             'dead_file': self._fix_dead_file,

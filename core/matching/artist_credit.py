@@ -66,6 +66,12 @@ Only a sure separator cuts without evidence; nothing else is split on a
 guess: an unknown "A & B" stays one credit, which a
 later match can still split, where a wrong split leaves artists behind that
 nothing can merge reliably (P2-24).
+
+A caller asks this module (or ``artist_lookup.credit_knowledge`` for what the
+library holds) instead of splitting a credit itself; a reported case becomes a
+test in ``tests/matching/test_artist_credit_corpus.py`` and a fix of the rule
+here. Why: docs/library-v2-data-flow.md, "One question, one kernel" and
+"The rule".
 """
 
 from __future__ import annotations

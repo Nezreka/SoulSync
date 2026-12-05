@@ -8,6 +8,14 @@ instead of the legacy library.
 Cover embedding uses the lib2 artwork cache (media-server-independent, already
 resolved from the files' own embedded art or providers) instead of a
 ``thumb_url`` download.
+
+Re-tag is the projection writer for tags (docs/library-v2-data-flow.md): the
+one place a library file's tags are written from the catalogue. Jobs hand it
+files through ``write_approved`` (an approved finding) or
+``RepairWorker.request_projection`` (a live run); the few writers left
+outside it are listed in that doc under "Existing migration boundary". It
+never repairs the catalogue itself: a wrong value is a healer's to fix, then
+Re-tag writes it.
 """
 
 from __future__ import annotations

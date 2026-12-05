@@ -397,6 +397,13 @@ ones nobody has yet.
 - [ ] Is a negative answer stored, so the next run doesn't ask again?
 - [ ] Does the user's value (override, lock) still win?
 - [ ] Does a healer commit catalogue changes before delegating file work?
+- [ ] Does anything but Re-tag write a library file's tags, or anything but
+      Reorganize move one? A job hands its files on (`follow.follow_approved`
+      for an approved finding, `RepairWorker.request_projection` for a live
+      run) and finds its cases in the catalogue and the stored tag snapshots,
+      not by opening every file.
+- [ ] A new job: is it in every manifest of `core/repair_jobs/__init__.py`
+      (data basis, effects, lock scope), with the effects it really has?
 - [ ] Is the projection optional, scoped, lock-aware and retryable?
 - [ ] Is the root cause fixed in its owning layer rather than patched per caller?
       Can the rule be said in one sentence that covers the unreported cases

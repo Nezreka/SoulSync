@@ -15,6 +15,9 @@ on disk is Library Reorganize's job, which plans from the catalogue.
 
 Dry Run (default) reports a finding per track to review; with Dry Run off a
 scheduled run applies the fixes itself.
+
+The rule this job follows, and a new one has to: docs/library-v2-data-flow.md
+(its checklist at the end) and docs/library-v2-job-map.md.
 """
 
 from __future__ import annotations

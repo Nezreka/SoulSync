@@ -10,6 +10,9 @@ only (a media server's file stays where the server keeps it).
 A heal nobody approved, a job's live run, asks instead:
 ``RepairWorker.request_projection``, and Re-tag / Reorganize act by their own
 settings. Neither road has a tag codec or a file mover in the job.
+
+The rule behind it: docs/library-v2-data-flow.md; who uses which road:
+docs/library-v2-job-map.md.
 """
 
 from __future__ import annotations

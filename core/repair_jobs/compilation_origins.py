@@ -27,6 +27,9 @@ Kept narrow on purpose:
   own track list names the exact recordings; a search by song name was tried
   for #2053 and was wrong more often than right.
 - nothing is done without an approved finding. Off by default.
+
+The rule this job follows, and a new one has to: docs/library-v2-data-flow.md
+(its checklist at the end) and docs/library-v2-job-map.md.
 """
 
 from contextlib import closing

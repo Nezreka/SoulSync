@@ -1,4 +1,15 @@
-"""Repair Jobs Registry — all available maintenance jobs for the Library Worker."""
+"""Repair Jobs Registry — all available maintenance jobs for the Library Worker.
+
+Adding a job or changing what one does: read docs/library-v2-data-flow.md
+(the rule and its checklist) and docs/library-v2-job-map.md (which job owns
+what) first. In short: a job finds its cases in the ``lib2_*`` catalogue, not
+by opening files; it changes only the catalogue; tags and file names are
+written by Library Re-tag and Library Reorganize alone, reached through
+``follow.follow_approved`` (an approved finding) or
+``RepairWorker.request_projection`` (a live run). A job never calls a tag
+codec or a file mover of its own, and asks the existing kernel for a question
+(artist credits, paths, user-visible values) instead of answering it again.
+"""
 
 import importlib
 

@@ -12,6 +12,9 @@ does not know yet (scoped, the answer is stored and reused), then reports the
 files whose tags are behind the library. An approved finding, or a run with
 Dry Run off, hands those files to Re-tag's writer. The job sets no year of
 its own and writes no tag itself.
+
+The rule this job follows, and a new one has to: docs/library-v2-data-flow.md
+(its checklist at the end) and docs/library-v2-job-map.md.
 """
 
 from __future__ import annotations

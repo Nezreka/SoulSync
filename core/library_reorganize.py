@@ -12,6 +12,13 @@ file's tags, and to send every file through staging and the download
 post-processing. Neither is reached any more: a provider or a tag reader
 could disagree with the catalogue the Library page shows, and the
 preview with the move.
+
+With Re-tag it is one of the two projection writers
+(docs/library-v2-data-flow.md): the one that moves a library file to where
+the catalogue and the template put it. A job that changed where a file
+belongs queues the album
+(``reorganize_bridge.enqueue_album_reorganize``, via ``follow.follow_approved``
+or ``RepairWorker.request_projection``) instead of renaming it.
 """
 
 import errno

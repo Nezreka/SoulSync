@@ -19,6 +19,9 @@ The library is the truth, not the majority of the files:
   Settling which release they are in the library is its own change.
 
 For one album the job has no tag codec of its own.
+
+The rule this job follows, and a new one has to: docs/library-v2-data-flow.md
+(its checklist at the end) and docs/library-v2-job-map.md.
 """
 
 import json

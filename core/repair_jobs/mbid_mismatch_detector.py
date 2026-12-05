@@ -20,6 +20,9 @@ codec. Now it asks two questions of the catalogue, and the files follow it:
   with each other (the split a media server shows). An approved finding hands
   the file to Re-tag's writer for that one tag. An album the library has no
   MusicBrainz release for is left alone: matching it is enrichment's.
+
+The rule this job follows, and a new one has to: docs/library-v2-data-flow.md
+(its checklist at the end) and docs/library-v2-job-map.md.
 """
 
 from __future__ import annotations

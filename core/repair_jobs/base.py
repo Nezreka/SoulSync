@@ -573,7 +573,14 @@ class JobContext:
 
 
 class RepairJob(ABC):
-    """Abstract base class for all repair jobs."""
+    """Abstract base class for all repair jobs.
+
+    A job is a fetcher, a healer or a projection writer, never two of them
+    (docs/library-v2-data-flow.md, "Three responsibilities"): it reads and
+    heals the catalogue, and hands file work to Re-tag / Reorganize
+    (``core/repair_jobs/follow.py``). The checklist at the end of that doc is
+    the one to go through for a new job.
+    """
 
     # Subclasses MUST set these class attributes
     job_id: str = ''

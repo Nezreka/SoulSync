@@ -4,6 +4,14 @@ Read audio-file tags and write database metadata back to audio files.
 Supported formats are MP3, AIFF (.aiff and .aif), FLAC, Ogg Vorbis,
 Ogg Opus, and MP4/M4A. MP3 and AIFF files use ID3v2.4 tags.
 Reuses the same Mutagen patterns as _enhance_file_metadata in web_server.py.
+
+This is the codec, not the place that decides what goes into a library file.
+A file the library holds gets its tags from Library Re-tag
+(``core/library2/retag.py``), which reads the catalogue; a repair job or a
+healer that wants a tag written asks Re-tag (``retag.write_approved``,
+``RepairWorker.request_projection``) instead of calling these functions. See
+docs/library-v2-data-flow.md (the callers left outside Re-tag are listed
+there, each with its reason).
 """
 
 import math
