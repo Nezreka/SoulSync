@@ -53,10 +53,36 @@ def track_radio(conn, music_db: Any, seed_id: int, *, scope: Any, hide_explicit:
         merged = picked + [i for i in extra if i not in set(picked)]
         kind = "sonic" if len(picked) >= MIN_SONIC else ("artist" if merged else "none")
         picked = merged
-    picked = picked[:count]
-    info = _facts(conn, picked)
+    info = _facts(conn, picked + [seed_id])
+    # one song once: a library with the same song on two releases (an album
+    # and its deluxe, a single and the album) had both copies in the radio,
+    # and the seed's own other copy right after it
+    picked = _distinct(picked, info, skip={_song_key(info.get(seed_id))})[:count]
     tracks = [_row(i, info[i]) for i in picked if i in info]
     return {"kind": kind if tracks else "none", "seed": seed, "tracks": tracks}
+
+
+def _song_key(f: Optional[Dict[str, Any]]) -> tuple:
+    f = f or {}
+    return (" ".join(str(f.get("title") or "").casefold().split()),
+            " ".join(str(f.get("artist") or "").casefold().split()))
+
+
+def _distinct(ids: List[int], info: Dict[int, Dict[str, Any]], *, skip=()) -> List[int]:
+    """``ids`` with a song that's already there (same title and artist) left
+    out, first copy kept"""
+    seen = {k for k in skip if k and k[0]}
+    out: List[int] = []
+    for i in ids:
+        f = info.get(i)
+        if f is None:
+            continue
+        k = _song_key(f)
+        if k[0] and k in seen:
+            continue
+        seen.add(k)
+        out.append(i)
+    return out
 
 
 def adventure(conn, music_db: Any, from_id: int, to_id: int, *, scope: Any, hide_explicit: bool,
@@ -87,6 +113,11 @@ def adventure(conn, music_db: Any, from_id: int, to_id: int, *, scope: Any, hide
         if i in allowed and i not in kept:
             kept.append(i)
     info = _facts(conn, kept)
+    # one song once, the destination last: two copies of one song (an album
+    # and its deluxe) sat in the path twice
+    end = [to_id] if to_id in kept else []
+    middle = _distinct([i for i in kept if i != to_id], info, skip={_song_key(info.get(to_id))})
+    kept = middle + end
     return {"kind": "adventure", "reason": None, "tracks": [_row(i, info[i]) for i in kept if i in info]}
 
 

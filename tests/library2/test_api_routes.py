@@ -4827,6 +4827,29 @@ def test_the_songs_section_lists_owned_songs_with_catalogue_ids(api):
     assert client.get("/api/library/v2/songs?limit=501").status_code == 400
 
 
+def test_a_profile_that_hides_explicit_music_never_sees_it_listed(api, monkeypatch):
+    """the songs list, quick search and the albums list showed a kids profile
+    explicit songs the stream then refused (403): tapping one did nothing and
+    a queue stopped dead. hidden from the lists too; everyone else sees them"""
+    client, _db, ids = api
+    conn = row_conn(_db.database_path)
+    conn.execute("UPDATE lib2_albums SET explicit = 1 WHERE id = ?", (ids["views"],))
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr("core.player.sources.music.hides_explicit", lambda: False)
+    assert [s["id"] for s in client.get("/api/library/v2/songs?search=one").get_json()["songs"]] == [ids["album_track"]]
+    assert "Views" in [a["title"] for a in client.get("/api/library/v2/albums?sort=title").get_json()["albums"]]
+
+    monkeypatch.setattr("core.player.sources.music.hides_explicit", lambda: True)
+    assert client.get("/api/library/v2/songs?search=one").get_json()["songs"] == []
+    assert "Views" not in [a["title"] for a in client.get("/api/library/v2/albums?sort=title").get_json()["albums"]]
+    quick = client.get("/api/library/v2/quick-search?q=one").get_json()
+    assert ids["album_track"] not in [s["id"] for s in quick["songs"]]
+    assert ids["views"] not in [a["id"] for a in quick["albums"]]
+    assert ids["views"] not in [a["id"] for a in client.get("/api/library/v2/recent-albums").get_json()["albums"]]
+
+
+
 def test_the_artist_detail_match_writes_the_library_v2_row(api):
     """H4: the artist-detail views hand Library v2 ids to /api/library/manual-match;
     writing them into the frozen legacy tables matched a stranger's row."""

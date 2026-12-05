@@ -215,3 +215,37 @@ def test_the_adventure_route_wires_scope_and_steps(mdb, lib, monkeypatch):
     with app.test_request_context("/api/player/music/adventure?from=3"):
         resp = fn()
     assert resp[1] == 400
+
+
+def _copy(mdb, lib, title):
+    """the same song on another release (a deluxe edition)"""
+    al = _x(mdb, "INSERT INTO lib2_albums (primary_artist_id, title, year) VALUES (?, 'Punisher (Deluxe)', 2021)",
+            (lib["phoebe"],))
+    return _song(mdb, al, title, 1)
+
+
+def test_a_song_on_two_releases_is_in_the_radio_once(mdb, lib, monkeypatch):
+    kyoto2 = _copy(mdb, lib, "Kyoto")
+    order = ["Kyoto", "Garden Song", "Savior Complex", "Chinese Satellite", "Halloween",
+             "Moon Song", "ICU", "I Know The End"]
+    _sonic(monkeypatch, [lib["Kyoto"], kyoto2, *[lib[t] for t in order[1:]]])
+    titles = [t["title"] for t in _run(mdb, lib["Geyser"], hide_explicit=False)["tracks"]]
+    assert titles == order
+
+
+def test_the_seeds_other_copy_is_not_queued_after_it(mdb, lib, monkeypatch):
+    kyoto2 = _copy(mdb, lib, "Kyoto")
+    rest = ["Garden Song", "Savior Complex", "Chinese Satellite", "Halloween", "Moon Song", "ICU",
+            "I Know The End", "Nobody"]
+    _sonic(monkeypatch, [kyoto2, *[lib[t] for t in rest]])
+    titles = [t["title"] for t in _run(mdb, lib["Kyoto"], hide_explicit=False)["tracks"]]
+    assert "Kyoto" not in titles and titles == rest
+
+
+def test_an_adventure_has_each_song_once_and_ends_on_the_destination(mdb, lib, monkeypatch):
+    kyoto2 = _copy(mdb, lib, "Kyoto")
+    icu2 = _copy(mdb, lib, "ICU")
+    _path(monkeypatch, [lib["Geyser"], lib["Kyoto"], kyoto2, icu2, lib["Nobody"], lib["ICU"]])
+    out = _go(mdb, lib["Geyser"], lib["ICU"], hide_explicit=False)
+    assert [t["title"] for t in out["tracks"]] == ["Geyser", "Kyoto", "Nobody", "ICU"]
+    assert out["tracks"][-1]["track_id"] == lib["ICU"]

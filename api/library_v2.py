@@ -1736,6 +1736,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 label=request.args.get("label", ""),
                 # #2332: holiday music only | hide it
                 holiday=request.args.get("holiday", ""))
+            albums = _hidden_out(conn, albums, "album")
         for album in albums:
             _apply_artwork_urls(album, "album")
         total_pages = (total + limit - 1) // limit
@@ -1748,6 +1749,13 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 "has_prev": page > 1, "has_next": page < total_pages,
             },
         })
+
+    def _hidden_out(conn, rows: List[Dict[str, Any]], kind: str) -> List[Dict[str, Any]]:
+        """a profile that hides explicit music doesn't see it listed either
+        (core/player/playlists.shown_rows): the stream refuses it"""
+        from core.player.playlists import shown_rows
+        from core.player.sources.music import hides_explicit
+        return shown_rows(conn, rows, kind, hide_explicit=hides_explicit())
 
     def _song_payload(songs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Covers through the artwork endpoint, and the profile's Liked Songs
@@ -1788,6 +1796,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 dupes=request.args.get("dupes") == "1",
                 quality=quality if quality in ("lossless", "upgradable") else "",
                 page=page, limit=limit, profile_id=_intent_profile())
+            result["songs"] = _hidden_out(conn, result["songs"], "song")
         # opening the tab builds (or catches up) the search index in the
         # background, so it is ready by the time someone types
         from core.library2.song_search import refresh_in_background
@@ -1826,7 +1835,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         except (TypeError, ValueError):
             limit = 50
         with closing(_conn()) as conn:
-            albums = recent_albums(conn, limit)
+            albums = _hidden_out(conn, recent_albums(conn, limit), "album")
         for a in albums:
             _apply_artwork_urls(a, "album")
         return jsonify({"success": True, "albums": albums})
@@ -1851,6 +1860,8 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         with closing(_conn()) as conn:
             result = quick_search(conn, q, artists=_n("artists", 12), albums=_n("albums", 12),
                                   songs=_n("songs", 20))
+            result["songs"] = _hidden_out(conn, result["songs"], "song")
+            result["albums"] = _hidden_out(conn, result["albums"], "album")
         for a in result["artists"]:
             _apply_artwork_urls(a, "artist")
         for a in result["albums"]:
