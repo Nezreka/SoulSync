@@ -170,6 +170,11 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
              "audio": "yes" if _norm(audio_codec) in auds else "no"}
     else:
         v = stream_verdicts(video_codec, audio_codec)
+        # mp3 copied into a converted stream (an xvid .avi, mostly) can stop
+        # a tv's mp3 decoder at the first packet (the shield's did, on a guide
+        # channel); stereo aac costs next to nothing and every device plays it
+        if _norm(audio_codec) == "mp3":
+            v = {**v, "audio": "no"}
     quality = quality if quality in QUALITIES else "original"
     max_h, cap = QUALITIES[quality]
     qlabel = f"{max_h}p" if quality == "cast" else quality
