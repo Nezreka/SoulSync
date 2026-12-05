@@ -1224,14 +1224,12 @@ def _write_fields(audio, title, artist, album_artist, album, year, genre,
         # date found later out. DATE above carries the full date players read
         try:
             from core.metadata import musicbrainz_tags
-            date_str = str(date_val)
-            existing_orig = musicbrainz_tags.read_tag(audio, 'ORIGINALDATE', symbols)
-            if existing_orig and (
-                str(existing_orig)[:4] == date_str[:4] and len(date_str) > len(str(existing_orig))
-            ):
+            date_str = str(date_val).strip()
+            existing_orig = str(musicbrainz_tags.read_tag(audio, 'ORIGINALDATE', symbols) or '').strip()
+            if (existing_orig and date_str[:4].isdigit()
+                    and existing_orig[:4] == date_str[:4] and len(date_str) > len(existing_orig)):
                 musicbrainz_tags.write_tag(audio, 'ORIGINALDATE', date_str, symbols)
-                if len(date_str) >= 4 and date_str[:4].isdigit():
-                    musicbrainz_tags.write_tag(audio, 'ORIGINALYEAR', date_str[:4], symbols)
+                musicbrainz_tags.write_tag(audio, 'ORIGINALYEAR', date_str[:4], symbols)
         except Exception as exc:  # noqa: BLE001
             logger.debug("ORIGINALDATE write skipped: %s", exc)
     if genre:

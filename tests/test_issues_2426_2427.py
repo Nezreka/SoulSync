@@ -483,8 +483,10 @@ def test_an_existing_originaldate_gets_more_precise_in_the_same_year_2426(tmp_pa
     f["originaldate"] = "2020"
     f.save()
     write_tags_to_file(str(path), {"title": "T", "year": 2020, "release_date": "2020-03-14"}, embed_cover=False)
-    got = FLAC(str(path)).get("originaldate", [""])[0]
-    assert got.startswith("2020")
+    # 2020 -> 2020-03-14: the same year, more precise. startswith("2020") also
+    # passed when nothing was written at all
+    assert FLAC(str(path)).get("originaldate") == ["2020-03-14"]
+    assert FLAC(str(path)).get("originalyear") == ["2020"]
     # a different year is the real original: left alone
     f = FLAC(str(path))
     f["originaldate"] = "1975"

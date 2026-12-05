@@ -166,7 +166,7 @@ def read_at(audio: Any, symbols: Any, field: Field) -> List[str]:
         address = field.id3
         if address.startswith("TXXX:"):
             keys = _id3_user_text_keys(audio.tags, address)
-            return [str(t) for t in audio.tags[keys[0]].text] if keys else []
+            return [str(t) for t in (audio.tags[keys[0]].text or [])] if keys else []
         if address.startswith("UFID:"):
             frames = [f for f in audio.tags.getall("UFID") if f.owner == address[5:]]
             return [f.data.decode("utf-8", "replace") if isinstance(f.data, bytes) else str(f.data) for f in frames]
