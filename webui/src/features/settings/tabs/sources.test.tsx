@@ -169,6 +169,20 @@ describe('the order, read back', () => {
     expect(poolRow('tidal').textContent).toContain('Streaming service · Not tested yet');
   });
 
+  it('the torrent and usenet rows say why their test failed, not just that it did (#2453)', async () => {
+    model.load({ download_source: { mode: 'hybrid', hybrid_order: ['torrent', 'usenet'] } });
+    routes['POST /api/test-connection'] = (body) =>
+      (body as { service: string }).service === 'torrent_client'
+        ? { success: false, error: 'Torrent client missing required credentials.' }
+        : { success: false, error: 'Usenet client URL is required.' };
+    await act(() => model.testAll({ silent: true }));
+    view();
+    await act(() => model.loadChain());
+    expect(model.getState().said.torrent).toBe('Torrent client missing required credentials.');
+    expect(row('torrent').textContent).toContain('Torrent client missing required credentials.');
+    expect(row('usenet').textContent).toContain('Usenet client URL is required.');
+  });
+
   it('video and audiobooks have their own order and their own words', async () => {
     view();
     act(() => model.switchChain('video'));
@@ -551,9 +565,9 @@ describe('Test all sources', () => {
       torrent: 'ok',
     });
     expect(shell.showToast).toHaveBeenCalledWith(
-      // usenet's words are under 'usenet_client', not 'usenet', so the old
-      // page never named them here either (SETTINGS_PORT.md step 7a)
-      'Tested sources 3✓ / 1✗, connections 2✓',
+      // usenet's words are kept under its tile now, so the toast names them
+      // (#2453: they were filed under 'usenet_client' and never shown)
+      'Tested sources 3✓ / 1✗, connections 2✓ — SABnzbd refused',
       'error',
     );
   });

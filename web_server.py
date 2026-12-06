@@ -5570,6 +5570,10 @@ def test_connection_endpoint():
         service = active_server # use the actual server name for the test
 
     success, message = run_service_test(service, test_config)
+    if not success:
+        # the reason only reached the browser, so a failed test left nothing
+        # in the log to go on (#2453)
+        logger.warning(f"Connection test for {service} failed: {message}")
 
     # Update status cache immediately when test succeeds to reflect current state
     import time
@@ -5807,6 +5811,10 @@ def test_dashboard_connection_endpoint():
         service = active_server # use the actual server name for the test
 
     success, message = run_service_test(service, test_config)
+    if not success:
+        # the reason only reached the browser, so a failed test left nothing
+        # in the log to go on (#2453)
+        logger.warning(f"Connection test for {service} failed: {message}")
 
     # Update status cache immediately when test succeeds to reflect current state
     import time
