@@ -6,7 +6,7 @@
 .overlay {
   position: fixed;
   inset: 0;
-  z-index: 9000;
+  z-index: 10050;
   display: flex;
   flex-direction: column;
   background:
@@ -2539,11 +2539,11 @@ button.soundtrack:hover {
   overflow: hidden;
   opacity: 0;
   transition: opacity 1.1s ease, filter 0.6s ease;
-  filter: blur(5px) saturate(1.18) brightness(0.62);
+  filter: blur(8px) saturate(1.22) brightness(0.56);
 }
 
 .videoBackdropLive {
-  opacity: 0.44;
+  opacity: 0.42;
 }
 
 .videoBackdropSpotlight {
@@ -2554,26 +2554,41 @@ button.soundtrack:hover {
 
 .videoBackdrop :global(.dsc-backdrop-video) {
   position: absolute;
-  inset: -6%;
-  width: 112%;
-  height: 112%;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  opacity: 1;
 }
 
 .videoBackdrop :global(.dsc-backdrop-video iframe) {
-  width: 100%;
-  height: 100%;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100vw, 177.78vh);
+  height: max(100vh, 56.25vw);
   border: 0;
-  transform: scale(1.16);
+  transform: translate(-50%, -50%) scale(1.14);
+  pointer-events: none;
 }
 
 .videoScrim {
   position: absolute;
   inset: 0;
-  background: radial-gradient(
-    ellipse at center,
-    rgba(6, 9, 14, 0.32) 0%,
-    rgba(6, 9, 14, 0.78) 100%
-  );
+  background:
+    radial-gradient(
+      ellipse at center,
+      rgba(6, 9, 14, 0.28) 0%,
+      rgba(6, 9, 14, 0.72) 68%,
+      rgba(6, 9, 14, 0.94) 100%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(6, 9, 14, 0.7) 0%,
+      rgba(6, 9, 14, 0.12) 22%,
+      rgba(6, 9, 14, 0.12) 78%,
+      rgba(6, 9, 14, 0.82) 100%
+    );
   transition: opacity 0.5s ease;
 }
 
@@ -3530,12 +3545,12 @@ button.soundtrack:hover {
 
 .studioHeaderRow {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 14px;
-  width: min(940px, 100%);
-  margin: 0 auto 10px;
+  gap: 12px;
+  width: min(1180px, 96vw);
+  margin: 0 auto 12px;
   text-align: left;
 }
 
@@ -3653,6 +3668,333 @@ button.soundtrack:hover {
   border-radius: 2px;
 }
 
+/* ============================================================================
+ * 3D TiltGlassCard & Collector-Grade Stage Polish Across Every Slide
+ * ============================================================================ */
+
+.tiltGlass {
+  position: relative;
+  border-radius: 22px;
+  border: 1px solid color-mix(in srgb, var(--mood-accent, var(--accent-light)) 34%, rgba(255, 255, 255, 0.14));
+  background: linear-gradient(
+    155deg,
+    rgba(16, 20, 32, 0.72) 0%,
+    rgba(10, 13, 22, 0.84) 100%
+  );
+  backdrop-filter: blur(22px);
+  box-shadow:
+    0 22px 58px rgba(0, 0, 0, 0.52),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  transform-style: preserve-3d;
+  transition: transform 0.16s ease-out, border-color 0.25s ease, box-shadow 0.25s ease;
+  will-change: transform;
+}
+
+.tiltGlass:hover {
+  border-color: color-mix(in srgb, var(--mood-accent, var(--accent-light)) 68%, rgba(255, 255, 255, 0.22));
+  box-shadow:
+    0 28px 72px rgba(0, 0, 0, 0.62),
+    0 0 36px color-mix(in srgb, var(--mood-accent, var(--accent-light)) 24%, transparent);
+}
+
+.tiltGlassGlare {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  opacity: 0;
+  background: radial-gradient(
+    circle at var(--gx, 50%) var(--gy, 50%),
+    rgba(255, 255, 255, 0.22) 0%,
+    color-mix(in srgb, var(--mood-accent, var(--accent-light)) 16%, transparent) 26%,
+    transparent 62%
+  );
+  transition: opacity 0.22s ease;
+}
+
+.tiltGlass:hover .tiltGlassGlare {
+  opacity: 1;
+}
+
+.openingStatsStrip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 14px auto 4px;
+}
+
+.openingStatsStrip span {
+  padding: 5px 13px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(10, 14, 24, 0.55);
+  backdrop-filter: blur(12px);
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.86);
+}
+
+.stageBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, var(--mood-accent, var(--accent-light)) 52%, transparent);
+  background: color-mix(in srgb, var(--mood-accent, var(--accent-light)) 14%, rgba(8, 12, 20, 0.7));
+  color: var(--mood-accent, var(--accent-light));
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.heroGlassCard {
+  width: min(500px, 100%);
+  margin: 8px auto 18px;
+  padding: 24px 32px 22px;
+}
+
+.factGlassCard {
+  padding: 16px 22px;
+  min-width: 158px;
+}
+
+.glassCallout {
+  display: inline-block;
+  margin: 16px auto 0;
+  padding: 9px 18px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(10, 14, 24, 0.56);
+  backdrop-filter: blur(12px);
+  font-size: 0.86rem;
+  color: var(--fg-a80);
+}
+
+.headlinerCard {
+  width: min(560px, 100%);
+  margin: 10px auto 0;
+  padding: 28px 30px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.emblemShowcaseCard {
+  width: min(540px, 100%);
+  margin: 12px auto 0;
+  padding: 32px 30px 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.spectrumShell {
+  width: min(640px, 100%);
+  margin: 10px auto 0;
+  padding: 26px 28px;
+}
+
+.leaderboardShell {
+  width: min(640px, 100%);
+  margin: 14px auto 0;
+  padding: 18px 20px;
+  border-radius: 22px;
+  border: 1px solid color-mix(in srgb, var(--mood-accent, var(--accent-light)) 28%, rgba(255, 255, 255, 0.1));
+  background: rgba(10, 14, 24, 0.64);
+  backdrop-filter: blur(20px);
+  box-shadow: 0 22px 58px rgba(0, 0, 0, 0.5);
+}
+
+.monthConsole {
+  width: min(760px, 100%);
+  margin: 14px auto 0;
+  padding: 22px 20px 14px;
+  border-radius: 22px;
+  border: 1px solid color-mix(in srgb, var(--mood-accent, var(--accent-light)) 28%, rgba(255, 255, 255, 0.1));
+  background: rgba(10, 14, 24, 0.62);
+  backdrop-filter: blur(20px);
+  box-shadow: 0 22px 58px rgba(0, 0, 0, 0.48);
+}
+
+.albumTilt {
+  border-radius: 18px;
+  padding: 0;
+}
+
+.discoveryTilt {
+  border-radius: 18px;
+  padding: 0;
+}
+
+.discoveryNewPill {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--mood-accent, #14b8a6) 24%, rgba(6, 12, 16, 0.85));
+  border: 1px solid color-mix(in srgb, var(--mood-accent, #14b8a6) 60%, transparent);
+  color: var(--mood-accent, #14b8a6);
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+}
+
+.vinylTonearm {
+  position: absolute;
+  top: 8px;
+  right: 14px;
+  width: 64px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.2));
+  transform-origin: right center;
+  transform: rotate(-36deg);
+  z-index: 4;
+  pointer-events: none;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+}
+
+.flameCrest {
+  position: relative;
+  width: 92px;
+  height: 92px;
+  margin-bottom: 12px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--mood-accent, #fb923c);
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--mood-accent, #fb923c) 26%, transparent) 0%,
+    rgba(16, 8, 6, 0.75) 72%
+  );
+  border: 1.5px solid color-mix(in srgb, var(--mood-accent, #fb923c) 58%, transparent);
+}
+
+.flamePulseRing {
+  position: absolute;
+  inset: -8px;
+  border-radius: 50%;
+  border: 1.5px dashed color-mix(in srgb, var(--mood-accent, #fb923c) 55%, transparent);
+  animation: spinSlow 14s linear infinite;
+}
+
+/* ============================================================================
+ * Zero-Scroll Wide Bento Keepsake Card Studio
+ * ============================================================================ */
+
+.studioSlide {
+  max-width: 1220px;
+  width: 100%;
+  padding-top: 0;
+}
+
+.studioHeaderLeft {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.studioTitle {
+  margin: 0;
+  font-size: clamp(1.35rem, 2.2vw, 1.85rem);
+  font-weight: 800;
+  letter-spacing: -0.025em;
+}
+
+.studioWorkspace {
+  display: grid;
+  grid-template-columns: 310px 1fr;
+  gap: 18px;
+  width: min(1180px, 96vw);
+  margin: 0 auto;
+  align-items: start;
+}
+
+.studioPreviewCol {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.studioStageBox {
+  width: 300px;
+  height: min(44vh, 365px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.studioExportDock {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  padding: 12px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(10, 14, 24, 0.68);
+  backdrop-filter: blur(18px);
+}
+
+.studioBentoGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  text-align: left;
+}
+
+.studioBentoPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: rgba(10, 14, 24, 0.64);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.36);
+}
+
+.studioLayoutGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.studioPlaylistCompact :global(.playlistSave),
+.studioPlaylistCompact .playlistSave {
+  width: 100%;
+  margin: 4px 0 0;
+  padding: 10px 12px;
+  gap: 8px;
+  border-radius: 12px;
+}
+
+@media (max-width: 960px) {
+  .studioWorkspace {
+    grid-template-columns: 1fr;
+  }
+
+  .studioBentoGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .studioStageBox {
+    width: 260px;
+    height: 320px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .spotlightRing,
   .personaRing,
@@ -3660,7 +4002,8 @@ button.soundtrack:hover {
   .vinylSpinning .heroSquare,
   .pipAutoPlaying .pipFill,
   .mvLiveDot,
-  .confettiBit {
+  .confettiBit,
+  .flamePulseRing {
     animation: none;
   }
 }

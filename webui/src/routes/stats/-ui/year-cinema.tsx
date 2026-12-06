@@ -1,5 +1,14 @@
 import { useQuery } from '@tanstack/react-query';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MouseEvent,
+  type ReactNode,
+} from 'react';
 
 import { fetchBackdropVideo } from '@/routes/discover/-discover.backdrop';
 import { BackdropVideo } from '@/routes/discover/-ui/backdrop-video';
@@ -14,6 +23,48 @@ import { formatHour } from '../-year.helpers';
 import { beatPulseAt, deriveListeningPersona, summarizeClock } from '../-year.persona';
 import { drawReelFrame, reelDuration } from '../-year.video';
 import styles from './year-story.module.css';
+
+export function TiltGlassCard({
+  className,
+  children,
+  intensity = 10,
+}: {
+  className?: string;
+  children: ReactNode;
+  intensity?: number;
+}) {
+  const [tilt, setTilt] = useState({ rx: 0, ry: 0, gx: 50, gy: 50 });
+
+  const onMove = (e: MouseEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const px = (e.clientX - rect.left) / Math.max(1, rect.width);
+    const py = (e.clientY - rect.top) / Math.max(1, rect.height);
+    setTilt({
+      rx: (0.5 - py) * intensity,
+      ry: (px - 0.5) * intensity * 1.15,
+      gx: Math.round(px * 100),
+      gy: Math.round(py * 100),
+    });
+  };
+
+  const style = {
+    ['--gx' as string]: `${tilt.gx}%`,
+    ['--gy' as string]: `${tilt.gy}%`,
+    transform: `perspective(900px) rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg)`,
+  } as CSSProperties;
+
+  return (
+    <div
+      className={`${styles.tiltGlass}${className ? ` ${className}` : ''}`}
+      style={style}
+      onMouseMove={onMove}
+      onMouseLeave={() => setTilt({ rx: 0, ry: 0, gx: 50, gy: 50 })}
+    >
+      <div className={styles.tiltGlassGlare} aria-hidden="true" />
+      {children}
+    </div>
+  );
+}
 
 /**
  * Live full-bleed official Music Video backdrop for Year in Listening.
