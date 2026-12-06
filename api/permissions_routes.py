@@ -79,7 +79,7 @@ def _audit(action, target_id=None, target_name=None, detail=None):
 @bp.route("/api/permissions/catalogue", methods=["GET"])
 @admin_only
 def catalogue():
-    return jsonify(dict(P.catalogue_payload(anime=store.anime_side_on()), success=True))
+    return jsonify(dict(P.catalogue_payload(anime=store.anime_rows_live(get_database())), success=True))
 
 
 @bp.route("/api/permissions/quality-options", methods=["GET"])
@@ -217,7 +217,7 @@ def asks_used():
         video_db = get_video_db() if get_video_db is not None else None
     except Exception:  # noqa: BLE001 - the video kinds are left out below
         video_db = None
-    kinds_shown = asks.kinds_shown(store.anime_side_on())
+    kinds_shown = asks.kinds_shown(store.anime_rows_live(db))
     out = {}
     for prof in db.get_all_profiles():
         if P.is_admin_row(prof):
@@ -311,7 +311,7 @@ def my_asks():
     except Exception as exc:  # noqa: BLE001 - PermissionsUnavailable or a db that can't answer
         return _unavailable(exc)
     out = {}
-    for kind in asks.kinds_shown(store.anime_side_on()):
+    for kind in asks.kinds_shown(store.anime_rows_live(db)):
         if asks.quota_for(eff, kind) is None:
             continue
         video_db = None
