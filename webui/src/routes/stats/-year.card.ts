@@ -48,7 +48,15 @@ export const YEAR_CARD_LAYOUT_KEYS = Object.keys(YEAR_CARD_LAYOUTS) as YearCardL
 
 // ── palette ──────────────────────────────────────────────────────────────────
 
-export const YEAR_CARD_THEMES = ['midnight', 'ink', 'sunset', 'paper'] as const;
+export const YEAR_CARD_THEMES = [
+  'midnight',
+  'ink',
+  'sunset',
+  'paper',
+  'aurora',
+  'vinyl',
+  'crimson',
+] as const;
 export type YearCardTheme = (typeof YEAR_CARD_THEMES)[number];
 
 export interface YearCardPalette {
@@ -105,6 +113,36 @@ export const YEAR_CARD_PALETTES: Record<YearCardTheme, YearCardPalette> = {
     muted: 'rgba(20,21,15,0.55)',
     tile: 'rgba(20,21,15,0.08)',
     scrim: 'rgba(246,244,239,0.74)',
+  },
+  aurora: {
+    label: 'Aurora',
+    from: '#090d22',
+    to: '#1f1142',
+    accent: '#38bdf8',
+    text: '#f8fafc',
+    muted: 'rgba(226,232,240,0.62)',
+    tile: 'rgba(255,255,255,0.08)',
+    scrim: 'rgba(9,13,34,0.72)',
+  },
+  vinyl: {
+    label: 'Vinyl Gold',
+    from: '#161108',
+    to: '#2c1d0a',
+    accent: '#facc15',
+    text: '#fffbeb',
+    muted: 'rgba(254,243,199,0.62)',
+    tile: 'rgba(250,204,21,0.1)',
+    scrim: 'rgba(20,14,6,0.74)',
+  },
+  crimson: {
+    label: 'Crimson',
+    from: '#1e0810',
+    to: '#4c1026',
+    accent: '#fb7185',
+    text: '#fff1f2',
+    muted: 'rgba(255,228,230,0.62)',
+    tile: 'rgba(255,255,255,0.08)',
+    scrim: 'rgba(26,7,14,0.7)',
   },
 };
 
@@ -299,6 +337,18 @@ export function drawYearCard(
   bg.addColorStop(1, palette.to);
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
+
+  // Subtle studio radial spotlight behind the layout (skip on light paper so it stays crisp)
+  if (palette.label !== 'Paper') {
+    const glow = ctx.createRadialGradient(W * 0.78, H * 0.14, 0, W * 0.78, H * 0.14, W * 0.72);
+    glow.addColorStop(0, palette.accent);
+    glow.addColorStop(1, 'transparent');
+    ctx.save();
+    ctx.globalAlpha = 0.14;
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
 
   ctx.textBaseline = 'alphabetic';
   ctx.textAlign = 'left';

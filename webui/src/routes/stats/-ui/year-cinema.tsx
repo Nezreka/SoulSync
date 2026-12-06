@@ -1,0 +1,549 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+
+import type { YearCardModel } from '../-year.card';
+import type { ListeningPersona, PersonaCrest, SlideMood } from '../-year.persona';
+import type { YearInListening } from '../-year.types';
+import type { ReelBeatClock, ReelScene } from '../-year.video';
+
+import { prefersReducedMotion } from '../-year.animation';
+import { formatHour } from '../-year.helpers';
+import { beatPulseAt, deriveListeningPersona, summarizeClock } from '../-year.persona';
+import { drawReelFrame, reelDuration } from '../-year.video';
+import styles from './year-story.module.css';
+
+/**
+ * Live ambient beat-reactive canvas backdrop behind the Year in Listening story.
+ *
+ * Reads the active slide's mood colors and, when a soundtrack is playing,
+ * pulses gently to the song's BPM using `audio.currentTime` (never attaching
+ * Web Audio nodes to the shared player element so playback is never disrupted).
+ */
+export function YearAmbientCanvas({
+  mood,
+  playing,
+  bpm,
+  audioElement,
+}: {
+  mood: SlideMood;
+  playing: boolean;
+  bpm?: number | null;
+  audioElement: () => HTMLAudioElement | null;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const moodRef = useRef(mood);
+  const playingRef = useRef(playing);
+  const bpmRef = useRef(bpm);
+  moodRef.current = mood;
+  playingRef.current = playing;
+  bpmRef.current = bpm;
+
+  useEffect(() => {
+    if (prefersReducedMotion()) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    let ctx: CanvasRenderingContext2D | null = null;
+    try {
+      ctx = canvas.getContext('2d');
+    } catch {
+      return;
+    }
+    if (!ctx) return;
+
+    let raf = 0;
+    let width = 0;
+    let height = 0;
+
+    const resize = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      width = window.innerWidth || 1280;
+      height = window.innerHeight || 720;
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+      ctx!.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    resize();
+    window.addEventListener('resize', resize);
+
+    const draw = (now: number) => {
+      const sec = now / 1000;
+      const m = moodRef.current;
+      const audio = audioElement();
+      const beatTime = playingRef.current && audio && !audio.paused ? audio.currentTime : sec;
+      const pulse = playingRef.current ? beatPulseAt(beatTime, bpmRef.current ?? 118) : 0.15;
+
+      ctx!.clearRect(0, 0, width, height);
+
+      // Floating bokeh dust particles
+      ctx!.save();
+      for (let i = 0; i < 26; i++) {
+        const seed = i * 137.508;
+        const x =
+          ((Math.sin(seed) * 0.5 + 0.5) * width + Math.sin(sec * 0.35 + i) * 32 + width) % width;
+        const speed = 10 + (i % 5) * 5;
+        const y = height - ((sec * speed + i * 79) % (height + 40)) + 20;
+        const r = 1.6 + (i % 4) * 1.1 + pulse * 0.8;
+        ctx!.fillStyle = i % 3 === 0 ? m.secondary : i % 2 === 0 ? m.accent : m.tertiary;
+        ctx!.globalAlpha = 0.08 + (i % 3) * 0.04 + pulse * 0.06;
+        ctx!.beginPath();
+        ctx!.arc(x, y, r, 0, Math.PI * 2);
+        ctx!.fill();
+      }
+
+      // Subtle beat-reactive concentric studio rings behind the stage center
+      const cx = width / 2;
+      const cy = height * 0.46;
+      const baseR = Math.min(width, height) * 0.28;
+      ctx!.strokeStyle = m.accent;
+      for (let i = 0; i < 3; i++) {
+        ctx!.lineWidth = 1.2 - i * 0.25;
+        ctx!.globalAlpha = 0.045 + pulse * (0.06 - i * 0.015);
+        ctx!.beginPath();
+        ctx!.arc(
+          cx,
+          cy,
+          baseR + i * 74 + pulse * (16 + i * 8),
+          sec * (0.18 + i * 0.07) + i,
+          sec * (0.18 + i * 0.07) + i + Math.PI * 1.4,
+        );
+        ctx!.stroke();
+      }
+
+      // Faint rhythmic horizon wave along the bottom
+      if (playingRef.current) {
+        ctx!.strokeStyle = m.accent;
+        ctx!.lineWidth = 1.5;
+        ctx!.globalAlpha = 0.14 + pulse * 0.16;
+        ctx!.beginPath();
+        const step = Math.max(12, Math.floor(width / 80));
+        const baseY = height - 64;
+        for (let x = 0; x <= width; x += step) {
+          const norm = x / width;
+          const env = Math.sin(norm * Math.PI);
+          const amp = (6 + pulse * 18) * env;
+          const y = baseY + Math.sin(norm * 14 + sec * 4.2) * amp * Math.cos(norm * 5 - sec * 2.1);
+          if (x === 0) ctx!.moveTo(x, y);
+          else ctx!.lineTo(x, y);
+        }
+        ctx!.stroke();
+      }
+      ctx!.restore();
+
+      raf = requestAnimationFrame(draw);
+    };
+
+    raf = requestAnimationFrame(draw);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', resize);
+    };
+  }, [audioElement]);
+
+  return <canvas ref={canvasRef} className={styles.ambientCanvas} aria-hidden="true" />;
+}
+
+/** 24-hour radial polar Sound Clock + daypart energy breakdown. */
+export function SoundClockSlide({ year }: { year: YearInListening }) {
+  const clock = useMemo(
+    () => summarizeClock(year.hours, year.weekdays, year.top_hour?.hour),
+    [year.hours, year.weekdays, year.top_hour?.hour],
+  );
+  const [hoveredHour, setHoveredHour] = useState<number | null>(null);
+  const focusedHour = hoveredHour ?? clock.peakHour;
+  const focusedLabel = formatHour(focusedHour);
+  const focusedPlays = focusedHour !== null ? clock.hours[focusedHour] : 0;
+  const peakLabel = formatHour(clock.peakHour);
+
+  const size = 290;
+  const cx = size / 2;
+  const cy = size / 2;
+  const innerR = 54;
+  const maxBar = 72;
+
+  return (
+    <div className={styles.slide}>
+      <p className={styles.kicker}>When you listened</p>
+      {peakLabel ? (
+        <h2 className={styles.heroSmall}>Around {peakLabel}</h2>
+      ) : (
+        <h2 className={styles.heroSmall}>Your 24-hour rhythm</h2>
+      )}
+      <p className={styles.lede}>
+        More than any other hour, that&apos;s when you pressed play.
+        {clock.peakDayName ? ` ${clock.peakDayName}s were your loudest days.` : ''}
+      </p>
+
+      <div className={styles.clockWrap}>
+        <svg
+          className={styles.clockSvg}
+          viewBox={`0 0 ${size} ${size}`}
+          role="img"
+          aria-label={`24-hour listening clock peaking around ${peakLabel ?? 'your favorite hour'}`}
+        >
+          <circle cx={cx} cy={cy} r={innerR + maxBar + 8} className={styles.clockTrackRing} />
+          <circle cx={cx} cy={cy} r={innerR} className={styles.clockInnerRing} />
+
+          {clock.hours.map((count, h) => {
+            const angle = (h / 24) * Math.PI * 2 - Math.PI / 2;
+            const frac = clock.maxHourPlays > 0 ? count / clock.maxHourPlays : 0;
+            const len = count > 0 ? 10 + frac * (maxBar - 10) : 5;
+            const x1 = cx + Math.cos(angle) * (innerR + 4);
+            const y1 = cy + Math.sin(angle) * (innerR + 4);
+            const x2 = cx + Math.cos(angle) * (innerR + 4 + len);
+            const y2 = cy + Math.sin(angle) * (innerR + 4 + len);
+            const isPeak = h === clock.peakHour;
+            const isActive = h === focusedHour;
+            return (
+              <line
+                key={h}
+                x1={x1}
+                y1={y1}
+                x2={x2}
+                y2={y2}
+                className={`${styles.clockRay} ${isPeak ? styles.clockRayPeak : ''} ${isActive ? styles.clockRayActive : ''}`}
+                onMouseEnter={() => setHoveredHour(h)}
+                onMouseLeave={() => setHoveredHour(null)}
+              >
+                <title>
+                  {formatHour(h)}: {count.toLocaleString()} plays
+                </title>
+              </line>
+            );
+          })}
+
+          <text x={cx} y={18} textAnchor="middle" className={styles.clockTick}>
+            12a
+          </text>
+          <text x={size - 16} y={cy + 4} textAnchor="middle" className={styles.clockTick}>
+            6a
+          </text>
+          <text x={cx} y={size - 8} textAnchor="middle" className={styles.clockTick}>
+            12p
+          </text>
+          <text x={18} y={cy + 4} textAnchor="middle" className={styles.clockTick}>
+            6p
+          </text>
+
+          <text x={cx} y={cy - 4} textAnchor="middle" className={styles.clockCenterTime}>
+            {focusedLabel ?? '--'}
+          </text>
+          <text x={cx} y={cy + 16} textAnchor="middle" className={styles.clockCenterPlays}>
+            {focusedPlays > 0 ? `${focusedPlays.toLocaleString()} plays` : 'quiet'}
+          </text>
+        </svg>
+
+        <div className={styles.clockMeta}>
+          {clock.dayparts.map((part) => (
+            <div key={part.label} className={styles.daypartCard}>
+              <span className={styles.daypartValue}>{part.share}%</span>
+              <span className={styles.daypartLabel}>{part.label}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CrestGlyph({ crest }: { crest: PersonaCrest }) {
+  switch (crest) {
+    case 'moon':
+      return (
+        <svg viewBox="0 0 64 64" className={styles.crestSvg} aria-hidden="true">
+          <path
+            d="M42 38a18 18 0 0 1-22-22 18 18 0 1 0 22 22Z"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="3"
+            strokeLinejoin="round"
+          />
+          <circle cx="44" cy="18" r="2.5" fill="currentColor" />
+          <circle cx="51" cy="26" r="1.8" fill="currentColor" />
+        </svg>
+      );
+    case 'flame':
+      return (
+        <svg viewBox="0 0 64 64" className={styles.crestSvg} aria-hidden="true">
+          <path
+            d="M33 10c4 9 13 13 13 25a14 14 0 1 1-28 0c0-7 4-13 8-17 0 5 3 7 5 7-1-6 0-11 2-15Z"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="3"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case 'vinyl':
+      return (
+        <svg viewBox="0 0 64 64" className={styles.crestSvg} aria-hidden="true">
+          <circle cx="32" cy="32" r="22" fill="none" stroke="currentColor" strokeWidth="3" />
+          <circle
+            cx="32"
+            cy="32"
+            r="13"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeDasharray="6 4"
+          />
+          <circle cx="32" cy="32" r="5" fill="currentColor" />
+        </svg>
+      );
+    case 'compass':
+      return (
+        <svg viewBox="0 0 64 64" className={styles.crestSvg} aria-hidden="true">
+          <circle cx="32" cy="32" r="22" fill="none" stroke="currentColor" strokeWidth="3" />
+          <polygon
+            points="32,16 38,32 32,48 26,32"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.5"
+          />
+          <circle cx="32" cy="32" r="3" fill="currentColor" />
+        </svg>
+      );
+    case 'prism':
+      return (
+        <svg viewBox="0 0 64 64" className={styles.crestSvg} aria-hidden="true">
+          <polygon
+            points="32,12 52,48 12,48"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="3"
+            strokeLinejoin="round"
+          />
+          <line
+            x1="32"
+            y1="12"
+            x2="32"
+            y2="48"
+            stroke="currentColor"
+            strokeWidth="2"
+            opacity="0.6"
+          />
+        </svg>
+      );
+    case 'sun':
+      return (
+        <svg viewBox="0 0 64 64" className={styles.crestSvg} aria-hidden="true">
+          <circle cx="32" cy="32" r="11" fill="none" stroke="currentColor" strokeWidth="3" />
+          {[0, 45, 90, 135, 180, 225, 270, 315].map((deg) => (
+            <line
+              key={deg}
+              x1="32"
+              y1="10"
+              x2="32"
+              y2="16"
+              stroke="currentColor"
+              strokeWidth="3"
+              strokeLinecap="round"
+              transform={`rotate(${deg} 32 32)`}
+            />
+          ))}
+        </svg>
+      );
+    case 'stack':
+      return (
+        <svg viewBox="0 0 64 64" className={styles.crestSvg} aria-hidden="true">
+          <polygon
+            points="32,14 52,24 32,34 12,24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.8"
+          />
+          <polyline
+            points="12,33 32,43 52,33"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.8"
+          />
+          <polyline
+            points="12,42 32,52 52,42"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.8"
+          />
+        </svg>
+      );
+    default:
+      return (
+        <svg viewBox="0 0 64 64" className={styles.crestSvg} aria-hidden="true">
+          <polyline
+            points="10,34 20,34 26,18 33,46 40,26 45,34 54,34"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="3.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+  }
+}
+
+/** Your Listening DNA / Archetype reveal slide. */
+export function PersonaSlide({ year }: { year: YearInListening }) {
+  const persona: ListeningPersona = useMemo(() => deriveListeningPersona(year), [year]);
+  return (
+    <div className={styles.slide}>
+      <p className={styles.kicker}>Your listening DNA</p>
+      <div
+        className={styles.personaCrest}
+        style={{
+          ['--persona-accent' as string]: persona.accent,
+          ['--persona-secondary' as string]: persona.secondary,
+        }}
+      >
+        <span className={styles.personaRing} aria-hidden="true" />
+        <CrestGlyph crest={persona.crest} />
+      </div>
+      <h2 className={styles.heroSmall}>{persona.title}</h2>
+      <p className={styles.personaTagline}>{persona.tagline}</p>
+      <p className={styles.lede}>{persona.description}</p>
+      <div className={styles.personaTraits}>
+        {persona.traits.map((trait) => (
+          <div key={trait.label} className={styles.personaTrait}>
+            <strong>{trait.value}</strong>
+            <span>{trait.label}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Live in-app Cinema Reel Preview Theater: plays the exact motion-graphics
+ * reel (`drawReelFrame`) at 60fps right inside the Keepsake Studio before/while
+ * the user downloads the video.
+ */
+export function ReelTheaterModal({
+  card,
+  year,
+  scenes,
+  images,
+  cardImages,
+  beat,
+  onClose,
+  onDownload,
+}: {
+  card: YearCardModel;
+  year: YearInListening;
+  scenes: ReelScene[];
+  images: Map<string, CanvasImageSource | null>;
+  cardImages: (CanvasImageSource | null)[];
+  beat: ReelBeatClock | null;
+  onClose: () => void;
+  onDownload: () => void;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const total = useMemo(() => reelDuration(scenes), [scenes]);
+  const [playing, setPlaying] = useState(true);
+  const [elapsed, setElapsed] = useState(0);
+  const elapsedRef = useRef(0);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    let ctx: CanvasRenderingContext2D | null = null;
+    try {
+      ctx = canvas.getContext('2d');
+    } catch {
+      return;
+    }
+    if (!ctx) return;
+
+    drawReelFrame(ctx, card, year, scenes, elapsedRef.current, images, cardImages, beat);
+    if (!playing) return;
+
+    let raf = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      const dt = now - last;
+      last = now;
+      const next = elapsedRef.current + dt;
+      if (next >= total) {
+        elapsedRef.current = total;
+        setElapsed(total);
+        drawReelFrame(ctx!, card, year, scenes, total, images, cardImages, beat);
+        setPlaying(false);
+        return;
+      }
+      elapsedRef.current = next;
+      setElapsed(next);
+      drawReelFrame(ctx!, card, year, scenes, next, images, cardImages, beat);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [playing, card, year, scenes, images, cardImages, beat, total]);
+
+  const restart = () => {
+    elapsedRef.current = 0;
+    setElapsed(0);
+    setPlaying(true);
+  };
+
+  const progress = total > 0 ? Math.min(1, elapsed / total) : 0;
+
+  return (
+    <div
+      className={styles.theaterBackdrop}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Your Year Reel Preview"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className={styles.theaterBox}>
+        <div className={styles.theaterTop}>
+          <span className={styles.theaterBadge}>Live Cinema Reel</span>
+          <button
+            type="button"
+            className={styles.theaterClose}
+            onClick={onClose}
+            aria-label="Close reel preview"
+          >
+            ✕
+          </button>
+        </div>
+        <div className={styles.theaterCanvasWrap}>
+          <canvas
+            ref={canvasRef}
+            className={styles.theaterCanvas}
+            width={card.width}
+            height={card.height}
+            style={{ aspectRatio: `${card.width} / ${card.height}` }}
+          />
+        </div>
+        <div className={styles.theaterBar}>
+          <div className={styles.theaterTrack} aria-hidden="true">
+            <span style={{ width: `${progress * 100}%` }} />
+          </div>
+          <div className={styles.theaterActions}>
+            <button
+              type="button"
+              className={styles.copyButton}
+              onClick={() => (elapsed >= total ? restart() : setPlaying((p) => !p))}
+            >
+              {elapsed >= total ? 'Replay' : playing ? 'Pause' : 'Play'}
+            </button>
+            <button type="button" className={styles.copyButton} onClick={restart}>
+              Restart
+            </button>
+            <button
+              type="button"
+              className={styles.saveButton}
+              onClick={() => {
+                onClose();
+                onDownload();
+              }}
+            >
+              Download video
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

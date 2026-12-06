@@ -8786,6 +8786,8 @@ class MusicDatabase:
             'days': [],
             'streak': {'days': 0, 'start': None, 'end': None},
             'top_genres': [],
+            'hours': [0] * 24,
+            'weekdays': [0] * 7,
         }
 
         conn = None
@@ -8893,7 +8895,7 @@ class MusicDatabase:
                 GROUP BY LOWER(title), LOWER(artist)
                 ORDER BY plays DESC LIMIT ?
             """, lambda r: {'name': r[0], 'artist': r[1], 'album': r[2],
-                            'plays': r[3], 'first_played': r[4], 'last_played': r[5]})
+                            'plays': r[3], 'first_played': r[4], 'last_played': r[5]}, limit=10)
 
             # Discoveries: artists whose FIRST EVER play falls inside the
             # window. The comparison is against ALL of history, not against the
@@ -8927,9 +8929,25 @@ class MusicDatabase:
                 SELECT CAST(strftime('%H', played_at, 'localtime') AS INTEGER) AS h, COUNT(*) AS plays
                 FROM listening_history {window}
                 GROUP BY h HAVING h IS NOT NULL
-                ORDER BY plays DESC, h ASC LIMIT 1
+                ORDER BY plays DESC, h ASC
             """, span)
-            hour = cursor.fetchone()
+            hour_rows = cursor.fetchall()
+            hours = [0] * 24
+            for h_idx, h_plays in hour_rows:
+                if isinstance(h_idx, int) and 0 <= h_idx < 24:
+                    hours[h_idx] = int(h_plays or 0)
+            hour = hour_rows[0] if hour_rows else None
+
+            # Day-of-week rhythm (Monday = 0 .. Sunday = 6) for the Sound Clock slide
+            cursor.execute(f"""
+                SELECT CAST(strftime('%w', played_at, 'localtime') AS INTEGER) AS wd, COUNT(*) AS plays
+                FROM listening_history {window}
+                GROUP BY wd HAVING wd IS NOT NULL
+            """, span)
+            weekdays = [0] * 7
+            for wd_sun, wd_plays in cursor.fetchall():
+                if isinstance(wd_sun, int) and 0 <= wd_sun < 7:
+                    weekdays[(wd_sun + 6) % 7] = int(wd_plays or 0)
 
             # every day with music, for the calendar and the longest streak
             from core.stats.year_extras import longest_streak, top_genres
@@ -8979,6 +8997,8 @@ class MusicDatabase:
                 'days': days,
                 'streak': longest_streak(d['date'] for d in days),
                 'top_genres': top_genres(genre_counts),
+                'hours': hours,
+                'weekdays': weekdays,
             }
         except Exception as e:
             logger.error(f"Error building year in listening: {e}")

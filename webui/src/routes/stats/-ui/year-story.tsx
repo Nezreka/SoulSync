@@ -48,8 +48,16 @@ import {
   peakMonthPlays,
   sharePercent,
 } from '../-year.helpers';
+import { describeTimeComparison, SLIDE_MOODS, summarizeSeasons } from '../-year.persona';
 import { shouldAutostart, StorySoundtrack, type SoundtrackTrack } from '../-year.soundtrack';
-import { buildReelScenes, canRecordVideo, recordReel, videoFilename } from '../-year.video';
+import {
+  buildReelScenes,
+  canRecordVideo,
+  recordReel,
+  videoFilename,
+  type ReelBeatClock,
+} from '../-year.video';
+import { PersonaSlide, ReelTheaterModal, SoundClockSlide, YearAmbientCanvas } from './year-cinema';
 import styles from './year-story.module.css';
 
 /**
@@ -77,14 +85,20 @@ interface YearStoryProps {
   onClose: () => void;
 }
 
+const AUTOPLAY_SLIDE_MS = 6_500;
+
 export function YearStory({ onClose }: YearStoryProps) {
   const { data, isPending, isError, error } = useQuery(yearInListeningQueryOptions());
   const [step, setStep] = useState(0);
+  const [autoPlay, setAutoPlay] = useState(false);
+  const touchStartX = useRef<number | null>(null);
 
   const slides = useMemo(() => buildYearSlides(data), [data]);
   const soundtrack = useStorySoundtrack(Boolean(data?.has_data && data.totals.plays > 0));
   // A shorter story after a refetch must not strand the reader past the end.
   const current = Math.min(step, slides.length - 1);
+  const activeKind = slides[current] ?? 'opening';
+  const mood = SLIDE_MOODS[activeKind];
 
   const next = useCallback(() => {
     setStep((s) => Math.min(s + 1, slides.length - 1));
@@ -94,6 +108,18 @@ export function YearStory({ onClose }: YearStoryProps) {
     setStep((s) => Math.max(s - 1, 0));
   }, []);
 
+  // Auto-advance through chapters when Story Mode is toggled on; stops at Keepsake Studio.
+  useEffect(() => {
+    if (!autoPlay || prefersReducedMotion() || current >= slides.length - 1) {
+      if (autoPlay && current >= slides.length - 1) setAutoPlay(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setStep((s) => Math.min(s + 1, slides.length - 1));
+    }, AUTOPLAY_SLIDE_MS);
+    return () => window.clearTimeout(timer);
+  }, [autoPlay, current, slides.length]);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -102,11 +128,13 @@ export function YearStory({ onClose }: YearStoryProps) {
       }
       if (event.key === 'ArrowRight' || event.key === ' ' || event.key === 'Enter') {
         event.preventDefault();
+        setAutoPlay(false);
         next();
         return;
       }
       if (event.key === 'ArrowLeft') {
         event.preventDefault();
+        setAutoPlay(false);
         previous();
       }
     };
@@ -123,19 +151,42 @@ export function YearStory({ onClose }: YearStoryProps) {
     };
   }, []);
 
-  // Portalled to <body>: the overlay is position:fixed, but it mounts
-  // inside .stats-container, whose backdrop-filter makes it the
-  // containing block for fixed descendants — the overlay was sized to
-  // the stats page's full scroll height (measured 3531px in an 844px
-  // viewport), leaving the controls thousands of pixels below the fold
-  // and the slide pinned to the top of a mostly-empty screen (Oct 13
-  // batch, M-17). At body level, fixed means the viewport again. The
-  // data attribute is the hook mobile.css hides the hamburger behind
-  // (the overlay's own class is a hashed CSS module).
+  const moodStyle = {
+    ['--mood-accent' as string]: mood.accent,
+    ['--mood-secondary' as string]: mood.secondary,
+    ['--mood-tertiary' as string]: mood.tertiary,
+    ['--mood-bg-from' as string]: mood.bgFrom,
+    ['--mood-bg-mid' as string]: mood.bgMid,
+    ['--mood-bg-to' as string]: mood.bgTo,
+    ['--autoplay-ms' as string]: `${AUTOPLAY_SLIDE_MS}ms`,
+  };
+
+  const soundtrackPlaying =
+    (soundtrack.controller.state === 'playing' || soundtrack.controller.state === 'starting') &&
+    !soundtrack.controller.muted;
+
+  const onTouchStart = (e: React.TouchEvent) => {
+    touchStartX.current = e.touches[0]?.clientX ?? null;
+  };
+
+  const onTouchEnd = (e: React.TouchEvent) => {
+    const startX = touchStartX.current;
+    touchStartX.current = null;
+    if (startX === null) return;
+    const endX = e.changedTouches[0]?.clientX ?? startX;
+    const delta = endX - startX;
+    if (Math.abs(delta) < 48) return;
+    setAutoPlay(false);
+    if (delta < 0) next();
+    else previous();
+  };
+
   return createPortal(
     <div
       className={styles.overlay}
+      style={moodStyle}
       data-year-story-overlay
+      data-slide-kind={activeKind}
       role="dialog"
       aria-modal="true"
       aria-label="Your Year in Listening"
@@ -146,19 +197,65 @@ export function YearStory({ onClose }: YearStoryProps) {
         <div className={styles.auroraOrb3} />
       </div>
 
-      <div className={styles.pips} aria-hidden="true">
-        {slides.map((slide, index) => (
-          <span key={slide} className={`${styles.pip} ${index <= current ? styles.pipDone : ''}`} />
-        ))}
+      <YearAmbientCanvas
+        mood={mood}
+        playing={soundtrackPlaying}
+        bpm={soundtrack.controller.current?.bpm}
+        audioElement={audioElement}
+      />
+
+      <div className={styles.pips} role="tablist" aria-label="Story chapters">
+        {slides.map((slide, index) => {
+          const done = index < current;
+          const active = index === current;
+          return (
+            <button
+              key={slide}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              aria-label={`Jump to ${SLIDE_MOODS[slide].label}`}
+              title={SLIDE_MOODS[slide].label}
+              className={`${styles.pip} ${done ? styles.pipDone : ''} ${active ? styles.pipActive : ''} ${
+                active && autoPlay ? styles.pipAutoPlaying : ''
+              }`}
+              onClick={() => {
+                setAutoPlay(false);
+                setStep(index);
+              }}
+            >
+              <span className={styles.pipFill} aria-hidden="true" />
+            </button>
+          );
+        })}
       </div>
 
       <SoundtrackPill controller={soundtrack} />
 
-      <button type="button" className={styles.close} onClick={onClose} aria-label="Close your year">
-        ✕
-      </button>
+      <div className={styles.topRightActions}>
+        {slides.length > 1 && current < slides.length - 1 ? (
+          <button
+            type="button"
+            className={`${styles.autoPlayButton} ${autoPlay ? styles.autoPlayActive : ''}`}
+            aria-pressed={autoPlay}
+            aria-label={autoPlay ? 'Pause story auto-play' : 'Auto-play story'}
+            onClick={() => setAutoPlay((v) => !v)}
+          >
+            <span aria-hidden="true">{autoPlay ? '⏸' : '▶'}</span>
+            <span>{autoPlay ? 'Playing' : 'Auto-play'}</span>
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className={styles.close}
+          onClick={onClose}
+          aria-label="Close your year"
+        >
+          ✕
+        </button>
+      </div>
 
-      <div className={styles.stage}>
+      <div className={styles.stage} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
         {isPending ? (
           <div className={styles.loadingWrap}>
             <Spinner className={styles.storySpinner} size={36} tone="soft" />
@@ -172,10 +269,15 @@ export function YearStory({ onClose }: YearStoryProps) {
           </div>
         ) : (
           <YearSlide
-            kind={slides[current]}
+            key={activeKind}
+            kind={activeKind}
             year={data}
             onNavigate={onClose}
             soundtrack={soundtrack}
+            onStartAutoPlay={() => {
+              setAutoPlay(true);
+              next();
+            }}
           />
         )}
       </div>
@@ -184,7 +286,10 @@ export function YearStory({ onClose }: YearStoryProps) {
         <button
           type="button"
           className={styles.navButton}
-          onClick={previous}
+          onClick={() => {
+            setAutoPlay(false);
+            previous();
+          }}
           disabled={current === 0}
         >
           Back
@@ -195,7 +300,11 @@ export function YearStory({ onClose }: YearStoryProps) {
         <button
           type="button"
           className={styles.navButton}
-          onClick={current === slides.length - 1 ? onClose : next}
+          onClick={() => {
+            setAutoPlay(false);
+            if (current === slides.length - 1) onClose();
+            else next();
+          }}
         >
           {current === slides.length - 1 ? 'Done' : 'Next'}
         </button>
@@ -296,6 +405,17 @@ function SoundtrackPill({ controller: handle }: { controller: SoundtrackHandle }
           {track.artist ? ` · ${track.artist}` : ''}
         </span>
       </span>
+      {controller.count > 1 ? (
+        <button
+          type="button"
+          className={styles.soundtrackSkip}
+          aria-label="Next soundtrack song"
+          title="Skip to next song in your year soundtrack"
+          onClick={() => void controller.nextTrack()}
+        >
+          ⏭
+        </button>
+      ) : null}
       <button
         type="button"
         className={styles.soundtrackMute}
@@ -436,11 +556,13 @@ function YearSlide({
   year,
   onNavigate,
   soundtrack,
+  onStartAutoPlay,
 }: {
   kind: YearSlideKind;
   year: YearInListening | undefined;
   onNavigate: () => void;
   soundtrack?: SoundtrackHandle;
+  onStartAutoPlay?: () => void;
 }) {
   if (!year) return null;
 
@@ -454,6 +576,13 @@ function YearSlide({
             <>
               <p className={styles.lede}>Twelve months, one story. Let&apos;s go.</p>
               <OpeningCollage year={year} />
+              {onStartAutoPlay ? (
+                <div className={styles.openingCtaWrap}>
+                  <button type="button" className={styles.openingPlayCta} onClick={onStartAutoPlay}>
+                    <span aria-hidden="true">▶</span> Play your story
+                  </button>
+                </div>
+              ) : null}
             </>
           ) : (
             <p className={styles.lede}>
@@ -464,7 +593,8 @@ function YearSlide({
         </div>
       );
 
-    case 'totals':
+    case 'totals': {
+      const comparison = describeTimeComparison(year.totals.minutes);
       return (
         <div className={styles.slide}>
           <p className={styles.kicker}>You listened</p>
@@ -483,59 +613,24 @@ function YearSlide({
               <Fact value={year.totals.active_days.toLocaleString()} label="days with music" />
             </Reveal>
           </div>
-        </div>
-      );
-
-    case 'months': {
-      const peak = peakMonthPlays(year);
-      const busiest = year.months.reduce((best, m) => (m.plays > best.plays ? m : best));
-      return (
-        <div className={styles.slide}>
-          <p className={styles.kicker}>Month by month</p>
-          <div className={styles.monthStrip}>
-            {year.months.map((month, index) => (
-              <div key={month.month} className={styles.monthColumn}>
-                <div className={styles.monthBarTrack}>
-                  <div
-                    className={styles.monthBar}
-                    style={{
-                      // The custom property is what the grow-in keyframe
-                      // animates TO, so the bar rises to its real height
-                      // rather than appearing at it.
-                      ['--bar-height' as string]: `${monthBarHeight(month.plays, peak) * 100}%`,
-                      animationDelay: `${staggerDelay(index, 45, 480)}ms`,
-                    }}
-                    title={
-                      month.plays > 0
-                        ? `${month.label}: ${month.plays.toLocaleString()} plays${
-                            month.top_artist ? ` · ${month.top_artist}` : ''
-                          }`
-                        : `${month.label}: nothing played`
-                    }
-                  />
-                </div>
-                {/* The month key, not the full label — twelve "Sep 2025"s do
-                    not fit, and the year is already on the opening slide. */}
-                <span className={styles.monthLabel}>{month.label.split(' ')[0]}</span>
-              </div>
-            ))}
-          </div>
-          {busiest.plays > 0 ? (
-            <p className={styles.lede}>
-              {busiest.label} was your loudest month
-              {busiest.top_artist ? `, led by ${busiest.top_artist}` : ''}.
-            </p>
-          ) : null}
+          {comparison ? <p className={styles.footnote}>{comparison}</p> : null}
         </div>
       );
     }
 
+    case 'months':
+      return <MonthsSlide year={year} />;
+
     case 'top-artist': {
       const top = year.top_artists[0];
+      const share = year.totals.plays > 0 ? Math.round((top.plays / year.totals.plays) * 100) : 0;
       return (
         <div className={styles.slide}>
           <p className={styles.kicker}>Your number one</p>
-          <Art src={top.image_url} name={top.name} className={styles.heroPortrait} />
+          <div className={styles.spotlightAura}>
+            <span className={styles.spotlightRing} aria-hidden="true" />
+            <Art src={top.image_url} name={top.name} className={styles.heroPortrait} />
+          </div>
           <h2 className={styles.hero}>
             <ArtistLink id={top.id} className={styles.heroLink} onNavigate={onNavigate}>
               {top.name}
@@ -543,6 +638,7 @@ function YearSlide({
           </h2>
           <p className={styles.lede}>
             <CountUp value={top.plays} /> plays
+            {share >= 5 ? <span className={styles.inlineBadge}>{share}% of your year</span> : null}
           </p>
           {top.months_on_top > 0 ? (
             <p className={styles.footnote}>
@@ -553,7 +649,8 @@ function YearSlide({
       );
     }
 
-    case 'artist-countdown':
+    case 'artist-countdown': {
+      const maxPlays = Math.max(1, year.top_artists[0]?.plays ?? 1);
       return (
         <div className={styles.slide}>
           <p className={styles.kicker}>Your top artists</p>
@@ -562,9 +659,17 @@ function YearSlide({
               <li
                 key={artist.name}
                 className={`${styles.countdownRow} ${styles.reveal}`}
-                style={{ animationDelay: `${staggerDelay(index, 80)}ms` }}
+                style={{
+                  animationDelay: `${staggerDelay(index, 80)}ms`,
+                  ['--row-fill' as string]: `${Math.max(10, Math.round((artist.plays / maxPlays) * 100))}%`,
+                }}
               >
-                <span className={styles.countdownRank}>{index + 1}</span>
+                <span className={styles.countdownBarBg} aria-hidden="true" />
+                <span
+                  className={`${styles.countdownRank} ${index === 0 ? styles.countdownRankTop : ''}`}
+                >
+                  {index + 1}
+                </span>
                 <Art src={artist.image_url} name={artist.name} className={styles.countdownArt} />
                 <span className={styles.countdownName}>
                   <ArtistLink id={artist.id} className={styles.rowLink} onNavigate={onNavigate}>
@@ -577,6 +682,7 @@ function YearSlide({
           </ol>
         </div>
       );
+    }
 
     case 'top-albums':
       return (
@@ -595,10 +701,17 @@ function YearSlide({
       const track = year.top_tracks[0];
       const first = formatStoryDate(track.first_played);
       const last = formatStoryDate(track.last_played);
+      const spinning = soundtrack?.controller.state === 'playing' && !soundtrack.controller.muted;
       return (
         <div className={styles.slide}>
           <p className={styles.kicker}>On repeat</p>
-          <Art src={track.image_url} name={track.name} className={styles.heroSquare} />
+          <div className={`${styles.vinylStage} ${spinning ? styles.vinylSpinning : ''}`}>
+            <span className={styles.vinylDisc} aria-hidden="true">
+              <span className={styles.vinylGrooves} />
+            </span>
+            <Art src={track.image_url} name={track.name} className={styles.heroSquare} />
+            <span className={styles.vinylSpindle} aria-hidden="true" />
+          </div>
           <h2 className={styles.heroSmall}>{track.name}</h2>
           {track.artist ? (
             <p className={styles.lede}>
@@ -612,6 +725,55 @@ function YearSlide({
             {first && last && first !== last ? ` — first on ${first}, most recently ${last}` : ''}
             {first && last && first === last ? ` — all on ${first}` : ''}
           </p>
+        </div>
+      );
+    }
+
+    case 'song-countdown': {
+      const tracks = year.top_tracks.slice(0, 5);
+      const maxPlays = Math.max(1, tracks[0]?.plays ?? 1);
+      return (
+        <div className={styles.slide}>
+          <p className={styles.kicker}>Your top songs</p>
+          <ol className={styles.countdown}>
+            {tracks.map((track, index) => (
+              <li
+                key={`${track.name}-${track.artist ?? ''}-${index}`}
+                className={`${styles.countdownRow} ${styles.reveal}`}
+                style={{
+                  animationDelay: `${staggerDelay(index, 80)}ms`,
+                  ['--row-fill' as string]: `${Math.max(10, Math.round((track.plays / maxPlays) * 100))}%`,
+                }}
+              >
+                <span className={styles.countdownBarBg} aria-hidden="true" />
+                <span
+                  className={`${styles.countdownRank} ${index === 0 ? styles.countdownRankTop : ''}`}
+                >
+                  {index + 1}
+                </span>
+                <Art
+                  src={track.image_url}
+                  name={track.name}
+                  className={styles.countdownSquareArt}
+                />
+                <span className={styles.songRowMeta}>
+                  <span className={styles.countdownName}>{track.name}</span>
+                  {track.artist ? (
+                    <span className={styles.songRowArtist}>
+                      <ArtistLink
+                        id={track.artist_id}
+                        className={styles.rowLink}
+                        onNavigate={onNavigate}
+                      >
+                        {track.artist}
+                      </ArtistLink>
+                    </span>
+                  ) : null}
+                </span>
+                <span className={styles.countdownPlays}>{track.plays.toLocaleString()}</span>
+              </li>
+            ))}
+          </ol>
         </div>
       );
     }
@@ -717,6 +879,9 @@ function YearSlide({
       );
 
     case 'when': {
+      if (Array.isArray(year.hours) && year.hours.some((n) => n > 0)) {
+        return <SoundClockSlide year={year} />;
+      }
       // with its own slide, the busiest day isn't said twice
       const day = Array.isArray(year.days) ? null : formatStoryDate(year.peak_day.date);
       const hour = formatHour(year.top_hour.hour);
@@ -745,12 +910,93 @@ function YearSlide({
       );
     }
 
+    case 'persona':
+      return <PersonaSlide year={year} />;
+
     case 'card':
       return <YearCard year={year} soundtrack={soundtrack} />;
 
     default:
       return null;
   }
+}
+
+/** Interactive Month-by-Month equalizer skyline + Seasonal Eras strip. */
+function MonthsSlide({ year }: { year: YearInListening }) {
+  const peak = peakMonthPlays(year);
+  const busiest = useMemo(
+    () => year.months.reduce((best, m) => (m.plays > best.plays ? m : best)),
+    [year.months],
+  );
+  const seasons = useMemo(() => summarizeSeasons(year.months), [year.months]);
+  const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
+  const spotlight =
+    year.months.find((m) => m.month === selectedMonth) ?? (busiest.plays > 0 ? busiest : null);
+
+  return (
+    <div className={styles.slide}>
+      <p className={styles.kicker}>Month by month</p>
+      <div className={styles.monthStrip}>
+        {year.months.map((month, index) => {
+          const isPeak = month.plays === peak && peak > 0;
+          const isSelected = spotlight?.month === month.month;
+          return (
+            <button
+              key={month.month}
+              type="button"
+              className={`${styles.monthColumn} ${isSelected ? styles.monthColumnActive : ''}`}
+              onMouseEnter={() => setSelectedMonth(month.month)}
+              onFocus={() => setSelectedMonth(month.month)}
+              onClick={() => setSelectedMonth(month.month)}
+              aria-label={
+                month.plays > 0
+                  ? `${month.label}: ${month.plays.toLocaleString()} plays${
+                      month.top_artist ? `, led by ${month.top_artist}` : ''
+                    }`
+                  : `${month.label}: nothing played`
+              }
+            >
+              <div className={styles.monthBarTrack}>
+                <div
+                  className={`${styles.monthBar} ${isPeak ? styles.monthBarPeak : ''}`}
+                  style={{
+                    ['--bar-height' as string]: `${monthBarHeight(month.plays, peak) * 100}%`,
+                    animationDelay: `${staggerDelay(index, 45, 480)}ms`,
+                  }}
+                  title={
+                    month.plays > 0
+                      ? `${month.label}: ${month.plays.toLocaleString()} plays${
+                          month.top_artist ? ` · ${month.top_artist}` : ''
+                        }`
+                      : `${month.label}: nothing played`
+                  }
+                />
+              </div>
+              <span className={styles.monthLabel}>{month.label.split(' ')[0]}</span>
+            </button>
+          );
+        })}
+      </div>
+      {spotlight && spotlight.plays > 0 ? (
+        <p className={styles.lede}>
+          {spotlight.month === busiest.month
+            ? `${spotlight.label} was your loudest month`
+            : `${spotlight.label}: ${spotlight.plays.toLocaleString()} plays`}
+          {spotlight.top_artist ? `, led by ${spotlight.top_artist}` : ''}.
+        </p>
+      ) : null}
+      {seasons.length >= 2 ? (
+        <div className={styles.seasonRow}>
+          {seasons.map((s) => (
+            <div key={s.key} className={styles.seasonChip}>
+              <span className={styles.seasonLabel}>{s.label}</span>
+              <strong className={styles.seasonArtist}>{s.topArtist ?? `${s.plays} plays`}</strong>
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 const WEEKDAYS = ['Mon', '', 'Wed', '', 'Fri', '', ''];
@@ -761,6 +1007,7 @@ function CalendarSlide({ year }: { year: YearInListening }) {
     () => buildCalendar(year.days ?? [], year.period.start, year.period.end),
     [year],
   );
+  const [hovered, setHovered] = useState<{ date: string; plays: number } | null>(null);
   return (
     <div className={styles.slide}>
       <p className={styles.kicker}>Every day of it</p>
@@ -796,6 +1043,10 @@ function CalendarSlide({ year }: { year: YearInListening }) {
                   key={cell.date}
                   className={`${styles.calendarCell} ${cell.inYear ? '' : styles.calendarOut}`}
                   data-level={cell.level}
+                  onMouseEnter={() => {
+                    if (cell.inYear) setHovered({ date: cell.date, plays: cell.plays });
+                  }}
+                  onMouseLeave={() => setHovered(null)}
                   title={
                     cell.inYear
                       ? `${formatStoryDate(cell.date)}: ${
@@ -808,6 +1059,13 @@ function CalendarSlide({ year }: { year: YearInListening }) {
             </div>
           ))}
         </div>
+      </div>
+      <div className={styles.calendarReadout} aria-live="polite">
+        {hovered
+          ? `${formatStoryDate(hovered.date)}: ${
+              hovered.plays ? `${hovered.plays.toLocaleString()} plays` : 'quiet day'
+            }`
+          : 'Hover any square to inspect that day'}
       </div>
       <div className={styles.calendarLegend} aria-hidden="true">
         <span>Less</span>
@@ -914,6 +1172,7 @@ function AlbumCard({ album, index }: { album: YearAlbum; index: number }) {
   const body = (
     <>
       <span className={styles.albumArtWrap}>
+        <span className={styles.albumVinylPeek} aria-hidden="true" />
         <Art src={album.image_url} name={album.name} className={styles.albumArt} />
         {playable ? (
           <span className={styles.albumPlayBadge} aria-hidden="true">
@@ -1020,6 +1279,12 @@ function YearCard({ year, soundtrack }: { year: YearInListening; soundtrack?: So
     state: 'idle',
     progress: 0,
   });
+  const [theater, setTheater] = useState<{
+    scenes: ReturnType<typeof buildReelScenes>;
+    images: Map<string, CanvasImageSource | null>;
+    cardImages: (CanvasImageSource | null)[];
+    beat: ReelBeatClock | null;
+  } | null>(null);
   const videoAbort = useRef<AbortController | null>(null);
   const videoSupported = useMemo(() => canRecordVideo(), []);
   useEffect(() => () => videoAbort.current?.abort(), []);
@@ -1134,7 +1399,12 @@ function YearCard({ year, soundtrack }: { year: YearInListening; soundtrack?: So
     try {
       const scenes = buildReelScenes(year);
       const urls = Array.from(
-        new Set(scenes.map((sc) => sc.art).filter((u): u is string => Boolean(u))),
+        new Set(
+          [
+            ...scenes.map((sc) => sc.art),
+            ...(year.top_artists ?? []).slice(0, 5).map((a) => a.image_url),
+          ].filter((u): u is string => Boolean(u)),
+        ),
       );
       const loaded = await Promise.all(urls.map(loadCardImage));
       const images = new Map(urls.map((u, i) => [u, loaded[i]]));
@@ -1161,6 +1431,11 @@ function YearCard({ year, soundtrack }: { year: YearInListening; soundtrack?: So
               ctl?.current?.bpm,
             )
           : null;
+      const beatClock: ReelBeatClock | null = beat
+        ? { bpm: beat.grid.bpm, offset: beat.grid.offset }
+        : ctl?.current?.bpm
+          ? { bpm: ctl.current.bpm, offset: 0 }
+          : null;
       const record = (
         imgs: Map<string, CanvasImageSource | null>,
         cards: (CanvasImageSource | null)[],
@@ -1176,6 +1451,7 @@ function YearCard({ year, soundtrack }: { year: YearInListening; soundtrack?: So
           images: imgs,
           cardImages: cards,
           audio: audioStream,
+          beat: beatClock,
           signal: abort.signal,
           onProgress: (p) => setVideo({ state: 'recording', progress: p }),
         });
@@ -1202,6 +1478,35 @@ function YearCard({ year, soundtrack }: { year: YearInListening; soundtrack?: So
     } finally {
       videoAbort.current = null;
     }
+  };
+
+  const openTheater = () => {
+    const scenes = buildReelScenes(year);
+    const urls = Array.from(
+      new Set(
+        [
+          ...scenes.map((sc) => sc.art),
+          ...(year.top_artists ?? []).slice(0, 5).map((a) => a.image_url),
+        ].filter((u): u is string => Boolean(u)),
+      ),
+    );
+    const bpm = soundtrack?.controller.current?.bpm;
+    const beat: ReelBeatClock | null = bpm ? { bpm, offset: 0 } : null;
+    // Open immediately so the cinema preview never stalls waiting on external art,
+    // then populate artwork smoothly once images settle.
+    setTheater({
+      scenes,
+      images: new Map(),
+      cardImages: [],
+      beat,
+    });
+    void Promise.all([
+      Promise.all(urls.map(loadCardImage)),
+      Promise.all(model.artUrls.map(loadCardImage)),
+    ]).then(([loaded, cardImages]) => {
+      const images = new Map(urls.map((u, i) => [u, loaded[i]]));
+      setTheater((prev) => (prev ? { ...prev, images, cardImages } : null));
+    });
   };
 
   const statCount = options.stats.length;
@@ -1346,29 +1651,41 @@ function YearCard({ year, soundtrack }: { year: YearInListening; soundtrack?: So
               {status === 'copied' ? 'Copied' : 'Copy'}
             </button>
           </div>
-          {videoSupported ? (
+          <div className={styles.videoActionRow}>
             <button
               type="button"
-              className={styles.videoButton}
-              onClick={() => void saveVideo()}
-              aria-label={
-                video.state === 'recording'
-                  ? 'Stop recording the video'
-                  : 'Save your year as a video'
-              }
+              className={styles.theaterButton}
+              onClick={openTheater}
+              aria-label="Watch your year reel"
             >
-              {video.state === 'recording' ? (
-                <>
-                  <span className={styles.videoProgress} aria-hidden="true">
-                    <span style={{ ['--video-progress' as string]: `${video.progress * 100}%` }} />
-                  </span>
-                  Recording {Math.round(video.progress * 100)}% · Stop
-                </>
-              ) : (
-                'Save video'
-              )}
+              ▶ Watch reel
             </button>
-          ) : null}
+            {videoSupported ? (
+              <button
+                type="button"
+                className={styles.videoButton}
+                onClick={() => void saveVideo()}
+                aria-label={
+                  video.state === 'recording'
+                    ? 'Stop recording the video'
+                    : 'Save your year as a video'
+                }
+              >
+                {video.state === 'recording' ? (
+                  <>
+                    <span className={styles.videoProgress} aria-hidden="true">
+                      <span
+                        style={{ ['--video-progress' as string]: `${video.progress * 100}%` }}
+                      />
+                    </span>
+                    Recording {Math.round(video.progress * 100)}% · Stop
+                  </>
+                ) : (
+                  'Save video'
+                )}
+              </button>
+            ) : null}
+          </div>
           {status === 'error' ? (
             <span className={styles.cardError}>Could not render the card.</span>
           ) : null}
@@ -1378,6 +1695,18 @@ function YearCard({ year, soundtrack }: { year: YearInListening; soundtrack?: So
         </div>
       </div>
       <SaveYearPlaylist />
+      {theater ? (
+        <ReelTheaterModal
+          card={model}
+          year={year}
+          scenes={theater.scenes}
+          images={theater.images}
+          cardImages={theater.cardImages}
+          beat={theater.beat}
+          onClose={() => setTheater(null)}
+          onDownload={() => void saveVideo()}
+        />
+      ) : null}
     </div>
   );
 }

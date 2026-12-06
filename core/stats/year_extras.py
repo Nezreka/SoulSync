@@ -20,7 +20,7 @@ from utils.logging_config import get_logger
 logger = get_logger("stats.year_extras")
 
 PLAYLIST_SIZES = (50, 100)
-SOUNDTRACK_TRACKS = 3
+SOUNDTRACK_TRACKS = 6
 BANNER_KEY = 'year_banner_dismissed'
 NOTIFIED_KEY = 'year_banner_notified'
 

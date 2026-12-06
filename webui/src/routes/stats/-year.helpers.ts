@@ -100,7 +100,9 @@ export function buildYearSlides(year: YearInListening | null | undefined): YearS
   if (artists.length >= 2) slides.push('artist-countdown');
 
   if ((year.top_albums ?? []).length >= 1) slides.push('top-albums');
-  if ((year.top_tracks ?? []).length >= 1) slides.push('top-track');
+  const tracks = year.top_tracks ?? [];
+  if (tracks.length >= 1) slides.push('top-track');
+  if (tracks.length >= 2) slides.push('song-countdown');
   if ((year.top_genres ?? []).length >= 1) slides.push('top-genre');
   if ((year.discoveries ?? []).length >= 1) slides.push('discoveries');
   // a streak of one day is just a day with music
@@ -114,6 +116,7 @@ export function buildYearSlides(year: YearInListening | null | undefined): YearS
   if (ownDaySlide) slides.push('busiest-day');
   if ((year.days ?? []).length >= 1) slides.push('calendar');
   if (hasHour || (hasPeakDay && !ownDaySlide)) slides.push('when');
+  if (Array.isArray(year.hours)) slides.push('persona');
 
   slides.push('card');
   return slides;

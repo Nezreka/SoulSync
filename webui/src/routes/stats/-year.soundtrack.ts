@@ -94,6 +94,18 @@ export class StorySoundtrack {
     return this.tracks[this.index] ?? null;
   }
 
+  get count(): number {
+    return this.tracks.length;
+  }
+
+  /** Jump immediately to the next track in the year soundtrack (wraps around). */
+  async nextTrack(): Promise<boolean> {
+    if (this.tracks.length < 2) return false;
+    this.deps.clearTimer(this.timer);
+    const nextIdx = (this.index + 1) % this.tracks.length;
+    return this.playAt(nextIdx);
+  }
+
   /** Begin with the first song. False when there is nothing to play or the
    *  browser refused to start audio (the reader can press play instead). */
   async start(tracks: SoundtrackTrack[]): Promise<boolean> {

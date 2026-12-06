@@ -1,0 +1,469 @@
+import type { YearInListening, YearMonth, YearSlideKind } from './-year.types';
+
+/**
+ * Per-chapter visual moods, deterministic listening archetypes, seasonal eras,
+ * 24-hour clock analytics, and beat-reactive pulse math for Your Year in Listening.
+ *
+ * Everything here is pure and deterministic from the user's real listening data.
+ */
+
+export interface SlideMood {
+  /** Primary vibrant glow color (hex) */
+  accent: string;
+  /** Secondary ambient orb color (hex) */
+  secondary: string;
+  /** Tertiary highlight tint (hex) */
+  tertiary: string;
+  /** Deep backdrop gradient stops */
+  bgFrom: string;
+  bgMid: string;
+  bgTo: string;
+  /** Short chapter name shown on hover over progress pips */
+  label: string;
+}
+
+export const SLIDE_MOODS: Record<YearSlideKind, SlideMood> = {
+  opening: {
+    accent: '#22c55e',
+    secondary: '#a855f7',
+    tertiary: '#06b6d4',
+    bgFrom: '#070b0f',
+    bgMid: '#0e1726',
+    bgTo: '#090d12',
+    label: 'Opening',
+  },
+  totals: {
+    accent: '#38bdf8',
+    secondary: '#6366f1',
+    tertiary: '#34d399',
+    bgFrom: '#060c18',
+    bgMid: '#0d1b38',
+    bgTo: '#070c16',
+    label: 'Your Volume',
+  },
+  months: {
+    accent: '#f59e0b',
+    secondary: '#ec4899',
+    tertiary: '#fb7185',
+    bgFrom: '#160912',
+    bgMid: '#24101e',
+    bgTo: '#0e070c',
+    label: 'Musical Eras',
+  },
+  'top-artist': {
+    accent: '#f43f5e',
+    secondary: '#f97316',
+    tertiary: '#eab308',
+    bgFrom: '#1a070d',
+    bgMid: '#2f0e1b',
+    bgTo: '#0f060a',
+    label: 'Number One',
+  },
+  'artist-countdown': {
+    accent: '#a855f7',
+    secondary: '#ec4899',
+    tertiary: '#38bdf8',
+    bgFrom: '#11081e',
+    bgMid: '#1e1036',
+    bgTo: '#0a0614',
+    label: 'Top Artists',
+  },
+  'top-albums': {
+    accent: '#eab308',
+    secondary: '#f97316',
+    tertiary: '#fde047',
+    bgFrom: '#171005',
+    bgMid: '#271b09',
+    bgTo: '#0d0904',
+    label: 'Top Albums',
+  },
+  'top-track': {
+    accent: '#10b981',
+    secondary: '#06b6d4',
+    tertiary: '#a3e635',
+    bgFrom: '#051612',
+    bgMid: '#0b2a22',
+    bgTo: '#040e0c',
+    label: 'On Repeat',
+  },
+  'song-countdown': {
+    accent: '#06b6d4',
+    secondary: '#3b82f6',
+    tertiary: '#2dd4bf',
+    bgFrom: '#05121a',
+    bgMid: '#0a2233',
+    bgTo: '#040b11',
+    label: 'Top Songs',
+  },
+  'top-genre': {
+    accent: '#ec4899',
+    secondary: '#8b5cf6',
+    tertiary: '#fb923c',
+    bgFrom: '#180717',
+    bgMid: '#2c0f2b',
+    bgTo: '#0e0510',
+    label: 'Your Sound',
+  },
+  discoveries: {
+    accent: '#14b8a6',
+    secondary: '#22c55e',
+    tertiary: '#38bdf8',
+    bgFrom: '#051515',
+    bgMid: '#0b2827',
+    bgTo: '#040d0e',
+    label: 'Discoveries',
+  },
+  streak: {
+    accent: '#fb923c',
+    secondary: '#ef4444',
+    tertiary: '#facc15',
+    bgFrom: '#1b0b05',
+    bgMid: '#311509',
+    bgTo: '#100704',
+    label: 'Streak',
+  },
+  'busiest-day': {
+    accent: '#e879f9',
+    secondary: '#6366f1',
+    tertiary: '#f43f5e',
+    bgFrom: '#15081d',
+    bgMid: '#261136',
+    bgTo: '#0c0512',
+    label: 'Biggest Day',
+  },
+  calendar: {
+    accent: '#34d399',
+    secondary: '#10b981',
+    tertiary: '#38bdf8',
+    bgFrom: '#05130e',
+    bgMid: '#0b241b',
+    bgTo: '#040c09',
+    label: 'Year Calendar',
+  },
+  when: {
+    accent: '#818cf8',
+    secondary: '#38bdf8',
+    tertiary: '#c084fc',
+    bgFrom: '#080b1c',
+    bgMid: '#131838',
+    bgTo: '#060814',
+    label: 'Sound Clock',
+  },
+  persona: {
+    accent: '#facc15',
+    secondary: '#ec4899',
+    tertiary: '#38bdf8',
+    bgFrom: '#140b1c',
+    bgMid: '#251434',
+    bgTo: '#0c0612',
+    label: 'Listening DNA',
+  },
+  card: {
+    accent: '#22c55e',
+    secondary: '#8b5cf6',
+    tertiary: '#38bdf8',
+    bgFrom: '#080c10',
+    bgMid: '#101820',
+    bgTo: '#06090c',
+    label: 'Keepsake Studio',
+  },
+};
+
+export type PersonaCrest =
+  | 'moon'
+  | 'sun'
+  | 'flame'
+  | 'vinyl'
+  | 'compass'
+  | 'prism'
+  | 'stack'
+  | 'pulse';
+
+export interface ListeningPersona {
+  id: string;
+  title: string;
+  tagline: string;
+  description: string;
+  crest: PersonaCrest;
+  accent: string;
+  secondary: string;
+  traits: { label: string; value: string }[];
+}
+
+export interface SeasonEra {
+  key: 'winter' | 'spring' | 'summer' | 'autumn';
+  label: string;
+  plays: number;
+  topArtist: string | null;
+}
+
+export interface ClockSummary {
+  hours: number[];
+  maxHourPlays: number;
+  peakHour: number | null;
+  dayparts: { label: string; share: number }[];
+  weekendShare: number;
+  peakDayName: string | null;
+}
+
+const WEEKDAY_NAMES = [
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+  'Sunday',
+];
+
+/** Real-world perspective for total minutes listened. */
+export function describeTimeComparison(minutes: number): string {
+  if (!Number.isFinite(minutes) || minutes < 60) return '';
+  const albums = Math.round(minutes / 42);
+  const flights = Math.round((minutes / 60 / 13) * 10) / 10;
+  if (minutes >= 14_400) {
+    return `Roughly ${albums.toLocaleString()} full vinyl albums spun front to back, or ${flights.toLocaleString()} nonstop flights from New York to Tokyo.`;
+  }
+  if (minutes >= 1_440) {
+    return `Enough music to spin roughly ${albums.toLocaleString()} full albums back to back.`;
+  }
+  const hours = Math.round(minutes / 60);
+  return `That is ${hours.toLocaleString()} full ${hours === 1 ? 'hour' : 'hours'} with music in the room.`;
+}
+
+/** Group the 12-month strip into four seasonal eras with each season's #1 artist. */
+export function summarizeSeasons(months: YearMonth[]): SeasonEra[] {
+  const buckets: Record<
+    SeasonEra['key'],
+    { label: string; plays: number; artists: Map<string, number> }
+  > = {
+    winter: { label: 'Winter', plays: 0, artists: new Map() },
+    spring: { label: 'Spring', plays: 0, artists: new Map() },
+    summer: { label: 'Summer', plays: 0, artists: new Map() },
+    autumn: { label: 'Autumn', plays: 0, artists: new Map() },
+  };
+  for (const m of months ?? []) {
+    const mm = Number(String(m.month || '').slice(5, 7));
+    if (!Number.isInteger(mm) || mm < 1 || mm > 12) continue;
+    const key: SeasonEra['key'] =
+      mm === 12 || mm <= 2 ? 'winter' : mm <= 5 ? 'spring' : mm <= 8 ? 'summer' : 'autumn';
+    buckets[key].plays += m.plays || 0;
+    if (m.top_artist && m.plays > 0) {
+      buckets[key].artists.set(
+        m.top_artist,
+        (buckets[key].artists.get(m.top_artist) ?? 0) + m.plays,
+      );
+    }
+  }
+  const order: SeasonEra['key'][] = ['winter', 'spring', 'summer', 'autumn'];
+  return order
+    .map((key) => {
+      const b = buckets[key];
+      let topArtist: string | null = null;
+      let best = 0;
+      for (const [name, count] of b.artists.entries()) {
+        if (count > best) {
+          best = count;
+          topArtist = name;
+        }
+      }
+      return { key, label: b.label, plays: b.plays, topArtist };
+    })
+    .filter((s) => s.plays > 0);
+}
+
+/** Summarise 24-hour and day-of-week listening rhythm for the Sound Clock slide. */
+export function summarizeClock(
+  hoursRaw: number[] | undefined,
+  weekdaysRaw: number[] | undefined,
+  fallbackTopHour: number | null | undefined,
+): ClockSummary {
+  const hours = Array.from({ length: 24 }, (_, i) => Math.max(0, Number(hoursRaw?.[i] ?? 0)));
+  const totalH = hours.reduce((a, b) => a + b, 0);
+  const maxHourPlays = hours.reduce((m, v) => (v > m ? v : m), 0);
+  let peakHour: number | null =
+    fallbackTopHour !== null && fallbackTopHour !== undefined ? fallbackTopHour : null;
+  if (maxHourPlays > 0) {
+    peakHour = hours.indexOf(maxHourPlays);
+  }
+  const sumRange = (indices: number[]) => indices.reduce((s, h) => s + hours[h], 0);
+  const late = sumRange([22, 23, 0, 1, 2, 3]);
+  const morning = sumRange([4, 5, 6, 7, 8, 9, 10, 11]);
+  const afternoon = sumRange([12, 13, 14, 15, 16, 17]);
+  const evening = sumRange([18, 19, 20, 21]);
+  const denom = totalH || 1;
+  const dayparts = [
+    { label: 'Morning', share: Math.round((morning / denom) * 100) },
+    { label: 'Afternoon', share: Math.round((afternoon / denom) * 100) },
+    { label: 'Evening', share: Math.round((evening / denom) * 100) },
+    { label: 'Late Night', share: Math.round((late / denom) * 100) },
+  ];
+
+  const wd = Array.from({ length: 7 }, (_, i) => Math.max(0, Number(weekdaysRaw?.[i] ?? 0)));
+  const totalW = wd.reduce((a, b) => a + b, 0);
+  const weekendShare = totalW > 0 ? Math.round(((wd[5] + wd[6]) / totalW) * 100) : 0;
+  const maxW = wd.reduce((m, v) => (v > m ? v : m), 0);
+  const peakDayName = maxW > 0 ? WEEKDAY_NAMES[wd.indexOf(maxW)] : null;
+
+  return { hours, maxHourPlays, peakHour, dayparts, weekendShare, peakDayName };
+}
+
+/** Deterministic, honest listening archetype derived from the year's real numbers. */
+export function deriveListeningPersona(year: YearInListening): ListeningPersona {
+  const plays = Math.max(1, year.totals?.plays ?? 0);
+  const artists = Math.max(1, year.totals?.artists ?? 0);
+  const albums = Math.max(1, year.totals?.albums ?? 0);
+  const activeDays = year.totals?.active_days ?? 0;
+  const topArtist = year.top_artists?.[0];
+  const topTrack = year.top_tracks?.[0];
+  const topAlbum = year.top_albums?.[0];
+  const streakDays = year.streak?.days ?? 0;
+  const discoveries = year.discoveries ?? [];
+  const discoveryPlays = discoveries.reduce((s, d) => s + (d.plays ?? 0), 0);
+
+  const loyaltyPct = topArtist ? Math.round((topArtist.plays / plays) * 100) : 0;
+  const discoveryPct = Math.round((discoveryPlays / plays) * 100);
+  const playsPerArtist = Math.round((plays / artists) * 10) / 10;
+  const playsPerAlbum = Math.round((plays / albums) * 10) / 10;
+
+  const clock = summarizeClock(year.hours, year.weekdays, year.top_hour?.hour);
+  const lateShare = clock.dayparts.find((d) => d.label === 'Late Night')?.share ?? 0;
+  const morningShare = clock.dayparts.find((d) => d.label === 'Morning')?.share ?? 0;
+  const peakH = clock.peakHour;
+  const isNightOwl = lateShare >= 28 || (peakH !== null && (peakH >= 22 || peakH <= 3));
+  const isEarlyBird = morningShare >= 34 || (peakH !== null && peakH >= 5 && peakH <= 9);
+
+  const traits: { label: string; value: string }[] = [
+    { label: 'Top Artist Loyalty', value: `${loyaltyPct}%` },
+    { label: 'Discovery Spark', value: `${discoveries.length} new acts` },
+    {
+      label: 'Daily Rhythm',
+      value: activeDays > 0 ? `${Math.round(plays / activeDays)} plays/day` : `${plays} plays`,
+    },
+  ];
+
+  if (streakDays >= 21 || activeDays >= 260) {
+    return {
+      id: 'iron-streaker',
+      title: 'The Unstoppable Rhythm',
+      tagline: 'Music is not background noise to you. It is the pulse of the day.',
+      description: `You kept the needle down for ${activeDays.toLocaleString()} days this year${
+        streakDays >= 2 ? `, peaking with a ${streakDays}-day unbroken streak` : ''
+      }.`,
+      crest: 'flame',
+      accent: '#fb923c',
+      secondary: '#ef4444',
+      traits,
+    };
+  }
+
+  if (loyaltyPct >= 30 || (topTrack && topTrack.plays >= 60)) {
+    return {
+      id: 'loop-alchemist',
+      title: 'The True Devotee',
+      tagline: 'When a record hits your soul, you live inside it.',
+      description: topArtist
+        ? `${topArtist.name} claimed ${loyaltyPct}% of your entire year${
+            topTrack
+              ? `, with "${topTrack.name}" spun ${topTrack.plays.toLocaleString()} times`
+              : ''
+          }.`
+        : 'You go deep on the songs that matter most.',
+      crest: 'vinyl',
+      accent: '#f43f5e',
+      secondary: '#f97316',
+      traits,
+    };
+  }
+
+  if (isNightOwl) {
+    return {
+      id: 'midnight-devotee',
+      title: 'The Midnight Architect',
+      tagline: 'Your best records come alive after the rest of the world signs off.',
+      description: `Late-night hours carried your soundtrack${
+        topArtist ? `, with ${topArtist.name} guiding the after-hours sessions` : ''
+      }.`,
+      crest: 'moon',
+      accent: '#818cf8',
+      secondary: '#c084fc',
+      traits,
+    };
+  }
+
+  if (discoveryPct >= 22 || discoveries.length >= 8) {
+    return {
+      id: 'first-listen-scout',
+      title: 'The Crate-Digging Scout',
+      tagline: 'Always chasing the next obsession before anyone else catches on.',
+      description: `You welcomed ${discoveries.length} brand-new artists into your listening history, feeding ${discoveryPct}% of your year's plays.`,
+      crest: 'compass',
+      accent: '#14b8a6',
+      secondary: '#38bdf8',
+      traits,
+    };
+  }
+
+  if (artists >= 80 && playsPerArtist < 12) {
+    return {
+      id: 'sonic-nomad',
+      title: 'The Sonic Nomad',
+      tagline: 'No single lane can hold your taste for long.',
+      description: `You wandered across ${artists.toLocaleString()} distinct artists and ${albums.toLocaleString()} albums without ever getting stuck in a rut.`,
+      crest: 'prism',
+      accent: '#ec4899',
+      secondary: '#8b5cf6',
+      traits,
+    };
+  }
+
+  if (isEarlyBird) {
+    return {
+      id: 'dawn-chaser',
+      title: 'The Dawn Chaser',
+      tagline: 'You set the tone of the day before the first coffee cools.',
+      description: `Morning sessions led your clock${
+        topArtist ? `, with ${topArtist.name} soundtracking your starts` : ''
+      }.`,
+      crest: 'sun',
+      accent: '#facc15',
+      secondary: '#fb923c',
+      traits,
+    };
+  }
+
+  if (topAlbum && (topAlbum.plays >= 60 || playsPerAlbum >= 10)) {
+    return {
+      id: 'album-purist',
+      title: 'The Album Purist',
+      tagline: 'Track one to the closing fade. You listen the way records were meant to be heard.',
+      description: `"${topAlbum.name}" anchored your shelves with ${topAlbum.plays.toLocaleString()} plays across your year.`,
+      crest: 'stack',
+      accent: '#eab308',
+      secondary: '#f59e0b',
+      traits,
+    };
+  }
+
+  return {
+    id: 'golden-hour',
+    title: 'The Curated Collector',
+    tagline: 'A balanced shelf, owned on your own terms, played with intent.',
+    description: `${plays.toLocaleString()} plays across ${artists.toLocaleString()} artists — every song living right in your own library.`,
+    crest: 'pulse',
+    accent: '#22c55e',
+    secondary: '#06b6d4',
+    traits,
+  };
+}
+
+/**
+ * Smooth exponential beat pulse (0..1) at timestamp `timeSec` for a given BPM & phase offset.
+ * Peaks sharply to 1 on every beat and decays smoothly, powering beat-synced rings and glow.
+ */
+export function beatPulseAt(timeSec: number, bpm = 118, offsetSec = 0): number {
+  const safeBpm = Number.isFinite(bpm) && bpm > 40 && bpm < 240 ? bpm : 118;
+  const period = 60 / safeBpm;
+  const phase = ((((timeSec - offsetSec) % period) + period) % period) / period;
+  return Math.pow(1 - phase, 2.8);
+}

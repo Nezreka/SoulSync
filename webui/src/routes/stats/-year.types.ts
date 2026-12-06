@@ -116,6 +116,10 @@ export interface YearInListening {
   days?: YearDay[];
   streak?: YearStreak;
   top_genres?: YearGenre[];
+  /** 24 local-hour play counts (0..23), when computed by the updated backend. */
+  hours?: number[];
+  /** 7 weekday play counts (Mon=0..Sun=6), when computed by the updated backend. */
+  weekdays?: number[];
   cached?: boolean;
 }
 
@@ -133,10 +137,12 @@ export type YearSlideKind =
   | 'artist-countdown'
   | 'top-albums'
   | 'top-track'
+  | 'song-countdown'
   | 'top-genre'
   | 'discoveries'
   | 'streak'
   | 'busiest-day'
   | 'calendar'
   | 'when'
+  | 'persona'
   | 'card';
