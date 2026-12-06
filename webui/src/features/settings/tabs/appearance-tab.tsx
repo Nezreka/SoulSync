@@ -57,11 +57,22 @@ interface WeatherData {
 
 async function weatherApi(method: string, path: string, body?: unknown): Promise<WeatherData> {
   const response = await fetch('/api/weather' + path, {
+    // a request lost to a server restart never answered, and the card sat on
+    // "Loading…" for good: it gives up and says so
+    signal: AbortSignal.timeout(12_000),
     method,
     headers: { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   return (await response.json()) as WeatherData;
+}
+
+/** "2026-12-06T19:43:47.155586+00:00" -> "11:43 AM" (the viewer's clock); anything else as is */
+export function updatedAt(raw: string | undefined): string {
+  if (!raw) return 'recently';
+  const at = new Date(raw);
+  if (!/\d{4}-\d{2}-\d{2}T/.test(raw) || Number.isNaN(at.getTime())) return raw;
+  return at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 }
 
 /** the line under the location: where, how warm, how fresh */
@@ -72,7 +83,7 @@ export function weatherStatus(data: WeatherData): string {
     const unit = data.units === 'celsius' ? '°C' : '°F';
     return temp === null
       ? `${data.location.name}: waiting for the first forecast`
-      : `${data.location.name}, ${temp}${unit}, updated ${data.snapshot.fetched_at || 'recently'}`;
+      : `${data.location.name}, ${temp}${unit}, updated ${updatedAt(data.snapshot.fetched_at)}`;
   }
   if (data.location) {
     // switched off also means no snapshot: say that, not "unavailable"
