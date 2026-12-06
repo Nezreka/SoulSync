@@ -3017,7 +3017,11 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
 
         from core.library.file_tags import write_embedded_tag
         res = write_embedded_tag(
-            target_path, key, value, override_lock=bool(body.get("override_lock"))
+            target_path,
+            key,
+            value,
+            override_lock=bool(body.get("override_lock")),
+            track_id=track_id,
         )
         if res.get("success") and body.get("lock") is True:
             from core.metadata.field_locks import lock_field
@@ -3162,7 +3166,15 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             return _fail(f"Invalid scope: {scope!r}")
         if scope != "library" and entity_id is None:
             return _fail(f"entity_id is required for scope={scope!r}")
-        eid_int = int(entity_id) if entity_id is not None else None
+        if entity_id is not None:
+            if isinstance(entity_id, bool):
+                return _fail("entity_id must be an integer")
+            try:
+                eid_int = int(entity_id)
+            except (TypeError, ValueError):
+                return _fail("entity_id must be an integer")
+        else:
+            eid_int = None
 
         if dry_run:
             # Always page previews so library/artist dry_run never blocks the request.

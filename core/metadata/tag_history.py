@@ -626,6 +626,11 @@ def apply_batch_tag_changes(
             (batch_id, label, applied_files),
         )
         prune_tag_history(conn)
+        try:
+            from core.metadata.tag_health import invalidate_tag_health_cache
+            invalidate_tag_health_cache()
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("tag_health cache invalidation skipped: %s", exc)
     elif not reusing_batch:
         batch_id = None
 

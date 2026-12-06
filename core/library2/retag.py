@@ -835,7 +835,8 @@ def _preferred_cover_data(database, album_id: int,
     when no source had one. Never raises.
     """
     try:
-        from core.settings import config_manager
+        from core.metadata.common import get_config_manager
+        config_manager = get_config_manager()
         order = config_manager.get('metadata_enhancement.album_art_order')
         if not isinstance(order, (list, tuple)) or not order:
             return None

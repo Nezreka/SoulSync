@@ -261,3 +261,43 @@ def test_phase10_musicbrainz_applies_preferred_script_when_configured(monkeypatc
     assert meta_en["album_artist"] == "Kenshi Yonezu"
     assert meta_en["_artists_list"] == ["Kenshi Yonezu"]
     assert meta_en["_album_artists_list"] == ["Kenshi Yonezu"]
+
+
+def test_write_embedded_tag_honours_track_id_lock_and_make_perfect_rejects_bad_entity_id(
+    tmp_path, monkeypatch
+):
+    """write_embedded_tag respects locks keyed by track_id even if file moved, and
+    POST /make-it-perfect returns JSON 400 (not 500) for non-integer entity_id."""
+    from core.library.file_tags import write_embedded_tag
+    from core.metadata import field_locks as FL
+
+    db_path = tmp_path / "lock_tid.db"
+    conn = _real_db(db_path)
+    f = make_audio(tmp_path, "flac")
+    assert TW.write_tag_fields(str(f), {"label": "Keep Label"})["success"]
+    # Lock keyed by track_id=505 at an OLD path.
+    FL.lock_field(conn, "/old/moved/path.flac", "label", track_id=505)
+    conn.commit()
+    conn.close()
+
+    FL.invalidate()
+    monkeypatch.setattr(FL, "_open_conn", lambda: sqlite3.connect(str(db_path)))
+    res = write_embedded_tag(str(f), "label", "Overwrite", track_id=505)
+    assert res["success"] is False
+    assert res.get("locked") is True
+    FL.invalidate()
+
+    class _DB:
+        def _get_connection(self):
+            return sqlite3.connect(str(db_path))
+
+    app = Flask(__name__)
+    register_library_v2_routes(app, get_database=lambda: _DB(), config_get=lambda k, d=None: d)
+    client = app.test_client()
+    for bad in ("abc", True):
+        r = client.post(
+            "/api/library/v2/make-it-perfect",
+            json={"scope": "album", "entity_id": bad, "dry_run": True},
+        )
+        assert r.status_code == 400
+        assert r.get_json()["success"] is False
