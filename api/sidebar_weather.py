@@ -751,6 +751,52 @@ def _uses_household(member_cfg):
     return _location_payload(member_cfg) is None
 
 
+@bp.route("/api/weather/here", methods=["GET"])
+@signed_in
+# a phone's own spot (lat/lon in the query): the sky where you are, not home
+@device_playback
+def get_weather_here():
+    """weather for a point, for a phone that follows where it is. nothing is
+    saved: the profile's town and the web sidebar stay home. the point is
+    rounded to a tenth of a degree (about 11 km), so the server never keeps
+    more than the town you're in, even in its cache. the profile's own
+    switches (shown, holidays, units) still apply."""
+    cfg, shared = _viewer_settings()
+    if cfg is None:
+        return jsonify(_off_payload())
+    if not shared and _device_on_an_admin_profile():
+        cfg, shared = config_manager, True
+    try:
+        lat = round(float(request.args.get("lat", "")), 1)
+        lon = round(float(request.args.get("lon", "")), 1)
+    except (TypeError, ValueError):
+        return jsonify({"success": False, "error": "lat and lon are required"}), 400
+    if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+        return jsonify({"success": False, "error": "lat or lon is out of range"}), 400
+    home = _location_payload(cfg) or (_location_payload(config_manager) if _uses_household(cfg) else None)
+    units = "celsius" if _use_celsius(cfg) else "fahrenheit"
+    enabled = bool(cfg.get("weather.enabled", True))
+    snapshot = scene = None
+    if enabled:
+        snapshot = _get_member_snapshot({"latitude": lat, "longitude": lon}, units)
+        if snapshot:
+            current = snapshot.get("current") or {}
+            scene = scene_for(current.get("weather_code"), current.get("wind_speed"))
+            snapshot = _display_snapshot(snapshot)
+    return jsonify({
+        "success": True,
+        "enabled": enabled,
+        # no town name: only the point, and the home country for its holidays
+        "location": {"latitude": lat, "longitude": lon, "here": True,
+                     "country_code": (home or {}).get("country_code")},
+        "units": units,
+        "snapshot": snapshot,
+        "scene": scene,
+        "holidays": bool(cfg.get("weather.holidays", True)),
+        "own": not shared,
+    })
+
+
 @bp.route("/api/weather/household", methods=["PUT"])
 @signed_in
 def put_weather_household():

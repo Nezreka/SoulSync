@@ -748,6 +748,37 @@ def test_a_member_on_a_paired_tv_still_gets_only_their_own(client, monkeypatch, 
     assert client.get("/api/weather").get_json()["location"] is None
 
 
+def test_a_phone_away_from_home_gets_the_weather_where_it_is(client, monkeypatch, cfg, db):
+    """on holiday the sky showed home's weather. the point is rounded and saved nowhere."""
+    _admin_in_medford(client, monkeypatch)
+    calls = _fake_http(monkeypatch)
+    body = client.get("/api/weather/here?lat=40.71234&lon=-74.00611").get_json()
+    assert body["success"] is True and body["scene"]
+    assert body["location"] == {"latitude": 40.7, "longitude": -74.0, "here": True, "country_code": "US"}
+    # asked about the rounded spot, never the exact one
+    forecast = _forecast_calls(calls)
+    assert forecast and "40.71234" not in forecast[0][0] and "-74.00611" not in forecast[0][0]
+    # home is untouched
+    assert cfg.get("weather.location_name") == "Medford"
+    assert client.get("/api/weather").get_json()["location"]["name"] == "Medford"
+
+
+def test_a_point_needs_real_numbers(client, monkeypatch, cfg, db):
+    _as(monkeypatch, 5)
+    assert client.get("/api/weather/here?lat=north&lon=1").status_code == 400
+    assert client.get("/api/weather/here?lat=91&lon=0").status_code == 400
+    assert client.get("/api/weather/here").status_code == 400
+
+
+def test_a_member_who_turned_weather_off_stays_off_away_too(client, monkeypatch, cfg, db):
+    _as(monkeypatch, 5)
+    client.put("/api/weather/display", json={"enabled": False})
+    calls = _fake_http(monkeypatch)
+    body = client.get("/api/weather/here?lat=40.7&lon=-74.0").get_json()
+    assert body["enabled"] is False and body["snapshot"] is None
+    assert _forecast_calls(calls) == []
+
+
 def test_a_shared_household_gives_kids_the_family_weather(client, monkeypatch, cfg, db):
     """the kids' profile, in the same house, had no sky at all."""
     _admin_in_medford(client, monkeypatch)
