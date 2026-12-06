@@ -61,6 +61,7 @@ def test_settings_default_then_save_per_profile(db):
         "show_year_on_cards": True,
         "show_episode_badges": False,
         "accent_color": "emerald",
+        "canvas_theme": "dark",
         "commercials_enabled": False,
         "commercials_era": "auto",
         "commercials_mode": "cable",
@@ -175,3 +176,13 @@ def test_together_route_names_people(client, db, monkeypatch):
     _as(client, 2)
     rows = client.get("/api/player/presence/together").get_json()["titles"]
     assert rows[0]["others"][0]["profile"]["name"] == "Bo"
+
+
+def test_the_canvas_theme_is_one_of_the_dark_themes():
+    """the app's background follows the profile like its accent (Dec 6)"""
+    from core.player import settings as S
+    assert S._canvas("Nord") == "nord"
+    import pytest
+    for bad in ("light", "paper", "", None, 3):
+        with pytest.raises(S.SettingsError):
+            S._canvas(bad)
