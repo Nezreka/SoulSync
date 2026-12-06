@@ -1448,8 +1448,10 @@ def player_discover_playlists():
     if pid is None:
         return _signed_out()
     from core.player import discovery
+    from core.player.sources.music import hides_explicit
     try:
-        return jsonify({"success": True, "sections": discovery.list_for(get_database(), pid)})
+        return jsonify({"success": True, "sections": discovery.list_for(
+            get_database(), pid, hide_explicit=hides_explicit())})
     except Exception:  # noqa: BLE001
         return _failed("discover playlists", "Couldn't load your mixes.")
 
