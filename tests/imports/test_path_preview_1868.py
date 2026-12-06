@@ -123,6 +123,24 @@ def test_unsaved_toggles_render_and_never_stick(saved):
     assert import_paths._get_config_manager().get("file_organization.disc_label") == "Disc"
 
 
+def test_unsaved_colon_and_symbol_modes_render_and_never_stick(saved):
+    assert "symbols" in SCENARIOS
+    lidarr = {"album_path": "$albumartisttheletter/$albumartistthe/$album ($year)/"
+                            "$albumartist - $album - $track - $title"}
+    on = preview_paths(lidarr, {"colon_replacement": "smart",
+                                "illegal_character_replacement": "lidarr"}, "symbols")
+    off = preview_paths(lidarr, {}, "symbols")
+    assert on["paths"]["album_path"] == \
+        "A/AC+DC/Live - Are You Ready! (1992)/AC+DC - Live - Are You Ready! - 07 - T.N.T.flac"
+    assert off["paths"]["album_path"] == \
+        "A/AC_DC/Live_ Are You Ready_ (1992)/AC_DC - Live_ Are You Ready_ - 07 - T.N.T.flac"
+    # outside the preview the importer reads the saved config again
+    assert import_paths.colon_replacement_mode() == "underscore"
+    assert import_paths.illegal_character_replacement_mode() == "underscore"
+    assert "file_organization.colon_replacement" not in saved
+    assert "file_organization.illegal_character_replacement" not in saved
+
+
 def test_artist_letter_reads_the_previewed_toggle(saved):
     with preview_settings({"file_organization.artistletter_symbol_fallback": True}):
         assert import_paths.artist_letter("365 Days") == "#"
