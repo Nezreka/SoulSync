@@ -3,7 +3,7 @@
  * cards for Settings > Library > Tags and artwork (Music).
  */
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Btn, Card, SectionLabel } from '../ui';
 import css from './tag-health-and-preset.module.css';
@@ -37,6 +37,19 @@ export interface MakePerfectPreviewPayload {
   error?: string;
 }
 
+export interface MakePerfectRunStatus {
+  run_id: string;
+  scope: string;
+  entity_id: number | null;
+  status: 'queued' | 'running' | 'paused' | 'completed' | 'failed';
+  total_tracks: number;
+  processed_tracks: number;
+  updated_files: number;
+  skipped_locked: number;
+  batch_id: string | null;
+  error: string | null;
+}
+
 export interface ManagedPresetSetting {
   key: string;
   label: string;
@@ -58,32 +71,82 @@ export interface ManagedPresetPayload {
   settings: ManagedPresetSetting[];
 }
 
-export function TagHealthCard() {
+export function TagHealthCard({
+  enabled = true,
+  pollIntervalMs = 1500,
+}: {
+  enabled?: boolean;
+  pollIntervalMs?: number;
+}) {
   const [health, setHealth] = useState<TagHealthPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [preview, setPreview] = useState<MakePerfectPreviewPayload | null>(null);
   const [busy, setBusy] = useState(false);
+  const [activeRun, setActiveRun] = useState<MakePerfectRunStatus | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const aliveRef = useRef(true);
 
   useEffect(() => {
-    let alive = true;
-    void (async () => {
-      try {
-        const resp = await fetch('/api/library/v2/tag-health');
-        if (!resp.ok) return;
-        const data = (await resp.json()) as TagHealthPayload;
-        if (alive && data?.success) setHealth(data);
-      } catch {
-        // Non-fatal: card stays hidden if endpoint unavailable in older builds.
-      } finally {
-        if (alive) setLoading(false);
-      }
-    })();
+    aliveRef.current = true;
     return () => {
-      alive = false;
+      aliveRef.current = false;
     };
   }, []);
+
+  const loadHealth = useCallback(async () => {
+    try {
+      const resp = await fetch('/api/library/v2/tag-health');
+      if (!resp.ok) return;
+      const data = (await resp.json()) as TagHealthPayload;
+      if (aliveRef.current && data?.success) setHealth(data);
+    } catch {
+      // Non-fatal: card stays hidden if endpoint unavailable in older builds.
+    } finally {
+      if (aliveRef.current) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!enabled) return;
+    void loadHealth();
+  }, [enabled, loadHealth]);
+
+  // Poll active background Make it perfect run until terminal status.
+  useEffect(() => {
+    if (!activeRun) return;
+    if (activeRun.status === 'completed' || activeRun.status === 'failed') return;
+
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      void (async () => {
+        try {
+          const resp = await fetch(
+            `/api/library/v2/make-it-perfect/runs/${encodeURIComponent(activeRun.run_id)}`,
+          );
+          if (!resp.ok || cancelled || !aliveRef.current) return;
+          const data = (await resp.json()) as { success?: boolean; run?: MakePerfectRunStatus };
+          if (!data?.success || !data.run || cancelled || !aliveRef.current) return;
+          setActiveRun(data.run);
+          if (data.run.status === 'completed') {
+            setStatusMsg(
+              `Make it perfect finished: ${data.run.processed_tracks} of ${data.run.total_tracks} tracks checked, ${data.run.updated_files} files updated. Undo anytime from Retag.`,
+            );
+            void loadHealth();
+          } else if (data.run.status === 'failed') {
+            setErrorMsg(data.run.error || 'Make it perfect failed.');
+          }
+        } catch {
+          // Transient poll failure; retry next tick.
+        }
+      })();
+    }, Math.max(10, pollIntervalMs));
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [activeRun, pollIntervalMs, loadHealth]);
 
   async function runPreview(afterTrackId = 0) {
     setBusy(true);
@@ -133,8 +196,23 @@ export function TagHealthCard() {
         setErrorMsg(data.error || 'Could not start Make it perfect.');
         return;
       }
+      const rid = data.run_id ?? '';
+      if (rid) {
+        setActiveRun({
+          run_id: rid,
+          scope: 'library',
+          entity_id: null,
+          status: 'queued',
+          total_tracks: preview?.total_tracks ?? health?.total_tracks ?? 0,
+          processed_tracks: 0,
+          updated_files: 0,
+          skipped_locked: 0,
+          batch_id: null,
+          error: null,
+        });
+      }
       setStatusMsg(
-        `Make it perfect started in the background (run ${data.run_id ?? ''}). It pauses automatically during playback and can be undone in one click from Retag.`,
+        `Make it perfect started in the background (run ${rid}). It pauses automatically during playback and can be undone in one click from Retag.`,
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not start Make it perfect.');
@@ -143,11 +221,16 @@ export function TagHealthCard() {
     }
   }
 
-  if (loading || !health) return null;
+  if (!enabled || loading || !health) return null;
 
   const changedInPage = (preview?.previews ?? []).filter((p) =>
     p.changes?.some((c) => c.changed),
   ).length;
+  const runInProgress =
+    activeRun !== null &&
+    (activeRun.status === 'queued' ||
+      activeRun.status === 'running' ||
+      activeRun.status === 'paused');
 
   return (
     <Card>
@@ -164,20 +247,40 @@ export function TagHealthCard() {
         </span>
       </div>
       <p className={css.summaryText}>{health.summary}</p>
+      {health.categories && health.categories.length > 0 ? (
+        <div className={css.categoryList}>
+          {health.categories.slice(0, 6).map((cat) => (
+            <span key={cat.job_id} className={css.categoryChip}>
+              <span className={css.categoryCount}>{cat.count.toLocaleString()}</span>
+              <span>{cat.label}</span>
+            </span>
+          ))}
+        </div>
+      ) : null}
       <div className={css.actionsRow}>
-        <Btn disabled={busy} onClick={() => void runPreview(0)}>
+        <Btn disabled={busy || runInProgress} onClick={() => void runPreview(0)}>
           {busy ? 'Working...' : 'Preview Make it perfect'}
         </Btn>
         {preview ? (
-          <Btn kind="primary" disabled={busy} onClick={() => void startMakeItPerfect()}>
-            Run Make it perfect
+          <Btn
+            kind="primary"
+            disabled={busy || runInProgress}
+            onClick={() => void startMakeItPerfect()}
+          >
+            {runInProgress ? 'Running...' : 'Run Make it perfect'}
           </Btn>
         ) : null}
         {preview?.has_more && preview.next_after_track_id != null ? (
-          <Btn disabled={busy} onClick={() => void runPreview(preview.next_after_track_id ?? 0)}>
+          <Btn
+            disabled={busy || runInProgress}
+            onClick={() => void runPreview(preview.next_after_track_id ?? 0)}
+          >
             Next 50 tracks
           </Btn>
         ) : null}
+        <Btn kind="ghost" small disabled={busy} onClick={() => void loadHealth()}>
+          Refresh
+        </Btn>
       </div>
       {preview ? (
         <p className={css.notice}>
@@ -185,35 +288,57 @@ export function TagHealthCard() {
           with tag changes in this page).
         </p>
       ) : null}
-      {statusMsg ? <p className={css.notice}>{statusMsg}</p> : null}
+      {activeRun && runInProgress ? (
+        <p className={css.notice}>
+          {activeRun.status === 'paused'
+            ? `Paused for playback or server load (${activeRun.processed_tracks} / ${activeRun.total_tracks} tracks). Resumes automatically when clear.`
+            : `Running Make it perfect: ${activeRun.processed_tracks} / ${activeRun.total_tracks} tracks (${activeRun.updated_files} files updated).`}
+        </p>
+      ) : null}
+      {statusMsg && !runInProgress ? <p className={css.notice}>{statusMsg}</p> : null}
       {errorMsg ? <p className={css.errorNotice}>{errorMsg}</p> : null}
     </Card>
   );
 }
 
-export function ManagedLibraryPresetCard({ onApplied }: { onApplied?: () => void }) {
+export function ManagedLibraryPresetCard({
+  enabled = true,
+  onApplied,
+}: {
+  enabled?: boolean;
+  onApplied?: () => void | Promise<void>;
+}) {
   const [preset, setPreset] = useState<ManagedPresetPayload | null>(null);
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const aliveRef = useRef(true);
 
-  async function loadPreset() {
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+
+  const loadPreset = useCallback(async () => {
     try {
       const resp = await fetch('/api/library/v2/presets/managed-library');
       if (!resp.ok) return;
       const data = (await resp.json()) as ManagedPresetPayload;
-      if (data?.success) setPreset(data);
+      if (aliveRef.current && data?.success) setPreset(data);
     } catch {
       // Non-fatal if endpoint unavailable.
     }
-  }
-
-  useEffect(() => {
-    void loadPreset();
   }, []);
 
-  if (!preset) return null;
+  useEffect(() => {
+    if (!enabled) return;
+    void loadPreset();
+  }, [enabled, loadPreset]);
+
+  if (!enabled || !preset) return null;
 
   function toggleKey(key: string) {
     setExcluded((prev) => {
@@ -250,7 +375,7 @@ export function ManagedLibraryPresetCard({ onApplied }: { onApplied?: () => void
           '. Every option stays individually switchable.',
       );
       await loadPreset();
-      onApplied?.();
+      await onApplied?.();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not apply preset.');
     } finally {

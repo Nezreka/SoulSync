@@ -433,6 +433,18 @@ function ServiceTags({
   );
 }
 
+/** Phase 10: preferred script / language for artist & album names */
+export const PREFERRED_SCRIPT_OPTIONS = [
+  { value: 'original', label: 'Original script' },
+  { value: 'english', label: 'English' },
+  { value: 'romanised', label: 'Romanised (Latin)' },
+] as const;
+
+export function preferredScript(raw: unknown): string {
+  const value = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  return PREFERRED_SCRIPT_OPTIONS.some((o) => o.value === value) ? value : 'original';
+}
+
 /** "Fill empty tags automatically" (core/library2/tag_fill.py). unset is
  *  Fill empty tags only: the import already fills blanks the same way */
 export const FILL_EMPTY_TAGS_OPTIONS = [
@@ -766,6 +778,19 @@ export function MusicTags({ store }: { store: SettingsStore }) {
         <SectionLabel title="Tag options" hint="How several artists and genres are written" />
         <Card>
           <MusicTagOptions store={store} />
+          <Row
+            field
+            label="Preferred script"
+            htmlFor="preferred-script"
+            help="Choose whether artist and release names stay in their original script or prefer English or romanised (Latin) aliases and MusicBrainz Pseudo-Releases."
+          >
+            <Select
+              id="preferred-script"
+              value={loads ? preferredScript(meta.preferred_script) : 'original'}
+              options={PREFERRED_SCRIPT_OPTIONS.map((o) => ({ ...o }))}
+              onChange={(event) => setMeta('preferred_script')(event.target.value)}
+            />
+          </Row>
         </Card>
 
         <SectionLabel
@@ -830,8 +855,18 @@ export function MusicTags({ store }: { store: SettingsStore }) {
       <SectionLabel title="Genres" hint="Which genre tags are kept when music is tagged" />
       <GenresCard store={store} />
 
-      <TagHealthCard />
-      <ManagedLibraryPresetCard />
+      <TagHealthCard enabled={loads > 0} />
+      <ManagedLibraryPresetCard
+        enabled={loads > 0}
+        onApplied={async () => {
+          try {
+            const resp = await fetch('/api/settings');
+            if (resp.ok) store.hydrate(await resp.json());
+          } catch {
+            // Non-fatal if offline or mocked.
+          }
+        }}
+      />
     </>
   );
 }

@@ -1,29 +1,52 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { HttpResponse, http, server } from '@/test/msw';
 
 import { ManagedLibraryPresetCard, TagHealthCard } from './tag-health-and-preset';
 
 describe('TagHealthCard (Phase 8 UI)', () => {
-  it('displays library tag health, runs paged Make it perfect preview, and handles 409 conflict', async () => {
+  it('displays tag health with category chips, runs paged preview, polls run to completion, and handles 409', async () => {
     const previewBodies: Array<Record<string, unknown>> = [];
-    let runCount = 0;
+    let pollStep = 0;
+    let healthCalls = 0;
 
     server.use(
-      http.get('/api/library/v2/tag-health', () =>
-        HttpResponse.json({
+      http.get('/api/library/v2/tag-health', () => {
+        healthCalls += 1;
+        return HttpResponse.json({
           success: true,
-          score: 88,
-          grade: 'B',
-          badge: 'good',
+          score: healthCalls > 1 ? 96 : 88,
+          grade: healthCalls > 1 ? 'A' : 'B',
+          badge: healthCalls > 1 ? 'perfect' : 'good',
           total_albums: 40,
           total_tracks: 420,
-          open_issue_count: 12,
-          summary: '10 missing lyrics, 2 missing cover art',
-          categories: [],
-        }),
-      ),
+          open_issue_count: healthCalls > 1 ? 0 : 12,
+          summary:
+            healthCalls > 1
+              ? 'No open tag issues'
+              : '10 files out of sync with library tags, 2 missing cover art',
+          categories:
+            healthCalls > 1
+              ? []
+              : [
+                  {
+                    key: 'out_of_sync_tags',
+                    job_id: 'library_retag',
+                    label: 'files out of sync with library tags',
+                    count: 10,
+                    fix_action: 'retag_files',
+                  },
+                  {
+                    key: 'missing_cover_art',
+                    job_id: 'missing_cover_art',
+                    label: 'missing cover art',
+                    count: 2,
+                    fix_action: 'fill_cover_art',
+                  },
+                ],
+        });
+      }),
       http.post('/api/library/v2/make-it-perfect', async ({ request }) => {
         const body = (await request.json()) as Record<string, unknown>;
         if (body.dry_run) {
@@ -36,50 +59,127 @@ describe('TagHealthCard (Phase 8 UI)', () => {
             returned_tracks: after === 0 ? 50 : 25,
             has_more: after === 0,
             next_after_track_id: after === 0 ? 50 : null,
-            previews: [{ file_path: '/music/a.flac', available: true, changes: [{ changed: true }] }],
+            previews: [
+              { file_path: '/music/a.flac', available: true, changes: [{ changed: true }] },
+            ],
           });
         }
-        runCount += 1;
-        if (runCount === 1) {
-          return HttpResponse.json({ success: true, run_id: 'run-xyz', status: 'queued' });
+        return HttpResponse.json({ success: true, run_id: 'run-xyz', status: 'queued' });
+      }),
+      http.get('/api/library/v2/make-it-perfect/runs/run-xyz', () => {
+        pollStep += 1;
+        if (pollStep === 1) {
+          return HttpResponse.json({
+            success: true,
+            run: {
+              run_id: 'run-xyz',
+              scope: 'library',
+              entity_id: null,
+              status: 'paused',
+              total_tracks: 75,
+              processed_tracks: 20,
+              updated_files: 12,
+              skipped_locked: 1,
+              batch_id: 'b-1',
+              error: null,
+            },
+          });
         }
-        return HttpResponse.json(
-          { success: false, error: 'Another Make it perfect run is already active (run_id=run-xyz)' },
-          { status: 409 },
-        );
+        return HttpResponse.json({
+          success: true,
+          run: {
+            run_id: 'run-xyz',
+            scope: 'library',
+            entity_id: null,
+            status: 'completed',
+            total_tracks: 75,
+            processed_tracks: 75,
+            updated_files: 40,
+            skipped_locked: 1,
+            batch_id: 'b-1',
+            error: null,
+          },
+        });
       }),
     );
 
-    render(<TagHealthCard />);
+    render(<TagHealthCard pollIntervalMs={15} />);
 
     expect(await screen.findByText('88')).toBeInTheDocument();
     expect(screen.getByText(/Grade B/)).toBeInTheDocument();
-    expect(screen.getByText('10 missing lyrics, 2 missing cover art')).toBeInTheDocument();
+    expect(screen.getByText('files out of sync with library tags')).toBeInTheDocument();
+    expect(screen.getByText('missing cover art')).toBeInTheDocument();
 
     // Paged dry_run preview
     fireEvent.click(screen.getByRole('button', { name: 'Preview Make it perfect' }));
     expect(await screen.findByText(/Previewed 50 of 75 tracks/)).toBeInTheDocument();
-    expect(previewBodies[0]).toMatchObject({ scope: 'library', dry_run: true, limit: 50, after_track_id: 0 });
+    expect(previewBodies[0]).toMatchObject({
+      scope: 'library',
+      dry_run: true,
+      limit: 50,
+      after_track_id: 0,
+    });
 
     // Load next page
     fireEvent.click(screen.getByRole('button', { name: 'Next 50 tracks' }));
     expect(await screen.findByText(/Previewed 25 of 75 tracks/)).toBeInTheDocument();
     expect(previewBodies[1]).toMatchObject({ after_track_id: 50 });
 
-    // Start background run
+    // Start background run -> polls paused -> completed -> refreshes Tag Health to 96
     fireEvent.click(screen.getByRole('button', { name: 'Run Make it perfect' }));
-    expect(await screen.findByText(/Make it perfect started in the background/)).toBeInTheDocument();
+    expect(await screen.findByText(/Make it perfect finished: 75 of 75 tracks/)).toBeInTheDocument();
+    expect(await screen.findByText('96')).toBeInTheDocument();
+  });
 
-    // Second overlapping click surfaces 409 message cleanly
+  it('surfaces 409 conflict cleanly when another run is already active', async () => {
+    server.use(
+      http.get('/api/library/v2/tag-health', () =>
+        HttpResponse.json({
+          success: true,
+          score: 90,
+          grade: 'B',
+          badge: 'good',
+          total_albums: 10,
+          total_tracks: 100,
+          open_issue_count: 1,
+          summary: '1 missing cover art',
+          categories: [],
+        }),
+      ),
+      http.post('/api/library/v2/make-it-perfect', async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        if (body.dry_run) {
+          return HttpResponse.json({
+            success: true,
+            dry_run: true,
+            total_tracks: 10,
+            returned_tracks: 10,
+            has_more: false,
+            next_after_track_id: null,
+            previews: [],
+          });
+        }
+        return HttpResponse.json(
+          { success: false, error: 'Another Make it perfect run is already active (run_id=other)' },
+          { status: 409 },
+        );
+      }),
+    );
+
+    render(<TagHealthCard pollIntervalMs={50} />);
+    expect(await screen.findByText('90')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Preview Make it perfect' }));
+    expect(await screen.findByRole('button', { name: 'Run Make it perfect' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Run Make it perfect' }));
     expect(await screen.findByText(/already active/)).toBeInTheDocument();
   });
 });
 
 describe('ManagedLibraryPresetCard (Phase 13 UI)', () => {
-  it('loads checklist, lets user uncheck an item, and sends exclude_keys on Apply', async () => {
+  it('loads checklist, lets user uncheck an item, sends exclude_keys, and fires onApplied', async () => {
     let appliedPayload: Record<string, unknown> | null = null;
     let applied = false;
+    const onApplied = vi.fn();
 
     server.use(
       http.get('/api/library/v2/presets/managed-library', () =>
@@ -126,13 +226,12 @@ describe('ManagedLibraryPresetCard (Phase 13 UI)', () => {
       }),
     );
 
-    render(<ManagedLibraryPresetCard />);
+    render(<ManagedLibraryPresetCard onApplied={onApplied} />);
 
     expect(await screen.findByText('Album tag consistency')).toBeInTheDocument();
     const rgCheckbox = screen.getByLabelText(/ReplayGain loudness tags/);
     expect(rgCheckbox).toBeChecked();
 
-    // Opt out of ReplayGain before applying
     fireEvent.click(rgCheckbox);
     expect(rgCheckbox).not.toBeChecked();
 
@@ -142,5 +241,6 @@ describe('ManagedLibraryPresetCard (Phase 13 UI)', () => {
       exclude_keys: ['repair.jobs.replaygain_filler.enabled'],
     });
     expect(await screen.findByText(/Applied 1 settings \(1 skipped\)/)).toBeInTheDocument();
+    expect(onApplied).toHaveBeenCalledTimes(1);
   });
 });

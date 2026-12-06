@@ -33,6 +33,30 @@
   color: var(--fg-a70, rgba(255, 255, 255, 0.7));
 }
 
+.categoryList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.categoryChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  border: 1px solid var(--line-a12, rgba(255, 255, 255, 0.12));
+  background: var(--elev-a04, rgba(255, 255, 255, 0.04));
+  color: var(--fg-a80, rgba(255, 255, 255, 0.8));
+}
+
+.categoryCount {
+  font-weight: 700;
+  color: var(--fg, #fff);
+}
+
 .actionsRow {
   display: flex;
   align-items: center;
