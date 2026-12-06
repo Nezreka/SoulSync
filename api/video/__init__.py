@@ -115,8 +115,9 @@ def create_video_blueprint() -> Blueprint:
     #   • management surfaces + settings that expose or mutate tokens, keys,
     #     server / slskd / download config → admin (reads too where they leak)
     #   • config the Settings page writes but content views read → admin writes
-    #   • everything else → movies or tv access; a path that names its kind
-    #     (/detail/movie/…, /tmdb/show/…) needs that kind's own access
+    #   • everything else → movies, tv or anime access; a path that names its
+    #     kind (/detail/movie/…, /tmdb/show/…) needs that kind's own access,
+    #     and a show path whose show is anime needs anime's while the two differ
     #   • actions that fetch something → "download right away" for the kind
     #     the body names (movies.get / tv.get); youtube follows also need
     #     video.youtube
@@ -157,8 +158,12 @@ def create_video_blueprint() -> Blueprint:
         if need[0] == "admin":
             return jsonify({"error": "Admin only."}), 403
 
-        # a path that names its kind: a tv-only profile never reaches a movie
+        # a path that names its kind: a tv-only profile never reaches a movie.
+        # a show path is anime's when the show it names is anime and this
+        # profile's tv and anime switches differ
         kind = access.kind_in_path(path)
+        if kind == "show":
+            kind = access.path_show_kind(get_video_db, path, request.args)
         if kind and not access.has_kind(kind):
             return access.kind_refusal(kind)
 

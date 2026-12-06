@@ -108,6 +108,83 @@ def kind_visible(cap, kind) -> bool:
     return not isinstance(cap, VideoCap) or cap.sees(kind)
 
 
+def splits_anime(cap) -> bool:
+    """does ``cap`` hold anime apart from shows (its own switch or its own
+    age)? only then is a show worth asking the anime rule about."""
+    return isinstance(cap, VideoCap) and (
+        cap.anime != cap.show or ("anime" in cap.blocked) != ("show" in cap.blocked))
+
+
+def anime_refs(db, cap, *, show_ids=(), tmdb_ids=()) -> dict:
+    """which of these shows are on the anime side, {'ids', 'tmdb_ids'}, by
+    the anime rule (db.anime_side_refs), asked only when ``cap`` tells anime
+    apart. a show the rule can't place stays a show, held to tv's rows; a
+    lookup that fails places none."""
+    out = {"ids": set(), "tmdb_ids": set()}
+    show_ids = [i for i in show_ids if i is not None]
+    tmdb_ids = [t for t in tmdb_ids if t is not None]
+    if not splits_anime(cap) or not (show_ids or tmdb_ids):
+        return out
+    try:
+        refs = db.anime_side_refs(show_ids=show_ids, tmdb_ids=tmdb_ids)
+    except Exception:  # noqa: BLE001 - tv's rows, the closed answer
+        logger.exception("kids: anime lookup failed")
+        return out
+    return {"ids": set(refs.get("ids") or ()), "tmdb_ids": set(refs.get("tmdb_ids") or ())}
+
+
+def title_cap_kind(db, cap, kind, *, library_id=None, tmdb_id=None):
+    """the kind ``cap`` holds one title to: a show on the anime side is
+    'anime' (asked by its library id or its tmdb id), anything else as named.
+    no lookup unless the cap tells anime apart."""
+    ck = _cap_kind(kind)
+    if ck != "show" or not splits_anime(cap):
+        return ck
+    refs = anime_refs(db, cap, show_ids=() if library_id is None else [library_id],
+                      tmdb_ids=() if tmdb_id is None else [tmdb_id])
+    try:
+        anime = ((library_id is not None and int(library_id) in refs["ids"])
+                 or (tmdb_id is not None and int(tmdb_id) in refs["tmdb_ids"]))
+    except (TypeError, ValueError):
+        anime = False
+    return "anime" if anime else "show"
+
+
+def counts_seen(counts, cap, in_total):
+    """a list's counts for a profile that can't see anime: no ``anime`` /
+    ``anime_episode`` (so no Anime tab and no anime badge) and a ``total``
+    without the anime part (``in_total``: the key that part is counted
+    under). anything else is returned as it is."""
+    if not isinstance(counts, dict) or "anime" not in counts or kind_visible(cap, "anime"):
+        return counts
+    out = dict(counts)
+    part = out.get(in_total) or 0
+    out.pop("anime", None)
+    out.pop("anime_episode", None)
+    if isinstance(out.get("total"), int):
+        out["total"] = max(0, out["total"] - int(part))
+    return out
+
+
+def counts_on_sides(counts, cap, sides, in_total=()):
+    """a list's counts for a profile that can't see a whole side: each key
+    whose side (``sides``: key -> 'movie' | 'show') is off reads 0, and the
+    keys in ``in_total`` leave the total with it, so the main badges follow
+    movies and tv access the way the anime badge follows anime's. anime has
+    its own keys (counts_seen)."""
+    if not isinstance(counts, dict) or not isinstance(cap, VideoCap):
+        return counts
+    off = [k for k, side in sides.items() if k in counts and not kind_visible(cap, side)]
+    if not off:
+        return counts
+    out = dict(counts)
+    for k in off:
+        if k in in_total and isinstance(out.get("total"), int):
+            out["total"] = max(0, out["total"] - int(out.get(k) or 0))
+        out[k] = 0
+    return out
+
+
 def cap_from_perms(perms, *, is_admin=False):
     """a VideoCap for an effective permissions map, None when nothing is
     restricted. a map that couldn't be built sees nothing."""
@@ -237,7 +314,10 @@ def library_title_allowed(db, kind, library_id, cap) -> bool:
     if cap is None:
         return True
     k = _kind(kind)
-    if not k or not kind_visible(cap, _cap_kind(kind)):
+    if not k:
+        return False
+    ck = title_cap_kind(db, cap, kind, library_id=library_id)
+    if not kind_visible(cap, ck):
         return False
     if _in_hidden_library(db, cap, k, [library_id]):
         return False
@@ -246,7 +326,7 @@ def library_title_allowed(db, kind, library_id, cap) -> bool:
     except Exception:  # noqa: BLE001 - can't vouch, so no
         logger.exception("kids: rating lookup failed for %s %s", kind, library_id)
         return False
-    return kind_allows(cap, _cap_kind(kind), rating)
+    return kind_allows(cap, ck, rating)
 
 
 def tmdb_title_rating(db, kind, tmdb_id):
@@ -275,11 +355,14 @@ def tmdb_title_rating(db, kind, tmdb_id):
 def tmdb_title_allowed(db, kind, tmdb_id, cap) -> bool:
     if cap is None:
         return True
-    if _kind(kind) is None or not kind_visible(cap, _cap_kind(kind)):
+    if _kind(kind) is None:
         return False
-    if isinstance(cap, VideoCap) and cap.age(kind) is None:
+    ck = title_cap_kind(db, cap, kind, tmdb_id=tmdb_id)
+    if not kind_visible(cap, ck):
+        return False
+    if isinstance(cap, VideoCap) and cap.age(ck) is None:
         return True        # this kind has no rating cap: no lookup needed
-    return kind_allows(cap, kind, tmdb_title_rating(db, kind, tmdb_id))
+    return kind_allows(cap, ck, tmdb_title_rating(db, kind, tmdb_id))
 
 
 def _needs_rating(cap, k) -> bool:
@@ -303,12 +386,32 @@ def rating_allowed(cap, kind, rating) -> bool:
 def filter_tmdb_items(db, items, cap, kind_key="kind", id_key="tmdb_id"):
     """drop tmdb-keyed cards over the cap. library ratings only (one query per
     kind), no tmdb round trip per card: a card we can't rate is dropped.
-    non-title cards (people, studios) pass."""
+    non-title cards (people, studios) pass. a show card is held to the anime
+    rows when it is anime: by its own ``anime`` mark when the engine stamped
+    one (the Search group's and Discover row's rule), else by the anime rule
+    on its tmdb id, one query for the page."""
     if cap is None or not items:
         return items
+    split = splits_anime(cap)
+    loose = [it.get(id_key) for it in items
+             if split and isinstance(it, dict) and _cap_kind(it.get(kind_key)) == "show"
+             and not isinstance(it.get("anime"), bool) and it.get(id_key) is not None]
+    anime = anime_refs(db, cap, tmdb_ids=loose)["tmdb_ids"]
+
+    def _item_kind(it):
+        ck = _cap_kind(it.get(kind_key))
+        if ck != "show" or not split:
+            return ck
+        if isinstance(it.get("anime"), bool):
+            return "anime" if it["anime"] else "show"
+        try:
+            return "anime" if int(it.get(id_key)) in anime else "show"
+        except (TypeError, ValueError):
+            return "show"
+
+    kinds = [_item_kind(it) if isinstance(it, dict) else None for it in items]
     want: dict = {"movie": set(), "show": set()}
-    for it in items:
-        ck = _cap_kind(it.get(kind_key)) if isinstance(it, dict) else None
+    for it, ck in zip(items, kinds, strict=True):
         if ck and it.get(id_key) is not None and _needs_rating(cap, ck):
             want[_kind(ck)].add(it.get(id_key))
     ratings = {}
@@ -320,11 +423,11 @@ def filter_tmdb_items(db, items, cap, kind_key="kind", id_key="tmdb_id"):
                 logger.exception("kids: rating lookup failed")
                 ratings[k] = {}
     out = []
-    for it in items:
+    for it, ck in zip(items, kinds, strict=True):
         if not isinstance(it, dict):
             continue
         raw_kind = str(it.get(kind_key) or "").lower()
-        k, ck = _kind(raw_kind), _cap_kind(raw_kind)
+        k = _kind(raw_kind)
         if k is None and raw_kind in ("person", "studio", "collection", "company", "channel"):
             out.append(it)
             continue
@@ -349,16 +452,22 @@ def filter_tmdb_items(db, items, cap, kind_key="kind", id_key="tmdb_id"):
 
 
 def filter_library_items(db, items, cap, kind, id_key="id"):
-    """drop library-keyed rows (one kind) over the cap, one query."""
+    """drop library-keyed rows (one kind) over the cap, one query. show rows
+    on the anime side are held to the anime rows (the anime rule on their
+    show ids, one more query, only when the cap tells anime apart)."""
     if cap is None or not items:
         return items
     k, ck = _kind(kind), _cap_kind(kind)
-    if k is None or not kind_visible(cap, ck):
+    if k is None:
         return []
-    rated = _needs_rating(cap, ck)
-    if not rated and not hidden_libraries(cap):
-        return items
     ids = [it.get(id_key) for it in items if isinstance(it, dict) and it.get(id_key) is not None]
+    anime = anime_refs(db, cap, show_ids=ids)["ids"] if ck == "show" else set()
+    kinds = (ck, "anime") if anime else (ck,)
+    if not any(kind_visible(cap, x) for x in kinds):
+        return []
+    rated = any(_needs_rating(cap, x) for x in kinds)
+    if not rated and not hidden_libraries(cap) and all(kind_visible(cap, x) for x in kinds):
+        return items
     gone = _in_hidden_library(db, cap, k, ids)
     ratings = {}
     if rated:
@@ -374,7 +483,10 @@ def filter_library_items(db, items, cap, kind, id_key="id"):
             continue
         if rid in gone:
             continue
-        if not rated or kind_allows(cap, ck, ratings.get(rid)):
+        x = "anime" if rid in anime else ck
+        if not kind_visible(cap, x):
+            continue
+        if not _needs_rating(cap, x) or kind_allows(cap, x, ratings.get(rid)):
             out.append(it)
     return out
 
@@ -382,7 +494,8 @@ def filter_library_items(db, items, cap, kind, id_key="id"):
 def filter_mixed_library_items(db, items, cap, kind_key="kind", id_key="id", show_id_key=None):
     """drop rows that mix movies and shows by library id (dashboard rails).
     ``show_id_key`` reads a show row's show id from another key (continue
-    watching puts the episode id in ``id``)."""
+    watching puts the episode id in ``id``). a show on the anime side is held
+    to the anime rows."""
     if cap is None or not items:
         return items
     ids: dict = {"movie": [], "show": []}
@@ -397,8 +510,19 @@ def filter_mixed_library_items(db, items, cap, kind_key="kind", id_key="id", sho
         k, rid = _ref(it)
         if k and rid is not None:
             every[k].append(rid)
-            if _needs_rating(cap, k):
-                ids[k].append(rid)
+    # a show row on the anime side is held to the anime rows
+    anime = anime_refs(db, cap, show_ids=every["show"])["ids"]
+
+    def _cap_of(k, rid):
+        try:
+            return "anime" if k == "show" and int(rid) in anime else k
+        except (TypeError, ValueError):
+            return k
+
+    for it in items:
+        k, rid = _ref(it)
+        if k and rid is not None and _needs_rating(cap, _cap_of(k, rid)):
+            ids[k].append(rid)
     ratings = {}
     for k, v in ids.items():
         try:
@@ -410,13 +534,16 @@ def filter_mixed_library_items(db, items, cap, kind_key="kind", id_key="id", sho
     out = []
     for it in items:
         k, rid = _ref(it)
-        if not k or rid is None or not kind_visible(cap, k):
+        if not k or rid is None:
+            continue
+        x = _cap_of(k, rid)
+        if not kind_visible(cap, x):
             continue
         try:
             if int(rid) in gone[k]:
                 continue
         except (TypeError, ValueError):
             continue
-        if not _needs_rating(cap, k) or kind_allows(cap, k, ratings.get(k, {}).get(int(rid))):
+        if not _needs_rating(cap, x) or kind_allows(cap, x, ratings.get(k, {}).get(int(rid))):
             out.append(it)
     return out

@@ -43,6 +43,18 @@ def _profile() -> int:
         return 1
 
 
+def _counts(db, *, everyone: bool = False):
+    """this profile's wishlist counts (``everyone``: the whole server's, as
+    #2517's view counts them). one that can't see anime gets no anime counts
+    (no Anime tab, no anime badge) and a total without them; one that can't
+    see movies or shows gets none of those either."""
+    from .kids import counts_on_sides, counts_seen, video_cap
+    cap = video_cap()
+    counts = counts_seen(db.wishlist_counts(profile_id=None if everyone else _profile()), cap, "anime_episode")
+    return counts_on_sides(counts, cap, {"movie": "movie", "show": "show", "episode": "show"},
+                           in_total=("movie", "episode"))
+
+
 def _annotate_live_state(db, kind, items):
     """Stamp reality onto the page's rows: ``downloading`` (an active download
     row exists for the item) and ``upgrade_from`` (owned below the profile
@@ -264,7 +276,7 @@ def register_routes(bp):
             db = get_video_db()
             everyone = _everyone()
             whose = None if everyone else _profile()
-            counts = db.wishlist_counts(profile_id=whose)
+            counts = _counts(db, everyone=everyone)
             kind = request.args.get("kind")
             if kind in _KINDS:
                 res = db.query_wishlist(
@@ -286,8 +298,8 @@ def register_routes(bp):
                     tagged = [dict(it, kind=it.get("kind") if it.get("kind") in ("movie", "show")
                                    else ("movie" if kind == "movie" else "show"))
                               for it in res.get("items") or []]
-                    # anime is asked about by name (gated like tv until it has
-                    # access settings of its own); its cards stay shows
+                    # anime is asked about by name, held to the anime rows; its
+                    # cards stay shows
                     kept = filter_tmdb_items(db, [dict(it, cap_kind="anime" if kind == "anime" else it["kind"])
                                                   for it in tagged], cap, kind_key="cap_kind")
                     res = {**res, "items": [{k: v for k, v in it.items() if k != "cap_kind"} for it in kept]}
@@ -379,8 +391,8 @@ def register_routes(bp):
             db = get_video_db()
             # {movie, show, episode, total(movie+ep)}, + anime / anime_episode
             # while an anime library is usable (show / episode then leave it
-            # out); everyone's for #2517's view
-            counts = db.wishlist_counts(profile_id=None if _everyone() else _profile())
+            # out) and this profile can see anime; everyone's for #2517's view
+            counts = _counts(db, everyone=_everyone())
             yt = db.youtube_wishlist_counts(profile_id=_profile())  # {channel, video}  (its own table-shape)
             counts["video"] = yt.get("video", 0)
             counts["channel"] = yt.get("channel", 0)
@@ -576,8 +588,7 @@ def register_routes(bp):
                 if ok and held.get("quality") is not None:
                     db.set_wishlist_quality_for_tmdb(int(movie["tmdb_id"]), held["quality"],
                                                      profile_id=_profile())
-                return jsonify({"success": ok, "added": 1 if ok else 0,
-                                "counts": db.wishlist_counts(profile_id=_profile())})
+                return jsonify({"success": ok, "added": 1 if ok else 0, "counts": _counts(db)})
 
             show = body.get("show")
             episodes = body.get("episodes") or []
@@ -601,8 +612,7 @@ def register_routes(bp):
                                 int(show["tmdb_id"]), held["quality"],
                                 season_number=ep.get("season_number"),
                                 episode_number=ep.get("episode_number"), profile_id=_profile())
-                return jsonify({"success": n > 0, "added": n,
-                                "counts": db.wishlist_counts(profile_id=_profile())})
+                return jsonify({"success": n > 0, "added": n, "counts": _counts(db)})
 
             return jsonify({"success": False, "error": "movie or show+episodes required"}), 400
         except Exception:
@@ -649,8 +659,7 @@ def register_routes(bp):
                 # request for it isn't put back on the wishlist
                 _note_removed(db, scope, int(tmdb_id), body.get("season_number"),
                               body.get("episode_number"))
-            return jsonify({"success": True, "removed": removed,
-                            "counts": db.wishlist_counts(profile_id=_profile())})
+            return jsonify({"success": True, "removed": removed, "counts": _counts(db)})
         except Exception:
             logger.exception("Failed to remove from video wishlist")
             return jsonify({"success": False, "error": "Failed"}), 500
@@ -728,9 +737,8 @@ def register_routes(bp):
             removed = db.clear_wishlist(kind, profile_id=_profile())
             if removed and kind in ("movie", "show", "anime"):
                 _note_removed(db, "all-" + kind, None, None, None)
-            return jsonify({"success": True, "removed": removed,
-                            "counts": db.wishlist_counts(profile_id=_profile()),
-                             "youtube_counts": db.youtube_wishlist_counts(profile_id=_profile())})
+            return jsonify({"success": True, "removed": removed, "counts": _counts(db),
+                            "youtube_counts": db.youtube_wishlist_counts(profile_id=_profile())})
         except Exception:
             logger.exception("Failed to clear video wishlist")
             return jsonify({"success": False, "error": "Failed"}), 500

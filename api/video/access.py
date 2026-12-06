@@ -36,12 +36,12 @@ logger = get_logger("video_api.access")
 
 _ROW = {"movie": "movies", "movies": "movies", "m": "movies",
         "show": "tv", "shows": "tv", "tv": "tv", "episode": "tv", "season": "tv", "series": "tv",
-        "t": "tv"}
+        "t": "tv", "anime": "anime"}
 VIDEO_SIDE = ("movies.access", "tv.access", "anime.access")
 
 
 def row_for(kind) -> Optional[str]:
-    """'movies' | 'tv' for anything naming a kind, else None."""
+    """'movies' | 'tv' | 'anime' for anything naming a kind, else None."""
     return _ROW.get(str(kind or "").strip().lower())
 
 
@@ -442,6 +442,81 @@ def kind_in_path(path: str) -> Optional[str]:
     return title_kind(m.group(1)) if m else None
 
 
+# the show a show path names, and by what: a tmdb id, a library show, or an
+# episode or season row (asked by its show). first match wins, so the tmdb
+# shapes come before the bare /show/<id> of a library show.
+_SHOW_REFS = (
+    (re.compile(r"/tmdb/show/(\d+)"), "tmdb"),                  # /tmdb/show/9, /detail/tmdb/show/9/...
+    (re.compile(r"^/api/video/episode/(\d+)/"), "tmdb"),        # /episode/<show tmdb>/<s>/<e>
+    (re.compile(r"/(?:title-status|downloads/meta|poster/options)/show/(\d+)"), "tmdb"),
+    (re.compile(r"/(?:detail|poster|backdrop|subtitles/search)/episode/(\d+)"), "episode"),
+    (re.compile(r"/(?:detail|poster|backdrop)/season/(\d+)"), "season"),
+    (re.compile(r"/show/(\d+)"), "show"),                       # a library show: /detail/show/12/...
+)
+
+
+def show_ref(path: str, args=None) -> Optional[Tuple[str, int]]:
+    """(how, id) for the show a show path names, else None. a path with no
+    id of its own may name the show's tmdb id in ``?tmdb_id=``
+    (/library/episode)."""
+    for rx, how in _SHOW_REFS:
+        m = rx.search(path or "")
+        if m:
+            return how, int(m.group(1))
+    tmdb = (args or {}).get("tmdb_id")
+    if str(tmdb or "").isdigit():
+        return "tmdb", int(tmdb)
+    return None
+
+
+def show_is_anime(db, ref) -> bool:
+    """is the show ``ref`` names on the anime side (db.anime_side_refs)? an
+    episode or season is asked by its show; a show in no library and with no
+    stored type gets TMDB's suggestion first. False when nothing can say:
+    the show is held to tv's rows."""
+    if not ref:
+        return False
+    how, rid = ref
+    try:
+        if how in ("episode", "season"):
+            conn = db._get_connection()
+            try:
+                row = conn.execute("SELECT show_id FROM %s WHERE id = ?"
+                                   % ("episodes" if how == "episode" else "seasons"), (rid,)).fetchone()
+            finally:
+                conn.close()
+            if not row or row[0] is None:
+                return False
+            how, rid = "show", int(row[0])
+        if how == "tmdb":
+            # a show in no library with no stored type yet: TMDB's
+            # suggestion, asked once and stored (what a follow does anyway)
+            from core.video.anime_hint import ensure_show_type_hint
+            ensure_show_type_hint(db, rid)
+            return rid in db.anime_side_refs(tmdb_ids=[rid])["tmdb_ids"]
+        return rid in db.anime_side_refs(show_ids=[rid])["ids"]
+    except Exception:  # noqa: BLE001 - can't say: tv's rows
+        logger.exception("video gate: couldn't place show %s %s", how, rid)
+        return False
+
+
+def splits_shows() -> bool:
+    """do this profile's tv and anime switches differ? only then does a show
+    path's title decide which of the two it needs."""
+    c = ctx()
+    return not c.get("is_admin") and P.can(c, "tv.access") != P.can(c, "anime.access")
+
+
+def path_show_kind(db_provider, path: str, args=None) -> str:
+    """'anime' for a show path naming a show on the anime side, while this
+    profile's tv and anime switches differ; 'show' otherwise, the path that
+    names no show it can place included (tv's rows, the closed answer).
+    ``db_provider`` is only called when the title has to be placed."""
+    if splits_shows() and show_is_anime(db_provider(), show_ref(path, args)):
+        return "anime"
+    return "show"
+
+
 def body_kind(body, default: Optional[str] = None) -> Optional[str]:
     """the kind a request body names (kind, scope, media_type; a {"movie": ..}
     or {"show": ..} wishlist body), else ``default``."""
@@ -499,4 +574,5 @@ __all__ = ["row_for", "title_kind", "ctx", "can", "is_admin", "any_side", "has_k
            "mode", "may_get", "may_see_all_requests", "is_moderator", "may_moderate", "quota_row", "limit_kind",
            "refusal", "kind_refusal", "get_refusal", "quality_refusal", "quality_options", "resolve",
            "allowed_qualities", "route_access", "kind_in_path", "body_kind", "is_get_action",
-           "stamped", "VIDEO_SIDE", "path_kind", "member_quality"]
+           "stamped", "VIDEO_SIDE", "path_kind", "member_quality", "show_ref", "show_is_anime",
+           "splits_shows", "path_show_kind"]

@@ -108,7 +108,7 @@ def register_routes(bp):
         found in the title's folder can be asked for."""
         from flask import send_file
         from . import get_video_db
-        from .kids import rating_allowed, restricted_response, video_cap
+        from .kids import rating_allowed, restricted_response, title_cap_kind, video_cap
         from core.video import extras
         from core.video.direct_play import mime_for
         if kind not in _KINDS:
@@ -118,8 +118,10 @@ def register_routes(bp):
         if not ident:
             return jsonify({"error": "not found"}), 404
         cap = video_cap()
-        if cap is not None and not rating_allowed(cap, kind, ident.get("content_rating")):
-            return restricted_response(kind)
+        if cap is not None:
+            ck = title_cap_kind(db, cap, kind, library_id=item_id)      # an anime show: anime's rows
+            if not rating_allowed(cap, ck, ident.get("content_rating")):
+                return restricted_response(ck)
         extra = extras.find(db, kind, item_id, key)
         if not extra:
             return jsonify({"error": "That extra isn't in the title's folder any more"}), 404
@@ -146,7 +148,7 @@ def register_routes(bp):
     @bp.route("/detail/<kind>/<int:item_id>/library", methods=["GET"])
     def video_title_library(kind, item_id):
         from . import get_video_db
-        from .kids import rating_allowed, restricted_response, video_cap
+        from .kids import rating_allowed, restricted_response, title_cap_kind, video_cap
         from core.video import library_manage
         if kind not in _KINDS:
             return jsonify({"error": "kind must be movie|show"}), 400
@@ -155,8 +157,9 @@ def register_routes(bp):
         if cap is not None:
             # kids profiles: over the cap (or unrated) is a hard no, as on the detail page
             ident = db.title_identity(kind, item_id) or {}
-            if not rating_allowed(cap, kind, ident.get("content_rating")):
-                return restricted_response(kind)
+            ck = title_cap_kind(db, cap, kind, library_id=item_id)      # an anime show: anime's rows
+            if not rating_allowed(cap, ck, ident.get("content_rating")):
+                return restricted_response(ck)
         season = request.args.get("season")
         try:
             season = int(season) if season not in (None, "") else None

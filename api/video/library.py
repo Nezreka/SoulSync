@@ -5,8 +5,8 @@ Reads what the last scan mirrored from the media server into video.db.
 
 ``kind=anime`` lists the shows on the anime side and ``kind=shows`` the rest
 (while no anime library is usable there is no anime side: anime is empty and
-shows is every show). Anime is gated like TV: a profile asks the kids code
-about 'anime' by name, which answers as it does for shows.
+shows is every show). Anime is held to the anime rows: a profile asks the
+kids code about 'anime' by name.
 """
 
 from __future__ import annotations
@@ -142,15 +142,17 @@ def register_routes(bp):
         config is the admin-only /libraries/folders). ``anime_side``: an
         anime library is usable, so the library page has an Anime tab.
         ``anime`` marks the Anime and Anime 4K libraries (the Anime tabs'
-        filters list those, TV's the rest)."""
+        filters list those, TV's the rest). A profile that can't see anime
+        has no anime side, so it gets no Anime tab."""
         from . import get_video_db
         from core.video.libraries import list_libraries
+        from .kids import kind_visible, video_cap
         try:
             db = get_video_db()
             return jsonify({"libraries": [{"id": x["id"], "name": x["name"], "kind": x["kind"],
                                            "anime": x.get("builtin") in ("anime", "anime4k")}
                                           for x in list_libraries(db) if x["usable"]],
-                            "anime_side": db.anime_side_on()})
+                            "anime_side": db.anime_side_on() and kind_visible(video_cap(), "anime")})
         except Exception:
             logger.exception("Failed to list video library names")
             return jsonify({"libraries": [], "anime_side": False})

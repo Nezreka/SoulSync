@@ -436,7 +436,7 @@ def register_routes(bp):
     @device_playback
     def video_show_detail(show_id):
         from . import get_video_db
-        from .kids import rating_allowed, restricted_response, video_cap
+        from .kids import rating_allowed, restricted_response, title_cap_kind, video_cap
         from core.video.watch_scope import current_watcher
         watcher = current_watcher()
         data = get_video_db().show_detail(show_id, watcher=watcher.rows)
@@ -449,10 +449,13 @@ def register_routes(bp):
         # a profile with no watch state of its own gets no watched toggle (#1941)
         data["can_mark_watched"] = watcher.can_mark
         _episode_places(data, watcher)
-        # kids profiles: over the cap (or unrated) is a hard no
+        # kids profiles: over the cap (or unrated) is a hard no. an anime show
+        # is held to the anime rows
         cap = video_cap()
-        if cap is not None and not rating_allowed(cap, "show", data.get("content_rating")):
-            return restricted_response("show")
+        if cap is not None:
+            ck = title_cap_kind(get_video_db(), cap, "show", library_id=show_id)
+            if not rating_allowed(cap, ck, data.get("content_rating")):
+                return restricted_response(ck)
         return jsonify(data)
 
     @bp.route("/detail/movie/<int:movie_id>", methods=["GET"])
@@ -582,10 +585,13 @@ def register_routes(bp):
             return jsonify({"error": "not found"}), 404
         # a redirect points at the library detail, which does its own check
         if not d.get("redirect"):
-            from .kids import rating_allowed, restricted_response, video_cap
+            from . import get_video_db
+            from .kids import rating_allowed, restricted_response, title_cap_kind, video_cap
             cap = video_cap()
-            if cap is not None and not rating_allowed(cap, kind, d.get("content_rating")):
-                return restricted_response(kind)
+            if cap is not None:
+                ck = title_cap_kind(get_video_db(), cap, kind, tmdb_id=tmdb_id)
+                if not rating_allowed(cap, ck, d.get("content_rating")):
+                    return restricted_response(ck)
         return jsonify(d)
 
     @bp.route("/tmdb/show/<int:tv_id>/season/<int:season_number>", methods=["GET"])

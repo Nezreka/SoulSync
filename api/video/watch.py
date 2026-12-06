@@ -69,7 +69,8 @@ def register_routes(bp):
                 continue
             items = [it for it in (page.get("items") or []) if it.get("tmdb_id")]
             from .kids import filter_library_items, video_cap
-            items = filter_library_items(db, items, video_cap(), kind)
+            # the anime side is held to the anime rows
+            items = filter_library_items(db, items, video_cap(), "anime" if plural == "anime" else kind)
             posters = {}
             if items:
                 try:
