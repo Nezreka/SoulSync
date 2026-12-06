@@ -258,11 +258,67 @@ def get_import_clean_title(
     return strip_leading_track_number(title)
 
 
+def _selected_release_album_name(context: Optional[Dict[str, Any]]) -> str:
+    """Real name of a release the user selected, when every track must share it.
+
+    An explicit album, EP or compilation download stores that release on the
+    album context (``_is_explicit_album_download``). Each track's search
+    result can still name its own single, or the album the recording was
+    first released on. Search-first resolution then splits one release into
+    several. A real selected name is returned for that confirmed import.
+
+    A standalone single and a placeholder release name return "" so the
+    caller keeps the existing search-then-context order. Individual
+    downloads never set the explicit-release flag, so they keep it too.
+
+    Spotify stores every EP as ``album_type="single"``. The single decision
+    is the path builder's track-count-aware type (``get_album_type_display``,
+    the same owner ``$albumtype`` uses), and only a one-track resolved
+    single yields to the search result.
+    """
+    track_info = get_import_track_info(context)
+    if not track_info.get("_is_explicit_album_download"):
+        return ""
+
+    album_ctx = get_import_context_album(context)
+    try:
+        total_tracks = int(album_ctx.get("total_tracks") or 0)
+    except (TypeError, ValueError):
+        total_tracks = 0
+    # Reuse the path builder's resolution instead of reading the raw
+    # album_type. Spotify's "single" becomes EP/Album once the count is
+    # known; a source that labels EPs keeps the word it used. ``album`` is
+    # the default written when a source never said, and one track of that
+    # default resolves to a single.
+    from core.imports.paths import get_album_type_display
+    resolved = get_album_type_display(
+        album_ctx.get("album_type"),
+        total_tracks,
+        get_import_source(context),
+    ).strip().lower()
+    # A one-track resolved single is its own release. Its search-result
+    # album stays authoritative, the same as an individual download. A
+    # missing count (0) still yields when the resolver says single. An EP
+    # or compilation the resolver still names stays selected even at one
+    # track. More than one track keeps the selected name, including a
+    # Spotify EP whose raw album_type is "single".
+    if resolved == "single" and total_tracks <= 1:
+        return ""
+
+    name = album_ctx.get("name")
+    if not has_real_album_name(name):
+        return ""
+    return str(name).strip()
+
+
 def get_import_clean_album(
     context: Optional[Dict[str, Any]],
     album_info: Optional[Dict[str, Any]] = None,
     default: str = "Unknown Album",
 ) -> str:
+    selected = _selected_release_album_name(context)
+    if selected:
+        return selected
     original_search = get_import_original_search(context)
     album = _first_value(
         original_search,
