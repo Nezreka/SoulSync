@@ -6958,7 +6958,14 @@ class VideoDatabase:
                 "SELECT e.id, e.show_id, e.season_number, e.episode_number, e.title, "
                 "e.overview, e.air_date, e.runtime_minutes, e.rating, e.has_file, e.monitored, "
                 "e.still_url, (e.still_url IS NOT NULL AND e.still_url<>'') AS has_still, "
-                "s.tmdb_id AS show_tmdb_id, w.status AS wishlist_status, "
+                "s.tmdb_id AS show_tmdb_id, "
+                # any profile's wish: a wished episode is fetched for the house, as
+                # the show page says (Dec 6: the kids' calendar showed an episode
+                # the admin had wished as Missing, with a Request button). this
+                # profile's own row first when there is one
+                "(SELECT w.status FROM video_wishlist w WHERE w.kind='episode' AND w.tmdb_id = s.tmdb_id "
+                "  AND w.season_number = e.season_number AND w.episode_number = e.episode_number "
+                "  ORDER BY (w.profile_id = ?) DESC LIMIT 1) AS wishlist_status, "
                 "s.title AS show_title, s.network, s.airs_time, s.year AS show_year, s.status AS show_status, "
                 "(s.poster_url IS NOT NULL AND s.poster_url<>'') AS show_has_poster, "
                 "(s.backdrop_url IS NOT NULL AND s.backdrop_url<>'') AS show_has_backdrop "
@@ -6967,8 +6974,6 @@ class VideoDatabase:
                 # sqlite_stat1) walked every show's every episode: 6.1s for one
                 # week over 220k episodes, 0.09s this way, same rows.
                 "FROM episodes e CROSS JOIN shows s ON s.id = e.show_id "
-                "LEFT JOIN video_wishlist w ON w.profile_id=? AND w.kind='episode' AND w.tmdb_id = s.tmdb_id "
-                "  AND w.season_number = e.season_number AND w.episode_number = e.episode_number "
                 "WHERE " + srv_where + " "
                 "AND e.air_date IS NOT NULL AND e.air_date >= ? AND e.air_date <= ?" + wl_where + " "
                 "ORDER BY e.air_date, COALESCE(s.sort_title, s.title) COLLATE NOCASE, "

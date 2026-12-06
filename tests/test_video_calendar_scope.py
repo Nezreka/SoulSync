@@ -68,3 +68,19 @@ def test_watchlist_scope_includes_airing_default_and_respects_mute(db):
 
 # The scope toggle and the episode modal's wishlist action are React now
 # (webui/src/routes/calendar), pinned in calendar-page.test.tsx.
+
+
+def test_an_episode_anyone_wished_reads_as_wanted_for_every_profile(db):
+    """Dec 6: the admin's wished episode showed as Missing (with a Request
+    button) on the kids' calendar, while the show page said On wishlist. a
+    wish is fetched for the house: every profile's calendar says so"""
+    _seed_show(db, 77, "House Hunters", "sH")
+    db.add_episodes_to_wishlist(77, "House Hunters", [{"season_number": 1, "episode_number": 1}], profile_id=1)
+    for pid in (1, 3):
+        rows = db.calendar_upcoming("2026-06-01", "2026-06-30", server_source="plex",
+                                    watchlist_only=False, profile_id=pid)
+        assert [r["wishlist_status"] for r in rows if r["show_tmdb_id"] == 77] == ["wanted"], pid
+    # a show nobody wished stays unwished
+    _seed_show(db, 78, "Other", "sO")
+    rows = db.calendar_upcoming("2026-06-01", "2026-06-30", server_source="plex", watchlist_only=False, profile_id=3)
+    assert [r["wishlist_status"] for r in rows if r["show_tmdb_id"] == 78] == [None]
