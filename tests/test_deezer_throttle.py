@@ -107,12 +107,16 @@ def test_concurrent_callers_share_one_budget(workers):
     """Ten modules hit Deezer at once. Two threads arriving together must get
     two DIFFERENT slots, not both compute "no wait"."""
     total = 48
-    stamps, lock = [], threading.Lock()
+    stamps, slots, lock = [], [], threading.Lock()
 
     def work():
         for _ in range(total // workers):
-            throttle.wait_for_slot()
+            at = throttle.reserve_slot()
+            delay = at - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
             with lock:
+                slots.append(at)
                 stamps.append(time.monotonic())
 
     threads = [threading.Thread(target=work) for _ in range(workers)]
@@ -123,11 +127,15 @@ def test_concurrent_callers_share_one_budget(workers):
     stamps.sort()
     rate = (len(stamps) - 1) / (stamps[-1] - stamps[0])
     assert 7.0 <= rate <= 9.0, f"{workers} threads gave {rate:.2f} req/s"
-    # +1 is the fencepost: at 0.125s spacing, 41 points span exactly 5.0s, so
-    # steady-state 8/s measures as 41 per window. Still far under the 50.
-    busiest = _busiest_window(stamps)
-    assert busiest <= throttle.MAX_PER_WINDOW + 1
-    assert busiest < REPORTED_DEEZER_CEILING
+    # the cap is a promise about the slots handed out, so it's checked on them:
+    # twelve threads racing must never be granted more than 40 in any window.
+    slots.sort()
+    assert _busiest_window(slots) <= throttle.MAX_PER_WINDOW
+    # when the calls actually went out is up to the os scheduler. a loaded ci
+    # runner wakes a thread late and its call bunches into the next window
+    # (measured 42), which is what the 10 held back are for. the real wall
+    # stays out of reach.
+    assert _busiest_window(stamps) < REPORTED_DEEZER_CEILING
 
 
 # ── backing off together ────────────────────────────────────────────────────
