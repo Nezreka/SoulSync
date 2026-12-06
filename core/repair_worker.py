@@ -6012,6 +6012,8 @@ class RepairWorker:
                 )
             if cursor.rowcount != 1:
                 raise RuntimeError("lossy replacement did not resolve exactly one file row")
+            from core.library2.track_files import notify_file_moved
+            notify_file_moved(conn, resolved or file_path, new_db_path, track_id=native_track_id)
             conn.commit()
         finally:
             conn.close()
@@ -7251,7 +7253,7 @@ class RepairWorker:
                         selected[field] = canonical
                         file_changes.append(f'{field}: "{current or "(missing)"}" → "{canonical}" in {os.path.basename(resolved)}')
                 if selected:
-                    saved = write_tag_fields(resolved, selected)
+                    saved = write_tag_fields(resolved, selected, track_id=track_id)
                     if not saved.get('success'):
                         raise ValueError(saved.get('error') or 'Tag save failed')
                     fixed_files += 1
@@ -7858,6 +7860,9 @@ class RepairWorker:
                             "WHERE path LIKE ? ESCAPE '^'", (dst, '%/' + escaped))
                     except Exception as e:
                         logger.debug("Suffix-match DB path update failed: %s", e)
+                if cursor.rowcount > 0:
+                    from core.library2.track_files import notify_file_moved
+                    notify_file_moved(conn, src, dst, track_id=lib2_track_id)
                 conn.commit()
             except Exception as e:
                 # dd28-19/dd28-28: the file is already at `dst`. Swallowing this

@@ -3025,7 +3025,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         return jsonify(res)
 
     def _resolve_tag_history_specs(conn, raw_files):
-        """Resolve incoming tag-history file specs (accepting track_id or file_path)."""
+        """Resolve incoming tag-history file specs strictly by ``track_id`` (library files only)."""
         from core.library2.paths import resolve_lib2_path
         from core.library2.track_files import track_file_row
 
@@ -3034,20 +3034,21 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             if not isinstance(item, dict):
                 continue
             track_id = item.get("track_id")
-            file_path = item.get("file_path")
-            if not file_path and track_id is not None:
-                try:
-                    tid_int = int(track_id)
-                except (TypeError, ValueError):
-                    continue
-                row = track_file_row(conn, tid_int, None)
-                if row and row.get("path"):
-                    file_path = resolve_lib2_path(row["path"]) or row["path"]
+            if track_id is None:
+                continue
+            try:
+                tid_int = int(track_id)
+            except (TypeError, ValueError):
+                continue
+            row = track_file_row(conn, tid_int, None)
+            if not row or not row.get("path"):
+                continue
+            file_path = resolve_lib2_path(row["path"]) or row["path"]
             if not file_path:
                 continue
             spec = {
                 "file_path": str(file_path),
-                "track_id": int(track_id) if track_id is not None else None,
+                "track_id": tid_int,
                 "fields": item.get("fields") if isinstance(item.get("fields"), dict) else {},
                 "clear": item.get("clear") if isinstance(item.get("clear"), list) else [],
             }
@@ -3058,11 +3059,13 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
 
     @_route("/api/library/v2/tag-history/preview", methods=["POST"])
     def lib2_tag_history_preview():
-        """Preview side-by-side before/after tag diffs for a batch of files without writing."""
+        """Preview side-by-side before/after tag diffs for library tracks without writing."""
         body = request.get_json(silent=True) or {}
         raw_files = body.get("files")
         if not isinstance(raw_files, list) or not raw_files:
             return _fail("files array is required")
+        if any(isinstance(i, dict) and i.get("file_path") and i.get("track_id") is None for i in raw_files):
+            return _fail("track_id is required; raw file_path is not accepted")
         from core.metadata.tag_history import preview_batch_tag_changes
         with closing(_conn()) as conn:
             specs = _resolve_tag_history_specs(conn, raw_files)
@@ -3071,16 +3074,17 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
 
     @_route("/api/library/v2/tag-history/apply", methods=["POST"])
     def lib2_tag_history_apply():
-        """Apply all or selected tag fields across a batch of files and record undo history."""
+        """Apply all or selected tag fields across library tracks and record undo history."""
         body = request.get_json(silent=True) or {}
         raw_files = body.get("files")
         if not isinstance(raw_files, list) or not raw_files:
             return _fail("files array is required")
+        if any(isinstance(i, dict) and i.get("file_path") and i.get("track_id") is None for i in raw_files):
+            return _fail("track_id is required; raw file_path is not accepted")
         label = str(body.get("label") or "Tag update").strip() or "Tag update"
         selected_fields = body.get("selected_fields")
         if selected_fields is not None and not isinstance(selected_fields, list):
             return _fail("selected_fields must be a string array")
-        force_locked = bool(body.get("force_locked", False))
 
         from core.metadata.tag_history import apply_batch_tag_changes
         with closing(_conn()) as conn:
@@ -3090,7 +3094,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 specs,
                 label=label,
                 selected_fields=selected_fields,
-                force_locked=force_locked,
+                force_locked=False,
             )
             conn.commit()
         return jsonify(res)
@@ -5112,6 +5116,15 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         finally:
             conn.close()
         return jsonify({"success": True, "album_type": album_type})
+
+    @_route("/api/library/v2/metadata-overrides/write-jobs/<job_id>")
+    def lib2_metadata_override_write_job_status(job_id):
+        """Poll status of a background UI metadata write-through job."""
+        from core.library2.override_write_through import get_write_through_job
+        job = get_write_through_job(job_id)
+        if not job:
+            return _fail("Write job not found", 404)
+        return jsonify({"success": True, "job": job})
 
     @_route(
         "/api/library/v2/metadata-overrides/<entity_type>/<int:entity_id>",

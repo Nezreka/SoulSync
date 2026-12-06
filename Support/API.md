@@ -3879,9 +3879,10 @@ Manage multiple simultaneous torrent/usenet client instances and per-library rou
 
 ### Music Tag Preview & Batch Undo (`api/library_v2.py`)
 
-Side-by-side tag diffs, selective field writes, and one-click batch undo for music files (admin for write/undo):
+Side-by-side tag diffs, selective field writes, and one-click batch undo for library music files (admin for write/undo):
 
-- `POST /api/library/v2/tag-history/preview`: preview before/after tag diffs without modifying files. Body: `{files: [{track_id?, file_path?, fields, clear?}]}`. Returns `{success, previews}` with per-field lock status and action (`add`, `replace`, `clear`, `locked`, `unchanged`).
-- `POST /api/library/v2/tag-history/apply`: atomically apply all or selected tag fields across a batch of files and record persistent undo history (`lib2_music_tag_batches`, `lib2_music_tag_changes`, `lib2_music_cover_backups`). Body: `{files, label?, selected_fields?, force_locked?}`. Returns `{success, batch_id, applied_files, changed_fields, skipped_locked, errors}`.
-- `GET /api/library/v2/tag-history/batches?limit=20`: list recent music tag write batches (`batch_id`, `label`, `file_count`, `created_at`, `undone_at`).
+- `POST /api/library/v2/tag-history/preview`: preview before/after tag diffs without modifying files. Body: `{files: [{track_id, fields, clear?}]}` (library `track_id` only; raw `file_path` is rejected). Returns `{success, previews}` with per-field lock status and action (`add`, `replace`, `clear`, `locked`, `unchanged`).
+- `POST /api/library/v2/tag-history/apply`: atomically apply all or selected tag fields across library tracks and record persistent undo history (`lib2_music_tag_batches`, `lib2_music_tag_changes`, `lib2_music_cover_backups`). Always respects per-field locks. Body: `{files: [{track_id, fields, clear?}], label?, selected_fields?}`. Returns `{success, batch_id, applied_files, changed_fields, skipped_locked, errors}`.
+- `GET /api/library/v2/tag-history/batches?limit=20`: list recent music tag write batches (`batch_id`, `label`, `file_count`, `created_at`, `undone_at`), including batches recorded by Re-tag and Edition Retag.
 - `POST /api/library/v2/tag-history/batches/<batch_id>/undo`: one-click idempotent undo of a recorded music tag batch, restoring prior tag values, removing newly added fields, and restoring or clearing embedded cover art (follows moved files via `track_id`).
+- `GET /api/library/v2/metadata-overrides/write-jobs/<job_id>`: poll the status of a background UI metadata write-through job (`queued`, `running`, `completed`, `failed`).

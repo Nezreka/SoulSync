@@ -973,7 +973,9 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
     from core.metadata.common import get_file_lock
     from core.tag_writer import write_tag_fields, write_tags_to_file, build_tag_diff, _multi_artist_write_enabled
     from core.repair_jobs.base import hand_tagged_path_keys, is_hand_tagged_path
-    stats = {'written': 0, 'skipped': 0, 'failed': 0, 'errors': []}
+    stats = {'written': 0, 'skipped': 0, 'failed': 0, 'errors': [], 'batch_id': None}
+    history_changes = []
+    history_covers = []
     # only a caller that keeps them asks: an artist-wide write would carry
     # every old lyric sheet back in its reply
     changes = stats.setdefault('changes', []) if record_changes else None
@@ -1106,12 +1108,42 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                             _persist_file_tags(database, file['id'], tags)
                             stats['written' if rg_written else 'skipped'] += 1
                             continue
-                        result = write_tag_fields(path, fields, cover_data=cover, clear=clear)
+                        from core.metadata import field_locks as _FL
+                        from core.metadata import tag_history as _TH
+                        from core.metadata import tagfields as _TF
+                        from core.metadata.common import get_mutagen_symbols as _get_sym
+                        _sym = _get_sym()
+                        _audio_before = _sym.File(path) if _sym else None
+                        _before_map = {}
+                        if _audio_before is not None:
+                            for _k in list(fields.keys()) + list(clear):
+                                _canon = _FL.canonical_field_name(_k)
+                                if _canon in _TF.FIELDS:
+                                    _before_map[_canon] = _TF.read(_audio_before, _sym, _canon)
+                        _old_cov_bytes, _old_cov_mime = (
+                            _TH._extract_cover_bytes(path) if cover is not None else (None, None)
+                        )
+                        result = write_tag_fields(
+                            path, fields, cover_data=cover, clear=clear, track_id=row['id']
+                        )
                         if not result.get('success'):
                             stats['failed'] += 1
                             stats['errors'].append({'track_id': row['id'], 'file_id': file['id'], 'error': result.get('error')})
                             continue
                         stats['written'] += 1
+                        if _sym is not None and (_before_map or cover is not None):
+                            _audio_after = _sym.File(path)
+                            for _canon, _bvals in _before_map.items():
+                                _avals = _TF.read(_audio_after, _sym, _canon) if _audio_after is not None else []
+                                if _bvals != _avals:
+                                    history_changes.append((row['id'], path, _canon, _bvals, _avals))
+                            if cover is not None:
+                                _after_cov, _ = _TH._extract_cover_bytes(path)
+                                if _after_cov != _old_cov_bytes:
+                                    history_covers.append((
+                                        row['id'], path, _old_cov_mime, _old_cov_bytes,
+                                        1 if _old_cov_bytes else 0,
+                                    ))
                         after = read_tag_snapshot(path)
                         if changes is not None:
                             changes.append(_change_record(file, diff, fields, tags, after, cover))
@@ -1126,6 +1158,22 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
             [{'id': row['file_id']}, *row['sibling_files']]):
         stats['failed'] += 1
         stats['errors'].append({'error': 'Reviewed file no longer belongs to this track/library'})
+    if history_changes or history_covers:
+        try:
+            from core.metadata.tag_history import record_external_batch
+            hconn = database._get_connection()
+            try:
+                stats['batch_id'] = record_external_batch(
+                    hconn,
+                    label=f"Retag ({len({c[1] for c in history_changes} | {c[1] for c in history_covers})} files)",
+                    changes=history_changes,
+                    cover_backups=history_covers,
+                )
+                hconn.commit()
+            finally:
+                hconn.close()
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("retag tag_history recording skipped: %s", exc)
     return stats
 
 

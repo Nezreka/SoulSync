@@ -423,6 +423,20 @@ def link_unlinked_downloads(cursor) -> int:
     return len(pairs)
 
 
+def notify_file_moved(
+    conn,
+    old_path: Optional[str],
+    new_path: str,
+    *,
+    track_id: Optional[int] = None,
+) -> int:
+    """Shared hook for every path mover (Reorganize, album upgrade, path repoint,
+    lossy replacement, repair moves) so per-field locks and tag undo history follow
+    the moved file."""
+    from core.metadata.field_locks import move_file_locks
+    return move_file_locks(conn, old_path, new_path, track_id=track_id)
+
+
 def repoint_file_path(conn, old_path: str, new_path: str,
                       track_id: Optional[int] = None) -> int:
     """Follow a file that moved on disk, matched by the path we stored for it.
@@ -456,8 +470,7 @@ def repoint_file_path(conn, old_path: str, new_path: str,
         params)
     updated = int(cursor.rowcount or 0)
     if updated > 0:
-        from core.metadata.field_locks import move_file_locks
-        move_file_locks(conn, old_path, new_path, track_id=track_id)
+        notify_file_moved(conn, old_path, new_path, track_id=track_id)
     return updated
 
 

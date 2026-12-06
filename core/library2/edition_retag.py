@@ -822,7 +822,7 @@ def apply(database, album_id: int, *, release_token_: str, tokens: Iterable[str]
                 continue
             fields = {c["key"]: _write_value(c) for c in item["changes"] if c["after"] != ""}
             clear = [c["key"] for c in item["changes"] if c["after"] == ""]
-            written = write_tag_fields(path, fields, clear=clear)
+            written = write_tag_fields(path, fields, clear=clear, track_id=item["track_id"])
             if not written.get("success"):
                 out["failed"] += 1
                 out["errors"].append({"file_id": item["file_id"], "name": item["name"],
@@ -842,6 +842,35 @@ def apply(database, album_id: int, *, release_token_: str, tokens: Iterable[str]
             out["written"] += 1
             out["fields"] += len(changes)
             out["track_ids"].append(item["track_id"])
+            try:
+                from core.metadata import field_locks as _FL
+                from core.metadata import tag_history as _TH
+                from core.metadata import tagfields as _TF
+                th_rows = []
+                for ch in changes:
+                    canon = _FL.canonical_field_name(ch.get("key"))
+                    if canon not in _TF.FIELDS:
+                        continue
+                    b_raw = ch.get("before")
+                    a_raw = ch.get("after")
+                    b_vals = [str(b_raw)] if b_raw not in (None, "") else []
+                    a_vals = [str(a_raw)] if a_raw not in (None, "") else []
+                    if b_vals != a_vals:
+                        th_rows.append((item["track_id"], path, canon, b_vals, a_vals))
+                if th_rows:
+                    hconn = database._get_connection()
+                    try:
+                        _TH.record_external_batch(
+                            hconn,
+                            label=f"Edition retag (album #{album_id})",
+                            changes=th_rows,
+                            batch_id=batch_id,
+                        )
+                        hconn.commit()
+                    finally:
+                        hconn.close()
+            except Exception as th_exc:  # noqa: BLE001
+                logger.debug("edition_retag tag_history recording skipped: %s", th_exc)
         except Exception as exc:  # noqa: BLE001 - one file never stops the album
             logger.warning("edition retag failed for %s: %s", item["name"], exc)
             out["failed"] += 1

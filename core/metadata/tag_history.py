@@ -662,6 +662,73 @@ def undo_tag_batch(conn: Any, batch_id: str, *, resolve_path: Optional[Any] = No
     }
 
 
+def record_external_batch(
+    conn: Any,
+    label: str,
+    changes: Sequence[Tuple[Optional[int], str, str, List[str], List[str]]],
+    cover_backups: Sequence[Tuple[Optional[int], str, Optional[str], Optional[bytes], int]] = (),
+    *,
+    batch_id: Optional[str] = None,
+) -> Optional[str]:
+    """Record tag changes made by another writer (Re-tag, Edition Retag) into the
+    unified ``lib2_music_tag_*`` history tables so one-click undo covers them too.
+
+    ``changes`` items are ``(track_id, file_path, canonical_field, before_vals, after_vals)``.
+    ``cover_backups`` items are ``(track_id, file_path, mime, data_bytes, had_cover_int)``.
+    Returns the recorded ``batch_id`` or ``None`` if nothing changed.
+    """
+    if not changes and not cover_backups:
+        return None
+    bid = batch_id or uuid.uuid4().hex
+    cur = conn.cursor()
+    ensure_tag_history_schema(cur)
+    touched_files: Set[str] = set()
+    for tid, fp, canon, before_vals, after_vals in changes:
+        cur.execute(
+            """
+            INSERT INTO lib2_music_tag_changes
+                (batch_id, track_id, file_path, field_name, before_json, after_json)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                bid,
+                int(tid) if tid is not None else None,
+                fp,
+                canon,
+                json.dumps(before_vals),
+                json.dumps(after_vals),
+            ),
+        )
+        touched_files.add(fp)
+    for tid, fp, mime, data, had_cover in cover_backups:
+        cur.execute(
+            """
+            INSERT OR IGNORE INTO lib2_music_cover_backups
+                (batch_id, track_id, file_path, mime, data, had_cover)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                bid,
+                int(tid) if tid is not None else None,
+                fp,
+                mime,
+                data,
+                int(had_cover),
+            ),
+        )
+        touched_files.add(fp)
+    cur.execute(
+        """
+        INSERT INTO lib2_music_tag_batches (batch_id, label, file_count)
+        VALUES (?, ?, ?)
+        ON CONFLICT(batch_id) DO UPDATE SET
+            file_count = lib2_music_tag_batches.file_count + excluded.file_count
+        """,
+        (bid, label, len(touched_files)),
+    )
+    return bid
+
+
 def list_tag_batches(conn: Any, limit: int = 20) -> List[Dict[str, Any]]:
     cur = conn.cursor()
     if not _schema_present(cur):
@@ -689,6 +756,7 @@ __all__ = [
     "preview_file_tag_changes",
     "preview_batch_tag_changes",
     "apply_batch_tag_changes",
+    "record_external_batch",
     "undo_tag_batch",
     "list_tag_batches",
 ]

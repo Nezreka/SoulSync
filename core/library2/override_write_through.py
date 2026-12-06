@@ -13,6 +13,7 @@ this module:
 from __future__ import annotations
 
 import os
+import re
 import threading
 import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -21,8 +22,57 @@ from utils.logging_config import get_logger
 
 logger = get_logger("library2.override_write_through")
 
+MAX_WRITE_JOBS = 100
 _WRITE_JOBS: Dict[str, Dict[str, Any]] = {}
+_WRITE_JOBS_ORDER: List[str] = []
 _WRITE_JOBS_LOCK = threading.Lock()
+
+
+def _replace_artist_in_text(current: str, old_name: str, new_name: str) -> str:
+    """Swap ``old_name`` for ``new_name`` inside a display artist string without
+    dropping collaborators (e.g. ``'Drake, Rihanna'`` -> ``'Aubrey, Rihanna'``)."""
+    cur = str(current or "").strip()
+    old = str(old_name or "").strip()
+    new = str(new_name or "").strip()
+    if not cur or not old or cur.casefold() == old.casefold():
+        return new
+    # Boundary-aware replacement so separators (, ; & / feat. + parens) stay intact.
+    pat = re.compile(r"(?<![\w])" + re.escape(old) + r"(?![\w])", re.IGNORECASE)
+    if pat.search(cur):
+        return pat.sub(lambda _m: new, cur)
+    return cur
+
+
+def _replace_artist_in_list(values: List[str], old_name: str, new_name: str) -> Optional[List[str]]:
+    """Replace matching entries inside a multi-value ARTISTS / ALBUM_ARTISTS tag."""
+    if not values or not old_name:
+        return None
+    old_cf = old_name.strip().casefold()
+    changed = False
+    out: List[str] = []
+    for item in values:
+        if str(item).strip().casefold() == old_cf:
+            out.append(new_name)
+            changed = True
+        else:
+            out.append(str(item))
+    return out if changed else None
+
+
+def _prune_write_jobs_locked() -> None:
+    """Keep _WRITE_JOBS bounded to MAX_WRITE_JOBS, evicting finished jobs oldest-first."""
+    while len(_WRITE_JOBS) >= MAX_WRITE_JOBS and _WRITE_JOBS_ORDER:
+        # Prefer evicting a completed/failed job first.
+        evict_idx = None
+        for idx, jid in enumerate(_WRITE_JOBS_ORDER):
+            st = (_WRITE_JOBS.get(jid) or {}).get("status")
+            if st in ("completed", "failed"):
+                evict_idx = idx
+                break
+        if evict_idx is None:
+            evict_idx = 0
+        old_id = _WRITE_JOBS_ORDER.pop(evict_idx)
+        _WRITE_JOBS.pop(old_id, None)
 
 # Map (entity_type, override_field_name) -> audio tag field name.
 _TRACK_FIELD_MAP: Dict[str, str] = {
@@ -203,6 +253,12 @@ def _resolve_artist_file_specs(
         return []
 
     aid = int(artist_id)
+    old_name = str(values.get("_old_name") or "").strip()
+    if not old_name and _table_exists(conn, "lib2_artists"):
+        arow = conn.execute("SELECT name FROM lib2_artists WHERE id = ?", (aid,)).fetchone()
+        if arow and arow[0]:
+            old_name = str(arow[0]).strip()
+
     if _table_exists(conn, "lib2_albums"):
         rows = conn.execute(
             """
@@ -227,20 +283,37 @@ def _resolve_artist_file_specs(
             (aid,),
         ).fetchall()
 
+    from core.metadata import tagfields as TF
+    from core.metadata.common import get_mutagen_symbols
+    symbols = get_mutagen_symbols()
+
     specs: List[Dict[str, Any]] = []
     for tid, raw_path, track_aid, album_aid in rows:
         fp = resolve_path(raw_path) if resolve_path else raw_path
         if not fp or not os.path.isfile(fp):
             continue
+        audio = symbols.File(fp) if symbols else None
         fields: Dict[str, Any] = {}
         if track_aid is not None and int(track_aid) == aid:
             if new_name is not None:
-                fields["artist"] = new_name
+                cur_artist = (TF.read(audio, symbols, "artist") or [""])[0] if audio is not None else ""
+                fields["artist"] = _replace_artist_in_text(cur_artist, old_name, str(new_name))
+                if audio is not None and old_name:
+                    cur_artists = TF.read(audio, symbols, "artists")
+                    updated_artists = _replace_artist_in_list(cur_artists, old_name, str(new_name))
+                    if updated_artists is not None:
+                        fields["artists"] = updated_artists
             if new_sort is not None:
                 fields["artistsort"] = new_sort
         if album_aid is not None and int(album_aid) == aid:
             if new_name is not None:
-                fields["album_artist"] = new_name
+                cur_aa = (TF.read(audio, symbols, "album_artist") or [""])[0] if audio is not None else ""
+                fields["album_artist"] = _replace_artist_in_text(cur_aa, old_name, str(new_name))
+                if audio is not None and old_name:
+                    cur_aas = TF.read(audio, symbols, "album_artists")
+                    updated_aas = _replace_artist_in_list(cur_aas, old_name, str(new_name))
+                    if updated_aas is not None:
+                        fields["album_artists"] = updated_aas
             if new_sort is not None:
                 fields["albumartistsort"] = new_sort
         if fields:
@@ -363,7 +436,9 @@ def start_override_write_through_job(
         "error": None,
     }
     with _WRITE_JOBS_LOCK:
+        _prune_write_jobs_locked()
         _WRITE_JOBS[job_id] = state
+        _WRITE_JOBS_ORDER.append(job_id)
 
     def _run() -> None:
         from core.metadata import field_locks as FL

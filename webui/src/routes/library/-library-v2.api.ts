@@ -3373,7 +3373,7 @@ export async function revertArtToOriginal(
   return { restored: data.restored ?? 0, server_updated: Boolean(data.server_updated) };
 }
 
-// Phase 7: music tag preview, selective apply, and one-click batch undo.
+// Phase 7: music tag batch history and one-click undo.
 
 export interface LibraryV2TagBatch {
   batch_id: string;
@@ -3381,31 +3381,6 @@ export interface LibraryV2TagBatch {
   file_count: number;
   created_at: string;
   undone_at: string | null;
-}
-
-export interface LibraryV2TagHistoryFieldDiff {
-  field: string;
-  canonical: string;
-  before: string[];
-  after: string[];
-  changed: boolean;
-  locked: boolean;
-  action: 'add' | 'replace' | 'clear' | 'locked' | 'unchanged';
-}
-
-export interface LibraryV2TagHistoryFilePreview {
-  file_path: string;
-  available: boolean;
-  error?: string;
-  changes: LibraryV2TagHistoryFieldDiff[];
-  cover_change: {
-    field: 'cover_art';
-    before: Record<string, unknown> | null;
-    after: Record<string, unknown> | null;
-    changed: boolean;
-    locked: boolean;
-    action: 'add' | 'replace' | 'locked' | 'unchanged';
-  } | null;
 }
 
 export async function fetchLibraryV2TagBatches(limit = 10): Promise<LibraryV2TagBatch[]> {
@@ -3416,60 +3391,6 @@ export async function fetchLibraryV2TagBatches(limit = 10): Promise<LibraryV2Tag
     }),
   );
   return payload.success && Array.isArray(payload.batches) ? payload.batches : [];
-}
-
-export async function previewLibraryV2TagHistory(
-  files: Array<{
-    track_id?: number;
-    file_path?: string;
-    fields?: Record<string, unknown>;
-    clear?: string[];
-  }>,
-): Promise<LibraryV2TagHistoryFilePreview[]> {
-  const payload = await lib2Json<Ok & { previews?: LibraryV2TagHistoryFilePreview[] }>(
-    apiClient.post('library/v2/tag-history/preview', { json: { files } }),
-    'Failed to preview tag changes',
-  );
-  return payload.previews ?? [];
-}
-
-export async function applyLibraryV2TagHistory(payload: {
-  files: Array<{
-    track_id?: number;
-    file_path?: string;
-    fields?: Record<string, unknown>;
-    clear?: string[];
-    selected_fields?: string[];
-  }>;
-  label?: string;
-  selected_fields?: string[];
-  force_locked?: boolean;
-}): Promise<{
-  batch_id: string | null;
-  applied_files: number;
-  changed_fields: number;
-  skipped_locked: string[];
-  errors: string[];
-}> {
-  const res = await lib2Json<
-    Ok & {
-      batch_id?: string | null;
-      applied_files?: number;
-      changed_fields?: number;
-      skipped_locked?: string[];
-      errors?: string[];
-    }
-  >(
-    apiClient.post('library/v2/tag-history/apply', { json: payload }),
-    'Failed to apply tag changes',
-  );
-  return {
-    batch_id: res.batch_id ?? null,
-    applied_files: res.applied_files ?? 0,
-    changed_fields: res.changed_fields ?? 0,
-    skipped_locked: res.skipped_locked ?? [],
-    errors: res.errors ?? [],
-  };
 }
 
 export async function undoLibraryV2TagBatch(batchId: string): Promise<{
