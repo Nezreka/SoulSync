@@ -494,6 +494,10 @@ def _upgrade_art_url(art_url: str) -> str:
         # /front-1200 midpoint fallback before the original-size URL:
         # flakiness degrades to the old 1200px behavior, never below it.
         return re.sub(r"/front(-\d+)?$", "/front", art_url)
+    elif "static.qobuz.com" in art_url:
+        return re.sub(r"_(?:230|600)\.jpg$", "_org.jpg", art_url)
+    elif "resources.tidal.com" in art_url:
+        return re.sub(r"/\d+x\d+\.jpg$", "/origin.jpg", art_url)
     return art_url
 
 
@@ -648,6 +652,10 @@ def _fetch_art_bytes(art_url: str):
         # tried BEFORE the original sized URL so a flaky archive.org degrades
         # to 1200px — never all the way down to the 250px thumbnail.
         attempts.append(upgraded + "-1200")
+    elif "resources.tidal.com" in upgraded and upgraded.endswith("/origin.jpg"):
+        attempts.append(upgraded[:-len("/origin.jpg")] + "/1280x1280.jpg")
+    elif "static.qobuz.com" in upgraded and upgraded.endswith("_org.jpg"):
+        attempts.append(upgraded[:-len("_org.jpg")] + "_600.jpg")
     if art_url not in attempts:
         attempts.append(art_url)
 
@@ -674,19 +682,16 @@ def _fetch_art_bytes(art_url: str):
     return None, None
 
 
-def _min_size_art_validator(min_px, fetch_fn=None):
+def _min_size_art_validator(min_px, fetch_fn=None, *, reject_upscaled: bool = False):
     """Build a ``(validate, cache)`` pair for the preferred-art resolver.
 
     ``validate(source, url)`` fetches the candidate cover, caches its bytes (so
     the winning source isn't fetched twice), and accepts it only when its
-    shortest side is at least ``min_px``. A too-small cover — e.g. a low-res
-    Cover Art Archive upload — is rejected so the resolver falls through to the
-    next source instead of letting it win on priority alone. Images whose
-    dimensions can't be read are accepted (don't over-reject; the fallback is
-    still today's art). ``min_px <= 0`` disables the size gate entirely.
-
-    ``fetch_fn`` defaults to :func:`_fetch_art_bytes`; pass the L3
-    album-scoped cached fetch so validation hits don't re-download per track.
+    shortest side is at least ``min_px`` (and not an upscaled fake when
+    ``reject_upscaled=True``). A too-small or upscaled cover is rejected so the
+    resolver falls through to the next source instead of letting it win on
+    priority alone. Images whose dimensions can't be read are accepted.
+    ``min_px <= 0`` disables the size gate.
     """
     cache = {}
     _fetch = fetch_fn or _fetch_art_bytes
@@ -697,12 +702,16 @@ def _min_size_art_validator(min_px, fetch_fn=None):
         data = res[0] if res else None
         if not data:
             return False
-        if not min_px or min_px <= 0:
-            return True
-        dims = get_image_dimensions(data)
-        if not dims:
-            return True
-        return min(dims[0] or 0, dims[1] or 0) >= min_px
+        if min_px and min_px > 0:
+            dims = get_image_dimensions(data)
+            if dims and min(dims[0] or 0, dims[1] or 0) < min_px:
+                return False
+        if reject_upscaled:
+            from core.metadata.art_quality import is_upscaled_fake
+            if is_upscaled_fake(data):
+                logger.info("Rejected upscaled fake cover art candidate from %s", _source)
+                return False
+        return True
 
     return validate, cache
 
@@ -737,7 +746,9 @@ def embed_album_art_metadata(audio_file, metadata: dict):
             from core.metadata.art_lookup import select_preferred_art_url
             _validate, _art_cache = _min_size_art_validator(
                 cfg.get("metadata_enhancement.min_art_size", 1000),
-                fetch_fn=_album_fetch)
+                fetch_fn=_album_fetch,
+                reject_upscaled=bool(cfg.get("metadata_enhancement.reject_upscaled_art", True)),
+            )
             preferred_url = select_preferred_art_url(
                 metadata.get("album_artist") or metadata.get("artist"),
                 metadata.get("album"),
@@ -806,8 +817,19 @@ def _write_embedded_art(audio_file, image_data: bytes, mime_type: str, symbols) 
     # the cover as what its bytes are, and a JPEG in place of a WebP: a CDN's
     # mime label was written into the file as it came (core/metadata/cover_art.py)
     from core.metadata.art_preservation import _is_ogg
-    from core.metadata.cover_art import flac_picture, mp4_cover, normalize_cover_art, ogg_picture_comment
-    image_data, mime_type = normalize_cover_art(image_data, mime_type)
+    from core.metadata.cover_art import (
+        DEFAULT_EMBED_MAX_PX,
+        flac_picture,
+        mp4_cover,
+        ogg_picture_comment,
+        prepare_embedded_cover,
+    )
+    raw_max = get_config_manager().get("metadata_enhancement.embed_art_max_size", DEFAULT_EMBED_MAX_PX)
+    try:
+        max_px = DEFAULT_EMBED_MAX_PX if raw_max is None else int(raw_max)
+    except (TypeError, ValueError):
+        max_px = DEFAULT_EMBED_MAX_PX
+    image_data, mime_type = prepare_embedded_cover(image_data, mime_type, max_px=max_px)
 
     if isinstance(audio_file, symbols.FLAC) and len(image_data) > FLAC_MAX_PICTURE_BYTES:
         shrunk = _shrink_for_flac(image_data, mime_type)
@@ -904,8 +926,8 @@ def download_cover_art(album_info: dict, target_dir: str, context: dict = None, 
                 image_data = _fetch_art_bytes(art_url)[0] if art_url else None
             if not image_data:
                 return
-            with open(cover_path, "wb") as handle:
-                handle.write(image_data)
+            from core.metadata.cover_art import write_cover_sidecar_atomic
+            write_cover_sidecar_atomic(target_dir, image_data, "cover.jpg")
             logger.info("Cover art saved (hand-tagged): %s", cover_path)
             return
 
@@ -916,7 +938,9 @@ def download_cover_art(album_info: dict, target_dir: str, context: dict = None, 
             from core.metadata.art_lookup import select_preferred_art_url
             artist_ctx = get_import_context_artist(context) if context else {}
             _validate, _art_cache = _min_size_art_validator(
-                cfg.get("metadata_enhancement.min_art_size", 1000))
+                cfg.get("metadata_enhancement.min_art_size", 1000),
+                reject_upscaled=bool(cfg.get("metadata_enhancement.reject_upscaled_art", True)),
+            )
             preferred_url = select_preferred_art_url(
                 (artist_ctx or {}).get("name"),
                 album_info.get("album_name"),
@@ -977,8 +1001,8 @@ def download_cover_art(album_info: dict, target_dir: str, context: dict = None, 
         if not image_data:
             return
 
-        with open(cover_path, "wb") as handle:
-            handle.write(image_data)
+        from core.metadata.cover_art import write_cover_sidecar_atomic
+        write_cover_sidecar_atomic(target_dir, image_data, "cover.jpg")
         logger.info("Cover art downloaded to: %s", cover_path)
     except Exception as exc:
         # A read-only mount (EROFS) is a "can't write" condition the caller

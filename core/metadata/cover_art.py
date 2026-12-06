@@ -31,6 +31,8 @@ JPEG, PNG, WEBP, GIF, BMP = "image/jpeg", "image/png", "image/webp", "image/gif"
 # what a tag may carry as it is
 _EMBEDDABLE = (JPEG, PNG)
 _JPEG_QUALITY = 92
+DEFAULT_EMBED_MAX_PX = 1400
+_EMBED_RESIZE_QUALITY = 90
 
 
 def sniff_image_mime(data: bytes) -> Optional[str]:
@@ -132,5 +134,74 @@ def mp4_cover(symbols, image_data: bytes, mime_type: str):
     return symbols.MP4Cover(image_data, imageformat=fmt)
 
 
-__all__ = ["sniff_image_mime", "normalize_cover_art", "image_size", "flac_picture",
-           "ogg_picture_comment", "mp4_cover", "JPEG", "PNG", "WEBP"]
+def prepare_embedded_cover(
+    image_data: bytes,
+    mime_type: Optional[str],
+    *,
+    max_px: int = DEFAULT_EMBED_MAX_PX,
+    quality: int = _EMBED_RESIZE_QUALITY,
+) -> Tuple[bytes, str]:
+    """Return ``(bytes, mime)`` ready to embed inside an audio file.
+
+    Applies ``normalize_cover_art`` first, then (when ``max_px > 0`` and the
+    image's longest edge exceeds ``max_px``) downscales proportionally with
+    LANCZOS and re-encodes as a high-quality JPEG so files stay compatible with
+    hardware/car players while the album folder's ``cover.jpg`` keeps full res.
+    Images already at or below ``max_px`` pass through byte-for-byte unchanged.
+    """
+    data, mime = normalize_cover_art(image_data, mime_type)
+    if not data or not max_px or max_px <= 0:
+        return data, mime
+    width, height = image_size(data)
+    if not width or not height or max(width, height) <= max_px:
+        return data, mime
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(data)) as img:
+            if img.mode in ("RGBA", "LA", "P"):
+                rgba = img.convert("RGBA")
+                flat = Image.new("RGB", rgba.size, (255, 255, 255))
+                flat.paste(rgba, mask=rgba.split()[-1])
+                img = flat
+            else:
+                img = img.convert("RGB")
+            img.thumbnail((max_px, max_px), Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=quality, optimize=True)
+            resized = buf.getvalue()
+            if resized:
+                logger.info(
+                    "Resized embedded cover %dx%d -> %dx%d JPEG (<=%dpx policy).",
+                    width, height, img.size[0], img.size[1], max_px,
+                )
+                return resized, JPEG
+    except Exception as exc:  # noqa: BLE001 - resize failure falls back to original
+        logger.debug("prepare_embedded_cover resize failed: %s", exc)
+    return data, mime
+
+
+def write_cover_sidecar_atomic(target_dir: str, image_data: bytes, filename: str = "cover.jpg") -> str:
+    """Atomically write full-resolution cover art bytes into ``target_dir``."""
+    import os
+    import threading
+    import uuid
+    cover_path = os.path.join(target_dir, filename)
+    tmp = f"{cover_path}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.sstmp"
+    try:
+        with open(tmp, "wb") as handle:
+            handle.write(image_data)
+        os.replace(tmp, cover_path)
+        return cover_path
+    except Exception:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
+__all__ = ["sniff_image_mime", "normalize_cover_art", "prepare_embedded_cover",
+           "write_cover_sidecar_atomic", "image_size", "flac_picture",
+           "ogg_picture_comment", "mp4_cover", "DEFAULT_EMBED_MAX_PX",
+           "JPEG", "PNG", "WEBP"]

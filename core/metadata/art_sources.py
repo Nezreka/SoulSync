@@ -29,7 +29,7 @@ from typing import Callable, Optional, Sequence, Tuple
 # we add them once that's verified. The current set covers the universally
 # available free sources plus Spotify (the common connected account source).
 ART_CAPABLE_SOURCES: Tuple[str, ...] = (
-    "caa", "deezer", "itunes", "spotify", "audiodb",
+    "caa", "itunes", "deezer", "qobuz", "tidal", "spotify", "audiodb",
 )
 
 # Minimum byte size for a fetched image to count as a real cover. Mirrors the

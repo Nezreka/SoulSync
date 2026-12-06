@@ -1303,12 +1303,18 @@ def _embed_cover_art_data(audio, image_data: bytes, mime_type: str) -> bool:
         # went into an M4A marked PNG), a JPEG in place of a WebP, and its real
         # size in a FLAC block instead of a made-up 640x640: the same helpers
         # the download tagger uses (core/metadata/cover_art.py)
-        from core.metadata.common import get_mutagen_symbols
+        from core.metadata.common import get_config_manager, get_mutagen_symbols
         from core.metadata.cover_art import (
-            flac_picture, mp4_cover, normalize_cover_art, ogg_picture_comment,
+            DEFAULT_EMBED_MAX_PX,
+            flac_picture, mp4_cover, ogg_picture_comment, prepare_embedded_cover,
         )
         symbols = get_mutagen_symbols()
-        image_data, mime_type = normalize_cover_art(image_data, mime_type)
+        raw_max = get_config_manager().get("metadata_enhancement.embed_art_max_size", DEFAULT_EMBED_MAX_PX)
+        try:
+            max_px = DEFAULT_EMBED_MAX_PX if raw_max is None else int(raw_max)
+        except (TypeError, ValueError):
+            max_px = DEFAULT_EMBED_MAX_PX
+        image_data, mime_type = prepare_embedded_cover(image_data, mime_type, max_px=max_px)
 
         if isinstance(audio.tags, ID3):
             audio.tags.delall('APIC')
