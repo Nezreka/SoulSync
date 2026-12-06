@@ -3520,7 +3520,37 @@
     // forward. It used to print "Playlist unavailable" as a 5em headline over
     // an empty Episodes section.
     var _retry = null;
-    function showLoadError(noun, why, extUrl) {
+    // a detail answer, read for the page: the title's json, a refusal
+    // ({_refused: the 403's body}: a kind this profile can't see, or a title
+    // over its rating cap), or null for anything else (gone, broken)
+    function detailAnswer(r) {
+        if (r.ok) return r.json();
+        if (r.status === 403) {
+            return r.json().catch(function () { return {}; })
+                .then(function (b) { return { _refused: b || {} }; });
+        }
+        return null;
+    }
+    // what an error page says under its title. a refusal says why the
+    // profile sees nothing: the server's own words when a whole kind is off,
+    // the rating when the title is over the cap. it used to read as gone
+    function loadErrorText(noun, why, refusal) {
+        if (why === 'offline') {
+            return 'SoulSync couldn’t reach the server for this ' + noun + '. Check your connection, then try again.';
+        }
+        if (why === 'refused') {
+            if (refusal && refusal.restricted) {
+                return 'This ' + noun + ' is rated above what your profile allows. Ask an admin if you’d like it.';
+            }
+            return (refusal && refusal.message) ||
+                'This ' + noun + ' isn’t part of your profile. Ask an admin if you’d like it.';
+        }
+        if (noun === 'channel' || noun === 'playlist') {
+            return 'YouTube didn’t return this ' + noun + '. It may be private, deleted, or YouTube may be rate-limiting for a moment.';
+        }
+        return 'This ' + noun + ' isn’t in your library any more. It may have been removed on your media server.';
+    }
+    function showLoadError(noun, why, extUrl, refusal) {
         var r0 = root(); if (!r0) return;
         showLoading(false);
         r0.classList.add('vd-page--error');
@@ -3534,15 +3564,13 @@
          '[data-vd-awards]', '[data-vd-essentials]', '[data-vd-health]', '[data-vd-tagline]'].forEach(function (sel) {
             var n = q(sel); if (n) { n.innerHTML = ''; if (sel !== '[data-vd-meta]' && sel !== '[data-vd-genres]') n.hidden = true; }
         });
-        renderOverview(why === 'offline'
-            ? 'SoulSync couldn\u2019t reach the server for this ' + noun + '. Check your connection, then try again.'
-            : (noun === 'channel' || noun === 'playlist'
-                ? 'YouTube didn\u2019t return this ' + noun + '. It may be private, deleted, or YouTube may be rate-limiting for a moment.'
-                : 'This ' + noun + ' isn\u2019t in your library any more. It may have been removed on your media server.'));
+        renderOverview(loadErrorText(noun, why, refusal));
         var a = q('[data-vd-actions]');
         if (a) {
-            a.innerHTML = '<button class="library-artist-watchlist-btn vd-action-main" type="button" data-vd-act="retry-load">' +
-                '<span class="watchlist-icon">\u21BB</span><span class="watchlist-text">Try again</span></button>' +
+            // trying again can't change a refusal: no button for one
+            a.innerHTML = (why === 'refused' ? '' :
+                '<button class="library-artist-watchlist-btn vd-action-main" type="button" data-vd-act="retry-load">' +
+                '<span class="watchlist-icon">\u21BB</span><span class="watchlist-text">Try again</span></button>') +
                 (extUrl ? '<a class="vd-manage-btn vd-more-link vd-error-ext" href="' + esc(extUrl) + '" target="_blank" rel="noopener noreferrer">' +
                     '<span class="vd-manage-ic" aria-hidden="true">\u2197</span> Open on YouTube</a>' : '');
         }
@@ -3652,9 +3680,10 @@
         var dh = q('[data-vd-details]'); if (dh) dh.innerHTML = '';
         var r0 = root(); if (r0) resetAccent(r0);
         fetch(detailURL('movie', id, currentSource), { headers: { 'Accept': 'application/json' } })
-            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(detailAnswer)
             .then(function (d) {
                 showLoading(false);
+                if (d && d._refused) { if (currentId === id) showLoadError('movie', 'refused', null, d._refused); return; }
                 if (d && d.redirect) { reopen(d.redirect); return; }
                 if (!d || d.error) { if (currentId === id) showLoadError('movie', 'gone'); return; }
                 if (currentId !== id || currentKind !== 'movie') return;
@@ -3738,9 +3767,10 @@
         }
         var r0 = root(); if (r0) resetAccent(r0);
         fetch(detailURL('show', id, currentSource), { headers: { 'Accept': 'application/json' } })
-            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(detailAnswer)
             .then(function (d) {
                 showLoading(false);
+                if (d && d._refused) { if (currentId === id) showLoadError('show', 'refused', null, d._refused); return; }
                 if (d && d.redirect) { reopen(d.redirect); return; }
                 if (!d || d.error) { if (currentId === id) showLoadError('show', 'gone'); return; }
                 if (currentId !== id || currentKind !== 'show') return;
