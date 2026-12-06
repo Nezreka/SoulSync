@@ -38,6 +38,7 @@ _PRUNE_INTERVAL_S = 3600.0
 _MIN_EXTERNAL_QUERY_LEN = 2
 _DEFAULT_SEARCH_TIMEOUT_S = 4.0
 _STREAM_CACHE_TTL_S = 20 * 60.0
+_MISS_CACHE_TTL_S = 5 * 60.0
 _STREAM_CACHE_MAX = 256
 
 _PROVIDER_PREFIX = {
@@ -73,7 +74,34 @@ _ensured_dbs: Set[str] = set()
 _last_prune_ts = 0.0
 
 _stream_cache_lock = threading.Lock()
-_stream_cache: Dict[int, Tuple[float, "ResolvedOtfStream"]] = {}
+_stream_cache: Dict[int, Tuple[float, Optional["ResolvedOtfStream"]]] = {}
+
+
+def _cache_get(otf_id: int, now: float) -> Tuple[bool, Optional["ResolvedOtfStream"]]:
+    with _stream_cache_lock:
+        hit = _stream_cache.get(otf_id)
+        if not hit:
+            return False, None
+        ts, val = hit
+        ttl = _STREAM_CACHE_TTL_S if val is not None else _MISS_CACHE_TTL_S
+        if now - ts < ttl:
+            return True, val
+        return False, None
+
+
+def _cache_put(otf_id: int, value: Optional["ResolvedOtfStream"], now: float) -> None:
+    with _stream_cache_lock:
+        if len(_stream_cache) >= _STREAM_CACHE_MAX:
+            expired = [
+                k for k, (ts, v) in _stream_cache.items()
+                if now - ts >= (_STREAM_CACHE_TTL_S if v is not None else _MISS_CACHE_TTL_S)
+            ]
+            for k in expired:
+                _stream_cache.pop(k, None)
+            if len(_stream_cache) >= _STREAM_CACHE_MAX:
+                oldest = min(_stream_cache.items(), key=lambda kv: kv[1][0])[0]
+                _stream_cache.pop(oldest, None)
+        _stream_cache[otf_id] = (now, value)
 _search_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="otf-search")
 
 
@@ -386,10 +414,13 @@ def default_cache_dir(db) -> str:
 def _video_for(row: Dict[str, Any], ydl_factory) -> Optional[str]:
     """the youtube video for this song: the one the fast start already
     checked and chose, or the same checked search (#2434) when it hasn't run"""
-    with _stream_cache_lock:
-        hit = _stream_cache.get(int(row["id"]))
-    if hit and getattr(hit[1], "video_url", ""):
-        return hit[1].video_url
+    otf_id = int(row["id"])
+    hit, cached = _cache_get(otf_id, time.monotonic())
+    if hit:
+        if cached is None:
+            return None
+        if getattr(cached, "video_url", ""):
+            return cached.video_url
     title, artist = str(row.get("title") or "").strip(), str(row.get("artist") or "").strip()
     query = f"{artist} - {title}".strip(" -")
     if not query:
@@ -401,6 +432,7 @@ def _video_for(row: Dict[str, Any], ydl_factory) -> Optional[str]:
     entries = [e for e in ((found or {}).get("entries") or [found]) if isinstance(e, dict)]
     best = _best_candidate(entries, title, artist, int(row.get("duration_ms") or 0))
     if best is None:
+        _cache_put(otf_id, None, time.monotonic())
         return None
     return best.get("webpage_url") or best.get("url") or (
         f"https://www.youtube.com/watch?v={best['id']}" if best.get("id") else None)
@@ -445,7 +477,10 @@ def _default_downloader(row: Dict[str, Any], cache_dir: str, *, ydl_factory=None
         shutil.rmtree(stage_dir, ignore_errors=True)
 
 
-_ODD_TAKES = ("live", "cover", "karaoke", "remix", "slowed", "sped up", "reverb", "8d", "instrumental", "nightcore")
+_ODD_TAKES = (
+    "live", "cover", "karaoke", "remix", "slowed", "sped up",
+    "reverb", "8d", "instrumental", "nightcore", "english",
+)
 
 
 def _fold(text: Any) -> str:
@@ -458,11 +493,19 @@ def _words(text: str) -> set:
     return set(text.split())
 
 
-def _best_candidate(entries, title: str, artist: str, duration_ms: int) -> Optional[Dict[str, Any]]:
+def _best_candidate(
+    entries,
+    title: str,
+    artist: str,
+    duration_ms: int,
+    *,
+    strict_artist: bool = True,
+) -> Optional[Dict[str, Any]]:
     """the search result that is this song, or None (#2434): its title holds
     the song's, the artist is in its title or channel, its length is within
-    15s or 10% when both are known, and it isn't a live take, cover, remix or
-    sped-up version unless the song itself says so"""
+    15s or 10% when both are known, and it isn't a live take, cover, remix,
+    sped-up or english version unless the song itself says so"""
+    entries = list(entries)
     want_t = _fold(title)
     # a collab's credit ("Daft Punk, Pharrell Williams") matches on any of its
     # names: a Topic upload carries only the first (#2437)
@@ -474,7 +517,10 @@ def _best_candidate(entries, title: str, artist: str, duration_ms: int) -> Optio
         if want_t and want_t not in got_t:
             continue
         if names and not any(n in where for n in names):
-            continue
+            exact_length = bool(duration_ms and e.get("duration")) and \
+                abs(float(e["duration"]) - duration_ms / 1000.0) <= 2.0
+            if strict_artist or not exact_length:
+                continue
         # whole words only: "live" isn't in "oliver", "cover" isn't in "discovery"
         title_words, want_words = _words(got_t), _words(want_t)
         if any(w in title_words and w not in want_words for w in _ODD_TAKES if " " not in w) \
@@ -493,6 +539,10 @@ def _best_candidate(entries, title: str, artist: str, duration_ms: int) -> Optio
             score += 0.5            # youtube music's own upload of the track
         if score > best_score:
             best, best_score = e, score
+    if best is None and strict_artist and names and want_t:
+        # the artist written another way (e.g. 柊マグネタイト / Hiiragi Magnetite):
+        # the title and a length within 2 s still pin the song down
+        return _best_candidate(entries, title, artist, duration_ms, strict_artist=False)
     return best
 
 
@@ -572,11 +622,9 @@ def resolve_stream(
     respond immediately without re-running yt-dlp.
     """
     otf_id = int(row["id"])
-    now = time.monotonic()
-    with _stream_cache_lock:
-        hit = _stream_cache.get(otf_id)
-        if hit and now - hit[0] < _STREAM_CACHE_TTL_S:
-            return hit[1]
+    hit, cached = _cache_get(otf_id, time.monotonic())
+    if hit:
+        return cached
 
     title = str(row.get("title") or "").strip()
     artist = str(row.get("artist") or "").strip()
@@ -607,10 +655,9 @@ def resolve_stream(
     }
     with _lock_for(otf_id):
         now = time.monotonic()
-        with _stream_cache_lock:
-            hit = _stream_cache.get(otf_id)
-            if hit and now - hit[0] < _STREAM_CACHE_TTL_S:
-                return hit[1]
+        hit, cached = _cache_get(otf_id, now)
+        if hit:
+            return cached
 
         # the first hit used to play unchecked: a music video with an intro, a
         # live take, a cover or another song (#2434). a few results are scored
@@ -623,6 +670,7 @@ def resolve_stream(
             best = _best_candidate(entries, title, artist, int(row.get("duration_ms") or 0))
             if best is None:
                 logger.debug("OTF fast start: no result close enough for otf-%s (%s)", otf_id, query)
+                _cache_put(otf_id, None, now)
                 return None
             info = best
             if not best.get("formats"):
@@ -640,15 +688,7 @@ def resolve_stream(
         if resolved is None:
             return None
 
-        with _stream_cache_lock:
-            if len(_stream_cache) >= _STREAM_CACHE_MAX:
-                expired = [k for k, (ts, _) in _stream_cache.items() if now - ts >= _STREAM_CACHE_TTL_S]
-                for k in expired:
-                    _stream_cache.pop(k, None)
-                if len(_stream_cache) >= _STREAM_CACHE_MAX:
-                    oldest = min(_stream_cache.items(), key=lambda kv: kv[1][0])[0]
-                    _stream_cache.pop(oldest, None)
-            _stream_cache[otf_id] = (now, resolved)
+        _cache_put(otf_id, resolved, now)
 
         # Update row metadata (suffix, bitrate, size) only if not yet cached on disk
         try:
