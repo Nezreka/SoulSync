@@ -15,7 +15,7 @@ sync_preview = lazy_module("core.video.subtitles.sync_preview")
 translate = lazy_module("core.video.subtitles.translate")
 
 bp = Blueprint("subtitle_tools_api", __name__)
-VIEWER_SECTIONS = ("movies.access", "tv.access")
+VIEWER_SECTIONS = ("movies.access", "tv.access", "anime.access")
 
 
 @bp.route("/api/video/subtitles/capabilities", methods=["GET"])

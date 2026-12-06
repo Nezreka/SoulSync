@@ -306,7 +306,11 @@ def _invite_access(preset):
     if preset.get("template_id") is not None:
         perms = _template_perms(get_database(), preset["template_id"]) or {}
         music = bool(perms.get("music.access"))
-        video = bool(perms.get("movies.access") or perms.get("tv.access"))
+        # anime alone opens the video side, once its rows count (until then
+        # they read as tv's)
+        from core import permission_store
+        anime = bool(perms.get("anime.access")) and permission_store.anime_rows_live(get_database())
+        video = bool(perms.get("movies.access") or perms.get("tv.access") or anime)
         sides = "both" if music and video else "video" if video else "music"
         return sides, perms.get("music.get") == "download"
     return preset.get("allowed_sides") or "music", bool(preset.get("can_download", True))

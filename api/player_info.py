@@ -20,7 +20,7 @@ logger = get_logger("player.info")
 
 bp = Blueprint("player_info", __name__)
 
-SECTIONS = ("music.access", "movies.access", "tv.access", "books.access", "podcasts.access")
+SECTIONS = ("music.access", "movies.access", "tv.access", "anime.access", "books.access", "podcasts.access")
 
 
 def create_blueprint():
@@ -46,7 +46,7 @@ def item_info(item_type, item_id):
 
 
 @bp.route("/api/player/episode/<int:episode_id>/context", methods=["GET"])
-@requires_any("tv.access")
+@requires_any("tv.access", "anime.access")
 @device_playback
 def episode_context(episode_id):
     """where an episode sits: its show, season and number. the player's panel
@@ -62,7 +62,7 @@ def episode_context(episode_id):
 
 
 @bp.route("/api/player/versions/<kind>/<int:item_id>", methods=["GET"])
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 @device_playback
 def title_versions(kind, item_id):
     """every copy of a movie or episode this profile may play, best first:

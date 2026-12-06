@@ -100,7 +100,8 @@ class Ctx:
         self.allow = allow or _real_allow
         self.music_ok = music_ok or (lambda p: _perm(p, "music.access"))
         self.unowned_ok = unowned_ok or _may_see_unowned_movie
-        self.home_ok = home_ok or (lambda p: _perm(p, "movies.access") or _perm(p, "tv.access"))
+        self.home_ok = home_ok or (lambda p: _perm(p, "movies.access") or _perm(p, "tv.access")
+                                   or _perm(p, "anime.access"))
         self.released = released or _real_released
         self._prefs: Optional[Dict[int, Dict[str, Any]]] = None
 

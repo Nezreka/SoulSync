@@ -49,9 +49,11 @@ _QUALITIES = ("original", "1080p", "720p", "480p")
 KIND_PERMISSIONS: Dict[str, Tuple[str, ...]] = {
     "track": ("music.access",),
     "movie": ("movies.access",),
-    "episode": ("tv.access",),
-    "youtube": ("movies.access", "tv.access"),
-    "home": ("movies.access", "tv.access"),
+    # an anime episode is anime.access's, any other tv.access's: the viewer's
+    # check places its show (api/player.py)
+    "episode": ("tv.access", "anime.access"),
+    "youtube": ("movies.access", "tv.access", "anime.access"),
+    "home": ("movies.access", "tv.access", "anime.access"),
     "audiobook": ("books.access",),
     "podcast_episode": ("podcasts.access",),
 }

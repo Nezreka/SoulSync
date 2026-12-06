@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 bp = Blueprint("links", __name__)
 
-VIEWER_SECTIONS = ("movies.access", "tv.access", "music.access")
+VIEWER_SECTIONS = ("movies.access", "tv.access", "anime.access", "music.access")
 
 
 def _music_db():

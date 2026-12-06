@@ -126,6 +126,13 @@ describe('the manager links into the player', () => {
     expect(vp.cardButton({ kind: 'show', libraryId: 8, title: 'X' })).not.toBe('');
   });
 
+  it('a profile with anime alone gets the show button (the server holds each title to its kind)', () => {
+    vi.stubGlobal('SoulSyncPerms', { on: (p: string) => p === 'anime.access' });
+    const vp = loadPlay();
+    expect(vp.cardButton({ kind: 'movie', libraryId: 7, title: 'Heat' })).toBe('');
+    expect(vp.cardButton({ kind: 'show', libraryId: 8, title: 'Frieren' })).not.toBe('');
+  });
+
   it('shows the playable ones in one request, Resume where it is part way', async () => {
     const fetchMock = vi.fn(async () => ({
       ok: true,

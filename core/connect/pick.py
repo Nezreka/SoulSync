@@ -31,7 +31,7 @@ KIND_ITEM_TYPES = {
 }
 
 
-_PLAYER_SECTIONS = ("movies.access", "tv.access", "music.access", "podcasts.access", "audiobooks.access")
+_PLAYER_SECTIONS = ("movies.access", "tv.access", "anime.access", "music.access", "podcasts.access", "audiobooks.access")
 
 
 def may_use(db, profile: Optional[Mapping[str, Any]], kind: str) -> bool:

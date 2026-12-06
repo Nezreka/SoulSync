@@ -133,12 +133,14 @@ def _commercial(item_id, part=None):
 KINDS: Dict[str, Kind] = {
     "track": Kind(("music.access",), _music),
     "movie": Kind(("movies.access",), _video("movie")),
-    "episode": Kind(("tv.access",), _video("episode")),
-    "youtube": Kind(("movies.access", "tv.access"), _youtube),
+    # an anime episode needs anime.access, any other tv.access: the episode's
+    # own show decides it where its rating is checked (sources/video.py)
+    "episode": Kind(("tv.access", "anime.access"), _video("episode")),
+    "youtube": Kind(("movies.access", "tv.access", "anime.access"), _youtube),
     # a home video (core/video/home_videos.py): any of the video side
-    "home": Kind(("movies.access", "tv.access"), _home),
+    "home": Kind(("movies.access", "tv.access", "anime.access"), _home),
     "audiobook": Kind(("books.access",), _audiobook),
-    "commercial": Kind(("movies.access", "tv.access"), _commercial),
+    "commercial": Kind(("movies.access", "tv.access", "anime.access"), _commercial),
 }
 
 

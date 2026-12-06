@@ -356,14 +356,27 @@ def _link_youtube(items):
 
 def _video_view():
     """(sees movies, sees shows, sees youtube, rating cap) for this request,
-    off the same checks the video blueprint's gate and kids filters use."""
+    off the same checks the video blueprint's gate and kids filters use. a
+    profile with tv or anime sees shows; the cap then holds each show to its
+    own kind (an anime show to the anime rows)."""
     from api.video import access
     from api.video.kids import video_cap
     from core.friends import sharing
     side = access.any_side()
+    shows = access.has_kind("show") or access.has_kind("anime")
     # youtube downloads are in no share: a friend's server never hears of them
     youtube = side and sharing.current() is None
-    return (side and access.has_kind("movie"), side and access.has_kind("show"), youtube, video_cap())
+    return (side and access.has_kind("movie"), side and shows, youtube, video_cap())
+
+
+def _anime_show_ids(raw, cap):
+    """the catalog's shows on the anime side, for a cap that holds anime
+    apart (one query); empty otherwise"""
+    from api.video.kids import anime_refs
+    shows = (raw or {}).get("shows") or []
+    if not shows:
+        return frozenset()
+    return frozenset(anime_refs(get_video_db(), cap, show_ids=[s[0] for s in shows])["ids"])
 
 
 def _library_of(video_db):
@@ -427,9 +440,10 @@ def _youtube_id(row):
     return row[0] if row else None
 
 
-def shape_video_catalog(raw, sees_movies, sees_shows, sees_youtube, cap):
+def shape_video_catalog(raw, sees_movies, sees_shows, sees_youtube, cap, anime_ids=frozenset()):
     """drop the kinds and ratings this profile can't have. pure, so the
-    filtering is tested apart from the db."""
+    filtering is tested apart from the db. ``anime_ids``: the shows on the
+    anime side (_anime_show_ids), held to the anime rows."""
     from api.video.kids import kind_allows
 
     from api.video.kids import hidden_libraries
@@ -442,7 +456,10 @@ def shape_video_catalog(raw, sees_movies, sees_shows, sees_youtube, cap):
         # the library a title is in is the last field of its row (catalog.*_FIELDS)
         return not hidden or row[-1] not in hidden
 
-    shows = [s for s in raw.get("shows", []) if sees_shows and ok("show", s[RATING]) and here(s)]
+    def show_kind(show_id):
+        return "anime" if show_id in anime_ids else "show"
+
+    shows = [s for s in raw.get("shows", []) if sees_shows and ok(show_kind(s[0]), s[RATING]) and here(s)]
     show_ids = {s[0] for s in shows} if hidden else None
     return {
         "fields": {"movie": list(catalog.MOVIE_FIELDS), "show": list(catalog.SHOW_FIELDS)},
@@ -451,7 +468,7 @@ def shape_video_catalog(raw, sees_movies, sees_shows, sees_youtube, cap):
                    if sees_movies and ok("movie", m[RATING]) and here(m)],
         "shows": shows,
         "recent_episodes": [e for e in raw.get("recent_episodes", [])
-                            if sees_shows and ok("show", e.get("content_rating"))
+                            if sees_shows and ok(show_kind(e.get("show_id")), e.get("content_rating"))
                             and (show_ids is None or e.get("show_id") in show_ids)],
         "youtube": list(raw.get("youtube", [])) if sees_youtube else [],
         "kinds": {"movies": bool(sees_movies), "shows": bool(sees_shows), "youtube": bool(sees_youtube)},
@@ -563,7 +580,7 @@ def _busy_building():
 
 @bp.route("/api/player/youtube-poster/<video_id>", methods=["GET"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def youtube_poster(video_id):
     """Serve the composed per-year season poster (or channel poster.jpg) that
     SoulSync saves alongside downloaded YouTube videos, falling back to the
@@ -645,7 +662,8 @@ def _shaped_catalog(view, force=False):
     """the catalog as this view may see it; view is _video_view()'s answer"""
     sees_movies, sees_shows, sees_youtube, cap = view
     raw = _read_catalog(sees_movies, sees_shows, sees_youtube, force=force)
-    out = shape_video_catalog(raw, sees_movies, sees_shows, sees_youtube, cap)
+    out = shape_video_catalog(raw, sees_movies, sees_shows, sees_youtube, cap,
+                              _anime_show_ids(raw, cap))
     out["libraries"] = _visible_libraries(sees_movies, sees_shows)
     return out
 
@@ -688,7 +706,7 @@ def _guide_catalog(view, force=False):
 
 @bp.route("/api/player/video-catalog", methods=["GET"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def video_catalog():
     """the owned movies, shows (with a sample of episodes) and youtube
     downloads, with runtimes, genres, networks and ratings: what the guide
@@ -751,7 +769,7 @@ def video_catalog():
 
 
 @bp.route("/api/player/playable", methods=["POST"])
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def playable_titles():
     """which of these owned movies and shows this profile can play in the
     player, and which it is part way into (#2525): the manager's cards and
@@ -805,12 +823,12 @@ def playable_titles():
 
 @bp.route("/api/player/guide/premieres", methods=["GET"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def guide_premieres():
     """what's new and when it airs (core/player/premieres.py): the same slots
     and the same channels for every device and profile. a profile only gets
     the kinds and ratings it may see; that never moves anyone else's slot."""
-    from api.video.kids import kind_allows
+    from api.video.kids import anime_refs, kind_allows
     from core.player import premieres
     try:
         sees_movies, sees_shows, _yt, cap = _video_view()
@@ -819,11 +837,16 @@ def guide_premieres():
             found = premieres.listing(player_db(), conn)
         finally:
             conn.close()
+        # an anime show's premieres are held to the anime rows
+        anime = anime_refs(get_video_db(), cap, show_ids=[p.get("show_id") for p in found
+                                                          if p["kind"] != "movie"])["ids"]
         out = []
         for p in found:
             kind = "movie" if p["kind"] == "movie" else "show"
             if not (sees_movies if kind == "movie" else sees_shows):
                 continue
+            if kind == "show" and p.get("show_id") in anime:
+                kind = "anime"
             if cap is not None and not kind_allows(cap, kind, p.get("rating")):
                 continue
             out.append({k: v for k, v in p.items() if k != "rating"})
@@ -842,7 +865,7 @@ def _season_mode():
 
 @bp.route("/api/player/guide/seasons", methods=["GET"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def guide_seasons():
     """the holiday channels on the guide today (core/player/seasons.py), made
     from the same frozen pool as the rest of it: only what this profile sees.
@@ -917,7 +940,7 @@ def put_guide_seasons_config():
 
 @bp.route("/api/player/collections/<int:collection_id>/poster", methods=["GET"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def collection_poster(collection_id: int):
     """Serve a Collection Studio poster to any player profile or mobile device:
     the generated one, or with ?art=server the server's own poster cached for
@@ -952,7 +975,7 @@ def _collections_data():
 
 @bp.route("/api/player/collections", methods=["GET"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def collections():
     """the collection studio's collections, each with the members this
     profile can see (it's the catalog's own list, so kinds and the kids cap
@@ -965,8 +988,9 @@ def collections():
         # a home row's title is the same on every profile: two rows called
         # the same get "movies" / "shows" in their title
         titles = coll.home_titles([c for c in data["collections"] if c.get("home")])
-        shaped = shape_video_catalog(_read_catalog(sees_movies, sees_shows, sees_youtube),
-                                     sees_movies, sees_shows, sees_youtube, cap)
+        raw = _read_catalog(sees_movies, sees_shows, sees_youtube)
+        shaped = shape_video_catalog(raw, sees_movies, sees_shows, sees_youtube, cap,
+                                     _anime_show_ids(raw, cap))
         visible = {"movie": {r[0] for r in shaped.get("movies") or []},
                    "show": {r[0] for r in shaped.get("shows") or []}}
         out = []
@@ -996,7 +1020,7 @@ def _youtube_progress(pid, videos):
 
 @bp.route("/api/player/collections/<int:collection_id>/placement", methods=["PUT"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def collection_placement(collection_id: int):
     """admin: a collection's own home row and guide channel. {home, guide},
     each true, false or null (null = back to the default for its kind).
@@ -1049,7 +1073,7 @@ def _youtube_gate():
 
 @bp.route("/api/player/youtube", methods=["GET"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def youtube_home():
     """followed channels, newest uploads from them, newest downloads. read only:
     nothing here calls youtube."""
@@ -1082,7 +1106,7 @@ def youtube_home():
 
 @bp.route("/api/player/youtube/channel/<channel_id>", methods=["GET"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def youtube_channel(channel_id):
     from core.player import youtube
     refused = _youtube_gate()
@@ -1840,7 +1864,7 @@ def reset_page_layout(page_key):
 
 @bp.route("/api/player/maker", methods=["GET"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def maker_titles():
     """everything a studio (?kind=studio) or a network (?kind=network) made,
     by name: its tmdb card and a page of titles (?sort=popular|newest|rated
@@ -1896,7 +1920,7 @@ LOGO_MAX = 12
 
 @bp.route("/api/player/logos", methods=["GET"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def title_logos():
     """tmdb title logos (the wordmark art) for a few titles at once, for the
     home billboard: ?items=movie:603,show:1399 (up to 12). the engine keeps
@@ -1924,7 +1948,7 @@ def title_logos():
 
 @bp.route("/api/player/keyword", methods=["GET"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def keyword_titles():
     """a tmdb keyword's titles ('heist', 'based on novel or book'): the
     video side's own discover, by the keyword's id, owned ones stamped with
@@ -2701,7 +2725,10 @@ def presence_together():
 
 # ── notes: comments on a title, marks on a moment ───────────────────────
 
-NOTE_PERMISSIONS = {"show": ("tv.access",), "season": ("tv.access",), "album": ("music.access",)}
+# a show or season of either side; the title's own check (library_title_allowed)
+# holds an anime show to anime.access and the rest to tv.access
+NOTE_PERMISSIONS = {"show": ("tv.access", "anime.access"), "season": ("tv.access", "anime.access"),
+                    "album": ("music.access",)}
 
 
 def _explicit_hidden(item_type: str, item_id: str) -> bool:
@@ -3242,7 +3269,7 @@ def put_guide_lineup():
 
 @bp.route("/api/player/guide/watched", methods=["GET"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def guide_watched():
     """what this profile has seen, so channels air the unseen first"""
     from api.video import get_video_db
@@ -3260,7 +3287,7 @@ def guide_watched():
 
 @bp.route("/api/player/guide/people", methods=["GET"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def guide_people():
     """?q=: people in the library by name, for a channel of their work"""
     from api.video import get_video_db
@@ -3273,7 +3300,7 @@ def guide_people():
 
 @bp.route("/api/player/guide/people/<int:person_id>", methods=["GET"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def guide_person(person_id):
     """a person's owned films and their shows"""
     from api.video import get_video_db
@@ -3718,7 +3745,7 @@ def player_admin_user_downloads(target_profile_id: int):
 
 @bp.route("/api/player/libraries", methods=["GET"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def player_libraries_list():
     """the video libraries this profile can see: {id, kind, name, own_page,
     main}. a library with own_page gets its own entry and page in the player;

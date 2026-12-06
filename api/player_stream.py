@@ -54,7 +54,7 @@ logger = get_logger("player.stream")
 bp = Blueprint("player_stream", __name__)
 
 # any section that has something to play; the item's own section is checked in resolve
-SECTIONS = ("music.access", "movies.access", "tv.access", "books.access")
+SECTIONS = ("music.access", "movies.access", "tv.access", "anime.access", "books.access")
 
 
 def create_blueprint():

@@ -44,8 +44,8 @@
         '/api/discover/personalized/hidden-gems': ['music.discover'],
         '/api/discover/personalized/popular-picks': ['music.access'],
         '/api/library/v2/artists': ['music.library'],
-        // either one lets the catalog in
-        '/api/player/video-catalog': ['movies.access|tv.access'],
+        // any one lets the catalog in
+        '/api/player/video-catalog': ['movies.access|tv.access|anime.access'],
     };
 
     // posts that change nothing a page reads: the player's presence beat,

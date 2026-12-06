@@ -24,7 +24,7 @@ logger = get_logger("api.live")
 
 bp = Blueprint("live_tv", __name__)
 
-VIEWER_SECTIONS = ("movies.access", "tv.access", "music.access")
+VIEWER_SECTIONS = ("movies.access", "tv.access", "anime.access", "music.access")
 
 
 def create_live_blueprint():
