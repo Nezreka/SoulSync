@@ -755,9 +755,21 @@ def build_tag_diff(file_tags: Dict[str, Any], db_data: Dict[str, Any]) -> List[D
         ('track_number', 'track_number', 'Track #'),
         ('disc_number', 'disc_number', 'Disc #'),
         ('bpm', 'bpm', 'BPM'),
-        *[(key, key, label) for key, label in [('style', 'Style'), ('mood', 'Mood'),
-            ('copyright', 'Copyright'), ('isrc', 'ISRC'), ('lyrics', 'Lyrics'),
-            ('original_date', 'Original Date')]
+        *[(key, key, label) for key, label in [
+            ('style', 'Style'), ('mood', 'Mood'), ('copyright', 'Copyright'),
+            ('isrc', 'ISRC'), ('lyrics', 'Lyrics'), ('synced_lyrics', 'Synced Lyrics'),
+            ('original_date', 'Original Date'), ('originalalbum', 'Original Album'),
+            ('label', 'Label'), ('catalognumber', 'Catalog #'), ('barcode', 'Barcode'),
+            ('releasecountry', 'Release Country'), ('media', 'Media'),
+            ('releasestatus', 'Release Status'), ('releasetype', 'Release Type'),
+            ('discsubtitle', 'Disc Subtitle'), ('script', 'Script'), ('asin', 'ASIN'),
+            ('explicit', 'Explicit'), ('key', 'Key'), ('composer', 'Composer'),
+            ('lyricist', 'Lyricist'), ('conductor', 'Conductor'), ('remixer', 'Remixer'),
+            ('producer', 'Producer'), ('engineer', 'Engineer'), ('mixer', 'Mixer'),
+            ('arranger', 'Arranger'), ('performer', 'Performer'),
+            ('grouping', 'Grouping'), ('work', 'Work'), ('movement', 'Movement'),
+            ('language', 'Language'), ('acoustid_id', 'AcoustID'),
+        ]
           if db_data.get(key) not in (None, '')],
     ]
 
