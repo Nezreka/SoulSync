@@ -1111,17 +1111,32 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                         from core.metadata import field_locks as _FL
                         from core.metadata import tag_history as _TH
                         from core.metadata import tagfields as _TF
-                        from core.metadata.common import get_mutagen_symbols as _get_sym
-                        _sym = _get_sym()
-                        _audio_before = _sym.File(path) if _sym else None
-                        _before_map = {}
-                        if _audio_before is not None:
-                            for _k in list(fields.keys()) + list(clear):
-                                _canon = _FL.canonical_field_name(_k)
-                                if _canon in _TF.FIELDS:
-                                    _before_map[_canon] = _TF.read(_audio_before, _sym, _canon)
+                        # Reuse the diff we already built from `tags` (zero extra audio opens!).
+                        _before_by_canon = {}
+                        for _item in diff:
+                            _fk = _item.get('file_key')
+                            if not _fk or _fk == 'cover_art':
+                                continue
+                            _canon = _FL.canonical_field_name(_fk)
+                            if _canon in _TF.FIELDS:
+                                _fv = _item.get('file_value')
+                                if _fv in (None, ''):
+                                    _before_by_canon[_canon] = []
+                                elif isinstance(_fv, (list, tuple)):
+                                    _before_by_canon[_canon] = [str(x) for x in _fv if x not in (None, '')]
+                                else:
+                                    _before_by_canon[_canon] = [str(_fv)]
+                        for _ck in clear:
+                            _canon = _FL.canonical_field_name(_ck)
+                            if _canon in _TF.FIELDS and _canon not in _before_by_canon:
+                                _sv = (tags.get('source_ids') or {}).get(_ck)
+                                _before_by_canon[_canon] = [str(_sv)] if _sv not in (None, '') else []
+
+                        # Extract old cover bytes ONLY when replacing an existing cover.
                         _old_cov_bytes, _old_cov_mime = (
-                            _TH._extract_cover_bytes(path) if cover is not None else (None, None)
+                            _TH._extract_cover_bytes(path)
+                            if (cover is not None and tags.get('has_cover_art'))
+                            else (None, None)
                         )
                         result = write_tag_fields(
                             path, fields, cover_data=cover, clear=clear, track_id=row['id']
@@ -1131,19 +1146,33 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                             stats['errors'].append({'track_id': row['id'], 'file_id': file['id'], 'error': result.get('error')})
                             continue
                         stats['written'] += 1
-                        if _sym is not None and (_before_map or cover is not None):
-                            _audio_after = _sym.File(path)
-                            for _canon, _bvals in _before_map.items():
-                                _avals = _TF.read(_audio_after, _sym, _canon) if _audio_after is not None else []
-                                if _bvals != _avals:
-                                    history_changes.append((row['id'], path, _canon, _bvals, _avals))
-                            if cover is not None:
-                                _after_cov, _ = _TH._extract_cover_bytes(path)
-                                if _after_cov != _old_cov_bytes:
-                                    history_covers.append((
-                                        row['id'], path, _old_cov_mime, _old_cov_bytes,
-                                        1 if _old_cov_bytes else 0,
-                                    ))
+                        _written_set = set(result.get('written_fields') or ())
+                        _skipped_set = {_FL.canonical_field_name(s) for s in (result.get('skipped_locked') or ())}
+                        for _fk, _fval in fields.items():
+                            _canon = _FL.canonical_field_name(_fk)
+                            if _canon not in _TF.FIELDS or _canon in _skipped_set:
+                                continue
+                            if _written_set and _fk not in _written_set and _canon not in _written_set:
+                                continue
+                            _bvals = _before_by_canon.get(_canon, [])
+                            _avals = _TH._norm_field_list(_fval)
+                            if _bvals != _avals:
+                                history_changes.append((row['id'], path, _canon, _bvals, _avals))
+                        for _ck in clear:
+                            _canon = _FL.canonical_field_name(_ck)
+                            if _canon not in _TF.FIELDS or _canon in _skipped_set:
+                                continue
+                            _bvals = _before_by_canon.get(_canon, [])
+                            if _bvals:
+                                history_changes.append((row['id'], path, _canon, _bvals, []))
+                        if cover is not None and 'cover_art' not in _skipped_set and (
+                            not _written_set or 'cover_art' in _written_set
+                        ):
+                            if _old_cov_bytes != cover[0]:
+                                history_covers.append((
+                                    row['id'], path, _old_cov_mime, _old_cov_bytes,
+                                    1 if _old_cov_bytes else 0,
+                                ))
                         after = read_tag_snapshot(path)
                         if changes is not None:
                             changes.append(_change_record(file, diff, fields, tags, after, cover))

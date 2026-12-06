@@ -48,6 +48,17 @@ CREATE TABLE IF NOT EXISTS lib2_music_tag_changes (
 )
 """
 
+DEFAULT_MAX_HISTORY_BATCHES = 20
+DEFAULT_MAX_HISTORY_AGE_DAYS = 30
+
+LIB2_MUSIC_COVER_BLOBS_DDL = """
+CREATE TABLE IF NOT EXISTS lib2_music_cover_blobs (
+    sha256 TEXT PRIMARY KEY,
+    mime TEXT,
+    data BLOB NOT NULL
+)
+"""
+
 LIB2_MUSIC_COVER_BACKUPS_DDL = """
 CREATE TABLE IF NOT EXISTS lib2_music_cover_backups (
     batch_id TEXT NOT NULL,
@@ -56,6 +67,7 @@ CREATE TABLE IF NOT EXISTS lib2_music_cover_backups (
     mime TEXT,
     data BLOB,
     had_cover INTEGER NOT NULL DEFAULT 0,
+    blob_sha256 TEXT,
     PRIMARY KEY (batch_id, file_path)
 )
 """
@@ -65,6 +77,8 @@ _INDEXES = (
     "ON lib2_music_tag_changes(batch_id)",
     "CREATE INDEX IF NOT EXISTS idx_lib2_music_tag_changes_track "
     "ON lib2_music_tag_changes(track_id)",
+    "CREATE INDEX IF NOT EXISTS idx_lib2_music_cover_backups_blob "
+    "ON lib2_music_cover_backups(blob_sha256)",
 )
 
 
@@ -87,17 +101,132 @@ def ensure_tag_history_schema(cursor: Any) -> None:
     if not _schema_present(cursor):
         cursor.execute(LIB2_MUSIC_TAG_BATCHES_DDL)
         cursor.execute(LIB2_MUSIC_TAG_CHANGES_DDL)
+        cursor.execute(LIB2_MUSIC_COVER_BLOBS_DDL)
         cursor.execute(LIB2_MUSIC_COVER_BACKUPS_DDL)
         for sql in _INDEXES:
             cursor.execute(sql)
         return
-    # Add track_id column to existing lib2_music_cover_backups if upgraded from earlier schema.
+    # Ensure content-addressed blob table and upgraded columns exist.
+    cursor.execute(LIB2_MUSIC_COVER_BLOBS_DDL)
     cols = {
         str(r[1]).lower()
         for r in cursor.execute("PRAGMA table_info(lib2_music_cover_backups)").fetchall()
     }
     if "track_id" not in cols:
         cursor.execute("ALTER TABLE lib2_music_cover_backups ADD COLUMN track_id INTEGER")
+    if "blob_sha256" not in cols:
+        cursor.execute("ALTER TABLE lib2_music_cover_backups ADD COLUMN blob_sha256 TEXT")
+    for sql in _INDEXES:
+        cursor.execute(sql)
+
+
+def _store_cover_backup(
+    cur: Any,
+    batch_id: str,
+    track_id: Optional[int],
+    file_path: str,
+    mime: Optional[str],
+    data: Optional[bytes],
+    had_cover: int,
+) -> None:
+    """Store each distinct cover image once in ``lib2_music_cover_blobs`` keyed by
+    SHA-256 and point the per-file backup row at it (never duplicating BLOBs per file)."""
+    blob_sha: Optional[str] = None
+    if data:
+        blob_sha = hashlib.sha256(data).hexdigest()
+        cur.execute(
+            "INSERT OR IGNORE INTO lib2_music_cover_blobs (sha256, mime, data) VALUES (?, ?, ?)",
+            (blob_sha, mime, data),
+        )
+    cur.execute(
+        """
+        INSERT OR IGNORE INTO lib2_music_cover_backups
+            (batch_id, track_id, file_path, mime, data, had_cover, blob_sha256)
+        VALUES (?, ?, ?, ?, NULL, ?, ?)
+        """,
+        (batch_id, track_id, file_path, mime, int(had_cover), blob_sha),
+    )
+
+
+def _history_retention_limits(
+    max_batches: Optional[int] = None,
+    max_age_days: Optional[int] = None,
+) -> Tuple[int, int]:
+    if max_batches is None or max_age_days is None:
+        try:
+            from core.metadata.common import get_config_manager
+            cfg = get_config_manager()
+            if max_batches is None:
+                raw_b = cfg.get("metadata_enhancement.tag_history_max_batches", DEFAULT_MAX_HISTORY_BATCHES)
+                max_batches = DEFAULT_MAX_HISTORY_BATCHES if raw_b is None else int(raw_b)
+            if max_age_days is None:
+                raw_d = cfg.get("metadata_enhancement.tag_history_max_age_days", DEFAULT_MAX_HISTORY_AGE_DAYS)
+                max_age_days = DEFAULT_MAX_HISTORY_AGE_DAYS if raw_d is None else int(raw_d)
+        except Exception:  # noqa: BLE001
+            if max_batches is None:
+                max_batches = DEFAULT_MAX_HISTORY_BATCHES
+            if max_age_days is None:
+                max_age_days = DEFAULT_MAX_HISTORY_AGE_DAYS
+    return max(0, int(max_batches)), max(0, int(max_age_days))
+
+
+def prune_tag_history(
+    conn: Any,
+    *,
+    max_batches: Optional[int] = None,
+    max_age_days: Optional[int] = None,
+) -> Dict[str, int]:
+    """Prune old tag history batches (keeping the newest ``max_batches`` within
+    ``max_age_days``) and delete any orphan cover blobs no longer referenced."""
+    cur = conn.cursor()
+    if not _schema_present(cur):
+        return {"pruned_batches": 0, "pruned_blobs": 0}
+    keep_batches, keep_days = _history_retention_limits(max_batches, max_age_days)
+
+    to_delete: Set[str] = set()
+    if keep_days > 0:
+        old_rows = cur.execute(
+            "SELECT batch_id FROM lib2_music_tag_batches "
+            "WHERE created_at < datetime('now', ?)",
+            (f"-{keep_days} days",),
+        ).fetchall()
+        to_delete.update(str(r[0]) for r in old_rows)
+
+    if keep_batches > 0:
+        all_rows = cur.execute(
+            "SELECT batch_id FROM lib2_music_tag_batches ORDER BY created_at DESC, rowid DESC"
+        ).fetchall()
+        for r in all_rows[keep_batches:]:
+            to_delete.add(str(r[0]))
+
+    pruned_batches = 0
+    if to_delete:
+        ids = list(to_delete)
+        ph = ",".join("?" for _ in ids)
+        cur.execute(f"DELETE FROM lib2_music_tag_changes WHERE batch_id IN ({ph})", ids)
+        cur.execute(f"DELETE FROM lib2_music_cover_backups WHERE batch_id IN ({ph})", ids)
+        cur.execute(f"DELETE FROM lib2_music_tag_batches WHERE batch_id IN ({ph})", ids)
+        pruned_batches = len(ids)
+
+    pruned_blobs = 0
+    has_blobs = cur.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lib2_music_cover_blobs'"
+    ).fetchone() is not None
+    if has_blobs:
+        cols = {
+            str(r[1]).lower()
+            for r in cur.execute("PRAGMA table_info(lib2_music_cover_backups)").fetchall()
+        }
+        if "blob_sha256" in cols:
+            cur.execute(
+                "DELETE FROM lib2_music_cover_blobs "
+                "WHERE sha256 NOT IN ("
+                "SELECT DISTINCT blob_sha256 FROM lib2_music_cover_backups WHERE blob_sha256 IS NOT NULL"
+                ")"
+            )
+            pruned_blobs = int(cur.rowcount or 0)
+
+    return {"pruned_batches": pruned_batches, "pruned_blobs": pruned_blobs}
 
 
 def move_history_path(
@@ -485,15 +614,8 @@ def apply_batch_tag_changes(
                 """,
                 row,
             )
-        for crow in pending_covers:
-            cur.execute(
-                """
-                INSERT OR IGNORE INTO lib2_music_cover_backups
-                    (batch_id, track_id, file_path, mime, data, had_cover)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                crow,
-            )
+        for bid, tid_int, fp, mime, data_bytes, had_cov in pending_covers:
+            _store_cover_backup(cur, bid, tid_int, fp, mime, data_bytes, had_cov)
         cur.execute(
             """
             INSERT INTO lib2_music_tag_batches (batch_id, label, file_count)
@@ -503,6 +625,7 @@ def apply_batch_tag_changes(
             """,
             (batch_id, label, applied_files),
         )
+        prune_tag_history(conn)
     elif not reusing_batch:
         batch_id = None
 
@@ -577,7 +700,21 @@ def undo_tag_batch(conn: Any, batch_id: str, *, resolve_path: Optional[Any] = No
         str(r[1]).lower()
         for r in cur.execute("PRAGMA table_info(lib2_music_cover_backups)").fetchall()
     }
-    if "track_id" in cover_cols:
+    has_blobs = cur.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lib2_music_cover_blobs'"
+    ).fetchone() is not None
+    if "blob_sha256" in cover_cols and has_blobs:
+        cover_rows = cur.execute(
+            """
+            SELECT cb.track_id, cb.file_path, COALESCE(b.mime, cb.mime),
+                   COALESCE(b.data, cb.data), cb.had_cover
+            FROM lib2_music_cover_backups cb
+            LEFT JOIN lib2_music_cover_blobs b ON b.sha256 = cb.blob_sha256
+            WHERE cb.batch_id = ?
+            """,
+            (batch_id,),
+        ).fetchall()
+    elif "track_id" in cover_cols:
         cover_rows = cur.execute(
             "SELECT track_id, file_path, mime, data, had_cover FROM lib2_music_cover_backups WHERE batch_id = ?",
             (batch_id,),
@@ -701,20 +838,14 @@ def record_external_batch(
         )
         touched_files.add(fp)
     for tid, fp, mime, data, had_cover in cover_backups:
-        cur.execute(
-            """
-            INSERT OR IGNORE INTO lib2_music_cover_backups
-                (batch_id, track_id, file_path, mime, data, had_cover)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (
-                bid,
-                int(tid) if tid is not None else None,
-                fp,
-                mime,
-                data,
-                int(had_cover),
-            ),
+        _store_cover_backup(
+            cur,
+            bid,
+            int(tid) if tid is not None else None,
+            fp,
+            mime,
+            data,
+            int(had_cover),
         )
         touched_files.add(fp)
     cur.execute(
@@ -726,6 +857,7 @@ def record_external_batch(
         """,
         (bid, label, len(touched_files)),
     )
+    prune_tag_history(conn)
     return bid
 
 
@@ -751,8 +883,11 @@ def list_tag_batches(conn: Any, limit: int = 20) -> List[Dict[str, Any]]:
 
 
 __all__ = [
+    "DEFAULT_MAX_HISTORY_BATCHES",
+    "DEFAULT_MAX_HISTORY_AGE_DAYS",
     "ensure_tag_history_schema",
     "move_history_path",
+    "prune_tag_history",
     "preview_file_tag_changes",
     "preview_batch_tag_changes",
     "apply_batch_tag_changes",

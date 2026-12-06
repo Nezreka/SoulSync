@@ -28,19 +28,34 @@ _WRITE_JOBS_ORDER: List[str] = []
 _WRITE_JOBS_LOCK = threading.Lock()
 
 
+# Splits multi-artist display strings into [entry, sep, entry, sep, ...] while
+# keeping the exact original separators intact.
+_ARTIST_SEP_RE = re.compile(
+    r"(\s*(?:,|;|&|\+|/|\bfeat\.?\b|\bft\.?\b|\bwith\b|\bx\b)\s*)",
+    re.IGNORECASE,
+)
+
+
 def _replace_artist_in_text(current: str, old_name: str, new_name: str) -> str:
-    """Swap ``old_name`` for ``new_name`` inside a display artist string without
-    dropping collaborators (e.g. ``'Drake, Rihanna'`` -> ``'Aubrey, Rihanna'``)."""
+    """Swap ``old_name`` for ``new_name`` only when it is a whole artist entry
+    between separators (e.g. ``'Drake, Rihanna'`` -> ``'Aubrey, Rihanna'``, while
+    ``'Drake Bell, Josh Peck'`` stays untouched)."""
     cur = str(current or "").strip()
     old = str(old_name or "").strip()
     new = str(new_name or "").strip()
     if not cur or not old or cur.casefold() == old.casefold():
         return new
-    # Boundary-aware replacement so separators (, ; & / feat. + parens) stay intact.
-    pat = re.compile(r"(?<![\w])" + re.escape(old) + r"(?![\w])", re.IGNORECASE)
-    if pat.search(cur):
-        return pat.sub(lambda _m: new, cur)
-    return cur
+    old_cf = old.casefold()
+    parts = _ARTIST_SEP_RE.split(cur)
+    changed = False
+    for idx in range(0, len(parts), 2):
+        entry = parts[idx]
+        if entry.strip().casefold() == old_cf:
+            lead = entry[: len(entry) - len(entry.lstrip())]
+            trail = entry[len(entry.rstrip()):]
+            parts[idx] = f"{lead}{new}{trail}"
+            changed = True
+    return "".join(parts) if changed else cur
 
 
 def _replace_artist_in_list(values: List[str], old_name: str, new_name: str) -> Optional[List[str]]:
@@ -254,6 +269,22 @@ def _resolve_artist_file_specs(
 
     aid = int(artist_id)
     old_name = str(values.get("_old_name") or "").strip()
+    if not old_name and _table_exists(conn, "lib2_metadata_overrides"):
+        # Prefer the current override value if the artist was already renamed before,
+        # since lib2_artists.name keeps the original provider name.
+        orow = conn.execute(
+            "SELECT value_json FROM lib2_metadata_overrides "
+            "WHERE entity_type = 'artist' AND entity_id = ? AND field_name = 'name' LIMIT 1",
+            (aid,),
+        ).fetchone()
+        if orow and orow[0]:
+            try:
+                import json
+                parsed = json.loads(orow[0])
+                if isinstance(parsed, str) and parsed.strip():
+                    old_name = parsed.strip()
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("override old_name decode skipped: %s", exc)
     if not old_name and _table_exists(conn, "lib2_artists"):
         arow = conn.execute("SELECT name FROM lib2_artists WHERE id = ?", (aid,)).fetchone()
         if arow and arow[0]:

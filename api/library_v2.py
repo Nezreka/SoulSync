@@ -5154,7 +5154,12 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             set_field_override,
         )
         conn = _conn()
+        prev_artist_name = None
         try:
+            if str(entity_type).strip().lower() == "artist" and "name" in values:
+                existing_ov = get_field_overrides(conn, entity_type="artist", entity_id=entity_id)
+                if "name" in existing_ov and isinstance(existing_ov["name"].value, str):
+                    prev_artist_name = existing_ov["name"].value
             for field_name, value in values.items():
                 set_field_override(
                     conn,
@@ -5203,11 +5208,14 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         if values and bool(body.get("write_to_files", False)):
             from core.library2.override_write_through import start_override_write_through_job
             from core.library2.paths import resolve_lib2_path
+            write_vals = dict(values)
+            if prev_artist_name:
+                write_vals["_old_name"] = prev_artist_name
             job = start_override_write_through_job(
                 _conn,
                 entity_type,
                 entity_id,
-                values,
+                write_vals,
                 resolve_path=resolve_lib2_path,
                 auto_lock=bool(body.get("auto_lock", False)),
             )
@@ -5260,6 +5268,12 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             body = request.get_json(silent=True)
             if not isinstance(body, dict) or "value" not in body:
                 return _fail("JSON body must contain value")
+            prev_artist_name = None
+            if str(entity_type).strip().lower() == "artist" and str(field_name).strip().lower() == "name":
+                from core.library2.metadata_overrides import get_field_overrides
+                existing_ov = get_field_overrides(conn, entity_type="artist", entity_id=entity_id)
+                if "name" in existing_ov and isinstance(existing_ov["name"].value, str):
+                    prev_artist_name = existing_ov["name"].value
             override = set_field_override(
                 conn,
                 entity_type=entity_type,
@@ -5280,11 +5294,14 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         if bool(body.get("write_to_files", False)):
             from core.library2.override_write_through import start_override_write_through_job
             from core.library2.paths import resolve_lib2_path
+            write_vals = {field_name: override.value}
+            if prev_artist_name:
+                write_vals["_old_name"] = prev_artist_name
             job = start_override_write_through_job(
                 _conn,
                 entity_type,
                 entity_id,
-                {field_name: override.value},
+                write_vals,
                 resolve_path=resolve_lib2_path,
                 auto_lock=bool(body.get("auto_lock", False)),
             )

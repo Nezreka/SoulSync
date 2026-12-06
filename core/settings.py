@@ -1027,6 +1027,9 @@ class ConfigManager:
                 "preferred_script": "original",
                 # Composer-first sort tags for classical releases.
                 "classical_composer_first_sort": True,
+                # Retention for music tag undo history (batches and cover blobs).
+                "tag_history_max_batches": 20,
+                "tag_history_max_age_days": 30,
                 # Minimum cover-art resolution (shortest side, px). A preferred
                 # source whose art is smaller is skipped so the next source is
                 # tried — stops a low-res Cover Art Archive upload from winning.
