@@ -1,4 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import { fetchBackdropVideo } from '@/routes/discover/-discover.backdrop';
+import { BackdropVideo } from '@/routes/discover/-ui/backdrop-video';
 
 import type { YearCardModel } from '../-year.card';
 import type { ListeningPersona, PersonaCrest, SlideMood } from '../-year.persona';
@@ -10,6 +14,98 @@ import { formatHour } from '../-year.helpers';
 import { beatPulseAt, deriveListeningPersona, summarizeClock } from '../-year.persona';
 import { drawReelFrame, reelDuration } from '../-year.video';
 import styles from './year-story.module.css';
+
+/**
+ * Live full-bleed official Music Video backdrop for Year in Listening.
+ *
+ * Reuses SoulSync's server-cached `/api/discover/backdrop-video` lookup and
+ * `BackdropVideo` YouTube nocookie player: stays invisible until YouTube
+ * reports PLAYING, falls back from song MV -> artist MV automatically, and
+ * supports unmuting into Spotlight MV mode right inside the story.
+ */
+export function YearStoryVideoBackdrop({
+  artist,
+  title,
+  enabled,
+  spotlight,
+  muted,
+  onLiveChange,
+}: {
+  artist: string | null;
+  title?: string | null;
+  enabled: boolean;
+  spotlight: boolean;
+  muted: boolean;
+  onLiveChange: (live: boolean) => void;
+}) {
+  const [refused, setRefused] = useState<ReadonlySet<string>>(() => new Set());
+  const [live, setLive] = useState(false);
+  const reduced = prefersReducedMotion();
+  const active = enabled && !reduced && Boolean(artist);
+
+  const bySong = useQuery({
+    queryKey: ['discover', 'backdrop-video', artist ?? '', title ?? ''] as const,
+    queryFn: () => fetchBackdropVideo(artist ?? '', title),
+    enabled: active && Boolean(title),
+    staleTime: Number.POSITIVE_INFINITY,
+    gcTime: 60 * 60 * 1000,
+    retry: false,
+  });
+  const songVid = bySong.data?.video_id ?? null;
+  const usableSongVid = songVid && !refused.has(songVid) ? songVid : null;
+
+  const needArtist = active && (!title || ((bySong.isFetched || bySong.isError) && !usableSongVid));
+  const byArtist = useQuery({
+    queryKey: ['discover', 'backdrop-video', artist ?? '', ''] as const,
+    queryFn: () => fetchBackdropVideo(artist ?? ''),
+    enabled: needArtist,
+    staleTime: Number.POSITIVE_INFINITY,
+    gcTime: 60 * 60 * 1000,
+    retry: false,
+  });
+  const artistVid = byArtist.data?.video_id ?? null;
+  const videoId = usableSongVid ?? (artistVid && !refused.has(artistVid) ? artistVid : null);
+
+  const handleUnplayable = useCallback(
+    (id: string) => setRefused((prev) => (prev.has(id) ? prev : new Set(prev).add(id))),
+    [],
+  );
+
+  const handleLive = useCallback(
+    (isLive: boolean) => {
+      setLive(isLive);
+      onLiveChange(isLive);
+    },
+    [onLiveChange],
+  );
+
+  useEffect(() => {
+    if (!active || !videoId) {
+      setLive(false);
+      onLiveChange(false);
+    }
+  }, [active, videoId, onLiveChange]);
+
+  if (!active || !videoId) return null;
+
+  return (
+    <div
+      className={`${styles.videoBackdrop}${live ? ` ${styles.videoBackdropLive}` : ''}${
+        spotlight ? ` ${styles.videoBackdropSpotlight}` : ''
+      }`}
+      aria-hidden="true"
+    >
+      <BackdropVideo
+        videoId={videoId}
+        playing={active}
+        muted={muted}
+        onUnplayable={handleUnplayable}
+        onLiveChange={handleLive}
+      />
+      <div className={styles.videoScrim} />
+    </div>
+  );
+}
 
 /**
  * Live ambient beat-reactive canvas backdrop behind the Year in Listening story.
@@ -89,24 +185,31 @@ export function YearAmbientCanvas({
         ctx!.fill();
       }
 
-      // Subtle beat-reactive concentric studio rings behind the stage center
+      // Audio-reactive flowing topographic contour rings (breathe & morph to the song's BPM)
       const cx = width / 2;
       const cy = height * 0.46;
-      const baseR = Math.min(width, height) * 0.28;
-      ctx!.strokeStyle = m.accent;
-      for (let i = 0; i < 3; i++) {
-        ctx!.lineWidth = 1.2 - i * 0.25;
-        ctx!.globalAlpha = 0.045 + pulse * (0.06 - i * 0.015);
+      const baseR = Math.min(width, height) * 0.22;
+      ctx!.save();
+      for (let ring = 0; ring < 6; ring += 1) {
+        const radiusX = baseR + ring * 68 + pulse * (14 + ring * 6);
+        const radiusY = radiusX * 0.72;
+        ctx!.strokeStyle = ring % 2 === 0 ? m.accent : m.secondary;
+        ctx!.lineWidth = 1.25 - ring * 0.12;
+        ctx!.globalAlpha = 0.055 + pulse * (0.065 - ring * 0.008);
         ctx!.beginPath();
-        ctx!.arc(
-          cx,
-          cy,
-          baseR + i * 74 + pulse * (16 + i * 8),
-          sec * (0.18 + i * 0.07) + i,
-          sec * (0.18 + i * 0.07) + i + Math.PI * 1.4,
-        );
+        for (let a = 0; a <= Math.PI * 2 + 0.1; a += 0.14) {
+          const morph =
+            Math.sin(a * 3 + sec * (0.6 + ring * 0.08) + ring) * (18 + pulse * 16) +
+            Math.cos(a * 2 - sec * 0.45 + ring * 1.4) * (12 + ring * 3);
+          const x = cx + Math.cos(a) * (radiusX + morph);
+          const y = cy + Math.sin(a) * (radiusY + morph * 0.85);
+          if (a === 0) ctx!.moveTo(x, y);
+          else ctx!.lineTo(x, y);
+        }
+        ctx!.closePath();
         ctx!.stroke();
       }
+      ctx!.restore();
 
       // Faint rhythmic horizon wave along the bottom
       if (playingRef.current) {
@@ -397,6 +500,10 @@ export function PersonaSlide({ year }: { year: YearInListening }) {
         <CrestGlyph crest={persona.crest} />
       </div>
       <h2 className={styles.heroSmall}>{persona.title}</h2>
+      <div className={styles.personaChips}>
+        <span className={styles.personaStatusChip}>Sound Status: {persona.soundStatus}</span>
+        <span className={styles.personaPlaceChip}>Listening Place: {persona.listeningPlace}</span>
+      </div>
       <p className={styles.personaTagline}>{persona.tagline}</p>
       <p className={styles.lede}>{persona.description}</p>
       <div className={styles.personaTraits}>

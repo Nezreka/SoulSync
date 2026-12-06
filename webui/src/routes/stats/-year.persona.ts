@@ -50,6 +50,15 @@ export const SLIDE_MOODS: Record<YearSlideKind, SlideMood> = {
     bgTo: '#0e070c',
     label: 'Musical Eras',
   },
+  'artist-sprint': {
+    accent: '#38bdf8',
+    secondary: '#f43f5e',
+    tertiary: '#facc15',
+    bgFrom: '#060c1b',
+    bgMid: '#121d3c',
+    bgTo: '#050812',
+    label: 'Artist Race',
+  },
   'top-artist': {
     accent: '#f43f5e',
     secondary: '#f97316',
@@ -68,6 +77,15 @@ export const SLIDE_MOODS: Record<YearSlideKind, SlideMood> = {
     bgTo: '#0a0614',
     label: 'Top Artists',
   },
+  'trading-cards': {
+    accent: '#facc15',
+    secondary: '#a855f7',
+    tertiary: '#38bdf8',
+    bgFrom: '#0c081a',
+    bgMid: '#1d1338',
+    bgTo: '#070512',
+    label: 'Trading Cards',
+  },
   'top-albums': {
     accent: '#eab308',
     secondary: '#f97316',
@@ -76,6 +94,15 @@ export const SLIDE_MOODS: Record<YearSlideKind, SlideMood> = {
     bgMid: '#271b09',
     bgTo: '#0d0904',
     label: 'Top Albums',
+  },
+  'song-quiz': {
+    accent: '#c084fc',
+    secondary: '#38bdf8',
+    tertiary: '#22c55e',
+    bgFrom: '#0d071d',
+    bgMid: '#1a1138',
+    bgTo: '#070514',
+    label: 'Top Song Quiz',
   },
   'top-track': {
     accent: '#10b981',
@@ -103,6 +130,15 @@ export const SLIDE_MOODS: Record<YearSlideKind, SlideMood> = {
     bgMid: '#2c0f2b',
     bgTo: '#0e0510',
     label: 'Your Sound',
+  },
+  'listening-age': {
+    accent: '#fb923c',
+    secondary: '#f43f5e',
+    tertiary: '#facc15',
+    bgFrom: '#160a08',
+    bgMid: '#2a130e',
+    bgTo: '#0c0605',
+    label: 'Time Machine',
   },
   discoveries: {
     accent: '#14b8a6',
@@ -158,6 +194,15 @@ export const SLIDE_MOODS: Record<YearSlideKind, SlideMood> = {
     bgTo: '#0c0612',
     label: 'Listening DNA',
   },
+  receipt: {
+    accent: '#34d399',
+    secondary: '#facc15',
+    tertiary: '#38bdf8',
+    bgFrom: '#090e0e',
+    bgMid: '#111d1d',
+    bgTo: '#060a0a',
+    label: 'Your Receipt',
+  },
   card: {
     accent: '#22c55e',
     secondary: '#8b5cf6',
@@ -187,7 +232,50 @@ export interface ListeningPersona {
   crest: PersonaCrest;
   accent: string;
   secondary: string;
+  soundStatus: string;
+  listeningPlace: string;
   traits: { label: string; value: string }[];
+}
+
+export interface SongQuizOption {
+  name: string;
+  artist: string;
+  album: string | null;
+  plays: number;
+  imageUrl: string | null;
+  isWinner: boolean;
+}
+
+export interface SongQuiz {
+  options: SongQuizOption[];
+  winnerIndex: number;
+  clue: string;
+}
+
+export type CardRarity = 'MYTHIC' | 'DIAMOND' | 'GOLD' | 'SILVER' | 'FOIL';
+
+export interface ArtistTradingCard {
+  rank: number;
+  name: string;
+  plays: number;
+  sharePct: number;
+  monthsOnTop: number;
+  power: number;
+  rarity: CardRarity;
+  topTrack: string | null;
+  imageUrl: string | null;
+  accent: string;
+  secondary: string;
+  edition: string;
+}
+
+export interface ListeningAgeSummary {
+  releaseYear: number;
+  listeningAge: number;
+  eraTitle: string;
+  eraBlurb: string;
+  dominantDecade: string;
+  decades: { decade: number; label: string; plays: number; share: number }[];
 }
 
 export interface SeasonEra {
@@ -342,6 +430,31 @@ export function deriveListeningPersona(year: YearInListening): ListeningPersona 
     },
   ];
 
+  const soundStatus =
+    loyaltyPct >= 35
+      ? 'Hopelessly Devoted'
+      : discoveries.length >= 8
+        ? 'Serial Explorer'
+        : isNightOwl
+          ? 'In a Midnight Situationship'
+          : streakDays >= 14
+            ? 'In a Serious Commitment'
+            : artists >= 60
+              ? 'Keeping Options Open'
+              : 'Loyal to the Groove';
+
+  const listeningPlace = isNightOwl
+    ? 'Neon Rain-Lit Late Night Drive'
+    : isEarlyBird
+      ? 'Sunlit Coffee Counter at 7 AM'
+      : streakDays >= 21
+        ? 'Backstage Soundcheck Lounge'
+        : discoveries.length >= 8
+          ? 'Underground Vinyl Crate Shop'
+          : loyaltyPct >= 30
+            ? 'Front Row Center Under the Strobes'
+            : 'Golden-Hour Rooftop Listening Room';
+
   if (streakDays >= 21 || activeDays >= 260) {
     return {
       id: 'iron-streaker',
@@ -353,6 +466,8 @@ export function deriveListeningPersona(year: YearInListening): ListeningPersona 
       crest: 'flame',
       accent: '#fb923c',
       secondary: '#ef4444',
+      soundStatus,
+      listeningPlace,
       traits,
     };
   }
@@ -372,6 +487,8 @@ export function deriveListeningPersona(year: YearInListening): ListeningPersona 
       crest: 'vinyl',
       accent: '#f43f5e',
       secondary: '#f97316',
+      soundStatus,
+      listeningPlace,
       traits,
     };
   }
@@ -387,6 +504,8 @@ export function deriveListeningPersona(year: YearInListening): ListeningPersona 
       crest: 'moon',
       accent: '#818cf8',
       secondary: '#c084fc',
+      soundStatus,
+      listeningPlace,
       traits,
     };
   }
@@ -400,6 +519,8 @@ export function deriveListeningPersona(year: YearInListening): ListeningPersona 
       crest: 'compass',
       accent: '#14b8a6',
       secondary: '#38bdf8',
+      soundStatus,
+      listeningPlace,
       traits,
     };
   }
@@ -413,6 +534,8 @@ export function deriveListeningPersona(year: YearInListening): ListeningPersona 
       crest: 'prism',
       accent: '#ec4899',
       secondary: '#8b5cf6',
+      soundStatus,
+      listeningPlace,
       traits,
     };
   }
@@ -428,6 +551,8 @@ export function deriveListeningPersona(year: YearInListening): ListeningPersona 
       crest: 'sun',
       accent: '#facc15',
       secondary: '#fb923c',
+      soundStatus,
+      listeningPlace,
       traits,
     };
   }
@@ -441,6 +566,8 @@ export function deriveListeningPersona(year: YearInListening): ListeningPersona 
       crest: 'stack',
       accent: '#eab308',
       secondary: '#f59e0b',
+      soundStatus,
+      listeningPlace,
       traits,
     };
   }
@@ -449,11 +576,131 @@ export function deriveListeningPersona(year: YearInListening): ListeningPersona 
     id: 'golden-hour',
     title: 'The Curated Collector',
     tagline: 'A balanced shelf, owned on your own terms, played with intent.',
-    description: `${plays.toLocaleString()} plays across ${artists.toLocaleString()} artists — every song living right in your own library.`,
+    description: `${plays.toLocaleString()} plays across ${artists.toLocaleString()} artists, every song living right in your own library.`,
     crest: 'pulse',
     accent: '#22c55e',
     secondary: '#06b6d4',
+    soundStatus,
+    listeningPlace,
     traits,
+  };
+}
+
+/** Deterministic "Guess Your #1 Song" quiz from top_tracks (up to 4 options). */
+export function buildSongQuiz(year: YearInListening): SongQuiz | null {
+  const pool = (year.top_tracks ?? []).slice(0, 6);
+  if (pool.length < 3) return null;
+  const winner = pool[0];
+  const contenders = pool.slice(1, 4);
+  const raw: SongQuizOption[] = [winner, ...contenders].map((t, idx) => ({
+    name: t.name,
+    artist: t.artist ?? '',
+    album: t.album ?? null,
+    plays: t.plays,
+    imageUrl: t.image_url ?? null,
+    isWinner: idx === 0,
+  }));
+  // Deterministic shuffle seeded by winner name length + plays so option 0 isn't always the answer
+  const seed = (winner.name.length * 7 + winner.plays * 13) % raw.length;
+  const options = raw.map((_, i) => raw[(i + seed) % raw.length]);
+  const winnerIndex = options.findIndex((o) => o.isWinner);
+  const clue = `Hint: You pressed play ${winner.plays.toLocaleString()} times${
+    winner.album ? ` from "${winner.album}"` : ''
+  }.`;
+  return { options, winnerIndex, clue };
+}
+
+const CARD_PALETTES: [string, string][] = [
+  ['#facc15', '#f43f5e'],
+  ['#38bdf8', '#a855f7'],
+  ['#34d399', '#06b6d4'],
+  ['#fb923c', '#ec4899'],
+  ['#c084fc', '#6366f1'],
+];
+
+/** Build collectible Top 5 Artist Trading Cards with rarity, power rating, and top track. */
+export function buildTradingCards(year: YearInListening): ArtistTradingCard[] {
+  const totalPlays = Math.max(1, year.totals?.plays ?? 0);
+  const artists = (year.top_artists ?? []).slice(0, 5);
+  const topPlays = Math.max(1, artists[0]?.plays ?? 1);
+  const yr = (year.period?.end ?? '').slice(0, 4) || String(new Date().getFullYear());
+  return artists.map((artist, idx) => {
+    const rank = idx + 1;
+    const sharePct = Math.max(1, Math.round((artist.plays / totalPlays) * 100));
+    const ratio = artist.plays / topPlays;
+    const power = Math.min(
+      99,
+      Math.max(58, Math.round(62 + ratio * 30 + artist.months_on_top * 2)),
+    );
+    const rarity: CardRarity =
+      rank === 1
+        ? 'MYTHIC'
+        : rank === 2
+          ? 'DIAMOND'
+          : rank === 3
+            ? 'GOLD'
+            : rank === 4
+              ? 'SILVER'
+              : 'FOIL';
+    const [accent, secondary] = CARD_PALETTES[idx % CARD_PALETTES.length];
+    return {
+      rank,
+      name: artist.name,
+      plays: artist.plays,
+      sharePct,
+      monthsOnTop: artist.months_on_top ?? 0,
+      power,
+      rarity,
+      topTrack: artist.top_track ?? null,
+      imageUrl: artist.image_url ?? null,
+      accent,
+      secondary,
+      edition: `${yr} · #0${rank}/0${artists.length}`,
+    };
+  });
+}
+
+/** Compute Listening Age and Musical Time Machine era summary from album release decades. */
+export function deriveListeningAge(year: YearInListening): ListeningAgeSummary | null {
+  const decades = (year.decades ?? []).filter((d) => d.plays > 0);
+  const avg = year.release_year_avg;
+  if (!decades.length || !avg || !Number.isFinite(avg)) return null;
+  const refYear = Number((year.period?.end ?? '').slice(0, 4)) || new Date().getFullYear();
+  // Anchor: someone whose weighted average track is from today reads as 19; every
+  // year back in catalog history adds ~0.9 years of musical age (clamped 16..88).
+  const yearsBack = Math.max(0, refYear - avg);
+  const listeningAge = Math.min(88, Math.max(16, Math.round(19 + yearsBack * 0.9)));
+  const topDecade = decades.reduce(
+    (best, cur) => (cur.plays > best.plays ? cur : best),
+    decades[0],
+  );
+
+  let eraTitle = 'Right-Now Wave';
+  let eraBlurb = 'Your ears live on the bleeding edge of brand-new releases.';
+  if (avg < 1980) {
+    eraTitle = 'Analog Vinyl Legend';
+    eraBlurb = 'Warm tape saturation, timeless grooves, and golden-era studio craft.';
+  } else if (avg < 1990) {
+    eraTitle = 'Neon Cassette Classic';
+    eraBlurb = 'Big synths, iconic hooks, and high-voltage eighties energy.';
+  } else if (avg < 2000) {
+    eraTitle = '90s Golden Era Soul';
+    eraBlurb = 'Your soundtrack is anchored in raw, era-defining nineties records.';
+  } else if (avg < 2010) {
+    eraTitle = 'Y2K Time Traveler';
+    eraBlurb = 'Burned CDs, iconic 2000s anthems, and zero skips from that decade.';
+  } else if (avg < 2020) {
+    eraTitle = '2010s Peak Nostalgia';
+    eraBlurb = 'Festival peaks, genre-blending classics, and peak 2010s replay value.';
+  }
+
+  return {
+    releaseYear: avg,
+    listeningAge,
+    eraTitle,
+    eraBlurb,
+    dominantDecade: topDecade.label,
+    decades,
   };
 }
 

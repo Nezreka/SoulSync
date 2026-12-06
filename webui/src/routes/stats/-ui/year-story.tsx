@@ -29,6 +29,8 @@ import {
   YEAR_CARD_LAYOUT_KEYS,
   YEAR_CARD_PALETTES,
   YEAR_CARD_STAT_DEFS,
+  YEAR_CARD_TEXTURES,
+  YEAR_CARD_TEXTURE_LABELS,
   YEAR_CARD_THEMES,
   buildYearCardModel,
   drawYearCard,
@@ -36,6 +38,7 @@ import {
   type YearCardAspect,
   type YearCardLayout,
   type YearCardOptions,
+  type YearCardTexture,
   type YearCardTheme,
 } from '../-year.card';
 import {
@@ -57,7 +60,20 @@ import {
   videoFilename,
   type ReelBeatClock,
 } from '../-year.video';
-import { PersonaSlide, ReelTheaterModal, SoundClockSlide, YearAmbientCanvas } from './year-cinema';
+import {
+  PersonaSlide,
+  ReelTheaterModal,
+  SoundClockSlide,
+  YearAmbientCanvas,
+  YearStoryVideoBackdrop,
+} from './year-cinema';
+import {
+  ArtistSprintSlide,
+  ListeningAgeSlide,
+  ReceiptSlide,
+  SongQuizSlide,
+  TradingCardsSlide,
+} from './year-interactive';
 import styles from './year-story.module.css';
 
 /**
@@ -91,6 +107,13 @@ export function YearStory({ onClose }: YearStoryProps) {
   const { data, isPending, isError, error } = useQuery(yearInListeningQueryOptions());
   const [step, setStep] = useState(0);
   const [autoPlay, setAutoPlay] = useState(false);
+  const [videoEnabled, setVideoEnabled] = useState(true);
+  const [videoLive, setVideoLive] = useState(false);
+  const [videoSpotlight, setVideoSpotlight] = useState(false);
+  const [customVideoTarget, setCustomVideoTarget] = useState<{
+    artist: string;
+    title?: string | null;
+  } | null>(null);
   const touchStartX = useRef<number | null>(null);
 
   const slides = useMemo(() => buildYearSlides(data), [data]);
@@ -99,6 +122,47 @@ export function YearStory({ onClose }: YearStoryProps) {
   const current = Math.min(step, slides.length - 1);
   const activeKind = slides[current] ?? 'opening';
   const mood = SLIDE_MOODS[activeKind];
+
+  // Clear custom MV selection & spotlight when switching away from video slides
+  useEffect(() => {
+    setVideoSpotlight(false);
+    if (activeKind !== 'trading-cards') setCustomVideoTarget(null);
+  }, [activeKind]);
+
+  // Pick the real official Music Video for the current slide
+  const videoTarget = useMemo(() => {
+    if (!data?.has_data || !Array.isArray(data.hours)) return null;
+    if (customVideoTarget) return customVideoTarget;
+    const topArtist = data.top_artists?.[0];
+    const topTrack = data.top_tracks?.[0];
+    if (activeKind === 'top-track' && topTrack?.artist) {
+      return { artist: topTrack.artist, title: topTrack.name };
+    }
+    if (
+      (activeKind === 'opening' ||
+        activeKind === 'top-artist' ||
+        activeKind === 'artist-sprint' ||
+        activeKind === 'trading-cards') &&
+      topArtist?.name
+    ) {
+      return {
+        artist: topArtist.name,
+        title: topArtist.top_track ?? (topTrack?.artist === topArtist.name ? topTrack.name : null),
+      };
+    }
+    return null;
+  }, [data, activeKind, customVideoTarget]);
+
+  const toggleSpotlight = useCallback(() => {
+    setVideoSpotlight((prev) => {
+      const nextSpot = !prev;
+      if (nextSpot) {
+        const audio = audioElement();
+        if (audio && !audio.paused) audio.pause();
+      }
+      return nextSpot;
+    });
+  }, []);
 
   const next = useCallback(() => {
     setStep((s) => Math.min(s + 1, slides.length - 1));
@@ -122,7 +186,16 @@ export function YearStory({ onClose }: YearStoryProps) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      const tag = (event.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') {
+        if (event.key === 'Escape') (event.target as HTMLElement).blur();
+        return;
+      }
       if (event.key === 'Escape') {
+        if (videoSpotlight) {
+          setVideoSpotlight(false);
+          return;
+        }
         onClose();
         return;
       }
@@ -140,7 +213,7 @@ export function YearStory({ onClose }: YearStoryProps) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [next, previous, onClose]);
+  }, [next, previous, onClose, videoSpotlight]);
 
   // A takeover that leaves the page behind it scrolling is disorienting.
   useEffect(() => {
@@ -197,6 +270,15 @@ export function YearStory({ onClose }: YearStoryProps) {
         <div className={styles.auroraOrb3} />
       </div>
 
+      <YearStoryVideoBackdrop
+        artist={videoTarget?.artist ?? null}
+        title={videoTarget?.title ?? null}
+        enabled={videoEnabled}
+        spotlight={videoSpotlight}
+        muted={!videoSpotlight}
+        onLiveChange={setVideoLive}
+      />
+
       <YearAmbientCanvas
         mood={mood}
         playing={soundtrackPlaying}
@@ -233,6 +315,23 @@ export function YearStory({ onClose }: YearStoryProps) {
       <SoundtrackPill controller={soundtrack} />
 
       <div className={styles.topRightActions}>
+        {Array.isArray(data?.hours) ? (
+          <button
+            type="button"
+            className={`${styles.autoPlayButton} ${videoEnabled ? styles.videoToggleOn : ''}`}
+            aria-pressed={videoEnabled}
+            aria-label={
+              videoEnabled ? 'Turn off music video backdrops' : 'Turn on music video backdrops'
+            }
+            onClick={() => {
+              setVideoEnabled((v) => !v);
+              setVideoSpotlight(false);
+            }}
+          >
+            <span aria-hidden="true">🎬</span>
+            <span>{videoEnabled ? 'MVs On' : 'MVs Off'}</span>
+          </button>
+        ) : null}
         {slides.length > 1 && current < slides.length - 1 ? (
           <button
             type="button"
@@ -255,7 +354,11 @@ export function YearStory({ onClose }: YearStoryProps) {
         </button>
       </div>
 
-      <div className={styles.stage} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
+      <div
+        className={`${styles.stage}${videoSpotlight ? ` ${styles.stageSpotlight}` : ''}`}
+        onTouchStart={onTouchStart}
+        onTouchEnd={onTouchEnd}
+      >
         {isPending ? (
           <div className={styles.loadingWrap}>
             <Spinner className={styles.storySpinner} size={36} tone="soft" />
@@ -278,9 +381,31 @@ export function YearStory({ onClose }: YearStoryProps) {
               setAutoPlay(true);
               next();
             }}
+            onAdvanceNext={next}
+            activeVideoArtist={videoTarget?.artist ?? null}
+            onSelectVideo={(artist, title) => {
+              setVideoEnabled(true);
+              setCustomVideoTarget({ artist, title });
+            }}
           />
         )}
       </div>
+
+      {videoLive && videoTarget ? (
+        <button
+          type="button"
+          className={`${styles.mvSpotlightPill}${videoSpotlight ? ` ${styles.mvSpotlightPillActive}` : ''}`}
+          aria-pressed={videoSpotlight}
+          onClick={toggleSpotlight}
+        >
+          <span className={styles.mvLiveDot} aria-hidden="true" />
+          <span>
+            {videoSpotlight
+              ? `Back to story · ${videoTarget.artist}`
+              : `Watch MV: ${videoTarget.title ? `${videoTarget.title} · ` : ''}${videoTarget.artist}`}
+          </span>
+        </button>
+      ) : null}
 
       <div className={styles.controls}>
         <button
@@ -557,12 +682,18 @@ function YearSlide({
   onNavigate,
   soundtrack,
   onStartAutoPlay,
+  onAdvanceNext,
+  activeVideoArtist,
+  onSelectVideo,
 }: {
   kind: YearSlideKind;
   year: YearInListening | undefined;
   onNavigate: () => void;
   soundtrack?: SoundtrackHandle;
   onStartAutoPlay?: () => void;
+  onAdvanceNext?: () => void;
+  activeVideoArtist?: string | null;
+  onSelectVideo?: (artist: string, title?: string | null) => void;
 }) {
   if (!year) return null;
 
@@ -620,6 +751,9 @@ function YearSlide({
 
     case 'months':
       return <MonthsSlide year={year} />;
+
+    case 'artist-sprint':
+      return <ArtistSprintSlide year={year} />;
 
     case 'top-artist': {
       const top = year.top_artists[0];
@@ -910,8 +1044,26 @@ function YearSlide({
       );
     }
 
+    case 'trading-cards':
+      return (
+        <TradingCardsSlide
+          year={year}
+          activeVideoArtist={activeVideoArtist ?? null}
+          onSelectVideo={(artist, title) => onSelectVideo?.(artist, title)}
+        />
+      );
+
+    case 'song-quiz':
+      return <SongQuizSlide year={year} onRevealNext={() => onAdvanceNext?.()} />;
+
+    case 'listening-age':
+      return <ListeningAgeSlide year={year} />;
+
     case 'persona':
       return <PersonaSlide year={year} />;
+
+    case 'receipt':
+      return <ReceiptSlide year={year} />;
 
     case 'card':
       return <YearCard year={year} soundtrack={soundtrack} />;
@@ -1510,18 +1662,79 @@ function YearCard({ year, soundtrack }: { year: YearInListening; soundtrack?: So
   };
 
   const statCount = options.stats.length;
+  const [pedestalTilt, setPedestalTilt] = useState({ rx: 0, ry: 0, mx: 50, my: 50 });
+  const [remixIdx, setRemixIdx] = useState(0);
+
+  const REMIX_PRESETS: Partial<YearCardOptions>[] = [
+    { layout: 'vinyl', theme: 'vinyl', texture: 'topo', showBadge: true },
+    { layout: 'trading', theme: 'neon', texture: 'grid', showBadge: true },
+    { layout: 'festival', theme: 'crimson', texture: 'halftone', showBadge: true },
+    { layout: 'receipt', theme: 'midnight', texture: 'smooth', showBadge: true },
+    { layout: 'poster', theme: 'aurora', texture: 'topo', showBadge: true },
+    { layout: 'vinyl', theme: 'editorial', texture: 'halftone', showBadge: true },
+    { layout: 'mosaic', theme: 'sunset', texture: 'smooth', showBadge: true },
+    { layout: 'trading', theme: 'chrome', texture: 'topo', showBadge: true },
+  ];
+
+  const handleRemix = () => {
+    const preset = REMIX_PRESETS[remixIdx % REMIX_PRESETS.length];
+    setRemixIdx((i) => i + 1);
+    setOptions((prev) => ({ ...prev, ...preset }));
+    setStatus('idle');
+  };
+
+  const yearNum = (year.period?.end ?? '').slice(0, 4) || String(new Date().getFullYear());
+  const headlinePresets = [
+    { label: 'Default', value: '' },
+    { label: `${yearNum} Unwrapped`, value: `${yearNum} Unwrapped` },
+    { label: 'On Repeat All Year', value: 'On Repeat All Year' },
+    { label: `Soundtrack of ${yearNum}`, value: `Soundtrack of ${yearNum}` },
+  ];
 
   return (
     <div className={styles.slide}>
       <p className={styles.kicker}>That was your year</p>
-      <h2 className={styles.heroSmall}>Create Your Keepsake Card</h2>
-      <p className={styles.lede}>
-        Pick your layout, choose your favorite numbers, and export a card for your story.
-      </p>
+      <div className={styles.studioHeaderRow}>
+        <div>
+          <h2 className={styles.heroSmall}>Keepsake Card Studio</h2>
+          <p className={styles.lede}>
+            Design a custom vinyl poster, holographic trading card, festival lineup, or listening
+            receipt, or export a beat-synced cinema video.
+          </p>
+        </div>
+        <button
+          type="button"
+          className={styles.remixButton}
+          onClick={handleRemix}
+          aria-label="Remix card style"
+        >
+          <span aria-hidden="true">✦</span> Remix look
+        </button>
+      </div>
 
       <div className={styles.cardLayout}>
         <div className={styles.cardStage}>
-          <div className={styles.cardPedestal}>
+          <div
+            className={styles.cardPedestal}
+            style={{
+              ['--ped-mx' as string]: `${pedestalTilt.mx}%`,
+              ['--ped-my' as string]: `${pedestalTilt.my}%`,
+              transform: `perspective(1000px) rotateX(${pedestalTilt.rx}deg) rotateY(${pedestalTilt.ry}deg)`,
+            }}
+            onMouseMove={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const px = (e.clientX - rect.left) / Math.max(1, rect.width);
+              const py = (e.clientY - rect.top) / Math.max(1, rect.height);
+              setPedestalTilt({
+                rx: (0.5 - py) * 11,
+                ry: (px - 0.5) * 13,
+                mx: Math.round(px * 100),
+                my: Math.round(py * 100),
+              });
+            }}
+            onMouseLeave={() => setPedestalTilt({ rx: 0, ry: 0, mx: 50, my: 50 })}
+          >
+            <div className={styles.cardPedestalGlare} aria-hidden="true" />
             <canvas
               ref={previewRef}
               className={styles.cardPreview}
@@ -1531,6 +1744,9 @@ function YearCard({ year, soundtrack }: { year: YearInListening; soundtrack?: So
               aria-label="Your year card preview"
             />
           </div>
+          <p className={styles.cardStageHint}>
+            Hover to inspect in 3D · Exports crisp {model.width}×{model.height} PNG
+          </p>
         </div>
 
         <div className={styles.cardControls}>
@@ -1557,27 +1773,6 @@ function YearCard({ year, soundtrack }: { year: YearInListening; soundtrack?: So
           </fieldset>
 
           <fieldset className={styles.cardGroup}>
-            <legend className={styles.cardControlLabel}>Size</legend>
-            <div className={styles.chipRow}>
-              {YEAR_CARD_ASPECT_KEYS.map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  className={`${styles.chip} ${options.aspect === key ? styles.chipActive : ''}`}
-                  aria-pressed={options.aspect === key}
-                  // Explicit: the label and ratio are separate elements, so
-                  // the computed name would run together as "Post4:5".
-                  aria-label={`${YEAR_CARD_ASPECTS[key].label} ${YEAR_CARD_ASPECTS[key].ratio}`}
-                  onClick={() => set('aspect', key as YearCardAspect)}
-                >
-                  {YEAR_CARD_ASPECTS[key].label}
-                  <em className={styles.chipHint}>{YEAR_CARD_ASPECTS[key].ratio}</em>
-                </button>
-              ))}
-            </div>
-          </fieldset>
-
-          <fieldset className={styles.cardGroup}>
             <legend className={styles.cardControlLabel}>Theme</legend>
             <div className={styles.chipRow}>
               {YEAR_CARD_THEMES.map((theme) => (
@@ -1593,6 +1788,71 @@ function YearCard({ year, soundtrack }: { year: YearInListening; soundtrack?: So
                   onClick={() => set('theme', theme as YearCardTheme)}
                 >
                   {YEAR_CARD_PALETTES[theme].label}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+
+          <div className={styles.cardSplitRow}>
+            <fieldset className={styles.cardGroup}>
+              <legend className={styles.cardControlLabel}>Size</legend>
+              <div className={styles.chipRow}>
+                {YEAR_CARD_ASPECT_KEYS.map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`${styles.chip} ${options.aspect === key ? styles.chipActive : ''}`}
+                    aria-pressed={options.aspect === key}
+                    // Explicit: the label and ratio are separate elements, so
+                    // the computed name would run together as "Post4:5".
+                    aria-label={`${YEAR_CARD_ASPECTS[key].label} ${YEAR_CARD_ASPECTS[key].ratio}`}
+                    onClick={() => set('aspect', key as YearCardAspect)}
+                  >
+                    {YEAR_CARD_ASPECTS[key].label}
+                    <em className={styles.chipHint}>{YEAR_CARD_ASPECTS[key].ratio}</em>
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+
+            <fieldset className={styles.cardGroup}>
+              <legend className={styles.cardControlLabel}>Surface Finish</legend>
+              <div className={styles.chipRow}>
+                {YEAR_CARD_TEXTURES.map((tex) => (
+                  <button
+                    key={tex}
+                    type="button"
+                    className={`${styles.chip} ${(options.texture ?? 'smooth') === tex ? styles.chipActive : ''}`}
+                    aria-pressed={(options.texture ?? 'smooth') === tex}
+                    onClick={() => set('texture', tex as YearCardTexture)}
+                  >
+                    {YEAR_CARD_TEXTURE_LABELS[tex]}
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+          </div>
+
+          <fieldset className={styles.cardGroup}>
+            <legend className={styles.cardControlLabel}>Custom Headline</legend>
+            <input
+              type="text"
+              className={styles.headlineInput}
+              maxLength={32}
+              placeholder="Your Year in Listening"
+              aria-label="Custom card headline"
+              value={options.headline ?? ''}
+              onChange={(e) => set('headline', e.target.value)}
+            />
+            <div className={styles.chipRow}>
+              {headlinePresets.map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  className={`${styles.chip} ${(options.headline ?? '') === preset.value ? styles.chipActive : ''}`}
+                  onClick={() => set('headline', preset.value)}
+                >
+                  {preset.label}
                 </button>
               ))}
             </div>
@@ -1626,22 +1886,32 @@ function YearCard({ year, soundtrack }: { year: YearInListening; soundtrack?: So
             </div>
           </fieldset>
 
-          <label className={styles.cardToggle}>
-            <input
-              type="checkbox"
-              checked={options.artwork}
-              onChange={(e) => set('artwork', e.target.checked)}
-            />
-            Include artwork
-          </label>
-          <label className={styles.cardToggle}>
-            <input
-              type="checkbox"
-              checked={options.showRunnersUp}
-              onChange={(e) => set('showRunnersUp', e.target.checked)}
-            />
-            Name the runners-up
-          </label>
+          <div className={styles.toggleRow}>
+            <label className={styles.cardToggle}>
+              <input
+                type="checkbox"
+                checked={options.artwork}
+                onChange={(e) => set('artwork', e.target.checked)}
+              />
+              Include artwork
+            </label>
+            <label className={styles.cardToggle}>
+              <input
+                type="checkbox"
+                checked={options.showRunnersUp}
+                onChange={(e) => set('showRunnersUp', e.target.checked)}
+              />
+              Name the runners-up
+            </label>
+            <label className={styles.cardToggle}>
+              <input
+                type="checkbox"
+                checked={Boolean(options.showBadge)}
+                onChange={(e) => set('showBadge', e.target.checked)}
+              />
+              Listening DNA stamp
+            </label>
+          </div>
 
           <div className={styles.cardActions}>
             <button type="button" className={styles.saveButton} onClick={() => void save()}>
