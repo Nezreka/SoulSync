@@ -794,6 +794,11 @@ def undo_tag_batch(conn: Any, batch_id: str, *, resolve_path: Optional[Any] = No
             "UPDATE lib2_music_tag_batches SET undone_at = CURRENT_TIMESTAMP WHERE batch_id = ?",
             (batch_id,),
         )
+        try:
+            from core.metadata.tag_health import invalidate_tag_health_cache
+            invalidate_tag_health_cache()
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("tag_health cache invalidation skipped: %s", exc)
 
     return {
         "success": len(errors) == 0,
