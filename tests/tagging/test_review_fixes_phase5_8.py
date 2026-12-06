@@ -124,12 +124,12 @@ def test_empty_album_health_still_deducts_open_findings():
         CREATE TABLE lib2_tracks (id INTEGER PRIMARY KEY, album_id INTEGER);
         CREATE TABLE lib2_track_files (id INTEGER PRIMARY KEY, track_id INTEGER, tags_json TEXT);
         CREATE TABLE repair_findings (id INTEGER PRIMARY KEY, job_id TEXT, status TEXT,
-            entity_type TEXT, entity_id INTEGER);
+            entity_type TEXT, entity_id TEXT);
         """
     )
     conn.execute("INSERT INTO lib2_albums VALUES (1, 'https://example.com/c.jpg')")
-    conn.execute("INSERT INTO repair_findings VALUES (1, 'missing_cover_art', 'open', 'album', 1)")
-    conn.execute("INSERT INTO repair_findings VALUES (2, 'metadata_gap_filler', 'open', 'album', 1)")
+    conn.execute("INSERT INTO repair_findings VALUES (1, 'missing_cover_art', 'pending', 'album', 'lib2:1')")
+    conn.execute("INSERT INTO repair_findings VALUES (2, 'metadata_gap_filler', 'pending', 'album', 'lib2:1')")
     conn.commit()
 
     h = THL.album_tag_health(conn, 1)
