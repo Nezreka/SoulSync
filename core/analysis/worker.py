@@ -559,6 +559,58 @@ def start_worker(db: Any, config_manager: Any = None) -> MusicAnalysisWorker:
     return _worker
 
 
+# a person is waiting on the answer (the app gives up after 30 s, and two
+# songs may be asked for): a short limit, and not paused by the governor,
+# which holds the background job when the server is busy
+ON_DEMAND_TIMEOUT_S = 12.0
+
+
+def _analyze_on_demand(path: str) -> Dict[str, Any]:
+    from core.analysis import isolated
+    return isolated.analyze(path, governed=False, timeout=ON_DEMAND_TIMEOUT_S)
+
+
+def analyze_now(db: Any, track_id: int, *, analyze: Optional[Callable[[str], Dict[str, Any]]] = None,
+                resolve: Optional[Callable[[str], Optional[str]]] = None) -> bool:
+    """analyze one song right away, when someone asks for a sonic adventure
+    or a radio from it and the background job hasn't reached it (it works
+    through a big library over weeks). the same isolated analysis and the same
+    save as the job, nothing written into the file; the fingerprint joins the
+    live index at once. False when it can't (analysis off, no live file, the
+    file unreachable, the analysis failed): the caller says why"""
+    from core.analysis import sonic
+    w = _worker
+    if w is not None and not w.enabled():
+        return False
+    try:
+        with db._get_connection() as conn:
+            row = conn.execute(
+                f"SELECT f.id, f.track_id, f.path, f.tags_json FROM lib2_track_files f "
+                f"WHERE f.track_id = ? AND {_live_file_sql('f')} ORDER BY f.id LIMIT 1",
+                (int(track_id),)).fetchone()
+            provider = conn.execute("SELECT bpm FROM lib2_tracks WHERE id = ?", (int(track_id),)).fetchone()
+        if not row:
+            return False
+        row = dict(row)
+        local = (resolve or _default_resolve)(row["path"])
+        if not local:
+            return False
+        from core.library_scope import library_scope
+        with library_scope(None):
+            result = (analyze or _analyze_on_demand)(local)
+        chosen = choose(result, _tags(row.get("tags_json")), provider[0] if provider else None)
+        with db._get_connection() as conn:
+            save(conn, row["track_id"], row["id"], result, chosen, False)
+            conn.commit()
+        sonic.add_to_index(db, int(track_id), result["features"], bpm=chosen.get("bpm"),
+                           camelot=chosen.get("camelot"))
+        _invalidate_index()
+        return True
+    except Exception as exc:  # noqa: BLE001 - the answer says it couldn't, nothing breaks
+        logger.debug("on-demand analysis of track %s failed: %s", track_id, exc)
+        return False
+
+
 def bump(track_id: Any, file_id: Any) -> None:
     """a song was played: analyze it next if it isn't yet"""
     w = _worker

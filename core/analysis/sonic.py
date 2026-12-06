@@ -72,6 +72,22 @@ class Index:
         self.title = title        # casefolded, for spotting another copy
         self.row = {int(t): i for i, t in enumerate(ids)}
         self.built = time.time()
+        # how a raw fingerprint becomes a row (kept so one song analysed on
+        # demand joins at once, without rebuilding the whole index)
+        self.mu: Optional[np.ndarray] = None
+        self.sd: Optional[np.ndarray] = None
+        self.P: Optional[np.ndarray] = None
+
+    def project_one(self, features: Any) -> Optional[np.ndarray]:
+        """a raw fingerprint as a row of this index, or None when it can't be"""
+        if self.mu is None or self.sd is None or self.P is None:
+            return None
+        x = np.asarray(features, dtype=np.float32)
+        if x.shape != self.mu.shape:
+            return None
+        v = ((x - self.mu) / self.sd) @ self.P
+        n = float(np.linalg.norm(v))
+        return (v / (n + 1e-9)).astype(np.float32)
 
     def __len__(self) -> int:
         return int(self.ids.size)
@@ -109,11 +125,58 @@ def build(db: Any, *, projection: Optional[np.ndarray] = None) -> Index:
     V = (Z @ P).astype(np.float32)
     del Z
     V /= np.linalg.norm(V, axis=1, keepdims=True) + 1e-9
-    return Index(np.array([r[0] for r in rows], np.int64), V,
-                 np.array([r[2] if r[2] else np.nan for r in rows], np.float32),
-                 [r[3] for r in rows],
-                 np.array([r[4] if r[4] is not None else -1 for r in rows], np.int64),
-                 [str(r[5] or "").casefold().strip() for r in rows])
+    idx = Index(np.array([r[0] for r in rows], np.int64), V,
+                np.array([r[2] if r[2] else np.nan for r in rows], np.float32),
+                [r[3] for r in rows],
+                np.array([r[4] if r[4] is not None else -1 for r in rows], np.int64),
+                [str(r[5] or "").casefold().strip() for r in rows])
+    idx.mu, idx.sd, idx.P = mu.astype(np.float32), sd.astype(np.float32), P.astype(np.float32)
+    return idx
+
+
+def add_to_index(db: Any, track_id: int, features: Any, *, bpm: Any = None, camelot: Optional[str] = None) -> bool:
+    """one song analysed just now joins the live index at once (a sonic
+    adventure or a radio started from it can't wait for the rebuild). the
+    library's scaling and projection stay as they were; the next rebuild
+    folds it in properly. False when there's no index to join yet (the
+    first lookup builds one with it in)"""
+    with _lock:
+        idx = _index if _index_db is db else None
+    if idx is None:
+        return False
+    v = idx.project_one(features)
+    if v is None:
+        return False
+    artist, title = -1, ""
+    try:
+        with db._get_connection() as conn:
+            r = conn.execute("SELECT al.primary_artist_id, t.title FROM lib2_tracks t "
+                             "LEFT JOIN lib2_albums al ON al.id = t.album_id WHERE t.id = ?",
+                             (int(track_id),)).fetchone()
+        if r:
+            artist = int(r[0]) if r[0] is not None else -1
+            title = str(r[1] or "").casefold().strip()
+    except Exception:  # noqa: BLE001 - who it's by only keeps paths varied
+        artist, title = -1, ""
+    with _lock:
+        if _index is not idx or int(track_id) in idx.row:
+            return int(track_id) in (_index.row if _index is not None else {})
+        idx.ids = np.append(idx.ids, np.int64(track_id))
+        idx.vecs = np.vstack([idx.vecs, v[None, :]])
+        idx.bpm = np.append(idx.bpm, np.float32(bpm) if bpm else np.float32(np.nan))
+        idx.camelot.append(camelot)
+        idx.artist = np.append(idx.artist, np.int64(artist))
+        idx.title.append(title)
+        idx.row[int(track_id)] = len(idx.ids) - 1
+    return True
+
+
+def in_index(db: Any, track_id: int) -> bool:
+    """is this song in the sonic index yet (builds it on first use)"""
+    try:
+        return int(track_id) in get_index(db).row
+    except Exception:  # noqa: BLE001
+        return False
 
 
 # ── the shared index ────────────────────────────────────────────────────────

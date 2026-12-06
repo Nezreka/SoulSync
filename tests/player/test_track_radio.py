@@ -249,3 +249,34 @@ def test_an_adventure_has_each_song_once_and_ends_on_the_destination(mdb, lib, m
     out = _go(mdb, lib["Geyser"], lib["ICU"], hide_explicit=False)
     assert [t["title"] for t in out["tracks"]] == ["Geyser", "Kyoto", "Nobody", "ICU"]
     assert out["tracks"][-1]["track_id"] == lib["ICU"]
+
+
+def test_an_adventure_analyses_its_two_songs_when_the_job_hasnt(mdb, lib, monkeypatch):
+    """the start and the end are analysed on the spot when the background job
+    hasn't reached them; nothing else is (at most two per request)"""
+    from core.analysis import sonic
+    from core.analysis import worker as W
+    done = []
+    monkeypatch.setattr(sonic, "in_index", lambda db, tid: tid in done)
+    monkeypatch.setattr(W, "analyze_now", lambda db, tid, **k: done.append(tid) or True)
+    _path(monkeypatch, [lib["Geyser"], lib["Kyoto"], lib["ICU"]])
+    out = _go(mdb, lib["Geyser"], lib["ICU"], hide_explicit=False)
+    assert out["kind"] == "adventure"
+    assert done == [lib["Geyser"], lib["ICU"]]
+    # already in the index: nothing analysed again
+    _go(mdb, lib["Geyser"], lib["ICU"], hide_explicit=False)
+    assert done == [lib["Geyser"], lib["ICU"]]
+
+
+def test_a_radio_analyses_its_seed_but_never_a_song_the_profile_cant_play(mdb, lib, monkeypatch):
+    from core.analysis import sonic
+    from core.analysis import worker as W
+    done = []
+    monkeypatch.setattr(sonic, "in_index", lambda db, tid: False)
+    monkeypatch.setattr(W, "analyze_now", lambda db, tid, **k: done.append(tid) or True)
+    _sonic(monkeypatch, [])
+    _run(mdb, lib["Geyser"], hide_explicit=False)
+    assert done == [lib["Geyser"]]
+    done.clear()
+    _run(mdb, lib["Explicit"], hide_explicit=True)
+    assert done == []

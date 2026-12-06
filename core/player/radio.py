@@ -21,6 +21,29 @@ MIN_SONIC = 8
 MAX_COUNT = 100
 
 
+# at most this many songs analysed on the spot per request: a few seconds each
+ON_DEMAND_MAX = 2
+
+
+def _analyse_missing(music_db: Any, ids: List[int]) -> None:
+    """the songs a request starts from (and ends on) that the background
+    analysis hasn't reached yet are analysed right now, so a radio or a sonic
+    adventure works from any song, not only the few percent a big library has
+    analysed so far. a failure leaves the old answer (artist radio, "not
+    analysed yet")"""
+    try:
+        from core.analysis import sonic
+        from core.analysis.worker import analyze_now
+    except Exception:  # noqa: BLE001 - no analysis on this install
+        return
+    for tid in ids[:ON_DEMAND_MAX]:
+        try:
+            if not sonic.in_index(music_db, tid):
+                analyze_now(music_db, int(tid))
+        except Exception:  # noqa: BLE001
+            continue
+
+
 def track_radio(conn, music_db: Any, seed_id: int, *, scope: Any, hide_explicit: bool,
                 count: int = 50, rng: Optional[random.Random] = None) -> Dict[str, Any]:
     """{"kind": "sonic" | "artist" | "none", "seed": row or None, "tracks": [rows]}.
@@ -32,6 +55,8 @@ def track_radio(conn, music_db: Any, seed_id: int, *, scope: Any, hide_explicit:
     rng = rng or random.Random()
 
     sonic_ids: List[int] = []
+    if playable_ids(conn, [seed_id], scope=scope, hide_explicit=hide_explicit):
+        _analyse_missing(music_db, [seed_id])
     try:
         from core.analysis import sonic
         sonic_ids = [int(r["track_id"]) for r in sonic.similar_tracks(music_db, seed_id, limit=MAX_COUNT)]
@@ -100,6 +125,7 @@ def adventure(conn, music_db: Any, from_id: int, to_id: int, *, scope: Any, hide
     ends = playable_ids(conn, [from_id, to_id], scope=scope, hide_explicit=hide_explicit)
     if from_id not in ends or to_id not in ends or from_id == to_id:
         return {"kind": "none", "reason": "not_playable", "tracks": []}
+    _analyse_missing(music_db, [from_id, to_id])
     try:
         from core.analysis import sonic
         path = [int(p["track_id"]) for p in sonic.sonic_adventure(music_db, from_id, to_id, steps=steps)]

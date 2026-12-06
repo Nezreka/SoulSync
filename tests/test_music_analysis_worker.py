@@ -351,3 +351,42 @@ def test_status_counts_are_kept_a_little_while(db):
         assert opened
     finally:
         del db._get_connection
+
+
+# ── a song analysed on demand (a sonic adventure or radio from it) ────────────
+
+def test_a_song_asked_for_is_analysed_now_and_joins_the_index_at_once(db):
+    """a big library is a few percent analysed for weeks; a sonic adventure or
+    a radio from a song the job hasn't reached analyses that song on the spot,
+    and the live index has it without waiting for the 5 minute rebuild"""
+    base = np.random.default_rng(1).normal(size=144)
+    with db._get_connection() as conn:
+        known = [seed.track(conn, f"K{i}", "X", f"k{i}") for i in range(6)]
+        for i, t in enumerate(known):
+            worker.save(conn, t, 0, _result(vec=list(base + i)), worker.choose(_result(), {}, None))
+        late = seed.track(conn, "L", "New", "late")
+        conn.commit()
+    assert not sonic.in_index(db, late)            # built now, without it
+    seen = []
+    ok = worker.analyze_now(db, late, resolve=lambda p: p,
+                            analyze=lambda p: seen.append(p) or _result(vec=list(base + 0.01)))
+    assert ok is True and len(seen) == 1
+    assert sonic.in_index(db, late)                # joined the live index, no rebuild
+    near = [r["track_id"] for r in sonic.similar_tracks(db, late, limit=3)]
+    assert near and near[0] == known[0]
+    with db._get_connection() as conn:
+        a = conn.execute("SELECT error, tags_written FROM lib2_music_analysis WHERE track_id = ?", (late,)).fetchone()
+    assert a["error"] is None and a["tags_written"] == 0   # saved like the job does, no file written
+
+
+def test_a_song_that_cant_be_analysed_now_says_no(db):
+    with db._get_connection() as conn:
+        t = seed.track(conn, "L", "New", "late")
+        gone = seed.track(conn, "M", "Gone", "nofile", owned=False)
+        conn.commit()
+    assert worker.analyze_now(db, gone, resolve=lambda p: p, analyze=lambda p: _result()) is False
+
+    def boom(p):
+        raise RuntimeError("ffmpeg died")
+    assert worker.analyze_now(db, t, resolve=lambda p: p, analyze=boom) is False
+    assert worker.analyze_now(db, t, resolve=lambda p: None, analyze=lambda p: _result()) is False
