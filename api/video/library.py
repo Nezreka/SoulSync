@@ -143,16 +143,27 @@ def register_routes(bp):
         anime library is usable, so the library page has an Anime tab.
         ``anime`` marks the Anime and Anime 4K libraries (the Anime tabs'
         filters list those, TV's the rest). A profile that can't see anime
-        has no anime side, so it gets no Anime tab."""
-        from . import get_video_db
+        has no anime side, so it gets no Anime tab.
+
+        ``sides``: the library tabs this profile can use, so the page draws
+        only those. movies and shows by the profile's access, anime as
+        ``anime_side``, channels while a YouTube library folder is set and
+        YouTube channels are part of the profile. admins pass every
+        permission; a folder that isn't set still hides its tab."""
+        from . import access, get_video_db
         from core.video.libraries import list_libraries
         from .kids import kind_visible, video_cap
         try:
             db = get_video_db()
+            cap = video_cap()
+            anime = bool(db.anime_side_on()) and kind_visible(cap, "anime")
+            youtube = bool(str(db.get_setting("youtube_path") or "").strip())
             return jsonify({"libraries": [{"id": x["id"], "name": x["name"], "kind": x["kind"],
                                            "anime": x.get("builtin") in ("anime", "anime4k")}
                                           for x in list_libraries(db) if x["usable"]],
-                            "anime_side": db.anime_side_on() and kind_visible(video_cap(), "anime")})
+                            "anime_side": anime,
+                            "sides": {"movies": kind_visible(cap, "movie"), "shows": kind_visible(cap, "show"),
+                                      "anime": anime, "channels": youtube and access.can("video.youtube")}})
         except Exception:
             logger.exception("Failed to list video library names")
             return jsonify({"libraries": [], "anime_side": False})

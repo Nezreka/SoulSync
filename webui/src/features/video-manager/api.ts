@@ -229,11 +229,32 @@ export async function fetchLegacyLibrary(
   return send(`/api/video/library?${params}`);
 }
 
-/** is there an anime side (an anime library is usable), for a profile the
- *  manager is not for: the library names any profile can read say */
-export async function fetchAnimeSide(): Promise<boolean> {
-  const data = await send<{ anime_side?: boolean }>('/api/video/library/video-libraries');
-  return Boolean(data.anime_side);
+/** the library tabs this profile can use: movies and shows by its access,
+ *  anime while an anime library is usable and anime is part of the profile,
+ *  channels while a YouTube library folder is set and channels are part of
+ *  it. null from a server that doesn't say (every tab is drawn, as before) */
+export interface UsableSides {
+  movies: boolean;
+  shows: boolean;
+  anime: boolean;
+  channels: boolean;
+}
+
+/** what the library names any profile can read say about the tabs: whether
+ *  there is an anime side, and which tabs this profile can use */
+export async function fetchSides(): Promise<{ animeSide: boolean; sides: UsableSides | null }> {
+  const data = await send<{ anime_side?: boolean; sides?: Partial<UsableSides> }>(
+    '/api/video/library/video-libraries',
+  );
+  const sides = data.sides
+    ? {
+        movies: data.sides.movies === true,
+        shows: data.sides.shows === true,
+        anime: data.sides.anime === true,
+        channels: data.sides.channels === true,
+      }
+    : null;
+  return { animeSide: Boolean(data.anime_side), sides };
 }
 
 export interface TitleDetail {
