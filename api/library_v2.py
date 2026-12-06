@@ -3024,6 +3024,101 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 conn.commit()
         return jsonify(res)
 
+    def _resolve_tag_history_specs(conn, raw_files):
+        """Resolve incoming tag-history file specs (accepting track_id or file_path)."""
+        from core.library2.paths import resolve_lib2_path
+        from core.library2.track_files import track_file_row
+
+        specs = []
+        for item in raw_files or ():
+            if not isinstance(item, dict):
+                continue
+            track_id = item.get("track_id")
+            file_path = item.get("file_path")
+            if not file_path and track_id is not None:
+                try:
+                    tid_int = int(track_id)
+                except (TypeError, ValueError):
+                    continue
+                row = track_file_row(conn, tid_int, None)
+                if row and row.get("path"):
+                    file_path = resolve_lib2_path(row["path"]) or row["path"]
+            if not file_path:
+                continue
+            spec = {
+                "file_path": str(file_path),
+                "track_id": int(track_id) if track_id is not None else None,
+                "fields": item.get("fields") if isinstance(item.get("fields"), dict) else {},
+                "clear": item.get("clear") if isinstance(item.get("clear"), list) else [],
+            }
+            if isinstance(item.get("selected_fields"), list):
+                spec["selected_fields"] = item["selected_fields"]
+            specs.append(spec)
+        return specs
+
+    @_route("/api/library/v2/tag-history/preview", methods=["POST"])
+    def lib2_tag_history_preview():
+        """Preview side-by-side before/after tag diffs for a batch of files without writing."""
+        body = request.get_json(silent=True) or {}
+        raw_files = body.get("files")
+        if not isinstance(raw_files, list) or not raw_files:
+            return _fail("files array is required")
+        from core.metadata.tag_history import preview_batch_tag_changes
+        with closing(_conn()) as conn:
+            specs = _resolve_tag_history_specs(conn, raw_files)
+            previews = preview_batch_tag_changes(specs, conn=conn)
+        return jsonify({"success": True, "previews": previews})
+
+    @_route("/api/library/v2/tag-history/apply", methods=["POST"])
+    def lib2_tag_history_apply():
+        """Apply all or selected tag fields across a batch of files and record undo history."""
+        body = request.get_json(silent=True) or {}
+        raw_files = body.get("files")
+        if not isinstance(raw_files, list) or not raw_files:
+            return _fail("files array is required")
+        label = str(body.get("label") or "Tag update").strip() or "Tag update"
+        selected_fields = body.get("selected_fields")
+        if selected_fields is not None and not isinstance(selected_fields, list):
+            return _fail("selected_fields must be a string array")
+        force_locked = bool(body.get("force_locked", False))
+
+        from core.metadata.tag_history import apply_batch_tag_changes
+        with closing(_conn()) as conn:
+            specs = _resolve_tag_history_specs(conn, raw_files)
+            res = apply_batch_tag_changes(
+                conn,
+                specs,
+                label=label,
+                selected_fields=selected_fields,
+                force_locked=force_locked,
+            )
+            conn.commit()
+        return jsonify(res)
+
+    @_route("/api/library/v2/tag-history/batches")
+    def lib2_tag_history_batches():
+        """List recent music tag write batches available for one-click undo."""
+        raw_limit = request.args.get("limit", "20")
+        try:
+            limit = max(1, min(100, int(raw_limit)))
+        except (TypeError, ValueError):
+            limit = 20
+        from core.metadata.tag_history import list_tag_batches
+        with closing(_conn()) as conn:
+            batches = list_tag_batches(conn, limit=limit)
+        return jsonify({"success": True, "batches": batches})
+
+    @_route("/api/library/v2/tag-history/batches/<batch_id>/undo", methods=["POST"])
+    def lib2_tag_history_undo(batch_id):
+        """One-click undo of a recorded music tag batch."""
+        from core.library2.paths import resolve_lib2_path
+        from core.metadata.tag_history import undo_tag_batch
+        with closing(_conn()) as conn:
+            res = undo_tag_batch(conn, batch_id, resolve_path=resolve_lib2_path)
+            conn.commit()
+        status = 200 if res.get("success") else 400
+        return jsonify(res), status
+
     @_route("/api/library/v2/unmatched")
     def lib2_unmatched():
         """The files filed under Unknown Artist, each with its best guess:

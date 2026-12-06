@@ -3876,3 +3876,12 @@ Manage multiple simultaneous torrent/usenet client instances and per-library rou
 - `GET /api/download-clients/routing` — list per-library download routing overrides and effective resolved values.
 - `PUT /api/download-clients/routing/<library_key>` — save per-library overrides (`torrent_client_id`, `usenet_client_id`, `torrent_category`, `usenet_category`, `torrent_save_path`, `completed_path`, `prowlarr_indexer_ids`, `download_source_priority`).
 - `DELETE /api/download-clients/routing/<library_key>` — reset a library back to global defaults.
+
+### Music Tag Preview & Batch Undo (`api/library_v2.py`)
+
+Side-by-side tag diffs, selective field writes, and one-click batch undo for music files (admin for write/undo):
+
+- `POST /api/library/v2/tag-history/preview`: preview before/after tag diffs without modifying files. Body: `{files: [{track_id?, file_path?, fields, clear?}]}`. Returns `{success, previews}` with per-field lock status and action (`add`, `replace`, `clear`, `locked`, `unchanged`).
+- `POST /api/library/v2/tag-history/apply`: atomically apply all or selected tag fields across a batch of files and record persistent undo history (`lib2_music_tag_batches`, `lib2_music_tag_changes`, `lib2_music_cover_backups`). Body: `{files, label?, selected_fields?, force_locked?}`. Returns `{success, batch_id, applied_files, changed_fields, skipped_locked, errors}`.
+- `GET /api/library/v2/tag-history/batches?limit=20`: list recent music tag write batches (`batch_id`, `label`, `file_count`, `created_at`, `undone_at`).
+- `POST /api/library/v2/tag-history/batches/<batch_id>/undo`: one-click idempotent undo of a recorded music tag batch, restoring prior tag values, removing newly added fields, and restoring or clearing embedded cover art (follows moved files via `track_id`).

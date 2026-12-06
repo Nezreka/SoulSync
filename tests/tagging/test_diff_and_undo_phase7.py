@@ -169,3 +169,86 @@ def test_build_tag_diff_includes_phase3_and_phase4_fields():
     assert by_key["producer"]["changed"] is True
     assert by_key["catalognumber"]["changed"] is True
     assert by_key["explicit"]["changed"] is True
+
+
+def test_phase7_tag_history_http_routes_end_to_end(tmp_path):
+    """End-to-end Flask API test for preview, selective apply, list batches, and one-click undo."""
+    from flask import Flask
+    from api.library_v2 import register_library_v2_routes
+
+    db_path = tmp_path / "tag_history_api.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.executescript(
+        """
+        CREATE TABLE lib2_track_files (
+            id INTEGER PRIMARY KEY, track_id INTEGER, path TEXT,
+            file_state TEXT DEFAULT 'active', is_primary INTEGER DEFAULT 1,
+            library_key TEXT DEFAULT 'shared', profile_rank INTEGER DEFAULT 0,
+            format TEXT DEFAULT 'flac', bitrate INTEGER DEFAULT 1000,
+            bit_depth INTEGER DEFAULT 16, sample_rate INTEGER DEFAULT 44100,
+            size_bytes INTEGER DEFAULT 1000, owner_profile_id INTEGER
+        );
+        """
+    )
+    f = make_audio(tmp_path, "flac")
+    assert TW.write_tag_fields(str(f), {"title": "Before Title", "label": "Before Label"})["success"]
+    conn.execute("INSERT INTO lib2_track_files (id, track_id, path) VALUES (1, 55, ?)", (str(f),))
+    conn.commit()
+    conn.close()
+
+    class _DB:
+        def _get_connection(self):
+            c = sqlite3.connect(str(db_path))
+            c.row_factory = sqlite3.Row
+            return c
+
+    app = Flask(__name__)
+    register_library_v2_routes(
+        app, get_database=lambda: _DB(), config_get=lambda k, d=None: d
+    )
+    client = app.test_client()
+
+    # 1. Preview by track_id without touching disk.
+    r_prev = client.post(
+        "/api/library/v2/tag-history/preview",
+        json={"files": [{"track_id": 55, "fields": {"title": "After Title", "label": "After Label"}}]},
+    )
+    assert r_prev.status_code == 200
+    prev_body = r_prev.get_json()
+    assert prev_body["success"] is True
+    assert len(prev_body["previews"]) == 1
+    assert prev_body["previews"][0]["available"] is True
+
+    # 2. Selective apply (only 'title', leaving 'label' untouched).
+    r_apply = client.post(
+        "/api/library/v2/tag-history/apply",
+        json={
+            "label": "API test batch",
+            "selected_fields": ["title"],
+            "files": [{"track_id": 55, "fields": {"title": "After Title", "label": "After Label"}}],
+        },
+    )
+    assert r_apply.status_code == 200
+    apply_body = r_apply.get_json()
+    assert apply_body["success"] is True
+    assert apply_body["applied_files"] == 1
+    batch_id = apply_body["batch_id"]
+    assert batch_id
+
+    sym = get_mutagen_symbols()
+    assert TF.read(sym.File(str(f)), sym, "title") == ["After Title"]
+    assert TF.read(sym.File(str(f)), sym, "label") == ["Before Label"]
+
+    # 3. List batches includes our new batch.
+    r_list = client.get("/api/library/v2/tag-history/batches")
+    assert r_list.status_code == 200
+    batches = r_list.get_json()["batches"]
+    assert any(b["batch_id"] == batch_id and b["label"] == "API test batch" for b in batches)
+
+    # 4. One-click undo restores 'Before Title'.
+    r_undo = client.post(f"/api/library/v2/tag-history/batches/{batch_id}/undo")
+    assert r_undo.status_code == 200
+    undo_body = r_undo.get_json()
+    assert undo_body["success"] is True
+    assert undo_body["restored_files"] == 1
+    assert TF.read(sym.File(str(f)), sym, "title") == ["Before Title"]
