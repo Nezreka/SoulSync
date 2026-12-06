@@ -166,8 +166,10 @@ def albums_tag_health_batch(conn: Any, album_ids: Sequence[int]) -> Dict[int, Di
     out: Dict[int, Dict[str, Any]] = {}
     for aid in ids:
         tflags = tracks_by_album.get(aid) or []
+        open_jobs = list(dict.fromkeys(findings_by_album.get(aid) or []))
         if not tflags:
-            score = 100 if album_covers.get(aid) else 50
+            base = 100.0 if album_covers.get(aid) else 50.0
+            score = int(round(max(0.0, base - 4.0 * len(open_jobs))))
             missing = [] if album_covers.get(aid) else ["cover_art"]
         else:
             n = len(tflags)
@@ -186,7 +188,6 @@ def albums_tag_health_batch(conn: Any, album_ids: Sequence[int]) -> Dict[int, Di
                     if ratio < 0.8:
                         missing.append(key)
             # Deduct slightly for any open album-level repair findings.
-            open_jobs = list(dict.fromkeys(findings_by_album.get(aid) or []))
             earned = max(0.0, earned - 4.0 * len(open_jobs))
             score = int(round(min(100.0, earned)))
         out[aid] = {
@@ -195,7 +196,7 @@ def albums_tag_health_batch(conn: Any, album_ids: Sequence[int]) -> Dict[int, Di
             "grade": score_to_grade(score),
             "badge": score_to_badge(score),
             "missing": missing,
-            "open_findings": list(dict.fromkeys(findings_by_album.get(aid) or [])),
+            "open_findings": open_jobs,
         }
     return out
 

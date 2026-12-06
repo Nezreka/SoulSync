@@ -77,7 +77,8 @@ def _select_target_tracks(
     t_cols = _table_columns(conn, "lib2_tracks")
     a_cols = _table_columns(conn, "lib2_albums")
     ar_cols = _table_columns(conn, "lib2_artists")
-    has_analysis = bool(_table_columns(conn, "lib2_track_analysis"))
+    ta_cols = _table_columns(conn, "lib2_track_analysis")
+    has_analysis = bool(ta_cols)
 
     def col(alias: str, cols: set, name: str, default: str = "NULL") -> str:
         return f"{alias}.{name}" if name in cols else default
@@ -85,8 +86,13 @@ def _select_target_tracks(
     analysis_join = (
         "LEFT JOIN lib2_track_analysis ta ON ta.track_id = t.id" if has_analysis else ""
     )
-    analysis_bpm = "ta.bpm" if has_analysis else "NULL"
-    analysis_key = "ta.camelot_key" if has_analysis else "NULL"
+    analysis_bpm = "ta.bpm" if "bpm" in ta_cols else "NULL"
+    if "camelot_key" in ta_cols:
+        analysis_key = "ta.camelot_key"
+    elif "key" in ta_cols:
+        analysis_key = "ta.key"
+    else:
+        analysis_key = "NULL"
 
     where_clauses = ["t.id > ?"]
     params: List[Any] = [int(after_track_id)]
@@ -210,9 +216,11 @@ def run_make_it_perfect(
     prior_processed = 0
     prior_updated = 0
     prior_skipped = 0
+    prior_batch_id: Optional[str] = None
     if run_id:
         existing = cur.execute(
-            "SELECT scope, entity_id, last_track_id, processed_tracks, updated_files, skipped_locked "
+            "SELECT scope, entity_id, last_track_id, processed_tracks, updated_files, "
+            "skipped_locked, batch_id "
             "FROM lib2_perfect_runs WHERE run_id = ?",
             (run_id,),
         ).fetchone()
@@ -223,6 +231,7 @@ def run_make_it_perfect(
             prior_processed = int(existing[3] or 0)
             prior_updated = int(existing[4] or 0)
             prior_skipped = int(existing[5] or 0)
+            prior_batch_id = existing[6]
     else:
         run_id = uuid.uuid4().hex
 
@@ -302,6 +311,7 @@ def run_make_it_perfect(
         conn,
         specs_to_apply,
         label=f"Make it perfect ({scope})",
+        batch_id=prior_batch_id,
     )
     updated_files = prior_updated + int(apply_res.get("applied_files") or 0)
     skipped_locked = prior_skipped + len(apply_res.get("skipped_locked") or [])

@@ -230,27 +230,33 @@ def filter_unlocked_fields(
 
 
 def snapshot_locked_fields(audio_file: Any, symbols: Any, locked_fields: Iterable[str]) -> Dict[str, List[str]]:
-    """Capture the current embedded values of every locked field before a clear/rewrite."""
+    """Capture the current embedded values of every locked field before a clear/rewrite.
+
+    Empty fields are recorded as ``[]`` so ``restore_locked_fields`` can remove any
+    value a writer tried to backfill into a locked-empty field.
+    """
     from core.metadata import tagfields
     snap: Dict[str, List[str]] = {}
     for raw_name in locked_fields or ():
         fname = canonical_field_name(raw_name)
-        if not fname:
+        if not fname or fname == "cover_art" or fname not in tagfields.FIELDS:
             continue
-        vals = tagfields.read(audio_file, symbols, fname)
-        if vals:
-            snap[fname] = vals
+        snap[fname] = tagfields.read(audio_file, symbols, fname)
     return snap
 
 
 def restore_locked_fields(audio_file: Any, symbols: Any, snapshot: Dict[str, List[str]]) -> int:
     """Re-apply snapshotted locked field values AFTER a writer finishes, guaranteeing
-    no writer can overwrite a locked field."""
+    no writer can overwrite or backfill a locked field."""
     from core.metadata import tagfields
     restored = 0
     for fname, vals in (snapshot or {}).items():
-        if vals and tagfields.write(audio_file, symbols, fname, vals):
-            restored += 1
+        if vals:
+            if tagfields.write(audio_file, symbols, fname, vals):
+                restored += 1
+        else:
+            if tagfields.remove(audio_file, symbols, fname):
+                restored += 1
     return restored
 
 

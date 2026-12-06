@@ -176,7 +176,10 @@ def preview_file_tag_changes(
             "after": after_vals,
             "changed": changed,
             "locked": is_locked,
-            "action": "locked" if is_locked else ("replace" if before_vals else "add"),
+            "action": (
+                "locked" if is_locked
+                else ("unchanged" if not changed else ("replace" if before_vals else "add"))
+            ),
         })
 
     for raw_key in (clear or ()):
@@ -193,7 +196,7 @@ def preview_file_tag_changes(
             "after": [],
             "changed": changed,
             "locked": is_locked,
-            "action": "locked" if is_locked else "clear",
+            "action": "locked" if is_locked else ("clear" if changed else "unchanged"),
         })
 
     cover_change = None
@@ -211,7 +214,10 @@ def preview_file_tag_changes(
             "after": new_fp,
             "changed": changed,
             "locked": is_locked,
-            "action": "locked" if is_locked else ("replace" if old_fp else "add"),
+            "action": (
+                "locked" if is_locked
+                else ("unchanged" if not changed else ("replace" if old_fp else "add"))
+            ),
         }
 
     return {
@@ -264,9 +270,14 @@ def apply_batch_tag_changes(
     label: str = "Tag update",
     selected_fields: Optional[Iterable[str]] = None,
     force_locked: bool = False,
+    batch_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Apply all or selected tag changes across a batch of files and record history
-    for one-click undo via ``undo_tag_batch``."""
+    for one-click undo via ``undo_tag_batch``.
+
+    Passing an existing ``batch_id`` appends new file changes into that batch
+    (used by resumed Make it perfect runs so one-click undo reverts the whole run).
+    """
     from core import tag_writer as TW
     from core.metadata import field_locks as FL
     from core.metadata import tagfields as TF
@@ -276,7 +287,8 @@ def apply_batch_tag_changes(
         {FL.canonical_field_name(f) for f in selected_fields} if selected_fields is not None else None
     )
 
-    batch_id = uuid.uuid4().hex
+    reusing_batch = bool(batch_id)
+    batch_id = batch_id or uuid.uuid4().hex
     cur = conn.cursor()
     ensure_tag_history_schema(cur)
 
@@ -382,31 +394,38 @@ def apply_batch_tag_changes(
                     file_changed = True
 
             if cover_data is not None:
-                cur.execute(
-                    """
-                    INSERT OR REPLACE INTO lib2_music_cover_backups
-                        (batch_id, file_path, mime, data, had_cover)
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
-                    (
-                        batch_id,
-                        file_path,
-                        old_cover_mime,
-                        old_cover_bytes,
-                        1 if old_cover_bytes else 0,
-                    ),
-                )
-                file_changed = True
+                after_cover_bytes, _ = _extract_cover_bytes(file_path)
+                if after_cover_bytes != old_cover_bytes:
+                    cur.execute(
+                        """
+                        INSERT OR IGNORE INTO lib2_music_cover_backups
+                            (batch_id, file_path, mime, data, had_cover)
+                        VALUES (?, ?, ?, ?, ?)
+                        """,
+                        (
+                            batch_id,
+                            file_path,
+                            old_cover_mime,
+                            old_cover_bytes,
+                            1 if old_cover_bytes else 0,
+                        ),
+                    )
+                    file_changed = True
 
             if file_changed:
                 applied_files += 1
 
     if applied_files > 0:
         cur.execute(
-            "INSERT INTO lib2_music_tag_batches (batch_id, label, file_count) VALUES (?, ?, ?)",
+            """
+            INSERT INTO lib2_music_tag_batches (batch_id, label, file_count)
+            VALUES (?, ?, ?)
+            ON CONFLICT(batch_id) DO UPDATE SET
+                file_count = lib2_music_tag_batches.file_count + excluded.file_count
+            """,
             (batch_id, label, applied_files),
         )
-    else:
+    elif not reusing_batch:
         batch_id = None
 
     return {
