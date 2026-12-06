@@ -189,12 +189,15 @@ def set_tag_fields(audio, fields: Dict[str, Any]) -> List[str]:
 
 
 def write_tag_fields(file_path: str, fields: Dict[str, Any], *, cover_data=None,
-                     clear=(), force_locked: bool = False, track_id: Optional[int] = None) -> Dict[str, Any]:
+                     clear=(), force_locked: bool = False, track_id: Optional[int] = None,
+                     return_before: bool = False) -> Dict[str, Any]:
     """Atomically save selected fields, propagating integrity-check failures.
 
     ``clear`` names fields to take out in the same save: an edition switch
     drops the old release's barcode or label when the new one has none. Only
-    a field this writer knows how to remove goes; the rest stay."""
+    a field this writer knows how to remove goes; the rest stay.
+    When ``return_before=True``, captures exact raw multi-value ``tagfields.read``
+    lists on the already-open ``audio`` object before mutating (zero extra opens)."""
     try:
         if os.path.splitext(file_path)[1].lower() not in SUPPORTED_EXTENSIONS:
             return {'success': False, 'error': 'Unsupported format'}
@@ -211,6 +214,17 @@ def write_tag_fields(file_path: str, fields: Dict[str, Any], *, cover_data=None,
                     cover_data = None
                     skipped_locked.append('cover_art')
         audio = MutagenFile(file_path)
+        before_values: Dict[str, List[str]] = {}
+        if return_before and audio is not None:
+            from core.metadata import tagfields as _TF
+            from core.metadata.common import get_mutagen_symbols as _get_sym
+            from core.metadata.field_locks import canonical_field_name as _canon
+            _sym = _get_sym()
+            if _sym is not None:
+                for _k in list(fields.keys()) + list(clear or ()):
+                    _c = _canon(_k)
+                    if _c in _TF.FIELDS and _c not in before_values:
+                        before_values[_c] = _TF.read(audio, _sym, _c)
         written = set_tag_fields(audio, fields)
         for key in clear or ():
             if key not in fields and _clear_tag_field(audio, _FIELD_ALIASES.get(key, key)):
@@ -223,6 +237,8 @@ def write_tag_fields(file_path: str, fields: Dict[str, Any], *, cover_data=None,
             res = {'success': True, 'written_fields': []}
             if skipped_locked:
                 res['skipped_locked'] = skipped_locked
+            if return_before:
+                res['before_values'] = before_values
             return res
         from core.metadata.common import save_audio_file, get_mutagen_symbols
         if not save_audio_file(audio, get_mutagen_symbols()):
@@ -230,6 +246,8 @@ def write_tag_fields(file_path: str, fields: Dict[str, Any], *, cover_data=None,
         res = {'success': True, 'written_fields': written}
         if skipped_locked:
             res['skipped_locked'] = skipped_locked
+        if return_before:
+            res['before_values'] = before_values
         return res
     except Exception as exc:
         return {'success': False, 'error': str(exc)}

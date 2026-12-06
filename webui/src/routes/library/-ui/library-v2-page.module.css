@@ -9129,3 +9129,13 @@ textarea.searchInput {
     opacity: 1;
   }
 }
+
+.fileTagChipInline {
+  margin-left: 6px;
+}
+
+.fileTagLockBtn {
+  margin-left: 6px;
+  padding: 1px 6px;
+  font-size: 0.75em;
+}

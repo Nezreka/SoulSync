@@ -18,12 +18,57 @@ Combines Phases 3 through 7:
 from __future__ import annotations
 
 import os
+import threading
 import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from utils.logging_config import get_logger
 
 logger = get_logger("metadata.make_perfect")
+
+_ACTIVE_RUNS: Dict[str, Tuple[str, Optional[int]]] = {}
+_ACTIVE_RUNS_LOCK = threading.Lock()
+
+
+def scopes_overlap(
+    scope_a: str,
+    entity_a: Optional[int],
+    scope_b: str,
+    entity_b: Optional[int],
+) -> bool:
+    """True when two Make it perfect scopes could touch the same files."""
+    if scope_a == "library" or scope_b == "library":
+        return True
+    if scope_a == scope_b:
+        return entity_a == entity_b
+    return True
+
+
+def acquire_perfect_run_slot(
+    run_id: str, scope: str, entity_id: Optional[int]
+) -> Optional[str]:
+    """Register an active run if no overlapping run is active.
+    Returns the conflicting ``run_id`` if blocked, or ``None`` on success."""
+    with _ACTIVE_RUNS_LOCK:
+        for other_id, (other_scope, other_eid) in _ACTIVE_RUNS.items():
+            if other_id != run_id and scopes_overlap(scope, entity_id, other_scope, other_eid):
+                return other_id
+        _ACTIVE_RUNS[run_id] = (scope, entity_id)
+        return None
+
+
+def release_perfect_run_slot(run_id: str) -> None:
+    with _ACTIVE_RUNS_LOCK:
+        _ACTIVE_RUNS.pop(run_id, None)
+
+
+def governor_should_yield() -> bool:
+    """Check SoulSync's background work governor so Make it perfect pauses during playback/load."""
+    try:
+        from core.background_work.governor import MEDIUM, get_governor
+        return get_governor().gate("make_it_perfect", MEDIUM) is not None
+    except Exception:  # noqa: BLE001
+        return False
 
 LIB2_PERFECT_RUNS_DDL = """
 CREATE TABLE IF NOT EXISTS lib2_perfect_runs (
@@ -189,6 +234,8 @@ def run_make_it_perfect(
     *,
     run_id: Optional[str] = None,
     dry_run: bool = False,
+    preview_limit: Optional[int] = None,
+    after_track_id: int = 0,
     resolve_path: Optional[Callable[[str], Optional[str]]] = None,
     cover_provider: Optional[Callable[[Dict[str, Any]], Optional[Tuple[bytes, str]]]] = None,
     lyrics_provider: Optional[Callable[[Dict[str, Any]], Optional[str]]] = None,
@@ -212,7 +259,7 @@ def run_make_it_perfect(
     cur = conn.cursor()
     ensure_perfect_runs_schema(cur)
 
-    after_track_id = 0
+    cursor_track_id = int(after_track_id or 0)
     prior_processed = 0
     prior_updated = 0
     prior_skipped = 0
@@ -227,7 +274,7 @@ def run_make_it_perfect(
         if existing:
             scope = str(existing[0])
             entity_id = existing[1]
-            after_track_id = int(existing[2] or 0)
+            cursor_track_id = int(existing[2] or 0)
             prior_processed = int(existing[3] or 0)
             prior_updated = int(existing[4] or 0)
             prior_skipped = int(existing[5] or 0)
@@ -235,12 +282,19 @@ def run_make_it_perfect(
     else:
         run_id = uuid.uuid4().hex
 
-    targets = _select_target_tracks(conn, scope, entity_id, after_track_id=after_track_id)
+    targets = _select_target_tracks(conn, scope, entity_id, after_track_id=cursor_track_id)
     total_tracks = prior_processed + len(targets)
 
     if dry_run:
+        has_more = False
+        page_targets = targets
+        if preview_limit is not None and preview_limit > 0 and len(targets) > preview_limit:
+            page_targets = targets[:preview_limit]
+            has_more = True
         specs = []
-        for row in targets:
+        last_seen_id = cursor_track_id
+        for row in page_targets:
+            last_seen_id = int(row["track_id"])
             fp = resolve_path(row["file_path"]) if resolve_path else row["file_path"]
             if not fp or not os.path.isfile(fp):
                 continue
@@ -262,7 +316,10 @@ def run_make_it_perfect(
             "dry_run": True,
             "scope": scope,
             "entity_id": entity_id,
-            "total_tracks": len(specs),
+            "total_tracks": len(targets),
+            "returned_tracks": len(specs),
+            "has_more": has_more,
+            "next_after_track_id": last_seen_id if has_more else None,
             "previews": previews,
         }
 
@@ -277,12 +334,12 @@ def run_make_it_perfect(
             total_tracks = excluded.total_tracks,
             updated_at = CURRENT_TIMESTAMP
         """,
-        (run_id, scope, entity_id, total_tracks, prior_processed, prior_updated, prior_skipped, after_track_id),
+        (run_id, scope, entity_id, total_tracks, prior_processed, prior_updated, prior_skipped, cursor_track_id),
     )
 
     specs_to_apply: List[Dict[str, Any]] = []
     processed = prior_processed
-    last_tid = after_track_id
+    last_tid = cursor_track_id
     paused = False
 
     for row in targets:
@@ -356,6 +413,10 @@ def run_make_it_perfect(
 
 __all__ = [
     "VALID_SCOPES",
+    "scopes_overlap",
+    "acquire_perfect_run_slot",
+    "release_perfect_run_slot",
+    "governor_should_yield",
     "ensure_perfect_runs_schema",
     "run_make_it_perfect",
 ]

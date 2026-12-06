@@ -12,11 +12,30 @@ tag coverage from ``lib2_track_files.tags_json`` to produce:
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, Iterable, List, Sequence
+import threading
+import time
+from typing import Any, Dict, Iterable, List, Sequence, Tuple
 
 from utils.logging_config import get_logger
 
 logger = get_logger("metadata.tag_health")
+
+_HEALTH_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+_HEALTH_CACHE_TTL = 30.0
+_HEALTH_CACHE_LOCK = threading.Lock()
+
+
+def invalidate_tag_health_cache() -> None:
+    with _HEALTH_CACHE_LOCK:
+        _HEALTH_CACHE.clear()
+
+
+def _db_cache_key(conn: Any) -> str:
+    try:
+        row = conn.execute("PRAGMA database_list").fetchone()
+        return str(row[2] or id(conn))
+    except Exception:  # noqa: BLE001
+        return str(id(conn))
 
 # Repair job IDs that represent tag/art/metadata health issues, mapped to
 # (category_key, plain_label, weight_per_item, fix_action).
@@ -212,8 +231,20 @@ def album_tag_health(conn: Any, album_id: int) -> Dict[str, Any]:
     })
 
 
-def library_tag_health(conn: Any) -> Dict[str, Any]:
-    """Compute the library-wide Tag Health score and actionable category counts."""
+def library_tag_health(conn: Any, *, use_cache: bool = True) -> Dict[str, Any]:
+    """Compute the library-wide Tag Health score and actionable category counts.
+
+    Results are cached per database for 30s so repeated UI reads stay instant
+    even on 300k-track libraries.
+    """
+    cache_key = _db_cache_key(conn) if use_cache else ""
+    if use_cache:
+        now = time.monotonic()
+        with _HEALTH_CACHE_LOCK:
+            hit = _HEALTH_CACHE.get(cache_key)
+            if hit and now - hit[0] < _HEALTH_CACHE_TTL:
+                return dict(hit[1])
+
     total_albums = 0
     total_tracks = 0
     if _table_exists(conn, "lib2_albums"):
@@ -258,7 +289,7 @@ def library_tag_health(conn: Any) -> Dict[str, Any]:
     summary_parts = [f"{c['count']} {c['label']}" for c in categories[:4]]
     summary = ", ".join(summary_parts) if summary_parts else "No open tag issues"
 
-    return {
+    result = {
         "score": score,
         "grade": score_to_grade(score),
         "badge": score_to_badge(score),
@@ -268,6 +299,10 @@ def library_tag_health(conn: Any) -> Dict[str, Any]:
         "categories": categories,
         "summary": summary,
     }
+    if use_cache:
+        with _HEALTH_CACHE_LOCK:
+            _HEALTH_CACHE[cache_key] = (time.monotonic(), dict(result))
+    return result
 
 
 __all__ = [

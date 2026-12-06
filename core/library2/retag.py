@@ -1111,26 +1111,6 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                         from core.metadata import field_locks as _FL
                         from core.metadata import tag_history as _TH
                         from core.metadata import tagfields as _TF
-                        # Reuse the diff we already built from `tags` (zero extra audio opens!).
-                        _before_by_canon = {}
-                        for _item in diff:
-                            _fk = _item.get('file_key')
-                            if not _fk or _fk == 'cover_art':
-                                continue
-                            _canon = _FL.canonical_field_name(_fk)
-                            if _canon in _TF.FIELDS:
-                                _fv = _item.get('file_value')
-                                if _fv in (None, ''):
-                                    _before_by_canon[_canon] = []
-                                elif isinstance(_fv, (list, tuple)):
-                                    _before_by_canon[_canon] = [str(x) for x in _fv if x not in (None, '')]
-                                else:
-                                    _before_by_canon[_canon] = [str(_fv)]
-                        for _ck in clear:
-                            _canon = _FL.canonical_field_name(_ck)
-                            if _canon in _TF.FIELDS and _canon not in _before_by_canon:
-                                _sv = (tags.get('source_ids') or {}).get(_ck)
-                                _before_by_canon[_canon] = [str(_sv)] if _sv not in (None, '') else []
 
                         # Extract old cover bytes ONLY when replacing an existing cover.
                         _old_cov_bytes, _old_cov_mime = (
@@ -1139,13 +1119,17 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                             else (None, None)
                         )
                         result = write_tag_fields(
-                            path, fields, cover_data=cover, clear=clear, track_id=row['id']
+                            path, fields, cover_data=cover, clear=clear,
+                            track_id=row['id'], return_before=True,
                         )
                         if not result.get('success'):
                             stats['failed'] += 1
                             stats['errors'].append({'track_id': row['id'], 'file_id': file['id'], 'error': result.get('error')})
                             continue
                         stats['written'] += 1
+                        # Exact raw multi-value before-lists captured inside write_tag_fields
+                        # (zero extra file opens; preserves multi-value genre & ARTISTS lists!).
+                        _before_by_canon = result.get('before_values') or {}
                         _written_set = set(result.get('written_fields') or ())
                         _skipped_set = {_FL.canonical_field_name(s) for s in (result.get('skipped_locked') or ())}
                         for _fk, _fval in fields.items():

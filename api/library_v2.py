@@ -3143,7 +3143,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
 
     @_route("/api/library/v2/make-it-perfect", methods=["POST"])
     def lib2_make_it_perfect():
-        """Preview (dry_run=True) or start/resume a background Make it perfect run (Phase 8)."""
+        """Preview (paged dry_run=True) or start/resume a background Make it perfect run (Phase 8)."""
         body = request.get_json(silent=True) or {}
         scope = str(body.get("scope") or "").strip().lower()
         entity_id = body.get("entity_id")
@@ -3151,38 +3151,66 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         run_id = body.get("run_id")
 
         from core.library2.paths import resolve_lib2_path
-        from core.metadata.make_perfect import VALID_SCOPES, run_make_it_perfect
+        from core.metadata.make_perfect import (
+            VALID_SCOPES,
+            acquire_perfect_run_slot,
+            governor_should_yield,
+            release_perfect_run_slot,
+            run_make_it_perfect,
+        )
         if scope not in VALID_SCOPES:
             return _fail(f"Invalid scope: {scope!r}")
         if scope != "library" and entity_id is None:
             return _fail(f"entity_id is required for scope={scope!r}")
+        eid_int = int(entity_id) if entity_id is not None else None
 
         if dry_run:
+            # Always page previews so library/artist dry_run never blocks the request.
+            try:
+                limit = max(1, min(200, int(body.get("limit", 50))))
+            except (TypeError, ValueError):
+                limit = 50
+            try:
+                after_id = max(0, int(body.get("after_track_id", 0)))
+            except (TypeError, ValueError):
+                after_id = 0
             with closing(_conn()) as conn:
                 res = run_make_it_perfect(
                     conn,
                     scope,
-                    int(entity_id) if entity_id is not None else None,
+                    eid_int,
                     run_id=run_id,
                     dry_run=True,
+                    preview_limit=limit,
+                    after_track_id=after_id,
                     resolve_path=resolve_lib2_path,
                 )
             return jsonify(res), (200 if res.get("success") else 400)
 
         import uuid
         assigned_id = str(run_id) if run_id else uuid.uuid4().hex
+        conflict = acquire_perfect_run_slot(assigned_id, scope, eid_int)
+        if conflict is not None:
+            return _fail(
+                f"Another Make it perfect run is already active for an overlapping scope (run_id={conflict})",
+                409,
+            )
 
         def _bg():
-            with closing(_conn()) as bg_conn:
-                run_make_it_perfect(
-                    bg_conn,
-                    scope,
-                    int(entity_id) if entity_id is not None else None,
-                    run_id=assigned_id,
-                    dry_run=False,
-                    resolve_path=resolve_lib2_path,
-                )
-                bg_conn.commit()
+            try:
+                with closing(_conn()) as bg_conn:
+                    run_make_it_perfect(
+                        bg_conn,
+                        scope,
+                        eid_int,
+                        run_id=assigned_id,
+                        dry_run=False,
+                        resolve_path=resolve_lib2_path,
+                        should_yield=governor_should_yield,
+                    )
+                    bg_conn.commit()
+            finally:
+                release_perfect_run_slot(assigned_id)
 
         threading.Thread(target=_bg, name=f"make-perfect-{assigned_id[:8]}", daemon=True).start()
         return jsonify({"success": True, "run_id": assigned_id, "status": "queued"})

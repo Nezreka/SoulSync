@@ -14749,7 +14749,10 @@ function TrackTagsPanel({
                 <span className={styles.fileTagKey}>
                   {fileTagLabel(key)}
                   {isLocked ? (
-                    <span className={styles.fileTagChip} style={{ marginLeft: 6 }} title="Locked against overwrites">
+                    <span
+                      className={`${styles.fileTagChip} ${styles.fileTagChipInline}`}
+                      title="Locked against overwrites"
+                    >
                       Locked
                     </span>
                   ) : null}
@@ -14758,8 +14761,7 @@ function TrackTagsPanel({
                   {value}
                   {prov?.summary || (prov?.sources?.length ? prov.sources.join(' + ') : '') ? (
                     <span
-                      className={styles.fileTagChip}
-                      style={{ marginLeft: 6 }}
+                      className={`${styles.fileTagChip} ${styles.fileTagChipInline}`}
                       title={`Sources: ${(prov.sources ?? []).join(', ')} (${Math.round((prov.confidence ?? 0) * 100)}%)`}
                     >
                       {prov.summary || prov.sources.join(' + ')}
@@ -14768,8 +14770,7 @@ function TrackTagsPanel({
                   {canWrite ? (
                     <button
                       type="button"
-                      className={styles.btnGhost}
-                      style={{ marginLeft: 6, padding: '1px 6px', fontSize: '0.75em' }}
+                      className={`${styles.btnGhost} ${styles.fileTagLockBtn}`}
                       disabled={lockMutation.isPending}
                       aria-label={isLocked ? `Unlock ${fileTagLabel(key)}` : `Lock ${fileTagLabel(key)}`}
                       onClick={(e) => {

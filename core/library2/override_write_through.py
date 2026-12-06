@@ -28,34 +28,45 @@ _WRITE_JOBS_ORDER: List[str] = []
 _WRITE_JOBS_LOCK = threading.Lock()
 
 
-# Splits multi-artist display strings into [entry, sep, entry, sep, ...] while
-# keeping the exact original separators intact.
-_ARTIST_SEP_RE = re.compile(
-    r"(\s*(?:,|;|&|\+|/|\bfeat\.?\b|\bft\.?\b|\bwith\b|\bx\b)\s*)",
+# Separator boundaries checked around a whole-name match so artist names that
+# themselves contain separators ("Simon & Garfunkel", "Earth, Wind & Fire",
+# "Lil Nas X", "AC/DC", "Tyler, the Creator") are never split apart, while
+# partial prefixes ("Drake" inside "Drake Bell") never match.
+_LEFT_BOUNDARY_RE = re.compile(
+    r"(?:^|(?:,|;|&|\+|/|\bfeat\.?|\bft\.?|\bwith|\bx)\s*)$",
+    re.IGNORECASE,
+)
+_RIGHT_BOUNDARY_RE = re.compile(
+    r"^(?:$|\s*(?:,|;|&|\+|/|\bfeat\.?\b|\bft\.?\b|\bwith\b|\bx\b))",
     re.IGNORECASE,
 )
 
 
 def _replace_artist_in_text(current: str, old_name: str, new_name: str) -> str:
-    """Swap ``old_name`` for ``new_name`` only when it is a whole artist entry
-    between separators (e.g. ``'Drake, Rihanna'`` -> ``'Aubrey, Rihanna'``, while
-    ``'Drake Bell, Josh Peck'`` stays untouched)."""
+    """Swap ``old_name`` for ``new_name`` only when the whole ``old_name`` sits
+    between start/separator and end/separator."""
     cur = str(current or "").strip()
     old = str(old_name or "").strip()
     new = str(new_name or "").strip()
     if not cur or not old or cur.casefold() == old.casefold():
         return new
-    old_cf = old.casefold()
-    parts = _ARTIST_SEP_RE.split(cur)
+    out_parts: List[str] = []
+    pos = 0
     changed = False
-    for idx in range(0, len(parts), 2):
-        entry = parts[idx]
-        if entry.strip().casefold() == old_cf:
-            lead = entry[: len(entry) - len(entry.lstrip())]
-            trail = entry[len(entry.rstrip()):]
-            parts[idx] = f"{lead}{new}{trail}"
+    for m in re.finditer(re.escape(old), cur, re.IGNORECASE):
+        if m.start() < pos:
+            continue
+        left = cur[:m.start()]
+        right = cur[m.end():]
+        if _LEFT_BOUNDARY_RE.search(left) and _RIGHT_BOUNDARY_RE.search(right):
+            out_parts.append(cur[pos:m.start()])
+            out_parts.append(new)
+            pos = m.end()
             changed = True
-    return "".join(parts) if changed else cur
+    if not changed:
+        return cur
+    out_parts.append(cur[pos:])
+    return "".join(out_parts)
 
 
 def _replace_artist_in_list(values: List[str], old_name: str, new_name: str) -> Optional[List[str]]:
