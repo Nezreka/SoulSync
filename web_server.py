@@ -12337,9 +12337,16 @@ def redownload_search_sources(track_id):
         # album bundle off the batch); this one reads it off the library row,
         # because the UI sends only metadata and this path deletes the file it
         # replaces. An explicit choice from the caller still wins.
+        from core.library.redownload import resolve_track_id as _resolve_redownload_track_id
         from core.quality.selection import profile_id_for_library_track
+        resolved_track_id = track_id
+        try:
+            with closing(get_database()._get_connection()) as _rc:
+                resolved_track_id = _resolve_redownload_track_id(_rc, track_id)
+        except Exception:  # noqa: BLE001 - unknown track falls back to global default profile
+            pass
         quality_profile_id = profile_id_for_library_track(
-            get_database(), track_id,
+            get_database(), resolved_track_id,
             explicit=parse_strict_int(data.get('quality_profile_id')),
         )
 
