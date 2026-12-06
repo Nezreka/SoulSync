@@ -52,8 +52,8 @@
   outline: none;
   background: var(--help-sheet);
   box-shadow:
-    0 30px 80px var(--black-a60),
-    0 0 0 1px var(--white-a07);
+    0 30px 80px var(--shadow-a60),
+    0 0 0 1px var(--line-a07);
   pointer-events: auto;
   opacity: 0;
   transform: translateY(10px) scale(0.985);
@@ -77,7 +77,7 @@
 .head {
   flex: none;
   padding: 14px 14px 12px;
-  border-bottom: 1px solid var(--white-a06);
+  border-bottom: 1px solid var(--line-a06);
   background: linear-gradient(180deg, rgba(var(--accent-rgb), 0.07), transparent 80%);
 }
 
@@ -119,7 +119,7 @@
   border: 0;
   border-radius: var(--radius-md);
   background: none;
-  color: var(--white-a70);
+  color: var(--fg-a70);
   cursor: pointer;
   transition:
     background var(--dur-fast) var(--ease-standard),
@@ -127,7 +127,7 @@
 }
 
 .iconBtn:hover {
-  background: var(--white-a08);
+  background: var(--elev-a08);
   color: var(--text-bright);
 }
 
@@ -148,10 +148,10 @@
   height: 40px;
   margin-top: 10px;
   padding: 0 10px 0 12px;
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   border-radius: var(--radius-lg);
-  background: var(--white-a04);
-  color: var(--white-a55);
+  background: var(--elev-a04);
+  color: var(--fg-a55);
   cursor: text;
   transition:
     border-color var(--dur-fast) var(--ease-standard),
@@ -175,7 +175,7 @@
 }
 
 .input::placeholder {
-  color: var(--white-a55);
+  color: var(--fg-a55);
 }
 
 .input::-webkit-search-cancel-button {
@@ -195,11 +195,11 @@
   min-width: 20px;
   height: 20px;
   padding: 0 6px;
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   border-bottom-width: 2px;
   border-radius: var(--radius-sm);
-  background: var(--white-a08);
-  color: var(--white-a85);
+  background: var(--elev-a08);
+  color: var(--fg-a85);
   font-family: var(--font-sans);
   font-size: 11px;
   font-weight: 600;
@@ -240,8 +240,8 @@
   gap: 8px;
   min-height: 40px;
   padding: 10px 16px;
-  border-top: 1px solid var(--white-a06);
-  color: var(--white-a55);
+  border-top: 1px solid var(--line-a06);
+  color: var(--fg-a55);
   font-size: 12px;
 }
 
@@ -270,7 +270,7 @@ button.footEnd:hover {
   width: 7px;
   height: 7px;
   border-radius: var(--radius-circle);
-  background: var(--white-a40);
+  background: var(--elev-a40);
 }
 
 .dot[data-tone='ok'] {
@@ -300,7 +300,7 @@ button.footEnd:hover {
   align-items: center;
   gap: 8px;
   margin: 18px 4px 8px;
-  color: var(--white-a55);
+  color: var(--fg-a55);
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.08em;
@@ -341,8 +341,8 @@ button.footEnd:hover {
 }
 
 .status[data-tone='quiet'] {
-  border-color: var(--white-a06);
-  background: var(--white-a03);
+  border-color: var(--line-a06);
+  background: var(--elev-a03);
 }
 
 .sIcon {
@@ -362,8 +362,8 @@ button.footEnd:hover {
 }
 
 .status[data-tone='quiet'] .sIcon {
-  background: var(--white-a06);
-  color: var(--white-a70);
+  background: var(--elev-a06);
+  color: var(--fg-a70);
 }
 
 .sText {
@@ -379,7 +379,7 @@ button.footEnd:hover {
 .sDetail {
   display: block;
   margin-top: 1px;
-  color: var(--white-a70);
+  color: var(--fg-a70);
   font-size: 12.5px;
 }
 
@@ -389,7 +389,7 @@ button.footEnd:hover {
   align-self: center;
   align-items: center;
   gap: 2px;
-  color: var(--white-a70);
+  color: var(--fg-a70);
   font-size: 12.5px;
   white-space: nowrap;
 }
@@ -398,9 +398,9 @@ button.footEnd:hover {
 
 .here {
   overflow: hidden;
-  border: 1px solid var(--white-a06);
+  border: 1px solid var(--line-a06);
   border-radius: var(--radius-card);
-  background: var(--white-a03);
+  background: var(--elev-a03);
 }
 
 .hereTop {
@@ -418,7 +418,7 @@ button.footEnd:hover {
   height: 34px;
   border-radius: var(--radius-control);
   background: rgba(var(--accent-rgb), 0.14);
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .hereTitle {
@@ -429,12 +429,12 @@ button.footEnd:hover {
 
 .hereDesc {
   margin: 2px 0 0;
-  color: var(--white-a70);
+  color: var(--fg-a70);
   font-size: 12.5px;
 }
 
 .answer {
-  border-top: 1px solid var(--white-a06);
+  border-top: 1px solid var(--line-a06);
 }
 
 .answerSummary {
@@ -451,12 +451,12 @@ button.footEnd:hover {
 }
 
 .answerSummary:hover {
-  background: var(--white-a03);
+  background: var(--elev-a03);
 }
 
 .chev {
   flex: none;
-  color: var(--white-a40);
+  color: var(--fg-a40);
   transition: transform var(--dur-base) var(--ease-emphasized);
 }
 
@@ -482,7 +482,7 @@ button.footEnd:hover {
   padding: 2px 8px;
   border-radius: var(--radius-control);
   background: rgba(var(--accent-rgb), 0.1);
-  color: var(--accent);
+  color: var(--accent-ink);
   font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
@@ -503,7 +503,7 @@ button.footEnd:hover {
 
 .answerBody {
   padding: 0 14px 14px 38px;
-  color: var(--white-a85);
+  color: var(--fg-a85);
   font-size: 13px;
 }
 
@@ -515,7 +515,7 @@ button.footEnd:hover {
 
 .list {
   overflow: hidden;
-  border: 1px solid var(--white-a06);
+  border: 1px solid var(--line-a06);
   border-radius: var(--radius-card);
 }
 
@@ -528,7 +528,7 @@ button.footEnd:hover {
   min-height: 48px;
   padding: 10px 12px;
   border: 0;
-  border-top: 1px solid var(--white-a05);
+  border-top: 1px solid var(--line-a05);
   background: none;
   text-align: left;
   cursor: pointer;
@@ -540,7 +540,7 @@ button.footEnd:hover {
 }
 
 .row:hover {
-  background: var(--white-a04);
+  background: var(--elev-a04);
 }
 
 .row[data-static] {
@@ -558,8 +558,8 @@ button.footEnd:hover {
   width: 28px;
   height: 28px;
   border-radius: var(--radius-md);
-  background: var(--white-a06);
-  color: var(--white-a70);
+  background: var(--elev-a06);
+  color: var(--fg-a70);
 }
 
 .rowText {
@@ -581,7 +581,7 @@ button.footEnd:hover {
 }
 
 .rowSub {
-  color: var(--white-a55);
+  color: var(--fg-a55);
   font-size: 12px;
 }
 
@@ -590,7 +590,7 @@ button.footEnd:hover {
   flex: none;
   align-items: center;
   gap: 4px;
-  color: var(--white-a40);
+  color: var(--fg-a40);
   font-size: 11.5px;
   white-space: nowrap;
 }
@@ -612,17 +612,17 @@ button.footEnd:hover {
   gap: 8px;
   min-width: 0;
   padding: 12px;
-  border: 1px solid var(--white-a06);
+  border: 1px solid var(--line-a06);
   border-radius: var(--radius-lg);
-  background: var(--white-a03);
-  color: var(--white-a85);
+  background: var(--elev-a03);
+  color: var(--fg-a85);
   text-align: left;
   cursor: pointer;
   transition: background var(--dur-fast) var(--ease-standard);
 }
 
 .tile:hover {
-  background: var(--white-a06);
+  background: var(--elev-a06);
 }
 
 .tileLabel {
@@ -644,7 +644,7 @@ button.footEnd:hover {
   padding: 1px 6px;
   border-radius: var(--radius-sm);
   background: rgba(var(--accent-rgb), 0.16);
-  color: var(--accent);
+  color: var(--accent-ink);
   font-size: 10.5px;
   font-weight: 700;
 }
@@ -665,7 +665,7 @@ button.footEnd:hover {
   padding: 0 12px;
   border: 0;
   border-radius: var(--radius-pill);
-  background: var(--white-a08);
+  background: var(--elev-a08);
   color: var(--text-bright);
   font-size: 12.5px;
   font-weight: 550;
@@ -675,7 +675,7 @@ button.footEnd:hover {
 }
 
 .btn:hover {
-  background: var(--white-a12);
+  background: var(--elev-a12);
 }
 
 .btn[data-kind='primary'] {
@@ -691,7 +691,7 @@ button.footEnd:hover {
 .btn[data-kind='ghost'] {
   padding: 0 8px;
   background: none;
-  color: var(--white-a70);
+  color: var(--fg-a70);
   font-weight: 500;
 }
 
@@ -707,11 +707,11 @@ button.footEnd:hover {
   align-items: flex-start;
   gap: 12px;
   padding: 16px;
-  border: 1px solid var(--white-a06);
+  border: 1px solid var(--line-a06);
   border-radius: var(--radius-card);
   background:
     radial-gradient(120% 160% at 100% 0%, rgba(var(--accent-rgb), 0.12), transparent 60%),
-    var(--white-a03);
+    var(--elev-a03);
 }
 
 .soonTitle {
@@ -722,7 +722,7 @@ button.footEnd:hover {
 
 .soonText {
   margin: 0;
-  color: var(--white-a70);
+  color: var(--fg-a70);
   font-size: 13px;
 }
 
@@ -750,7 +750,7 @@ button.footEnd:hover {
     height: 4px;
     margin-left: -19px;
     border-radius: var(--radius-pill);
-    background: var(--white-a16);
+    background: var(--elev-a16);
   }
 
   .head {

@@ -2,14 +2,15 @@
 
 one file at a time, under nice/ionice with one ffmpeg thread. it waits
 while a library scan runs or anything holds the background pause (a sync,
-a music scan), and by default while anyone is playing something, so it is
-never in the way. "When it runs" (``video_markers_when``):
+a music scan), and steps aside when a stream needs the machine (the
+governor, core/background_work: a conversion on the cpu, a buffering player,
+a busy cpu), paused mid-file on the spot. "When it runs" (``video_markers_when``):
 
-  idle    (default) whenever nobody is watching
+  idle    (default) whenever the streams leave room
   night   the backlog only from 01:00 to 07:00; a "Find intros now", a
           first play or a file added in the last two days goes any time
-          nobody is watching
-  always  even during a play (a big box)
+          there's room
+  always  even when a stream is converting (a big box)
 
 the queue, best first: "Find intros now" and first plays, files added in
 the last two weeks, shows and movies someone watches, then the newest.
@@ -61,6 +62,7 @@ class MarkerJob:
         self.waiting: Optional[str] = None
         self.stats = {"done": 0, "failed": 0, "markers_changed": 0}
         self.last_error: Optional[str] = None
+        self._counts: Optional[tuple] = None  # (when, counts, total, with_markers)
 
     # ── tools ────────────────────────────────────────────────────────────
     def ffmpeg(self) -> Optional[str]:
@@ -165,6 +167,19 @@ class MarkerJob:
         except Exception:  # noqa: BLE001
             return True
 
+    def room(self) -> Optional[str]:
+        """why the machine has no room for this now, or None. the governor
+        (core/background_work) watches the streams: one song or a direct play
+        no longer stops a season's intros, a conversion on the cpu or a
+        buffering player does. a test hands its own idle check instead"""
+        if self._idle_check is not None:
+            return None if self._idle_check() else "someone is watching"
+        try:
+            from core.background_work import HEAVY, get_governor
+            return get_governor().gate("markers", HEAVY)
+        except Exception:  # noqa: BLE001 - no governor: the old rule
+            return None if self.idle() else "someone is watching"
+
     def _night(self) -> bool:
         h = self._clock().hour
         return 1 <= h < 7
@@ -222,9 +237,11 @@ class MarkerJob:
             self.waiting = why
             return False
         mode = self.when()
-        if mode != "always" and not self.idle():
-            self.waiting = "someone is watching"
-            return False
+        if mode != "always":
+            why = self.room()
+            if why:
+                self.waiting = why
+                return False
         urgent_only = mode == "night" and not self._night()
         ffmpeg = self.ffmpeg()
         if not ffmpeg:
@@ -331,13 +348,21 @@ class MarkerJob:
         return bool(ids)
 
     # ── what the UI shows ────────────────────────────────────────────────
-    def status(self) -> Dict[str, Any]:
-        with store.connect(self.db) as conn:
-            counts = {r[0]: int(r[1]) for r in conn.execute(
-                "SELECT status, COUNT(*) FROM video_analysis_state WHERE task = 'markers' GROUP BY status")}
-            total = int(conn.execute("SELECT COUNT(*) FROM media_files WHERE video_id IS NULL").fetchone()[0])
-            with_markers = int(conn.execute(
-                "SELECT COUNT(DISTINCT media_file_id) FROM video_segments").fetchone()[0])
+    def status(self, max_age: float = 0) -> Dict[str, Any]:
+        """``max_age``: counts this many seconds old will do (the live strip
+        asks every few seconds)"""
+        import time
+        c = self._counts
+        if c is not None and max_age > 0 and time.monotonic() - c[0] < max_age:
+            counts, total, with_markers = c[1], c[2], c[3]
+        else:
+            with store.connect(self.db) as conn:
+                counts = {r[0]: int(r[1]) for r in conn.execute(
+                    "SELECT status, COUNT(*) FROM video_analysis_state WHERE task = 'markers' GROUP BY status")}
+                total = int(conn.execute("SELECT COUNT(*) FROM media_files WHERE video_id IS NULL").fetchone()[0])
+                with_markers = int(conn.execute(
+                    "SELECT COUNT(DISTINCT media_file_id) FROM video_segments").fetchone()[0])
+            self._counts = (time.monotonic(), counts, total, with_markers)
         done = counts.get("done", 0)
         return {"enabled": self.enabled(), "when": self.when(), "paused": self.paused,
                 "running": bool(self._thread and self._thread.is_alive()),

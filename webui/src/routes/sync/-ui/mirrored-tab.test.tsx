@@ -24,14 +24,21 @@ interface Call {
   body: unknown;
 }
 let calls: Call[] = [];
+let sharedAsks = 0;
 let responder: (url: string, method: string) => unknown = () => ({});
 
 function stubFetch(): void {
   calls = [];
+  sharedAsks = 0;
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (url: string, init?: RequestInit) => {
+    vi.fn(async (raw: string, init?: RequestInit) => {
       const method = init?.method ?? 'GET';
+      // My Playlists also asks for the ones shared with you; the responders
+      // answer by path, so the query is kept apart
+      const shared = raw.endsWith('?include_shared=1');
+      const url = shared ? raw.slice(0, -'?include_shared=1'.length) : raw;
+      if (shared) sharedAsks += 1;
       calls.push({
         url,
         method,
@@ -1657,9 +1664,13 @@ describe('MirroredTab — My Playlists scope', () => {
     expect(screen.queryByText('Late night')).toBeNull();
     unmount();
 
+    // the Mirrored tab never asks for shared playlists
+    expect(sharedAsks).toBe(0);
+
     stubFetch();
     render(<Harness scope="user" />);
     await waitFor(() => expect(screen.getByText('Late night')).toBeInTheDocument());
+    expect(sharedAsks).toBeGreaterThan(0);
     expect(screen.queryByText('Road Trip')).toBeNull();
     expect(screen.getByText('My Playlists')).toBeInTheDocument();
     // a user playlist has no source to point anywhere

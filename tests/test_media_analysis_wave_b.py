@@ -99,3 +99,45 @@ def test_trickplay_jellyfin_layout_and_api_gates(tmp_path, monkeypatch):
     monkeypatch.setattr("core.profile_context.is_admin_request", lambda: False)
     assert c.post("/api/analysis/video/movie/1/trickplay").status_code == 403
     assert c.post("/api/analysis/track/1").status_code == 403
+
+
+def test_analysing_one_song_on_demand_never_waits_on_the_governor(tmp_path):
+    """an admin's analyze ran through the background governor: during a movie
+    it sat suspended for hours. the conftest governor never pauses, so this
+    one does"""
+    import shutil
+    import threading
+
+    import pytest
+
+    from core.background_work import governor as G
+    from core.background_work.governor import Governor, Pressure
+    from core.player.transcode import ffmpeg_path
+    if not (ffmpeg_path() or shutil.which("ffmpeg")):
+        pytest.skip("no ffmpeg")
+    paused = Governor(sample=lambda registered, stalled: Pressure(cpu=5, cpu_transcodes=1),
+                      setting=lambda k, d: "smart")
+    paused.refresh()
+    assert paused.gate("music-analysis", "heavy"), "this governor has to be pausing"
+    G.set_governor(paused)
+    db = MusicDatabase(str(tmp_path / "music.db"))
+    song = tmp_path / "song.wav"
+    _write_test_wav(song, 440.0)
+    flac = tmp_path / "song.flac"  # not a .wav: ffmpeg decodes it, as for a real library
+    song.rename(flac)
+    out = {}
+
+    def go():
+        try:
+            out["r"] = music_analysis.analyze_track_file(db, 101, str(flac))
+        except BaseException as exc:  # noqa: BLE001
+            out["exc"] = exc
+    t = threading.Thread(target=go, daemon=True)
+    t.start()
+    t.join(60)
+    try:
+        assert not t.is_alive(), "it waited on the governor"
+        assert "r" in out, out.get("exc")
+        assert out["r"]["duration_s"] > 5.0
+    finally:
+        paused.stop()  # ends anything it froze

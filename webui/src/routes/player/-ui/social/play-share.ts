@@ -10,6 +10,7 @@ import type { Share } from '../../-player.types';
 
 import { remoteImage } from '../../-lib/images';
 import { albumItems, bookItem, episodeItems, movieItem } from '../../-lib/play-items';
+import { youtubeVideoHref } from '../../-lib/rails';
 import { albumQuery, booksQuery, movieDetailQuery, showDetailQuery } from '../../-player.api';
 import { usePlayTitle } from '../playback/play-title';
 import { playItems } from '../playback/use-player';
@@ -38,7 +39,7 @@ export function shareHref(s: Sent): string | null {
     case 'podcast_episode':
       return s.parent_id ? `/player/podcasts/${encodeURIComponent(s.parent_id)}` : null;
     case 'youtube':
-      return s.parent_id ? `/player/youtube/${encodeURIComponent(s.parent_id)}` : null;
+      return youtubeVideoHref(s.item_id, s.parent_id) ?? null;
   }
   return null;
 }

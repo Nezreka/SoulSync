@@ -2661,24 +2661,6 @@ class SoulseekClient(DownloadSourcePlugin):
             logger.debug(f"Connection check failed: {e}")
             return False
     
-    @staticmethod
-    def _calculate_effective_kbps(size_bytes: int, duration_ms: Optional[int]) -> Optional[float]:
-        """Calculate effective bitrate in kbps from file size and duration."""
-        if not duration_ms or duration_ms <= 0 or not size_bytes or size_bytes <= 0:
-            return None
-        duration_seconds = duration_ms / 1000.0
-        return (size_bytes * 8) / duration_seconds / 1000.0
-
-    # Internal fallback size limits (MB) when duration is unavailable — generous to catch only extreme outliers
-    _FALLBACK_SIZE_LIMITS = {
-        'flac':    (1, 500),
-        'mp3_320': (1, 50),
-        'mp3_256': (1, 40),
-        'mp3_192': (1, 30),
-        'aac':     (1, 50),
-        'other':   (0, 500),
-    }
-
     def _drop_quarantined_sources(self, results: List[TrackResult]) -> List[TrackResult]:
         """Filter out candidates whose `(username, filename)` is on the
         quarantine record. Issue #652.

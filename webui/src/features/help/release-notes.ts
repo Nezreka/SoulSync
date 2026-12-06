@@ -3,13 +3,13 @@
  *
  *   - What's new in the help sheet (whats-new.tsx): `items`, newest first,
  *     each with Show me when it has a page or an anchor.
- *   - The version modal behind the sidebar's version button (downloads.js
- *     showVersionInfo): the highlight sections built by modalSections().
+ *   - The release modal behind the sidebar's version button
+ *     (release-modal.tsx, opened by downloads.js showVersionInfo): the
+ *     headline, summary, items as highlights, every feature line, earlier.
  *
- * The vanilla side reads them from window.SoulSyncReleaseNotes, which
+ * The vanilla side can read them from window.SoulSyncReleaseNotes, which
  * installReleaseNotes() publishes (and announces with ss:release-notes-ready).
- * mountHelpHost() calls it as the bundle starts, so the version button can be
- * clicked before anyone opens the help sheet.
+ * mountHelpHost() calls it as the bundle starts.
  *
  * At release time, edit only this file:
  *   1. Replace RELEASES[0] with the new version: its month, headline,
@@ -24,31 +24,28 @@
  * No em or en dashes in the copy.
  */
 
+import type { IconName } from './icons';
+
 export interface ReleaseItem {
   title: string;
   desc: string;
+  /** the release modal's glyph for it (icons.tsx); a spark when left out */
+  icon?: IconName;
   /** a page id (help/page.ts), e.g. 'library', 'video-discover': Show me opens it */
   page?: string;
   /** a data-tour anchor (tours/anchors.ts): Show me spotlights it */
   anchor?: string;
 }
 
-export interface ModalSection {
-  title: string;
-  description: string;
-  features: string[];
-  usage_note?: string;
-}
-
 export interface Release {
   version: string;
   /** "November 2026" */
   month: string;
-  /** one line, sentence case: the What's new header and the modal's first title */
+  /** one line, sentence case: the What's new header and the modal's title */
   headline: string;
   /** the modal's paragraph under the headline */
   summary: string;
-  /** the modal's bullets */
+  /** the modal's full list, behind Every change */
   features: string[];
   usage_note?: string;
   /** What's new, one per shipped thing */
@@ -57,7 +54,7 @@ export interface Release {
   earlier?: {
     /** What's new's last row */
     desc: string;
-    /** the modal's last section, "Earlier in 3.6.6" */
+    /** the modal's last row, "Earlier in 3.6.6" */
     version: string;
     summary: string;
   };
@@ -65,89 +62,170 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
-    version: '3.7.1',
+    version: '3.7.2',
     month: 'December 2026',
-    headline: 'Live TV, transcoding, AI subtitles, reactions and Player App 0.6.0',
+    headline: 'Ratings and reviews, music news, charts, concerts near you and Resume or Start over',
     summary:
-      'SoulSync now tunes Live TV with DVR rules, transcodes on your actual GPU with HLS quality switching, writes AI subtitles, and analyzes your music for Sonic Radio. The player gains Plex-style title pages, Play version, a Guest profile, reactions while you watch and Send to, and your phone can drive the TV. The Android and Shield TV app 0.6.0 ships alongside with picture in picture, widgets and Android Auto.',
+      'Everyone on your server can rate and review what they watch and listen to. Discover gets one row up top for Discover, Charts and News, plus concerts near you. The player learns Resume or Start over, YouTube progress and autoplay, richer person pages, and collections as their own Home and Guide rows. Servers behind CGNAT get a guided way in through Tailscale or a Cloudflare Tunnel, and the whole server backs up and restores from one file.',
     features: [
-      'Live TV and DVR: HDHomeRun tuners, M3U/IPTV playlists and XMLTV guides with a shared HLS relay, timeshift pause/rewind and DVR rules.',
-      'Hardware GPU transcoding with CPU fallback, HLS quality switching (Original down to 360p), HDR tonemapping, Trickplay previews, and skip intro, recap and credits.',
-      'AI subtitles: a local Whisper queue, ffsubsync auto-sync with preview, and translation.',
-      'Music analysis: waveforms, BPM, Camelot key, Sweet Fades, Sonic Radio and ReplayGain levelling, plus holiday music in season (#2332) and genres that roll up to their parent (#2373).',
-      'Reactions and Send to: react at a moment with animated emoji, see the busy moments on the seek bar, send anyone a title or one moment with a note, and reply to comments.',
-      'The player: Plex-style title pages, Play version, the panel under the picture, a Guest profile, Play on (your phone drives the TV), two-way Plex and Jellyfin Continue Watching, and auto-play next.',
-      'The SoulSync Player app 0.6.0 for Android phones, tablets and Shield TV: picture in picture, home screen widgets, Android Auto, Play on, skip intro, voice search, reactions and Send to. Get it at github.com/Nezreka/soulsync-mobile-app/releases/latest.',
-      'Playlists: your order reaches the server (#2374), rotating personalized playlists (#2351), Apple Music ID matching (#2377), mirrors for another profile (#2379) and pipelines for every profile (#2378).',
-      'Downloads: multiple download clients per library (#2336), whole-album upgrades, hybrid priority (#2330), Subsonic streaming (#2341) and MusicBrainz give-back (#2335).',
-      'Video: grab season tries a pack and wishlists the rest (#2368, #2369), language checks (#2366), and titles by the name your countries know (#2367).',
-      'Setup: a gated remote access port, pairing on the home network without connect.ssync.net, folder checks that name file owners, and an Umbrel package.',
-      'Fixes across #2327 to #2383, including re-tag findings that close (#2381, #2383), the cleaner keeping hand-picked songs (#2382), and big-library speedups.',
+      'Light, dim, dark, OLED and twelve more themes on every page and in the player, per profile, with dark as the default.',
+      'Smart background work: song analysis, loudness and preview thumbnails run when the server is quiet and step aside while you watch.',
+      'Auto quality picks the copy and quality for the screen and connection, and the admin decides whether 4K is converted.',
+      'One Downloads page: sources, clients, indexers, library downloads, policies and filtering (#2415).',
+      'Ratings and reviews: half stars and reviews on anything the player plays, the server score on title pages, Rate beside Watchlist, and a quick "how was it?" at the credits that fades after 30 seconds.',
+      'Resume or Start over on title pages, in the player and in menus, with an optional ask every time.',
+      "YouTube: watched bars, marking videos and channels watched, and autoplay into the channel's next video.",
+      'Person pages with up next from their work, every photo, the filmography by department, who they work with and Follow.',
+      'Collections can show on Home and in the Guide, and Report issue sits on every title page.',
+      "Discover, Charts and News in one row: your country's charts with how each moved, music news matched to your artists, concerts near you, Further out, blocked genres, smarter mix recipes and a release calendar.",
+      "Remote access behind CGNAT: Settings > Devices says why the outside can't reach you, with guided Tailscale and Cloudflare Tunnel setup. The app works remotely without waiting on Let's Encrypt.",
+      'The whole server in one backup file with a checked restore, a Tasks view of every background worker, outside services that pause cleanly when they go down, and Problems in Help.',
+      "Security: confirm it's you for sensitive changes, your own API keys per profile, auth proxy profiles and OIDC sign-out.",
+      'Shared playlists, coming from Lidarr, read-only library folders, one music queue across your devices, and no more rescans every time something reads a file.',
+      'Use a file I have: link a file you already own to a wanted song, checked by its fingerprint first. Switching an album to another edition can retag its files, with a preview and undo.',
+      "ALAC, AIFF, WMA and other songs a browser can't decode now play, converted once and kept, and bilingual lyrics show the translation under each line.",
+      "A fuller Requests page: who asked, who approved, quality profile, library, seasons, source, sorting, filters and each request's history (#2416).",
+      'Watched bars and checks on movie, episode and YouTube cards across Home.',
+      "Fixes across #2387 to #2453, one writer for your music files (#2449), EPs and compilations that keep their album (#2451), season packs with a site in the title tag (#2450), the Update yt-dlp button on installs built with uv (#2452), torrent and usenet clients whose type was never saved (#2453), episodes wished from the player with their show poster and the player showing what is already wanted, a Top 10 and top rated rows weighed by votes, playlist covers in the app, a show your media server split in two counted as one, no explicit album art on mix covers for kids, Whisper lyrics (#2427), unowned songs in music apps (#2422 to #2425), release dates players can read (#2426), including download clients per library (#2336), AcoustID keys (#2390, #2404, #2411), Feishin's jukebox error (#2412), WAV and AIFF in the browser (#2417), Deezer export (#2419), whole Tidal albums (#2443), a fairer lossless check (#2444), Whisper lyrics that hear singing and use the GPU (#2442, #2448), mirrored playlists that refresh daily (#2308), last played, faster first loads, shorter database locks, the music app play queue (#2421), Deezer placeholder artists (#2420) and one decision for artist credits (#2153, #2372).",
     ],
     items: [
       {
-        title: 'Live TV and DVR',
-        desc: 'Discover HDHomeRun tuners or connect M3U/IPTV playlists and XMLTV guides. Streams share one tuner over HLS with a timeshift buffer, and DVR rules record straight into your TV or movie library.',
-        anchor: 'shell.open-player',
+        title: 'Light mode and themes',
+        icon: 'spark',
+        desc: 'Light, dim, dark, OLED and twelve more, from Nord and Catppuccin to Synthwave and Game Boy, on every page and in the player, picked per profile. Dark stays the default and looks exactly as it did.',
+        page: 'dashboard',
       },
       {
-        title: 'GPU transcoding, Trickplay and skip intro',
-        desc: 'Transcodes on the GPU you actually have with CPU fallback, switches HLS quality on the fly with HDR tonemapping, shows Trickplay previews while you scrub, and skips intros, recaps and credits your way.',
-      },
-      {
-        title: 'AI subtitles, auto-sync and translation',
-        desc: 'Generate missing subtitles locally with Whisper, auto-align drifted .srt files with a preview first, and translate subtitle tracks into another language.',
-      },
-      {
-        title: 'Sonic Radio, Sweet Fades and ReplayGain',
-        desc: 'Tracks analyze waveforms, BPM, Camelot key and transitions for Sonic Radio and Sonic Adventure, with ReplayGain levelling everywhere. Holiday music waits for its season (#2332).',
-      },
-      {
-        title: 'Reactions while you watch',
-        desc: "React at a moment with 18 animated emoji. Other people's reactions float up when you reach their moment, and the busy moments show as a ridge on the seek bar. Everyone's, only yours, or off.",
-        anchor: 'shell.open-player',
-      },
-      {
-        title: 'Send to',
-        desc: 'Send anyone on the server a title, or one moment in it, with a note and a reaction. It lands in their notifications and on Home under Sent to you, opens at the moment, and they can answer back.',
-        anchor: 'shell.open-player',
-      },
-      {
-        title: 'Plex-style title pages and Play version',
-        desc: 'Movie and show pages with scores, reviews and extras, missing episodes told from unaired ones, every copy of a title to pick from, and the panel under the picture while a video plays.',
-        anchor: 'shell.open-player',
-      },
-      {
-        title: 'A Guest profile and Play on',
-        desc: 'A built-in Guest watches and listens and keeps nothing. Play on lets your phone drive the TV app: play, pause, seek, add to up next, or bring it back to the phone.',
+        title: 'Smart background work',
+        icon: 'pulse',
+        desc: 'Song analysis, loudness, intros and credits, and preview thumbnails run when the server is quiet and step aside while someone watches. Settings shows what runs, live.',
         page: 'settings',
       },
       {
-        title: 'SoulSync Player App 0.6.0',
-        desc: 'Picture in picture, now playing and continue watching widgets, Android Auto, Play on, skip intro, a sleep timer, voice search, reactions and Send to, on Android and Shield TV. Download at github.com/Nezreka/soulsync-mobile-app/releases/latest.',
+        title: 'Auto quality',
+        icon: 'film',
+        desc: 'The player picks the copy and quality for your screen and connection and steps down when it stalls. You decide whether 4K is ever converted.',
+        anchor: 'shell.open-player',
+      },
+      {
+        title: 'One place for downloads',
+        icon: 'sliders',
+        desc: 'Downloads settings are Sources, Clients, Indexers, Library Downloads, Policies and Filtering, with a client and folder per library. Nothing was lost, it moved (#2415).',
         page: 'settings',
       },
       {
-        title: 'Playlists that keep their order',
-        desc: 'Your order reaches the media server (#2374), personalized playlists can rotate (#2351), Apple Music mirrors match by ID (#2377), and an admin can run the pipeline for every profile (#2378).',
+        title: 'Ratings and reviews',
+        icon: 'star',
+        desc: 'Half stars and reviews on movies, shows, episodes, albums, songs and audiobooks, shared with your server. Rate sits beside Watchlist, title pages show the server score and how the stars fall, and your ratings shape your music taste.',
+        anchor: 'shell.open-player',
+      },
+      {
+        title: 'Resume or Start over',
+        icon: 'refresh',
+        desc: 'A title you are partway through offers Resume and Start over side by side. Start over keeps your old spot until you have really moved on, and a profile setting can ask every time.',
+        anchor: 'shell.open-player',
+      },
+      {
+        title: 'YouTube that plays on',
+        icon: 'play',
+        desc: "YouTube cards show how far you got, videos and whole channels can be marked watched, and a finished video plays on into the channel's next one.",
+      },
+      {
+        title: 'Person pages, collections and Report issue',
+        icon: 'user',
+        desc: 'Person pages show everything about someone, each collection can be its own Home row or Guide channel, and any title page can report an issue with the copy it is about.',
+        anchor: 'shell.open-player',
+      },
+      {
+        title: 'Discover, Charts and News',
+        icon: 'chart',
+        desc: "One row up top: your country's most played with how each moved, music news matched to your artists, and concerts near you by artists you watch, own or play.",
+        page: 'discover',
+      },
+      {
+        title: 'Further out, blocked genres and mix recipes',
+        icon: 'compass',
+        desc: 'Artists one step past your recommendations, genres you never want recommended, and mix recipes with deep cuts, new releases, charts and a set day and hour.',
+        page: 'discover',
+      },
+      {
+        title: 'Remote access behind CGNAT',
+        icon: 'globe',
+        desc: "A redesigned Settings > Devices says in one line whether your devices can reach this server from outside, and if not why and what to do, with guided Tailscale and Cloudflare Tunnel setup. The app now works remotely without waiting on Let's Encrypt.",
+        page: 'settings',
+      },
+      {
+        title: 'One-file backups, Tasks and Problems',
+        icon: 'archive',
+        desc: 'Back up the whole server to one file and restore it with every file checked, see every background worker in Settings > System > Tasks, and find grouped warnings in Help > Problems.',
+        page: 'settings',
+      },
+      {
+        title: "Confirm it's you and your own API keys",
+        icon: 'shield',
+        desc: 'Sensitive changes ask for your password or PIN once every 15 minutes, each profile can make its own API keys, and auth proxy and OIDC sign-in grow up.',
+        page: 'settings',
+      },
+      {
+        title: 'Shared playlists and library tools',
+        icon: 'list',
+        desc: 'Share a playlist with other profiles, skip counting plays from a sleep playlist, bring in a Lidarr setup, keep folders read-only, and revert a cover to its original.',
         page: 'library',
       },
       {
-        title: 'Multiple download clients and smarter grabs',
-        desc: 'Several qBittorrent, SABnzbd, NZBGet, Transmission or Deluge instances routed per library (#2336), whole-album upgrades, hybrid priority (#2330), and grab season that tries a pack (#2368).',
+        title: 'Use a file I have, and edition retags',
+        icon: 'tag',
+        desc: 'Link a file you already have to a wanted or missing song, checked by its fingerprint before anything moves. Switching an album to another edition shows the tag changes per file, writes them, and can be undone.',
+        page: 'library',
+      },
+      {
+        title: 'Sonic Adventure and radio from any song',
+        icon: 'music',
+        desc: 'Pick where to end and the player app plays the way there, song by song, from the sound of your music. A song the analysis has not reached yet is analysed on the spot, so a radio or a journey starts from any song.',
+        anchor: 'shell.open-player',
+      },
+      {
+        title: 'Tags where every player reads them',
+        icon: 'sliders',
+        desc: 'Composer, grouping, key, compilation and the other credits go into the standard tags, and repair jobs fix the library while Re-tag writes the files, so hand-tagged files and locked albums are respected (#2449). Lyrics from Whisper can transcribe just the vocals.',
+        page: 'library',
+      },
+      {
+        title: 'Every song plays in the browser',
+        icon: 'music',
+        desc: "ALAC, AIFF, WMA and other files a browser can't decode are converted once and kept, so seeking works and the next play starts at once. Bilingual lyrics show the translation under each line.",
+        anchor: 'shell.open-player',
+      },
+      {
+        title: 'Download pacing per source',
+        icon: 'pulse',
+        desc: 'Give Qobuz, Tidal, Deezer or another streaming source a cooldown between song starts (off by default). In hybrid mode the next source takes over while one cools, and a song only that source has waits in line and starts by itself.',
         page: 'settings',
       },
       {
-        title: 'Setup and fixes',
-        desc: 'A gated remote access port, pairing without connect.ssync.net, folder checks that name file owners, re-tag findings that close (#2381, #2383), the cleaner keeping hand-picked songs (#2382), and big-library speedups.',
+        title: 'A fuller Requests page',
+        icon: 'inbox',
+        desc: 'Each request shows who asked and when, who approved or last changed it, its quality profile, library, seasons and source, with sorting, filters and a history of what happened to it (#2416).',
+        page: 'requests',
+      },
+      {
+        title: 'Watched bars on Home',
+        icon: 'film',
+        desc: 'Movie, episode and YouTube cards on Home and every row show how far you got, and a check once watched. A rewatch shows the bar.',
+        anchor: 'shell.open-player',
+      },
+      {
+        title: 'Fixes',
+        icon: 'wrench',
+        desc: "Download clients per library (#2336), AcoustID keys (#2390, #2404, #2411), Feishin's jukebox error (#2412), WAV and AIFF in the browser (#2417), season buttons on phones (#2418), Deezer playlist export (#2419), the music app play queue (#2421), Deezer placeholder artists (#2420), artist credits that get one decision (#2372), last played that stays put, faster first loads, shorter database locks, private torrents downloaded whole, Whisper lyrics that hear singing (#2448), whole Tidal albums (#2443), a fairer lossless check (#2444), manual wishlist runs that check your library (#2445), and settings cleanups across #2387 to #2448.",
         page: 'library',
       },
     ],
     earlier: {
-      desc: '3.7.0 brought the built-in player, player setup, custom libraries, per-profile rows, SoulSync Standalone, Backups repair, Note Sonar and the Android/TV app.',
-      version: '3.7.0',
+      desc: '3.7.1 brought Live TV and DVR, GPU transcoding, AI subtitles, Sonic Radio, reactions and Send to, Plex-style title pages and the Player App 0.6.2.',
+      version: '3.7.1',
       summary:
-        'SoulSync got its built-in player, custom libraries, per-profile row layouts, watch parties, SoulSync Standalone video scanning, database repair and the Android/TV companion app.',
+        'SoulSync tuned Live TV with DVR rules, transcoded on your GPU with HLS quality switching, wrote AI subtitles, analyzed music for Sonic Radio, and gained reactions, Send to, Plex-style title pages and the Player App 0.6.2.',
     },
   },
 ];
@@ -193,35 +271,6 @@ export function buildVersionFromPage(): string | null {
   return /^v?\d/.test(text) ? text.replace(/^v/i, '') : null;
 }
 
-// ── the version modal's sections ────────────────────────────────────────
-
-/** "Settings in React, ..." → "3.6.7: settings in React, ..." (the modal's style) */
-export function modalTitle(release: Release): string {
-  const h = release.headline;
-  return `${release.version}: ${h.charAt(0).toLowerCase()}${h.slice(1)}`;
-}
-
-export function modalSections(build?: string | null): ModalSection[] {
-  const release = currentRelease(build);
-  if (!release) return [];
-  const sections: ModalSection[] = [
-    {
-      title: modalTitle(release),
-      description: release.summary,
-      features: [...release.features],
-      ...(release.usage_note ? { usage_note: release.usage_note } : {}),
-    },
-  ];
-  if (release.earlier) {
-    sections.push({
-      title: `Earlier in ${release.earlier.version}`,
-      description: release.earlier.summary,
-      features: [],
-    });
-  }
-  return sections;
-}
-
 // ── the window bridge ───────────────────────────────────────────────────
 
 export const RELEASE_NOTES_READY = 'ss:release-notes-ready';
@@ -230,8 +279,6 @@ export interface ReleaseNotesBridge {
   releases: Release[];
   /** the newest release at or below the build (the button's version when omitted) */
   latestVersion: (build?: string | null) => string | null;
-  /** the version modal's sections */
-  modalSections: (build?: string | null) => ModalSection[];
 }
 
 declare global {
@@ -246,7 +293,6 @@ export function installReleaseNotes(): void {
   window.SoulSyncReleaseNotes = {
     releases: RELEASES,
     latestVersion: (b) => currentRelease(build(b))?.version ?? null,
-    modalSections: (b) => modalSections(build(b)),
   };
   window.dispatchEvent(new CustomEvent(RELEASE_NOTES_READY));
 }

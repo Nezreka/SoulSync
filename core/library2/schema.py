@@ -101,6 +101,7 @@ CREATE TABLE IF NOT EXISTS lib2_albums (
     filed_release TEXT NOT NULL DEFAULT '{}',         -- how the last download filed it ($albumtype inputs); reorganize reuses it
     release_date TEXT,
     year INTEGER,
+    original_release_date TEXT,                       -- when the release first came out (#2053), the Album Release Year healer's
     spotify_id TEXT,
     musicbrainz_id TEXT,                              -- MB *release* id, same namespace as lib2_release_editions.musicbrainz_id
     musicbrainz_release_group_id TEXT,                -- MB *release group*: the level several pressings share (core/library2/mb_reconcile.py)
@@ -170,6 +171,7 @@ CREATE TABLE IF NOT EXISTS lib2_tracks (
     explicit INTEGER,
     genius_lyrics TEXT,
     copyright TEXT,
+    original_release_date TEXT,                       -- a song's own first release on a compilation (#2053)
     play_count INTEGER NOT NULL DEFAULT 0,
     last_played TIMESTAMP,
     stable_id TEXT,                                   -- provider-less identity (audit P1-12); minted once, survives reset+reimport
@@ -301,6 +303,8 @@ _INDEXES = (
     "CREATE INDEX IF NOT EXISTS idx_lib2_albums_type ON lib2_albums(album_type)",
     "CREATE INDEX IF NOT EXISTS idx_lib2_albums_legacy ON lib2_albums(legacy_album_id)",
     "CREATE INDEX IF NOT EXISTS idx_lib2_albums_origin ON lib2_albums(origin)",
+    # the release calendar reads a window of days (core/library2/release_calendar)
+    "CREATE INDEX IF NOT EXISTS idx_lib2_albums_release_date ON lib2_albums(release_date)",
     # imports on the soulsync media server look the album up by these, once
     # per track inside the import transaction (album_grouping, side_effects):
     # unindexed that was a full table scan per downloaded track
@@ -711,6 +715,13 @@ _ADDED_COLUMNS = (
     # trg_lib2_mirror_outbox_key; see _ensure_mirror_outbox_keys.
     ("lib2_mirror_outbox", "entity_key",
      "ALTER TABLE lib2_mirror_outbox ADD COLUMN entity_key TEXT"),
+    # #2053: when a release, and a song on a compilation, first came out.
+    # The Album Release Year healer stores it, Re-tag projects it into the
+    # ORIGINALDATE / ORIGINALYEAR tags. A provider refresh never writes it.
+    ("lib2_albums", "original_release_date",
+     "ALTER TABLE lib2_albums ADD COLUMN original_release_date TEXT"),
+    ("lib2_tracks", "original_release_date",
+     "ALTER TABLE lib2_tracks ADD COLUMN original_release_date TEXT"),
 )
 
 
@@ -1177,22 +1188,23 @@ def _backfill_artist_name_keys(cursor: Any) -> int:
     ``name_key IS NULL``, which the index answers as a seek, so it costs
     nothing once the library is keyed.
     """
-    from core.library2.importer import NAME_FOLD_CHARS, NAME_FOLD_VERSION, normalize_name
+    from core.text.normalize import NAME_FOLD_VERSION
+    from core.text.normalize import artist_name_key as normalize_name
 
     rows = cursor.execute(
         "SELECT id, name FROM lib2_artists WHERE name_key IS NULL"
     ).fetchall()
     updates = [(normalize_name(row[1]), row[0]) for row in rows if row[1]]
-    # #2321: keys made before the fold still hold the hyphen or ordinal sign
-    # as typed. re-keyed once per fold version, so the scan is not every start
+    # keys made by an older version of the key (#2321: the fold; v2: comma
+    # spacing) are re-keyed once per version. every keyed row is read, so
+    # whatever the key's last change was, no stored key is left behind
     cursor.execute("CREATE TABLE IF NOT EXISTS _lib2_name_key_fold "
                    "(version INTEGER PRIMARY KEY, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
     if cursor.execute("SELECT 1 FROM _lib2_name_key_fold WHERE version=?",
                       (NAME_FOLD_VERSION,)).fetchone() is None:
-        glob = "*[" + NAME_FOLD_CHARS + "]*"
         for row in cursor.execute(
                 "SELECT id, name, name_key FROM lib2_artists "
-                "WHERE name_key IS NOT NULL AND name GLOB ?", (glob,)).fetchall():
+                "WHERE name_key IS NOT NULL AND name IS NOT NULL").fetchall():
             key = normalize_name(row[1])
             if key != row[2]:
                 updates.append((key, row[0]))

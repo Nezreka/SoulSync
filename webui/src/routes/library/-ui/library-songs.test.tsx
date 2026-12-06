@@ -342,6 +342,61 @@ describe('best in class: playing', () => {
     delete window.playTrackList;
   });
 
+  it('Shuffle with nothing filtered draws from the whole library, not the first 500', async () => {
+    songs = THREE;
+    const playTrackList = vi.fn(async () => ({}));
+    window.playTrackList = playTrackList as never;
+    renderPage('/library?section=songs');
+    await screen.findByText('You Proof');
+    fireEvent.click(screen.getByText('Shuffle'));
+    await waitFor(() => expect(playTrackList).toHaveBeenCalled());
+    const last = songCalls().at(-1)!.url;
+    expect(last).toContain('/api/library/v2/songs/shuffle');
+    expect(new URL(last, 'http://x').searchParams.get('count')).toBe('500');
+    delete window.playTrackList;
+  });
+
+  it('Shuffle on a filtered view shuffles what the filter shows', async () => {
+    songs = THREE;
+    const playTrackList = vi.fn(async () => ({}));
+    window.playTrackList = playTrackList as never;
+    renderPage('/library?section=songs&dupes=true');
+    await screen.findByText('You Proof');
+    fireEvent.click(screen.getByText('Shuffle'));
+    await waitFor(() => expect(playTrackList).toHaveBeenCalled());
+    expect(songCalls().at(-1)!.url).not.toContain('/songs/shuffle');
+    expect(lastSongsParams().get('dupes')).toBe('1');
+    expect(lastSongsParams().get('limit')).toBe('500');
+    delete window.playTrackList;
+  });
+
+  it('numbered pages: a click on one opens that page', async () => {
+    songs = THREE;
+    songTotal = 75 * 12;
+    renderPage('/library?section=songs&page=6');
+    await screen.findByText('You Proof');
+    const nav = await screen.findByRole('navigation', { name: 'Pages' });
+    const labels = within(nav)
+      .getAllByRole('button')
+      .map((b) => b.getAttribute('aria-label'));
+    expect(labels).toEqual([
+      'Previous page',
+      'Page 1',
+      'Page 4',
+      'Page 5',
+      'Page 6',
+      'Page 7',
+      'Page 8',
+      'Page 12',
+      'Next page',
+    ]);
+    expect(within(nav).getByRole('button', { name: 'Page 6' }).getAttribute('aria-current')).toBe(
+      'page',
+    );
+    fireEvent.click(within(nav).getByRole('button', { name: 'Page 12' }));
+    await waitFor(() => expect(lastSongsParams().get('page')).toBe('12'));
+  });
+
   it('the playing song wears moving bars, still ones when paused', async () => {
     songs = THREE;
     renderPage('/library?section=songs');

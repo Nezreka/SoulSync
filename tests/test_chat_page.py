@@ -161,7 +161,8 @@ class TestChatModalStandard:
         block = css[css.index(".chat-settings-overlay {"):css.index(".chat-input--area")]
         assert "#1db954" not in block                  # the green is gone
         assert "var(--accent-rgb)" in block            # themeable accent chrome
-        assert "linear-gradient(135deg, #1a1a1a" in block   # the standard card
+        # the standard card, as the theme token for #1a1a1a (26,26,26 in dark)
+        assert "linear-gradient(135deg, rgb(var(--n26-rgb)" in block
 
     def test_browse_failure_offers_retry(self):
         assert "data-chat-browse-retry" in _CHAT_JS

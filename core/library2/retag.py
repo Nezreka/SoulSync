@@ -8,6 +8,14 @@ instead of the legacy library.
 Cover embedding uses the lib2 artwork cache (media-server-independent, already
 resolved from the files' own embedded art or providers) instead of a
 ``thumb_url`` download.
+
+Re-tag is the projection writer for tags (docs/library-v2-data-flow.md): the
+one place a library file's tags are written from the catalogue. Jobs hand it
+files through ``write_approved`` (an approved finding) or
+``RepairWorker.request_projection`` (a live run); the few writers left
+outside it are listed in that doc under "Existing migration boundary". It
+never repairs the catalogue itself: a wrong value is a healer's to fix, then
+Re-tag writes it.
 """
 
 from __future__ import annotations
@@ -59,6 +67,16 @@ def retag_options(options=None) -> Dict[str, Any]:
         if not isinstance(raw['fields'], (list, tuple, set)):
             raise ValueError('Retag fields must be a list')
         result['fields'] = list(raw['fields'])
+    if raw.get('approved') is True:
+        # a finding the user approved: its ReplayGain goes over the file's
+        # own. the #800 guard holds here too: a finding shows only what
+        # ``stored_differences`` calls a change, never a placeholder over a
+        # real file value, so the write may not do more than that
+        result['approved'] = True
+    if raw.get('clear'):
+        # identity tags the catalogue holds no value for any more: an approved
+        # finding takes them out of the file (MBID Mismatch)
+        result['clear'] = [str(tag) for tag in raw['clear']]
     return result
 
 
@@ -68,7 +86,8 @@ _POLICY_DATA_KEYS = {
     'track_number': 'track_number', 'disc_number': 'disc_number',
     'total_tracks': 'track_count', 'total_discs': 'total_discs',
     'bpm': 'bpm', 'style': 'style', 'mood': 'mood', 'copyright': 'copyright',
-    'isrc': 'isrc', 'lyrics': 'lyrics',
+    'isrc': 'isrc', 'lyrics': 'lyrics', 'artists': 'artists_list',
+    'original_date': 'original_date',
 }
 
 
@@ -134,33 +153,15 @@ def scan_finding_options(details: Dict[str, Any], *, fill_only: bool = False) ->
     return retag_options({'fields': fields, 'cover_art': 'fill_missing', 'lyrics': 'skip'})
 
 
-def keeps_various_artists(file_value: Any, db_data: Dict[str, Any]) -> bool:
-    """the file says Various Artists and the library files the track under its
-    own performer: a compilation the old wishlist add split over its
-    performers. the file is right, so it is never offered the performer."""
-    from core.imports.compilation import is_various_artists_name
-    album_artist = db_data.get('artist_name')
-    if not is_various_artists_name(file_value) or not album_artist:
-        return False
-    if is_various_artists_name(album_artist):
-        return False
-    try:
-        from core.tag_writer import _artist_name_set
-        return bool(_artist_name_set(album_artist)
-                    & _artist_name_set(db_data.get('track_artist') or ''))
-    except Exception:  # noqa: BLE001 - unsure: the file keeps its tag
-        return True
-
-
 def _policy_diff(file_tags, db_data, options):
     from core.tag_writer import build_tag_diff
     selected = options.get('fields')
     diff = build_tag_diff(file_tags, db_data)
     for item in diff:
         key = item['file_key']
-        if key == 'album_artist' and keeps_various_artists(item.get('file_value'), db_data):
-            item['changed'] = False
-        elif selected is not None and key not in selected and _POLICY_DATA_KEYS.get(key) not in selected:
+        # the ARTISTS list belongs to the artist field
+        chosen = 'artist' if key == 'artists' else key
+        if selected is not None and chosen not in selected and _POLICY_DATA_KEYS.get(chosen) not in selected:
             item['changed'] = False
         elif key == 'cover_art':
             item['changed'] = (options['cover_art'] != 'skip' and bool(db_data.get('thumb_url'))
@@ -277,8 +278,9 @@ def _track_rows(conn, track_ids: List[int]) -> List[Any]:
     return conn.execute(
         f"""SELECT t.id, t.title, t.duration, t.track_number, t.disc_number,
                    t.spotify_id, t.musicbrainz_id, t.album_id, t.bpm, t.isrc, t.style, t.mood, t.copyright, t.genius_lyrics, t.external_ids,
-                   t.track_artist AS own_artist,
+                   t.track_artist AS own_artist, t.original_release_date AS track_original_date,
                    al.title AS album_title, al.album_type, al.year, al.release_date, al.genres,
+                   al.original_release_date AS album_original_date,
                    al.expected_track_count, al.track_count,
                    al.image_url AS album_image_url,
                    al.primary_artist_id AS album_artist_id,
@@ -425,7 +427,8 @@ def _apply_overrides(conn, row: Any, data: Dict[str, Any]) -> Dict[str, str]:
     return manual
 
 
-def _performers(artists: List[str], album_artist: Any, own_artist: Any) -> List[str]:
+def _performers(artists: List[str], album_artist: Any, own_artist: Any,
+                source_album_artist: Any = None) -> List[str]:
     """the credits that belong in the ARTIST tag.
 
     the upgrade import credits every track to its album artist as well as to
@@ -439,6 +442,11 @@ def _performers(artists: List[str], album_artist: Any, own_artist: Any) -> List[
         return artists
     try:
         from core.tag_writer import _artist_name_set
+        # Membership comes from the catalogue's source credit; a manual
+        # display-name override must not turn the album performer into an
+        # unrelated curator and remove them from ARTIST/ARTISTS.
+        if source_album_artist and _artist_name_set(source_album_artist) & _artist_name_set(own_artist):
+            return artists
         album_names = _artist_name_set(album_artist)
         if not album_names or album_names & _artist_name_set(own_artist):
             return artists
@@ -476,7 +484,7 @@ def _db_data_for_row(conn, row: Any) -> Dict[str, Any]:
     album_artist_name = effective_artist_name(
         conn, row["album_artist_id"], row["album_artist_name"])
     own_artist = row["own_artist"] if "own_artist" in row.keys() else None
-    artists = _performers(artists, album_artist_name, own_artist)
+    artists = _performers(artists, album_artist_name, own_artist, row['album_artist_name'])
     track_artist = _artist_joiner().join(artists) if artists else (album_artist_name or "")
     data: Dict[str, Any] = {
         "title": row["title"],
@@ -496,6 +504,18 @@ def _db_data_for_row(conn, row: Any) -> Dict[str, Any]:
         "isrc": row["isrc"],
         "track_count": row["expected_track_count"] or row["track_count"],
     }
+    keys = row.keys()
+    # a song's own first release; the album's, unless the album is a
+    # compilation: its first release is no song's (#2053)
+    original = ((row["track_original_date"] if "track_original_date" in keys else None)
+                or (row["album_original_date"] if "album_original_date" in keys
+                    and str(row["album_type"] or "").lower() != "compilation" else None))
+    if original:
+        # #2053: when the song (on a compilation) or the release first came
+        # out, the ORIGINALDATE tag, as the import writes it when enabled
+        from core.metadata.common import get_config_manager
+        if get_config_manager().get("musicbrainz.tags.original_date", True) is not False:
+            data["original_date"] = _date_only(original)
     from core.library2.validation import edition_reference
     edition_reference(conn, row['id'], data)
     # Explicit user overrides still win over the edition's catalogue values.
@@ -935,8 +955,11 @@ def _change_record(file, diff, written, before, after, cover):
             new = written[key]
         if isinstance(new, (list, tuple)):
             new = ', '.join(str(v) for v in new)
-        rows.append({'key': key, 'label': item.get('field') or key,
-                     'before': item.get('file_value') or '', 'after': str(new)})
+        row = {'key': key, 'label': item.get('field') or key,
+               'before': item.get('file_value') or '', 'after': str(new)}
+        if key == 'artists':
+            row['before_values'] = before.get(key) or None
+        rows.append(row)
     return {'file_id': file['id'], 'path': file['path'], 'fields': rows,
             'cover': ('replaced' if before.get('has_cover_art') else 'added') if cover else None}
 
@@ -947,6 +970,7 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
     """Policy adapter around effective metadata, diff and the partial writer."""
     from core.library2.paths import resolve_lib2_path
     from core.library2.tag_cache import read_tag_snapshot
+    from core.metadata.common import get_file_lock
     from core.tag_writer import write_tag_fields, write_tags_to_file, build_tag_diff, _multi_artist_write_enabled
     from core.repair_jobs.base import hand_tagged_path_keys, is_hand_tagged_path
     stats = {'written': 0, 'skipped': 0, 'failed': 0, 'errors': []}
@@ -955,6 +979,16 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
     changes = stats.setdefault('changes', []) if record_changes else None
     selected = set(file_ids) if file_ids is not None else None
     covers = {}
+    # #2408: with "Apply ReplayGain tags" on, a file the loudness check
+    # measured gets that ReplayGain too, never over what the file has. a
+    # write the user approved for ReplayGain (a ReplayGain Filler finding)
+    # writes the stored measurement whatever the switch says, over the
+    # file's own: that is what the finding offered
+    from core.library2 import loudness_worker as loud
+    from core.metadata.common import get_config_manager
+    approved_rg = bool(policy.get('approved')) and 'replaygain' in (policy.get('fields') or ())
+    fill_replaygain = approved_rg or loud.writes_on(get_config_manager())
+    rg_keys = None
     from core.library2 import locks
     with closing(database._get_connection()) as conn:
         rows = track_contexts(conn, track_ids, lyrics=policy['lyrics'] == 'fetch')
@@ -995,79 +1029,93 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                         keys = hand_tagged_path_keys(database)
                         if is_hand_tagged_path(file['path'], keys) or is_hand_tagged_path(path, keys):
                             stats['skipped'] += 1
+                            # counted apart, like a lock: a caller can say why
+                            stats['hand_tagged'] = stats.get('hand_tagged', 0) + 1
                             continue
-                    tags = read_tag_snapshot(path)
-                    if tags.get('error') and not legacy:
-                        raise ValueError(tags['error'])
-                    legacy_diff = build_tag_diff(tags, data) if legacy else []
-                    legacy_changed = bool(tags.get('error')) or any(item.get('changed') for item in legacy_diff)
-                    cover = None
-                    # #2046: tags open, artwork locked: the tags are written,
-                    # the cover in the file stays the one that was reviewed
-                    art_open = not (held and locks.blocks(
-                        'album', row['album_id'], 'artwork', 'Cover embed', known=held))
-                    if (art_open and policy['cover_art'] != 'skip' and
-                            ('fields' not in policy or 'cover_art' in policy['fields']) and
-                            (policy['cover_art'] == 'replace' or not tags.get('has_cover_art')
-                             or (legacy and (legacy_changed or index > 0)))):
-                        if row['album_id'] not in covers:
-                            # replace asks the user's cover sources first (3.6.1)
-                            covers[row['album_id']] = (
-                                (policy['cover_art'] == 'replace' and not legacy
-                                 and _preferred_cover_data(database, row['album_id'], data))
-                                or _album_cover_data(database, row['album_id']))
-                        cover = covers[row['album_id']]
-                    diff_data = {**data, 'thumb_url': 'resolved' if cover else None}
-                    if legacy:
-                        if not legacy_changed and not cover and index == 0:
+                    # Reorganize's mover holds the same lock: a move of this
+                    # file finishes first, or waits until the write is done
+                    with get_file_lock(path):
+                        if not os.path.exists(path):
+                            raise ValueError(f"File moved while it was being tagged: {file['path']}")
+                        rg_written = False
+                        if fill_replaygain:
+                            if rg_keys is None:
+                                rg_keys = hand_tagged_path_keys(database)
+                            rg_written = loud.write_stored(database, file['id'], row['id'], file['path'],
+                                                           local=path, keys=rg_keys, replace=approved_rg)
+                            stats['replaygain'] = stats.get('replaygain', 0) + int(rg_written)
+                        tags = read_tag_snapshot(path)
+                        if tags.get('error') and not legacy:
+                            raise ValueError(tags['error'])
+                        legacy_diff = build_tag_diff(tags, data) if legacy else []
+                        legacy_changed = bool(tags.get('error')) or any(item.get('changed') for item in legacy_diff)
+                        cover = None
+                        # #2046: tags open, artwork locked: the tags are written,
+                        # the cover in the file stays the one that was reviewed
+                        art_open = not (held and locks.blocks(
+                            'album', row['album_id'], 'artwork', 'Cover embed', known=held))
+                        if (art_open and policy['cover_art'] != 'skip' and
+                                ('fields' not in policy or 'cover_art' in policy['fields']) and
+                                (policy['cover_art'] == 'replace' or not tags.get('has_cover_art')
+                                 or (legacy and (legacy_changed or index > 0)))):
+                            if row['album_id'] not in covers:
+                                # replace asks the user's cover sources first (3.6.1)
+                                covers[row['album_id']] = (
+                                    (policy['cover_art'] == 'replace' and not legacy
+                                     and _preferred_cover_data(database, row['album_id'], data))
+                                    or _album_cover_data(database, row['album_id']))
+                            cover = covers[row['album_id']]
+                        diff_data = {**data, 'thumb_url': 'resolved' if cover else None}
+                        if legacy:
+                            if not legacy_changed and not cover and index == 0:
+                                _persist_file_tags(database, file['id'], tags)
+                                stats['written' if rg_written else 'skipped'] += 1
+                                continue
+                            result = write_tags_to_file(path, data, embed_cover=bool(cover), cover_data=cover)
+                            if result.get('success'):
+                                stats['written'] += 1
+                                after = read_tag_snapshot(path)
+                                if changes is not None:
+                                    changes.append(_change_record(
+                                        file, legacy_diff,
+                                        {i['file_key']: i.get('db_value') for i in legacy_diff if i.get('changed')},
+                                        tags, after, cover))
+                                _persist_file_tags(database, file['id'], after)
+                            else:
+                                stats['failed'] += 1
+                                stats['errors'].append({'track_id': row['id'], 'file_id': file['id'], 'error': result.get('error') or 'Tag write failed'})
+                            continue
+                        diff = _policy_diff(tags, diff_data, policy)
+                        from core.metadata.source import known_source_id_tags
+                        sources = known_source_id_tags(data) if data.get('known_source_ids') else {}
+                        fields = {}
+                        for item in diff:
+                            key = item['file_key']
+                            if not item.get('changed') or key == 'cover_art':
+                                continue
+                            value = sources.get(key) if key in sources else data.get(_POLICY_DATA_KEYS.get(key, key))
+                            if key == 'year':
+                                value = data.get('release_date') or value
+                            if key == 'artist':
+                                value = value or data.get('artist_name')
+                            if value is not None:
+                                fields[key] = value
+                        clear = [tag for tag in policy.get('clear') or ()
+                                 if tag not in sources and (tags.get('source_ids') or {}).get(tag)]
+                        if not fields and not cover and not clear:
                             _persist_file_tags(database, file['id'], tags)
-                            stats['skipped'] += 1
+                            stats['written' if rg_written else 'skipped'] += 1
                             continue
-                        result = write_tags_to_file(path, data, embed_cover=bool(cover), cover_data=cover)
-                        if result.get('success'):
-                            stats['written'] += 1
-                            after = read_tag_snapshot(path)
-                            if changes is not None:
-                                changes.append(_change_record(
-                                    file, legacy_diff,
-                                    {i['file_key']: i.get('db_value') for i in legacy_diff if i.get('changed')},
-                                    tags, after, cover))
-                            _persist_file_tags(database, file['id'], after)
-                        else:
+                        result = write_tag_fields(path, fields, cover_data=cover, clear=clear)
+                        if not result.get('success'):
                             stats['failed'] += 1
-                            stats['errors'].append({'track_id': row['id'], 'file_id': file['id'], 'error': result.get('error') or 'Tag write failed'})
-                        continue
-                    diff = _policy_diff(tags, diff_data, policy)
-                    from core.metadata.source import known_source_id_tags
-                    sources = known_source_id_tags(data) if data.get('known_source_ids') else {}
-                    fields = {}
-                    for item in diff:
-                        key = item['file_key']
-                        if not item.get('changed') or key == 'cover_art':
+                            stats['errors'].append({'track_id': row['id'], 'file_id': file['id'], 'error': result.get('error')})
                             continue
-                        value = sources.get(key) if key in sources else data.get(_POLICY_DATA_KEYS.get(key, key))
-                        if key == 'year':
-                            value = data.get('release_date') or value
-                        if key == 'artist':
-                            value = value or data.get('artist_name')
-                        if value is not None:
-                            fields[key] = value
-                    if 'artist' in fields and data.get('artists_list') and _multi_artist_write_enabled():
-                        fields['artists'] = data['artists_list']
-                    if not fields and not cover:
-                        _persist_file_tags(database, file['id'], tags)
-                        stats['skipped'] += 1
-                        continue
-                    result = write_tag_fields(path, fields, cover_data=cover)
-                    if not result.get('success'):
-                        stats['failed'] += 1
-                        stats['errors'].append({'track_id': row['id'], 'file_id': file['id'], 'error': result.get('error')})
-                        continue
-                    stats['written'] += 1
-                    after = read_tag_snapshot(path)
-                    if changes is not None:
-                        changes.append(_change_record(file, diff, fields, tags, after, cover))
-                    _persist_file_tags(database, file['id'], after)
+                        stats['written'] += 1
+                        after = read_tag_snapshot(path)
+                        if changes is not None:
+                            changes.append(_change_record(file, diff, fields, tags, after, cover))
+                        _persist_file_tags(database, file['id'], after)
                 except Exception as exc:
                     stats['failed'] += 1
                     stats['errors'].append({'track_id': row['id'], 'file_id': file['id'], 'error': str(exc)})
@@ -1117,7 +1165,50 @@ def write_tags(database, track_ids: List[int], *, embed_cover: bool = True,
                               record_changes=record_changes)
 
 
+def write_approved(database, track_ids: List[int], fields: List[str], *,
+                   file_ids=None, cover: bool = False, clear=()) -> Dict[str, Any]:
+    """the file write a finding the user approved asks for: exactly
+    ``fields``, the catalogue's effective values (overrides win), through
+    this writer's own rules (hand-tagged files, album locks, the library path
+    resolver). a healer calls this instead of a tag codec of its own when the
+    user said the file changes now; a heal nobody asked about goes through
+    ``RepairWorker.request_projection`` and this job's own settings.
+    ``cover`` embeds the album's cover where the file has none. ``clear``
+    names identity tags (``MUSICBRAINZ_RECORDING_ID``) to take out of the
+    file where the catalogue no longer holds a value for them: the approved
+    half of a heal that rejected an id. ``replaygain`` among the fields
+    writes the loudness the library measured for the file, over its own.
+    With no fields only what the settings add goes in (ReplayGain with
+    "Apply ReplayGain tags" on, never over the file's own)."""
+    fields = list(fields) + (['cover_art'] if cover else [])
+    return write_tags(database, list(track_ids), embed_cover=cover, file_ids=file_ids,
+                      protect_hand_tagged=True,
+                      options={'fields': fields, 'cover_art': 'fill_missing' if cover else 'skip',
+                               'lyrics': 'skip', 'clear': list(clear), 'approved': True})
+
+
+def stored_differences(conn, track_id: int, snapshot: Dict[str, Any],
+                       fields: List[str]) -> Dict[str, Tuple[str, str]]:
+    """``{field: (file value, catalogue value)}`` for the ``fields`` in which a
+    file's STORED tag snapshot differs from the catalogue's effective values:
+    Re-tag's own comparison (``build_tag_diff``, overrides and the edition
+    reference included), without opening the file. A job that checks a few
+    fields of many files asks this instead of comparing the files with each
+    other. A field the catalogue holds no value for is no difference."""
+    from core.library2.validation import _cached_reader_tags
+    rows = _track_rows(conn, [int(track_id)])
+    if not rows or not snapshot:
+        return {}
+    data = _db_data_for_row(conn, rows[0])
+    diff = _policy_diff(_cached_reader_tags(snapshot), data,
+                        retag_options({'fields': list(fields), 'cover_art': 'skip', 'lyrics': 'skip'}))
+    return {item['file_key']: (item.get('file_value') or '', item.get('db_value') or '')
+            for item in diff if item.get('changed') and item.get('db_value')}
+
+
 __all__ = [
+    "stored_differences",
+    "write_approved",
     "tag_preview",
     "track_contexts",
     "write_tags",

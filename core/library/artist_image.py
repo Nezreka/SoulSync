@@ -328,6 +328,7 @@ def _write_new_file(folder: str, filename: str, data: bytes) -> Tuple[bool, str]
 
 
 def write_artist_artwork(folder: str, artist_name: str, mbid: str = "", *,
+                         deezer_id: str = "", fallback_photo: str = "",
                          artwork=None) -> dict:
     """poster.jpg (the artist's photo) and background.jpg (the wide art) in
     the artist folder, for plex and anything else that reads local artwork
@@ -335,7 +336,8 @@ def write_artist_artwork(folder: str, artist_name: str, mbid: str = "", *,
 
     pictures come from the same HD sources the metadata updater pushes to
     plex/jellyfin (fanart.tv, TheAudioDB, Deezer), tied to the artist by
-    MusicBrainz id. a folder that already has a photo or background (poster,
+    MusicBrainz id, then Deezer's photo by ``deezer_id`` and a Spotify
+    ``fallback_photo`` when those have none (#2393). a folder that already has a photo or background (poster,
     artist, folder, fanart, backdrop...) keeps it: nothing is overwritten.
     returns {"poster": (ok, detail), "background": (ok, detail)} for what
     was tried. ``artwork`` swaps in the artist_artwork module for tests.
@@ -352,7 +354,12 @@ def write_artist_artwork(folder: str, artist_name: str, mbid: str = "", *,
         return {}
     if artwork is None:
         from core.metadata import artist_artwork as artwork
-    found = artwork.candidates(str(artist_name).strip(), mbid=str(mbid or "").strip())
+    extra = {}
+    if str(deezer_id or "").strip():
+        extra["deezer_id"] = str(deezer_id).strip()
+    if str(fallback_photo or "").strip():
+        extra["fallback_photo"] = str(fallback_photo).strip()
+    found = artwork.candidates(str(artist_name).strip(), mbid=str(mbid or "").strip(), **extra)
     results = {}
     if need_photo:
         picked = artwork.first_that_fits(found.get("photos") or [], artwork.fits_photo)

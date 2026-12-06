@@ -36,7 +36,7 @@ describe('fetching songs ahead', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
-        const id = decodeURIComponent(url.split('/').pop()!);
+        const id = decodeURIComponent(url.split('?')[0].split('/').pop()!);
         return { ok: true, blob: async () => ({ size: sizeOf(id) }) };
       }),
     );
@@ -62,12 +62,27 @@ describe('fetching songs ahead', () => {
     expect(held.length).toBeLessThanOrEqual(2);
   });
 
-  it('nothing ahead when the browser is saving data', async () => {
+  it('songs are fetched as a browser plays them (alac comes converted)', async () => {
+    stubFetch(() => 1024);
+    setPrefetchCount(3);
+    prefetchUpcomingTracks(tracks(['now', 'conv1']), 0);
+    await settle();
+    expect(fetch).toHaveBeenCalledWith(
+      expect.stringMatching(/\/api\/player\/stream\/track\/conv1\?convert=1$/),
+      expect.anything(),
+    );
+  });
+
+  it('saving data: no bytes ahead, but the next song is still got ready', async () => {
     stubFetch(() => 1024);
     vi.stubGlobal('navigator', { userAgent: navigator.userAgent, connection: { saveData: true } });
     setPrefetchCount(3);
     prefetchUpcomingTracks(tracks(['now', 'x']), 0);
     await settle();
-    expect(fetch).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const [url, init] = vi.mocked(fetch).mock.calls[0] as [string, RequestInit];
+    expect(url).toMatch(/\/stream\/track\/x\?convert=1$/);
+    expect(init.method).toBe('HEAD');
+    expect(getCachedTrackBlobUrl('x')).toBeNull();
   });
 });

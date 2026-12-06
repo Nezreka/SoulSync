@@ -522,7 +522,7 @@ class DownloadOrchestrator:
         return await self.download(best_result.username, best_result.filename, best_result.size)
 
     async def download(self, username: str, filename: str, file_size: int = 0,
-                       *, quality_profile_id=None) -> Optional[str]:
+                       *, quality_profile_id=None, wanted_track=None) -> Optional[str]:
         """
         Download a track using the appropriate client.
 
@@ -553,8 +553,10 @@ class DownloadOrchestrator:
         # Upstream's delta ported into it: the item's profile is exposed for the
         # duration of the transfer, and torrent/usenet take it as an argument —
         # see `DownloadEngine.dispatch_download`.
+        extra = {'wanted_track': wanted_track} if wanted_track else {}
         return await self.engine.dispatch_download(
             username, filename, file_size, quality_profile_id=quality_profile_id,
+            **extra,
         )
 
     async def get_all_downloads(self) -> List[DownloadStatus]:

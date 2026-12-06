@@ -4,9 +4,9 @@
   gap: 6px;
   padding: 7px 14px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--white-a10);
-  background: var(--white-a04);
-  color: var(--white-a50);
+  border: 1px solid var(--line-a10);
+  background: var(--elev-a04);
+  color: var(--fg-a50);
   font: inherit;
   font-size: 12px;
   font-weight: 700;
@@ -20,8 +20,8 @@
 
 .reportButton:hover {
   color: var(--text-1);
-  background: var(--white-a08);
-  border-color: var(--white-a18);
+  background: var(--elev-a08);
+  border-color: var(--line-a18);
 }
 
 .reportButton:focus-visible {

@@ -1,0 +1,174 @@
+{
+  "MVNM": {
+    "frame": "MVNM",
+    "text": [
+      "movement value é ü 日本"
+    ]
+  },
+  "TALB": {
+    "frame": "TALB",
+    "text": [
+      "New Album"
+    ]
+  },
+  "TBPM": {
+    "frame": "TBPM",
+    "text": [
+      "128"
+    ]
+  },
+  "TCMP": {
+    "frame": "TCMP",
+    "text": [
+      "1"
+    ]
+  },
+  "TCOM": {
+    "frame": "TCOM",
+    "text": [
+      "composer value é ü 日本"
+    ]
+  },
+  "TCON": {
+    "frame": "TCON",
+    "text": [
+      "genre value é ü 日本"
+    ]
+  },
+  "TCOP": {
+    "frame": "TCOP",
+    "text": [
+      "copyright value é ü 日本"
+    ]
+  },
+  "TDRC": {
+    "frame": "TDRC",
+    "text": [
+      "2020"
+    ]
+  },
+  "TEXT": {
+    "frame": "TEXT",
+    "text": [
+      "lyricist value é ü 日本"
+    ]
+  },
+  "TIT1": {
+    "frame": "TIT1",
+    "text": [
+      "grouping value é ü 日本"
+    ]
+  },
+  "TIT2": {
+    "frame": "TIT2",
+    "text": [
+      "New Title"
+    ]
+  },
+  "TKEY": {
+    "frame": "TKEY",
+    "text": [
+      "key value é ü 日本"
+    ]
+  },
+  "TLAN": {
+    "frame": "TLAN",
+    "text": [
+      "language value é ü 日本"
+    ]
+  },
+  "TPE1": {
+    "frame": "TPE1",
+    "text": [
+      "New Artist"
+    ]
+  },
+  "TPE2": {
+    "frame": "TPE2",
+    "text": [
+      "New Artist"
+    ]
+  },
+  "TPE3": {
+    "frame": "TPE3",
+    "text": [
+      "conductor value é ü 日本"
+    ]
+  },
+  "TPE4": {
+    "frame": "TPE4",
+    "text": [
+      "remixer value é ü 日本"
+    ]
+  },
+  "TPUB": {
+    "frame": "TPUB",
+    "text": [
+      "label value é ü 日本"
+    ]
+  },
+  "TRCK": {
+    "frame": "TRCK",
+    "text": [
+      "1/9"
+    ]
+  },
+  "TSO2": {
+    "frame": "TSO2",
+    "text": [
+      "albumartistsort value é ü 日本"
+    ]
+  },
+  "TSOP": {
+    "frame": "TSOP",
+    "text": [
+      "artistsort value é ü 日本"
+    ]
+  },
+  "TSRC": {
+    "frame": "TSRC",
+    "text": [
+      "isrc value é ü 日本"
+    ]
+  },
+  "TXXX:Album Artists": {
+    "desc": "Album Artists",
+    "frame": "TXXX",
+    "text": [
+      "Alpha One",
+      "Beta Two"
+    ]
+  },
+  "TXXX:Artists": {
+    "desc": "Artists",
+    "frame": "TXXX",
+    "text": [
+      "Alpha One",
+      "Beta Two"
+    ]
+  },
+  "TXXX:QUALITY": {
+    "desc": "QUALITY",
+    "frame": "TXXX",
+    "text": [
+      "quality value é ü 日本"
+    ]
+  },
+  "TXXX:WORK": {
+    "desc": "WORK",
+    "frame": "TXXX",
+    "text": [
+      "work value é ü 日本"
+    ]
+  },
+  "USLT::eng": {
+    "desc": "",
+    "frame": "USLT",
+    "lang": "eng",
+    "text": "line one\nline two"
+  },
+  "__id3_version__": [
+    2,
+    4
+  ]
+}

@@ -170,6 +170,7 @@ function syncWords(ms: number) {
 }
 
 export const QUALITY_LABELS: Record<Quality, { label: string; detail: string }> = {
+  auto: { label: 'Auto', detail: 'Best for this screen and connection' },
   original: { label: 'Original', detail: 'Full quality' },
   '1080p': { label: '1080p', detail: 'Up to 8 Mbps' },
   '720p': { label: '720p', detail: 'Up to 4 Mbps' },
@@ -182,7 +183,7 @@ export function QualityMenu({ quality }: { quality: Quality }) {
       label="Quality"
       title="Quality"
       icon={<QualityIcon />}
-      badge={quality !== 'original' ? quality : undefined}
+      badge={quality !== 'original' && quality !== 'auto' ? quality : undefined}
       options={(Object.keys(QUALITY_LABELS) as Quality[]).map((q) => ({
         key: q,
         label: QUALITY_LABELS[q].label,

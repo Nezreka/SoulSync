@@ -239,6 +239,32 @@ def _file_summary(row: Dict[str, Any]) -> Dict[str, Any]:
             "bit_depth": row.get("bit_depth"), "size": row.get("size")}
 
 
+def files_read_only(files: List[Dict[str, Any]], config_manager: Any = None) -> bool:
+    """every file of the track sits in a read-only library folder
+    (``core/library/read_only.py``): it is linked where it is, never retagged
+    or moved. the stored path is tried as is, then as the resolver finds it on
+    disk (a media server's view of the same file)."""
+    from core.library import read_only
+    if not files or not read_only.roots():
+        return False
+    for f in files:
+        path = str(f.get("path") or "")
+        if read_only.is_read_only(path):
+            continue
+        try:
+            from core.library.path_resolver import resolve_library_file_path
+            resolved = resolve_library_file_path(path, config_manager=config_manager,
+                                                 allow_fuzzy=False)
+        except Exception:  # noqa: BLE001 - unresolved: judged by its stored path
+            resolved = None
+        if not (resolved and read_only.is_read_only(resolved)):
+            return False
+    return True
+
+
+READ_ONLY_REASON = "It's in a read-only folder, so it stays where it is and keeps its tags"
+
+
 def _organize_enabled(config_manager: Any) -> bool:
     if config_manager is None:
         from core.metadata.common import get_config_manager
@@ -325,12 +351,17 @@ def preview_slot_move(database: Any, source_id: int, target_id: int, *,
             "SELECT 1 FROM lib2_tracks t JOIN lib2_wanted_tracks w ON w.track_id=t.id"
             " WHERE t.album_id=? AND t.id<>? AND w.wanted=1 LIMIT 1",
             (source["album_id"], source["id"])).fetchone() is not None
-        tags = _tag_changes(conn, files, target["id"])
-    organize = _organize_enabled(config_manager)
+        in_place = files_read_only(files, config_manager)
+        tags = ({"changes": [], "error": None} if in_place
+                else _tag_changes(conn, files, target["id"]))
+    organize = _organize_enabled(config_manager) and not in_place
     try:
-        path = (_planned_path(database, config_manager, source["id"], target, files)
-                if organize else {"current": files[0]["path"], "new": None,
-                                  "reason": "File organization is off, the file stays where it is"})
+        if in_place:
+            path = {"current": files[0]["path"], "new": None, "reason": READ_ONLY_REASON}
+        else:
+            path = (_planned_path(database, config_manager, source["id"], target, files)
+                    if organize else {"current": files[0]["path"], "new": None,
+                                      "reason": "File organization is off, the file stays where it is"})
     except Exception as exc:  # noqa: BLE001 - the preview still shows the rest
         logger.warning("slot move path preview failed: %s", exc, exc_info=True)
         path = {"current": files[0]["path"], "new": None, "reason": "Couldn't work out the new path"}
@@ -341,6 +372,7 @@ def preview_slot_move(database: Any, source_id: int, target_id: int, *,
         "tags": tags,
         "path": path,
         "organize": organize,
+        "read_only": in_place,
         "source_album_left_empty": (not same_album and not others_on_disk
                                     and not others_wanted and album_count >= 1),
     }
@@ -358,6 +390,8 @@ def apply_slot_move(database: Any, source_id: int, target_id: int, *,
     with closing(database._get_connection()) as conn:
         found = _validate(conn, source_id, target_id)
         source, target, files = found["source"], found["target"], found["files"]
+        # a read-only folder's file is linked where it is: no tags, no move
+        in_place = files_read_only(files, config_manager)
         mark = queue_mark(conn)
         profiles = (intent_profile_ids(conn, track_ids=[source["id"], target["id"]])
                     | {int(profile_id or 1), 1})
@@ -390,17 +424,16 @@ def apply_slot_move(database: Any, source_id: int, target_id: int, *,
 
     # tags: what the target track says, written into the moved file(s)
     tags: Dict[str, Any]
-    try:
-        if write_tags_fn is None:
-            from core.library2.retag import write_tags as write_tags_fn
-        tags = write_tags_fn(database, [int(target["id"])])
-    except Exception as exc:  # noqa: BLE001 - the library move stands
-        logger.warning("retag after slot move failed for track %s: %s", target["id"], exc)
-        tags = {"written": 0, "failed": 1, "errors": [str(exc)]}
+    if in_place:
+        tags = {"written": 0, "skipped": len(moved), "failed": 0, "errors": []}
+    else:
+        tags = _retag_moved(database, target, write_tags_fn)
 
     # folder: the reorganize queue, for this one track
     organize: Dict[str, Any]
-    if not _organize_enabled(config_manager):
+    if in_place:
+        organize = {"queued": False, "reason": "read_only"}
+    elif not _organize_enabled(config_manager):
         organize = {"queued": False, "reason": "organization_off"}
     else:
         try:
@@ -415,7 +448,18 @@ def apply_slot_move(database: Any, source_id: int, target_id: int, *,
     return {"success": True, "track_id": int(target["id"]), "removed_track_id": int(source["id"]),
             "moved_file_ids": moved, "source_album": album_outcome,
             "tags": {k: tags.get(k) for k in ("written", "skipped", "failed", "errors")},
-            "organize": organize}
+            "organize": organize, "read_only": in_place}
+
+
+def _retag_moved(database: Any, target: Dict[str, Any], write_tags_fn) -> Dict[str, Any]:
+    """tags: what the target track says, written into the moved file(s)"""
+    try:
+        if write_tags_fn is None:
+            from core.library2.retag import write_tags as write_tags_fn
+        return write_tags_fn(database, [int(target["id"])])
+    except Exception as exc:  # noqa: BLE001 - the library move stands
+        logger.warning("retag after slot move failed for track %s: %s", target["id"], exc)
+        return {"written": 0, "failed": 1, "errors": [str(exc)]}
 
 
 def _forget_artwork(database: Any, album_id: int) -> None:
@@ -439,5 +483,5 @@ def _enqueue_track_reorganize(database: Any, album_id: int, track_ids: List[int]
                                track_ids=track_ids)
 
 
-__all__ = ["SlotMoveError", "album_left_empty", "apply_slot_move", "fold_track_into",
-           "preview_slot_move", "retire_emptied_album"]
+__all__ = ["READ_ONLY_REASON", "SlotMoveError", "album_left_empty", "apply_slot_move",
+           "files_read_only", "fold_track_into", "preview_slot_move", "retire_emptied_album"]

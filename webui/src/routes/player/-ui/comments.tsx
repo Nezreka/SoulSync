@@ -22,7 +22,7 @@ import { AnimatedEmoji } from './social/animated-emoji';
 import { ReactionPicker } from './social/reaction-tray';
 import { ago, reaction, REACTIONS, useSocial } from './social/reactions';
 
-function Face({ note, small }: { note: Note; small?: boolean }) {
+export function Face({ note, small }: { note: Pick<Note, 'profile'>; small?: boolean }) {
   return (
     <span
       className={s.face}
@@ -42,7 +42,7 @@ function Face({ note, small }: { note: Note; small?: boolean }) {
 /** the reaction order the tray uses, so chips sit the same way every time */
 const ORDER = new Map(REACTIONS.map((r, i) => [r.id, i]));
 
-function Reactions({
+export function Reactions({
   note,
   social,
   onReact,

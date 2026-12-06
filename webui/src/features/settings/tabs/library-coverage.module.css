@@ -3,7 +3,7 @@
 /* the intro in the overhaul's card (bare): a plain line, not the old boxed help */
 .intro {
   margin: 0 0 12px;
-  color: var(--white-a70);
+  color: var(--fg-a70);
   font-size: 13px;
   line-height: 1.5;
 }
@@ -14,10 +14,10 @@
   gap: 12px;
   margin: 4px 0 12px;
   padding: 12px 14px;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-control);
-  background: var(--white-a03);
-  color: var(--white-a80);
+  background: var(--elev-a03);
+  color: var(--fg-a80);
   font-size: 13px;
 }
 
@@ -51,10 +51,10 @@
 
 .folder {
   padding: 10px 12px;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-left-width: 3px;
   border-radius: var(--radius-control);
-  background: var(--white-a02);
+  background: var(--elev-a02);
 }
 
 .folder[data-tone='good'] {
@@ -104,14 +104,14 @@
 
 .folderShare span,
 .sampleLine {
-  color: var(--white-a50);
+  color: var(--fg-a50);
   font-size: 12px;
   font-weight: 400;
 }
 
 .verdict {
   margin: 6px 0 2px;
-  color: var(--white-a80);
+  color: var(--fg-a80);
   font-size: 13px;
 }
 
@@ -121,7 +121,7 @@
 
 .howTo {
   margin-top: 8px;
-  color: var(--white-a70);
+  color: var(--fg-a70);
   font-size: 12px;
 }
 
@@ -130,13 +130,13 @@
   padding: 8px 10px;
   overflow-x: auto;
   border-radius: var(--radius-sm);
-  background: var(--black-a30);
+  background: var(--well-a30);
   font-family: var(--font-mono);
 }
 
 .examples {
   margin-top: 6px;
-  color: var(--white-a70);
+  color: var(--fg-a70);
   font-size: 12px;
 }
 
@@ -172,7 +172,7 @@
   display: grid;
   gap: 6px;
   margin-top: 8px;
-  color: var(--white-a70);
+  color: var(--fg-a70);
   font-size: 12px;
 }
 
@@ -180,9 +180,9 @@
   box-sizing: border-box;
   width: 100%;
   padding: 8px 10px;
-  border: 1px solid var(--white-a12);
+  border: 1px solid var(--line-a12);
   border-radius: var(--radius-control);
-  background: var(--white-a04);
+  background: var(--elev-a04);
   color: var(--text-bright);
   font-family: var(--font-mono);
   font-size: 13px;
@@ -236,13 +236,13 @@
   width: 24px;
   height: 24px;
   border-radius: var(--radius-sm);
-  color: var(--white-a45);
+  color: var(--fg-a45);
   cursor: pointer;
   font-size: 16px;
 }
 
 .remove:hover {
-  background: var(--white-a06);
+  background: var(--elev-a06);
   color: var(--danger-light);
 }
 

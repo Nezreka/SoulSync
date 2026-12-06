@@ -370,6 +370,8 @@ _ALBUM_SORTS = {
     "year_asc": "COALESCE(al.year, 0) = 0, al.year ASC, al.title COLLATE NOCASE",
     "added": "al.added_at DESC",
 }
+# the player's "Year" pill asks for plain year: newest first, like year_desc
+_ALBUM_SORTS["year"] = _ALBUM_SORTS["year_desc"]
 
 
 def _source_has_albums(source: str) -> bool:

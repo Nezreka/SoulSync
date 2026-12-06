@@ -435,7 +435,8 @@ def start_wishlist_missing_downloads():
             }), 409
 
         data = request.get_json() or {}
-        manual_runtime = _build_wishlist_manual_runtime()
+        from api.helpers import named_profile_id
+        manual_runtime = _build_wishlist_manual_runtime(named_profile_id(request, data))
         payload, status_code = _start_manual_wishlist_download_batch(
             manual_runtime,
             track_ids=data.get('track_ids'),
@@ -450,8 +451,9 @@ def start_wishlist_missing_downloads():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
-def _build_wishlist_manual_runtime():
-    """The manual-download runtime the bulk grab shares with /download_missing."""
+def _build_wishlist_manual_runtime(profile_id=None):
+    """The manual-download runtime the bulk grab shares with /download_missing.
+    ``profile_id``: whose wishlist, when an admin or admin key named one (#2429)."""
     from database.music_database import MusicDatabase
 
     db = MusicDatabase()
@@ -465,7 +467,7 @@ def _build_wishlist_manual_runtime():
         get_batch_max_concurrent=_get_batch_max_concurrent,
         add_activity_item=add_activity_item,
         active_server=config_manager.get_active_media_server(),
-        profile_id=_wishlist_profile_id(),
+        profile_id=profile_id or _wishlist_profile_id(),
     )
 
 

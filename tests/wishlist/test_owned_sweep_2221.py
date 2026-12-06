@@ -309,7 +309,9 @@ def test_the_auto_cycle_runs_an_incremental_budgeted_sweep(monkeypatch):
     assert seen.get('max_rows') == 5000
 
 
-def test_auto_batches_ask_for_the_check_before_download():
+def test_every_wishlist_batch_asks_for_the_check_before_download():
+    """auto and manual alike (#2445): a run started by hand or through the
+    api has no cycle-start sweep, so its batches check before downloading"""
     rt = SimpleNamespace(
         logger=wp.logger, tasks_lock=__import__('threading').Lock(), download_batches={},
         current_time_fn=lambda: 0, album_bundle_executor=None,
@@ -323,7 +325,7 @@ def test_auto_batches_ask_for_the_check_before_download():
     rt.download_batches.clear()
     wp._run_wishlist_cycle(rt, playlist_id='wishlist', cycle='singles', tracks=tracks,
                            run_id='r', auto_initiated=False)
-    assert [b.get('check_owned_before_download') for b in rt.download_batches.values()] == [None]
+    assert [b.get('check_owned_before_download') for b in rt.download_batches.values()] == [True]
 
 
 def test_the_manual_match_index_answers_like_the_database(db):

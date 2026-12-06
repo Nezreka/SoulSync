@@ -55,8 +55,8 @@ COARSE_TOLERANCE_SECONDS = 90
 
 _TRACK_URI = re.compile(r"^spotify:track:([A-Za-z0-9]{22})$")
 
-TABLE_DDL = f"""
-    CREATE TABLE IF NOT EXISTS {TABLE} (
+TABLE_DDL = """
+    CREATE TABLE IF NOT EXISTS {table} (
         profile_id INTEGER PRIMARY KEY,
         include_in_stats INTEGER NOT NULL DEFAULT 1,
         started_at TEXT,
@@ -67,8 +67,8 @@ TABLE_DDL = f"""
 """
 
 
-def ensure_schema(conn) -> None:
-    conn.execute(TABLE_DDL)
+def ensure_schema(conn, table: str = TABLE) -> None:
+    conn.execute(TABLE_DDL.format(table=table))
     cols = {r[1] for r in conn.execute("PRAGMA table_info(profiles)").fetchall()}
     if cols and HISTORY_IMPORT_COLUMN not in cols:
         try:
@@ -303,6 +303,31 @@ def _without_extended_copies(database, owner: int, coarse: List[Dict[str, Any]]
     return rest
 
 
+def note_batch(database, owner: int, received: int, dropped: int,
+               include_in_stats: Optional[bool], *, table: str = TABLE) -> None:
+    """the import's own row: started, counts, and its stats choice"""
+    conn = database._get_connection()
+    try:
+        ensure_schema(conn, table)
+        now = _now()
+        conn.execute(
+            f"INSERT INTO {table} (profile_id, include_in_stats, started_at, updated_at) "
+            f"VALUES (?, ?, ?, ?) ON CONFLICT(profile_id) DO NOTHING",
+            (owner, 0 if include_in_stats is False else 1, now, now))
+        if include_in_stats is not None:
+            conn.execute(f"UPDATE {table} SET include_in_stats = ? WHERE profile_id = ?",
+                         (1 if include_in_stats else 0, owner))
+        conn.execute(
+            f"UPDATE {table} SET received = received + ?, dropped = dropped + ?, updated_at = ? "
+            f"WHERE profile_id = ?", (received, dropped, now, owner))
+        # the pile is this profile's own from its first imported play, so its
+        # stats and mixes read it, and nobody else's do
+        _mark_pile_owned(conn, owner)
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def import_batch(database, rows: Iterable[Any], profile_id: Any,
                  include_in_stats: Optional[bool] = None) -> Dict[str, Any]:
     """store one batch of parsed plays. returns what happened to them:
@@ -318,26 +343,7 @@ def import_batch(database, rows: Iterable[Any], profile_id: Any,
         else:
             events.append(event)
 
-    conn = database._get_connection()
-    try:
-        ensure_schema(conn)
-        now = _now()
-        conn.execute(
-            f"INSERT INTO {TABLE} (profile_id, include_in_stats, started_at, updated_at) "
-            f"VALUES (?, ?, ?, ?) ON CONFLICT(profile_id) DO NOTHING",
-            (owner, 0 if include_in_stats is False else 1, now, now))
-        if include_in_stats is not None:
-            conn.execute(f"UPDATE {TABLE} SET include_in_stats = ? WHERE profile_id = ?",
-                         (1 if include_in_stats else 0, owner))
-        conn.execute(
-            f"UPDATE {TABLE} SET received = received + ?, dropped = dropped + ?, updated_at = ? "
-            f"WHERE profile_id = ?", (len(rows), sum(dropped.values()), now, owner))
-        # the pile is this profile's own from its first imported play, so its
-        # stats and mixes read it, and nobody else's do
-        _mark_pile_owned(conn, owner)
-        conn.commit()
-    finally:
-        conn.close()
+    note_batch(database, owner, len(rows), sum(dropped.values()), include_in_stats)
 
     added = 0
     if events:
@@ -367,8 +373,8 @@ def import_batch(database, rows: Iterable[Any], profile_id: Any,
     }
 
 
-def summary(database, profile_id: Any) -> Dict[str, Any]:
-    """what this profile's imported spotify history holds now"""
+def summary(database, profile_id: Any, *, source: str = SOURCE, table: str = TABLE) -> Dict[str, Any]:
+    """what this profile's imported history (spotify by default) holds now"""
     owner = import_owner(profile_id)
     out: Dict[str, Any] = {"imported": False, "include_in_stats": True, "plays": 0,
                            "first_played": None, "last_played": None, "artists": 0,
@@ -377,7 +383,7 @@ def summary(database, profile_id: Any) -> Dict[str, Any]:
     try:
         try:
             row = conn.execute(
-                f"SELECT include_in_stats, updated_at FROM {TABLE} WHERE profile_id = ?",
+                f"SELECT include_in_stats, updated_at FROM {table} WHERE profile_id = ?",
                 (owner,)).fetchone()
         except Exception:  # noqa: BLE001 - no table: nothing imported yet
             return out
@@ -389,13 +395,13 @@ def summary(database, profile_id: Any) -> Dict[str, Any]:
             SELECT COUNT(*), MIN(played_at), MAX(played_at),
                    COUNT(DISTINCT LOWER(artist)), COUNT(lib2_track_id)
             FROM listening_history WHERE server_source = ? AND {scope}
-        """, (SOURCE,)).fetchone()
+        """, (source,)).fetchone()
         try:
             linked = conn.execute("""
                 SELECT COUNT(*) FROM listening_import_events a
                 JOIN listening_history h ON h.id = a.history_id
                 WHERE a.source = ? AND a.profile_id = ? AND h.server_source != ?
-            """, (SOURCE, owner, SOURCE)).fetchone()[0]
+            """, (source, owner, source)).fetchone()[0]
         except Exception:  # noqa: BLE001 - no alias table yet
             linked = 0
         out.update(plays=plays or 0, first_played=first, last_played=last,
@@ -405,12 +411,12 @@ def summary(database, profile_id: Any) -> Dict[str, Any]:
     return out
 
 
-def set_include_in_stats(database, profile_id: Any, include: bool) -> bool:
+def set_include_in_stats(database, profile_id: Any, include: bool, *, table: str = TABLE) -> bool:
     owner = import_owner(profile_id)
     conn = database._get_connection()
     try:
-        ensure_schema(conn)
-        cur = conn.execute(f"UPDATE {TABLE} SET include_in_stats = ?, updated_at = ? "
+        ensure_schema(conn, table)
+        cur = conn.execute(f"UPDATE {table} SET include_in_stats = ?, updated_at = ? "
                            f"WHERE profile_id = ?", (1 if include else 0, _now(), owner))
         conn.commit()
         return cur.rowcount > 0
@@ -418,26 +424,26 @@ def set_include_in_stats(database, profile_id: Any, include: bool) -> bool:
         conn.close()
 
 
-def remove_import(database, profile_id: Any) -> int:
+def remove_import(database, profile_id: Any, *, source: str = SOURCE, table: str = TABLE) -> int:
     """take the whole import back out. plays it added go; plays listenbrainz
     or last.fm brought in stay (only the link to the import goes). returns
     how many plays were removed."""
     owner = import_owner(profile_id)
     conn = database._get_connection()
     try:
-        ensure_schema(conn)
+        ensure_schema(conn, table)
         conn.commit()
         conn.execute("BEGIN IMMEDIATE")
         try:
             conn.execute("DELETE FROM listening_import_events WHERE source = ? AND profile_id = ?",
-                         (SOURCE, owner))
+                         (source, owner))
         except Exception as e:  # noqa: BLE001 - no alias table: nothing linked
             logger.debug("no import links to remove: %s", e)
         cur = conn.execute(
             f"DELETE FROM listening_history WHERE server_source = ? AND {owner_clause(owner)}",
-            (SOURCE,))
+            (source,))
         removed = cur.rowcount
-        conn.execute(f"DELETE FROM {TABLE} WHERE profile_id = ?", (owner,))
+        conn.execute(f"DELETE FROM {table} WHERE profile_id = ?", (owner,))
         if owner != SHARED_OWNER:
             # the pile stays theirs while it still holds plays (the web player
             # wrote there since); an empty one goes back to how it was
@@ -455,7 +461,7 @@ def remove_import(database, profile_id: Any) -> int:
         raise
     finally:
         conn.close()
-    logger.info("removed the spotify history import of pile %s (%s plays)", owner, removed)
+    logger.info("removed the %s history import of pile %s (%s plays)", source, owner, removed)
     return removed
 
 

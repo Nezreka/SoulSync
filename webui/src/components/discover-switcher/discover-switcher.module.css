@@ -1,0 +1,111 @@
+/* discover, charts, news. a level above discover's section
+   chips: one contained track, a white thumb that slides to the page you're on.
+   same spot on all three pages (centered on the host, fixed height), so hopping
+   between them never moves it. */
+
+.bar {
+  display: flex;
+  justify-content: center;
+  height: 44px;
+  margin: 4px 0 20px;
+}
+
+.track {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-a08);
+  background: var(--elev-a06);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.thumb {
+  position: absolute;
+  top: 4px;
+  left: 0;
+  height: 34px;
+  border-radius: var(--radius-pill);
+  background: var(--text-1);
+  box-shadow: 0 2px 10px var(--shadow-a30);
+  pointer-events: none;
+}
+
+.thumb[data-animate] {
+  transition:
+    transform 320ms var(--ease-emphasized),
+    width 320ms var(--ease-emphasized);
+}
+
+.pill {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 34px;
+  padding: 0 18px;
+  border-radius: var(--radius-pill);
+  color: var(--fg-a70);
+  font-size: 0.9rem;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+  text-decoration: none;
+  transition:
+    color 240ms var(--ease-standard),
+    background 160ms var(--ease-standard);
+}
+
+.pill:hover {
+  color: var(--text-1);
+  background: var(--elev-a06);
+  text-decoration: none;
+}
+
+.pill[aria-current='page'] {
+  color: var(--bg-primary);
+  background: transparent;
+}
+
+/* before the thumb is measured (the very first paint) the pill lights itself */
+.pill[data-lit] {
+  background: var(--text-1);
+}
+
+.pill:focus-visible {
+  outline: 2px solid rgba(var(--accent-rgb), 0.9);
+  outline-offset: 2px;
+}
+
+/* phones: sit level with the fixed menu button (top 16px, 44 tall) instead of
+   under it. the page pads 70px for that button (mobile.css .page), so -54px
+   lands the row at 16px. clear the button on the left, share the width evenly */
+@media (max-width: 768px) {
+  .bar {
+    justify-content: flex-end;
+    margin: -54px 0 20px;
+    padding-left: 64px;
+  }
+
+  .track {
+    flex: 1 1 auto;
+    max-width: 360px;
+  }
+
+  .pill {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thumb[data-animate],
+  .pill {
+    transition: none;
+  }
+}

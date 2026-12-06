@@ -13,6 +13,7 @@ import {
   BLACKLIST_TITLE,
   blacklistEntryDate,
 } from '../-discover.blacklist';
+import { BlockedGenres } from './blocked-genres';
 
 /**
  * The Blocked Artists modal.
@@ -122,6 +123,7 @@ export function BlacklistModal({
             ))
           )}
         </div>
+        <BlockedGenresIfQueries />
         <div className="discover-blacklist-modal-footer">
           <ResetTaste />
           <button type="button" className="watch-all-btn watch-all-btn-cancel" onClick={onClose}>
@@ -131,6 +133,11 @@ export function BlacklistModal({
       </div>
     </div>
   );
+}
+
+/** the genres section reads its own list, so it needs the page's query client */
+function BlockedGenresIfQueries() {
+  return useContext(QueryClientContext) ? <BlockedGenres /> : null;
 }
 
 export const RESET_TASTE_HINT =

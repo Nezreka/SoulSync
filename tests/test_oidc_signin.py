@@ -484,6 +484,8 @@ def _sign_in_as(client, pid):
         s['login_authenticated'] = True
         s['profile_id'] = pid
         s['profile_epoch'] = (web_server.get_database().get_profile(pid) or {}).get('session_epoch', 0)
+        # connecting asks you to confirm it's you (core/security/step_up.py): just did
+        s['reauth_at'], s['reauth_pid'] = time.time(), pid
 
 
 def test_connecting_from_my_account_then_signing_in(client, monkeypatch):

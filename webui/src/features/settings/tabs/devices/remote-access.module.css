@@ -1,0 +1,228 @@
+/* settings > devices > reach from anywhere. tokens only */
+
+.pad {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+  padding: 0 20px 20px;
+}
+
+.pad > *,
+.stack > * {
+  min-width: 0;
+}
+
+.stack {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* the answer: one line with a dot, then a sentence */
+.verdict {
+  display: grid;
+  gap: 8px;
+  padding: 16px 18px;
+  border: 1px solid var(--line-a06);
+  border-radius: var(--radius-card);
+  background: var(--elev-a03);
+}
+
+.verdict[data-state='blocked'] {
+  border-color: rgba(var(--danger-rgb), 0.22);
+  background: rgba(var(--danger-rgb), 0.05);
+}
+
+.verdict[data-state='direct'],
+.verdict[data-state='via'] {
+  border-color: rgba(var(--success-rgb), 0.2);
+  background: rgba(var(--success-rgb), 0.05);
+}
+
+.verdict > [role='status'] {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.words {
+  margin: 0;
+  color: var(--fg-a80);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.waysHead {
+  display: grid;
+  gap: 2px;
+}
+
+.waysTitle {
+  margin: 0;
+  color: var(--text-bright);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* the two ways, side by side; stacked on a phone */
+.ways {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.way {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  padding: 14px;
+  border: 1px solid var(--line-a06);
+  border-radius: var(--radius-lg);
+  background: var(--elev-a03);
+  color: var(--text-bright);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-fast),
+    background var(--dur-fast);
+}
+
+.way:hover {
+  border-color: var(--line-a14);
+  background: var(--elev-a05);
+}
+
+.way:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.way[data-on] {
+  border-color: rgba(var(--accent-rgb), 0.4);
+  background: rgba(var(--accent-rgb), 0.07);
+}
+
+.wayText {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.wayName {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.waySay {
+  color: var(--fg-a65);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+/* numbered steps with their live checks */
+.steps {
+  display: grid;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  gap: 12px;
+}
+
+.stepNum {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--line-a14);
+  border-radius: var(--radius-circle);
+  color: var(--fg-a80);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.step[data-done] .stepNum {
+  border-color: rgba(var(--success-rgb), 0.5);
+  background: rgba(var(--success-rgb), 0.14);
+  color: var(--success);
+}
+
+.stepBody {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding-top: 3px;
+  font-size: 13px;
+}
+
+.stepBody > * {
+  min-width: 0;
+}
+
+.stepTitle {
+  color: var(--text-bright);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.stepBody code {
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: var(--elev-a06);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.how {
+  display: grid;
+  gap: 8px;
+}
+
+.phone {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+}
+
+.phone > * {
+  min-width: 0;
+}
+
+.phoneQr {
+  display: block;
+  width: 120px;
+  height: 120px;
+  border-radius: var(--radius-md);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 768px) {
+  .pad {
+    padding: 0 16px 18px;
+  }
+
+  .ways,
+  .phone {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .phoneQr {
+    width: 140px;
+    height: 140px;
+  }
+}

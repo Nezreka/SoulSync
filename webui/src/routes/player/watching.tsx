@@ -16,9 +16,11 @@ import type { PlayItem } from './-engine/types';
 import type { TogetherTitle, WatchParty, WatchingSession } from './-player.api';
 import type { ProgressMeta } from './-player.types';
 
+import { browserTrackUrl } from './-engine/crossfade';
 import { clock } from './-engine/timeline';
 import { MEDIA_KIND, type ItemType } from './-engine/types';
 import { remoteImage } from './-lib/images';
+import { youtubeVideoHref } from './-lib/rails';
 import {
   playerSettingsQuery,
   togetherQuery,
@@ -139,7 +141,7 @@ function CinemaNowCard({
         : x.item_type === 'audiobook'
           ? `/player/audiobooks/${x.item_id}`
           : x.item_type === 'youtube'
-            ? '/player/youtube'
+            ? (youtubeVideoHref(x.item_id, x.meta.parent_id) ?? '/player/youtube')
             : null);
 
   return (
@@ -356,7 +358,7 @@ function SharedTitleCard({
             <button
               type="button"
               className={`${wp.glassBtn} ${wp.glassBtnPrimary}`}
-              onClick={() => playItems([item])}
+              onClick={() => playItems([item], 0, { from: 'saved' })}
             >
               <PlayIcon />
               Resume
@@ -948,7 +950,7 @@ function WatchPartyRoomModal({ partyId, onClose }: { partyId: string; onClose: (
       setAudioBlocked(false);
       return;
     }
-    const url = appURL(`/api/player/stream/track/${encodeURIComponent(lobbyTrack.track_id)}`);
+    const url = browserTrackUrl(String(lobbyTrack.track_id));
     if (el.src !== new URL(url, window.location.origin).href) {
       el.src = url;
     }

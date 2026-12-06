@@ -1,0 +1,180 @@
+"""song analysis in its own process (core/analysis/isolated.py): a crash, a
+hang or runaway memory fails only that song, the governor can pause it, and
+the answer is exactly what the in-process analysis gives"""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+import time
+
+import pytest
+
+from core.analysis import isolated as I
+
+FAKE = r'''
+import json, os, sys, time
+for line in sys.stdin:
+    path = json.loads(line)["path"]
+    if path == "crash":
+        os._exit(3)
+    if path == "hang":
+        time.sleep(600)
+    if path == "eat":
+        hog = bytearray(900 * 1024 * 1024)
+        for i in range(0, len(hog), 4096):
+            hog[i] = 1
+        time.sleep(600)
+    if path == "slow":
+        time.sleep(1.5)
+    if path == "bad":
+        sys.stdout.write(json.dumps({"error": "no audio"}) + "\n"); sys.stdout.flush(); continue
+    sys.stdout.write(json.dumps({"result": {"path": path, "pid": os.getpid()}}) + "\n")
+    sys.stdout.flush()
+'''
+
+
+@pytest.fixture()
+def fake(tmp_path, monkeypatch):
+    script = tmp_path / "fake_child.py"
+    script.write_text(FAKE)
+    monkeypatch.setattr(I, "_child_cmd", lambda: [sys.executable, str(script)])
+    monkeypatch.setattr(I, "_memory_cap_mb", lambda: 0)
+    monkeypatch.setattr(I, "IDLE_EXIT_S", 0)
+    I.shutdown()
+    yield
+    I.shutdown()
+
+
+class Gov:
+    """a governor that says the child is paused for a while"""
+
+    def __init__(self, paused_for=0.0):
+        self.until = time.monotonic() + paused_for
+        self.registered, self.unregistered = [], []
+        self.stopped = False
+
+    def register(self, job, pid, cost):
+        self.registered.append((job, pid, cost))
+
+    def unregister(self, job, pid):
+        self.unregistered.append((job, pid))
+
+    def is_suspended(self, pid):
+        return time.monotonic() < self.until
+
+
+def test_a_song_is_answered_and_the_child_is_reused(fake):
+    a = I.analyze("one.flac", governed=False)
+    b = I.analyze("two.flac", governed=False)
+    assert a["path"] == "one.flac" and b["path"] == "two.flac"
+    assert a["pid"] == b["pid"], "one child for a batch, not one per song"
+
+
+def test_a_crash_fails_only_that_song_and_the_next_starts_fresh(fake):
+    first = I.analyze("one.flac", governed=False)["pid"]
+    with pytest.raises(I.AnalysisFailed, match="crashed"):
+        I.analyze("crash", governed=False)
+    after = I.analyze("two.flac", governed=False)["pid"]
+    assert after != first
+
+
+def test_a_hang_is_stopped_at_the_timeout(fake):
+    t = time.monotonic()
+    with pytest.raises(I.AnalysisFailed, match="longer than"):
+        I.analyze("hang", governed=False, timeout=1)
+    assert time.monotonic() - t < 10
+    assert I.analyze("ok.flac", governed=False)["path"] == "ok.flac"
+
+
+def test_runaway_memory_is_stopped_and_named(fake, monkeypatch):
+    pytest.importorskip("psutil")
+    monkeypatch.setattr(I, "_memory_cap_mb", lambda: 512)
+    with pytest.raises(I.AnalysisFailed, match="512 MB"):
+        I.analyze("eat", governed=False, timeout=60)
+    assert I.analyze("ok.flac", governed=False)["path"] == "ok.flac"
+
+
+def test_the_governor_holds_it_and_held_time_isnt_the_timeout(fake):
+    gov = Gov(paused_for=3.0)
+    out = I.analyze("slow", governor=gov, timeout=1)
+    assert out["path"] == "slow", "paused for longer than the timeout, still finished"
+    assert gov.registered and gov.registered[0][0] == I.JOB and gov.registered[0][2] == "heavy"
+    assert gov.unregistered == [(I.JOB, gov.registered[0][1])]
+
+
+def test_on_demand_isnt_governed(fake):
+    gov = Gov()
+    I.analyze("ok.flac", governed=False, governor=gov)
+    assert gov.registered == []
+
+
+def test_the_childs_own_error_comes_through(fake):
+    with pytest.raises(I.AnalysisFailed, match="no audio"):
+        I.analyze("bad", governed=False)
+
+
+def test_idle_it_exits_and_gives_its_memory_back(fake, monkeypatch):
+    monkeypatch.setattr(I, "IDLE_EXIT_S", 0.3)
+    monkeypatch.setattr(I, "_REAPER", None)  # none left armed by an earlier test
+    I.analyze("ok.flac", governed=False)
+    deadline = time.time() + 20  # a loaded machine: the timer and the exit can lag
+    while time.time() < deadline and I.status()["running"]:
+        time.sleep(0.05)
+    assert not I.status()["running"]
+
+
+def test_shutdown_leaves_no_child(fake):
+    I.analyze("ok.flac", governed=False)
+    pid = I.status()["pid"]
+    I.shutdown()
+    assert not I.status()["running"]
+    psutil = pytest.importorskip("psutil")
+    assert not psutil.pid_exists(pid) or psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
+
+
+FFMPEG = shutil.which("ffmpeg") or shutil.which("ffmpeg.exe")
+
+
+@pytest.mark.skipif(not FFMPEG, reason="needs ffmpeg")
+def test_the_answer_is_exactly_the_in_process_one(tmp_path, monkeypatch):
+    pytest.importorskip("librosa")
+    from core.analysis import features
+    song = tmp_path / "song.flac"
+    # a tone with a beep every second, long enough for every measure
+    subprocess.run([FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+                    "sine=frequency=220:beep_factor=4:duration=40", str(song)],
+                   check=True, timeout=120)
+    monkeypatch.setattr(I, "IDLE_EXIT_S", 0)
+    I.shutdown()
+    try:
+        here = features.analyze(str(song), runner=features._plain)
+        there = I.analyze(str(song), governed=False, timeout=600)
+    finally:
+        I.shutdown()
+    assert there == here
+
+
+def test_the_background_worker_and_analyse_now_both_use_the_child(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(I, "analyze", lambda path, governed=True, **k: calls.append((path, governed)) or {"x": 1})
+    from core.analysis import worker
+    assert worker._default_analyze("a.flac") == {"x": 1}
+    assert calls == [("a.flac", True)], "the background job is governed"
+    calls.clear()
+    from core.analysis import music_analysis as M
+    song = tmp_path / "b.flac"
+    song.write_bytes(b"x")
+    with pytest.raises(Exception):  # the stand-in answer isn't a full analysis: only the routing matters
+        from database.music_database import MusicDatabase
+        M.analyze_track_file(MusicDatabase(str(tmp_path / "m.db")), 1, str(song))
+    assert calls == [(str(song), False)], "analyse now runs ungoverned, still in the child"
+
+
+def test_a_child_that_died_between_songs_is_replaced(fake):
+    psutil = pytest.importorskip("psutil")
+    first = I.analyze("one.flac", governed=False)["pid"]
+    psutil.Process(first).kill()
+    psutil.Process(first).wait(timeout=10)
+    assert I.analyze("two.flac", governed=False)["pid"] != first

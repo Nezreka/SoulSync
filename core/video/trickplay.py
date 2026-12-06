@@ -44,9 +44,12 @@ def trickplay_folder(
 
 
 def get_trickplay_manifest(video_path: str, *, interval_s: int = DEFAULT_INTERVAL_S) -> Optional[Dict[str, Any]]:
-    """Read an existing Jellyfin-compatible .trickplay folder beside ``video_path``."""
-    root = trickplay_root(video_path)
-    if not root.is_dir():
+    """Read an existing Jellyfin-compatible .trickplay folder: beside
+    ``video_path``, else in the preview thumbnail fallback folder
+    (core/video/preview_thumbs)."""
+    from core.video.preview_thumbs import find_root
+    root = find_root(video_path)
+    if root is None:
         return None
     best_dir = None
     best_meta = None

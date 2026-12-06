@@ -321,28 +321,47 @@ def test_a_known_total_missing_from_the_file_is_written(library):
         assert conn.execute('SELECT status FROM repair_findings').fetchone()[0] == 'resolved'
 
 
-def test_track_number_repair_synchronizes_vorbis_totals(library):
-    from core.repair_jobs.track_number_repair import _fix_track_number_tag
+def test_re_tag_synchronizes_vorbis_totals(library):
+    """the number tags Track Number Repair hands to Re-tag's writer"""
+    from core.library2.retag import write_approved
+    from core.repair_jobs.track_number_repair import NUMBER_FIELDS
     from core.tag_writer import read_number_pair
-    _, path, _ = library
+    db, path, _ = library
     audio = FLAC(path)
     audio['tracknumber'], audio['tracktotal'], audio['totaltracks'] = ['3/1'], ['1'], ['1']
     audio.save()
-    assert _fix_track_number_tag(str(path), 7, 13)
+    assert write_approved(db, [7], list(NUMBER_FIELDS))['written'] == 1
     audio = FLAC(path)
     assert read_number_pair(audio) == (7, 13)
     assert audio['tracktotal'] == audio['totaltracks'] == ['13']
 
 
-@pytest.mark.parametrize('dry_run', [True, False])
-@pytest.mark.parametrize('state', ['partial', 'unknown_count', 'empty_edition', 'no_edition'])
-def test_number_scan_waits_for_complete_catalogue(library, monkeypatch, dry_run, state):
+def _all_ones(db):
+    """the "every track says 01" library the job exists for"""
+    with closing(db._get_connection()) as conn, conn:
+        conn.execute('UPDATE lib2_tracks SET track_number=1')
+
+
+def _number_scan(library, monkeypatch, dry_run=True, fetch=None):
     from core.repair_jobs.base import JobContext
     from core.repair_jobs.track_number_repair import TrackNumberRepairJob
     db, path, cfg = library
-    audio = FLAC(path)
-    audio['tracknumber'] = ['3']
-    audio.save()
+    monkeypatch.setattr('core.library2.completeness.resolve_tracklist', fetch or (lambda *args: None))
+    job = TrackNumberRepairJob()
+    monkeypatch.setattr(job, '_get_settings', lambda _: {'dry_run': dry_run, 'anomaly_threshold': 3,
+                                                         'reorganize_files': False})
+    findings = []
+    context = JobContext(db=db, transfer_folder=str(path.parent), config_manager=cfg,
+                         create_finding=lambda **kw: findings.append(kw) or True)
+    return job, context, findings, job.scan(context)
+
+
+@pytest.mark.parametrize('dry_run', [True, False])
+@pytest.mark.parametrize('state', ['partial', 'unknown_count', 'empty_edition', 'no_edition'])
+def test_number_scan_waits_for_complete_catalogue(library, monkeypatch, dry_run, state):
+    db, path, cfg = library
+    observe(library)
+    _all_ones(db)
     with closing(db._get_connection()) as conn, conn:
         if state == 'partial':
             conn.execute('DELETE FROM lib2_release_tracks WHERE track_id<>7')
@@ -354,160 +373,112 @@ def test_number_scan_waits_for_complete_catalogue(library, monkeypatch, dry_run,
                 conn.execute('DELETE FROM lib2_release_editions')
     def unavailable(*args):
         raise RuntimeError('Provider unavailable')
-    monkeypatch.setattr('core.library2.completeness.resolve_tracklist', unavailable)
-    job = TrackNumberRepairJob()
-    monkeypatch.setattr(job, '_get_settings', lambda _: {'dry_run': dry_run})
-    findings, before = [], path.read_bytes()
-    context = JobContext(db=db, transfer_folder=str(path.parent), config_manager=cfg,
-                         create_finding=lambda **kw: findings.append(kw) or True)
-    result = job.scan(context)
+    before = path.read_bytes()
+    _, _, findings, result = _number_scan(library, monkeypatch, dry_run, fetch=unavailable)
     assert not findings and result.auto_fixed == 0
     assert path.read_bytes() == before
+    with closing(db._get_connection()) as conn:
+        assert {r[0] for r in conn.execute('SELECT track_number FROM lib2_tracks')} == {1}
+
+
+def _worker(library):
+    from core.repair_worker import RepairWorker
+    db, path, cfg = library
+    worker = RepairWorker.__new__(RepairWorker)
+    worker.db, worker._config_manager, worker.transfer_folder = db, cfg, str(path.parent)
+    return worker
 
 
 @pytest.mark.parametrize('stale_total', [False, True])
 def test_number_approval_rechecks_catalogue_before_any_write(library, stale_total):
-    from core.repair_worker import RepairWorker
+    """the finding said 7; the release says otherwise now (or nothing): no
+    write, no heal"""
     db, path, cfg = library
     before = path.read_bytes()
+    _all_ones(db)
     with closing(db._get_connection()) as conn, conn:
-        conn.execute('UPDATE lib2_tracks SET track_number=3 WHERE id=7')
-        if not stale_total:
+        if stale_total:
+            conn.execute('UPDATE lib2_release_tracks SET track_number=8 WHERE track_id=7')
+        else:
             conn.execute('UPDATE lib2_release_editions SET track_count=NULL')
-    worker = RepairWorker.__new__(RepairWorker)
-    worker.db, worker._config_manager, worker.transfer_folder = db, cfg, str(path.parent)
-    result = worker._fix_track_number('track', 'lib2:7', str(path), {
-        'correct_track_num': 7, 'total_tracks': 1 if stale_total else 13, 'tag_ok': False,
-    })
+    result = _worker(library)._fix_track_number('track', 'lib2:7', str(path), {'correct_track_num': 7})
     assert not result['success'] and result['retryable']
     assert path.read_bytes() == before
     with closing(db._get_connection()) as conn:
-        assert conn.execute('SELECT track_number FROM lib2_tracks WHERE id=7').fetchone()[0] == 3
+        assert conn.execute('SELECT track_number FROM lib2_tracks WHERE id=7').fetchone()[0] == 1
 
 
-def test_number_save_failure_does_not_update_native_catalogue(library, monkeypatch):
-    from core.repair_worker import RepairWorker
+def test_a_failed_save_keeps_the_healed_catalogue(library, monkeypatch):
+    """catalogue first: the corrected number stays, and the file that could
+    not be written is Re-tag's finding on its next run"""
     db, path, cfg = library
-    with closing(db._get_connection()) as conn, conn:
-        conn.execute('UPDATE lib2_tracks SET track_number=3 WHERE id=7')
+    audio = FLAC(path)
+    audio['tracknumber'] = ['3']
+    audio.save()
+    _all_ones(db)
     monkeypatch.setattr('core.metadata.common.save_audio_file', lambda *_a: False)
-    worker = RepairWorker.__new__(RepairWorker)
-    worker.db, worker._config_manager, worker.transfer_folder = db, cfg, str(path.parent)
-    out = worker._fix_track_number('track', 'lib2:7', str(path), {'correct_track_num': 7, 'total_tracks': 13, 'tag_ok': False})
-    assert out['success'] is False
+    out = _worker(library)._fix_track_number('track', 'lib2:7', str(path), {'correct_track_num': 7})
+    assert out['success'] is False and out['retryable']
+    assert FLAC(path)['tracknumber'] == ['3']
     with closing(db._get_connection()) as conn:
-        assert conn.execute('SELECT track_number FROM lib2_tracks WHERE id=7').fetchone()[0] == 3
+        assert conn.execute('SELECT track_number FROM lib2_tracks WHERE id=7').fetchone()[0] == 7
 
 
 def test_number_apply_rechecks_manual_override(library):
-    from core.repair_worker import RepairWorker
     from core.library2.metadata_overrides import set_field_override
     db, path, cfg = library
     before = path.read_bytes()
+    _all_ones(db)
     with closing(db._get_connection()) as conn, conn:
         set_field_override(conn, entity_type='track', entity_id=7, field_name='track_number', value=9)
-    worker = RepairWorker.__new__(RepairWorker)
-    worker.db, worker._config_manager, worker.transfer_folder = db, cfg, str(path.parent)
-    worker._fix_track_number('track', 'lib2:7', str(path), {'correct_track_num': 7, 'total_tracks': 13, 'tag_ok': False})
+    out = _worker(library)._fix_track_number('track', 'lib2:7', str(path), {'correct_track_num': 7})
+    assert out['success'] is False and out['retryable']
     assert path.read_bytes() == before
 
 
 def test_number_scan_retries_after_catalogue_becomes_complete(library, monkeypatch):
-    # this test is about what an inspected album does; the anomaly gate has its own tests
-    monkeypatch.setattr("core.repair_jobs.track_number_repair._album_has_number_anomaly", lambda *_a, **_k: True)
-    from core.repair_jobs.base import JobContext
-    from core.repair_jobs.track_number_repair import TrackNumberRepairJob
     db, path, cfg = library
-    audio = FLAC(path)
-    audio['tracknumber'], audio['tracktotal'] = ['3'], ['1']
-    audio.save()
+    observe(library)
+    _all_ones(db)
     with closing(db._get_connection()) as conn, conn:
+        rows = conn.execute('SELECT * FROM lib2_release_tracks WHERE track_id<>7').fetchall()
         conn.execute('DELETE FROM lib2_release_tracks WHERE track_id<>7')
-    findings = []
-    context = JobContext(db=db, transfer_folder=str(path.parent), config_manager=cfg,
-                         create_finding=lambda **kw: findings.append(kw) or True)
-    monkeypatch.setattr('core.library2.completeness.resolve_tracklist', lambda *args: None)
-    job = TrackNumberRepairJob()
-    job.scan(context)
+    job, context, findings, _ = _number_scan(library, monkeypatch)
     assert not findings
     with closing(db._get_connection()) as conn, conn:
         conn.execute('INSERT INTO lib2_release_tracks(release_edition_id,recording_id,track_id,track_number,disc_number) '
-                     'SELECT 1,id,id,track_number,disc_number FROM lib2_tracks WHERE id<>7')
+                     'SELECT 1,id,id,id,1 FROM lib2_tracks WHERE id<>7')
     job.scan(context)
     assert len(findings) == 1
     assert findings[0]['details']['correct_track_num'] == 7
-    assert findings[0]['details']['total_tracks'] == 13
+    assert findings[0]['details']['heal'] is True
 
 
-@pytest.mark.parametrize('number,total,legacy_total', [
-    ('7/1', '13', '13'), ('7/13', '13', '1'),
-])
-def test_number_scan_detects_conflicting_totals(library, number, total, legacy_total):
-    from core.repair_jobs.track_number_repair import _check_single_track, _edition_tracklists
-    db, path, _ = library
+def test_a_file_behind_a_right_library_is_a_finding_without_a_heal(library, monkeypatch):
+    """the library already holds 7; the files of the album all say 3"""
+    db, path, cfg = library
     audio = FLAC(path)
-    audio['tracknumber'] = [number]
-    for key, value in [('tracktotal', total), ('totaltracks', legacy_total)]:
-        if value is None:
-            audio.pop(key, None)
-        else:
-            audio[key] = [value]
+    audio['tracknumber'] = ['3']
     audio.save()
-    with closing(db._get_connection()) as conn:
-        editions, _ = _edition_tracklists(conn, 1)
-    finding = _check_single_track(str(path), path.name, editions[1], .8)
-    assert finding and not finding['details']['tag_ok']
-    assert finding['details']['total_tracks'] == 13
-
-
-def test_a_missing_total_is_not_a_finding(library):
-    """most files carry "7", not "7/13". 3.6.1 accepted that, and flagging it
-    put a finding on nearly every track of a library every day."""
-    from core.repair_jobs.track_number_repair import _check_single_track, _edition_tracklists
-    db, path, _ = library
-    audio = FLAC(path)
-    audio['tracknumber'] = ['7']
-    for key in ('tracktotal', 'totaltracks'):
-        audio.pop(key, None)
-    audio.save()
-    with closing(db._get_connection()) as conn:
-        editions, _ = _edition_tracklists(conn, 1)
-    assert _check_single_track(str(path), path.name, editions[1], .8) is None
-
-
-@pytest.mark.parametrize('complete', [False, True])
-@pytest.mark.parametrize('known_release', [False, True])
-def test_group_fallback_requires_complete_provider_snapshot(library, complete, known_release):
-    from core.library2.completeness import _album_tracklist_context
-    from core.library2.provider_adapters import TRACKLIST_PARSER_VERSION
-    from core.library2.provider_snapshots import record_provider_snapshot
-    from core.repair_jobs.track_number_repair import _complete_group_tracklist
-    db, _, _ = library
+    observe(library)
     with closing(db._get_connection()) as conn, conn:
-        conn.execute('DELETE FROM lib2_release_tracks')
-        conn.execute('DELETE FROM lib2_release_editions')
-        if known_release:
-            conn.execute("UPDATE lib2_albums SET spotify_id='release-id'")
-        _, reference, _ = _album_tracklist_context(conn, 1)
-        record_provider_snapshot(conn, provider='spotify', entity_type='album', entity_id=1,
-            scope='tracklist', parser_version=TRACKLIST_PARSER_VERSION, is_complete=complete,
-            provider_entity_id='release-id',
-            payload={'reference': reference, 'tracks': [{'title': f'Track {i}', 'track_number': i} for i in range(1,14)]})
-        assert len(_complete_group_tracklist(conn, 1)) == (13 if complete and known_release else 0)
+        for i in (1, 2):
+            conn.execute("INSERT INTO lib2_track_files(id,track_id,path,format,tags_json) VALUES(?,?,?,'flac',?)",
+                         (100 + i, i, str(path.parent / f'{i}.flac'), json.dumps({'track_number': 3})))
+    _, _, findings, _ = _number_scan(library, monkeypatch)
+    by_track = {f['entity_id']: f['details'] for f in findings}
+    assert by_track['lib2:7']['correct_track_num'] == 7 and by_track['lib2:7']['heal'] is False
+    assert by_track['lib2:7']['file_track_num'] == 3
 
 
 def test_number_approval_writes_and_verifies_complete_reference(library):
-    from core.repair_worker import RepairWorker
     db, path, cfg = library
     audio = FLAC(path)
     audio['tracknumber'], audio['tracktotal'], audio['totaltracks'] = ['3/1'], ['1'], ['1']
     audio.save()
-    worker = RepairWorker.__new__(RepairWorker)
-    worker.db, worker._config_manager, worker.transfer_folder = db, cfg, str(path.parent)
-    result = worker._fix_track_number('track', 'lib2:7', str(path), {
-        'correct_track_num': 7, 'total_tracks': 13, 'tag_ok': False,
-    })
-    assert result['success']
+    _all_ones(db)
+    result = _worker(library)._fix_track_number('track', 'lib2:7', str(path), {'correct_track_num': 7})
+    assert result['success'] and result['healed']
     assert json.loads(observe(library)['metadata_gaps_json']) == []
 
 
@@ -534,13 +505,10 @@ def test_failed_atomic_write_and_verification_report_failure(library):
 
 def test_unknown_total_and_owning_edition(library):
     from core.metadata import source
-    from core.repair_jobs.track_number_repair import _api_tracks_for_subject
     _, _, cfg = library
     with patch.object(source, 'get_config_manager', return_value=cfg):
         metadata = source.extract_source_metadata({'source': 'spotify', 'album': {'name': 'Album'}, 'original_search_result': {'title': 'Track 7', 'artist': 'Artist'}}, {'name': 'Artist'}, {'is_album': True, 'album_name': 'Album', 'track_number': 7})
     assert metadata['total_tracks'] is None
-    edition = [{'track_number': 7}]
-    assert _api_tracks_for_subject({'track_id': 7}, [{'track_number': 3}], {1: edition}, {7: [1]}) == edition
 
 
 def test_id3_and_opus_read_separate_totals():

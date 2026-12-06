@@ -18,10 +18,10 @@
   flex-direction: column;
   width: min(560px, 100%);
   max-height: calc(100vh - 40px);
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   border-radius: var(--radius-xl);
   background: var(--bg-raised);
-  box-shadow: 0 30px 80px var(--black-a60);
+  box-shadow: 0 30px 80px var(--shadow-a60);
   color: var(--text-bright);
   overflow: hidden;
 }
@@ -32,7 +32,7 @@
   gap: 14px;
   align-items: center;
   padding: 18px 18px 14px;
-  border-bottom: 1px solid var(--white-a07);
+  border-bottom: 1px solid var(--line-a07);
 }
 
 .art {
@@ -40,9 +40,9 @@
   overflow: hidden;
   width: 72px;
   height: 72px;
-  border: 1px solid var(--white-a07);
+  border: 1px solid var(--line-a07);
   border-radius: var(--radius-control);
-  background: var(--white-a05);
+  background: var(--elev-a05);
   font-size: 24px;
   place-items: center;
 }
@@ -81,7 +81,7 @@
   height: 32px;
   border: 0;
   border-radius: var(--radius-pill);
-  background: var(--white-a05);
+  background: var(--elev-a05);
   color: var(--text-2);
   font-size: 20px;
   line-height: 1;
@@ -90,7 +90,7 @@
 
 .close:hover,
 .close:focus-visible {
-  background: var(--white-a10);
+  background: var(--elev-a10);
   color: var(--text-1);
 }
 
@@ -127,7 +127,7 @@
 }
 
 .row:hover {
-  background: var(--white-a04);
+  background: var(--elev-a04);
 }
 
 .num {
@@ -170,7 +170,7 @@
   justify-content: flex-end;
   gap: 10px;
   padding: 14px 18px;
-  border-top: 1px solid var(--white-a07);
+  border-top: 1px solid var(--line-a07);
 }
 
 .primary,
@@ -194,20 +194,20 @@
 }
 
 .secondary {
-  border: 1px solid var(--white-a14);
-  background: var(--white-a05);
+  border: 1px solid var(--line-a14);
+  background: var(--elev-a05);
   color: var(--text-1);
 }
 
 .secondary:hover,
 .secondary:focus-visible {
-  background: var(--white-a10);
+  background: var(--elev-a10);
 }
 
 .spinner {
   width: 14px;
   height: 14px;
-  border: 2px solid var(--white-a14);
+  border: 2px solid var(--line-a14);
   border-top-color: rgb(var(--accent-rgb));
   border-radius: var(--radius-circle);
   animation: spin 0.8s linear infinite;

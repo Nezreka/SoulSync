@@ -2,13 +2,14 @@ import { useQuery } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
 import { useMemo, useState } from 'react';
 
+import { resumeFrom } from '../-engine/resume';
 import { plainText, remaining, runtime, shortDate } from '../-lib/format';
 import { remoteImage } from '../-lib/images';
 import { podcastItems } from '../-lib/play-items';
 import { episodeKey, fraction } from '../-lib/rails';
 import { podcastShowQuery, podcastSubsQuery, progressLookupQuery } from '../-player.api';
 import { MoreButton, openContextMenu, type ContextMenuTarget } from '../-ui/context-menu';
-import { Art, Badge, Hero, PlayButton, styles as s } from '../-ui/kit';
+import { Art, Badge, Hero, ResumePlay, styles as s } from '../-ui/kit';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
 import { getEngine, playItems, usePlayer } from '../-ui/playback/use-player';
 import { useSections } from '../-ui/sections';
@@ -92,9 +93,15 @@ function PodcastPage() {
         overview={about}
         actions={
           <>
-            <PlayButton
+            <ResumePlay
+              at={queue.length ? resumeFrom(progress.data?.[queue[0].id]) : null}
+              what="latest"
               label="Play latest"
-              onPlay={queue.length ? () => playItems(queue) : undefined}
+              onPlay={
+                queue.length
+                  ? (from) => playItems(queue, 0, from ? { from } : undefined)
+                  : undefined
+              }
               why="This feed has no episodes with audio."
             />
             {queue.length ? (

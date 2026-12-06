@@ -7,6 +7,8 @@ import {
   type ReactNode,
 } from 'react';
 
+import { appURL } from '@/platform/url-base';
+
 import { useDominantColor } from '../-discover.backdrop';
 import { inkFor, paletteFor, poppy, type PosterDay } from '../-discover.posters';
 import { useReveal } from './pulse-banners';
@@ -114,9 +116,10 @@ export function ConcertPoster({ artist, day, venue, city, url, more, photo }: Co
             </a>
           ) : null}
           {more > 0 ? (
-            <span className="dsc-poster-more">
+            // the rest are on the concerts page, not a dead count
+            <a className="dsc-poster-more" href={appURL('/shows')} data-poster-more-shows="">
               +{more} more {more === 1 ? 'show' : 'shows'}
-            </span>
+            </a>
           ) : null}
         </div>
       </div>

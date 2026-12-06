@@ -164,10 +164,27 @@ class MissingLyricsJob(RepairJob):
                 except Exception as e:
                     logger.debug("[Lyrics Filler] error closing pending-key connection: %s", e)
 
-    def _finding_args(self, track_id, title, artist_name, album_title, file_path, duration_s) -> dict:
+    def _finding_args(self, track_id, title, artist_name, album_title, file_path, duration_s,
+                      source: str = 'lrclib') -> dict:
         """The create_finding kwargs for this track — one definition,
         shared by the new-finding call and the pending refresh so the
         two can never drift apart."""
+        details = {
+            'track_id': track_id,
+            'track_title': title,
+            'artist': artist_name,
+            'album_title': album_title,
+            'file_path': file_path,
+            'duration': duration_s,
+        }
+        if source == 'whisper':
+            description = (
+                f'"{title}" by {artist_name or "Unknown"} has no .lrc. '
+                f'Whisper can generate synced lyrics locally.'
+            )
+            details['source'] = 'whisper'
+        else:
+            description = f'"{title}" by {artist_name or "Unknown"} has no .lrc — lyrics found on LRClib.'
         return {
             'job_id': self.job_id,
             'finding_type': 'missing_lyrics',
@@ -176,24 +193,18 @@ class MissingLyricsJob(RepairJob):
             'entity_id': str(track_id),
             'file_path': file_path,
             'title': f'Missing lyrics: {title or "Unknown"}',
-            'description': f'"{title}" by {artist_name or "Unknown"} has no .lrc — lyrics found on LRClib.',
-            'details': {
-                'track_id': track_id,
-                'track_title': title,
-                'artist': artist_name,
-                'album_title': album_title,
-                'file_path': file_path,
-                'duration': duration_s,
-            },
+            'description': description,
+            'details': details,
         }
 
     def _native_finding_args(self, track_id, title, artist_name, album_title, file_path,
-                             duration_s, resolved_path, subject) -> dict:
+                             duration_s, resolved_path, subject,
+                             source: str = 'lrclib') -> dict:
         """_finding_args for a Library v2 file: the apply reads the on-disk path
         and the native subject from the details. Shared by the new finding and
         the pending refresh, like _finding_args itself."""
         args = self._finding_args(track_id, title, artist_name, album_title,
-                                  file_path, duration_s)
+                                  file_path, duration_s, source=source)
         args['details']['file_path'] = resolved_path
         if subject:
             from core.library2.maintenance_subjects import subject_details
@@ -250,6 +261,36 @@ class MissingLyricsJob(RepairJob):
                 row = cursor.fetchone()
                 if not row:
                     continue        # cleared/resolved since the keys loaded
+                existing_details = {}
+                if row[4]:
+                    try:
+                        parsed = json.loads(row[4])
+                        if isinstance(parsed, dict):
+                            existing_details = parsed
+                    except (TypeError, ValueError):
+                        existing_details = {}
+                if existing_details.get('source') == 'whisper' and args['details'].get('source') != 'whisper':
+                    # Rebuild details with 'source' in the same insertion slot
+                    # as _finding_args so json.dumps matches row[4] byte-for-byte
+                    # and avoids spurious updated_at bumps.
+                    old_d = args['details']
+                    rebuilt = {}
+                    inserted_source = False
+                    for k, v in old_d.items():
+                        rebuilt[k] = v
+                        if k == 'duration':
+                            rebuilt['source'] = 'whisper'
+                            inserted_source = True
+                    if not inserted_source:
+                        rebuilt['source'] = 'whisper'
+                    args = dict(args)
+                    args['details'] = rebuilt
+                    t_title = rebuilt.get('track_title')
+                    t_artist = rebuilt.get('artist')
+                    args['description'] = (
+                        f'"{t_title}" by {t_artist or "Unknown"} has no .lrc. '
+                        f'Whisper can generate synced lyrics locally.'
+                    )
                 details_json = json.dumps(args['details'])
                 current = (row[1], row[2], row[3], row[4], row[5], row[6], row[7])
                 wanted = (args['severity'], args['title'], args['description'],
@@ -286,19 +327,45 @@ class MissingLyricsJob(RepairJob):
     def scan(self, context: JobContext) -> JobResult:
         result = JobResult()
 
-        # Respect the same LRClib master toggle the import pipeline uses.
-        if context.config_manager and context.config_manager.get(
-                'metadata_enhancement.lrclib_enabled', True) is False:
-            logger.info("[Lyrics Filler] LRClib disabled in settings — skipping scan")
-            return result
+        # Optional local Whisper fallback (#2427): check availability once per
+        # scan so LRClib-absent (or LRClib-disabled) tracks can be surfaced for
+        # Whisper transcription without re-probing Whisper on every row.
+        whisper_available = False
+        if context.config_manager:
+            try:
+                from core import whisper_lyrics
 
-        try:
-            from core.lyrics_client import lyrics_client
-        except Exception as e:
-            logger.warning("[Lyrics Filler] lyrics client unavailable: %s", e)
-            return result
-        if not getattr(lyrics_client, 'api', None):
-            logger.info("[Lyrics Filler] LRClib API not available — skipping scan")
+                if whisper_lyrics.is_enabled(context.config_manager):
+                    w_status = whisper_lyrics.status(context.config_manager)
+                    whisper_available = bool(w_status.get('available'))
+                    if not whisper_available:
+                        logger.info(
+                            "[Lyrics Filler] Whisper fallback enabled in settings but unavailable (%s)",
+                            w_status.get('reason') or 'unknown',
+                        )
+            except Exception as e:
+                logger.debug("[Lyrics Filler] Whisper availability check failed: %s", e)
+
+        lrclib_enabled = not (
+            context.config_manager
+            and context.config_manager.get('metadata_enhancement.lrclib_enabled', True) is False
+        )
+        lyrics_client = None
+        if lrclib_enabled:
+            try:
+                from core.lyrics_client import lyrics_client as _lc
+
+                if getattr(_lc, 'api', None):
+                    lyrics_client = _lc
+                else:
+                    logger.info("[Lyrics Filler] LRClib API not available")
+            except Exception as e:
+                logger.warning("[Lyrics Filler] lyrics client unavailable: %s", e)
+        else:
+            logger.info("[Lyrics Filler] LRClib disabled in settings")
+
+        if lyrics_client is None and not whisper_available:
+            logger.info("[Lyrics Filler] Neither LRClib nor Whisper is available - skipping scan")
             return result
 
         settings = self._get_settings(context)
@@ -469,147 +536,154 @@ class MissingLyricsJob(RepairJob):
                 lookup_key = str(track_id)
                 lookup_signature = (self._lookup_signature(
                     title, artist_name, album_title, duration_s, file_path) if memory else '')
-                if memory and memory.recently_empty(lookup_key, lookup_signature):
+                remembered_hit = bool(memory and memory.recently_empty(lookup_key, lookup_signature))
+                if remembered_hit and not whisper_available:
                     remembered_empty += 1
                     result.skipped += 1
                     if context.update_progress and (i + 1) % 10 == 0:
                         context.update_progress(i + 1, total)
                     continue
-                # Tri-state probe (#1879): prefer the detailed check when the
-                # client offers it so the unknown reason is available for the
-                # log / stopped_early text; fall back to has_remote_lyrics
-                # (True = found, False = absent, None = unknown).
-                probe_status = 'absent'
-                probe_reason = ''
-                probe_kind = ''
-                try:
-                    check = getattr(lyrics_client, 'check_remote_lyrics', None)
-                    if callable(check):
-                        outcome = check(title, artist_name or '', album_title, duration_s)
-                        if hasattr(outcome, 'status'):
-                            probe_status = outcome.status
-                            probe_reason = getattr(outcome, 'reason', '') or ''
-                            probe_kind = getattr(outcome, 'error_kind', '') or ''
-                            if probe_status not in ('found', 'absent', 'unknown'):
-                                # An unrecognized status string is a contract
-                                # we don't understand — never record it as a
-                                # definitive negative.
-                                probe_reason = probe_reason or f'unrecognized probe status: {probe_status!r}'
-                                probe_status = 'unknown'
+
+                finding_source = 'lrclib'
+                if lyrics_client is None or remembered_hit:
+                    # Either LRClib is off/unavailable or EmptyLookupMemory
+                    # already knows LRClib has no lyrics for this track. Skip
+                    # the network probe and surface Whisper directly.
+                    finding_source = 'whisper'
+                else:
+                    # Tri-state probe (#1879): prefer the detailed check when the
+                    # client offers it so the unknown reason is available for the
+                    # log / stopped_early text; fall back to has_remote_lyrics
+                    # (True = found, False = absent, None = unknown).
+                    probe_status = 'absent'
+                    probe_reason = ''
+                    probe_kind = ''
+                    try:
+                        check = getattr(lyrics_client, 'check_remote_lyrics', None)
+                        if callable(check):
+                            outcome = check(title, artist_name or '', album_title, duration_s)
+                            if hasattr(outcome, 'status'):
+                                probe_status = outcome.status
+                                probe_reason = getattr(outcome, 'reason', '') or ''
+                                probe_kind = getattr(outcome, 'error_kind', '') or ''
+                                if probe_status not in ('found', 'absent', 'unknown'):
+                                    # An unrecognized status string is a contract
+                                    # we don't understand — never record it as a
+                                    # definitive negative.
+                                    probe_reason = probe_reason or f'unrecognized probe status: {probe_status!r}'
+                                    probe_status = 'unknown'
+                            else:
+                                # A check that returns a bare bool/None instead of
+                                # a result object: map it like has_remote_lyrics
+                                # rather than guessing 'absent' for a truthy hit.
+                                probe_status = ('found' if outcome else
+                                                'unknown' if outcome is None else 'absent')
                         else:
-                            # A check that returns a bare bool/None instead of
-                            # a result object: map it like has_remote_lyrics
-                            # rather than guessing 'absent' for a truthy hit.
-                            probe_status = ('found' if outcome else
-                                            'unknown' if outcome is None else 'absent')
-                    else:
-                        available = lyrics_client.has_remote_lyrics(
-                            title, artist_name or '', album_title, duration_s)
-                        probe_status = 'found' if available else ('unknown' if available is None else 'absent')
-                except Exception as e:
-                    # A raising probe is an unknown, not a negative (#1879).
-                    # Warning, not debug: if the probe is raising for a
-                    # programming reason (not LRCLib), that must be visible —
-                    # and the consecutive-unknown abort below bounds this to
-                    # a handful of lines before the scan stops. The full
-                    # exception goes to the LOG; the user-facing reason (it
-                    # can land in stopped_early) names only the error type.
-                    logger.warning("[Lyrics Filler] availability check failed for '%s': %s", title, e)
-                    probe_status = 'unknown'
-                    probe_reason = f'LRCLib lookup failed ({type(e).__name__})'
+                            available = lyrics_client.has_remote_lyrics(
+                                title, artist_name or '', album_title, duration_s)
+                            probe_status = 'found' if available else ('unknown' if available is None else 'absent')
+                    except Exception as e:
+                        # A raising probe is an unknown, not a negative (#1879).
+                        # Warning, not debug: if the probe is raising for a
+                        # programming reason (not LRCLib), that must be visible —
+                        # and the consecutive-unknown abort below bounds this to
+                        # a handful of lines before the scan stops. The full
+                        # exception goes to the LOG; the user-facing reason (it
+                        # can land in stopped_early) names only the error type.
+                        logger.warning("[Lyrics Filler] availability check failed for '%s': %s", title, e)
+                        probe_status = 'unknown'
+                        probe_reason = f'LRCLib lookup failed ({type(e).__name__})'
 
-                if probe_status == 'unknown':
-                    unknown_count += 1
-                    # Only TRANSIENT unknowns (429/5xx/timeout/network — or an
-                    # unclassified one, e.g. a raising probe) count toward the
-                    # early stop. A permanent query error (e.g. a 400 for one
-                    # album's bad metadata) says something about that track's
-                    # query, not about LRCLib's health: counting it would stop
-                    # a whole-library scan with a false "LRCLib stopped
-                    # answering" diagnosis over a cluster of bad rows. It does
-                    # RESET the streak, though — LRCLib answered, and
-                    # "consecutive" in the stop message should be literally
-                    # true (same rule as the bulk-fix breaker).
-                    if probe_kind == 'permanent':
-                        consecutive_unknown = 0
-                    else:
-                        consecutive_unknown += 1
-                        last_unknown_reason = probe_reason
-                    logger.warning(
-                        "[Lyrics Filler] LRCLib availability unknown for '%s' (%s) — not counted as missing lyrics",
-                        title, probe_reason or 'lookup failed')
-                    if consecutive_unknown >= MAX_CONSECUTIVE_UNKNOWN:
-                        result.stopped_early = (
-                            f'LRCLib stopped answering reliably after {consecutive_unknown} '
-                            f'consecutive failed lookups ({last_unknown_reason or "unknown error"}). '
-                            f'Scan stopped early so the remaining tracks are not recorded as '
-                            f'having no lyrics; retry later.')
-                        logger.warning("[Lyrics Filler] %s", result.stopped_early)
-                        if context.report_progress:
-                            context.report_progress(
-                                scanned=i + 1, total=total,
-                                log_line=result.stopped_early,
-                                log_type='warning')
-                        if context.update_progress:
+                    if probe_status == 'unknown':
+                        unknown_count += 1
+                        # Only TRANSIENT unknowns (429/5xx/timeout/network — or an
+                        # unclassified one, e.g. a raising probe) count toward the
+                        # early stop. A permanent query error (e.g. a 400 for one
+                        # album's bad metadata) says something about that track's
+                        # query, not about LRCLib's health: counting it would stop
+                        # a whole-library scan with a false "LRCLib stopped
+                        # answering" diagnosis over a cluster of bad rows. It does
+                        # RESET the streak, though — LRCLib answered, and
+                        # "consecutive" in the stop message should be literally
+                        # true (same rule as the bulk-fix breaker).
+                        if probe_kind == 'permanent':
+                            consecutive_unknown = 0
+                        else:
+                            consecutive_unknown += 1
+                            last_unknown_reason = probe_reason
+                        logger.warning(
+                            "[Lyrics Filler] LRCLib availability unknown for '%s' (%s) — not counted as missing lyrics",
+                            title, probe_reason or 'lookup failed')
+                        if consecutive_unknown >= MAX_CONSECUTIVE_UNKNOWN:
+                            result.stopped_early = (
+                                f'LRCLib stopped answering reliably after {consecutive_unknown} '
+                                f'consecutive failed lookups ({last_unknown_reason or "unknown error"}). '
+                                f'Scan stopped early so the remaining tracks are not recorded as '
+                                f'having no lyrics; retry later.')
+                            logger.warning("[Lyrics Filler] %s", result.stopped_early)
+                            if context.report_progress:
+                                context.report_progress(
+                                    scanned=i + 1, total=total,
+                                    log_line=result.stopped_early,
+                                    log_type='warning')
+                            if context.update_progress:
+                                context.update_progress(i + 1, total)
+                            logger.info("[Lyrics Filler] %d tracks checked, %d with lyrics found, "
+                                        "%d skipped, %d unknown (LRCLib unavailable)",
+                                        result.scanned, result.findings_created, result.skipped,
+                                        unknown_count)
+                            return result
+                        if context.update_progress and (i + 1) % 10 == 0:
                             context.update_progress(i + 1, total)
-                        logger.info("[Lyrics Filler] %d tracks checked, %d with lyrics found, "
-                                    "%d skipped, %d unknown (LRCLib unavailable)",
-                                    result.scanned, result.findings_created, result.skipped,
-                                    unknown_count)
-                        return result
-                    if context.update_progress and (i + 1) % 10 == 0:
-                        context.update_progress(i + 1, total)
-                    continue
+                        continue
 
-                # A definitive answer (found OR absent) breaks the unknown
-                # run. The streak counts consecutive PROBES: sidecar,
-                # pending-finding and remembered-empty skips are not
-                # probes — in particular a remembered answer says nothing
-                # about whether LRClib is healthy right now, so it
-                # deliberately does not break the streak.
-                consecutive_unknown = 0
+                    # A definitive answer (found OR absent) breaks the unknown
+                    # run. The streak counts consecutive PROBES: sidecar,
+                    # pending-finding and remembered-empty skips are not
+                    # probes — in particular a remembered answer says nothing
+                    # about whether LRClib is healthy right now, so it
+                    # deliberately does not break the streak.
+                    consecutive_unknown = 0
 
-                if probe_status != 'found':
-                    # Only a definitive 'absent' is remembered (#1902) —
-                    # 'unknown' already continued above and is never
-                    # passed here, so a rate limit or timeout can never
-                    # be recorded as "no lyrics".
-                    if memory:
-                        memory.remember(lookup_key, lookup_signature)
-                        # Commit HERE, on the path that creates entries:
-                        # absent tracks continue, so a commit placed at
-                        # the loop bottom (the found path) would almost
-                        # never run and a killed scan would lose every
-                        # remembered answer of the run. Every 25
-                        # remembered answers, counted — not every 25
-                        # rows (see remembered_since_commit).
-                        remembered_since_commit += 1
-                        if remembered_since_commit >= 25:
-                            memory.commit()
-                            remembered_since_commit = 0
-                    result.skipped += 1
-                    if context.update_progress and (i + 1) % 10 == 0:
-                        context.update_progress(i + 1, total)
-                    continue
-
-                if memory:
-                    # Not counted in remembered_since_commit: forget()
-                    # is a no-op when the track was never remembered,
-                    # and the counter's job is bounding how many
-                    # remembered answers a hard kill could lose.
-                    memory.forget(lookup_key)
+                    if probe_status != 'found':
+                        # Always remember definitive LRClib 'absent' answers
+                        # (#1902), even when Whisper is enabled, so subsequent
+                        # scans skip redundant LRClib probes and keep memory
+                        # intact if Whisper is later disabled.
+                        if memory:
+                            memory.remember(lookup_key, lookup_signature)
+                            remembered_since_commit += 1
+                            if remembered_since_commit >= 25:
+                                memory.commit()
+                                remembered_since_commit = 0
+                        if not whisper_available:
+                            result.skipped += 1
+                            if context.update_progress and (i + 1) % 10 == 0:
+                                context.update_progress(i + 1, total)
+                            continue
+                        finding_source = 'whisper'
+                    elif memory:
+                        # Only forget from empty-lookup memory when LRClib
+                        # actually returned lyrics for this track.
+                        memory.forget(lookup_key)
 
                 if context.report_progress:
+                    log_line = (
+                        f'Whisper can generate lyrics: {title} - {artist_name or "Unknown"}'
+                        if finding_source == 'whisper'
+                        else f'Found lyrics: {title} — {artist_name or "Unknown"}'
+                    )
                     context.report_progress(
                         scanned=i + 1, total=total,
-                        log_line=f'Found lyrics: {title} — {artist_name or "Unknown"}',
+                        log_line=log_line,
                         log_type='success')
 
                 if context.create_finding:
                     try:
                         inserted = context.create_finding(**self._native_finding_args(
                             track_id, title, artist_name, album_title,
-                            file_path, duration_s, resolved_path, subject))
+                            file_path, duration_s, resolved_path, subject,
+                            source=finding_source))
                         if inserted:
                             result.findings_created += 1
                         else:

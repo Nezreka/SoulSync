@@ -54,13 +54,22 @@ export const text = (value: unknown) =>
 export function Panel({
   id,
   model = sourcesModel,
+  inline = false,
   children,
 }: {
   id: string;
   model?: SourcesModel;
+  inline?: boolean;
   children: ReactNode;
 }) {
   const open = useSyncExternalStore(model.subscribe, () => model.getState().open);
+  if (inline) {
+    return (
+      <div id={id} data-react-panel="" data-ui="">
+        {children}
+      </div>
+    );
+  }
   const node = (
     <div id={id} className="src-config-panel" data-react-panel="" data-ui="">
       {children}
@@ -118,6 +127,138 @@ export function DraftNumber({
       value={draft.value}
       onChange={(event) => draft.onChange(event.target.value)}
     />
+  );
+}
+
+// ── download pacing (#2414) ──
+
+/** one cooled source as GET /api/downloads/cooldowns says it */
+export interface CooldownState {
+  source: string;
+  label: string;
+  minutes: number;
+  cooling: boolean;
+  cooling_until: number | null;
+  seconds_left: number;
+  waiting: number;
+  running: number;
+}
+
+const COOLDOWN_POLL_MS = 30_000;
+
+function clockOf(epoch: number): string {
+  return new Date(epoch * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+/** the words beside "Right now" */
+export function cooldownWords(minutes: number, state: CooldownState | null): Status {
+  const queued = state ? state.waiting + state.running : 0;
+  const line = queued ? `${queued} waiting` : 'nothing waiting';
+  if (state?.cooling && state.cooling_until)
+    return { text: `Cooling down until ${clockOf(state.cooling_until)}, ${line}`, tone: 'warn' };
+  if (!minutes)
+    return queued ? { text: `Off, ${line}, starting now`, tone: 'busy' } : { text: 'Off' };
+  if (state?.running) return { text: `Starting a waiting track, ${line}`, tone: 'busy' };
+  return { text: `Ready, ${line}`, tone: 'ok' };
+}
+
+/**
+ * "Start at most one track every N minutes" for one streaming source. Off
+ * (0) by default. Saved as download_source.cooldown_minutes, a map of
+ * source to minutes, with the rest of the page. Its live state (cooling down
+ * until, how many wait) is read while the source's sheet is open.
+ */
+export function SourceCooldown({
+  store,
+  source,
+  name,
+  model = sourcesModel,
+}: {
+  store: SettingsStore;
+  /** the cooldown's source name (core/downloads/source_cooldown.py) */
+  source: string;
+  /** how the copy names it */
+  name: string;
+  model?: SourcesModel;
+}) {
+  const settings = useSettings(store);
+  const raw = settings.download_source?.cooldown_minutes;
+  const map: Record<string, unknown> = raw && typeof raw === 'object' ? { ...raw } : {};
+  const minutes = Math.max(0, Number(map[source]) || 0);
+  const open = useSyncExternalStore(model.subscribe, () => model.getState().open);
+  const sheet = source === 'deezer' ? 'deezer_dl' : source;
+  const [state, setState] = useState<CooldownState | null>(null);
+
+  useEffect(() => {
+    if (open !== sheet) return;
+    let live = true;
+    const read = async () => {
+      try {
+        const data = await json('/api/downloads/cooldowns');
+        const rows = Array.isArray(data.sources) ? (data.sources as CooldownState[]) : [];
+        if (live) setState(rows.find((row) => row.source === source) ?? null);
+      } catch {
+        // the words stay as they were; the next read says it
+      }
+    };
+    void read();
+    const timer = setInterval(() => void read(), COOLDOWN_POLL_MS);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [open, sheet, source]);
+
+  function save(value: string) {
+    const parsed = Math.round(Number(value));
+    const next = { ...map };
+    if (Number.isFinite(parsed) && parsed > 0) next[source] = Math.min(parsed, 10080);
+    else delete next[source];
+    store.set('download_source', 'cooldown_minutes', next);
+  }
+
+  const said = cooldownWords(minutes, state);
+  return (
+    <More
+      label="Download pacing"
+      names={
+        minutes
+          ? `one track every ${minutes} min`
+          : 'off, for accounts that watch how much they stream'
+      }
+    >
+      <Row
+        field
+        label="Start at most one track every"
+        htmlFor={`${source}-cooldown-minutes`}
+        help={`0 is off. Once a track starts streaming from ${name}, the next one waits this long.`}
+        more={
+          <>
+            Some services watch how much an account streams. A search, or a track that fails before
+            it starts streaming, does not count. When another source in your order has the track,
+            that one is used. When nothing else has it, the track waits for {name} and starts on its
+            own when the time is up, oldest first. Waiting tracks show on the Downloads page, where
+            you can cancel them, and they keep waiting through a restart.
+          </>
+        }
+      >
+        <DraftNumber
+          store={store}
+          id={`${source}-cooldown-minutes`}
+          unit="minutes"
+          placeholder="0"
+          min="0"
+          max="10080"
+          value={minutes ? String(minutes) : '0'}
+          save={save}
+        />
+      </Row>
+      <ActionRow label="Right now">
+        <StatusWords id={`${source}-cooldown-status`} tone={said.tone} live>
+          {said.text}
+        </StatusWords>
+      </ActionRow>
+    </More>
   );
 }
 
@@ -188,6 +329,7 @@ export function DeezerPanel({ store }: { store: SettingsStore }) {
           Check account
         </Btn>
       </ActionRow>
+      <SourceCooldown store={store} source="deezer" name="Deezer" />
     </Panel>
   );
 }
@@ -268,6 +410,7 @@ export function SoundcloudPanel({
           onChange={(value) => store.set('soundcloud_download', 'oauth_token', value)}
         />
       </SheetField>
+      <SourceCooldown store={store} source="soundcloud" name="SoundCloud" model={model} />
     </Panel>
   );
 }
@@ -359,6 +502,20 @@ export function LidarrPanel({ store }: { store: SettingsStore }) {
           }
         />
       </Row>
+      <Row
+        label="Delete Lidarr's copy after import"
+        htmlFor="lidarr-cleanup-delete-files"
+        help="When SoulSync has imported an album from Lidarr, Lidarr's own files are deleted too, so they don't pile up beside SoulSync's copy."
+        more="For a Lidarr root folder that is only a download area. Leave it off if that folder is your library. It never applies while Lidarr imports every download. With hardlinks, your download client keeps seeding its own copy."
+      >
+        <Switch
+          id="lidarr-cleanup-delete-files"
+          checked={settings.lidarr_download?.cleanup_delete_files === true}
+          onChange={(event) =>
+            store.set('lidarr_download', 'cleanup_delete_files', event.target.checked)
+          }
+        />
+      </Row>
       <SheetField
         label="Lidarr download folder"
         htmlFor="lidarr-download-path"
@@ -389,7 +546,13 @@ export function useOnOpen(model: SourcesModel, id: string, check: () => void) {
 
 // ── Tidal ──
 
-export function TidalPanel({ model = sourcesModel }: { model?: SourcesModel }) {
+export function TidalPanel({
+  model = sourcesModel,
+  store,
+}: {
+  model?: SourcesModel;
+  store?: SettingsStore;
+}) {
   const [status, setStatus] = useState<Status>({ text: '' });
   const [button, setButton] = useState({ text: 'Link Tidal Account', disabled: false });
   const [code, setCode] = useState<{ uri: string; code: string } | null>(null);
@@ -496,6 +659,7 @@ export function TidalPanel({ model = sourcesModel }: { model?: SourcesModel }) {
           </Note>
         ) : null}
       </div>
+      {store ? <SourceCooldown store={store} source="tidal" name="Tidal" model={model} /> : null}
     </Panel>
   );
 }
@@ -508,7 +672,7 @@ type QobuzAuth = QobuzAuthState;
 
 const refreshQobuz = () => void checkQobuzAuthStatus();
 
-export function QobuzPanel() {
+export function QobuzPanel({ store }: { store?: SettingsStore } = {}) {
   const [auth, setAuth] = useState<QobuzAuth | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -693,6 +857,7 @@ export function QobuzPanel() {
           </Btn>
         </ActionRow>
       </More>
+      {store ? <SourceCooldown store={store} source="qobuz" name="Qobuz" /> : null}
     </Panel>
   );
 }
@@ -1017,6 +1182,7 @@ export function HifiPanel({
       <Items id="hifi-instances-status-panel" hidden={!checked}>
         {report}
       </Items>
+      <SourceCooldown store={store} source="hifi" name="HiFi" model={model} />
     </Panel>
   );
 }
@@ -1327,8 +1493,8 @@ export function SourcePanels({ store, part }: SettingsTabProps) {
   if (part === 'tidal-qobuz') {
     return (
       <>
-        <TidalPanel />
-        <QobuzPanel />
+        <TidalPanel store={store} />
+        <QobuzPanel store={store} />
       </>
     );
   }

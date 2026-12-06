@@ -22,7 +22,9 @@ from utils.logging_config import get_logger
 logger = get_logger("video.file_ops")
 
 _SIDECAR_SUFFIXES = (".nfo", "-thumb.jpg", "-thumb.jpeg", "-thumb.png", "-thumb.webp",
-                     ".srt", ".ass", ".sub", ".idx", ".jpg")
+                     ".srt", ".ass", ".sub", ".idx", ".jpg",
+                     # preview thumbnails (a folder, Jellyfin's layout)
+                     ".trickplay")
 
 
 def naming_fields(row: dict) -> dict:

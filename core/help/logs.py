@@ -6,6 +6,8 @@ every file SoulSync writes lives in one folder, the one app.log is in
 - ``app.log`` (utils/logging_config.setup_logging, 10 MB x 3 backups)
 - ``post_processing.log`` and ``source_reuse.log`` (web_server, 5 MB x 2)
 - ``acoustid.log`` (core/acoustid_client, 5 MB x 2)
+- ``app.jsonl``, app.log again as one json object a line with request and
+  job ids (utils/structured_log.py, 10 MB x 2 backups)
 
 anything else ending in ``.log`` in that folder (old ``album_search.log`` and
 ``newmusic.log`` from earlier versions) is listed after them. the video side
@@ -37,10 +39,12 @@ KNOWN_LOGS = (
      "Downloads that couldn't be tagged, moved or imported, and why."),
     ("acoustid", "AcoustID fingerprints", "Every fingerprint check and what it matched."),
     ("source_reuse", "Source reuse", "When a download reused a source it already had."),
+    ("structured", "Structured log",
+     "The app log as one JSON line each, with request and job ids. What Problems reads."),
 )
 _KNOWN = {name: (label, desc) for name, label, desc in KNOWN_LOGS}
 
-_FILE_RE = re.compile(r"^(?P<base>[A-Za-z0-9][A-Za-z0-9_.-]*\.log)(?:\.(?P<n>\d{1,3}))?$")
+_FILE_RE = re.compile(r"^(?P<base>[A-Za-z0-9][A-Za-z0-9_.-]*\.(?:log|jsonl))(?:\.(?P<n>\d{1,3}))?$")
 _CHUNK = 64 * 1024
 _MAX_LINE = 1024 * 1024
 
@@ -114,10 +118,17 @@ def list_logs(directory: Optional[Path] = None, app_file: Optional[Path] = None)
         })
 
     app_base = app_file.name
+    from utils.structured_log import sidecar_path
+    structured_base = sidecar_path(app_file).name
     out = []
     for base, files in groups.items():
         files.sort(key=lambda f: f["_n"])
-        stem = "app" if base == app_base else base[:-4]
+        if base == app_base:
+            stem = "app"
+        elif base == structured_base:
+            stem = "structured"
+        else:
+            stem = base.rsplit(".", 1)[0]
         label, desc = _KNOWN.get(stem, (stem.replace("_", " ").capitalize() + " log",
                                         "A log file in SoulSync's log folder."))
         newest = max(f["_mtime"] for f in files)

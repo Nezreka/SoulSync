@@ -171,6 +171,7 @@ class DownloadEngine:
         *,
         default_source: str = "soulseek",
         quality_profile_id=None,
+        wanted_track=None,
     ) -> Optional[str]:
         """Route one already-selected result to its owning plugin.
 
@@ -192,6 +193,9 @@ class DownloadEngine:
         around its per-source if/else in the orchestrator). Torrent and usenet
         take it as an explicit argument as well: they pick a release from a file
         list and need the ladder, not just the ambient context.
+
+        ``wanted_track`` (``{title, artist}``) is the one song a request wants.
+        Torrent uses it to download only that song from an album torrent.
         """
         canonical = self._resolve_canonical(username) if username else None
         source_name = canonical or default_source
@@ -205,6 +209,12 @@ class DownloadEngine:
         from core.quality.source_map import quality_profile_context
 
         with quality_profile_context(quality_profile_id):
+            if source_name == "torrent" and wanted_track:
+                return await plugin.download(
+                    username, filename, file_size,
+                    quality_profile_id=quality_profile_id,
+                    wanted_track=wanted_track,
+                )
             if source_name in ("torrent", "usenet"):
                 return await plugin.download(
                     username, filename, file_size,
@@ -246,6 +256,10 @@ class DownloadEngine:
             if existing is None:
                 return
             existing.update(patch)
+        # a cooled source's claim waits for the first sign its stream started
+        # (#2414). an empty dict when no cooldown is on: one lookup, no lock
+        if self.worker.claims_pending and download_id in self.worker.claims_pending:
+            self.worker.note_stream_progress(download_id, patch)
 
     def update_record_unless_state(self, source_name: str, download_id: str,
                                    patch: DownloadRecord,

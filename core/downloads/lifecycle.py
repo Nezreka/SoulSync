@@ -695,7 +695,10 @@ def start_next_batch_of_downloads(batch_id: str, deps: LifecycleDeps) -> None:
 # in 'downloading' forever, since the batch waits for every queue entry to reach
 # a terminal state.
 _FINISHED_TASK_STATUSES = ('completed', 'failed', 'cancelled', 'not_found',
-                           'already_owned')
+                           'already_owned',
+                           # waits for a cooled source (#2414): the batch is
+                           # done with it, the track retries on its own
+                           'waiting_source')
 
 
 def _wake_waiting_batches(finished_batch_id: str, deps: LifecycleDeps) -> None:

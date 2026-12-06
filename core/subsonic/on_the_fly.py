@@ -1,22 +1,31 @@
-"""on-the-fly virtual tracks for Subsonic music apps (#2341).
+"""on-the-fly virtual tracks for Subsonic music apps (#2341, #2422-#2425).
 
-when enabled, songs in mirrored/discover playlists or search results that
-aren't in the local library yet are exposed with synthetic ``otf-<id>`` ids.
-streaming one downloads a temporary audio file into a dedicated cache folder
-(never touching the user's real music library). unappreciated temporary files
-are pruned after the configured TTL; replaying, starring, or adding one to a
-playlist marks it promoted and hands it to the wishlist so the main source can
-grab a permanent high-quality copy.
+when enabled, songs in mirrored/discover playlists, Daily Mixes, search results,
+or radio/instant-mix responses that aren't in the local library yet are exposed
+with synthetic ``otf-<id>`` ids.
+
+first playback resolves a direct HTTPS audio stream URL so music apps receive
+their first bytes within seconds (#2423) while a background worker fills the
+local temp cache for instant replays and wishlist promotion. unplayed rows and
+expired temp files are pruned after the configured TTL.
 """
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
+from dataclasses import dataclass
 import hashlib
+import json
 import os
+import re
+import unicodedata
+import random
+import shutil
+import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Set
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from utils.logging_config import get_logger
 
@@ -26,10 +35,57 @@ DEFAULT_TTL_DAYS = 7
 MIN_TTL_DAYS = 1
 MAX_TTL_DAYS = 90
 _PRUNE_INTERVAL_S = 3600.0
+_MIN_EXTERNAL_QUERY_LEN = 2
+_DEFAULT_SEARCH_TIMEOUT_S = 4.0
+_STREAM_CACHE_TTL_S = 20 * 60.0
+_STREAM_CACHE_MAX = 256
+
+_PROVIDER_PREFIX = {
+    "spotify": "sp",
+    "deezer": "dz",
+    "itunes": "it",
+    "youtube": "yt",
+    "ytmusic": "yt",
+    "youtube_music": "yt",
+    "tidal": "td",
+    "qobuz": "qb",
+    "musicbrainz": "mb",
+    "discogs": "dg",
+    "bandcamp": "bc",
+    "jiosaavn": "js",
+}
+
+_EXT_TO_MIME = {
+    "opus": "audio/ogg",
+    "ogg": "audio/ogg",
+    "webm": "audio/webm",
+    "m4a": "audio/mp4",
+    "mp4": "audio/mp4",
+    "mp3": "audio/mpeg",
+    "flac": "audio/flac",
+    "aac": "audio/aac",
+}
 
 _track_locks: Dict[int, threading.Lock] = {}
+_bg_inflight: Set[int] = set()
 _locks_guard = threading.Lock()
+_ensured_dbs: Set[str] = set()
 _last_prune_ts = 0.0
+
+_stream_cache_lock = threading.Lock()
+_stream_cache: Dict[int, Tuple[float, "ResolvedOtfStream"]] = {}
+_search_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="otf-search")
+
+
+@dataclass(frozen=True)
+class ResolvedOtfStream:
+    url: str
+    content_type: str
+    headers: Dict[str, str]
+    suffix: str = "webm"
+    file_size: int = 0
+    bitrate: int = 128
+    video_url: str = ""
 
 
 def clamp_ttl_days(value: Any) -> int:
@@ -62,6 +118,8 @@ def ensure_table(cursor) -> None:
             album TEXT DEFAULT '',
             duration_ms INTEGER DEFAULT 0,
             spotify_id TEXT,
+            provider TEXT,
+            provider_id TEXT,
             track_number INTEGER,
             disc_number INTEGER,
             release_year INTEGER,
@@ -76,10 +134,29 @@ def ensure_table(cursor) -> None:
             created_at REAL NOT NULL
         )
     """)
+    cols = {r[1] for r in cursor.execute("PRAGMA table_info(subsonic_otf_tracks)").fetchall()}
+    if "provider" not in cols:
+        cursor.execute("ALTER TABLE subsonic_otf_tracks ADD COLUMN provider TEXT")
+    if "provider_id" not in cols:
+        cursor.execute("ALTER TABLE subsonic_otf_tracks ADD COLUMN provider_id TEXT")
     cursor.execute(
         "CREATE INDEX IF NOT EXISTS idx_subsonic_otf_promoted_time "
         "ON subsonic_otf_tracks (promoted, last_played_at, created_at)"
     )
+
+
+def _db_cache_key(db) -> Optional[str]:
+    p = getattr(db, "database_path", None) or getattr(db, "db_path", None)
+    return str(p) if p else None
+
+
+def _ensure_once(db, conn) -> None:
+    key = _db_cache_key(db)
+    if key and key in _ensured_dbs:
+        return
+    ensure_table(conn.cursor())
+    if key:
+        _ensured_dbs.add(key)
 
 
 def _conn(db):
@@ -95,7 +172,38 @@ def _lock_for(otf_id: int) -> threading.Lock:
         return lock
 
 
-def _make_key(title: str, artist: str, album: str = "", spotify_id: Optional[str] = None) -> str:
+def _provider_prefix(provider: Optional[str]) -> str:
+    p = str(provider or "").strip().lower()
+    if not p:
+        return "ext"
+    return _PROVIDER_PREFIX.get(p, p[:4])
+
+
+def _parse_year(value: Any) -> Optional[int]:
+    if value is None:
+        return None
+    if isinstance(value, int):
+        return value if 1000 <= value <= 2999 else None
+    s = str(value).strip()
+    if len(s) >= 4 and s[:4].isdigit():
+        y = int(s[:4])
+        if 1000 <= y <= 2999:
+            return y
+    return None
+
+
+def _make_key(
+    title: str,
+    artist: str,
+    album: str = "",
+    spotify_id: Optional[str] = None,
+    provider: Optional[str] = None,
+    provider_id: Optional[str] = None,
+) -> str:
+    pid = str(provider_id).strip() if provider_id else ""
+    prov = str(provider or "").strip().lower()
+    if prov and pid:
+        return f"{_provider_prefix(prov)}:{pid}"
     if spotify_id and str(spotify_id).strip():
         return "sp:" + str(spotify_id).strip()
     norm = f"{artist.strip().lower()}|{title.strip().lower()}|{album.strip().lower()}"
@@ -110,6 +218,8 @@ def register_track(
     album: str = "",
     duration_ms: int = 0,
     spotify_id: Optional[str] = None,
+    provider: Optional[str] = None,
+    provider_id: Optional[str] = None,
     track_number: Optional[int] = None,
     disc_number: Optional[int] = None,
     release_year: Optional[int] = None,
@@ -119,21 +229,42 @@ def register_track(
     clean_title = str(title or "").strip() or "Unknown Title"
     clean_artist = str(artist or "").strip() or "Unknown Artist"
     clean_album = str(album or "").strip()
-    key = _make_key(clean_title, clean_artist, clean_album, spotify_id)
+    clean_prov = str(provider or "").strip().lower() or None
+    clean_pid = str(provider_id).strip() if provider_id else None
+    clean_sp = str(spotify_id).strip() if spotify_id else None
+    if clean_prov == "spotify" and clean_pid and not clean_sp:
+        clean_sp = clean_pid
+    elif clean_sp and not clean_prov:
+        clean_prov = "spotify"
+        clean_pid = clean_sp
+    clean_cover = str(cover_url).strip() if cover_url else None
+    clean_year = _parse_year(release_year)
+    key = _make_key(
+        clean_title,
+        clean_artist,
+        clean_album,
+        spotify_id=clean_sp,
+        provider=clean_prov,
+        provider_id=clean_pid,
+    )
     now = time.time()
     with _conn(db) as conn:
-        ensure_table(conn.cursor())
-        existing = conn.execute(
-            "SELECT * FROM subsonic_otf_tracks WHERE track_key = ?", (key,)
-        ).fetchone()
-        if existing:
-            return dict(existing)
-        cur = conn.execute(
+        _ensure_once(db, conn)
+        conn.execute(
             """
             INSERT INTO subsonic_otf_tracks
                 (track_key, title, artist, album, duration_ms, spotify_id,
-                 track_number, disc_number, release_year, cover_url, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 provider, provider_id, track_number, disc_number, release_year,
+                 cover_url, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(track_key) DO UPDATE SET
+                -- listed again (a playlist, a mix, search, radio): it's still in
+                -- use, so the stale-row prune counts from now (#2432)
+                created_at = MAX(subsonic_otf_tracks.created_at, excluded.created_at),
+                cover_url = COALESCE(NULLIF(subsonic_otf_tracks.cover_url, ''), excluded.cover_url),
+                release_year = COALESCE(subsonic_otf_tracks.release_year, excluded.release_year),
+                provider = COALESCE(subsonic_otf_tracks.provider, excluded.provider),
+                provider_id = COALESCE(subsonic_otf_tracks.provider_id, excluded.provider_id)
             """,
             (
                 key,
@@ -141,37 +272,77 @@ def register_track(
                 clean_artist,
                 clean_album,
                 int(duration_ms or 0),
-                str(spotify_id).strip() if spotify_id else None,
+                clean_sp,
+                clean_prov,
+                clean_pid,
                 int(track_number) if track_number is not None else None,
                 int(disc_number) if disc_number is not None else None,
-                int(release_year) if release_year is not None else None,
-                str(cover_url).strip() if cover_url else None,
+                clean_year,
+                clean_cover,
                 now,
             ),
         )
         conn.commit()
         row = conn.execute(
-            "SELECT * FROM subsonic_otf_tracks WHERE id = ?", (cur.lastrowid,)
+            "SELECT * FROM subsonic_otf_tracks WHERE track_key = ?", (key,)
         ).fetchone()
         return dict(row)
 
 
 def get_track(db, otf_id: int) -> Optional[Dict[str, Any]]:
     with _conn(db) as conn:
-        ensure_table(conn.cursor())
+        _ensure_once(db, conn)
         row = conn.execute(
             "SELECT * FROM subsonic_otf_tracks WHERE id = ?", (int(otf_id),)
         ).fetchone()
         return dict(row) if row else None
 
 
-def to_subsonic_song(row: Dict[str, Any]) -> Dict[str, Any]:
+def lookup_library_ids(conn, artist_name: str, album_name: str = "") -> Dict[str, int]:
+    """Resolve existing library artist/album IDs by name so OTF songs can link there."""
+    out: Dict[str, int] = {}
+    if conn is None:
+        return out
+    a = str(artist_name or "").strip().lower()
+    al = str(album_name or "").strip().lower()
+    if a:
+        try:
+            row = conn.execute(
+                "SELECT id FROM lib2_artists WHERE LOWER(name) = ? LIMIT 1", (a,)
+            ).fetchone()
+            if row:
+                out["artist_id"] = int(row["id"])
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("library artist lookup skipped for %r: %s", a, exc)
+    if al:
+        try:
+            # only an album of the artist that matched: by title alone an
+            # unowned "Greatest Hits" linked to your Queen one (#2436)
+            row = None
+            if "artist_id" in out:
+                row = conn.execute(
+                    "SELECT id FROM lib2_albums WHERE primary_artist_id = ? AND LOWER(title) = ? LIMIT 1",
+                    (out["artist_id"], al),
+                ).fetchone()
+            if row:
+                out["album_id"] = int(row["id"])
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("library album lookup skipped for %r: %s", al, exc)
+    return out
+
+
+def to_subsonic_song(
+    row: Dict[str, Any],
+    *,
+    library_ids: Optional[Dict[str, int]] = None,
+) -> Dict[str, Any]:
     """format a virtual track row in the standard Subsonic song shape."""
     from core.subsonic import library as L
 
     suffix = (row.get("suffix") or "mp3").lower().lstrip(".")
-    mime = L.AUDIO_MIME.get(suffix, "audio/mpeg")
+    mime = L.AUDIO_MIME.get(suffix, _EXT_TO_MIME.get(suffix, "audio/mpeg"))
     duration_s = max(0, int(round(int(row.get("duration_ms") or 0) / 1000.0)))
+    cover_art = L.sid(L.OTF, row["id"]) if row.get("cover_url") else None
     out: Dict[str, Any] = {
         "id": L.sid(L.OTF, row["id"]),
         "isDir": False,
@@ -185,8 +356,13 @@ def to_subsonic_song(row: Dict[str, Any]) -> Dict[str, Any]:
         "isVideo": False,
         "size": int(row.get("file_size") or 0),
         "bitRate": int(row.get("bitrate") or 192),
-        "coverArt": None,
+        "coverArt": cover_art,
     }
+    if library_ids:
+        if library_ids.get("artist_id"):
+            out["artistId"] = L.sid(L.ARTIST, library_ids["artist_id"])
+        if library_ids.get("album_id"):
+            out["albumId"] = L.sid(L.ALBUM, library_ids["album_id"])
     if row.get("track_number"):
         out["track"] = int(row["track_number"])
     if row.get("disc_number"):
@@ -200,30 +376,334 @@ def to_subsonic_song(row: Dict[str, Any]) -> Dict[str, Any]:
 
 def default_cache_dir(db) -> str:
     """dedicated temp cache folder next to the DB so real music folders stay clean."""
-    db_path = getattr(db, "db_path", None)
+    db_path = getattr(db, "database_path", None) or getattr(db, "db_path", None)
     base = Path(db_path).resolve().parent if db_path else Path("data").resolve()
     cache = base / "subsonic_otf_cache"
     cache.mkdir(parents=True, exist_ok=True)
     return str(cache)
 
 
-def _default_downloader(row: Dict[str, Any], cache_dir: str) -> Optional[str]:
-    """fast single-track download via YouTubeClient into the temp cache dir."""
-    from core.youtube_client import YouTubeClient
-    from database.music_database import Track as SpotifyTrack
-
-    client = YouTubeClient(download_path=cache_dir)
-    if not client.is_available():
+def _video_for(row: Dict[str, Any], ydl_factory) -> Optional[str]:
+    """the youtube video for this song: the one the fast start already
+    checked and chose, or the same checked search (#2434) when it hasn't run"""
+    with _stream_cache_lock:
+        hit = _stream_cache.get(int(row["id"]))
+    if hit and getattr(hit[1], "video_url", ""):
+        return hit[1].video_url
+    title, artist = str(row.get("title") or "").strip(), str(row.get("artist") or "").strip()
+    query = f"{artist} - {title}".strip(" -")
+    if not query:
         return None
-    track = SpotifyTrack(
-        id=row.get("spotify_id") or f"otf-{row['id']}",
-        name=row.get("title") or "",
-        artists=[row.get("artist") or ""],
-        album=row.get("album") or "",
-        duration_ms=int(row.get("duration_ms") or 0),
-        popularity=0,
-    )
-    return client.search_and_download_best(track, min_confidence=0.52)
+    opts = {"quiet": True, "no_warnings": True, "noplaylist": True, "skip_download": True,
+            "extract_flat": "in_playlist", "socket_timeout": 12}
+    with ydl_factory(opts) as ydl:
+        found = ydl.extract_info(f"ytsearch5:{query}", download=False)
+    entries = [e for e in ((found or {}).get("entries") or [found]) if isinstance(e, dict)]
+    best = _best_candidate(entries, title, artist, int(row.get("duration_ms") or 0))
+    if best is None:
+        return None
+    return best.get("webpage_url") or best.get("url") or (
+        f"https://www.youtube.com/watch?v={best['id']}" if best.get("id") else None)
+
+
+def _default_downloader(row: Dict[str, Any], cache_dir: str, *, ydl_factory=None) -> Optional[str]:
+    """download this song's audio for the cache: the video the fast start
+    picked, fetched by yt-dlp into a staging dir and moved into cache_dir in
+    one step, so a partial file never lands there. it went through
+    YouTubeClient.search_and_download_best, which called the async search with
+    an argument it doesn't take and never downloaded anything (#2431)"""
+    if ydl_factory is None:
+        try:
+            import yt_dlp
+        except ImportError:
+            logger.debug("yt_dlp not installed; on-the-fly download skipped")
+            return None
+        ydl_factory = yt_dlp.YoutubeDL
+    os.makedirs(cache_dir, exist_ok=True)
+    stage_dir = tempfile.mkdtemp(prefix=f"otf-{row['id']}-", dir=cache_dir)
+    try:
+        url = _video_for(row, ydl_factory)
+        if not url:
+            logger.debug("on-the-fly download: no close match for otf-%s", row.get("id"))
+            return None
+        opts = {"quiet": True, "no_warnings": True, "noplaylist": True,
+                "format": "bestaudio[ext=m4a]/bestaudio/best", "socket_timeout": 20,
+                "outtmpl": os.path.join(stage_dir, "%(id)s.%(ext)s")}
+        with ydl_factory(opts) as ydl:
+            ydl.extract_info(url, download=True)
+        files = [os.path.join(stage_dir, f) for f in os.listdir(stage_dir)
+                 if not f.endswith((".part", ".ytdl", ".tmp"))]
+        files = [f for f in files if os.path.isfile(f) and os.path.getsize(f) > 0]
+        if not files:
+            return None
+        downloaded = max(files, key=os.path.getsize)
+        ext = os.path.splitext(downloaded)[1].lower() or ".m4a"
+        final_path = os.path.join(cache_dir, f"otf-{row['id']}{ext}")
+        os.replace(downloaded, final_path)
+        return final_path
+    finally:
+        shutil.rmtree(stage_dir, ignore_errors=True)
+
+
+_ODD_TAKES = ("live", "cover", "karaoke", "remix", "slowed", "sped up", "reverb", "8d", "instrumental", "nightcore")
+
+
+def _fold(text: Any) -> str:
+    """lowercased words, any script: kana, kanji, hangul and cyrillic stay
+    (an a-z only fold turned a japanese title into nothing, #2437)"""
+    return re.sub(r"[\W_]+", " ", unicodedata.normalize("NFKC", str(text or "")).casefold()).strip()
+
+
+def _words(text: str) -> set:
+    return set(text.split())
+
+
+def _best_candidate(entries, title: str, artist: str, duration_ms: int) -> Optional[Dict[str, Any]]:
+    """the search result that is this song, or None (#2434): its title holds
+    the song's, the artist is in its title or channel, its length is within
+    15s or 10% when both are known, and it isn't a live take, cover, remix or
+    sped-up version unless the song itself says so"""
+    want_t = _fold(title)
+    # a collab's credit ("Daft Punk, Pharrell Williams") matches on any of its
+    # names: a Topic upload carries only the first (#2437)
+    names = [n for n in (_fold(x) for x in re.split(r",|&|\bfeat\.?\b|\bft\.?\b|\bx\b", str(artist or ""), flags=re.I)) if n]
+    best, best_score = None, 0.0
+    for e in entries:
+        got_t = _fold(e.get("title"))
+        where = got_t + " " + _fold(e.get("channel") or e.get("uploader"))
+        if want_t and want_t not in got_t:
+            continue
+        if names and not any(n in where for n in names):
+            continue
+        # whole words only: "live" isn't in "oliver", "cover" isn't in "discovery"
+        title_words, want_words = _words(got_t), _words(want_t)
+        if any(w in title_words and w not in want_words for w in _ODD_TAKES if " " not in w) \
+                or any(w in got_t and w not in want_t for w in _ODD_TAKES if " " in w):
+            continue
+        if not want_t and not (duration_ms and e.get("duration")):
+            continue            # nothing to go by: a title that folds to nothing needs the length
+        score = 1.0
+        dur = e.get("duration")
+        if duration_ms and dur:
+            diff = abs(float(dur) - duration_ms / 1000.0)
+            if diff > max(15.0, duration_ms / 1000.0 * 0.10):
+                continue
+            score += 1.0 - min(diff, 15.0) / 15.0
+        if "topic" in _fold(e.get("channel") or e.get("uploader")):
+            score += 0.5            # youtube music's own upload of the track
+        if score > best_score:
+            best, best_score = e, score
+    return best
+
+
+def _pick_audio_stream(info: Dict[str, Any]) -> Optional[ResolvedOtfStream]:
+    """Select the best direct HTTPS audio-only stream format from yt-dlp info."""
+    if not isinstance(info, dict):
+        return None
+    if info.get("entries"):
+        entries = [e for e in info["entries"] if isinstance(e, dict)]
+        if not entries:
+            return None
+        info = entries[0]
+
+    formats = info.get("formats") or []
+    candidates: List[Tuple[int, float, Dict[str, Any]]] = []
+    for fmt in formats:
+        if not isinstance(fmt, dict):
+            continue
+        url = fmt.get("url")
+        if not url or not str(url).startswith(("http://", "https://")):
+            continue
+        proto = str(fmt.get("protocol") or "").lower()
+        if proto and proto not in ("http", "https"):
+            continue
+        acodec = str(fmt.get("acodec") or "").lower()
+        if acodec == "none":
+            continue
+        vcodec = str(fmt.get("vcodec") or "").lower()
+        audio_only = 1 if (not vcodec or vcodec == "none") else 0
+        abr = float(fmt.get("abr") or fmt.get("tbr") or 0.0)
+        candidates.append((audio_only, abr, fmt))
+
+    if candidates:
+        candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        best = candidates[0][2]
+        ext = str(best.get("ext") or "webm").lower().lstrip(".")
+        size = int(best.get("filesize") or best.get("filesize_approx") or 0)
+        abr = int(round(float(best.get("abr") or best.get("tbr") or 128)))
+        raw_headers = best.get("http_headers") or info.get("http_headers") or {}
+        headers = {str(k): str(v) for k, v in raw_headers.items() if k and v}
+        return ResolvedOtfStream(
+            url=str(best["url"]),
+            content_type=_EXT_TO_MIME.get(ext, "audio/webm"),
+            headers=headers,
+            suffix=ext,
+            file_size=max(0, size),
+            bitrate=max(32, abr),
+            video_url=str(info.get("webpage_url") or ""),
+        )
+
+    direct_url = info.get("url")
+    if direct_url and str(direct_url).startswith(("http://", "https://")):
+        ext = str(info.get("ext") or "webm").lower().lstrip(".")
+        raw_headers = info.get("http_headers") or {}
+        headers = {str(k): str(v) for k, v in raw_headers.items() if k and v}
+        return ResolvedOtfStream(
+            url=str(direct_url),
+            content_type=_EXT_TO_MIME.get(ext, "audio/webm"),
+            headers=headers,
+            suffix=ext,
+            file_size=int(info.get("filesize") or info.get("filesize_approx") or 0),
+            bitrate=max(32, int(round(float(info.get("abr") or 128)))),
+            video_url=str(info.get("webpage_url") or ""),
+        )
+    return None
+
+
+def resolve_stream(
+    db,
+    row: Dict[str, Any],
+    *,
+    ydl_factory: Optional[Callable[[Dict[str, Any]], Any]] = None,
+) -> Optional[ResolvedOtfStream]:
+    """Resolve a direct HTTPS audio URL for ``row`` without waiting for a full download.
+
+    Results are cached for 20 minutes so Range/seek requests and pre-cached plays
+    respond immediately without re-running yt-dlp.
+    """
+    otf_id = int(row["id"])
+    now = time.monotonic()
+    with _stream_cache_lock:
+        hit = _stream_cache.get(otf_id)
+        if hit and now - hit[0] < _STREAM_CACHE_TTL_S:
+            return hit[1]
+
+    title = str(row.get("title") or "").strip()
+    artist = str(row.get("artist") or "").strip()
+    query = f"{artist} - {title}".strip(" -")
+    if not query:
+        return None
+
+    try:
+        if ydl_factory is None:
+            import yt_dlp
+
+            def _factory(opts: Dict[str, Any]):
+                return yt_dlp.YoutubeDL(opts)
+
+            ydl_factory = _factory
+    except ImportError:
+        logger.debug("yt_dlp not installed; cannot resolve direct OTF stream")
+        return None
+
+    opts: Dict[str, Any] = {
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "skip_download": True,
+        "format": "bestaudio[protocol^=http]/bestaudio/best",
+        "socket_timeout": 12,
+        "extractor_args": {"youtube": {"player_client": ["ios", "android", "web"]}},
+    }
+    with _lock_for(otf_id):
+        now = time.monotonic()
+        with _stream_cache_lock:
+            hit = _stream_cache.get(otf_id)
+            if hit and now - hit[0] < _STREAM_CACHE_TTL_S:
+                return hit[1]
+
+        # the first hit used to play unchecked: a music video with an intro, a
+        # live take, a cover or another song (#2434). a few results are scored
+        # on title, artist and length; none good enough and the fast start
+        # steps aside for the normal download, which picks by confidence
+        try:
+            with ydl_factory(dict(opts, extract_flat="in_playlist")) as ydl:
+                found = ydl.extract_info(f"ytsearch5:{query}", download=False)
+            entries = [e for e in ((found or {}).get("entries") or [found]) if isinstance(e, dict)]
+            best = _best_candidate(entries, title, artist, int(row.get("duration_ms") or 0))
+            if best is None:
+                logger.debug("OTF fast start: no result close enough for otf-%s (%s)", otf_id, query)
+                return None
+            info = best
+            if not best.get("formats"):
+                target = best.get("webpage_url") or best.get("url") or (
+                    f"https://www.youtube.com/watch?v={best['id']}" if best.get("id") else None)
+                if not target:
+                    return None
+                with ydl_factory(opts) as ydl:
+                    info = ydl.extract_info(target, download=False)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("OTF direct stream resolve failed for otf-%s: %s", otf_id, exc)
+            return None
+
+        resolved = _pick_audio_stream(info)
+        if resolved is None:
+            return None
+
+        with _stream_cache_lock:
+            if len(_stream_cache) >= _STREAM_CACHE_MAX:
+                expired = [k for k, (ts, _) in _stream_cache.items() if now - ts >= _STREAM_CACHE_TTL_S]
+                for k in expired:
+                    _stream_cache.pop(k, None)
+                if len(_stream_cache) >= _STREAM_CACHE_MAX:
+                    oldest = min(_stream_cache.items(), key=lambda kv: kv[1][0])[0]
+                    _stream_cache.pop(oldest, None)
+            _stream_cache[otf_id] = (now, resolved)
+
+        # Update row metadata (suffix, bitrate, size) only if not yet cached on disk
+        try:
+            with _conn(db) as conn:
+                conn.execute(
+                    """
+                    UPDATE subsonic_otf_tracks
+                    SET suffix = ?, bitrate = ?, file_size = ?
+                    WHERE id = ? AND (file_path IS NULL OR file_path = '')
+                    """,
+                    (resolved.suffix, resolved.bitrate, resolved.file_size, otf_id),
+                )
+                conn.commit()
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("OTF stream metadata update skipped for otf-%s: %s", otf_id, exc)
+
+        return resolved
+
+
+def clear_stream_cache(otf_id: Optional[int] = None) -> None:
+    with _stream_cache_lock:
+        if otf_id is None:
+            _stream_cache.clear()
+        else:
+            _stream_cache.pop(int(otf_id), None)
+
+
+def start_background_cache(
+    db,
+    row: Dict[str, Any],
+    *,
+    cache_dir: Optional[str] = None,
+    downloader: Optional[Callable[[Dict[str, Any], str], Optional[str]]] = None,
+) -> bool:
+    """Kick off a deduplicated background download to populate the local OTF cache."""
+    otf_id = int(row["id"])
+    if row.get("file_path") and os.path.isfile(str(row["file_path"])):
+        return False
+    with _locks_guard:
+        if otf_id in _bg_inflight:
+            return False
+        _bg_inflight.add(otf_id)
+
+    def _run():
+        try:
+            fetch_audio(db, row, cache_dir=cache_dir, downloader=downloader)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("background OTF cache fill failed for otf-%s: %s", otf_id, exc)
+        finally:
+            with _locks_guard:
+                _bg_inflight.discard(otf_id)
+
+    t = threading.Thread(target=_run, name=f"otf-cache-{otf_id}", daemon=True)
+    t.start()
+    return True
 
 
 def fetch_audio(
@@ -250,7 +730,7 @@ def fetch_audio(
             logger.warning("on-the-fly download failed for otf-%s: %s", otf_id, exc)
             return None
 
-        if not path or not os.path.isfile(path):
+        if not path or not os.path.isfile(path) or os.path.getsize(path) <= 0:
             return None
 
         size = os.path.getsize(path)
@@ -264,10 +744,24 @@ def fetch_audio(
         return path
 
 
-def record_play(db, otf_id: int) -> Optional[Dict[str, Any]]:
+def record_play(db, otf_id: int, *, same_listen_ok: bool = False) -> Optional[Dict[str, Any]]:
+    """count a play. ``same_listen_ok``: the scrobble at a listen's end. the
+    stream start already counted that listen when it came within one song
+    length (plus a minute) of it, so it isn't counted twice: two counts are
+    what sends a song to the wishlist (#2433). a replay after it ended counts"""
     now = time.time()
     with _conn(db) as conn:
         ensure_table(conn.cursor())
+        if same_listen_ok:
+            cur = conn.execute(
+                "SELECT last_played_at, duration_ms FROM subsonic_otf_tracks WHERE id = ?",
+                (int(otf_id),)).fetchone()
+            if cur and cur["last_played_at"]:
+                window = max(int(cur["duration_ms"] or 0) / 1000.0, 120.0) + 60.0
+                if now - float(cur["last_played_at"]) <= window:
+                    row = conn.execute("SELECT * FROM subsonic_otf_tracks WHERE id = ?",
+                                       (int(otf_id),)).fetchone()
+                    return dict(row) if row else None
         conn.execute(
             "UPDATE subsonic_otf_tracks SET play_count = play_count + 1, last_played_at = ? WHERE id = ?",
             (now, int(otf_id)),
@@ -292,7 +786,7 @@ def mark_promoted(db, otf_id: int) -> bool:
 
 
 def prune_expired(db, ttl: int = DEFAULT_TTL_DAYS, *, now: Optional[float] = None) -> int:
-    """delete temporary audio files for expired unpromoted virtual tracks."""
+    """delete temporary audio files and stale unplayed rows for expired unpromoted tracks."""
     cutoff = (now if now is not None else time.time()) - clamp_ttl_days(ttl) * 86400.0
     removed = 0
     with _conn(db) as conn:
@@ -319,13 +813,26 @@ def prune_expired(db, ttl: int = DEFAULT_TTL_DAYS, *, now: Optional[float] = Non
                 (r["id"],),
             )
             removed += 1
-        if removed:
+
+        # Also prune stale unplayed rows so search/radio registrations never grow unbounded
+        cur = conn.execute(
+            """
+            DELETE FROM subsonic_otf_tracks
+            WHERE promoted = 0
+              AND play_count = 0
+              AND (file_path IS NULL OR file_path = '')
+              AND created_at < ?
+            """,
+            (cutoff,),
+        )
+        pruned_rows = cur.rowcount or 0
+        if removed or pruned_rows:
             conn.commit()
-    return removed
+    return removed + pruned_rows
 
 
 def maybe_prune(db, cfg_get: Callable[..., Any]) -> None:
-    """lazily prune expired temp files at most once an hour."""
+    """lazily prune expired temp files and stale unplayed rows at most once an hour."""
     global _last_prune_ts
     now = time.time()
     if now - _last_prune_ts < _PRUNE_INTERVAL_S:
@@ -337,6 +844,97 @@ def maybe_prune(db, cfg_get: Callable[..., Any]) -> None:
         logger.debug("lazy otf prune failed: %s", exc)
 
 
+def default_otf_search(
+    query: str,
+    limit: int = 10,
+    *,
+    timeout_s: float = _DEFAULT_SEARCH_TIMEOUT_S,
+) -> List[Dict[str, Any]]:
+    """Catalogue search hook for Subsonic search3/search2 (#2422).
+
+    Uses the configured primary metadata source (with automatic fallback to
+    Deezer/iTunes so it works without Spotify Premium) and runs under a strict
+    timeout so music-app search never stalls.
+    """
+    q = str(query or "").strip()
+    if len(q) < _MIN_EXTERNAL_QUERY_LEN or limit <= 0:
+        return []
+
+    def _run_search() -> List[Dict[str, Any]]:
+        from core.metadata.registry import get_client_for_source, get_primary_source
+        from core.search.sources import search_kind
+
+        primary = get_primary_source()
+        sources_to_try: List[str] = [primary]
+        for fallback in ("deezer", "itunes"):
+            if fallback not in sources_to_try:
+                sources_to_try.append(fallback)
+
+        for src in sources_to_try:
+            try:
+                client = get_client_for_source(src)
+                if client is None:
+                    continue
+                items = search_kind(client, q, "tracks", src) or []
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("otf catalogue search failed on %s: %s", src, exc)
+                continue
+            if not items:
+                continue
+            out: List[Dict[str, Any]] = []
+            for item in items[:limit]:
+                if not isinstance(item, dict):
+                    continue
+                title = str(item.get("name") or item.get("title") or "").strip()
+                if not title:
+                    continue
+                artist = str(item.get("artist") or "").strip()
+                if not artist:
+                    artists = item.get("artists") or []
+                    if isinstance(artists, list) and artists:
+                        first = artists[0]
+                        artist = str(first.get("name") if isinstance(first, dict) else first).strip()
+                item_src = str(item.get("source") or src).strip().lower()
+                item_id = str(item.get("id") or "").strip() or None
+                album_val = item.get("album")
+                album = (
+                    str(album_val.get("name") or "")
+                    if isinstance(album_val, dict)
+                    else str(album_val or "")
+                )
+                cover_url = item.get("image_url") or item.get("cover_url") or item.get("album_cover_url")
+                if not cover_url and isinstance(album_val, dict):
+                    imgs = album_val.get("images") or []
+                    if isinstance(imgs, list) and imgs and isinstance(imgs[0], dict):
+                        cover_url = imgs[0].get("url")
+                out.append(
+                    {
+                        "title": title,
+                        "artist": artist,
+                        "album": album,
+                        "duration_ms": int(item.get("duration_ms") or 0),
+                        "provider": item_src,
+                        "provider_id": item_id,
+                        "spotify_id": item_id if item_src == "spotify" else None,
+                        "cover_url": cover_url or None,
+                        "release_year": _parse_year(item.get("release_date")),
+                    }
+                )
+            if out:
+                return out
+        return []
+
+    fut = _search_pool.submit(_run_search)
+    try:
+        return fut.result(timeout=max(0.5, float(timeout_s)))
+    except FuturesTimeoutError:
+        logger.debug("otf catalogue search timed out after %.1fs for %r", timeout_s, q)
+        return []
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("otf catalogue search error for %r: %s", q, exc)
+        return []
+
+
 def search_unowned(
     conn,
     db,
@@ -345,6 +943,7 @@ def search_unowned(
     *,
     owned_pairs: Optional[Set[tuple]] = None,
     external_search: Optional[Callable[[str, int], List[Dict[str, Any]]]] = None,
+    profile_id: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
     """find unowned tracks from mirrored playlists (and optional external search)
     matching ``query``, register them as virtual tracks, and return Subsonic song dicts."""
@@ -355,43 +954,82 @@ def search_unowned(
     results: List[Dict[str, Any]] = []
     like = f"%{q}%"
 
-    # 1. unowned rows sitting in mirrored/discover playlists
-    try:
-        rows = conn.execute(
-            """
-            SELECT DISTINCT track_name, artist_name, album_name, duration_ms, source_track_id
-            FROM mirrored_playlist_tracks
-            WHERE (track_name LIKE ? OR artist_name LIKE ? OR album_name LIKE ?)
-            LIMIT ?
-            """,
-            (like, like, like, limit * 3),
-        ).fetchall()
-    except Exception:  # noqa: BLE001
-        rows = []
+    # 1. unowned rows sitting in mirrored/discover playlists (profile-scoped when available)
+    rows = []
+    if profile_id is not None:
+        try:
+            rows = conn.execute(
+                """
+                SELECT DISTINCT mpt.track_name, mpt.artist_name, mpt.album_name,
+                                mpt.duration_ms, mpt.source_track_id, mpt.image_url,
+                                mp.source AS provider
+                FROM mirrored_playlist_tracks mpt
+                JOIN mirrored_playlists mp ON mp.id = mpt.playlist_id
+                WHERE mp.profile_id = ?
+                  AND COALESCE(mp.is_request_list, 0) = 0
+                  AND (mpt.track_name LIKE ? OR mpt.artist_name LIKE ? OR mpt.album_name LIKE ?)
+                LIMIT ?
+                """,
+                (int(profile_id), like, like, like, limit * 3),
+            ).fetchall()
+        except Exception:  # noqa: BLE001
+            rows = []
+    if not rows and profile_id is None:
+        try:
+            rows = conn.execute(
+                """
+                SELECT DISTINCT track_name, artist_name, album_name, duration_ms,
+                                source_track_id, image_url
+                FROM mirrored_playlist_tracks
+                WHERE (track_name LIKE ? OR artist_name LIKE ? OR album_name LIKE ?)
+                LIMIT ?
+                """,
+                (like, like, like, limit * 3),
+            ).fetchall()
+        except Exception:  # noqa: BLE001
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT DISTINCT track_name, artist_name, album_name, duration_ms, source_track_id
+                    FROM mirrored_playlist_tracks
+                    WHERE (track_name LIKE ? OR artist_name LIKE ? OR album_name LIKE ?)
+                    LIMIT ?
+                    """,
+                    (like, like, like, limit * 3),
+                ).fetchall()
+            except Exception:  # noqa: BLE001
+                rows = []
 
     for r in rows:
-        title = (r["track_name"] or "").strip()
-        artist = (r["artist_name"] or "").strip()
+        rd = dict(r)
+        title = (rd.get("track_name") or "").strip()
+        artist = (rd.get("artist_name") or "").strip()
         if not title:
             continue
         pair = (artist.lower(), title.lower())
         if pair in seen:
             continue
         seen.add(pair)
+        prov = str(rd.get("provider") or "").strip().lower() or None
+        src_id = rd.get("source_track_id")
         otf = register_track(
             db,
             title=title,
             artist=artist,
-            album=r["album_name"] or "",
-            duration_ms=int(r["duration_ms"] or 0),
-            spotify_id=r["source_track_id"],
+            album=rd.get("album_name") or "",
+            duration_ms=int(rd.get("duration_ms") or 0),
+            spotify_id=src_id if (not prov or prov == "spotify") else None,
+            provider=prov,
+            provider_id=src_id if prov else None,
+            cover_url=rd.get("image_url"),
         )
-        results.append(to_subsonic_song(otf))
+        lib_ids = lookup_library_ids(conn, artist, rd.get("album_name") or "")
+        results.append(to_subsonic_song(otf, library_ids=lib_ids))
         if len(results) >= limit:
             return results
 
-    # 2. optional external quick search hook (e.g. YouTube/metadata search)
-    if external_search and len(results) < limit:
+    # 2. optional external catalogue search hook
+    if external_search and len(q) >= _MIN_EXTERNAL_QUERY_LEN and len(results) < limit:
         try:
             ext = external_search(q, limit - len(results)) or []
         except Exception as exc:  # noqa: BLE001
@@ -406,16 +1044,199 @@ def search_unowned(
             if pair in seen:
                 continue
             seen.add(pair)
+            album = str(item.get("album") or "")
+            prov = item.get("provider") or item.get("source")
+            pid = item.get("provider_id")
+            sp_id = item.get("spotify_id")
             otf = register_track(
                 db,
                 title=title,
                 artist=artist,
-                album=str(item.get("album") or ""),
+                album=album,
                 duration_ms=int(item.get("duration_ms") or 0),
-                spotify_id=item.get("spotify_id"),
+                spotify_id=sp_id,
+                provider=prov,
+                provider_id=pid,
+                release_year=item.get("release_year") or item.get("release_date"),
+                cover_url=item.get("cover_url") or item.get("image_url"),
             )
-            results.append(to_subsonic_song(otf))
+            lib_ids = lookup_library_ids(conn, artist, album)
+            results.append(to_subsonic_song(otf, library_ids=lib_ids))
             if len(results) >= limit:
                 break
 
+    return results
+
+
+def _pool_row_provider_id(row: Dict[str, Any]) -> Tuple[Optional[str], Optional[str], Optional[str]]:
+    src = str(row.get("source") or "spotify").strip().lower()
+    if src == "deezer" and row.get("deezer_track_id"):
+        return "deezer", str(row["deezer_track_id"]), None
+    if src == "itunes" and row.get("itunes_track_id"):
+        return "itunes", str(row["itunes_track_id"]), None
+    if row.get("spotify_track_id"):
+        return "spotify", str(row["spotify_track_id"]), str(row["spotify_track_id"])
+    if row.get("deezer_track_id"):
+        return "deezer", str(row["deezer_track_id"]), None
+    if row.get("itunes_track_id"):
+        return "itunes", str(row["itunes_track_id"]), None
+    return src or None, None, None
+
+
+def similar_unowned(
+    conn,
+    db,
+    *,
+    seed_artist_name: str,
+    seed_genres: Optional[Iterable[str]] = None,
+    profile_id: int = 1,
+    limit: int = 10,
+    owned_pairs: Optional[Set[tuple]] = None,
+) -> List[Dict[str, Any]]:
+    """Pick unowned discovery tracks for radio/instant mix from stored DB tables (#2425).
+
+    Zero live network calls:
+      Tier 1: discovery_pool tracks by artists in ``similar_artists`` for the seed artist.
+      Tier 2: discovery_pool tracks sharing any of the seed's genres.
+    """
+    if limit <= 0 or conn is None:
+        return []
+    seen: Set[tuple] = set(owned_pairs or ())
+    candidates: List[Dict[str, Any]] = []
+    seed_a = str(seed_artist_name or "").strip().lower()
+
+    # Tier 1: similar_artists -> discovery_pool
+    # similar_artists.source_artist_id stores external provider IDs (Spotify/MB/Deezer/iTunes)
+    # as well as occasional local IDs, so gather all known IDs for the seed artist.
+    if seed_a:
+        source_ids: Set[str] = {seed_a}
+        try:
+            a_rows = conn.execute(
+                "SELECT id, spotify_id, musicbrainz_id, external_ids FROM lib2_artists WHERE LOWER(name) = ? LIMIT 5",
+                (seed_a,),
+            ).fetchall()
+            for ar in a_rows:
+                ard = dict(ar)
+                if ard.get("id") is not None:
+                    source_ids.add(str(ard["id"]))
+                for col in ("spotify_id", "musicbrainz_id"):
+                    v = str(ard.get(col) or "").strip()
+                    if v:
+                        source_ids.add(v.lower())
+                raw_ext = ard.get("external_ids")
+                if raw_ext:
+                    try:
+                        ext_map = json.loads(raw_ext) if isinstance(raw_ext, str) else raw_ext
+                        if isinstance(ext_map, dict):
+                            for val in ext_map.values():
+                                sv = str(val or "").strip()
+                                if sv:
+                                    source_ids.add(sv.lower())
+                    except Exception as exc:  # noqa: BLE001
+                        logger.debug("external_ids parse skipped: %s", exc)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("similar_unowned artist lookup skipped: %s", exc)
+
+        try:
+            ph = ",".join("?" for _ in source_ids)
+            sim_rows = conn.execute(
+                f"""
+                SELECT DISTINCT LOWER(similar_artist_name) AS sim_name
+                FROM similar_artists
+                WHERE profile_id = ?
+                  AND LOWER(source_artist_id) IN ({ph})
+                ORDER BY similarity_rank ASC, occurrence_count DESC
+                LIMIT 40
+                """,
+                (int(profile_id), *source_ids),
+            ).fetchall()
+            sim_names = [r["sim_name"] for r in sim_rows if r["sim_name"]]
+        except Exception:  # noqa: BLE001
+            sim_names = []
+
+        if sim_names:
+            placeholders = ",".join("?" for _ in sim_names)
+            try:
+                pool_rows = conn.execute(
+                    f"""
+                    SELECT track_name, artist_name, album_name, album_cover_url,
+                           duration_ms, release_date, source,
+                           spotify_track_id, deezer_track_id, itunes_track_id
+                    FROM discovery_pool
+                    WHERE profile_id = ?
+                      AND LOWER(artist_name) IN ({placeholders})
+                    ORDER BY popularity DESC
+                    LIMIT ?
+                    """,
+                    (int(profile_id), *sim_names, limit * 4),
+                ).fetchall()
+                tier1 = [dict(r) for r in pool_rows]
+                random.shuffle(tier1)
+                candidates.extend(tier1)
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("similar_unowned tier 1 query skipped: %s", exc)
+
+    # Tier 2: discovery_pool matching seed genres
+    norm_genres = [str(g).strip().lower() for g in (seed_genres or ()) if str(g).strip()]
+    if len(candidates) < limit * 2 and norm_genres:
+        try:
+            genre_rows = conn.execute(
+                """
+                SELECT track_name, artist_name, album_name, album_cover_url,
+                       duration_ms, release_date, source, artist_genres,
+                       spotify_track_id, deezer_track_id, itunes_track_id
+                FROM discovery_pool
+                WHERE profile_id = ?
+                  AND artist_genres IS NOT NULL
+                  AND artist_genres != ''
+                ORDER BY popularity DESC
+                LIMIT 200
+                """,
+                (int(profile_id),),
+            ).fetchall()
+            tier2: List[Dict[str, Any]] = []
+            genre_set = set(norm_genres)
+            for r in genre_rows:
+                rd = dict(r)
+                raw_g = rd.get("artist_genres") or ""
+                try:
+                    parsed = json.loads(raw_g)
+                    row_genres = {str(x).strip().lower() for x in parsed if str(x).strip()}
+                except Exception:  # noqa: BLE001
+                    row_genres = {p.strip().lower() for p in str(raw_g).split(",") if p.strip()}
+                if row_genres & genre_set:
+                    tier2.append(rd)
+            random.shuffle(tier2)
+            candidates.extend(tier2)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("similar_unowned tier 2 query skipped: %s", exc)
+
+    results: List[Dict[str, Any]] = []
+    for item in candidates:
+        title = str(item.get("track_name") or "").strip()
+        artist = str(item.get("artist_name") or "").strip()
+        if not title or not artist:
+            continue
+        pair = (artist.lower(), title.lower())
+        if pair in seen:
+            continue
+        seen.add(pair)
+        prov, pid, sp_id = _pool_row_provider_id(item)
+        album = str(item.get("album_name") or "")
+        otf = register_track(
+            db,
+            title=title,
+            artist=artist,
+            album=album,
+            duration_ms=int(item.get("duration_ms") or 0),
+            spotify_id=sp_id,
+            provider=prov,
+            provider_id=pid,
+            release_year=item.get("release_date"),
+            cover_url=item.get("album_cover_url"),
+        )
+        lib_ids = lookup_library_ids(conn, artist, album)
+        results.append(to_subsonic_song(otf, library_ids=lib_ids))
+        if len(results) >= limit:
+            break
     return results

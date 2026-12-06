@@ -107,12 +107,16 @@ def test_concurrent_callers_share_one_budget(workers):
     """Ten modules hit Deezer at once. Two threads arriving together must get
     two DIFFERENT slots, not both compute "no wait"."""
     total = 48
-    stamps, lock = [], threading.Lock()
+    stamps, slots, lock = [], [], threading.Lock()
 
     def work():
         for _ in range(total // workers):
-            throttle.wait_for_slot()
+            at = throttle.reserve_slot()
+            delay = at - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
             with lock:
+                slots.append(at)
                 stamps.append(time.monotonic())
 
     threads = [threading.Thread(target=work) for _ in range(workers)]
@@ -123,11 +127,15 @@ def test_concurrent_callers_share_one_budget(workers):
     stamps.sort()
     rate = (len(stamps) - 1) / (stamps[-1] - stamps[0])
     assert 7.0 <= rate <= 9.0, f"{workers} threads gave {rate:.2f} req/s"
-    # +1 is the fencepost: at 0.125s spacing, 41 points span exactly 5.0s, so
-    # steady-state 8/s measures as 41 per window. Still far under the 50.
-    busiest = _busiest_window(stamps)
-    assert busiest <= throttle.MAX_PER_WINDOW + 1
-    assert busiest < REPORTED_DEEZER_CEILING
+    # the cap is a promise about the slots handed out, so it's checked on them:
+    # twelve threads racing must never be granted more than 40 in any window.
+    slots.sort()
+    assert _busiest_window(slots) <= throttle.MAX_PER_WINDOW
+    # when the calls actually went out is up to the os scheduler. a loaded ci
+    # runner wakes a thread late and its call bunches into the next window
+    # (measured 42), which is what the 10 held back are for. the real wall
+    # stays out of reach.
+    assert _busiest_window(stamps) < REPORTED_DEEZER_CEILING
 
 
 # ── backing off together ────────────────────────────────────────────────────
@@ -295,3 +303,44 @@ def test_a_declined_slot_is_honoured_not_ignored():
     assert 'if not wait_for_slot' in src[max(0, i - 40):i + 40], \
         "the return value has to be checked"
     assert 'return' in following, "a declined slot must not fall through to the request"
+
+
+# ── a person never queues behind background work ───────────────────────────
+# Boulder's Charts page: Albums and a new country loaded forever while the
+# watchlist scanner kept the shared budget busy.
+
+def test_an_interactive_caller_jumps_a_queued_background_scan():
+    base = time.monotonic()
+    for _ in range(throttle.MAX_PER_WINDOW * 10):   # ~50 s of queued scanner calls
+        throttle.reserve_slot()
+    at = throttle.reserve_slot(max_wait_seconds=1, interactive=True)
+    assert at is not None and at - base < 1, "a page waited behind the scanners"
+    assert throttle.wait_for_slot(max_wait_seconds=1, interactive=True) is True
+
+
+def test_interactive_calls_borrow_from_the_margin_never_past_it():
+    base = time.monotonic()
+    times = [throttle.reserve_slot() - base for _ in range(throttle.MAX_PER_WINDOW * 3)]
+    for _ in range(30):
+        at = throttle.reserve_slot(interactive=True)
+        times.append(at - base)
+    busiest = _busiest_window(sorted(times))
+    assert busiest <= throttle.MAX_PER_WINDOW + throttle.INTERACTIVE_EXTRA
+    assert busiest < REPORTED_DEEZER_CEILING
+
+
+def test_a_queue_of_interactive_calls_still_declines_past_its_wait():
+    for _ in range(throttle.MAX_PER_WINDOW + throttle.INTERACTIVE_EXTRA):
+        throttle.reserve_slot(interactive=True)
+    assert throttle.reserve_slot(max_wait_seconds=0.5, interactive=True) is None
+
+
+def test_a_quota_cooldown_holds_interactive_callers_too():
+    throttle.note_quota_exceeded(10)
+    assert throttle.reserve_slot(max_wait_seconds=1, interactive=True) is None
+
+
+def test_background_callers_dont_take_the_room_an_interactive_one_used():
+    times = [throttle.reserve_slot(interactive=True)]
+    times += [throttle.reserve_slot() for _ in range(throttle.MAX_PER_WINDOW * 2)]
+    assert _busiest_window(sorted(times)) <= throttle.MAX_PER_WINDOW

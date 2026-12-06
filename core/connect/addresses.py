@@ -9,6 +9,8 @@ the address list is ``[{kind, url}]``, local first:
   port forward), typed in Settings > Devices (``connect.remote_url``);
 * ``custom``: any others the admin adds (``connect.custom_urls``), say a
   Tailscale name.
+* ``tailnet``: this server on tailscale, when it runs here
+  (core/connect/tailnet.py): its MagicDNS name and 100.x address.
 
 the pairing payload is the lookup ID, the fingerprint, this list and the
 code, as JSON; the QR carries it as a ``soulsync://pair?d=`` link, so a
@@ -167,9 +169,15 @@ def configured(get) -> Dict[str, Any]:
 
 
 def address_list(get, *, request_host_url: Optional[str] = None,
-                 own_ips: Optional[Iterable[str]] = None) -> List[Dict[str, str]]:
+                 own_ips: Optional[Iterable[str]] = None,
+                 tailnet_urls: Optional[Iterable[str]] = None) -> List[Dict[str, str]]:
     """[{kind, url}], local first, no repeats."""
     conf = configured(get)
+    if tailnet_urls is None:
+        from core.connect.tailnet import urls as _tailnet_urls
+
+        tailnet_urls = _tailnet_urls(web_port())
+    tailnet_urls = list(tailnet_urls)
     out: List[Dict[str, str]] = []
     seen = set()
 
@@ -179,7 +187,10 @@ def address_list(get, *, request_host_url: Optional[str] = None,
             out.append({"kind": kind, "url": url})
 
     for url in local_urls(request_host_url, own_ips):
-        add("local", url)
+        if url not in tailnet_urls:
+            add("local", url)
+    for url in tailnet_urls:
+        add("tailnet", url)
     add("remote", conf["remote_url"])
     for url in conf["custom_urls"]:
         add("custom", url)
@@ -189,7 +200,8 @@ def address_list(get, *, request_host_url: Optional[str] = None,
 def warnings(addresses: List[Dict[str, str]]) -> List[str]:
     out = []
     for a in addresses:
-        if a["kind"] != "local" and is_plain_http(a["url"]):
+        # tailscale encrypts the tailnet end to end, so http is fine there
+        if a["kind"] not in ("local", "tailnet") and is_plain_http(a["url"]):
             out.append(f"{a['url']} is plain http: passwords, tokens and everything you play cross "
                        "the internet readable by anyone on the way. Put it behind https.")
     return out

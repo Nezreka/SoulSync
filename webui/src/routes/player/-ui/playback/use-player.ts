@@ -11,8 +11,9 @@ import type { PlayItem } from '../../-engine/types';
 
 import { browserDeps } from '../../-engine/browser';
 import { PlayerEngine } from '../../-engine/engine';
+import { installQueueSync } from '../../-engine/queue-sync';
 import { MEDIA_KIND } from '../../-engine/types';
-import { fetchUpNext } from '../../-lib/video-playlists';
+import { fetchUpNext, upNextFor } from '../../-lib/video-playlists';
 
 let engine: PlayerEngine | null = null;
 
@@ -20,6 +21,8 @@ let engine: PlayerEngine | null = null;
 export function getEngine(): PlayerEngine {
   if (!engine) {
     engine = new PlayerEngine(browserDeps());
+    // one music queue across your devices, and one playing tab per browser
+    installQueueSync(engine);
     // the page going away or out of sight: save where we are now
     const save = () => engine?.saveNow();
     document.addEventListener('visibilitychange', () => document.hidden && save());
@@ -55,24 +58,51 @@ export function useVideoOpen(): [boolean, (open: boolean) => void] {
   return [open, setVideoOpen];
 }
 
+// ── "play from beginning" for a card that plays itself ────────────────
+
+const FROM_START_MS = 10_000;
+let fromStart: { match: (item: PlayItem) => boolean; until: number } | null = null;
+
+/**
+ * run a card's own play, but from the top: the next play of a matching item
+ * (within a few seconds, it may fetch first) starts over. anything else
+ * playing next is left alone, and the ask is used once.
+ */
+export function playFromStart<T>(match: (item: PlayItem) => boolean, run: () => T): T {
+  fromStart = { match, until: Date.now() + FROM_START_MS };
+  return run();
+}
+
+function takeFromStart(item: PlayItem | undefined): boolean {
+  const ask = fromStart;
+  if (!ask || !item) return false;
+  if (Date.now() > ask.until) {
+    fromStart = null;
+    return false;
+  }
+  if (!ask.match(item)) return false;
+  fromStart = null;
+  return true;
+}
+
 /** play these from ``start``; a video opens full screen.
- * For manual single-item episode or collection-movie playback (never Guide/live),
- * automatically appends subsequent episodes or collection movies so playback
- * continues seamlessly when the current title finishes. */
+ * one episode, collection movie or youtube video played on its own (never the
+ * guide) gets what comes after it from the server: the next episodes, the
+ * rest of the collection, the channel's next video. */
 export function playItems(items: PlayItem[], start = 0, options?: PlayOptions) {
   if (!items.length) return;
+  const wantsStart = takeFromStart(items[Math.min(start, items.length - 1)]);
+  if (wantsStart && options?.startAt === undefined && !options?.live)
+    options = { ...options, from: 'start' };
   const eng = getEngine();
   eng.playItems(items, start, options);
   const first = items[Math.min(start, items.length - 1)];
   setVideoOpen(MEDIA_KIND[first.type] === 'video');
 
-  if (
-    !options?.live &&
-    items.length === 1 &&
-    (first.type === 'episode' || first.type === 'movie')
-  ) {
-    const startedType = first.type;
-    const startedId = String(first.id);
+  const follow = upNextFor(items, options?.live);
+  if (follow) {
+    const startedType = follow.type;
+    const startedId = follow.id;
     void fetchUpNext(startedType, startedId)
       .then((res) => {
         if (!res.items.length) return;

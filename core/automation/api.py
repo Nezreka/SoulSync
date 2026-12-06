@@ -18,6 +18,7 @@ import logging
 from typing import Any, Optional
 
 from core.automation.migrate_repair_jobs import mirror_automation_toggle
+from core.notify import vault
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +50,35 @@ def _hydrate_automation(auto: dict) -> dict:
             'type': auto['notify_type'],
             'config': auto.get('notify_config', {}),
         }]
+    # webhook urls, tokens and header values leave the server masked. saving
+    # the mask back keeps what was there (_secure_steps)
+    auto['then_actions'] = vault.mask_steps(auto['then_actions'])
+    if auto.get('notify_type') and isinstance(auto.get('notify_config'), dict):
+        auto['notify_config'] = vault.mask_config(auto['notify_type'], auto['notify_config'])
     return auto
+
+
+def _stored_steps(auto: Optional[dict]) -> list:
+    """the steps an automation has saved, legacy notify_config included,
+    for matching masked values against"""
+    if not auto:
+        return []
+    steps = vault.decrypt_steps(auto.get('then_actions'))
+    if auto.get('notify_type'):
+        try:
+            legacy = json.loads(auto.get('notify_config') or '{}')
+        except (TypeError, ValueError):
+            legacy = {}
+        steps = steps + vault.decrypt_steps([{'type': auto['notify_type'], 'config': legacy}])
+    return steps
+
+
+def _secure_steps(then_actions: Any, stored: list) -> list:
+    """steps as they get saved: a masked value swapped back for the secret
+    it stands for, then every secret encrypted. raises MaskedSecretLost."""
+    if not isinstance(then_actions, list):
+        return then_actions
+    return vault.encrypt_steps(vault.restore_steps(then_actions, stored))
 
 
 # ---------------------------------------------------------------------------
@@ -222,7 +251,10 @@ def create_automation(
     trigger_config = json.dumps(data.get('trigger_config', {}))
     action_type = data.get('action_type', 'process_wishlist')
     action_config = json.dumps(data.get('action_config', {}))
-    then_actions = data.get('then_actions', [])
+    try:
+        then_actions = _secure_steps(data.get('then_actions', []), [])
+    except vault.MaskedSecretLost as e:
+        return {'error': str(e)}, 400
     then_actions_json = json.dumps(then_actions)
 
     if then_actions:
@@ -230,7 +262,8 @@ def create_automation(
         notify_config = json.dumps(then_actions[0].get('config', {}))
     else:
         notify_type = data.get('notify_type') or None
-        notify_config = json.dumps(data.get('notify_config', {})) if notify_type else '{}'
+        legacy = vault.encrypt_config(notify_type, data.get('notify_config', {})) if notify_type else {}
+        notify_config = json.dumps(legacy) if notify_type else '{}'
 
     cycle_path = _check_create_cycle(
         automation_engine, database, profile_id,
@@ -272,8 +305,13 @@ def update_automation(
         update_fields['action_type'] = data['action_type']
     if 'action_config' in data:
         update_fields['action_config'] = json.dumps(data['action_config'])
+    if 'then_actions' in data or 'notify_config' in data:
+        stored = _stored_steps(database.get_automation(automation_id))
     if 'then_actions' in data:
-        then_actions = data['then_actions']
+        try:
+            then_actions = _secure_steps(data['then_actions'], stored)
+        except vault.MaskedSecretLost as e:
+            return {'error': str(e)}, 400
         update_fields['then_actions'] = json.dumps(then_actions)
         if then_actions:
             update_fields['notify_type'] = then_actions[0].get('type')
@@ -284,7 +322,12 @@ def update_automation(
     elif 'notify_type' in data:
         update_fields['notify_type'] = data['notify_type'] or None
     if 'notify_config' in data and 'then_actions' not in data:
-        update_fields['notify_config'] = json.dumps(data['notify_config'])
+        ntype = data.get('notify_type') or (database.get_automation(automation_id) or {}).get('notify_type')
+        try:
+            legacy = _secure_steps([{'type': ntype or '', 'config': data['notify_config']}], stored)
+        except vault.MaskedSecretLost as e:
+            return {'error': str(e)}, 400
+        update_fields['notify_config'] = json.dumps(legacy[0]['config'] if legacy else data['notify_config'])
     if 'group_name' in data:
         update_fields['group_name'] = data['group_name'] or None
     if 'owned_by' in data:

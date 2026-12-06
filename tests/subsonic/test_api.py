@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import time
 import xml.etree.ElementTree as ET
 from uuid import uuid4
 
@@ -35,6 +36,8 @@ def _client(pid=None):
         s.clear()
         if pid is not None:
             s["profile_id"] = pid
+            # a browser that just confirmed it's them (core/security/step_up.py)
+            s["reauth_at"], s["reauth_pid"] = time.time(), pid
     return c
 
 
@@ -696,3 +699,152 @@ def test_the_slot_setting_saves_and_reaches_the_stream(env, monkeypatch):
     monkeypatch.setattr(X, "open_stream", lambda path, plan, offset=0, **kw: seen.append(kw) or iter([b"converted"]))
     assert call("stream", key(app), id="tr-%d" % tid, maxBitRate=64).data == b"converted"
     assert seen[0]["max_jobs"] == 2
+
+
+# ── your plays stay yours, and top songs by id ──────────────────────────────
+
+def _own_pile(db, pid):
+    from core.listening_import.spotify_export import ensure_schema
+    from core.listening_scope import HISTORY_IMPORT_COLUMN
+    with db._get_connection() as conn:
+        ensure_schema(conn)
+        conn.execute(f"UPDATE profiles SET {HISTORY_IMPORT_COLUMN} = 1 WHERE id = ?", (pid,))
+        conn.commit()
+
+
+def _played(db, tid, pid, times=1):
+    db.insert_listening_events([{"track_id": f"p{tid}-{pid}-{n}", "title": "x", "artist": "y",
+                                 "played_at": f"2026-11-0{n + 1} 10:00:00", "duration_ms": 1,
+                                 "server_source": "soulsync", "profile_id": pid, "lib2_track_id": tid}
+                                for n in range(times)])
+
+
+def test_frequent_albums_are_from_your_own_plays_only(env, db):
+    me, _ = env.profile()
+    them, _ = env.profile()
+    _own_pile(db, me)
+    _own_pile(db, them)
+    mine, my_album = env.track("Mine")
+    theirs, their_album = env.track("Theirs", album=None)
+    _played(db, mine, me)
+    _played(db, theirs, them, times=3)
+    got = body(call("getAlbumList2", key(env.app(me)), type="frequent", size=50))
+    ids = [a["id"] for a in got["albumList2"].get("album", [])]
+    assert L.sid(L.ALBUM, my_album) in ids
+    assert L.sid(L.ALBUM, their_album) not in ids, "another profile's plays never order your albums"
+
+
+def test_top_songs_by_artist_id_put_your_own_plays_first(env, db, monkeypatch):
+    import core.lastfm_fallback as F
+    monkeypatch.setattr(F, "artist_top_tracks", lambda name, limit=50: ([], None))
+    me, _ = env.profile()
+    _own_pile(db, me)
+    a, album = env.track("Alpha")
+    b, _ = env.track("Beta", album=album)
+    _played(db, b, me, times=2)
+    app = env.app(me)
+    artist = db._get_connection().execute("SELECT primary_artist_id FROM lib2_albums WHERE id = ?",
+                                          (album,)).fetchone()[0]
+    got = body(call("getTopSongs", key(app), id=L.sid(L.ARTIST, artist)))
+    assert [s["title"] for s in got["topSongs"]["song"]][:2] == ["Beta", "Alpha"]
+    ext = body(call("getOpenSubsonicExtensions", key(app)))
+    assert "topSongsByArtistId" in [e["name"] for e in ext["openSubsonicExtensions"]]
+    assert body(call("getTopSongs", key(app), id=L.sid(L.ARTIST, 999_999_9)))["status"] == "failed"
+
+
+# ── one queue: by index, and shared with the web player ─────────────────────
+
+def test_the_queue_by_index_knows_which_of_two_copies_plays(env, db):
+    me, _ = env.profile()
+    app = env.app(me)
+    a, _ = env.track("A")
+    b, _ = env.track("B")
+    ta, tb = L.sid(L.TRACK, a), L.sid(L.TRACK, b)
+    assert body(call("savePlayQueueByIndex", key(app), id=[ta, tb, ta], currentIndex=2,
+                     position=1500))["status"] == "ok"
+    q = body(call("getPlayQueueByIndex", key(app)))["playQueueByIndex"]
+    assert [e["id"] for e in q["entry"]] == [ta, tb, ta] and q["position"] == 1500
+    assert q["currentIndex"] == 2, "the second copy, not the first"
+    assert "_index" not in body(call("getPlayQueue", key(app)))["playQueue"]
+    assert body(call("savePlayQueueByIndex", key(app), id=[ta], currentIndex=5))["status"] == "failed"
+    ext = body(call("getOpenSubsonicExtensions", key(app)))
+    assert "indexBasedQueue" in [e["name"] for e in ext["openSubsonicExtensions"]]
+
+
+def test_a_phone_apps_queue_can_be_continued_in_the_browser(env, db):
+    me, _ = env.profile()
+    app = env.app(me)
+    a, _ = env.track("Phone Song")
+    b, _ = env.track("Next One")
+    from core.subsonic import store as S
+    S.save_queue(db, me, int(app["device_id"]) if "device_id" in app else 777, [L.sid(L.TRACK, a), L.sid(L.TRACK, b)],
+                 L.sid(L.TRACK, b), 61000, changed_by="Pixel 8")
+    web = _client(me)
+    got = web.get("/api/player/queue/elsewhere?device_key=browser-key-1").get_json()["queue"]
+    assert got["device"] == "Pixel 8" and [r["track_title"] for r in got["rows"]] == ["Phone Song", "Next One"]
+    assert got["index"] == 1 and got["position_ms"] == 61000
+    # the browser saves its own queue: it never offers itself back
+    assert web.put("/api/player/queue", json={"device_key": "browser-key-1", "track_ids": [a],
+                                              "current_id": a, "position_ms": 5000}).get_json()["success"]
+    got = web.get("/api/player/queue/elsewhere?device_key=browser-key-1").get_json()["queue"]
+    assert got["device"] == "Pixel 8"
+    # and a music app picks the browser's up (its own queue is older)
+    other = web.get("/api/player/queue/elsewhere?device_key=browser-key-2").get_json()["queue"]
+    assert other["device"].startswith("Web player") and [r["track_title"] for r in other["rows"]] == ["Phone Song"]
+    assert web.put("/api/player/queue", json={"track_ids": [a]}).status_code == 400, "needs its device key"
+    # another profile never sees it
+    them, _ = env.profile()
+    assert _client(them).get("/api/player/queue/elsewhere?device_key=x-browser-9").get_json()["queue"] is None
+
+
+def test_jukebox_is_not_offered_with_the_generic_code_2412(env):
+    """feishin asks jukeboxControl on every start and shows any code but 0 as an error"""
+    pid, _ = env.profile()
+    creds = key(env.app(pid))
+    err = body(call("jukeboxControl", creds, action="status"))["error"]
+    assert err["code"] == 0 and "Jukebox" in err["message"]
+    assert body(call("getUser", creds))["user"]["jukeboxRole"] is False
+
+
+def test_a_compilation_song_is_its_performers_and_opens_them(env):
+    """a various artists album's song: artistId and artists are the song's own
+    credits, and getArtist on that performer opens the albums they're on"""
+    pid, _ = env.profile()
+    creds = key(env.app(pid))
+    va = env._x("INSERT INTO lib2_artists (name) VALUES (?)", ("Various Artists %s" % env.tag,))
+    singer = env._x("INSERT INTO lib2_artists (name) VALUES (?)", ("Singer %s" % env.tag,))
+    guest = env._x("INSERT INTO lib2_artists (name) VALUES (?)", ("Guest %s" % env.tag,))
+    env.lib2["lib2_artists"] += [va, singer, guest]
+    comp = env._x("INSERT INTO lib2_albums (primary_artist_id, title, year, album_type) VALUES (?, ?, 2001, 'compilation')",
+                  (va, "Hits %s" % env.tag))
+    env.lib2["lib2_albums"].append(comp)
+    tid, _ = env.track("Song %s" % env.tag, album=comp)
+    env._x("UPDATE lib2_tracks SET track_artist = ? WHERE id = ?", ("Singer %s feat. Guest" % env.tag, tid))
+    env._x("INSERT INTO lib2_track_artists (track_id, artist_id, role, position) VALUES (?, ?, 'featured', 1)",
+           (tid, guest))
+    env._x("INSERT INTO lib2_track_artists (track_id, artist_id, role, position) VALUES (?, ?, 'primary', 0)",
+           (tid, singer))
+    try:
+        song = body(call("getSong", creds, id=L.sid(L.TRACK, tid)))["song"]
+        assert song["artistId"] == L.sid(L.ARTIST, singer)
+        assert [a["id"] for a in song["artists"]] == [L.sid(L.ARTIST, singer), L.sid(L.ARTIST, guest)]
+        assert song["albumId"] == L.sid(L.ALBUM, comp)
+        # the performer opens, with the compilation they're on
+        artist = body(call("getArtist", creds, id=L.sid(L.ARTIST, singer)))["artist"]
+        assert [a["id"] for a in artist["album"]] == [L.sid(L.ALBUM, comp)]
+        assert artist["albumCount"] == 1 and artist["roles"] == ["artist"]
+        # someone on no album this profile sees is still not found
+        nobody = env._x("INSERT INTO lib2_artists (name) VALUES (?)", ("Nobody %s" % env.tag,))
+        env.lib2["lib2_artists"].append(nobody)
+        assert body(call("getArtist", creds, id=L.sid(L.ARTIST, nobody)))["error"]["code"] == 70
+    finally:
+        env._x("DELETE FROM lib2_track_artists WHERE track_id = ?", (tid,))
+
+
+def test_a_plain_album_song_still_names_its_album_artist(env):
+    pid, _ = env.profile()
+    creds = key(env.app(pid))
+    tid, album = env.track("Plain %s" % env.tag)
+    song = body(call("getSong", creds, id=L.sid(L.TRACK, tid)))["song"]
+    assert song["artistId"] is not None and len(song["artists"]) == 1
+    assert song["artists"][0]["id"] == song["artistId"]

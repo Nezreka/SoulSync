@@ -1,6 +1,6 @@
 /**
  * A QR code as an inline SVG, drawn from the vendored generator
- * (qrcodegen.ts). Dark modules on a light square with a 4-module quiet
+ * (qrcodegen.ts). Black modules on a white square with a 4-module quiet
  * zone, so a phone camera reads it whatever the page theme.
  */
 
@@ -36,8 +36,11 @@ export function QrImage({
       aria-label={label}
       shapeRendering="crispEdges"
     >
-      <rect width={size} height={size} style={{ fill: 'var(--text-primary)' }} />
-      <path d={d} style={{ fill: 'var(--bg-primary)' }} />
+      {/* black on white whatever the theme: in light mode the theme colors
+          turned it light-on-dark, which many phone cameras can't read. fixed
+          colors as attributes also survive page recolouring a little better */}
+      <rect width={size} height={size} fill="white" />
+      <path d={d} fill="black" />
     </svg>
   );
 }

@@ -46,7 +46,7 @@ Turn on **Sign in with OIDC** and fill in the block that opens:
 | Client ID, Client secret | From step 1. The secret is stored encrypted. |
 | Button label | The text on the sign-in button, for example "Sign in with Pocket ID". |
 | Icon URL | Optional. The provider's logo, shown in My Account. `https` only; anything else is dropped. |
-| Required group | Optional. Only accounts in this group get in, at sign-in and again every time a session is renewed. Leave it empty to let every account at the provider in. |
+| Required group | Optional. Only accounts in one of these groups get in, at sign-in and again every time a session is renewed. Separate several with commas; case doesn't matter. An LDAP style name with commas in it (`cn=music,ou=groups,dc=home`) counts as one group. Leave it empty to let every account at the provider in. |
 | Groups claim | The claim that carries the account's groups. Defaults to `groups`. |
 | Scopes | Defaults to `openid profile email`. Add whatever your provider needs to send groups (Pocket ID: `groups`), and `offline_access` on providers that only give refresh tokens when asked (Authentik, Authelia; see [Sessions](#how-long-a-session-lasts)). |
 | Callback URL override | Optional. Pins the callback SoulSync sends to the provider. Only needed when your proxy doesn't pass the public address through. It must match what you registered in step 1, character for character. |

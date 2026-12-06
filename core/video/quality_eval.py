@@ -241,6 +241,15 @@ def _wanted_names(want_title) -> str:
     return "%s +%d more" % (names[:4], len(names) - 4)
 
 
+def names_other_title(parsed, want_title, want_year=None) -> bool:
+    """the release confidently names some other film or show. one test for
+    the title gate and for what manual search leaves out (#2399)"""
+    if not want_title:
+        return False
+    from core.video.release_parse import titles_match
+    return not titles_match((parsed or {}).get("title"), want_title, want_year)
+
+
 def _scope_ok(parsed, scope, want_season, want_episode, want_year=None, want_title=None,
               want_date=None, want_absolute=None, want_alt=None):
     from core.video.release_parse import title_region_year
@@ -252,11 +261,10 @@ def _scope_ok(parsed, scope, want_season, want_episode, want_year=None, want_tit
     production-vs-release slop)."""
     # Title gate first — applies to every scope. Rejects a confident title mismatch;
     # an unknown/unisolable title passes through to the scope/year checks below.
-    if want_title:
-        from core.video.release_parse import extract_title, titles_match
-        if not titles_match(parsed.get("title"), want_title, want_year):
-            return None, "Wrong title (%s — wanted %s)" % (
-                extract_title(parsed.get("title")) or "?", _wanted_names(want_title))
+    if names_other_title(parsed, want_title, want_year):
+        from core.video.release_parse import extract_title
+        return None, "Wrong title (%s — wanted %s)" % (
+            extract_title(parsed.get("title")) or "?", _wanted_names(want_title))
     season, episode = parsed.get("season"), parsed.get("episode")
     if scope == "movie":
         if season is not None:

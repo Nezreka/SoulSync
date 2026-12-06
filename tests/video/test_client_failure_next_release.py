@@ -32,7 +32,8 @@ def db(tmp_path, monkeypatch):
                         lambda db_, dl, err: spawned.append((dl["id"], err)))
     removed = []
     import core.video.client_grab as cg
-    monkeypatch.setattr(cg, "remove", lambda source, ref, delete_files=True:
+    # client_id: the instance the grab went to (#2336), passed along
+    monkeypatch.setattr(cg, "remove", lambda source, ref, delete_files=True, client_id=None:
                         removed.append((source, ref, delete_files)) or True)
     vdb.removed = removed
     vdb.published = published

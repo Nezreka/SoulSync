@@ -236,6 +236,47 @@ class DelugeAdapter:
         self._rpc_sync('label.add', [label])
         self._rpc_sync('label.set_torrent', [torrent_hash, label])
 
+    async def set_wanted_files(self, torrent_id: str, keep: List[str], *,
+                               only: bool = True) -> bool:
+        """``only``: download just ``keep`` (the rest is skipped). Otherwise
+        only switch ``keep`` back on, leaving every other file as it was."""
+        return await run_control(self._set_wanted_files_sync, torrent_id, keep, only)
+
+    def _set_wanted_files_sync(self, torrent_id: str, keep: List[str], only: bool) -> bool:
+        from core.downloads.torrent_file_pick import same_file
+
+        def _read():
+            got = self._rpc_sync('core.get_torrent_status',
+                                 [torrent_id, ['files', 'file_priorities']])
+            return got if isinstance(got, dict) else {}
+
+        status = _read()
+        files = status.get('files') or []
+        if not files:
+            return False
+        prios = list(status.get('file_priorities') or [1] * len(files))
+        if len(prios) != len(files):
+            return False
+        hit = False
+        new = list(prios)
+        for pos, f in enumerate(files):
+            index = f.get('index', pos)
+            if not isinstance(index, int) or not 0 <= index < len(new):
+                return False
+            wanted = any(same_file(f.get('path') or '', k) for k in keep)
+            hit = hit or wanted
+            if wanted and new[index] == 0:
+                new[index] = 4  # deluge's normal priority
+            elif only and not wanted:
+                new[index] = 0
+        if not hit:
+            return False
+        if new != prios:
+            self._rpc_sync('core.set_torrent_options', [[torrent_id], {'file_priorities': new}])
+            # set_torrent_options answers null whether or not it worked
+            return list(_read().get('file_priorities') or []) == new
+        return True
+
     async def get_status(self, torrent_id: str) -> Optional[TorrentStatus]:
         return await run_control(self._get_status_sync, torrent_id)
 

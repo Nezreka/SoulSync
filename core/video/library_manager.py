@@ -480,7 +480,9 @@ def _compile(args: Dict[str, Any], watched: Optional[set]):
         tests.append(lambda r: r.get("video_library_id") == vlib)
     search = str(args.get("search") or "").strip().lower()
     if search:
-        tests.append(lambda r: search in str(r.get("title") or "").lower())
+        # the original and picked country's names find it too (#2401)
+        tests.append(lambda r: search in str(r.get("title") or "").lower()
+                     or any(search in n for n in r.get("aka") or ()))
     letter = str(args.get("letter") or "").strip().lower()
     if letter and letter != "all":
         if letter == "#":
@@ -610,7 +612,7 @@ def _paging(args: Dict[str, Any], default_limit: int = 100) -> Tuple[int, int]:
 
 def _public(row: Dict[str, Any], watched: Optional[set],
             shelf_life: Optional[Dict[int, Dict[str, Any]]] = None) -> Dict[str, Any]:
-    out = {k: v for k, v in row.items() if k != "sort_title"}
+    out = {k: v for k, v in row.items() if k not in ("sort_title", "aka")}
     if watched is not None:
         out["watched"] = row["id"] in watched
     if shelf_life and row["id"] in shelf_life:
@@ -618,10 +620,41 @@ def _public(row: Dict[str, Any], watched: Optional[set],
     return out
 
 
+def _with_names(db, kind: str, rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """the rows as the page shows them (#2401): sorted by the name Settings
+    picks to show, and found by the original or the picked country's names.
+    the snapshot is shared, so a row that changes is a copy"""
+    from core.video import display_titles
+    try:
+        conn = db._get_connection()
+        try:
+            names = display_titles.lookup(conn, "show" if kind == "shows" else "movie")
+        finally:
+            conn.close()
+    except Exception:   # noqa: BLE001 - the server's titles, as before
+        logger.debug("display title names not read", exc_info=True)
+        return rows
+    if not names:
+        return rows
+    out = []
+    for r in rows:
+        hit = names.get(_int(r.get("tmdb_id")) or -1)
+        if hit is None:
+            out.append(r)
+            continue
+        shown, aka = hit
+        row = dict(r)
+        row["aka"] = [n.lower() for n in aka]
+        if shown:
+            row["sort_title"] = shown.lower()
+        out.append(row)
+    return out
+
+
 def _filtered(db, kind: str, args: Dict[str, Any], server_source, watcher) -> Tuple[List[Dict[str, Any]], Optional[set]]:
     watched = _watched_ids(db, kind, watcher)
     passes = _compile(args, watched)
-    rows = [r for r in _snapshot(db, kind, server_source) if passes(r)]
+    rows = [r for r in _with_names(db, kind, _snapshot(db, kind, server_source)) if passes(r)]
     return rows, watched
 
 

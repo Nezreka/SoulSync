@@ -163,7 +163,11 @@ export function Billboard({ slides }: { slides: Slide[] }) {
         </div>
       </div>
 
-      {item.content_rating ? <div className={s.billboardRating}>{item.content_rating}</div> : null}
+      {item.content_rating ? (
+        <div className={s.billboardRating} data-tone="dark">
+          {item.content_rating}
+        </div>
+      ) : null}
 
       {slides.length > 1 ? (
         <div className={s.billboardDots} role="tablist" aria-label="Featured titles">

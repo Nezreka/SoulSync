@@ -149,6 +149,38 @@ def ensure_guest(db: Any, *, login_required: bool) -> Optional[int]:
     return pid
 
 
+# ── following sign-in ─────────────────────────────────────────────────────
+
+def follow_login_mode(db: Any, *, before: bool, after: bool) -> dict:
+    """sign-in just changed. turning it on turns the guest off with it, so the
+    address isn't open to anyone (the admin can turn it back on for a
+    "continue as guest" button). turning it off offers the guest back.
+    returns what the settings save answers: {} or {'guest_turned_off': name}
+    or {'guest_offer': {'id', 'name'}}"""
+    if bool(before) == bool(after):
+        return {}
+    pid = guest_profile_id(db)
+    if pid is None:
+        return {}
+    prof = db.get_profile(pid) or {}
+    name = prof.get("name") or GUEST_NAME
+    if after:
+        if prof.get("disabled"):
+            return {}
+        if not db.update_profile(pid, disabled=1):
+            logger.warning("guest not turned off with sign-in")
+            return {}
+        # anyone in as the guest right now is signed out, same as a turned-off profile
+        db.bump_profile_session_epoch(pid)
+        from core.security.session_epoch import forget as _forget_epoch
+        _forget_epoch(pid)
+        logger.info("Sign-in turned on: %s turned off", name)
+        return {"guest_turned_off": name}
+    if prof.get("disabled"):
+        return {"guest_offer": {"id": pid, "name": name}}
+    return {}
+
+
 # ── what a guest may write ────────────────────────────────────────────────
 
 # writes a guest makes while playing. everything else that changes something
@@ -189,5 +221,5 @@ def write_verdict(method: str, path: str) -> Optional[str]:
     return "refuse"
 
 
-__all__ = ["GUEST_NAME", "GUEST_OFF", "ensure_column", "ensure_guest", "forget", "guest_ids",
-           "guest_profile_id", "is_guest", "write_verdict"]
+__all__ = ["GUEST_NAME", "GUEST_OFF", "ensure_column", "ensure_guest", "follow_login_mode", "forget",
+           "guest_ids", "guest_profile_id", "is_guest", "write_verdict"]

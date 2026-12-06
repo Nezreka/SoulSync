@@ -289,6 +289,27 @@ def test_the_heal_gives_the_tracks_back_and_queues_findings(lib2):
     assert take_findings_followups(lib2) == {}
 
 
+def test_a_locked_album_keeps_its_credits_through_the_heal(lib2):
+    """a reviewed album keeps its credits (#2046): the id still comes off the
+    artist, but a locked album's track stays credited as it was"""
+    from core.library2.locks import LIB2_ENTITY_LOCKS_DDL, invalidate
+    from core.library2.various_artists_guard import heal_various_artists_ids
+    ids, tracks = _seed_reporters_library(lib2)
+    album = lib2.execute("SELECT album_id FROM lib2_tracks WHERE id=?", (tracks["tarir"],)).fetchone()[0]
+    lib2.execute(LIB2_ENTITY_LOCKS_DDL)
+    lib2.execute("INSERT INTO lib2_entity_locks(entity_type, entity_id, scopes) VALUES('album', ?, 'metadata')",
+                 (album,))
+    lib2.commit()
+    invalidate()
+
+    stats = heal_various_artists_ids(lib2)
+
+    assert stats["tracks"] == 0
+    assert [r[0] for r in lib2.execute("SELECT artist_id FROM lib2_track_artists WHERE track_id=?",
+                                       (tracks["tarir"],))] == [ids["ryo"]]
+    assert lib2.execute("SELECT COUNT(*) FROM lib2_artists WHERE spotify_id=?", (VA,)).fetchone()[0] == 0
+
+
 def test_the_heal_runs_once_from_the_backfills(lib2):
     from core.library2.schema import run_library_v2_backfills
     _seed_reporters_library(lib2)

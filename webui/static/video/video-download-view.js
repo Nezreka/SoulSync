@@ -255,7 +255,7 @@
         var show = dl && ['downloading', 'queued', 'searching', 'completed', 'failed'].indexOf(dl.status) > -1;
         if (!show) { box.hidden = true; box.innerHTML = ''; box._wired = false; return; }
         box.hidden = false;
-        var st = dl.status, pct = Math.max(0, Math.min(100, dl.progress || 0));
+        var st = dl.status, pct = Math.round(Math.max(0, Math.min(100, dl.progress || 0)));
         if (st === 'completed') pct = 100;
         box.className = 'vdl-active vdl-active--' + (st === 'completed' ? 'done' : (st === 'failed' ? 'fail' : 'active'));
         var label = st === 'completed' ? 'Downloaded' : st === 'failed' ? 'Download failed'
@@ -545,6 +545,15 @@
         });
     }
 
+    // the server leaves out releases named for another film or show (#2399):
+    // an indexer that can't match a season search answers with any show's
+    // season 1. say how many, so an empty list doesn't read as "nothing"
+    function _otherTitlesNote(n) {
+        if (!(n > 0)) return '';
+        return ' ' + n + (n === 1 ? ' release named for another title was' : ' releases named for other titles were') +
+            ' left out. If it\'s this title under another name, search for that name.';
+    }
+
     // Render the result cards (shared by the immediate mock path and live polling).
     function renderResults(resultsEl, params, rows, live, done, totalFiles) {
         rows = rows || [];
@@ -555,7 +564,8 @@
                 resultsEl.innerHTML = '<div class="vdl-res-empty">Soulseek returned ' + totalFiles + ' file' + (totalFiles === 1 ? '' : 's') +
                     ', but none are video releases — likely audio/other for this title. Try a different title or source.</div>';
             } else {
-                resultsEl.innerHTML = '<div class="vdl-res-empty">No matching releases found.</div>';
+                resultsEl.innerHTML = '<div class="vdl-res-empty">No matching releases found.' +
+                    _otherTitlesNote(resultsEl._otherTitles) + '</div>';
             }
             return;
         }
@@ -583,7 +593,10 @@
         resultsEl.querySelector('[data-vdl-res-head]').innerHTML =
             '<strong>' + rows.length + '</strong> result' + (rows.length === 1 ? '' : 's') +
             ' · <span class="vdl-res-okn">' + okN + ' meet your profile</span>' +
-            (narrowed ? ' · <span class="vdl-res-shown">' + shown.length + ' match your filter</span>' : '') + badge;
+            (narrowed ? ' · <span class="vdl-res-shown">' + shown.length + ' match your filter</span>' : '') +
+            (resultsEl._otherTitles > 0 ? ' · <span class="vdl-res-shown">' + resultsEl._otherTitles +
+                (resultsEl._otherTitles === 1 ? ' release for another title' : ' releases for other titles') +
+                ' left out</span>' : '') + badge;
         list.innerHTML = shown.length
             ? shown.map(function (it) { return resultCardHTML(it.row, it.index, params.scope); }).join('')
             : '<div class="vdl-res-empty">No release matches your filter. <button type="button" class="vdl-rf-link" data-vdl-rf-clear>Show all</button></div>';
@@ -890,6 +903,7 @@
         if (resultsEl._poll) { clearTimeout(resultsEl._poll); resultsEl._poll = null; }
         resultsEl._rows = null;   // drop any prior search's rows so Auto can't grab a stale hit
         resultsEl._grabbed = null;   // a new search's cards are new cards
+        resultsEl._otherTitles = 0;
         _setScanning(triggerRows, true);
         resultsEl.hidden = false;
         resultsEl.classList.remove('vdl-res-noanim');
@@ -910,6 +924,7 @@
             }
             if (!d || !d.id) {   // mock / immediate
                 _setScanning(triggerRows, false);
+                resultsEl._otherTitles = (d && d.other_titles) || 0;
                 renderResults(resultsEl, params, d ? d.results : [], !!(d && d.live), true);
                 if (onDone) onDone();
                 return;
@@ -942,6 +957,7 @@
                 if (!resultsEl.isConnected) { _setScanning(triggerRows, false); if (onDone) onDone(); return; }
                 var rows = (d && d.results) || [];
                 total = (d && d.total_files) || total;
+                resultsEl._otherTitles = (d && d.other_titles) || 0;
                 if (rows.length === lastN) { stable++; } else { stable = 0; lastN = rows.length; }
                 var elapsed = Date.now() - started;
                 // done = full timeout, OR plenty of results, OR results plateaued after ≥20s.
@@ -1130,6 +1146,7 @@
         // a torrent or usenet pack lists no files before it downloads: its size
         // and the episodes the library knows for its season say what it is
         var nEps = files.length || (r.cover && r.cover.total) || r.file_count || 0;
+        var inferred = _inferReleaseMeta(r);
         var what = r.is_series_pack ? 'Complete series' : (r.season != null ? 'Season ' + r.season : '');
         var getBtn = r.username
             ? '<button class="vdl-res-grab vdl-pack-get' + (r.accepted ? '' : ' vdl-res-grab--override') + '" type="button" data-vdl-grab-pack="' + i +
@@ -1138,13 +1155,16 @@
         return '<div class="vdl-res vdl-pack' + (r.accepted ? ' vdl-res--ok' : ' vdl-res--rejected') + '" data-vdl-card="' + i + '">' +
             '<div class="vdl-pack-head" data-vdl-pack-toggle="' + i + '">' +
                 '<span class="vdl-pack-caret" aria-hidden="true">▸</span>' +
-                '<span class="vdl-r-q vdl-r-q--' + resKind(r.resolution) + '">' + esc(RES_LABEL[r.resolution] || r.resolution || '?') + '</span>' +
+                '<span class="vdl-r-q vdl-r-q--' + resKind(inferred.resolution) + '">' + esc(RES_LABEL[inferred.resolution] || inferred.resolution || '?') + '</span>' +
                 '<span class="vdl-r-title" title="' + esc(r.title) + '">' + esc(r.title) + '</span>' +
                 '<span class="vdl-pack-meta">' + esc([what, nEps ? nEps + ' ep' + (nEps === 1 ? '' : 's') : '',
                     _gb(r.folder_size_bytes || r.size_bytes)].filter(Boolean).join(' · ')) + '</span>' +
                 _coverChipHTML(r) +
                 getBtn +
             '</div>' +
+            // codec, audio, tracker and the rest, like a single release's card.
+            // a pack showed only its resolution and size (#2395)
+            '<div class="vdl-r-l2 vdl-pack-spec">' + esc(_specLine(r, inferred, true)) + '</div>' +
             '<div class="vdl-pack-list">' + rankWhyHTML(r) + rows + '</div>' +
         '</div>';
     }
@@ -1254,6 +1274,23 @@
         return { resolution: res || '', codec: codec || '', audio: audio || '', hdr: hdr || '', indexer: indexer };
     }
 
+    // the uppercase spec line: source, codec, audio, hdr, tracker or peer,
+    // group, size. a single release and a season pack say the same things (#2395).
+    // a pack's head already says its size
+    function _specLine(r, inferred, noSize) {
+        inferred = inferred || _inferReleaseMeta(r);
+        var meta = [SRC_LABEL[r.source] || r.source || ''];
+        if (inferred.codec) meta.push(String(inferred.codec).toUpperCase());
+        if (inferred.audio) meta.push(String(inferred.audio).toUpperCase().replace('-', ' '));
+        if (inferred.hdr) meta.push(String(inferred.hdr).toUpperCase());
+        if (r.repack) meta.push('REPACK');
+        if (inferred.indexer && !r.username) meta.push(inferred.indexer);
+        meta.push(r.username ? r.username + (r.peers > 1 ? ' (' + r.peers + ')' : '') : (r.seeders || 0) + ' SEED');
+        if (r.group) meta.push(r.group);
+        if (!noSize) meta.push(r.size_gb + ' GB');
+        return meta.filter(Boolean).join('  ·  ');
+    }
+
     function resultCardHTML(r, i, scope) {
         // a pack by its name, or by the server's reading of it in a pack
         // search: 'Show.Complete.Series' names no season to spot (#2233)
@@ -1264,15 +1301,6 @@
         // [ GET ] button. Monospace, sharp, no chrome. .vdl-res stays a column so the
         // live download tracker docks under it on grab.
         var inferred = _inferReleaseMeta(r);
-        var meta = [SRC_LABEL[r.source] || r.source || ''];
-        if (inferred.codec) meta.push(String(inferred.codec).toUpperCase());
-        if (inferred.audio) meta.push(String(inferred.audio).toUpperCase().replace('-', ' '));
-        if (inferred.hdr) meta.push(String(inferred.hdr).toUpperCase());
-        if (r.repack) meta.push('REPACK');
-        if (inferred.indexer && !r.username) meta.push(inferred.indexer);
-        meta.push(r.username ? r.username + (r.peers > 1 ? ' (' + r.peers + ')' : '') : (r.seeders || 0) + ' SEED');
-        if (r.group) meta.push(r.group);
-        meta.push(r.size_gb + ' GB');
         var formatNames = Array.isArray(r.formats) ? r.formats.filter(Boolean) : [];
         var formatNote = formatNames.length
             ? '<div class="vdl-r-formats" title="' + esc(formatNames.join(', ')) + '">' +
@@ -1309,7 +1337,7 @@
                             (r.episode_end != null && r.episode_end > r.episode ? '–E' + _pk2(r.episode_end) : '') + '</span>' : '') +
                     _coverChipHTML(r) +
                 '</div>' +
-                '<div class="vdl-r-l2">' + esc(meta.filter(Boolean).join('  ·  ')) + '</div>' +
+                '<div class="vdl-r-l2">' + esc(_specLine(r, inferred)) + '</div>' +
                 formatNote +
                 '<div class="vdl-r-l3">' + verdict + grab + '</div>' +
                 note +
@@ -1364,7 +1392,7 @@
     var CHAIN_WAIT_MS = 5 * 60 * 1000;
 
     function _chainLabel(c) {
-        var st = c.status, pct = Math.max(0, Math.min(100, c.progress || 0));
+        var st = c.status, pct = Math.round(Math.max(0, Math.min(100, c.progress || 0)));
         if (st === 'completed') return 'Downloaded';
         if (st === 'failed' || st === 'cancelled') return TRACK_LABEL[st] || 'Failed';
         if (st === 'downloading') return 'Downloading ' + pct + '%';
@@ -1431,7 +1459,7 @@
                 var dl = d && d.download;
                 if (!dl) { foot._t = setTimeout(tick, 2000); return; }
                 var st = dl.status;
-                var pct = Math.max(0, Math.min(100, dl.progress || 0));
+                var pct = Math.round(Math.max(0, Math.min(100, dl.progress || 0)));
                 if (st === 'completed') pct = 100;
                 var active = !(st in TRACK_DONE);
                 foot.className = 'vdl-res-track vdl-res-track--' +
@@ -1718,7 +1746,7 @@
 
     function epStatusRender(epEl, dl) {
         var stEl = epEl.querySelector('[data-vdl-ep-status]'); if (!stEl) return;
-        var st = dl.status, pct = Math.max(0, Math.min(100, dl.progress || 0));
+        var st = dl.status, pct = Math.round(Math.max(0, Math.min(100, dl.progress || 0)));
         if (st === 'completed') pct = 100;
         epEl.classList.remove('vdl-ep--dl-active', 'vdl-ep--dl-done', 'vdl-ep--dl-fail');
         if (st === 'completed') {

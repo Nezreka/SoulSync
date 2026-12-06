@@ -216,7 +216,7 @@ def test_a_bands_own_releases_and_a_guest_led_single_stay_theirs(imported_conn):
 
     # and the repair leaves them alone: the files name the band
     from core.library2.release_artist_repair import rehome_track_lead_releases
-    stats = rehome_track_lead_releases(imported_conn, read_album_artist=lambda p: "")
+    stats = rehome_track_lead_releases(imported_conn, fetch_snapshot=None)
     assert stats["albums_moved"] == stats["albums_merged"] == 0
 
 
@@ -256,7 +256,7 @@ def test_the_repair_moves_a_mix_row_filed_under_its_performer(imported_conn):
     imported_conn.commit()
     assert "Rampa" in _listed(imported_conn)
 
-    stats = rehome_track_lead_releases(imported_conn, read_album_artist=lambda p: "")
+    stats = rehome_track_lead_releases(imported_conn, fetch_snapshot=None)
     imported_conn.commit()
 
     assert stats["albums_merged"] == 1
@@ -288,7 +288,7 @@ def test_the_repair_folds_a_compilation_split_per_performer(imported_conn):
     assert {"Paul McCartney", "Neil Sedaka"} <= _listed(imported_conn)
     assert compute(imported_conn).artists[paul].total == 61
 
-    stats = rehome_track_lead_releases(imported_conn, read_album_artist=lambda p: "")
+    stats = rehome_track_lead_releases(imported_conn, fetch_snapshot=None)
     imported_conn.commit()
 
     assert stats["albums_moved"] + stats["albums_merged"] == 2
@@ -307,23 +307,34 @@ def test_the_repair_folds_a_compilation_split_per_performer(imported_conn):
         (albums[0][0], paul, neil)).fetchone()[0] == 3
 
 
-def test_the_repair_reads_the_file_when_no_snapshot_and_the_folder_disagrees(imported_conn):
+def test_the_repair_fetches_a_missing_snapshot_when_the_folder_disagrees(imported_conn):
+    """a healer reads the catalogue: a file never read is read once by the
+    snapshot fetcher, stored, and the stored snapshot is what decides"""
     from core.library2.release_artist_repair import rehome_track_lead_releases
     planet = _artist(imported_conn, "12th Planet")
     phase = _artist(imported_conn, "PhaseOne")
     single = _album(imported_conn, phase, "Taco Bout It", album_type="single")
     track = _track(imported_conn, single, "Taco Bout It", [(phase, "primary")], owned=False)
+    # the schema's default snapshot: never read
     imported_conn.execute("INSERT INTO lib2_track_files(track_id, path, is_primary)"
                           " VALUES(?, '/music/12th Planet/Taco Bout It/01.flac', 1)", (track,))
     imported_conn.commit()
     reads = []
 
-    stats = rehome_track_lead_releases(
-        imported_conn, read_album_artist=lambda p: reads.append(p) or "12th Planet")
+    def fetch(conn, file_id, path):
+        reads.append(path)
+        conn.execute("UPDATE lib2_track_files SET tags_json=? WHERE id=?",
+                     (json.dumps({"albumartist": "12th Planet"}), file_id))
+
+    stats = rehome_track_lead_releases(imported_conn, fetch_snapshot=fetch)
     imported_conn.commit()
 
     assert reads == ["/music/12th Planet/Taco Bout It/01.flac"]
-    assert stats["albums_moved"] == 1
+    assert stats["albums_moved"] == 1 and stats["track_ids"] == [track]
+    # every start runs the repair, but a file is read once: the next pass
+    # reads the stored snapshot (it used to be a once-marker for this)
+    again = rehome_track_lead_releases(imported_conn, fetch_snapshot=fetch)
+    assert reads == ["/music/12th Planet/Taco Bout It/01.flac"] and again["file_reads"] == 0
     assert imported_conn.execute("SELECT primary_artist_id FROM lib2_albums WHERE id=?",
                                  (single,)).fetchone()[0] == planet
     assert "PhaseOne" not in _listed(imported_conn)
@@ -343,9 +354,11 @@ def test_the_repair_leaves_a_locked_album_and_disagreeing_files(imported_conn):
                           " VALUES('album', ?, 'tags')", (hand_set,))
     imported_conn.commit()
 
-    stats = rehome_track_lead_releases(imported_conn, read_album_artist=lambda p: "")
+    stats = rehome_track_lead_releases(imported_conn, fetch_snapshot=None)
 
     assert stats["albums_moved"] == stats["albums_merged"] == 0
+    # the locked one stays (its lock remembers it), the disagreeing one is no proposal
+    assert stats["held"] == [hand_set] and stats["track_ids"] == []
 
 
 def test_the_repair_leaves_an_album_whose_artist_is_no_performer_there(imported_conn):
@@ -359,31 +372,294 @@ def test_the_repair_leaves_an_album_whose_artist_is_no_performer_there(imported_
     _track(imported_conn, album, "Song", [(singer, "primary")], album_artist_tag="Old Owner")
     imported_conn.commit()
 
-    stats = rehome_track_lead_releases(imported_conn, read_album_artist=lambda p: "")
+    stats = rehome_track_lead_releases(imported_conn, fetch_snapshot=None)
 
     assert stats["albums_moved"] == stats["albums_merged"] == 0
 
 
-def test_the_start_runs_the_repair_once_after_the_import(legacy_db, imported_conn, monkeypatch):
+@pytest.mark.parametrize("tag,library", [
+    ("Marc Streitenfeld, Ben Frost", ["Ben Frost"]),
+    ("Elton John, Dua Lipa", ["Elton John"]),
+])
+def test_a_credit_line_nobody_proves_gets_no_artist_of_its_own(imported_conn, tag, library):
+    """Nezreka's review of #2372, 2: files tagged with a whole credit line
+    that nothing proves a list moved the release to a new artist named after
+    the line. it stays"""
+    from core.library2.release_artist_repair import plan_rehomes, rehome_track_lead_releases
+    for name in library:
+        _artist(imported_conn, name)
+    lead = _artist(imported_conn, "PNAU")
+    album = _album(imported_conn, lead, "Cold Heart")
+    _track(imported_conn, album, "Cold Heart", [(lead, "primary")], album_artist_tag=tag)
+    imported_conn.commit()
+    before = imported_conn.execute("SELECT COUNT(*) FROM lib2_artists").fetchone()[0]
+
+    assert plan_rehomes(imported_conn) == []
+    rehome_track_lead_releases(imported_conn, fetch_snapshot=None)
+    assert imported_conn.execute("SELECT primary_artist_id FROM lib2_albums WHERE id=?",
+                                 (album,)).fetchone()[0] == lead
+    assert imported_conn.execute("SELECT COUNT(*) FROM lib2_artists").fetchone()[0] == before
+
+
+def test_a_guest_credit_line_goes_to_its_lead_never_to_its_ghost(imported_conn):
+    """Nezreka's review of #2372, 2: a ghost row with an id named after the
+    whole line ("Blackstreet feat. Dr. Dre & Queen Pen") does not make it one
+    artist. a feat. always cuts: the release goes to Blackstreet"""
+    from core.library2.release_artist_repair import rehome_track_lead_releases
+    line = "Blackstreet feat. Dr. Dre & Queen Pen"
+    lead = _artist(imported_conn, "Blackstreet", spotify_id="sp-bs")
+    ghost = _artist(imported_conn, line, spotify_id="ghost-id")
+    dre = _artist(imported_conn, "Dr. Dre")
+    album = _album(imported_conn, dre, "No Diggity")
+    _track(imported_conn, album, "No Diggity", [(dre, "primary")], album_artist_tag=line)
+    imported_conn.commit()
+
+    assert rehome_track_lead_releases(imported_conn, fetch_snapshot=None)["albums_moved"] == 1
+    owner = imported_conn.execute("SELECT primary_artist_id FROM lib2_albums WHERE id=?",
+                                  (album,)).fetchone()[0]
+    assert owner == lead != ghost
+
+
+def test_a_band_named_like_a_list_still_gets_its_release(imported_conn):
+    """the evidence that keeps a band whole moves its release: an identified
+    "Above & Beyond". A track's contributor list is no evidence of whose
+    album it is, so "Simon & Garfunkel" credited as one on a track but known
+    nowhere as an act stays where it is filed"""
+    from core.library2.release_artist_repair import rehome_track_lead_releases
+    _artist(imported_conn, "Above & Beyond", spotify_id="sp-ab")
+    bayer = _artist(imported_conn, "Andrew Bayer")
+    first = _album(imported_conn, bayer, "Group Therapy")
+    _track(imported_conn, first, "Sun & Moon", [(bayer, "primary")],
+           album_artist_tag="Above & Beyond")
+    paul = _artist(imported_conn, "Paul Simon")
+    second = _album(imported_conn, paul, "Bookends")
+    track = _track(imported_conn, second, "America", [(paul, "primary")],
+                   album_artist_tag="Simon & Garfunkel")
+    imported_conn.execute("INSERT INTO lib2_provider_credits(entity_type, entity_id, source,"
+                          " position, name, source_artist_id) VALUES('track', ?, 'spotify', 0,"
+                          " 'Simon & Garfunkel', 'sg')", (track,))
+    imported_conn.commit()
+
+    stats = rehome_track_lead_releases(imported_conn, fetch_snapshot=None)
+    owners = dict(imported_conn.execute(
+        "SELECT al.id, ar.name FROM lib2_albums al JOIN lib2_artists ar"
+        " ON ar.id = al.primary_artist_id WHERE al.id IN (?, ?)", (first, second)).fetchall())
+    assert stats["albums_moved"] == 1
+    assert owners == {first: "Above & Beyond", second: "Paul Simon"}
+
+
+@pytest.mark.parametrize("act,members,identified", [
+    ("Angus & Julia Stone", ["Angus", "Julia Stone"], True),
+    ("Jonathan Tyler & The Northern Lights", ["Jonathan Tyler", "The Northern Lights"], False),
+    ("Jess Gallo & Samson", ["Jess Gallo", "Samson"], False),
+])
+def test_an_act_its_members_are_listed_for_keeps_its_releases(imported_conn, act, members,
+                                                              identified):
+    """Nezreka's review of #2372, 1: Deezer lists the members on the tracks,
+    the files tag the act. A track's contributor list names who plays, not
+    whose album it is, and a whole-credit row only ever goes to an artist
+    the Library page lists: no new "Angus", nothing moves"""
+    from core.library2.release_artist_repair import plan_rehomes
+    act_id = _artist(imported_conn, act, **({"spotify_id": "sp-act"} if identified else {}))
+    album = _album(imported_conn, act_id, "An Album")
+    track = _track(imported_conn, album, "A Song", [(act_id, "primary")], album_artist_tag=act)
+    for pos, member in enumerate(members):
+        imported_conn.execute("INSERT INTO lib2_provider_credits(entity_type, entity_id, source,"
+                              " position, name, source_artist_id) VALUES('track', ?, 'deezer',"
+                              " ?, ?, ?)", (track, pos, member, f"dz{pos}"))
+    imported_conn.commit()
+    assert plan_rehomes(imported_conn) == []
+
+
+def test_an_alias_target_files_under_its_canonical_artist(imported_conn):
+    """Nezreka's review of #2372: a target that is an alias row files under
+    the artist it was folded into, not the alias"""
+    from core.library2.artist_aliases import link_artist_alias
+    from core.library2.release_artist_repair import rehome_track_lead_releases
+    real = _artist(imported_conn, "16BL")
+    alias = _artist(imported_conn, "Sixteen BL")
+    link_artist_alias(imported_conn, alias, real)
+    rampa = _artist(imported_conn, "Rampa")
+    split = _album(imported_conn, rampa, "Anjunadeep Open Air Prague")
+    _track(imported_conn, split, "Tell Me Are We", [(rampa, "primary")],
+           album_artist_tag="Sixteen BL")
+    imported_conn.commit()
+
+    from core.library2.release_artist_repair import plan_rehomes
+    assert [p["target"] for p in plan_rehomes(imported_conn)] == ["16BL"]
+    rehome_track_lead_releases(imported_conn, fetch_snapshot=None)
+    assert imported_conn.execute("SELECT primary_artist_id FROM lib2_albums WHERE id=?",
+                                 (split,)).fetchone()[0] == real
+    # already under the canonical artist: the plan proposes nothing
+    assert plan_rehomes(imported_conn) == []
+
+
+def _own_release(conn, name, **cols):
+    """an artist with a release of its own on disk"""
+    artist_id = _artist(conn, name, **cols)
+    own = _album(conn, artist_id, f"{name}: own")
+    _track(conn, own, "Own", [(artist_id, "primary")], album_artist_tag=name)
+    return artist_id
+
+
+@pytest.mark.parametrize("tag,filed,owner", [
+    ("Krept & Konan, Abra Cadabra", "Krept", "Krept & Konan"),
+    ("A1 x J1", "A1", "A1 x J1"),
+])
+def test_a_line_starting_with_the_filed_name_is_the_kernels_to_read(imported_conn, tag,
+                                                                    filed, owner):
+    """Nezreka's 4th review of #2153, through the release repair: a credit
+    line that starts with the filed artist's name ("Krept & Konan, ..." under
+    Krept) is not that artist with company; the kernel names its owner"""
+    from core.library2.release_artist_repair import rehome_track_lead_releases
+    for name in ("Krept", "Konan", "Abra Cadabra", "A1", "J1", "A1 x J1"):
+        _own_release(imported_conn, name)
+    _artist(imported_conn, "Krept & Konan", spotify_id="sp-kk")
+    lead = imported_conn.execute("SELECT id FROM lib2_artists WHERE name=?",
+                                 (filed,)).fetchone()[0]
+    album = _album(imported_conn, lead, "The Single")
+    _track(imported_conn, album, "The Single", [(lead, "primary")], album_artist_tag=tag)
+    imported_conn.commit()
+
+    rehome_track_lead_releases(imported_conn, fetch_snapshot=None)
+    assert imported_conn.execute(
+        "SELECT ar.name FROM lib2_albums al JOIN lib2_artists ar ON ar.id=al.primary_artist_id"
+        " WHERE al.id=?", (album,)).fetchone()[0] == owner
+
+
+def test_same_name_is_identity_never_company():
+    from core.library2.artist_merges import _same_act, _same_name
+    assert _same_name("Oliver Tree", "Oliver") and _same_name("The Beatles", "Beatles")
+    assert _same_act("Krept", "Krept & Konan") and not _same_name("Krept", "Krept & Konan")
+    assert not _same_name("A1", "A1 x J1")
+
+
+def test_the_start_runs_the_repair_every_time_after_the_import(legacy_db, imported_conn,
+                                                               monkeypatch):
+    """a healer, not a once-marker: a release the old filing split after the
+    last pass is found on the next start, and the moved files wait in the
+    follow-up queue for a findings-only Re-tag and Reorganize run (the start
+    runs before the repair worker)"""
     from core.library2 import bootstrap
-    from core.library2.bootstrap import _rehome_track_lead_releases_once
+    from core.library2.bootstrap import _rehome_track_lead_releases
+    from core.library2.various_artists_guard import take_findings_followups
+    host = _artist(imported_conn, "16BL")
+    rampa = _artist(imported_conn, "Rampa")
+    split = _album(imported_conn, rampa, "Anjunadeep Open Air Prague")
+    first = _track(imported_conn, split, "Tell Me Are We", [(rampa, "primary")],
+                   album_artist_tag="16BL")
+    imported_conn.commit()
+    # not before the upgrade import is done
+    monkeypatch.setattr(bootstrap, "get_state", lambda db: {"status": "running"})
+    assert _rehome_track_lead_releases(legacy_db, imported_conn) == {}
+    monkeypatch.setattr(bootstrap, "get_state", lambda db: {"status": "done"})
+
+    assert _rehome_track_lead_releases(legacy_db, imported_conn)["albums_moved"] == 1
+    assert imported_conn.execute("SELECT primary_artist_id FROM lib2_albums WHERE id=?",
+                                 (split,)).fetchone()[0] == host
+    first_path = imported_conn.execute("SELECT path FROM lib2_track_files WHERE track_id=?",
+                                       (first,)).fetchone()[0]
+    assert take_findings_followups(imported_conn) == {
+        "library_retag": [first_path], "library_reorganize": [first_path]}
+    # a settled library: nothing moves, nothing is queued
+    assert _rehome_track_lead_releases(legacy_db, imported_conn) == {}
+    assert take_findings_followups(imported_conn) == {}
+    # filed wrong after that pass: the next start finds it
+    later = _album(imported_conn, rampa, "Another Mix")
+    cut = _track(imported_conn, later, "Cut", [(rampa, "primary")], album_artist_tag="16BL")
+    imported_conn.commit()
+    assert _rehome_track_lead_releases(legacy_db, imported_conn)["albums_moved"] == 1
+    cut_path = imported_conn.execute("SELECT path FROM lib2_track_files WHERE track_id=?",
+                                     (cut,)).fetchone()[0]
+    assert take_findings_followups(imported_conn)["library_retag"] == [cut_path]
+
+
+def test_the_start_reads_only_the_albums_whose_files_changed(legacy_db, imported_conn,
+                                                            monkeypatch):
+    """#2372's review, 3: a full pass every start cost 45-60 s on an 11 GB
+    library. one full pass per version of the repair, then only the albums
+    whose files changed since the last pass"""
+    from core.library2 import bootstrap
+    from core.library2 import release_artist_repair as R
+    monkeypatch.setattr(bootstrap, "get_state", lambda db: {"status": "done"})
+    seen = []
+    real = R.rehome_track_lead_releases
+
+    def spy(conn, **kw):
+        seen.append(kw.get("album_ids"))
+        return real(conn, **kw)
+    monkeypatch.setattr(R, "rehome_track_lead_releases", spy)
+    host = _artist(imported_conn, "16BL")
+    first = _album(imported_conn, host, "One")
+    one = _track(imported_conn, first, "A", [(host, "primary")], album_artist_tag="16BL")
+    second = _album(imported_conn, host, "Two")
+    two = _track(imported_conn, second, "B", [(host, "primary")], album_artist_tag="16BL")
+
+    def touch(track, when):
+        imported_conn.execute("UPDATE lib2_track_files SET updated_at=? WHERE track_id=?",
+                              (when, track))
+        imported_conn.commit()
+    touch(one, "2030-01-01 00:00:00")
+    touch(two, "2030-01-02 00:00:00")
+
+    bootstrap._rehome_track_lead_releases(legacy_db, imported_conn)
+    assert seen == [None]                     # the version's full pass
+    bootstrap._rehome_track_lead_releases(legacy_db, imported_conn)
+    assert seen[-1] == [second]               # the last pass's newest file only
+    touch(one, "2030-02-01 00:00:00")         # a snapshot of album One arrived
+    bootstrap._rehome_track_lead_releases(legacy_db, imported_conn)
+    # album Two's file sits on the last mark's second, read again (>=)
+    assert sorted(seen[-1]) == sorted([first, second])
+    # a new version of the repair reads everything once more
+    monkeypatch.setattr(R, "PASS_VERSION", R.PASS_VERSION + 1)
+    bootstrap._rehome_track_lead_releases(legacy_db, imported_conn)
+    assert seen[-1] is None
+
+
+def test_an_album_unlocked_after_the_pass_moves_on_the_next_start(legacy_db, imported_conn,
+                                                                   monkeypatch):
+    """the start reads only changed albums, and an unlock changes no file:
+    the albums a lock held are read again on every start"""
+    from core.library2 import bootstrap, locks
+    monkeypatch.setattr(bootstrap, "get_state", lambda db: {"status": "done"})
     host = _artist(imported_conn, "16BL")
     rampa = _artist(imported_conn, "Rampa")
     split = _album(imported_conn, rampa, "Anjunadeep Open Air Prague")
     _track(imported_conn, split, "Tell Me Are We", [(rampa, "primary")], album_artist_tag="16BL")
+    imported_conn.execute(locks.LIB2_ENTITY_LOCKS_DDL)
+    locks.set_lock(imported_conn, "album", split, ["match"])
     imported_conn.commit()
-    # not before the upgrade import is done: it would spend its once on nothing
-    monkeypatch.setattr(bootstrap, "get_state", lambda db: {"status": "running"})
-    assert _rehome_track_lead_releases_once(legacy_db, imported_conn) == {}
-    monkeypatch.setattr(bootstrap, "get_state", lambda db: {"status": "done"})
 
-    assert _rehome_track_lead_releases_once(legacy_db, imported_conn)["albums_moved"] == 1
+    bootstrap._rehome_track_lead_releases(legacy_db, imported_conn)
+    bootstrap._rehome_track_lead_releases(legacy_db, imported_conn)
+    assert imported_conn.execute("SELECT primary_artist_id FROM lib2_albums WHERE id=?",
+                                 (split,)).fetchone()[0] == rampa
+    locks.clear_lock(imported_conn, "album", split)
+    imported_conn.execute("UPDATE lib2_track_files SET updated_at='2000-01-01 00:00:00'")
+    imported_conn.commit()
+
+    assert bootstrap._rehome_track_lead_releases(legacy_db, imported_conn)["albums_moved"] == 1
     assert imported_conn.execute("SELECT primary_artist_id FROM lib2_albums WHERE id=?",
                                  (split,)).fetchone()[0] == host
-    # once: a later start doesn't read every file again
-    later = _album(imported_conn, rampa, "Another Mix")
-    _track(imported_conn, later, "Cut", [(rampa, "primary")], album_artist_tag="16BL")
+
+
+def test_an_unreadable_file_is_not_read_again_every_start(imported_conn):
+    """a failed read stores its own sentinel (missing_tags_json 'null'):
+    the start's repair doesn't go back to the file each time"""
+    from core.library2.release_artist_repair import rehome_track_lead_releases
+    phase = _artist(imported_conn, "PhaseOne")
+    single = _album(imported_conn, phase, "Broken File", album_type="single")
+    track = _track(imported_conn, single, "Broken File", [(phase, "primary")], owned=False)
+    imported_conn.execute("INSERT INTO lib2_track_files(track_id, path, is_primary)"
+                          " VALUES(?, '/music/12th Planet/Broken File/01.flac', 1)", (track,))
     imported_conn.commit()
-    assert _rehome_track_lead_releases_once(legacy_db, imported_conn) == {}
-    assert imported_conn.execute("SELECT primary_artist_id FROM lib2_albums WHERE id=?",
-                                 (later,)).fetchone()[0] == rampa
+    reads = []
+
+    def fetch(conn, file_id, path):
+        reads.append(path)
+        conn.execute("UPDATE lib2_track_files SET tags_json='{}', missing_tags_json='null'"
+                     " WHERE id=?", (file_id,))
+
+    rehome_track_lead_releases(imported_conn, fetch_snapshot=fetch)
+    rehome_track_lead_releases(imported_conn, fetch_snapshot=fetch)
+    assert len(reads) == 1

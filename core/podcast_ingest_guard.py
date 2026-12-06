@@ -93,8 +93,11 @@ def _resolve(host: str) -> list:
     return [i[4][0] for i in infos]
 
 
-def check_url(url: str) -> Tuple[bool, str]:
+def check_url(url: str, allow_private: Optional[bool] = None) -> Tuple[bool, str]:
     """(ok, reason). reason is empty when ok is True and safe to show a user.
+
+    ``allow_private`` None reads the podcast setting; the news feeds pass
+    False, a lan feed is not something music news needs.
 
     Checked in the order a person would: is it a url at all, is it a scheme we
     fetch, does the name resolve, and is every address it resolves to on the
@@ -117,7 +120,7 @@ def check_url(url: str) -> Tuple[bool, str]:
     if not host:
         return False, "That URL has no host"
 
-    if _allow_private_hosts():
+    if _allow_private_hosts() if allow_private is None else allow_private:
         return True, ""
 
     # a bare ip needs no dns

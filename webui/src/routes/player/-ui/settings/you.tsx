@@ -9,6 +9,7 @@ import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 
 import { THEMES } from '@/lib/visualizer';
+import { THEME_OPTIONS, useThemePreference } from '@/platform/theme';
 
 import {
   CROSSFADE_OPTIONS,
@@ -111,7 +112,10 @@ export function PlaybackSection() {
   const busy = !mine || save.isPending;
   return (
     <Card>
-      <Row label="Autoplay next episode" help="Start the next episode by itself when one finishes.">
+      <Row
+        label="Autoplay next episode"
+        help="Start the next episode, or the channel's next YouTube video, by itself when one finishes."
+      >
         <Switch
           label="Autoplay next episode"
           on={mine?.autoplay_next ?? true}
@@ -128,6 +132,17 @@ export function PlaybackSection() {
           on={mine?.next_at_credits ?? true}
           busy={busy}
           onChange={(v) => save.mutate({ next_at_credits: v })}
+        />
+      </Row>
+      <Row
+        label="Ask to resume or start over"
+        help="Each time you start something you're partway through, pick Resume or Start over."
+      >
+        <Switch
+          label="Ask to resume or start over"
+          on={mine?.ask_resume ?? false}
+          busy={busy}
+          onChange={(v) => save.mutate({ ask_resume: v })}
         />
       </Row>
       {SKIP_ROWS.map((row) => (
@@ -556,6 +571,8 @@ function PosterPreview({
 export function LookSection() {
   const mine = useQuery(playerSettingsQuery()).data?.settings;
   const save = useSavePlayerSettings();
+  const flashSaved = useSaved();
+  const [theme, setTheme] = useThemePreference();
   const busy = !mine || save.isPending;
   const accent = mine?.accent_color ?? 'emerald';
   const ratings = mine?.show_movie_ratings ?? false;
@@ -564,6 +581,24 @@ export function LookSection() {
   const epBadges = mine?.show_episode_badges ?? false;
   return (
     <>
+      <Card label="Theme">
+        <Row
+          label="Theme"
+          help="Saved with your profile on desktop and phone. System follows your device."
+        >
+          <Choices
+            label="Theme"
+            value={theme}
+            options={THEME_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+            onPick={(next) => {
+              void setTheme(next).then((ok) => {
+                if (ok) flashSaved();
+              });
+            }}
+          />
+        </Row>
+      </Card>
+
       <Card label="Accent color">
         <Row label="Accent color" help="Your profile's highlight color, on desktop and phone.">
           <div className={p.swatches} role="radiogroup" aria-label="Accent color">

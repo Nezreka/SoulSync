@@ -17,6 +17,7 @@ import type { RowStyle } from '../-lib/home-layout';
 import type { BrowseTab } from '../-lib/video';
 import type { CatalogMovie, CatalogShow, ExtraTitle } from '../-player.types';
 
+import { oneCardPerTitle, titleCopies } from '../-lib/home-libraries';
 import { backdropSet, remoteImage, WIDE_SIZES } from '../-lib/images';
 import {
   continueRails,
@@ -34,6 +35,7 @@ import {
   discoverMoreLikeQuery,
   serverResumeQuery,
   studioCollectionsQuery,
+  videoCatalogQuery,
 } from '../-player.api';
 import { extraCard, ownedByTmdb } from './detail';
 import { Art, Empty, Tabs, styles as s } from './kit';
@@ -259,6 +261,13 @@ export function VideoForYou({
   });
   const moreLike = useQuery({ ...discoverMoreLikeQuery(), enabled: on.has('more-like') });
   const owned = useMemo(() => ownedByTmdb([...movies, ...shows]), [movies, shows]);
+  // a film in Movies and Movies 4K is one card, as on the home rows: the Top 10
+  // drew The Dark Knight twice. a library's own page holds one copy already
+  const libraries = useQuery(videoCatalogQuery()).data?.libraries;
+  const copies = useMemo(
+    () => (library ? new Map() : titleCopies(movies, shows, libraries ?? [])),
+    [library, movies, shows, libraries],
+  );
   const itemById = useMemo(() => new Map(items.map((x) => [x.id, x])), [items]);
   const card = (x: CatalogMovie | CatalogShow) =>
     kind === 'movie' ? movieCard(x as CatalogMovie) : showCard(x as CatalogShow);
@@ -291,8 +300,12 @@ export function VideoForYou({
   const mine = useMemo(() => {
     type Shelf = { title: string; cards: RailCard[]; more?: { to: string } };
     const out: Record<string, Shelf[]> = {};
+    // a few extra in hand so a row still fills after its copies fold into one
     const cards = (id: string, list: (CatalogMovie | CatalogShow)[]) =>
-      list.slice(0, 24).map((x) => ({ ...card(x), key: `${id}:${x.id}` }));
+      oneCardPerTitle(
+        list.slice(0, 48).map((x) => ({ ...card(x), key: `${id}:${x.id}` })),
+        copies,
+      ).slice(0, 24);
     const byAdded = items
       .slice()
       .sort((a, b) => ((a.added_at ?? '') < (b.added_at ?? '') ? 1 : -1));
@@ -391,7 +404,7 @@ export function VideoForYou({
     return out;
     // card and base follow kind
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items, shows, kind, inLibrary]);
+  }, [items, shows, kind, inLibrary, copies]);
 
   const episodes = kind === 'show' && recentEpisodes ? recentEpisodeCards(recentEpisodes) : [];
 

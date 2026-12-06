@@ -237,17 +237,18 @@ def config(monkeypatch):
 
 
 def test_settings_are_checked_and_kept(config):
-    assert H.settings() == {"slots": 3, "gpu": "auto", "device": "auto"}
-    assert H.save_settings({"slots": 6, "gpu": "vaapi", "device": "/dev/dri/renderD129"}) == {
-        "slots": 6, "gpu": "vaapi", "device": "/dev/dri/renderD129"}
+    assert H.settings() == {"slots": 3, "gpu": "auto", "device": "auto", "four_k": "ask"}
+    assert H.save_settings({"slots": 6, "gpu": "vaapi", "device": "/dev/dri/renderD129",
+                            "four_k": "never"}) == {
+        "slots": 6, "gpu": "vaapi", "device": "/dev/dri/renderD129", "four_k": "never"}
     assert config.data["player.transcode"]["slots"] == 6
     for bad in ({"slots": 0}, {"slots": 99}, {"slots": "x"}, {"gpu": "cuda"}, {"device": "/etc/passwd"},
-                {"device": "/dev/dri/../../etc"}):
+                {"device": "/dev/dri/../../etc"}, {"four_k": "sometimes"}):
         with pytest.raises(ValueError):
             H.save_settings(bad)
     # junk in the config reads as the defaults
-    config.data["player.transcode"] = {"slots": "lots", "gpu": "quantum", "device": "/tmp/x"}
-    assert H.settings() == {"slots": 3, "gpu": "auto", "device": "auto"}
+    config.data["player.transcode"] = {"slots": "lots", "gpu": "quantum", "device": "/tmp/x", "four_k": 9}
+    assert H.settings() == {"slots": 3, "gpu": "auto", "device": "auto", "four_k": "ask"}
 
 
 def test_changing_a_setting_finds_the_gpu_again(config, monkeypatch):

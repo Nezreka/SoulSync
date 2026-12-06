@@ -38,6 +38,14 @@ describe('playlists', () => {
     });
   });
 
+  it('a song queued from a playlist says which, so "don\'t count plays" can keep it out', () => {
+    const [item] = playlistItems({ id: 5, name: 'Sleep', songs: [song({})] });
+    expect(item.playlistId).toBe(5);
+    // a discover playlist (id 0) is not a playlist the server keeps
+    const [fromDiscover] = playlistItems({ id: 0, name: 'Mix', songs: [song({})] });
+    expect(fromDiscover.playlistId).toBeUndefined();
+  });
+
   it('a queued track goes back to a playlist with its library track', () => {
     expect(
       songFromItem({

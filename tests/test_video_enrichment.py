@@ -227,7 +227,8 @@ def test_show_match_info(db):
     sid = db.upsert_show_tree("plex", {"server_id": "s1", "title": "S", "year": 2019,
                                        "tmdb_id": 1396, "seasons": []})
     # tvdb_id is included (the TVDB episode-fallback refresh reads it) — None until enriched.
-    assert db.show_match_info(sid) == {"title": "S", "year": 2019, "tmdb_id": 1396, "tvdb_id": None}
+    assert db.show_match_info(sid) == {"title": "S", "year": 2019, "tmdb_id": 1396, "tvdb_id": None,
+                                       "imdb_id": None, "paths": []}
     assert db.show_match_info(999999) is None
 
 
@@ -559,7 +560,8 @@ def test_refresh_movie_art_backfills_cast_and_genres(db):
 
 def test_movie_match_info(db):
     mid = db.upsert_movie("plex", {"server_id": "m1", "title": "Dune", "year": 2021, "tmdb_id": 438631})
-    assert db.movie_match_info(mid) == {"title": "Dune", "year": 2021, "tmdb_id": 438631}
+    assert db.movie_match_info(mid) == {"title": "Dune", "year": 2021, "tmdb_id": 438631,
+                                         "imdb_id": None, "paths": []}
     assert db.movie_match_info(999999) is None
 
 
@@ -980,7 +982,8 @@ def test_tvdb_client_refreshes_expired_token(monkeypatch):
         state["calls"] += 1
         if state["calls"] == 1:
             return _Resp(401, {})                      # stale token rejected
-        return _Resp(200, {"data": [{"tvdb_id": 77, "overview": "O"}]})
+        # a search hit counts only as the same name within a year (no top-hit guess)
+        return _Resp(200, {"data": [{"tvdb_id": 77, "name": "Some Show", "year": "2020", "overview": "O"}]})
 
     monkeypatch.setitem(sys.modules, "requests", types.SimpleNamespace(get=fake_get, post=fake_post))
     res = TVDBClient("KEY").match("show", "Some Show", 2020)

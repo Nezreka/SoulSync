@@ -17,6 +17,7 @@ import { createRoot } from 'react-dom/client';
 
 import { getHealth, getStatus, getUpdateInfo, mergeStatus, statusFromHealth } from './api';
 import { currentPageId, viewerIsAdmin } from './page';
+import { installReleaseModal } from './release-modal';
 import { installReleaseNotes } from './release-notes';
 import { closePalette, isPaletteOpen, openPalette } from './search/palette';
 import { BUTTON_ID, HelpSheet, PHONE_QUERY } from './sheet';
@@ -252,9 +253,10 @@ export function mountHelpHost(): void {
   el.id = HOST_ID;
   // after the floating buttons, so the shared top layer puts the sheet over them on a phone
   document.body.appendChild(el);
-  // the version modal reads the notes, and a page's "Tour: ..." row needs the
-  // tours offered, before anyone opens the sheet
+  // the version button opens the release modal, and a page's "Tour: ..." row
+  // needs the tours offered, before anyone opens the sheet
   installReleaseNotes();
+  installReleaseModal();
   installTours();
   installHelpApi();
   installHelpKeys();

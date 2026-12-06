@@ -17,6 +17,7 @@ from core.imports.collab_artist import collab_primary
 from core.imports.paths import build_final_path_for_track
 from core.library_reorganize import _build_post_process_context
 from core.metadata import source as src_module
+from tests.credit_knowledge_fakes import knowledge
 
 TEMPLATE = "$albumartist/$year - $album/$track - $title"
 BAND = "Above & Beyond"
@@ -45,10 +46,10 @@ def _cfg(monkeypatch, tmp_path, identified=(BAND,)):
     })
     monkeypatch.setattr(import_paths, "_get_config_manager", lambda: config)
     monkeypatch.setattr(import_paths, "_get_album_tracks_for_source", lambda *a: None)
-    monkeypatch.setattr(import_paths, "library_has_artist", lambda n: n.casefold() in LIBRARY)
     known = {n.casefold() for n in identified}
-    monkeypatch.setattr(import_paths, "library_has_identified_artist",
-                        lambda n: n.casefold() in known)
+    monkeypatch.setattr(import_paths, "credit_knowledge",
+                        knowledge(is_artist=lambda n: n.casefold() in LIBRARY,
+                                  is_act=lambda n: n.casefold() in known))
 
 
 def _reorganize_folder(tmp_path, album_artist, credits):
@@ -95,14 +96,14 @@ def test_the_rule_itself():
         return knows(name.casefold())
 
     assert collab_primary(BAND, [{"name": BAND}], [{"name": "Above"}],
-                          known_names=["Above", "Beyond"], library_has=lambda n: True,
-                          library_knows=lookup) == ""
+                          known_names=["Above", "Beyond"], is_artist=lambda n: True,
+                          is_act=lookup) == ""
     # a structured list still wins: the provider said who leads
     assert collab_primary("Above & Beyond, Mat Zo", [{"name": BAND}, {"name": "Mat Zo"}],
-                          library_knows=lookup) == BAND
+                          is_act=lookup) == BAND
     # ";" is never part of an act's name
     assert collab_primary("Above & Beyond; Mat Zo", None, None,
-                          library_knows=lambda n: True) == BAND
+                          is_act=lambda n: True) == BAND
 
 
 def test_the_album_artist_tag_keeps_the_band():
@@ -117,9 +118,9 @@ def test_the_album_artist_tag_keeps_the_band():
         "source": "deezer",
     }
     with patch.object(src_module, "get_config_manager", return_value=cfg), \
-            patch.object(src_module, "library_has_artist", lambda n: n.casefold() in LIBRARY), \
-            patch.object(src_module, "library_has_identified_artist",
-                         lambda n: n.casefold() == BAND.casefold()):
+            patch.object(src_module, "credit_knowledge",
+                         knowledge(is_artist=lambda n: n.casefold() in LIBRARY,
+                                   is_act=lambda n: n.casefold() == BAND.casefold())):
         meta = src_module.extract_source_metadata(
             context, {"name": BAND}, {"album_name": "We Are All We Need"})
     assert meta["album_artist"] == BAND

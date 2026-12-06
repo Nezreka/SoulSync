@@ -1206,9 +1206,11 @@ def _maybe_write_artist_nfo(context: dict, final_path: str, config_manager) -> N
     try:
         from core.library.artist_nfo import ensure_artist_nfo_for_track, schedule_artist_artwork
         # #2138: poster.jpg / background.jpg ride the same switch
+        # #2393: the library's ids stand in when the file has no MusicBrainz
+        # id (MusicBrainz slow or down), as the backfill job's always did
         _nfo_ok, _nfo_detail = ensure_artist_nfo_for_track(
             context.get('_final_processed_path', final_path), config_manager,
-            artwork=schedule_artist_artwork)
+            library_lookup=True, artwork=schedule_artist_artwork)
         if _nfo_ok:
             logger.info(f"artist.nfo written: {_nfo_detail}")
     except Exception as _nfo_err:  # noqa: BLE001 — best effort sidecar
@@ -1400,6 +1402,12 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
         file_lock = post_process_locks[context_key]
 
     file_lock.acquire()
+    # the folder watcher leaves this file alone while the pipeline owns it
+    # (core/imports/in_flight.py): in a transfer folder that is the library
+    # itself it adopted it as a loose song, then the move stranded that row
+    from core.imports import in_flight as _in_flight
+    _in_flight.hold(file_path)
+    _held_final = None
     try:
         if not os.path.exists(file_path):
             existing_final = context.get('_final_processed_path')
@@ -1581,13 +1589,27 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
             config_manager.get('post_processing.audio_completeness_check', False))
         _skip_audio = (not _audio_guard_enabled) or _should_skip_quarantine_check(context, 'silence')
         audio_reason = None if _skip_audio else detect_broken_audio(file_path)
-        if not _skip_audio and not audio_reason:
+        _lossless_enabled = _resolve_context_quality_profile(context).get(
+            'lossless_verify',
+            config_manager.get('post_processing.lossless_check', True)) is not False
+        if not _skip_audio and not audio_reason and _lossless_enabled:
             # the same opt-in look inside the file: a lossless file cut from a
             # lossy one (core/imports/lossless_check.py). nothing checked the
             # quality a file CLAIMED against what is in it, so a FLAC made from
             # a 128 kbps MP3 met a lossless target and counted as an upgrade.
-            from core.imports.lossless_check import detect_lossy_transcode
-            audio_reason = detect_lossy_transcode(file_path)
+            # it has its own switch under deep verify (#2444)
+            from core.imports.lossless_check import detect_lossy_transcode, is_official_store
+            transcode_reason = detect_lossy_transcode(file_path)
+            _source = context.get('_download_username')
+            if transcode_reason and is_official_store(_source):
+                # the label's own file through the store: a dark master, not a
+                # rip. throwing it out swapped a tidal flac for a soulseek mp3
+                # (#2444), so it's kept and the doubt goes in the log
+                logger.warning(f"[AudioGuard] Kept {_basename} from {_source} despite the lossless check "
+                               f"(official store, the release as delivered): {transcode_reason}")
+                context['_lossless_doubt'] = transcode_reason
+            else:
+                audio_reason = transcode_reason
         if audio_reason:
             logger.error(f"[AudioGuard] Rejected {_basename}: {audio_reason}")
             context['_silence_rejected'] = True
@@ -2437,6 +2459,9 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
             final_path = _maybe_stage_album_track(context, final_path)
         logger.info(f"Resolved path: '{final_path}'")
         context['_final_processed_path'] = final_path
+        # where it lands too, until the pipeline has linked it there
+        _in_flight.hold(final_path)
+        _held_final = final_path
 
         try:
             logger.warning(f"[Metadata Input] artist: '{artist_context.get('name', 'MISSING')}' (id: {artist_context.get('id', 'MISSING')})")
@@ -2945,6 +2970,8 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                 )
                 logger.warning(f"Source file gone, not retrying: {context_key}")
     finally:
+        _in_flight.release(file_path)
+        _in_flight.release(_held_final)
         file_lock.release()
         with post_process_locks_lock:
             post_process_locks.pop(context_key, None)

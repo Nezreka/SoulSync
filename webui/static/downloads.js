@@ -3631,6 +3631,9 @@ function processModalStatusUpdate(playlistId, data) {
                         break;
                     }
                     case 'cancelled': statusText = '🚫 Cancelled'; failedOrCancelledCount++; break;
+                    // a source with a download cooldown has it (#2414): it
+                    // waits there and starts by itself, see the Downloads page
+                    case 'waiting_source': statusText = '⏳ Waiting'; break;
                     default: statusText = `⚪ ${task.status}`; break;
                 }
             }
@@ -3664,7 +3667,7 @@ function processModalStatusUpdate(playlistId, data) {
                 row.classList.toggle('row-working',
                     ['searching', 'downloading', 'post_processing'].includes(task.status));
 
-                if ((task.status === 'failed' || task.status === 'cancelled' || task.status === 'not_found') && task.error_message) {
+                if ((task.status === 'failed' || task.status === 'cancelled' || task.status === 'not_found' || task.status === 'waiting_source') && task.error_message) {
                     statusEl.classList.add('has-error-tooltip');
                     statusEl.dataset.errorMsg = task.error_message;
                     _ensureErrorTooltipListeners(statusEl);
@@ -6277,6 +6280,105 @@ function _renderActiveHost() {
         + (extra ? `<button type="button" class="notif-active-more" onclick="_toggleNotifJobs()">${open ? 'Show fewer' : `and ${extra} more running`}</button>` : '');
 }
 
+// ── working in the background ────────────────────────────────────────────────
+// the live strip: music, video and enrichment, each with what it is on right
+// now, how far along, and why it waits when it does (api/background_work.py).
+// the work steps aside for streams by itself; this only shows it.
+function _seedNotifLive() {
+    if (!_notifViewerIsAdmin()) return;
+    const load = () => {
+        if (!document.querySelector('#notif-panel [data-notif-live-host]')) return;
+        fetch('/api/background-work/live')
+            .then(r => (r.ok ? r.json() : null))
+            .then(data => { if (data && data.success) _renderNotifLive(data); })
+            .catch(() => { /* the strip just stays as it was */ });
+    };
+    load();
+    if (_notifState.liveTimer) clearInterval(_notifState.liveTimer);
+    _notifState.liveTimer = setInterval(load, 3000);
+}
+
+function _notifLiveCount(n) {
+    return Number(n || 0).toLocaleString();
+}
+
+function _notifLiveEta(s) {
+    if (!s || s < 60) return '';
+    if (s < 3600) return `about ${Math.round(s / 60)} min left`;
+    if (s < 86400 * 2) return `about ${Math.round(s / 3600)} h left`;
+    return `about ${Math.round(s / 86400)} days left`;
+}
+
+const _NOTIF_LIVE_STATE = { working: 'Working', waiting: 'Waiting', paused: 'Paused' };
+// a lane with no artwork for what it is on wears its own mark
+const _NOTIF_LIVE_ICON = {
+    music: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M9 17.5a2.5 2.5 0 1 1-2.5-2.5c.53 0 1 .16 1.5.43V5l11-2v11.5a2.5 2.5 0 1 1-2.5-2.5c.53 0 1 .16 1.5.43V7.3L9 8.9z"/></svg>',
+    video: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1 2v2h2V7zm0 4v2h2v-2zm0 4v2h2v-2zm12-8v2h2V7zm0 4v2h2v-2zm0 4v2h2v-2zM9 7v10h6V7z"/></svg>',
+    enrichment: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12 2l1.8 5.2L19 9l-5.2 1.8L12 16l-1.8-5.2L5 9l5.2-1.8zm6 11l.9 2.6 2.6.9-2.6.9L18 20l-.9-2.6-2.6-.9 2.6-.9zM6 15l.7 1.8 1.8.7-1.8.7L6 20l-.7-1.8-1.8-.7 1.8-.7z"/></svg>',
+};
+
+function _notifLiveLaneHTML(lane) {
+    const job = lane.lead;
+    if (!job) return '';
+    const item = job.item || {};
+    const art = item.art
+        ? `<img class="notif-live-art" src="${_escToast(item.art)}" alt="" loading="lazy" onerror="this.remove()">`
+        : `<span class="notif-live-art notif-live-art--icon" aria-hidden="true">${_NOTIF_LIVE_ICON[lane.key] || ''}</span>`;
+    const pct = job.total ? Math.max(0, Math.min(100, Math.round(((job.done || 0) / job.total) * 100))) : null;
+    const counts = job.total
+        ? `${_notifLiveCount(job.done)} of ${_notifLiveCount(job.total)}`
+        : (job.done ? `${_notifLiveCount(job.done)} done` : '');
+    const eta = job.state === 'working' ? _notifLiveEta(job.eta_s) : '';
+    const what = job.state === 'working' && item.title
+        ? `<div class="notif-live-title">${_escToast(item.title)}</div>`
+          + (item.subtitle ? `<div class="notif-live-sub">${_escToast(item.subtitle)}</div>` : '')
+        : `<div class="notif-live-title">${_escToast(job.label)}</div>`
+          + (job.why ? `<div class="notif-live-sub notif-live-why">${_escToast(job.why[0].toUpperCase() + job.why.slice(1))}</div>` : '');
+    const others = (lane.jobs || []).filter(j => j !== job && j.key !== job.key && j.state !== 'idle' && j.state !== 'off');
+    const more = others.length
+        ? `<div class="notif-live-more">${others.slice(0, 3).map(j => `<span data-state="${j.state}">${_escToast(j.label)}</span>`).join('')}</div>`
+        : '';
+    const canPause = lane.key === 'music' || lane.key === 'video';
+    const paused = job.state === 'paused';
+    const ctl = canPause
+        ? `<button type="button" class="notif-icon-btn notif-live-ctl" onclick="_notifLiveControl('${lane.key}', '${paused ? 'resume' : 'pause'}')"
+              title="${paused ? 'Resume' : 'Pause'} ${_escToast(lane.title.toLowerCase())} work" aria-label="${paused ? 'Resume' : 'Pause'} ${_escToast(lane.title.toLowerCase())} work">${paused ? '▶' : '❚❚'}</button>`
+        : '';
+    return `<div class="notif-live" data-state="${job.state}" data-lane="${lane.key}">
+        ${art}
+        <div class="notif-live-main">
+            <div class="notif-live-head"><span class="notif-live-dot" aria-hidden="true"></span>
+                <span class="notif-live-lane">${_escToast(lane.title)}</span>
+                <span class="notif-live-state">${_NOTIF_LIVE_STATE[job.state] || ''}${job.state === 'working' && job.verb ? ` · ${_escToast(job.verb.toLowerCase())}` : ''}</span></div>
+            ${what}
+            ${pct !== null ? `<div class="notif-active-bar"><div class="notif-active-fill" style="width:${pct}%"></div></div>` : ''}
+            ${counts || eta ? `<div class="notif-live-meta">${[counts, eta].filter(Boolean).join(' · ')}</div>` : ''}
+            ${more}
+        </div>
+        ${ctl}
+    </div>`;
+}
+
+function _renderNotifLive(data) {
+    const host = document.querySelector('#notif-panel [data-notif-live-host]');
+    if (!host) return;
+    // at most the three lanes, and only the ones with something going on
+    const lanes = (data.lanes || []).filter(l => l.active).slice(0, 3);
+    if (!lanes.length) { host.innerHTML = ''; return; }
+    const p = data.pressure || {};
+    const machine = typeof p.foreground_cpu === 'number'
+        ? `<b title="What the server is using for everything but this work">CPU ${Math.round(p.foreground_cpu)}%</b>` : '';
+    host.innerHTML = `<div class="notif-section"><span>Working in the background</span>${machine}</div>`
+        + lanes.map(_notifLiveLaneHTML).join('');
+}
+
+function _notifLiveControl(lane, action) {
+    fetch(`/api/background-work/${lane}/${action}`, { method: 'POST' })
+        .then(r => r.json())
+        .then(() => _seedNotifLive())
+        .catch(() => { if (typeof showToast === 'function') showToast("Couldn't change it", 'error'); });
+}
+
 function _toggleNotifJobs() {
     _notifState.jobsOpen = !_notifState.jobsOpen;
     _renderActiveHost();
@@ -6309,6 +6411,7 @@ function _openNotifPanel() {
             <button class="notif-icon-btn" type="button" data-notif-clear onclick="_clearNotifHistory()" title="Clear this list" aria-label="Clear this list">${_notifGlyphs.clear}</button>
         </div>
         <div class="notif-filter-row" role="group" aria-label="Filter notifications"></div>
+        <div class="notif-live-host" data-notif-live-host></div>
         <div class="notif-active-host" data-notif-active-host></div>
         <div class="notif-panel-body"></div>
         <div class="notif-panel-sys" data-notif-sys>${_notifSysHTML()}</div>
@@ -6320,12 +6423,15 @@ function _openNotifPanel() {
     _seedNotifHealth();   // system health symbols (see _notifHealthHTML)
     _seedNotifSys();      // fresh system numbers even when the socket is down
     _seedNotifTasks();    // refresh the Active cards from the server on open (socket keeps them live after)
+    _seedNotifLive();     // the background work right now (admins), every few seconds while open
 
     // Position above the bell button
     if (btn) {
         const rect = btn.getBoundingClientRect();
         panel.style.right = (window.innerWidth - rect.right) + 'px';
         panel.style.bottom = (window.innerHeight - rect.top + 8) + 'px';
+        // the room above the bell, so a tall tray never runs off the top
+        panel.style.maxHeight = Math.max(320, Math.min(820, rect.top - 24)) + 'px';
     }
 
     requestAnimationFrame(() => { panel.classList.add('visible'); panel.focus({ preventScroll: true }); });
@@ -6359,6 +6465,7 @@ function _closeNotifPanel() {
     const wasOpen = _notifState.panelOpen;
     _notifState.panelOpen = false;
     if (_notifState.clockTimer) { clearInterval(_notifState.clockTimer); _notifState.clockTimer = null; }
+    if (_notifState.liveTimer) { clearInterval(_notifState.liveTimer); _notifState.liveTimer = null; }
     const btn = document.getElementById('notif-bell-btn');
     if (btn) btn.setAttribute('aria-expanded', 'false');
     // closing is what reads them: you have had your look
@@ -7415,22 +7522,11 @@ async function showVersionInfo() {
         } catch (e) { /* ignore */ }
     }
 
-    // The notes come from the one release notes file
-    // (webui/src/features/help/release-notes.ts), which the React bundle
-    // publishes as window.SoulSyncReleaseNotes. The help sheet's What's new
-    // reads the same file, so a release is written once.
+    // The release modal is React (webui/src/features/help/release-modal.tsx),
+    // published as window.SoulSyncReleaseModal. It reads the one release
+    // notes file (release-notes.ts), the same one the help sheet's What's
+    // new reads, so a release is written once.
     const version = btn ? btn.textContent.trim().replace(/^v/, '') : '';
-    const notes = window.SoulSyncReleaseNotes;
-    let sections = [];
-    try {
-        sections = notes ? notes.modalSections(version || undefined) : [];
-    } catch (e) { /* no notes: the modal still opens with its header */ }
-    const versionData = {
-        version,
-        title: "What's New in SoulSync",
-        subtitle: version ? `Version ${version}: latest changes` : 'Latest changes',
-        sections,
-    };
 
     // Reading the notes here counts as having seen them: What's new's chip in
     // the help sheet keys off the same version (Kazimir's stuck dot).
@@ -7439,107 +7535,13 @@ async function showVersionInfo() {
     } catch (e) { /* storage blocked */ }
 
     try {
-        populateVersionModal(versionData, hadUpdate ? updateInfo : null);
-        const modalOverlay = document.getElementById('version-modal-overlay');
-        if (modalOverlay) modalOverlay.classList.remove('hidden');
+        const modal = window.SoulSyncReleaseModal;
+        if (!modal) throw new Error('release modal not loaded');
+        modal.open({ version: version || null, update: hadUpdate ? updateInfo : null });
     } catch (error) {
         console.error('Error showing version info:', error);
         showToast('Failed to load version information', 'error');
     }
-}
-
-function closeVersionModal() {
-    const modalOverlay = document.getElementById('version-modal-overlay');
-    modalOverlay.classList.add('hidden');
-    console.log('Version modal closed');
-}
-
-function populateVersionModal(versionData, updateInfo) {
-    const container = document.getElementById('version-content-container');
-    if (!container) {
-        console.error('Version content container not found');
-        return;
-    }
-
-    // Update header with dynamic data
-    const titleElement = document.querySelector('.version-modal-title');
-    const subtitleElement = document.querySelector('.version-modal-subtitle');
-
-    if (titleElement) titleElement.textContent = versionData.title;
-    if (subtitleElement) subtitleElement.textContent = versionData.subtitle;
-
-    // Clear existing content
-    container.innerHTML = '';
-
-    // Show update banner if an update was available when modal was opened
-    if (updateInfo && updateInfo.update_available) {
-        const banner = document.createElement('div');
-        banner.className = 'version-update-banner';
-        const isDocker = updateInfo.is_docker;
-        const sev = updateInfo.severity;
-        const heading = sev === 'critical' ? 'Critical update available'
-            : sev === 'major' ? 'Major release available'
-            : (isDocker ? 'Update detected' : 'New update available');
-        const detail = updateInfo.latest_version
-            ? `You're on v${updateInfo.current_version || '?'} &mdash; v${updateInfo.latest_version} is out.`
-                + (isDocker ? ' The Docker image updates shortly after each release.' : '')
-                + (updateInfo.release_url
-                    ? ` <a href="${updateInfo.release_url}" target="_blank" rel="noopener">Release notes</a>` : '')
-            : (isDocker
-                ? 'A new update has been pushed to the repo. The Docker image will be updated soon — no action needed yet.'
-                : `Your version: ${updateInfo.current_sha || 'unknown'} &rarr; Latest: ${updateInfo.latest_sha || 'unknown'}`);
-        banner.innerHTML = `
-            <div class="version-update-banner-icon">&#x2B06;</div>
-            <div class="version-update-banner-text">
-                <strong>${heading}</strong>
-                <span>${detail}</span>
-            </div>
-        `;
-        container.appendChild(banner);
-    }
-
-    // Create sections
-    versionData.sections.forEach(section => {
-        const sectionDiv = document.createElement('div');
-        sectionDiv.className = 'version-feature-section';
-
-        // Section title
-        const titleDiv = document.createElement('div');
-        titleDiv.className = 'version-section-title';
-        titleDiv.textContent = section.title;
-        sectionDiv.appendChild(titleDiv);
-
-        // Section description
-        const descDiv = document.createElement('div');
-        descDiv.className = 'version-section-description';
-        descDiv.textContent = section.description;
-        sectionDiv.appendChild(descDiv);
-
-        // Features list
-        const featuresList = document.createElement('ul');
-        featuresList.className = 'version-feature-list';
-
-        section.features.forEach(feature => {
-            const featureItem = document.createElement('li');
-            featureItem.className = 'version-feature-item';
-            featureItem.textContent = feature;
-            featuresList.appendChild(featureItem);
-        });
-
-        sectionDiv.appendChild(featuresList);
-
-        // Usage note (if present)
-        if (section.usage_note) {
-            const usageDiv = document.createElement('div');
-            usageDiv.className = 'version-usage-note';
-            usageDiv.textContent = `💡 ${section.usage_note}`;
-            sectionDiv.appendChild(usageDiv);
-        }
-
-        container.appendChild(sectionDiv);
-    });
-
-    console.log('Version modal content populated');
 }
 
 // ===============================

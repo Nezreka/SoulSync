@@ -258,6 +258,13 @@ def unit_blocker(conn, database, unit: AlbumUnit) -> Optional[str]:
     if not unit.title:
         return "the album has no title to search for"
     try:
+        from core.library.read_only import is_read_only
+        for track in unit.to_replace:
+            if is_read_only(track.local_path) or is_read_only(track.file_row.get("path")):
+                return f"{track.label} is in a read-only folder"
+    except Exception as exc:  # noqa: BLE001 - the write guard still refuses the swap
+        logger.debug("[Album upgrade] read-only check failed: %s", exc)
+    try:
         from core.library2 import locks
         held = locks.lock_map(conn)
         if "upgrades" in held.get(("album", int(unit.album_id)), ()):

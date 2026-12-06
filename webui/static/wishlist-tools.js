@@ -2032,7 +2032,9 @@ async function handleBackupNowClick() {
     button.textContent = origText;
 }
 
-function downloadBackup(filename) {
+async function downloadBackup(filename) {
+    // a backup download asks you to confirm it's you first (src/shell/step-up.ts)
+    if (window.SoulSyncStepUp && !(await window.SoulSyncStepUp.ensure())) return;
     const a = document.createElement('a');
     a.href = `/api/database/backups/${encodeURIComponent(filename)}/download`;
     a.download = filename;

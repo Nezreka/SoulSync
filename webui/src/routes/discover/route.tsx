@@ -1,5 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router';
 
+import { DiscoverSwitcher } from '@/components/discover-switcher';
 import { guardPageAccess } from '@/platform/shell/route-guard';
 
 import { DiscoverPage } from './-ui/discover-page';
@@ -15,5 +16,14 @@ export const Route = createFileRoute('/discover')({
   beforeLoad: ({ context }) => {
     guardPageAccess(context.shell.bridge, 'discover');
   },
-  component: DiscoverPage,
+  component: DiscoverRoute,
 });
+
+function DiscoverRoute() {
+  return (
+    <>
+      <DiscoverSwitcher current="discover" />
+      <DiscoverPage />
+    </>
+  );
+}

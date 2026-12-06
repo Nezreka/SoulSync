@@ -148,6 +148,8 @@ export interface ProfileCard {
   library_root?: string | null;
   /** how they sign in (/api/profiles, #2166) */
   signin?: 'oidc' | 'plex' | 'password' | 'pin' | 'picker';
+  /** the built-in Guest (core/guest.py): never linked, never has keys */
+  is_guest?: boolean;
 }
 
 /** /api/profiles/<id>/features (#2157, #2164) */

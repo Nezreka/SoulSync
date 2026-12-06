@@ -96,6 +96,22 @@ def torrent_info_hash(payload: Optional[bytes]) -> Optional[str]:
     return None
 
 
+def torrent_is_private(payload: Optional[bytes]) -> bool:
+    """True when the .torrent says ``private=1`` in its info dict (a private
+    tracker's torrent). those trackers count a partial download as a hit and
+    run, so such a torrent is never narrowed to some of its files. False when
+    it can't be read: nothing to go on, and the pick only saves disk."""
+    if not payload or not isinstance(payload, (bytes, bytearray)) or len(payload) > MAX_TORRENT_BYTES:
+        return False
+    try:
+        meta, _ = _decode(bytes(payload), 0)
+    except Exception as e:
+        logger.debug("could not decode .torrent: %s", e)
+        return False
+    info = meta.get(b'info') if isinstance(meta, dict) else None
+    return isinstance(info, dict) and info.get(b'private') == 1
+
+
 def torrent_file_entries(payload: Optional[bytes]) -> Optional[List[Tuple[str, int]]]:
     """Every file inside a .torrent as ``(name, size_bytes)``, or None.
 
@@ -146,16 +162,14 @@ def torrent_file_entries(payload: Optional[bytes]) -> Optional[List[Tuple[str, i
     return []
 
 
-def torrent_file_names(payload: Optional[bytes]) -> Optional[List[str]]:
-    """Every file name inside a .torrent, or None when it cannot be read.
+def torrent_files(payload: Optional[bytes]) -> Optional[List[Tuple[str, int]]]:
+    """Every file inside a .torrent as ``(name, size)``, or None when it cannot
+    be read. Names are relative to the torrent's top folder, in the order the
+    .torrent lists them (the order clients number files in).
 
     Handles both layouts: a multi-file torrent lists ``info.files`` with each
     entry's ``path`` as a segment list, and a single-file torrent has only
     ``info.name``.
-
-    None and [] mean different things. None is "could not read it" (fall back
-    to the title); [] is "read it, and it declares no files", which is itself
-    a reason not to trust the release.
     """
     if not payload or not isinstance(payload, (bytes, bytearray)):
         return None
@@ -175,22 +189,37 @@ def torrent_file_names(payload: Optional[bytes]) -> Optional[List[str]]:
     if not isinstance(info, dict):
         return None
 
+    def _size(entry) -> int:
+        length = entry.get(b'length')
+        return length if isinstance(length, int) and length >= 0 else -1
+
     files = info.get(b'files')
     if isinstance(files, list):
-        names: List[str] = []
+        out: List[Tuple[str, int]] = []
         for entry in files:
             if not isinstance(entry, dict):
                 continue
             segments = entry.get(b'path')
             if isinstance(segments, list) and segments:
-                names.append('/'.join(_text(s) for s in segments))
+                out.append(('/'.join(_text(s) for s in segments), _size(entry)))
             elif entry.get(b'path.utf-8'):
                 utf8 = entry.get(b'path.utf-8')
                 if isinstance(utf8, list):
-                    names.append('/'.join(_text(s) for s in utf8))
-        return names
+                    out.append(('/'.join(_text(s) for s in utf8), _size(entry)))
+        return out
 
     name = info.get(b'name')
     if name:
-        return [_text(name)]
+        return [(_text(name), _size(info))]
     return []
+
+
+def torrent_file_names(payload: Optional[bytes]) -> Optional[List[str]]:
+    """Every file name inside a .torrent, or None when it cannot be read.
+
+    None and [] mean different things. None is "could not read it" (fall back
+    to the title); [] is "read it, and it declares no files", which is itself
+    a reason not to trust the release.
+    """
+    files = torrent_files(payload)
+    return None if files is None else [name for name, _ in files]

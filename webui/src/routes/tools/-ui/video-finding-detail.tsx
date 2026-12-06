@@ -661,6 +661,41 @@ function useLiveTitle(kind: 'movie' | 'show' | null, id: number | string | null 
   return state;
 }
 
+function WrongMatchDetail({ d }: { d: Details }) {
+  const kind = d.kind === 'show' ? 'show' : 'movie';
+  const reasons: string[] = Array.isArray(d.reasons) ? d.reasons : [];
+  const wrong = d.wrong_title ? `${d.wrong_title}${d.wrong_year ? ` (${d.wrong_year})` : ''}` : '?';
+  return (
+    <>
+      <div className="vrf-show-title">
+        {d.title || '?'}
+        {d.year ? <span className="vrf-show-year"> ({d.year})</span> : null}
+      </div>
+      <div className="vrf-chips">
+        <span className="vrf-chip vrf-chip--miss">matched to {wrong}</span>
+        {d.imdb_id ? <span className="vrf-chip">your IMDb id {d.imdb_id}</span> : null}
+        {reasons.map((r) => (
+          <span key={r} className="vrf-chip">
+            {r}
+          </span>
+        ))}
+      </div>
+      <p className="vrf-show-overview">
+        {d.right_tmdb_id != null
+          ? `Approving points it at TMDB ${d.right_tmdb_id}, found by its ${d.found_by || 'details'}, the same as Fix match.`
+          : 'No sure match was found. Approving clears the wrong one so it reads unmatched, then Fix match on its page picks the right title.'}
+      </p>
+      <div className="vrf-actions">
+        <ViewButton
+          kind={kind}
+          id={d.item_id}
+          label={kind === 'show' ? 'View show' : 'View movie'}
+        />
+      </div>
+    </>
+  );
+}
+
 function RawDetails({ d }: { d: Details }) {
   return <pre className="repair-finding-json">{JSON.stringify(d, null, 2)}</pre>;
 }
@@ -944,6 +979,7 @@ export function VideoFindingDetail({ finding, onFixAction }: VideoFindingDetailP
   else if (type === 'naming_mismatch') body = <NamingDetail d={d} />;
   else if (type === 'naming_id_missing') body = <NamingIdMissingDetail d={d} />;
   else if (type === 'missing_subtitles') body = <SubtitlesDetail d={d} />;
+  else if (type === 'wrong_match') body = <WrongMatchDetail d={d} />;
   else body = <RawDetails d={d} />;
   return (
     <div className="vrf-detail" data-video-finding-type={type}>

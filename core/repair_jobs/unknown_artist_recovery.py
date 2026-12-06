@@ -15,6 +15,9 @@ on disk is Library Reorganize's job, which plans from the catalogue.
 
 Dry Run (default) reports a finding per track to review; with Dry Run off a
 scheduled run applies the fixes itself.
+
+The rule this job follows, and a new one has to: docs/library-v2-data-flow.md
+(its checklist at the end) and docs/library-v2-job-map.md.
 """
 
 from __future__ import annotations
@@ -185,52 +188,30 @@ def resolve_track_identity(subject: Dict[str, Any], resolved_path: Optional[str]
     return None
 
 
-def move_refiled_track(roots_context: Any, track_id: Any, config_manager: Any = None) -> str:
-    """dev's Fix Unknown Artists "reorganize files": the re-filed track moves
-    into its artist/album folder. Library Reorganize does the move. Only a
-    file inside SoulSync's own folders moves (the transfer folder, an own
-    library); a media server's library file stays where the server keeps it.
-    ``roots_context`` carries ``db`` and ``transfer_folder`` (the worker or a
-    job's context)."""
+#: the tags a re-filed file gets: who, which album, which track
+REFILED_FIELDS = ('title', 'artist', 'album_artist', 'album', 'year', 'track_number',
+                  'disc_number')
+
+
+def follow_refiled_track(roots_context: Any, track_id: Any, settings: Dict[str, Any], *,
+                         config_manager: Any = None) -> Dict[str, Any]:
+    """the files of a re-filed track follow the catalogue by the approved
+    road (``follow.follow_approved``): "Fix file tags" hands the identified
+    artist, album and title to Re-tag's writer, "Reorganize files" queues the
+    album with Library Reorganize, for a file in SoulSync's own folders only."""
     if not track_id:
-        return 'skipped'
-    from core.library2.paths import resolve_lib2_path
-    from core.repair_jobs.base import all_library_roots
-    db = roots_context.db
-    with closing(db._get_connection()) as conn:
-        row = conn.execute("SELECT album_id FROM lib2_tracks WHERE id=?", (int(track_id),)).fetchone()
-        paths = [r[0] for r in conn.execute(
-            "SELECT path FROM lib2_track_files WHERE track_id=?"
-            " AND COALESCE(file_state,'active')='active'", (int(track_id),))]
-    if not row or not paths:
-        return 'skipped'
-
-    def _key(path):
-        return os.path.normcase(os.path.realpath(path))
-
-    roots = [_key(r) for r in all_library_roots(roots_context) if r]
-    inside = False
-    for path in paths:
-        resolved = resolve_lib2_path(path, config_manager=config_manager) or path
-        here = _key(resolved)
-        if any(here == root or here.startswith(root.rstrip(os.sep) + os.sep) for root in roots):
-            inside = True
-            break
-    if not inside:
-        return 'kept_in_place'
-    try:
-        from core.library2.reorganize_bridge import enqueue_album_reorganize
-        enqueue_album_reorganize(db, int(row[0]))
-    except Exception as exc:  # noqa: BLE001 - the re-file stands; the move is a follow-up
-        logger.warning("Unknown Artist: reorganize for album %s not queued: %s", row[0], exc)
-        return 'not_queued'
-    return 'queued'
+        return {}
+    from core.repair_jobs.follow import follow_approved
+    return follow_approved(
+        roots_context, [track_id], REFILED_FIELDS if settings.get('fix_tags', True) else (),
+        cover=bool(settings.get('fix_tags', True)),
+        reorganize=bool(settings.get('reorganize_files', True)), config_manager=config_manager)
 
 
-def apply_unknown_artist_fix(db: Any, track_id: int, details: Dict[str, Any], *,
-                             fix_tags: bool = True, config_manager: Any = None) -> Dict[str, Any]:
+def apply_unknown_artist_fix(db: Any, track_id: int, details: Dict[str, Any]) -> Dict[str, Any]:
     """Re-file one placeholder track's files onto the identified artist,
-    album and track. Returns a fix result."""
+    album and track, in the catalogue only. Returns a fix result; the caller
+    hands the files on (``follow_refiled_track``)."""
     from core.library2.autolink import (
         find_or_create_album, find_or_create_artist, find_or_create_track,
     )
@@ -276,36 +257,10 @@ def apply_unknown_artist_fix(db: Any, track_id: int, details: Dict[str, Any], *,
             conn.rollback()
             return {'success': False, 'error': f'Re-filing failed: {exc}'}
 
-    failed_tags: list = []
-    if fix_tags:
-        from core.library2.paths import resolve_lib2_path
-        from core.tag_writer import write_tags_to_file
-        for path in paths:
-            resolved = resolve_lib2_path(path, config_manager=config_manager)
-            if not resolved or not os.path.isfile(resolved):
-                continue
-            try:
-                tag_result = write_tags_to_file(resolved, {
-                    'title': title,
-                    'artist_name': artist_name,
-                    'album_title': album_title,
-                    'year': details.get('corrected_year') or '',
-                    'track_number': track_number,
-                    'disc_number': details.get('corrected_disc_number') or 1,
-                }, embed_cover=True, cover_url=details.get('cover_url') or None)
-            except Exception as exc:  # noqa: BLE001
-                tag_result = {'success': False, 'error': str(exc)}
-            written = (tag_result.get('success') if isinstance(tag_result, dict)
-                       else bool(tag_result))
-            if not written:
-                failed_tags.append(os.path.basename(resolved))
-                logger.warning("Unknown Artist tag write failed for %s: %s", resolved,
-                               tag_result.get('error') if isinstance(tag_result, dict) else None)
     return {
         'success': True,
         'action': 'identified_artist',
-        'message': f'Filed under {artist_name} — {album_title}' + (
-            f"; tags not written to {', '.join(failed_tags)}" if failed_tags else ''),
+        'message': f'Filed under {artist_name} — {album_title}',
         'library_v2_rehomed_track_id': int(new_track_id),
         'library_v2_recompute_wanted': True,
     }
@@ -331,7 +286,8 @@ class UnknownArtistRecoveryJob(RepairJob):
         'spellings under Unknown names.\n\n'
         'Settings:\n'
         '- Dry Run: report findings to review (default); off applies the fixes on each run\n'
-        '- Fix file tags: write the identified artist, album and title into the file\n'
+        '- Fix file tags: write the identified artist, album and title into the file, through '
+        'Library Re-tag\'s writer (a hand-tagged file is left alone)\n'
         '- Reorganize files: move a fixed file into its artist/album folder through Library '
         'Reorganize. Only files in SoulSync\'s own folders move; a media server\'s files stay put\n'
         '- Unknown names: extra placeholder names, comma-separated'
@@ -442,10 +398,7 @@ class UnknownArtistRecoveryJob(RepairJob):
                     else:
                         result.findings_skipped_dedup += 1
             else:
-                outcome = apply_unknown_artist_fix(
-                    context.db, int(subject['track_id']), details,
-                    fix_tags=bool(settings.get('fix_tags', True)),
-                    config_manager=context.config_manager)
+                outcome = apply_unknown_artist_fix(context.db, int(subject['track_id']), details)
                 if outcome.get('success'):
                     result.auto_fixed += 1
                     # the fix re-homes the files onto the identified track; the
@@ -458,11 +411,10 @@ class UnknownArtistRecoveryJob(RepairJob):
                             finding_type='unknown_artist', action='identified_artist',
                             entity_type='track', entity_id=f"lib2:{rehomed}",
                             file_path=path, details=details, result=outcome)
-                    # the scheduled auto-fix moves the file too, like the
-                    # approve path and 3.6.1's live mode did
-                    if settings.get('reorganize_files', True):
-                        move_refiled_track(context, int(rehomed),
-                                           config_manager=context.config_manager)
+                    # the files follow like on the approve path: re-tagged
+                    # and moved by their owners
+                    follow_refiled_track(context, int(rehomed), settings,
+                                         config_manager=context.config_manager)
                 else:
                     result.errors += 1
             if context.update_progress and (index + 1) % 10 == 0:
@@ -473,6 +425,6 @@ class UnknownArtistRecoveryJob(RepairJob):
 
 
 __all__ = [
-    "UnknownArtistRecoveryJob", "apply_unknown_artist_fix", "fold_artist_name", "move_refiled_track",
+    "UnknownArtistRecoveryJob", "apply_unknown_artist_fix", "fold_artist_name", "follow_refiled_track",
     "is_unknown_artist_name", "resolve_track_identity",
 ]

@@ -43,6 +43,11 @@ from mutagen.flac import FLAC
 from mutagen.mp4 import MP4
 from mutagen.oggvorbis import OggVorbis
 
+# a full restore uploaded on the Backups page is swapped in here, before
+# the settings open the music database (core/backup_bundle_boot.py)
+from core.backup_bundle_boot import apply_staged_bundle as _apply_staged_bundle
+_apply_staged_bundle()
+
 # --- Core Application Imports ---
 # Import the same core clients and config manager used by the GUI app
 from core.settings import config_manager
@@ -55,7 +60,7 @@ logger = setup_logging(_log_level, _log_path)
 
 # App version — single source of truth for backup metadata, system-info, update check, etc.
 # Semver: MAJOR.MINOR.PATCH. Bump at each dev→main release.
-_SOULSYNC_BASE_VERSION = "3.7.1"
+_SOULSYNC_BASE_VERSION = "3.7.2"
 
 def _build_version_string():
     """Append short commit hash to version when available (e.g. 2.35+abc1234)."""
@@ -168,7 +173,8 @@ from core.wishlist.state import (
 )
 from core.imports.album_naming import resolve_album_group as _resolve_album_group
 from core.imports.paths import artist_letter as _shared_artist_letter
-from core.imports.collab_artist import collab_primary, library_has_artist, library_has_identified_artist
+from core.imports.collab_artist import collab_primary
+from core.library2.artist_lookup import credit_knowledge
 from core.imports.album import build_album_import_match_payload
 from core.imports.filename import extract_track_number_from_filename, parse_filename_metadata
 from core.imports.staging import (
@@ -253,7 +259,7 @@ from core.tidal_worker import TidalWorker
 from core.qobuz_worker import QobuzWorker
 from core.hydrabase_worker import HydrabaseWorker
 from core.amazon_worker import AmazonWorker
-from core.amazon_outage import amazon_enrichment_should_run as _amazon_enrichment_should_run, amazon_host_configured as _amazon_host_configured
+from core.amazon_client import amazon_enrichment_should_run as _amazon_enrichment_should_run, amazon_host_configured as _amazon_host_configured
 from core.hydrabase_client import HydrabaseClient
 from core.automation_engine import AutomationEngine
 
@@ -337,6 +343,44 @@ app.config['SEND_FILE_MAX_AGE_DEFAULT'] = 0 if DEV_STATIC_NO_CACHE else 31536000
 # SOULSYNC_COMPRESSION=0 turns it off.
 from core.http_compression import install as _install_compression
 _install_compression(app)
+
+
+# --- request ids + help links (the first before_request hooks) ---
+# every log line written while a request runs carries its id
+# (utils/log_context, the structured log in app.jsonl), and the response
+# says it in X-Request-ID, so "it failed at 10:02" finds its lines.
+from utils import log_context as _log_context
+
+
+@app.before_request
+def _start_request_log_id():
+    rid = _log_context.clean_request_id(request.headers.get('X-Request-ID')) or _log_context.new_id()
+    g.request_id = rid
+    g._log_req_token = _log_context.set_request_id(rid)
+
+
+@app.after_request
+def _send_request_log_id(response):
+    rid = g.get('request_id')
+    if rid:
+        response.headers.setdefault('X-Request-ID', rid)
+    return response
+
+
+@app.teardown_request
+def _end_request_log_id(_exc=None):
+    token = g.pop('_log_req_token', None)
+    if token is not None:
+        _log_context.reset_request_id(token)
+
+
+# a help link's token (core/help/triage.py) opens GET /api/help/* and
+# nothing else. checked here, ahead of every other gate, so a token on any
+# other route is refused before anything looks at it.
+@app.before_request
+def _help_link_gate():
+    from core.help.triage import gate
+    return gate()
 
 _MIGRATION_BLOCKED_ENDPOINTS = frozenset({
     'start_download', 'start_matched_download', 'process_wishlist_api',
@@ -496,6 +540,22 @@ def _request_is_firefox() -> bool:
         return False
 
 
+def _accent_on_light_rgb(hue, saturation, lightness):
+    """Darken the accent at the same hue until it hits WCAG AA 4.5:1 on white."""
+    def _lin(c):
+        v = c / 255.0
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+
+    l_step = min(lightness, 0.6)
+    while l_step > 0.05:
+        rgb = _hsl_to_rgb(hue, saturation, l_step)
+        lum = 0.2126 * _lin(rgb[0]) + 0.7152 * _lin(rgb[1]) + 0.0722 * _lin(rgb[2])
+        if 1.05 / (lum + 0.05) >= 4.5:
+            return rgb
+        l_step -= 0.01
+    return (17, 20, 27)
+
+
 def _initial_appearance_context():
     preset = config_manager.get('ui_appearance.accent_preset', '#1db954')
     custom = config_manager.get('ui_appearance.accent_color', '#1db954')
@@ -515,11 +575,13 @@ def _initial_appearance_context():
     hue, saturation, lightness = _rgb_to_hsl(r, g, b)
     light = _hsl_to_rgb(hue, saturation, min(lightness + 0.16, 0.95))
     neon = _hsl_to_rgb(hue, min(saturation + 0.1, 1.0), min(lightness + 0.30, 0.95))
+    on_light = _accent_on_light_rgb(hue, saturation, lightness)
     return {
         'initial_accent_color': accent,
         'initial_accent_rgb': f'{r}, {g}, {b}',
         'initial_accent_light_rgb': f'{light[0]}, {light[1]}, {light[2]}',
         'initial_accent_neon_rgb': f'{neon[0]}, {neon[1]}, {neon[2]}',
+        'initial_accent_on_light_rgb': f'{on_light[0]}, {on_light[1]}, {on_light[2]}',
         'initial_particles_enabled': particles_enabled,
         'initial_worker_orbs_enabled': worker_orbs_enabled,
         'initial_reduce_effects': reduce_effects,
@@ -615,8 +677,10 @@ def _inject_boot_profile():
     first frame (#2156). g.profile_id is None when signed out, locked or
     nobody's picked yet, and the page then waits for init.js."""
     from core.security.session_profile import boot_profile
+    from core.permissions import can as _can
     return {'boot_profile': boot_profile(getattr(g, 'profile_id', None),
-                                         lambda pid: get_database().get_profile(pid))}
+                                         lambda pid: get_database().get_profile(pid),
+                                         can=lambda perm: _can(None, perm))}
 
 # --- Flask Session Setup (for multi-profile support) ---
 import secrets as _secrets
@@ -726,6 +790,13 @@ try:
     _get_marker_job().start()
 except Exception:   # noqa: BLE001 - no markers is still a working server
     logger.exception("the skip marker job didn't start")
+# video preview thumbnails (the pictures above the seek bar), library by
+# library, stepping aside for streams (core/video/preview_thumbs_job.py)
+try:
+    from core.video.preview_thumbs_job import get_job as _get_thumbs_job
+    _get_thumbs_job().start()
+except Exception:   # noqa: BLE001 - no previews is still a working server
+    logger.exception("the preview thumbnail job didn't start")
 # ai subtitles: live 'video:subtitles:ai' job progress (player, title page, settings)
 from core.video.subtitles.ai.queue import set_emitter as _set_ai_subs_emit
 _set_ai_subs_emit(socketio.emit)
@@ -935,6 +1006,70 @@ def _device_token_gate():
     return None
 
 
+# --- Per-profile API keys (before_request hook) ---
+# a spk_ key acts as the profile that made it, held to its scope and never
+# above that profile's rights right now (core/security/profile_keys.py).
+# answered here, ahead of the session gates, which step aside for it
+# (g.profile_key). sk_ admin keys from settings never reach this.
+@app.before_request
+def _profile_key_gate():
+    if g.get('device_auth'):
+        return None
+    from core.security import profile_keys as PK
+    if PK.query_key(request.args):
+        return _device_refusal(400, "api_key_in_url",
+                               "Send this API key in the X-API-Key header, never in the address.")
+    raw = PK.request_key(request.headers)
+    if not raw:
+        return None
+    g.request_start_monotonic = time.perf_counter()
+    g.request_start_cpu = time.thread_time()
+    database = get_database()
+    try:
+        row = PK.find(database, raw)
+        profile = database.get_profile(int(row['profile_id']), raise_errors=True) if row else None
+        allowed = PK.scopes_for(database, profile) if profile else []
+    except Exception as e:
+        logger.warning("profile api key check failed: %s", e)
+        return _device_refusal(503, "api_key_check_failed", "Couldn't check this API key. Try again in a moment.")
+    view = app.view_functions.get(request.endpoint) if request.endpoint else None
+    from core.connect.device_access import device_access
+    rule = request.url_rule.rule if request.url_rule is not None else ''
+    status, code, words = PK.decide(row, profile, allowed, device_access(view) if view else None,
+                                    request.method, request.path, rule)
+    if status != PK.OK:
+        return _device_refusal(status, code, words)
+    pid = int(profile['id'])
+    from core.permissions import is_admin_row, page_denied
+    admin = is_admin_row(profile) and row.get('scope') == PK.ADMIN
+    if not admin and PK.names_another_profile(request.headers, request.args, pid):
+        return _device_refusal(403, "api_key_scope", "This API key only acts as its own profile.")
+    if not admin and page_denied(request.path, profile.get('allowed_pages'), False):
+        return _device_refusal(403, "page_not_allowed", "This profile can't open that.")
+    try:
+        from core.permission_store import effective_for as _perm_effective_for
+        from core.permissions import admin_map as _perm_admin_map
+        if admin:
+            g.perms, g.perms_source = _perm_admin_map(), 'admin'
+        else:
+            g.perms, g.perms_source = _perm_effective_for(database, profile)
+    except Exception as e:
+        logger.warning("profile api key %s: permissions unreadable: %s", row.get('id'), e)
+        return _device_refusal(503, "api_key_check_failed", "Couldn't check this API key. Try again in a moment.")
+    g.profile_key = {k: row.get(k) for k in ('id', 'profile_id', 'scope', 'label')}
+    g.profile_id = pid
+    g.profile_name = profile.get('name') or ("Profile %s" % pid)
+    # an admin key from an admin profile is that admin. anything else is the
+    # member, and read/playback keys never download
+    g.is_admin = admin
+    g.can_download = admin or (row.get('scope') == PK.REQUESTS and bool(profile.get('can_download')))
+    g.allowed_sides = 'both' if admin else (profile.get('allowed_sides') or 'music')
+    g.request_limit = int(profile.get('request_limit') or 0)
+    g.request_limit_days = int(profile.get('request_limit_days') or 7)
+    PK.touch(database, row['id'])
+    return None
+
+
 # --- Remote access port (before_request hook) ---
 # the Connect https port (core/connect/rendezvous.py) is the one a router opens
 # to the internet. paired apps bring a device token; a browser with none would
@@ -943,18 +1078,25 @@ def _device_token_gate():
 # what pairing and the music apps need. home addresses are unchanged.
 _CONNECT_OPEN_PREFIXES = (
     "/api/devices/local/", "/api/devices/redeem", "/api/devices/reachability/",
-    "/rest/", "/api/player/cast-stream/", "/api/player/cast-hls/",
+    "/rest/", "/api/player/cast-stream/", "/api/player/cast-hls/", "/api/devices/whoami",
 )
+# a cloudflare tunnel lands on the web port from cloudflared on this machine,
+# so it looks like a home visit. it gets the same rules as the connect port,
+# minus home pairing: that one answers the home network only
+_TUNNEL_OPEN_PREFIXES = tuple(p for p in _CONNECT_OPEN_PREFIXES if p != "/api/devices/local/")
 
 
 @app.before_request
 def _connect_port_gate():
+    from core.connect.public_url import via_cloudflare
     from core.connect.rendezvous import CONNECT_ENVIRON_KEY
-    if not request.environ.get(CONNECT_ENVIRON_KEY):
+    connect_port = bool(request.environ.get(CONNECT_ENVIRON_KEY))
+    tunnel = not connect_port and via_cloudflare(request.headers)
+    if not connect_port and not tunnel:
         return None
-    if g.get('device_auth') or request.method == 'OPTIONS':
+    if g.get('device_auth') or g.get('help_link_auth') or g.get('profile_key') or request.method == 'OPTIONS':
         return None
-    if request.path.startswith(_CONNECT_OPEN_PREFIXES):
+    if request.path.startswith(_TUNNEL_OPEN_PREFIXES if tunnel else _CONNECT_OPEN_PREFIXES):
         return None
     # the app's reachability probe before pairing (CandidateAddressRacer): a
     # tokenless GET here must answer 401 from the device check, not 403, or
@@ -989,6 +1131,56 @@ def _enforce_api_key_scope():
     return enforce_read_key_scope()
 
 
+# --- Auth proxy sign-in (before_request hook) ---
+# the trusted proxy's user header signs the browser in as its linked profile
+# (core/security/proxy_signin.py). a no-op unless a profile is linked or
+# auto-create is on; runs ahead of the login and launch-pin gates so a
+# linked person goes straight in.
+def _end_proxy_session():
+    try:
+        if session.get('device_id') and session.get('profile_id'):
+            get_database().revoke_profile_device(session['profile_id'], session['device_id'])
+            from core.security.devices import forget as _forget_device
+            _forget_device(session['device_id'])
+    except Exception as e:
+        logger.debug("ending a proxy session's device failed: %s", e)
+    for _k in ('profile_id', 'profile_epoch', 'device_id', 'device_owner', 'login_authenticated',
+               'launch_pin_verified', 'proxy_user'):
+        session.pop(_k, None)
+    from core.security import step_up
+    step_up.forget(session)
+
+
+@app.before_request
+def _proxy_profile_sign_in():
+    # a device, a profile key or a help link speaks for itself: no proxy sign-in
+    if g.get('device_auth') or g.get('profile_key') or g.get('help_link_auth'):
+        return None
+    try:
+        _header_on = bool(config_manager and (config_manager.get('security.auth_proxy_header', '') or ''))
+    except Exception as e:
+        # unreadable settings: sign nobody in or out, the gates after this
+        # fail closed on their own
+        logger.debug("auth proxy sign-in skipped, settings unreadable: %s", e)
+        return None
+    if not _header_on:
+        if session.get('proxy_user'):
+            _end_proxy_session()   # the header setting went away
+        return None
+    from api.login import _complete_sign_in
+    from core.security import proxy_signin
+    try:
+        proxy_signin.apply(request, session, get_database(), config_manager,
+                           sign_in=lambda pid: _complete_sign_in(get_database(), pid),
+                           sign_out=_end_proxy_session)
+    except Exception as e:
+        # a sign-in that broke halfway signs nobody in: the gates after this
+        # see no session and refuse like they would anyway
+        logger.warning("auth proxy sign-in failed: %s", e)
+        _end_proxy_session()
+    return None
+
+
 # --- Login gate (opt-in username/password mode; replaces the launch PIN) ---
 @app.before_request
 def _enforce_login():
@@ -997,8 +1189,10 @@ def _enforce_login():
     reach the page shell + the login flow + the key-authed public API."""
     if not _require_login_enabled():
         return
-    if g.get('device_auth'):
-        return  # a paired device, answered by _device_token_gate
+    if g.get('device_auth') or g.get('help_link_auth'):
+        return  # a paired device or a help link, answered by their own gates
+    if g.get('profile_key'):
+        return  # a per-profile api key, answered by _profile_key_gate
     # API keys are admin-minted: a valid key gets the same trust as the
     # /api/v1/* path exemption, so key-authed callers without cookie sessions
     # (e.g. the Companion extension's <img> tags on /api/image-proxy) pass.
@@ -1037,8 +1231,10 @@ def _enforce_launch_pin():
     # owns the gate and this no-ops.
     if _require_login_enabled():
         return
-    if g.get('device_auth'):
-        return  # a paired device, answered by _device_token_gate
+    if g.get('device_auth') or g.get('help_link_auth'):
+        return  # a paired device or a help link, answered by their own gates
+    if g.get('profile_key'):
+        return  # a per-profile api key, answered by _profile_key_gate
     try:
         require_pin = bool(config_manager.get('security.require_pin_on_launch', False)) if config_manager else False
     except Exception:
@@ -1106,8 +1302,10 @@ app.config[_PERM_GATE_FLAG] = True
 @app.before_request
 def _set_profile_context():
     """Set g.profile_id from session for every request"""
-    if g.get('device_auth'):
-        return  # a paired device, answered by _device_token_gate
+    if g.get('device_auth') or g.get('help_link_auth'):
+        return  # a paired device or a help link, answered by their own gates
+    if g.get('profile_key'):
+        return  # a per-profile api key, answered by _profile_key_gate
     g.request_start_monotonic = time.perf_counter()
     g.request_start_cpu = time.thread_time()
 
@@ -1153,7 +1351,8 @@ def _set_profile_context():
     _profile_count = 2
     if _session_pid is None:
         try:
-            _profile_count = len(get_database().get_all_profiles())
+            from core.security.session_profile import counted_profiles
+            _profile_count = counted_profiles(get_database().get_all_profiles())
         except Exception as e:
             logger.debug("profile count for session resolve: %s", e)
     pid = resolve_session_profile(session_pid=_session_pid,
@@ -1475,6 +1674,7 @@ from api.mirrored_playlists import _owned_mirrored_playlist  # noqa: E402  (wiri
 # api/* blueprint modules need them at import time, and importing web_server
 # from there is circular. Same objects, one home.
 from core.profile_context import admin_only, get_current_profile_id, is_admin_request  # noqa: E402
+from core.security.step_up import recent_auth  # noqa: E402
 from core.permissions import public, requires, signed_in  # noqa: E402
 
 
@@ -3337,6 +3537,20 @@ def _shutdown_runtime_components():
 
     cleanup_monitor()
 
+    # background ffmpeg runs (song analysis, previews, intros, loudness) end
+    # first: a paused one would be left frozen, holding its file open
+    try:
+        from core.background_work.governor import shutdown as _governor_shutdown
+        _governor_shutdown()
+    except Exception as e:
+        logger.error(f"Error stopping background work: {e}")
+    # and the song analysis process: never left behind
+    try:
+        from core.analysis import isolated as _song_analysis
+        _song_analysis.shutdown()
+    except Exception as e:
+        logger.error(f"Error stopping song analysis: {e}")
+
     _stop_component(web_scan_manager, "web scan manager")
     _stop_component(automation_engine, "automation engine")
     try:
@@ -4699,6 +4913,7 @@ def list_api_keys_internal():
 
 @app.route('/api/v1/api-keys-internal/generate', methods=['POST'])
 @admin_only
+@recent_auth
 def generate_api_key_internal():
     """Generate API key from settings page (no auth required)."""
     from api import key_store
@@ -4767,6 +4982,19 @@ def handle_settings():
             # Anti-lockout: refuse to turn ON login mode until the admin account
             # has a password — otherwise enabling it would lock everyone out.
             _sec_in = new_settings.get('security') or {}
+            # a security change asks you to confirm it's you first
+            # (core/security/step_up.py). only keys that really change count
+            from core.security import step_up as _step_up
+            if _step_up.changed_security_keys(_sec_in, config_manager):
+                _step_refusal = _step_up.request_refusal()
+                if _step_refusal is not None:
+                    return _step_refusal
+            if isinstance(_sec_in, dict):
+                from core.security.auth_settings import check_auth_settings
+                _auth_err = check_auth_settings(_sec_in)
+                if _auth_err:
+                    return jsonify({"success": False, "error": _auth_err}), 400
+            _login_before = bool(config_manager.get('security.require_login', False))
             if _sec_in.get('require_login') and not config_manager.get('security.require_login', False):
                 if not get_database().profile_has_password(1):
                     return jsonify({"success": False,
@@ -4852,7 +5080,7 @@ def handle_settings():
                     for key, value in _experimental_in.items():
                         config_manager.set(f'experimental.{key}', value)
 
-                for service in ['spotify', 'plex', 'jellyfin', 'navidrome', 'music_assistant', 'soulseek', 'download_source', 'settings', 'database', 'metadata_enhancement', 'file_organization', 'playlist_sync', 'tidal', 'tidal_download', 'qobuz', 'hifi', 'hifi_download', 'soundcloud_download', 'deezer_download', 'amazon_download', 'lidarr_download', 'prowlarr', 'flaresolverr', 'lrclib', 'torrent_client', 'usenet_client', 'listenbrainz', 'acoustid', 'lastfm', 'genius', 'pollinations', 'fanart', 'import', 'lossy_copy', 'album_downloads', 'listening_stats', 'holiday_music', 'ui_appearance', 'youtube', 'content_filter', 'itunes', 'm3u_export', 'musicbrainz', 'deezer', 'audiodb', 'metadata', 'hydrabase', 'security', 'discogs', 'concerts', 'library', 'discover', 'wishlist', 'genre_whitelist', 'post_processing', 'playlists', 'podcasts', 'audiobooks', 'experimental', 'image_cache', 'beatport', 'lidarr_compat', 'seerr_compat', 'mcp', 'server_activity']:
+                for service in ['spotify', 'plex', 'jellyfin', 'navidrome', 'music_assistant', 'soulseek', 'download_source', 'settings', 'database', 'metadata_enhancement', 'file_organization', 'playlist_sync', 'tidal', 'tidal_download', 'qobuz', 'hifi', 'hifi_download', 'soundcloud_download', 'deezer_download', 'amazon_download', 'lidarr_download', 'prowlarr', 'flaresolverr', 'lrclib', 'torrent_client', 'usenet_client', 'listenbrainz', 'acoustid', 'lastfm', 'genius', 'pollinations', 'fanart', 'import', 'lossy_copy', 'album_downloads', 'listening_stats', 'holiday_music', 'ui_appearance', 'youtube', 'content_filter', 'itunes', 'm3u_export', 'musicbrainz', 'deezer', 'audiodb', 'metadata', 'hydrabase', 'security', 'discogs', 'concerts', 'library', 'discover', 'wishlist', 'genre_whitelist', 'post_processing', 'loudness', 'playlists', 'podcasts', 'audiobooks', 'experimental', 'image_cache', 'beatport', 'lidarr_compat', 'seerr_compat', 'mcp', 'server_activity']:
                     if service in new_settings:
                         if service == 'experimental' and isinstance(_experimental_in, dict):
                             continue
@@ -4967,6 +5195,16 @@ def handle_settings():
             # Invalidate status cache so next poll reflects new settings (e.g. fallback source change)
             invalidate_metadata_status_caches()
             resp_data = {"success": True, "message": "Settings saved successfully."}
+            # the guest follows sign-in: off when it goes on, offered back when
+            # it goes off (core/guest.py)
+            if isinstance(_sec_in, dict) and 'require_login' in _sec_in:
+                try:
+                    from core.guest import follow_login_mode
+                    resp_data.update(follow_login_mode(
+                        get_database(), before=_login_before,
+                        after=bool(config_manager.get('security.require_login', False))))
+                except Exception as _guest_err:  # noqa: BLE001 - the setting saved either way
+                    logger.warning("guest didn't follow sign-in: %s", _guest_err)
             if settings_warnings:
                 resp_data["warnings"] = settings_warnings
             return jsonify(resp_data)
@@ -5072,6 +5310,9 @@ def prowlarr_indexers_endpoint():
         if not client.is_configured():
             return jsonify({"success": False, "error": "Prowlarr not configured", "indexers": []}), 200
         indexers = run_async(client.get_indexers())
+        # resting: it turned down a grab with a 429 (core.prowlarr_throttle)
+        from core.prowlarr_throttle import resting_indexers
+        resting = resting_indexers()
         items = [
             {
                 'id': idx.id,
@@ -5079,6 +5320,7 @@ def prowlarr_indexers_endpoint():
                 'protocol': idx.protocol,
                 'enable': idx.enable,
                 'privacy': idx.privacy,
+                'resting_until': int(resting[idx.id]) if idx.id in resting else None,
             }
             for idx in indexers
         ]
@@ -5328,6 +5570,10 @@ def test_connection_endpoint():
         service = active_server # use the actual server name for the test
 
     success, message = run_service_test(service, test_config)
+    if not success:
+        # the reason only reached the browser, so a failed test left nothing
+        # in the log to go on (#2453)
+        logger.warning(f"Connection test for {service} failed: {message}")
 
     # Update status cache immediately when test succeeds to reflect current state
     import time
@@ -5565,6 +5811,10 @@ def test_dashboard_connection_endpoint():
         service = active_server # use the actual server name for the test
 
     success, message = run_service_test(service, test_config)
+    if not success:
+        # the reason only reached the browser, so a failed test left nothing
+        # in the log to go on (#2453)
+        logger.warning(f"Connection test for {service} failed: {message}")
 
     # Update status cache immediately when test succeeds to reflect current state
     import time
@@ -7218,11 +7468,13 @@ def enhanced_search_library_check():
     """
     try:
         data = request.get_json() or {}
+        # an admin or admin key may ask for another profile's wishlist (#2430)
+        from api.helpers import named_profile_id
         result = _search_library_check.check_library_presence(
             database=get_database(),
             plex_client=media_server_engine.client('plex') if media_server_engine else None,
             config_manager=config_manager,
-            profile_id=get_current_profile_id(),
+            profile_id=named_profile_id(request, data) or get_current_profile_id(),
             albums=data.get('albums', []),
             tracks=data.get('tracks', []),
         )
@@ -11341,8 +11593,11 @@ def library_log_play():
         # the listener's pile (#1293), never during a private session (checked
         # here, not trusted to the page): the path music apps use too
         from core.playback.record_play import record_play
+        # where it was started from: a playlist set to "don't count plays"
+        # keeps it out like a private session does
+        context = data.get('context') if isinstance(data.get('context'), dict) else None
         out = record_play(get_database(), get_current_profile_id(), track if isinstance(track, dict) else {},
-                          played_at=played_at, duration_ms=data.get('duration_ms', 0))
+                          played_at=played_at, duration_ms=data.get('duration_ms', 0), context=context)
         if out["private"]:
             return jsonify({"success": True, "skipped": True, "private": True}), 200
         if out["skipped"]:
@@ -11400,13 +11655,17 @@ def library_now_playing():
             duration_seconds = int(data.get('duration_ms') or 0) / 1000.0
         except (TypeError, ValueError):
             duration_seconds = 0
-        from core.playback.now_playing import queue_now_playing
-        queued = queue_now_playing(get_database(), config_manager, get_current_profile_id(), {
+        # through record_play's gate: a private session, or a playlist that
+        # doesn't count plays, says nothing to last.fm / listenbrainz either.
+        # this called queue_now_playing straight and skipped the private check
+        from core.playback.record_play import now_playing
+        context = data.get('context') if isinstance(data.get('context'), dict) else None
+        queued = now_playing(get_database(), config_manager, get_current_profile_id(), {
             'title': str(track.get('title') or ''),
             'artist': str(track.get('artist') or ''),
             'album': str(track.get('album') or ''),
             'duration_seconds': duration_seconds,
-        })
+        }, context=context)
         return jsonify({"success": True, "queued": queued})
     except Exception as e:
         logger.debug(f"now-playing failed (non-fatal): {e}")
@@ -12479,20 +12738,32 @@ _AUDIO_MIME_TYPES = {
 }
 
 
-def _proxy_stream_url_with_range(stream_url):
-    """Proxy a media-server stream URL to the browser, forwarding the Range
-    header so HTML5 seeking works (#809 — Navidrome/Subsonic playback without a
-    disk mount). Streams the upstream response body through without buffering
-    the whole file."""
+def _proxy_stream_url_with_range(stream_url, extra_headers=None):
+    """Proxy a stream URL to the client, forwarding Range and optional upstream
+    headers (needed for YouTube audio CDNs and bridged media servers) without
+    buffering the whole file."""
     upstream_headers = {}
+    if isinstance(extra_headers, dict):
+        for k, v in extra_headers.items():
+            if k and v:
+                upstream_headers[str(k)] = str(v)
     range_header = request.headers.get('Range')
     if range_header:
         upstream_headers['Range'] = range_header
     try:
-        upstream = requests.get(stream_url, headers=upstream_headers, stream=True, timeout=30)
+        upstream = requests.get(stream_url, headers=upstream_headers, stream=True, timeout=(10, 30))
     except Exception as e:
         logger.error(f"Stream proxy upstream error: {e}")
-        return jsonify({"error": "Upstream stream failed"}), 502
+        resp = jsonify({"error": "Upstream stream failed"})
+        resp.status_code = 502
+        return resp
+
+    if upstream.status_code >= 400:
+        code = upstream.status_code
+        upstream.close()
+        resp = jsonify({"error": f"Upstream returned {code}"})
+        resp.status_code = 502
+        return resp
 
     # Pass through the bytes + the headers a media player needs for seeking.
     passthrough = {}
@@ -12500,6 +12771,10 @@ def _proxy_stream_url_with_range(stream_url):
         if h in upstream.headers:
             passthrough[h] = upstream.headers[h]
     passthrough.setdefault('Accept-Ranges', 'bytes')
+
+    if request.method == 'HEAD':
+        upstream.close()
+        return Response(b'', status=upstream.status_code, headers=passthrough)
 
     def _gen():
         try:
@@ -12512,7 +12787,7 @@ def _proxy_stream_url_with_range(stream_url):
     return Response(_gen(), status=upstream.status_code, headers=passthrough)
 
 
-def _serve_audio_file_with_range(file_path, mimetype_override=None):
+def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=False):
     """Serve an on-disk audio file with HTTP range support (HTML5 seeking).
 
     Shared by /stream/audio (current track) and /stream/library-audio (the
@@ -12525,6 +12800,18 @@ def _serve_audio_file_with_range(file_path, mimetype_override=None):
     """
     if not os.path.exists(file_path):
         return jsonify({"error": "Audio file not found"}), 404
+
+    if for_browser and not mimetype_override:
+        # a song a browser can't play (alac, aiff, wma...) goes out as its
+        # converted copy (core/player/song_convert.py), made once and kept.
+        # music apps (subsonic) never ask for this: they get the file
+        from core.player import song_convert as _song_convert
+        try:
+            file_path, converted_mime = _song_convert.for_browser(file_path)
+        except _song_convert.Failed as e:
+            return jsonify({"error": str(e)}), 503
+        if converted_mime:
+            mimetype_override = converted_mime
 
     file_ext = os.path.splitext(file_path)[1].lower()
     mimetype = mimetype_override or _AUDIO_MIME_TYPES.get(file_ext, 'audio/mpeg')
@@ -12616,7 +12903,7 @@ def stream_audio():
         if file_path != _LAST_SERVED_AUDIO.get('path'):
             _LAST_SERVED_AUDIO['path'] = file_path
             logger.info(f"Serving audio file: {os.path.basename(file_path)}")
-        return _serve_audio_file_with_range(file_path, mimetype_override=mimetype_override)
+        return _serve_audio_file_with_range(file_path, mimetype_override=mimetype_override, for_browser=True)
     except Exception as e:
         logger.error(f"Error serving audio file: {e}")
         return jsonify({"error": str(e)}), 500
@@ -12646,7 +12933,7 @@ def stream_library_audio():
             if stream_url:
                 return _proxy_stream_url_with_range(stream_url)
             return jsonify({"error": _get_file_not_found_error(raw_path)}), 404
-        return _serve_audio_file_with_range(resolved)
+        return _serve_audio_file_with_range(resolved, for_browser=True)
     except Exception as e:
         logger.error(f"Error serving library audio file: {e}")
         return jsonify({"error": str(e)}), 500
@@ -14903,8 +15190,7 @@ def _apply_path_template(template: str, context: dict) -> str:
         _raw_album_artist = str(context.get('albumartist') or context.get('artist') or album_artist_value)
         primary = collab_primary(
             _raw_album_artist, artists_list, context.get('_track_artists_list'),
-            known_names=context.get('_collab_known_names') or (),
-            library_has=library_has_artist, library_knows=library_has_identified_artist)
+            known_names=context.get('_collab_known_names') or (), **credit_knowledge())
         if primary:
             # raw list name: sanitize like every other value (#1954)
             album_artist_value = _sanitize_filename(primary)
@@ -17067,6 +17353,10 @@ def _downloads_for_member(body, pid):
     with tasks_lock:
         owners = {bid: b.get('profile_id') for bid, b in download_batches.items()}
     def mine(row):
+        waiting = row.get('waiting')
+        if isinstance(waiting, dict):
+            # a track waiting for a cooled source has no batch any more (#2414)
+            return _batch_visible_to({'profile_id': waiting.get('profile_id')}, pid, False)
         return _batch_visible_to({'profile_id': owners.get(row.get('batch_id'))}, pid, False)
 
     out = dict(body or {})
@@ -17751,7 +18041,9 @@ def _cancel_one_batch(batch_id):
     for task_id in download_batches[batch_id].get('queue', []):
         if task_id in download_tasks:
             task = download_tasks[task_id]
-            if task['status'] not in ['completed', 'failed', 'not_found', 'cancelled']:
+            # a track waiting for a cooled source (#2414) is out of the batch
+            # already; it is cancelled from its own row
+            if task['status'] not in ['completed', 'failed', 'not_found', 'cancelled', 'waiting_source']:
                 task['status'] = 'cancelled'
                 cancelled_count += 1
 
@@ -23642,6 +23934,15 @@ try:
 except Exception as e:
     logger.error(f"Loudness worker initialization failed: {e}")
 
+# every song's bpm, key, waveform and sonic fingerprint, in the background,
+# stepping aside for streams (core/analysis/worker.py, core/background_work)
+try:
+    from database.music_database import MusicDatabase
+    from core.analysis.worker import start_worker as _start_analysis_worker
+    _start_analysis_worker(MusicDatabase(), config_manager)
+except Exception as e:
+    logger.error(f"Music analysis worker initialization failed: {e}")
+
 # Deezer sign-in events ('Deezer Sign-in Failed' / 'Restored' triggers): the
 # download client sends them itself once it knows where to.
 if automation_engine is not None and download_orchestrator is not None:
@@ -24573,7 +24874,8 @@ def _ws_session_profile():
     _count = 2
     if _session_pid is None:
         try:
-            _count = len(get_database().get_all_profiles())
+            from core.security.session_profile import counted_profiles
+            _count = counted_profiles(get_database().get_all_profiles())
         except Exception:
             _count = 2
     pid = resolve_session_profile(session_pid=_session_pid,
@@ -24877,6 +25179,43 @@ _configure_repair_api(worker_getter=lambda: repair_worker,
                       metadata_cache=get_metadata_cache)
 app.register_blueprint(_create_repair_blueprint())
 
+# Settings > System > Tasks and the outage breakers' resume (api/system_tasks.py).
+# getters: every one of these can be None when its boot failed, and the
+# auto-import worker is defined further down
+from api.system_tasks import configure as _configure_tasks_api, create_blueprint as _create_tasks_blueprint
+_configure_tasks_api(
+    recover_stuck=lambda: check_and_recover_stuck_flags(),
+    database=get_database,
+    repair_worker=lambda: repair_worker,
+    soulid_worker=lambda: soulid_worker,
+    hydrabase_worker=lambda: hydrabase_worker,
+    listening_stats_worker=lambda: listening_stats_worker,
+    auto_import_worker=lambda: _get_auto_import_worker(),
+    db_update_state=lambda: db_update_state,
+    metadata_update_state=lambda: metadata_update_state,
+    flags=lambda: {
+        'wishlist': {'active': bool(_rt_state.wishlist_auto_processing),
+                     'since': _rt_state.wishlist_auto_processing_timestamp or None},
+        'watchlist': {'active': bool(watchlist_auto_scanning),
+                      'since': watchlist_auto_scanning_timestamp or None,
+                      'alive_at': max(watchlist_auto_scanning_timestamp,
+                                      watchlist_auto_scanning_heartbeat) or None},
+    },
+)
+app.register_blueprint(_create_tasks_blueprint())
+
+# Download cooldowns for streaming sources (#2414): the status and the cancel
+# of a waiting track (api/source_cooldowns.py), and what a waiting track's
+# retry needs to start as a batch (core/downloads/source_waits.py).
+from api.source_cooldowns import create_blueprint as _create_cooldowns_blueprint
+from core.downloads import source_waits as _source_waits
+_source_waits.configure(_source_waits.RetryDeps(
+    start_monitoring=lambda batch_id: download_monitor.start_monitoring(batch_id),
+    start_next_batch_of_downloads=lambda batch_id: _start_next_batch_of_downloads(batch_id),
+    pinned_deps=lambda: _pinned_batch_deps(),
+))
+app.register_blueprint(_create_cooldowns_blueprint())
+
 # Artist-watchlist endpoints - lifted to api/artist_watchlist.py. Getters for
 # the two boot objects that can be rebound (Spotify client, automation engine).
 from api.artist_watchlist import configure as _configure_watchlist_api, create_blueprint as _create_watchlist_blueprint
@@ -25169,6 +25508,9 @@ from api.download_clients import bp as _bp_download_clients
 app.register_blueprint(_bp_download_clients)
 from api.media_analysis import bp as _bp_media_analysis
 app.register_blueprint(_bp_media_analysis)
+# the notification pane's live strip: the background work right now
+from api.background_work import bp as _bp_background_work
+app.register_blueprint(_bp_background_work)
 from api.subtitle_tools import bp as _bp_subtitle_tools
 app.register_blueprint(_bp_subtitle_tools)
 from api.hls_vod import bp as _bp_hls_vod
@@ -25184,8 +25526,15 @@ app.register_blueprint(_bp_player_info())
 # ...and play on: a phone drives another screen through the server
 from api.player_remote import create_blueprint as _bp_player_remote
 app.register_blueprint(_bp_player_remote())
+# ...and one music queue across the web player and music apps
+from api.player_queue import create_blueprint as _bp_player_queue
+app.register_blueprint(_bp_player_queue())
+from api.lidarr_import import create_blueprint as _bp_lidarr_import
+app.register_blueprint(_bp_lidarr_import())
 from api.player_social import create_blueprint as _bp_player_social
 app.register_blueprint(_bp_player_social())
+from api.player_reviews import create_blueprint as _bp_player_reviews
+app.register_blueprint(_bp_player_reviews())
 # ...and its downloads: devices, what's on them, copies made for them
 from api.player_offline import create_blueprint as _bp_player_offline
 app.register_blueprint(_bp_player_offline())
@@ -25238,6 +25587,10 @@ app.register_blueprint(_bp_lbr())
 from api.server_activity import configure as _cfg_sa, create_blueprint as _bp_sa
 _cfg_sa(get_activity=get_activity)
 app.register_blueprint(_bp_sa())
+
+# the page shell's first GETs in one streamed request (webui/static/early-data.js)
+from api.early_batch import create_blueprint as _bp_eb
+app.register_blueprint(_bp_eb())
 
 from api.personalized import configure as _cfg_pz, create_blueprint as _bp_pz
 _cfg_pz(_build_personalized_manager=_build_personalized_manager)
@@ -25343,6 +25696,11 @@ _cfg_pa(get_database=get_database, config_manager=config_manager,
         require_login_enabled=_require_login_enabled)
 app.register_blueprint(_bp_pa())
 
+# your own api keys, and the auth proxy username on a profile
+from api.profile_keys import configure as _cfg_pk, create_blueprint as _bp_pk  # noqa: E402
+_cfg_pk(get_database=get_database, config_manager=config_manager)
+app.register_blueprint(_bp_pk())
+
 # people and permissions (#2166): catalogue, policy, templates, per-profile
 # permissions and the member's own map. contract: scrap/permissions/API.md
 from api.permissions_routes import configure as _cfg_perm, create_blueprint as _bp_perm
@@ -25402,6 +25760,11 @@ _cfg_dba(
     _tidal_enrichment_worker=lambda: tidal_enrichment_worker,
 )
 app.register_blueprint(_bp_dba())
+
+# everything in one file: the download and the upload restore
+from api.database_bundle import configure as _cfg_dbb, create_blueprint as _bp_dbb
+_cfg_dbb(SOULSYNC_VERSION=SOULSYNC_VERSION)
+app.register_blueprint(_bp_dbb())
 
 # wishlist endpoints
 from api.wishlist_routes import configure as _cfg_wl, create_blueprint as _bp_wl
@@ -25502,16 +25865,25 @@ _cfg_dev(get_database=get_database, config_manager=config_manager,
          require_login_enabled=_require_login_enabled)
 app.register_blueprint(_bp_dev())
 
+# reach from anywhere (api/remote_access.py): why the internet can't get in,
+# and the guided tailscale / cloudflare tunnel setup, in Settings > Devices
+from api.remote_access import configure as _cfg_ra, create_blueprint as _bp_ra
+_cfg_ra(get_database=get_database, config_manager=config_manager,
+        require_login_enabled=_require_login_enabled)
+app.register_blueprint(_bp_ra())
+
 # music apps (api/subsonic.py): the Subsonic / OpenSubsonic api at /rest,
 # on the same paired device tokens
 from api.subsonic import configure as _cfg_subsonic, create_blueprint as _bp_subsonic
+from core.subsonic import on_the_fly as _subsonic_otf
 _cfg_subsonic(get_database=get_database, config_manager=config_manager,
               serve_file=lambda path: _serve_audio_file_with_range(path),
               resolve_path=lambda path: _resolve_library_file_path(path),
-              proxy_url=lambda url: _proxy_stream_url_with_range(url),
+              proxy_url=lambda url, headers=None: _proxy_stream_url_with_range(url, extra_headers=headers),
               media_engine=lambda: media_server_engine,
               flush_scrobbles=lambda: listening_stats_worker.request_scrobble_flush()
               if listening_stats_worker is not None else None,
+              otf_search=_subsonic_otf.default_otf_search,
               version=SOULSYNC_VERSION)
 app.register_blueprint(_bp_subsonic())
 
@@ -25932,6 +26304,36 @@ def _library_v2_profile_page_allowed(page_id):
 
 from core.library2.match_status import set_configured_services_getter
 set_configured_services_getter(_library_v2_configured_match_services)
+def _use_file_import(album_id, source_path, expected, *, target_track_id=None,
+                     context_extra=None):
+    """"use a file I have": a folder file through the same import "Copy a
+    track here" runs (staged copy, post-processing, the catalogue row)"""
+    from core.library.missing_track_import import (
+        MissingTrackImportDeps,
+        import_file_into_album_slot,
+    )
+    deps = MissingTrackImportDeps(
+        database=get_database(),
+        config_manager=config_manager,
+        post_process_fn=_post_process_matched_download,
+        resolve_library_file_path_fn=_resolve_library_file_path,
+        docker_resolve_path_fn=docker_resolve_path,
+        sync_tracks_to_server_fn=_sync_tracks_to_server,
+        service_id_columns=_SERVICE_ID_COLUMNS,
+    )
+    return import_file_into_album_slot(album_id, source_path, expected, deps,
+                                       target_track_id=target_track_id,
+                                       context_extra=context_extra,
+                                       task_id=f"use_my_file_{target_track_id}")
+
+
+def _use_file_media_scan(reason):
+    """tell the media server a linked file is there"""
+    if web_scan_manager:
+        return web_scan_manager.request_scan(reason=reason)
+    return None
+
+
 _register_library_v2_routes(
     app,
     get_database=get_database,
@@ -25954,6 +26356,8 @@ _register_library_v2_routes(
     integrity_report_runner=_run_library_v2_integrity_report,
     sync_tracks_to_server_fn=_sync_tracks_to_server,
     media_server_engine_getter=lambda: media_server_engine,
+    use_file_import_fn=_use_file_import,
+    media_scan_fn=_use_file_media_scan,
 )
 
 # Clients-tab music matches waiting on their download: resume following them at
@@ -26019,6 +26423,18 @@ def _emit_rate_monitor_loop():
                     payload['spotify']['rl_endpoint'] = rl_info.get('endpoint', '')
             except Exception as e:
                 logger.debug("spotify rate-limit status read failed: %s", e)
+
+            # outage pauses (core/outage.py): each gauge's own, and every
+            # breaker in one list for the services that have no gauge
+            try:
+                from core import outage as _outage
+                _outages = _outage.snapshot_all()
+                for _snap in _outages:
+                    if _snap['service'] in payload:
+                        payload[_snap['service']]['outage'] = _snap
+                payload['outages'] = _outages
+            except Exception as e:
+                logger.debug("outage snapshot failed: %s", e)
 
             # api call rates, worker states and the spotify ban: the
             # admins' Manage Workers reads it, nobody else (#2208)
@@ -26673,12 +27089,27 @@ def start_runtime_services():
 
         logger.info("Starting SoulSync runtime services...")
 
+        # tags are never written into a fragmented mp4 as it is (core/mp4_guard.py)
+        try:
+            from core import mp4_guard
+            mp4_guard.install()
+        except Exception as e:  # noqa: BLE001
+            logger.warning("mp4 tag guard not installed: %s", e)
+
         # Dump SOULSYNC_* env vars for diagnostics (helps debug Docker/Unraid env issues)
         _soulsync_env = {k: v for k, v in os.environ.items() if k.startswith('SOULSYNC_')}
         if _soulsync_env:
             logger.info(f"[Startup] SOULSYNC environment variables: {_soulsync_env}")
         else:
             logger.warning("[Startup] No SOULSYNC_* environment variables detected")
+
+        # read-only library folders: nothing in this process may change them
+        # (core/library/read_only.py), on before any worker starts
+        try:
+            from core.library.read_only import install as _install_read_only_guard
+            _install_read_only_guard(config_manager)
+        except Exception as e:  # noqa: BLE001
+            logger.error("read-only folder guard failed to start: %s", e)
 
         # Start OAuth callback servers
         logger.info("Starting OAuth callback servers...")
@@ -26697,6 +27128,15 @@ def start_runtime_services():
             _giveback_worker.start(get_database, config_manager, version=SOULSYNC_VERSION)
         except Exception as _gb_err:
             logger.debug(f"could not start the give back worker: {_gb_err}")
+
+        # music news (core/discovery/news.py): music sites' feeds, matched to
+        # each profile's artists. waits out a library upgrade like the workers
+        try:
+            from core.discovery import news as _news
+            from core.library2.migration_gate import defer_or_call as _defer_news
+            _defer_news(lambda: _news.start_worker(get_database), get_database(), "music news")
+        except Exception as _news_err:
+            logger.debug(f"could not start music news: {_news_err}")
 
         # #2205: fold the wal back in every few minutes, so a busy install
         # can't sit on a multi-GB wal file (SOULSYNC_DB_CHECKPOINT_MINUTES=0
@@ -26874,6 +27314,8 @@ def start_runtime_services():
         defer_or_call(_repair_staged_paths, get_database(), "staged-path repair")
 
         defer_or_call(start_simple_background_monitor, get_database(), "download monitor")
+        # tracks waiting for a cooled source retry on their own (#2414)
+        defer_or_call(lambda: _source_waits.start(), get_database(), "source waits")
         if usenet_acquisition_monitor is not None:
             defer_or_call(usenet_acquisition_monitor.start, get_database(), "acquisition monitor")
 
@@ -26955,6 +27397,26 @@ def start_runtime_services():
                     pass
         threading.Thread(target=_growth_triggered_gc, daemon=True, name='gc-sweeper').start()
         logger.info("GC sweeper started (collect + malloc_trim on +200MB growth, backstop 120s)")
+
+        # the notification outbox: every outgoing note (automation steps,
+        # video connections) is sent and retried from here. its own start,
+        # so video connections work with automations off
+        def _start_notify_outbox():
+            try:
+                from core.notify.outbox import get_outbox
+                get_outbox().start()
+            except Exception as e:
+                logger.error(f"Notification outbox failed to start: {e}")
+            try:
+                from core.video.notifications import migrate_connections
+                from api.video import get_video_db
+                migrate_connections(get_video_db())
+            except Exception as e:
+                logger.warning(f"Could not encrypt video connection secrets: {e}")
+        try:
+            defer_or_call(_start_notify_outbox, get_database(), "notification outbox")
+        except Exception as e:
+            logger.error(f"Notification outbox failed to start: {e}")
 
         # Register action handlers; the engine itself starts only after the
         # exclusive Library-v2 upgrade barrier has cleared.
@@ -27039,6 +27501,18 @@ def start_runtime_services():
         # Opt-out env for anyone who wants it off.
         if os.environ.get('SOULSYNC_NO_DISCOVER_WARMUP', '0') != '1':
             _start_discover_warmer()
+
+        # the player's collections shelf: resolve what's never been resolved (or
+        # went stale while the server was off) behind everything else, so the
+        # first home after a restart already has every collection
+        try:
+            from core.player import collections as _player_collections
+            from api.video import get_video_db as _get_video_db
+            _coll_warm = threading.Timer(60.0, lambda: _player_collections.refresh_in_background(_get_video_db()))
+            _coll_warm.daemon = True
+            _coll_warm.start()
+        except Exception as _coll_err:
+            logger.error("Player collections warm-up not started: %s", _coll_err)
 
         # the built-in Guest profile (core/guest.py), made once: on unless
         # signing in is required

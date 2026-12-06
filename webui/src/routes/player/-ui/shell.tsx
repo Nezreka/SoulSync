@@ -41,15 +41,19 @@ import { AddToPlaylistHost } from './music/add-to-playlist';
 import { NoticeHost } from './notice';
 import { NotificationBell } from './notifications';
 import { useNowPlaying } from './now-playing';
+import { FourKAskHost } from './playback/fourk-ask';
 import { MusicView } from './playback/music-view';
 import { usePlayerSync } from './playback/presence';
 import { ReminderBell } from './playback/reminders';
+import { ResumeAsk } from './playback/resume';
 import { ServerOrderHost } from './playback/server-orders';
 import { TransportBar } from './playback/transport-bar';
 import { ChannelBanner } from './playback/tuner';
 import { VideoPlayer } from './playback/video-player';
 import s from './player.module.css';
 import { gateNeeded, ProfileChip, WhoGate } from './profiles';
+import { RatePromptHost } from './ratings/rate-prompt';
+import { RateSheetHost } from './ratings/rate-sheet';
 import { Search } from './search';
 import { NAV, NAV_GROUPS, useSections, type NavEntry } from './sections';
 import { Sheet } from './sheet';
@@ -68,6 +72,7 @@ const TOP_LEVEL_PATHS = new Set([
   '/player/podcasts',
   '/player/audiobooks',
   '/player/watchlist',
+  '/player/ratings',
   '/player/watching',
   '/player/downloads',
   '/player/admin-users',
@@ -562,14 +567,18 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
       </main>
       {nowPlaying ? <TransportBar /> : null}
       <VideoPlayer />
+      <ResumeAsk />
       <MusicView />
       <ChannelBanner />
       <NoticeHost />
       <ServerOrderHost />
+      <FourKAskHost />
       <ReminderBell />
       <AddToPlaylistHost />
       <AddToVideoPlaylistHost />
       <SendSheetHost />
+      <RatePromptHost />
+      <RateSheetHost />
       <ContextMenuHost />
       <ItemInfoHost />
       {gate && profiles ? (

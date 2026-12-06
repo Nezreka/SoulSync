@@ -1972,3 +1972,87 @@ def test_a_batch_without_the_flag_keeps_its_force_semantics(monkeypatch):
 
     assert _CheckerSpy.made == []
     assert len(download_batches['B2221b']['queue']) == 1
+
+
+# ---------------------------------------------------------------------------
+# Album order (download_source.album_hybrid_order): whole albums can try the
+# same sources in their own order, singles keep the main one
+# ---------------------------------------------------------------------------
+
+BOULDER_ORDER = ['soulseek', 'deezer_dl', 'torrent', 'youtube', 'tidal']
+
+
+def _album_order_batch(batch_id, config, plugins):
+    deps = _build_deps(config=_FakeConfig(config), soulseek=_FakePluginWrapper(plugins))
+    _seed_batch(
+        batch_id,
+        is_album_download=True,
+        album_context={'name': 'Test Album', 'total_tracks': 1},
+        artist_context={'name': 'Artist'},
+    )
+    mw.run_full_missing_tracks_process(
+        batch_id, 'album:1', [{'name': 'T1', 'artists': ['Artist'], 'track_number': 1}], deps)
+    return download_batches[batch_id]
+
+
+def test_without_an_album_order_torrent_behind_deezer_never_gets_the_album(monkeypatch):
+    """the order as it runs today: deezer can't fetch an album, so it ends
+    the album sources and torrent never gets a turn at the whole album."""
+    monkeypatch.setattr('database.music_database.MusicDatabase', lambda: _FakeDB())
+    soulseek = _FakePreflightAlbumBundleSoulseek(outcome={'success': False, 'fallback': True})
+    torrent = _FakeAlbumBundleSoulseek()
+    _album_order_batch('AO1', {'download_source.mode': 'hybrid',
+                               'download_source.hybrid_order': BOULDER_ORDER},
+                       {'soulseek': soulseek, 'torrent': torrent})
+    assert len(soulseek.calls) == 1
+    assert torrent.calls == []
+
+
+def test_an_album_order_gives_torrent_the_album_after_soulseek(monkeypatch):
+    monkeypatch.setattr('database.music_database.MusicDatabase', lambda: _FakeDB())
+    soulseek = _FakePreflightAlbumBundleSoulseek(outcome={'success': False, 'fallback': True})
+    torrent = _FakeAlbumBundleSoulseek()
+    batch = _album_order_batch('AO2', {'download_source.mode': 'hybrid',
+                                       'download_source.hybrid_order': BOULDER_ORDER,
+                                       'download_source.album_hybrid_order': ['soulseek', 'torrent']},
+                               {'soulseek': soulseek, 'torrent': torrent})
+    assert len(soulseek.calls) == 1 and len(torrent.calls) == 1
+    assert batch['album_bundle_source'] == 'torrent'
+    assert batch['album_bundle_state'] == 'staged'
+
+
+def test_an_album_order_can_put_torrent_before_soulseek(monkeypatch):
+    monkeypatch.setattr('database.music_database.MusicDatabase', lambda: _FakeDB())
+    soulseek = _FakePreflightAlbumBundleSoulseek()
+    torrent = _FakeAlbumBundleSoulseek()
+    batch = _album_order_batch('AO3', {'download_source.mode': 'hybrid',
+                                       'download_source.hybrid_order': BOULDER_ORDER,
+                                       'download_source.album_hybrid_order': ['torrent', 'soulseek']},
+                               {'soulseek': soulseek, 'torrent': torrent})
+    # torrent got it, so soulseek was never asked for the album
+    assert len(torrent.calls) == 1 and soulseek.calls == []
+    assert batch['album_bundle_source'] == 'torrent'
+
+
+def test_an_album_order_never_turns_a_source_on(monkeypatch):
+    """usenet isn't in the main order: naming it in the album order does
+    nothing, it stays off."""
+    monkeypatch.setattr('database.music_database.MusicDatabase', lambda: _FakeDB())
+    usenet = _FakeAlbumBundleSoulseek()
+    torrent = _FakeAlbumBundleSoulseek()
+    batch = _album_order_batch('AO4', {'download_source.mode': 'hybrid',
+                                       'download_source.hybrid_order': ['torrent', 'deezer_dl'],
+                                       'download_source.album_hybrid_order': ['usenet', 'torrent']},
+                               {'usenet': usenet, 'torrent': torrent})
+    assert usenet.calls == [] and len(torrent.calls) == 1
+    assert batch['album_bundle_source'] == 'torrent'
+
+
+def test_single_source_mode_ignores_the_album_order(monkeypatch):
+    monkeypatch.setattr('database.music_database.MusicDatabase', lambda: _FakeDB())
+    torrent = _FakeAlbumBundleSoulseek()
+    usenet = _FakeAlbumBundleSoulseek()
+    _album_order_batch('AO5', {'download_source.mode': 'torrent',
+                               'download_source.album_hybrid_order': ['usenet']},
+                       {'torrent': torrent, 'usenet': usenet})
+    assert len(torrent.calls) == 1 and usenet.calls == []

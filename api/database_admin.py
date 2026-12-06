@@ -29,6 +29,7 @@ from core.database_update_worker import DatabaseUpdateWorker
 from core.permissions import requires
 from core.profile_context import admin_only, is_admin_request
 from core.runtime_state import add_activity_item
+from core.security.step_up import recent_auth
 from utils.logging_config import get_logger
 
 logger = get_logger("web_server")
@@ -1500,6 +1501,7 @@ def _reload_config_after_restore():
 
 @bp.route('/api/database/backups/<filename>/restore', methods=['POST'])
 @admin_only
+@recent_auth
 def restore_backup_endpoint(filename):
     """Restore the database from a specific backup."""
     try:
@@ -1754,6 +1756,7 @@ def list_companion_backups_endpoint():
 
 @bp.route('/api/database/companions/<name>/restore', methods=['POST'])
 @admin_only
+@recent_auth
 def restore_companion_endpoint(name):
     """Restore the player or audiobook database from one of its backups."""
     from core.backup_companions import CompanionRestoreError, restore_companion
@@ -1783,6 +1786,7 @@ def _forget_player_caches():
 
 @bp.route('/api/database/encryption-key/download', methods=['GET'])
 @admin_only
+@recent_auth
 def download_encryption_key_endpoint():
     """The key every saved credential is encrypted with. A backup restored on
     another machine needs it, or the logins and api keys saved in Settings are
@@ -1798,6 +1802,7 @@ def download_encryption_key_endpoint():
 
 @bp.route('/api/database/backups/<filename>/download', methods=['GET'])
 @admin_only
+@recent_auth
 def download_backup_endpoint(filename):
     """Download a specific database backup file."""
     try:

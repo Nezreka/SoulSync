@@ -81,7 +81,7 @@ def import_reference(context):
     from contextlib import closing
     from core.downloads.origin import _parse_source_info
     from core.imports.context import get_import_track_info
-    from core.library2.retag import _track_rows, _db_data_for_row, keeps_various_artists
+    from core.library2.retag import _track_rows, _db_data_for_row
     track = get_import_track_info(context)
     native = context.get('lib2_entity') or track.get('lib2_entity') or {}
     track_id = native.get('track_id') or _parse_source_info(track.get('source_info')).get('lib2_track_id')
@@ -215,7 +215,7 @@ def quiet_differences(config):
 
 
 def validate_tags(conn, file_id, tags, config):
-    from core.library2.retag import _track_rows, _db_data_for_row, keeps_various_artists
+    from core.library2.retag import _track_rows, _db_data_for_row
     from core.tag_writer import build_tag_diff, total_is_settled
     from core.library2.status import EXPECTED_TAGS
 
@@ -234,10 +234,6 @@ def validate_tags(conn, file_id, tags, config):
         checks[key] = ('not_required' if not diff['file_value'] and not diff['db_value']
                        else 'missing' if not diff['file_value'] else 'unknown' if not diff['db_value'] or diff.get('protected')
                        else 'mismatch' if diff['changed'] else 'correct')
-        if (key == 'albumartist' and checks[key] == 'mismatch'
-                and keeps_various_artists(diff['file_value'], data)):
-            # a compilation filed under its performer: the file is right
-            checks[key] = 'differs'
     for key, number, expected in (('total_tracks', 'track_number', data.get('track_count')),
                                   ('total_discs', 'disc_number', data.get('total_discs'))):
         actual = tags.get(key)
@@ -304,6 +300,29 @@ def _json_file_links(conn):
                 links.setdefault(str(value).strip(), set()).add(finding_id)
     _JSON_LINKS.update(key=key, at=now, links=links)
     return links
+
+
+def warm_finding_links(conn):
+    """build the file -> finding map now, before the caller writes anything.
+    rebuilt inside a write transaction it parsed every pending finding with
+    the write lock held: 7-10 s per file under the folder watcher on dec 2."""
+    try:
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE name='repair_findings'").fetchone():
+            _json_file_links(conn)
+    except Exception:  # noqa: BLE001 - the reader builds it later if this can't
+        logging.getLogger(__name__).debug('warming finding links failed', exc_info=True)
+
+
+def same_validation(a, b):
+    """two validation results say the same thing. ``checked_at`` is when, not
+    what, so a rescan that found nothing new doesn't rewrite the row for it"""
+    def _strip(value):
+        if isinstance(value, dict):
+            return {k: _strip(v) for k, v in value.items() if k != 'checked_at'}
+        if isinstance(value, list):
+            return [_strip(v) for v in value]
+        return value
+    return _strip(a) == _strip(b)
 
 
 def _note_own_finding(conn, finding_id, file_id):
@@ -497,14 +516,20 @@ def persist_validation(conn, file_id, validation):
         elif issues:
             required = finding['details'].get('required_fields') or [k for k, v in (finding['details']['validation'].get('checks') or {}).items() if v in ('missing', 'mismatch')]
             details = {**finding['details'], 'validation': validation, 'required_fields': sorted(set(required) | set(issues))}
+            encoded = json.dumps(details)
+            if same_validation(json.loads(encoded), finding['details']):
+                continue  # nothing new: no write, no lock
             conn.execute('UPDATE repair_findings SET details_json=?, updated_at=CURRENT_TIMESTAMP WHERE id=?',
-                         (json.dumps(details), finding['id']))  # merge: keeps diff, manual flags, owner
+                         (encoded, finding['id']))  # merge: keeps diff, manual flags, owner
     for finding in findings:
         if finding in current or finding.get('file_path') != file['path']:
             continue
         if finding_verified(conn, finding, [file]):
             conn.execute("UPDATE repair_findings SET status='resolved', user_action='validated', "
                          "resolved_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP WHERE id=?", (finding['id'],))
+    from core.library.read_only import skips_finding
+    if issues and skips_finding('library_retag', file['path']):
+        issues = {}   # a read-only folder: a re-tag can never be applied there
     if issues and not current and not any(f['finding_type'] == 'library_retag' for f in findings) and conn.execute("SELECT 1 FROM sqlite_master WHERE name='repair_findings'").fetchone():
         dismissed = conn.execute("SELECT 1 FROM repair_findings WHERE finding_type='library_retag' AND file_path=? AND status='dismissed'", (file['path'],)).fetchone()
         if not dismissed:

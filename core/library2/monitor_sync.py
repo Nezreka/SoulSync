@@ -255,13 +255,8 @@ def _match_lib2_artists(
         # duplicate — see duplicate-artist-name-ordering) must not both get
         # demonitored/dropped from the Wishlist just because the user
         # intended only one of them.
-        name_matches = {
-            int(row["id"])
-            for row in conn.execute(
-                "SELECT id FROM lib2_artists WHERE LOWER(name) = LOWER(?)",
-                (str(name),),
-            )
-        }
+        from core.library2.artist_lookup import artist_ids_named
+        name_matches = set(artist_ids_named(conn, name))
         if len(name_matches) > 1:
             logger.warning(
                 "Watchlist removal name fallback matched %d lib2 artists for "
@@ -991,16 +986,9 @@ def artist_is_watchlisted(
 
 
 def _name_is_taken(conn: Any, name: Optional[str]) -> bool:
-    from core.library2.importer import normalize_name
+    from core.library2.artist_lookup import artist_ids_named
 
-    key = normalize_name(name)
-    if not key:
-        return False
-    if conn.execute("SELECT 1 FROM lib2_artists WHERE name_key=? LIMIT 1", (key,)).fetchone():
-        return True
-    # rows no keyed write produced (the startup backfill keys them)
-    return any(normalize_name(row[0]) == key for row in conn.execute(
-        "SELECT name FROM lib2_artists WHERE name_key IS NULL"))
+    return bool(artist_ids_named(conn, name))
 
 
 def _provider_id_is_held(conn: Any, source: str, value: str) -> bool:

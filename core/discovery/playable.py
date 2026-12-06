@@ -11,6 +11,7 @@ import re
 from typing import Any, Dict, List
 
 from utils.logging_config import get_logger
+from core.matching.artist_credit import split_names
 
 logger = get_logger("discovery.playable")
 
@@ -21,8 +22,6 @@ def _norm(text: str) -> str:
     return (text or "").strip().lower()
 
 
-# a credit string names several artists: "Cardi B, Grand Theft Auto VI"
-_CREDIT_SPLIT = re.compile(r"\s*(?:,|;|&|\bfeat\.?|\bft\.?|\bfeaturing\b)\s*", re.I)
 # the media servers a playlist's stored link can name (indexed by source first)
 _SERVERS = ("plex", "jellyfin", "navidrome", "emby", "subsonic", "soulsync")
 
@@ -37,14 +36,19 @@ def _artist_keys(*names: Any) -> List[str]:
         whole = _norm(str(name or ""))
         if not whole:
             continue
-        for key in [whole, *(_norm(part) for part in _CREDIT_SPLIT.split(whole))]:
+        for key in [whole, *(_norm(part) for part in split_names(whole))]:
             if key and key not in keys:
                 keys.append(key)
     return keys
 
 
 def _candidate_sql(extra: str, where: str, link: str = "NULL") -> str:
-    """one preferred live file per recording, the row the player gets"""
+    """one preferred live file per recording, the row the player gets. only a
+    file in the asker's own library counts (#1199): a playlist shared by a
+    profile with its own library names that library's tracks, and a member
+    plays their own copy or waits for it, never the owner's file."""
+    from core.library2.sql_util import owner_clause
+    scope = owner_clause(column="preferred.owner_profile_id")
     return f"""
         SELECT t.id, t.title, t.duration, {extra}
                f.path AS file_path,
@@ -70,7 +74,7 @@ def _candidate_sql(extra: str, where: str, link: str = "NULL") -> str:
             WHERE preferred.track_id = t.id
               AND preferred.path IS NOT NULL
               AND TRIM(preferred.path) != ''
-              AND COALESCE(preferred.file_state, 'active') = 'active'
+              AND COALESCE(preferred.file_state, 'active') = 'active'{scope}
             ORDER BY preferred.is_primary DESC, preferred.id
             LIMIT 1
         )

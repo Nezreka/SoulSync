@@ -340,6 +340,29 @@ def _spaces(s: Any) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[._\-]+", " ", str(s or ""))).strip()
 
 
+# a site's name on the front of a title: 'PSArips.com | MobLand.S02E01...',
+# '[www.example.org] Show.S01E01', 'www.example.net - Movie 2019'. release
+# groups stamp it into the file's own title tag, and the importer read
+# "PSArips com MobLand" as the show (#2450). only a domain with a common
+# site ending, followed by a separator a release name never uses, so a show
+# named like a domain ('This.Is.Us - ...') is never cut
+_SITE_TLDS = r"(?:com|org|net|io|to|cc|xyz|info|ru|club|ws|biz|lol|link|site|vip|pw|tk|cx|ch|is)"
+_SITE_TAG = re.compile(
+    r"^\s*(?:"
+    r"[\[(]\s*(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\." + _SITE_TLDS + r"\s*[\])]\s*[|~:\u2013\u2014-]*"
+    r"|(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\." + _SITE_TLDS + r"\s*(?:[|~]+|\s[\u2013\u2014-]\s)"
+    r")\s*",
+    re.IGNORECASE,
+)
+
+
+def strip_site_tag(name: Any) -> str:
+    """``name`` without a site's name stamped on its front (#2450)"""
+    t = str(name or "")
+    stripped = _SITE_TAG.sub("", t, count=1)
+    return stripped if stripped.strip() else t
+
+
 def extract_title(release_name: Any) -> str:
     """The title portion of a release name — everything before the release year (the
     LAST year token, so 'Blade Runner 2049 2017 1080p' keeps '2049') or before the
@@ -348,7 +371,7 @@ def extract_title(release_name: Any) -> str:
     AFTER the SxxExx, and cutting only at the year would leave numbering junk in the
     title. Returns '' when the title can't be isolated (e.g. a numeric-only title
     like '2012' with no release year)."""
-    t = str(release_name or "").strip()
+    t = strip_site_tag(str(release_name or "")).strip()
     if not t:
         return ""
     cut = None

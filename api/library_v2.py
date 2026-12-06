@@ -283,6 +283,8 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                                repair_worker_getter: Optional[Callable[[], Any]] = None,
                                sync_tracks_to_server_fn=None,
                                media_server_engine_getter=None,
+                               use_file_import_fn=None,
+                               media_scan_fn=None,
                                ) -> None:
     """Attach the Library v2 routes to ``app``.
 
@@ -1734,6 +1736,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 label=request.args.get("label", ""),
                 # #2332: holiday music only | hide it
                 holiday=request.args.get("holiday", ""))
+            albums = _hidden_out(conn, albums, "album")
         for album in albums:
             _apply_artwork_urls(album, "album")
         total_pages = (total + limit - 1) // limit
@@ -1746,6 +1749,13 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 "has_prev": page > 1, "has_next": page < total_pages,
             },
         })
+
+    def _hidden_out(conn, rows: List[Dict[str, Any]], kind: str) -> List[Dict[str, Any]]:
+        """a profile that hides explicit music doesn't see it listed either
+        (core/player/playlists.shown_rows): the stream refuses it"""
+        from core.player.playlists import shown_rows
+        from core.player.sources.music import hides_explicit
+        return shown_rows(conn, rows, kind, hide_explicit=hides_explicit())
 
     def _song_payload(songs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Covers through the artwork endpoint, and the profile's Liked Songs
@@ -1786,6 +1796,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 dupes=request.args.get("dupes") == "1",
                 quality=quality if quality in ("lossless", "upgradable") else "",
                 page=page, limit=limit, profile_id=_intent_profile())
+            result["songs"] = _hidden_out(conn, result["songs"], "song")
         # opening the tab builds (or catches up) the search index in the
         # background, so it is ready by the time someone types
         from core.library2.song_search import refresh_in_background
@@ -1806,7 +1817,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         if not 1 <= count <= 500:
             return _fail("count must be between 1 and 500")
         with closing(_conn()) as conn:
-            songs = Q.song_rows(conn, Q.shuffle_song_ids(conn, count=count))
+            from core.player.playlists import playable_shuffle
+            from core.player.sources.music import _scope, hides_explicit
+            songs = Q.song_rows(conn, playable_shuffle(conn, count, scope=_scope(), hide_explicit=hides_explicit()))
         _song_payload(songs)
         return jsonify({"success": True, "songs": songs})
 
@@ -1822,7 +1835,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         except (TypeError, ValueError):
             limit = 50
         with closing(_conn()) as conn:
-            albums = recent_albums(conn, limit)
+            albums = _hidden_out(conn, recent_albums(conn, limit), "album")
         for a in albums:
             _apply_artwork_urls(a, "album")
         return jsonify({"success": True, "albums": albums})
@@ -1847,6 +1860,8 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         with closing(_conn()) as conn:
             result = quick_search(conn, q, artists=_n("artists", 12), albums=_n("albums", 12),
                                   songs=_n("songs", 20))
+            result["songs"] = _hidden_out(conn, result["songs"], "song")
+            result["albums"] = _hidden_out(conn, result["albums"], "album")
         for a in result["artists"]:
             _apply_artwork_urls(a, "artist")
         for a in result["albums"]:
@@ -3083,6 +3098,67 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                                payload["release_id"])
         return jsonify(payload)
 
+    @_route("/api/library/v2/albums/<int:album_id>/edition-retag/preview", methods=["POST"])
+    def lib2_album_edition_retag_preview(album_id):
+        """What writing a release into the album's files changes, file by
+        file, before anything is written. Body ``{source, release_id}`` for
+        a version not pinned yet; empty for the album's pinned release."""
+        from core.library2 import edition_retag
+        body = request.get_json(silent=True) or {}
+        source, release_id = body.get("source"), body.get("release_id")
+        if bool(source) != bool(release_id):
+            return _fail("source and release_id go together")
+        try:
+            result = edition_retag.plan(get_database(), album_id, source=source or None,
+                                        release_id=release_id or None)
+        except edition_retag.EditionRetagError as exc:
+            return _fail(str(exc))
+        return jsonify({"success": True, **edition_retag.public_plan(result)})
+
+    @_route("/api/library/v2/albums/<int:album_id>/edition-retag", methods=["POST"])
+    def lib2_album_edition_retag(album_id):
+        """Write the album's pinned release into the files the preview showed
+        (background job; poll ``jobs/status``). Body ``{release_token,
+        tokens: [...], sync_to_server: true}``. The run is undone with
+        ``POST /api/repair/tag-fills/undo-run {"run": batch_id}``."""
+        from core.library2 import edition_retag
+        body = request.get_json(silent=True) or {}
+        tokens = body.get("tokens")
+        release_token = str(body.get("release_token") or "").strip()
+        if not release_token or not isinstance(tokens, list) or not tokens \
+                or not all(isinstance(t, str) and t for t in tokens):
+            return _fail("release_token and the previewed file tokens are required")
+        sync_to_server = body.get("sync_to_server", True) is not False
+        try:
+            job = _job_registry.start("retag", total=len(tokens))
+        except JobAlreadyRunning as exc:
+            return jsonify({"success": False, "error": str(exc), "job_id": exc.state["job_id"]}), 409
+        job_id = job["job_id"]
+        from core.library2 import locks
+
+        def _run():
+            db = get_database()
+            try:
+                def _progress(current, total):
+                    _job_registry.update(job_id, current=current, total=total)
+                with locks.user_action(), locks.doing("Edition retag"):
+                    result = edition_retag.apply(db, album_id, release_token_=release_token,
+                                                 tokens=tokens, progress=_progress)
+                if sync_to_server and result.get("track_ids"):
+                    from core.library2.server_tag_sync import sync_tracks_to_server
+                    result["server_sync"] = sync_tracks_to_server(db, result["track_ids"])
+                _job_registry.update(job_id, result=result)
+            except edition_retag.EditionRetagError as exc:
+                _job_registry.update(job_id, error=str(exc))
+            except Exception as exc:  # noqa: BLE001
+                logger.error("Edition retag of album %s failed: %s", album_id, exc, exc_info=True)
+                _job_registry.update(job_id, error=str(exc))
+            finally:
+                _job_registry.finish(job_id)
+
+        threading.Thread(target=carrying_scope(_run), name="lib2-edition-retag", daemon=True).start()
+        return jsonify({"success": True, "started": True, "job_id": job_id})
+
     @_route(
         "/api/library/v2/<entity_type>/<int:entity_id>/manual-match",
         methods=["PUT", "DELETE"],
@@ -3249,6 +3325,36 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         if not result["fetched"]:
             return _fail(result["error"] or "Fetch failed")
         return jsonify({"success": True, **result})
+
+    @_route("/api/library/v2/lyrics/whisper/status", methods=["GET"])
+    def lib2_whisper_lyrics_status():
+        """Report local Whisper availability and downloaded models for lyrics generation (#2427)."""
+        from core import whisper_lyrics
+        return jsonify({"success": True, **whisper_lyrics.status(config_manager=config_manager)})
+
+    @_route("/api/library/v2/tracks/<int:track_id>/generate-lyrics", methods=["POST"])
+    def lib2_track_generate_lyrics(track_id):
+        """Generate synced .lrc lyrics for one library track via local Whisper (#2427)."""
+        from core.library2.lyrics import generate_track_lyrics
+
+        body = request.get_json(silent=True) or {}
+        overwrite = bool(body.get("overwrite", False))
+        model_name = body.get("model") or None
+        language = body.get("language") or None
+
+        with closing(_conn()) as conn:
+            res = generate_track_lyrics(
+                conn,
+                track_id,
+                config_manager=config_manager,
+                overwrite=overwrite,
+                model_name=model_name,
+                language=language,
+            )
+        if not res.get("success"):
+            status_code = 404 if res.get("not_found") else 400
+            return _fail(res.get("error") or "Lyrics generation failed", status_code)
+        return jsonify(res)
 
     from api.library2_artist_tools import register_artist_tool_routes
     register_artist_tool_routes(
@@ -3821,6 +3927,32 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             started = drain_soon(db)
             return jsonify({"success": True, "retried": retried, "draining": True,
                             "started": started, **outbox_status(conn)})
+
+    def _release_sweep(force: bool = False) -> bool:
+        from core.library2.release_sweep import start_if_stale
+        from core.musicbrainz_service import get_musicbrainz_service
+        return start_if_stale(_conn, lambda: get_musicbrainz_service().mb_client, force=force)
+
+    @_route("/api/library/v2/release-calendar", methods=["GET"])
+    def lib2_release_calendar():
+        """Your artists' releases in a window of days (core/library2/release_calendar).
+        Opening it starts the day's MusicBrainz sweep when the last is old."""
+        from core.library2.release_calendar import read_window
+        from core.library2.release_sweep import status
+        started = _release_sweep()
+        with closing(_conn()) as conn:
+            payload = read_window(conn, start=request.args.get("start"),
+                                  days=request.args.get("days", 7),
+                                  scope=str(request.args.get("scope") or "all"))
+            sweep = status(conn)
+        if started:
+            sweep["running"] = True
+        return jsonify({"success": True, **payload, "sweep": sweep})
+
+    @_route("/api/library/v2/release-calendar/refresh", methods=["POST"])
+    def lib2_release_calendar_refresh():
+        """Ask MusicBrainz about your artists now."""
+        return jsonify({"success": True, "started": _release_sweep(force=True)})
 
     @_route("/api/library/v2/<entity>/<int:eid>/monitor", methods=["POST"])
     def lib2_set_monitored(entity, eid):
@@ -5938,6 +6070,105 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             logger.error("slot move failed (%s → %s): %s", source_id, track_id, e, exc_info=True)
             return _fail(str(e), 500)
         return jsonify(result)
+
+    # -- use a file I already have ------------------------------------------
+    # fill a wanted or missing track from a file you have: a library track
+    # (relinked, never duplicated) or a file in a configured folder (imported,
+    # or linked in place when its folder is read-only). the folder routes read
+    # the disk, so even their GETs are the admin's (writes already are, _guard).
+
+    def _use_file_admin():
+        if not _is_admin():
+            return _fail("Linking files is for the admin profile", 403)
+        return None
+
+    def _use_file_fail(e):
+        body = {"success": False, "error": str(e)}
+        if getattr(e, "code", None):
+            body["code"] = e.code
+        return jsonify(body), getattr(e, "status", 400)
+
+    def _use_file_pick(body):
+        body = body if isinstance(body, dict) else {}
+        source_id = _slot_move_source(body)
+        path = body.get("path") if isinstance(body.get("path"), str) else None
+        return source_id, path
+
+    @_route("/api/library/v2/use-file/browse")
+    def lib2_use_file_browse():
+        """the configured folders, or one folder's subfolders and audio files"""
+        refused = _use_file_admin()
+        if refused:
+            return refused
+        from core.library2.use_my_file import UseFileError, browse
+        try:
+            return jsonify(browse(config_manager, request.args.get("path") or None))
+        except UseFileError as e:
+            return _use_file_fail(e)
+
+    @_route("/api/library/v2/use-file/search")
+    def lib2_use_file_search():
+        """audio files in the configured folders whose name holds the words"""
+        refused = _use_file_admin()
+        if refused:
+            return refused
+        from core.library2.use_my_file import search_files
+        return jsonify(search_files(config_manager, request.args.get("q") or ""))
+
+    @_route("/api/library/v2/use-file/wishlist-target", methods=["POST"])
+    def lib2_use_file_wishlist_target():
+        """the catalogue track behind a wishlist row (made when it has none)"""
+        body = request.get_json(silent=True) or {}
+        wish = str(body.get("wishlist_track_id") or "").strip()
+        if not wish:
+            return _fail("wishlist_track_id required")
+        from core.library2.use_my_file import UseFileError, wishlist_target
+        try:
+            return jsonify({"success": True,
+                            "track_id": wishlist_target(get_database(), wish, _profile())})
+        except UseFileError as e:
+            return _use_file_fail(e)
+
+    @_route("/api/library/v2/tracks/<int:track_id>/use-file/check", methods=["POST"])
+    def lib2_use_file_check(track_id):
+        """is the picked file really this song, and what linking it would do.
+        changes nothing."""
+        source_id, path = _use_file_pick(request.get_json(silent=True))
+        if not source_id and not path:
+            return _fail("Pick a file: path or source_track_id")
+        from core.library2.use_my_file import UseFileError, check
+        try:
+            return jsonify(check(get_database(), track_id, path=path, source_track_id=source_id,
+                                 config_manager=config_manager))
+        except UseFileError as e:
+            return _use_file_fail(e)
+        except Exception as e:  # noqa: BLE001
+            logger.error("use-file check failed for track %s: %s", track_id, e, exc_info=True)
+            return _fail(str(e), 500)
+
+    @_route("/api/library/v2/tracks/<int:track_id>/use-file", methods=["POST"])
+    def lib2_use_file_link(track_id):
+        """link the picked file to this track. a file the check heard as
+        another recording needs use_anyway."""
+        body = request.get_json(silent=True) or {}
+        source_id, path = _use_file_pick(body)
+        if not source_id and not path:
+            return _fail("Pick a file: path or source_track_id")
+        from core.library2.track_slot_move import SlotMoveError
+        from core.library2.use_my_file import UseFileError, link
+        try:
+            return jsonify(link(get_database(), track_id, path=path, source_track_id=source_id,
+                                use_anyway=body.get("use_anyway") is True,
+                                keep_original=body.get("keep_original") is True,
+                                config_manager=config_manager, profile_id=_intent_profile(),
+                                import_fn=use_file_import_fn, scan_fn=media_scan_fn))
+        except UseFileError as e:
+            return _use_file_fail(e)
+        except SlotMoveError as e:
+            return _fail(str(e), e.status)
+        except Exception as e:  # noqa: BLE001
+            logger.error("use-file link failed for track %s: %s", track_id, e, exc_info=True)
+            return _fail(str(e), 500)
 
     @_route("/api/library/v2/artists/<int:artist_id>/history")
     def lib2_artist_history(artist_id):

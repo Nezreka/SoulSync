@@ -13,8 +13,8 @@
 .issuesStatCard {
   flex: 1;
   min-width: 100px;
-  background: var(--white-a04);
-  border: 1px solid var(--white-a06);
+  background: var(--elev-a04);
+  border: 1px solid var(--line-a06);
   border-radius: var(--radius-control);
   padding: 14px 16px;
   text-align: center;
@@ -24,13 +24,13 @@
 .issuesStatNumber {
   font-size: 22px;
   font-weight: 700;
-  color: #fff;
+  color: var(--text-1);
   line-height: 1.2;
 }
 
 .issuesStatLabel {
   font-size: 11px;
-  color: var(--white-a45);
+  color: var(--fg-a45);
   text-transform: uppercase;
   letter-spacing: 0.5px;
   margin-top: 4px;
@@ -64,7 +64,7 @@
 
 .issuesLoading {
   text-align: center;
-  color: var(--white-a40);
+  color: var(--fg-a40);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -82,8 +82,8 @@
   text-align: left;
   text-decoration: none;
   border-radius: var(--radius-lg);
-  border: 1px solid var(--white-a06);
-  background: var(--white-a03);
+  border: 1px solid var(--line-a06);
+  background: var(--elev-a03);
   color: inherit;
   cursor: pointer;
   transition:
@@ -95,9 +95,9 @@
 
 .issueCard:hover {
   transform: translateY(-1px);
-  background: var(--white-a06);
-  border-color: var(--white-a12);
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.24);
+  background: var(--elev-a06);
+  border-color: var(--line-a12);
+  box-shadow: 0 12px 28px var(--shadow-a24);
 }
 
 .issueCardLeft {
@@ -117,7 +117,7 @@
   width: 52px;
   height: 52px;
   border-radius: var(--radius-md);
-  background: var(--white-a05);
+  background: var(--elev-a05);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -147,7 +147,7 @@
 .issueCardTitle {
   font-size: 14px;
   font-weight: 500;
-  color: #fff;
+  color: var(--text-1);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -158,12 +158,12 @@
   align-items: center;
   gap: 6px;
   font-size: 12px;
-  color: var(--white-a50);
+  color: var(--fg-a50);
   flex-wrap: wrap;
 }
 
 .issueCardEntityType {
-  background: var(--white-a08);
+  background: var(--elev-a08);
   padding: 1px 6px;
   border-radius: var(--radius-xs);
   font-size: 10px;
@@ -179,7 +179,7 @@
 }
 
 .issueCardMetaLine {
-  color: var(--white-a35);
+  color: var(--fg-a35);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -187,7 +187,7 @@
 
 .issueCardDescription {
   font-size: 12px;
-  color: var(--white-a40);
+  color: var(--fg-a40);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -200,11 +200,11 @@
   gap: 8px;
   flex-wrap: wrap;
   font-size: 11px;
-  color: var(--white-a30);
+  color: var(--fg-a30);
 }
 
 .issueCardProfile {
-  background: var(--white-a06);
+  background: var(--elev-a06);
   padding: 1px 6px;
   border-radius: var(--radius-xs);
 }
@@ -279,8 +279,8 @@
   display: inline-flex;
   padding: 3px;
   border-radius: var(--radius-control);
-  background: var(--white-a05);
-  border: 1px solid var(--white-a08);
+  background: var(--elev-a05);
+  border: 1px solid var(--line-a08);
 }
 
 .issuesScopeButton {
@@ -291,13 +291,13 @@
   font: inherit;
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--white-a55);
+  color: var(--fg-a55);
   cursor: pointer;
 }
 
 .issuesScopeButton[aria-pressed='true'] {
-  background: var(--white-a10);
-  color: #fff;
+  background: var(--elev-a10);
+  color: var(--text-1);
 }
 
 .issueCardUnread {
@@ -307,7 +307,7 @@
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.03em;
-  color: rgb(var(--accent-rgb));
+  color: var(--accent-ink);
   background: rgba(var(--accent-rgb), 0.14);
 }
 
@@ -321,15 +321,15 @@
 
 .issuesMoreCount {
   font-size: 12.5px;
-  color: var(--white-a45);
+  color: var(--fg-a45);
 }
 
 .issuesMoreButton {
   padding: 8px 18px;
   border-radius: var(--radius-control);
-  border: 1px solid var(--white-a12);
-  background: var(--white-a05);
-  color: #fff;
+  border: 1px solid var(--line-a12);
+  background: var(--elev-a05);
+  color: var(--text-1);
   font: inherit;
   font-size: 13px;
   font-weight: 600;
@@ -337,7 +337,7 @@
 }
 
 .issuesMoreButton:hover:not(:disabled) {
-  background: var(--white-a09);
+  background: var(--elev-a09);
 }
 
 .issuesMoreButton:disabled {
@@ -401,16 +401,16 @@
   margin-top: 14px;
   padding: 8px 8px 8px 16px;
   border-radius: var(--radius-card);
-  background: rgba(22, 22, 26, 0.96);
-  border: 1px solid var(--white-a10);
-  box-shadow: 0 16px 40px var(--black-a45);
+  background: rgba(var(--s22-rgb), 0.96);
+  border: 1px solid var(--line-a10);
+  box-shadow: 0 16px 40px var(--shadow-a45);
   backdrop-filter: blur(10px);
 }
 
 .bulkCount {
   font-size: 13px;
   font-weight: 700;
-  color: #fff;
+  color: var(--text-1);
 }
 
 .bulkSpacer {
@@ -428,7 +428,7 @@
   font: inherit;
   font-size: 13px;
   font-weight: 600;
-  color: var(--white-a80);
+  color: var(--fg-a80);
   cursor: pointer;
 }
 
@@ -436,8 +436,8 @@
 .bulkClose:hover,
 .bulkMenuItem:hover,
 .bulkMenuItem:focus-visible {
-  background: var(--white-a08);
-  color: #fff;
+  background: var(--elev-a08);
+  color: var(--text-1);
   outline: none;
 }
 
@@ -448,7 +448,7 @@
 
 .bulkQuiet {
   font-weight: 500;
-  color: rgb(var(--accent-light-rgb));
+  color: var(--accent-light-ink);
 }
 
 .bulkDanger {
@@ -459,7 +459,7 @@
   padding: 4px 10px;
   font-size: 18px;
   line-height: 1;
-  color: var(--white-a50);
+  color: var(--fg-a50);
 }
 
 .bulkMenuRoot {
@@ -473,9 +473,9 @@
   min-width: 140px;
   padding: 6px;
   border-radius: var(--radius-lg);
-  background: rgba(24, 24, 26, 0.98);
-  border: 1px solid var(--white-a10);
-  box-shadow: 0 16px 48px var(--black-a60);
+  background: rgba(var(--s24-rgb), 0.98);
+  border: 1px solid var(--line-a10);
+  box-shadow: 0 16px 48px var(--shadow-a60);
 }
 
 .bulkMenuItem {

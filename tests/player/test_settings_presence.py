@@ -55,11 +55,13 @@ def test_settings_default_then_save_per_profile(db):
         "skip_credits": "ask",
         "skip_recap": "ask",
         "next_at_credits": True,
+        "ask_resume": False,
         "show_movie_ratings": False,
         "show_tv_episode_count": True,
         "show_year_on_cards": True,
         "show_episode_badges": False,
         "accent_color": "emerald",
+        "canvas_theme": "dark",
         "commercials_enabled": False,
         "commercials_era": "auto",
         "commercials_mode": "cable",
@@ -90,6 +92,17 @@ def test_settings_routes(client):
     assert client.put("/api/player/settings", json={"autoplay_next": False}).get_json()["settings"][
         "autoplay_next"] is False
     assert client.put("/api/player/settings", json={"autoplay_next": "x"}).status_code == 400
+
+
+def test_ask_resume_is_off_until_a_profile_turns_it_on(client):
+    # web and the app both read this one key to show the resume or start over sheet
+    _as(client, 2)
+    assert client.get("/api/player/settings").get_json()["settings"]["ask_resume"] is False
+    assert client.put("/api/player/settings", json={"ask_resume": True}).get_json()["settings"][
+        "ask_resume"] is True
+    _as(client, 3)
+    assert client.get("/api/player/settings").get_json()["settings"]["ask_resume"] is False
+    assert client.put("/api/player/settings", json={"ask_resume": "yes"}).status_code == 400
 
 
 # ── presence ─────────────────────────────────────────────────────────────
@@ -163,3 +176,13 @@ def test_together_route_names_people(client, db, monkeypatch):
     _as(client, 2)
     rows = client.get("/api/player/presence/together").get_json()["titles"]
     assert rows[0]["others"][0]["profile"]["name"] == "Bo"
+
+
+def test_the_canvas_theme_is_one_of_the_dark_themes():
+    """the app's background follows the profile like its accent (Dec 6)"""
+    from core.player import settings as S
+    assert S._canvas("Nord") == "nord"
+    import pytest
+    for bad in ("light", "paper", "", None, 3):
+        with pytest.raises(S.SettingsError):
+            S._canvas(bad)

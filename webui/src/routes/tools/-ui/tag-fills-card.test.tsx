@@ -92,6 +92,9 @@ describe('the words', () => {
       '2026-11-20 10:00 · Library Re-tag · 214 tags in 63 files · 3 undone',
     );
     expect(runWords({ ...RUN, undone: 63 })).toBe('2026-11-20 10:00 · on its own · undone');
+    expect(runWords({ ...RUN, source: 'edition' })).toBe(
+      '2026-11-20 10:00 · Edition switch · 214 tags in 63 files',
+    );
   });
 });
 

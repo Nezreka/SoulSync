@@ -60,6 +60,15 @@ export interface WhisperStatus {
     total_bytes?: number;
     downloaded_bytes?: number;
   };
+  /** the NVIDIA libraries a visible card needs, as a download (#2442) */
+  gpu_pack?: {
+    offer?: boolean;
+    installed?: boolean;
+    working?: boolean;
+    state?: 'idle' | 'installing' | 'failed';
+    error?: string | null;
+    size_bytes?: number;
+  };
 }
 
 export interface Job {
@@ -101,6 +110,7 @@ export const WHISPER_ORDER = [
   'small',
   'medium',
   'large-v3-turbo',
+  'large-v3',
   'distil-large-v3',
 ];
 
@@ -302,6 +312,7 @@ export function fillForm(o: Org): Form {
     verify_with_ffprobe: !!o.verify_with_ffprobe,
     replace_existing: !!o.replace_existing,
     carry_subtitles: !!o.carry_subtitles,
+    torrent_hardlinks: o.torrent_hardlinks !== false,
     save_artwork: !!o.save_artwork,
     write_nfo: !!o.write_nfo,
     download_subtitles: !!o.download_subtitles,
@@ -344,6 +355,7 @@ const EMPTY_FORM: Form = {
   verify_with_ffprobe: false,
   replace_existing: false,
   carry_subtitles: false,
+  torrent_hardlinks: false,
   save_artwork: false,
   write_nfo: false,
   download_subtitles: false,
@@ -408,6 +420,7 @@ export function orgBody(f: Form, order: string[], echo: Echo) {
     verify_with_ffprobe: b('verify_with_ffprobe'),
     replace_existing: b('replace_existing'),
     carry_subtitles: b('carry_subtitles'),
+    torrent_hardlinks: b('torrent_hardlinks'),
     save_artwork: b('save_artwork'),
     write_nfo: b('write_nfo'),
     download_subtitles: b('download_subtitles'),
@@ -453,6 +466,7 @@ export const RESET_BODY = {
   verify_with_ffprobe: true,
   replace_existing: true,
   carry_subtitles: true,
+  torrent_hardlinks: true,
   save_artwork: false,
   write_nfo: false,
   download_subtitles: false,
@@ -623,7 +637,7 @@ function createVideoOrganization() {
           whisper: d,
           whisperError: dl.state === 'error' && dl.error ? `Download failed: ${dl.error}` : '',
         });
-        if (dl.state === 'downloading') {
+        if (dl.state === 'downloading' || d.gpu_pack?.state === 'installing') {
           if (!poll) poll = setInterval(() => void loadWhisper(), 2000);
         } else stopPoll();
       }
@@ -738,6 +752,18 @@ function createVideoOrganization() {
         'DELETE',
       );
       if (!r.ok) set({ whisperError: `Could not remove ${model}: ${r.error || r.status}` });
+      await loadWhisper();
+    },
+    /** the GPU pack: downloads the NVIDIA libraries beside the models */
+    installGpuPack: async () => {
+      set({ whisperError: '' });
+      const r = await post(`${WHISPER_URL}/gpu-pack`);
+      if (!r.ok) set({ whisperError: `Could not add GPU support: ${r.error || r.status}` });
+      await loadWhisper();
+    },
+    removeGpuPack: async () => {
+      const r = await post(`${WHISPER_URL}/gpu-pack`, undefined, 'DELETE');
+      if (!r.ok) set({ whisperError: `Could not remove GPU support: ${r.error || r.status}` });
       await loadWhisper();
     },
     /** the 30 second quick test: how fast this server runs the model */

@@ -148,7 +148,8 @@ def test_startup_prunes_the_stale_findings_it_would_refuse(tmp_path: Path):
 
     assert _surviving(db) == {
         ('dead_file', 'lib2:1'),          # native subject — the one that works
-        ('track_number_mismatch', ''),    # folder scan — no catalogue subject
+        # the old folder scan's finding is gone too: it renamed files itself,
+        # the healer raises it again against the track
         ('empty_folder', '/music/Some Folder'),  # a path, not a legacy row id
     }
 

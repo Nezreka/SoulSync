@@ -29,6 +29,7 @@ import type {
   SocialPerson,
   SocialPrefs,
   Person,
+  PersonLibrary,
   PodcastShow,
   PodcastSub,
   ProgressMeta,
@@ -84,6 +85,22 @@ export async function finishProgress(
     .post('player/progress/finish', { json: { item_type: itemType, item_id: itemId, meta } })
     .json<{ progress?: ProgressRow }>();
   return body.progress ?? null;
+}
+
+/** watched or not, one id or many of a kind. youtube_channel marks every
+ *  video of a channel (the server knows them all, past the page's cap) */
+export async function markWatched(
+  itemType: string,
+  ids: string | string[],
+  watched: boolean,
+): Promise<number> {
+  const list = Array.isArray(ids) ? ids : [ids];
+  const body = await apiClient
+    .post('player/watched', {
+      json: { item_type: itemType, item_id: list[0], item_ids: list, watched },
+    })
+    .json<{ count?: number }>();
+  return body.count ?? list.length;
 }
 
 export const progressLookupQuery = (itemType: string, itemIds: string[]) =>
@@ -256,6 +273,10 @@ export interface PlaylistSummary {
   image_url: string | null;
   cover_tiles: string[];
   updated_at: string | null;
+  /** yours, or shared with you by someone else: what you may do on it */
+  role?: 'owner' | 'editor' | 'viewer';
+  /** shared with you: whose it is */
+  shared_by?: string | null;
 }
 
 export interface PlaylistSong {
@@ -455,6 +476,8 @@ export interface PlayerSettings {
   skip_recap?: SkipMode;
   /** the next episode counts down from where the credits start */
   next_at_credits?: boolean;
+  /** starting something partway through asks resume or start over (web and the app) */
+  ask_resume?: boolean;
   show_movie_ratings: boolean;
   show_tv_episode_count: boolean;
   show_year_on_cards: boolean;
@@ -1399,6 +1422,32 @@ export const personQuery = (tmdbId: number) =>
     retry: false,
   });
 
+/** the person page's local half (their titles here, up next, collaborators) */
+export const personLibraryQuery = (tmdbId: number) =>
+  queryOptions({
+    queryKey: ['player', 'person-library', tmdbId],
+    queryFn: () => readJson<PersonLibrary>(apiClient.get(`video/person/${tmdbId}/library`)),
+    staleTime: MINUTE,
+    retry: false,
+  });
+
+/** follow or unfollow someone: the video watchlist's person follow */
+export async function followPerson(
+  tmdbId: number,
+  follow: boolean,
+  who: { name: string; photo?: string | null },
+): Promise<boolean> {
+  const res = follow
+    ? await apiClient.post(`video/person/${tmdbId}/follow`, {
+        json: { name: who.name, photo: who.photo ?? null },
+        throwHttpErrors: false,
+      })
+    : await apiClient.delete(`video/person/${tmdbId}/follow`, { throwHttpErrors: false });
+  const data = (await res.json().catch(() => ({}))) as { following?: boolean; error?: string };
+  if (!res.ok) throw new Error(data.error || 'Could not change the follow');
+  return !!data.following;
+}
+
 /** login mode decides whether the menu offers sign out (the manager's rule) */
 export const currentProfileQuery = () =>
   queryOptions({
@@ -1486,6 +1535,29 @@ export const requestOptionsQuery = () =>
           .json<{ modes?: { movie?: RequestMode; show?: RequestMode; youtube?: RequestMode } }>()
       ).modes ?? {},
     staleTime: 5 * MINUTE,
+  });
+
+/** where a title you don't own stands for this profile, by the same rule the
+ *  manager's posters and the seerr api use (core/video/title_status.py):
+ *  'available' nothing to ask for, 'mine' you asked, 'on_the_way' it's on the
+ *  wishlist or being fetched, 'others' someone else asked, 'open' ask away */
+export interface TitleStanding {
+  status?: string | null;
+  request?: 'available' | 'mine' | 'on_the_way' | 'others' | 'open';
+}
+
+export const titleStandingQuery = (kind: 'movie' | 'show', tmdbId: number) =>
+  queryOptions({
+    queryKey: ['player', 'title-standing', kind, tmdbId],
+    queryFn: async () => {
+      const res = await apiClient.get(`video/title-status/${kind}/${tmdbId}`, {
+        throwHttpErrors: false,
+      });
+      if (!res.ok) return {} as TitleStanding;
+      return (await res.json()) as TitleStanding;
+    },
+    staleTime: MINUTE,
+    retry: false,
   });
 
 export type RequestResult =
@@ -1629,10 +1701,42 @@ export interface StudioCollection {
   poster?: string | null;
   member_posters?: string[];
   pinned?: boolean;
+  /** franchise | chart | studio | network | theme | list | people | other */
+  group?: string;
   /** library ids of the members this profile can see */
   members: number[];
   /** list members not in the library */
   missing?: number;
+  /** its own row on home (the effective switch: an admin's choice, or the default) */
+  home?: boolean;
+  /** a live channel in the guide */
+  guide?: boolean;
+  home_explicit?: boolean;
+  guide_explicit?: boolean;
+  home_default?: boolean;
+  guide_default?: boolean;
+  /** the home row's title: the name, with movies / shows added when two share it */
+  home_title?: string | null;
+  seasonal?: boolean;
+}
+
+export interface CollectionPlacement {
+  home: boolean;
+  guide: boolean;
+  home_explicit: boolean;
+  guide_explicit: boolean;
+  home_default: boolean;
+  guide_default: boolean;
+}
+
+/** admin: a collection's home row and guide channel. null = back to the default */
+export async function setCollectionPlacement(
+  id: number,
+  body: { home?: boolean | null; guide?: boolean | null },
+): Promise<CollectionPlacement> {
+  return apiClient
+    .put(`player/collections/${id}/placement`, { json: body })
+    .json<CollectionPlacement>();
 }
 
 /** the collections built in collection studio, with what you can see of each */
@@ -1927,7 +2031,9 @@ export type PlayerIssueItemType =
   | 'podcast_episode'
   | 'audiobook'
   | 'music_video'
-  | 'commercial';
+  | 'commercial'
+  | 'show'
+  | 'season';
 
 export type PlayerIssueCategory =
   | 'playback'
@@ -1980,6 +2086,8 @@ export async function reportPlayerIssue(payload: {
   category: PlayerIssueCategory;
   note?: string;
   position_sec?: number;
+  /** which copy, for a title with more than one file */
+  part?: string;
 }): Promise<{ success: boolean; issue: PlayerIssue }> {
   return apiClient.post('player/issues', { json: payload }).json();
 }

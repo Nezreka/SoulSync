@@ -3,14 +3,14 @@
 .note {
   margin: 0 0 calc(var(--u) * 1);
   padding: calc(var(--u) * 0.8) calc(var(--u) * 1);
-  border: 1px solid var(--white-a12);
+  border: 1px solid var(--line-a12);
   border-radius: var(--radius-lg);
-  background: var(--white-a04);
+  background: var(--elev-a04);
   color: var(--pl-text-2);
 }
 
 .note a {
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
 }
 
 @keyframes livePulse {
@@ -56,12 +56,12 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-xl);
-  background: linear-gradient(180deg, var(--white-a05), var(--white-a02));
+  background: linear-gradient(180deg, var(--elev-a05), var(--elev-a02));
   box-shadow:
-    inset 0 1px 0 var(--white-a06),
-    0 12px 32px var(--black-a25);
+    inset 0 1px 0 var(--elev-a06),
+    0 12px 32px var(--shadow-a25);
 }
 
 .groupWide {
@@ -70,7 +70,7 @@
 
 .groupHead {
   padding: calc(var(--u) * 1.15) calc(var(--u) * 1.35) calc(var(--u) * 0.95);
-  border-bottom: 1px solid var(--white-a06);
+  border-bottom: 1px solid var(--line-a06);
 }
 
 .groupHeadTop {
@@ -88,7 +88,7 @@
   border: 1px solid rgba(var(--accent-rgb), 0.24);
   border-radius: var(--radius-md);
   background: rgba(var(--accent-rgb), 0.12);
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
 }
 
 .groupIcon svg {
@@ -118,9 +118,9 @@
 
 .scopePill {
   padding: calc(var(--u) * 0.16) calc(var(--u) * 0.55);
-  border: 1px solid var(--white-a12);
+  border: 1px solid var(--line-a12);
   border-radius: var(--radius-pill);
-  background: var(--white-a04);
+  background: var(--elev-a04);
   color: var(--pl-text-3);
   font-size: calc(var(--u) * 0.7);
   font-weight: 700;
@@ -145,7 +145,7 @@
   justify-content: space-between;
   gap: calc(var(--u) * 1.1);
   padding: calc(var(--u) * 1) calc(var(--u) * 1.35);
-  border-top: 1px solid var(--white-a06);
+  border-top: 1px solid var(--line-a06);
   transition: background var(--dur-fast) ease;
 }
 
@@ -154,7 +154,7 @@
 }
 
 .row:hover {
-  background: var(--white-a02);
+  background: var(--elev-a02);
 }
 
 .rowLabel {
@@ -175,9 +175,9 @@
   flex-wrap: wrap;
   gap: calc(var(--u) * 0.35);
   padding: calc(var(--u) * 0.28);
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-md);
-  background: var(--black-a30);
+  background: var(--well-a30);
 }
 
 .segBtn {
@@ -199,7 +199,7 @@
 }
 
 .segBtn:hover:not(:disabled) {
-  background: var(--white-a06);
+  background: var(--elev-a06);
   color: var(--pl-text);
 }
 
@@ -222,9 +222,9 @@
   width: calc(var(--u) * 2.9);
   height: calc(var(--u) * 1.65);
   padding: 0;
-  border: 1px solid var(--white-a12);
+  border: 1px solid var(--line-a12);
   border-radius: var(--radius-pill);
-  background: var(--white-a15);
+  background: var(--elev-a15);
   cursor: pointer;
   transition:
     background var(--dur-fast) ease,
@@ -240,7 +240,7 @@
   height: calc(var(--u) * 1.2);
   border-radius: var(--radius-circle);
   background: var(--pl-text);
-  box-shadow: 0 2px 5px var(--black-a35);
+  box-shadow: 0 2px 5px var(--shadow-a35);
   content: '';
   transition: transform var(--dur-fast) var(--pl-ease);
 }

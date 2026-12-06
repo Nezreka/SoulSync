@@ -19,6 +19,7 @@ from mutagen.flac import FLAC
 from core.library2.schema import ensure_library_v2_schema
 from core.library2.tag_cache import persist_tag_cache, read_tag_snapshot
 from tests.lib2_seed import RowDb
+from tests.credit_knowledge_fakes import knowledge
 
 ORCHESTRA = "Chamber Orchestra of London"
 THE_ORCHESTRA = "The Chamber Orchestra Of London"
@@ -223,8 +224,8 @@ def test_the_known_disc_total_reaches_the_import_metadata():
         "source": "deezer",
     }
     with patch.object(src_module, "get_config_manager", return_value=cfg), \
-            patch.object(src_module, "library_has_artist", lambda n: False), \
-            patch.object(src_module, "library_has_identified_artist", lambda n: False):
+            patch.object(src_module, "credit_knowledge",
+                         knowledge(is_artist=lambda n: False, is_act=lambda n: False)):
         meta = src_module.extract_source_metadata(
             json.loads(json.dumps(context)), {"name": "Anne Dudley"}, {"album_name": "Poldark", "disc_number": 1})
         single = src_module.extract_source_metadata(

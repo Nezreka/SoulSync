@@ -69,6 +69,9 @@ function payload(state: PlayerState, session: string) {
       parent_title: item.parentTitle,
     },
     stream: stream(state),
+    // a real stall (not a seek, a resume or the start): the server's heavy
+    // background work steps aside for a while (core/background_work)
+    buffering: state.phase === 'buffering',
   };
 }
 
@@ -135,6 +138,7 @@ export function usePlayerSync() {
       getEngine().configure({
         autoplayNext: s.autoplay_next,
         stillWatchingAfter: s.still_watching_after,
+        askResume: s.ask_resume ?? false,
       });
       getEngine().configureLevelling(levelPrefsFrom(s));
     }
@@ -150,6 +154,12 @@ export function usePlayerSync() {
     if (active) beat(payload(getEngine().getState(), session.current));
     else goodbye(session.current);
   }, [key, playing, active, transcoding]);
+
+  // a stall is said at once, not at the next beat
+  const stalled = state.phase === 'buffering';
+  useEffect(() => {
+    if (active && stalled) beat(payload(getEngine().getState(), session.current));
+  }, [stalled]);
 
   // and every few seconds while it plays
   useEffect(() => {

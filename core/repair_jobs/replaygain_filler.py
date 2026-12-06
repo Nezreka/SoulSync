@@ -8,7 +8,11 @@ analysis failed (a recurring ask on #437).
 
 This scans the library for tracks with no ReplayGain track-gain tag and creates a
 finding for each. Applying a finding runs the same ffmpeg ebur128 analysis the
-import pipeline uses and writes the RG tags in place — no moves, no re-matching.
+import pipeline uses and keeps the measurement in the library
+(``loudness_worker.store_measurement``); Library Re-tag writes the RG tags into
+a library file (``write_approved(['replaygain'])``: locks and hand-tagged files
+respected). Only a file outside the library is written directly. No moves, no
+re-matching. Why this road: docs/library-v2-data-flow.md.
 
 Scan only READS tags (cheap); the expensive ffmpeg analysis happens on apply.
 Requires ffmpeg (RG analysis can't run without it), so the scan no-ops when ffmpeg
@@ -73,7 +77,9 @@ class ReplayGainFillerJob(RepairJob):
         'A finding is created for each. Applying one runs the same ffmpeg loudness '
         'analysis (EBU R128) the import pipeline uses and writes the ReplayGain '
         'tags in place — no files are moved or renamed. This also lets you re-fill '
-        'tracks where the original analysis failed.\n\n'
+        'tracks where the original analysis failed. A track the background loudness '
+        'check already measured is written from that measurement, without running '
+        'ffmpeg again.\n\n'
         'Requires ffmpeg to be installed (the analysis cannot run without it).\n\n'
         'Settings (#1060): "target_lufs" sets the loudness target gains are written '
         'against (default -18, the ReplayGain 2.0 reference; try -14 if your player '

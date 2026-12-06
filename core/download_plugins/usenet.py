@@ -64,7 +64,13 @@ from core.quality.release_format import (
     evaluate_release,
     is_sample_release,
 )
-from core.usenet_clients import get_active_adapter as get_active_usenet_adapter
+from core.usenet_clients import get_adapter_for_library as _adapter_for_library
+
+
+def get_active_usenet_adapter():
+    """The usenet client music downloads use: the instance the Music library
+    is routed to (#2336), else the default."""
+    return _adapter_for_library("music")
 from core.usenet_clients.nzb_fetch import NzbFetchError
 from utils.async_helpers import run_async
 from utils.logging_config import get_logger
@@ -788,7 +794,11 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
             self._follow_shared_job(download_id, shared, adapter)
             return
         try:
-            job_id = run_async(adapter.add_nzb(nzb_url))
+            from core.settings import config_manager
+            routing = config_manager.get('download_routing.libraries', {}) or {}
+            music_ov = routing.get('music') if isinstance(routing, dict) else None
+            ov_cat = str(music_ov.get('usenet_category') or '').strip() if isinstance(music_ov, dict) else ''
+            job_id = run_async(adapter.add_nzb(nzb_url, category=ov_cat) if ov_cat else adapter.add_nzb(nzb_url))
         except NzbFetchError as e:
             # #2030: the nzb could not be fetched, nothing reached the client
             job_id, error = None, f"Usenet grab failed: {e}"
@@ -1378,11 +1388,19 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
 
         job_id = None
         fetch_error = None
+        from core.settings import config_manager
+        routing = config_manager.get('download_routing.libraries', {}) or {}
+        music_ov = routing.get('music') if isinstance(routing, dict) else None
+        ov_cat = str(music_ov.get('usenet_category') or '').strip() if isinstance(music_ov, dict) else ''
         for source in release_sources(picked):
             if not source.download_url:
                 continue
             try:
-                job_id = run_async(adapter.add_nzb(source.download_url))
+                job_id = run_async(
+                    adapter.add_nzb(source.download_url, category=ov_cat)
+                    if ov_cat
+                    else adapter.add_nzb(source.download_url)
+                )
             except NzbFetchError as e:
                 # #2030: this indexer's nzb could not be fetched; try the next
                 job_id, fetch_error = None, str(e)

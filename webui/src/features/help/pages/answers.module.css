@@ -14,7 +14,7 @@
   align-items: center;
   padding: 8px;
   border-radius: var(--radius-control);
-  background: var(--white-a04);
+  background: var(--elev-a04);
 }
 
 .whyRow[data-plain] {
@@ -29,7 +29,7 @@
   height: 30px;
   border-radius: var(--radius-sm);
   background: rgba(var(--accent-rgb), 0.14);
-  color: var(--accent);
+  color: var(--accent-ink);
   font-size: 12px;
   font-weight: 600;
 }
@@ -56,7 +56,7 @@
 .whySub {
   display: block;
   overflow: hidden;
-  color: var(--white-a65);
+  color: var(--fg-a65);
   font-size: 12px;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -68,14 +68,14 @@
 }
 
 .note {
-  color: var(--white-a65);
+  color: var(--fg-a65);
   font-size: 12.5px;
 }
 
 .path {
   padding: 1px 5px;
   border-radius: var(--radius-sm);
-  background: var(--white-a06);
+  background: var(--elev-a06);
   font-family: var(--font-mono);
   font-size: 11.5px;
   overflow-wrap: anywhere;
@@ -86,7 +86,7 @@
   height: 4px;
   margin: 2px 0 12px;
   border-radius: var(--radius-pill);
-  background: var(--white-a08);
+  background: var(--elev-a08);
 }
 
 .bar i {

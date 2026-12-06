@@ -317,8 +317,10 @@ export function createSourcesModel({
   const audiobookActive = () =>
     store.getState().loaded ? audiobookActiveOf(store.getState().settings) : [];
 
-  /** settings.js _ssTestConn: the server's test, and what it said */
-  async function testConnection(service: string): Promise<boolean> {
+  /** settings.js _ssTestConn: the server's test, and what it said, kept under
+   *  the tile's id (torrent tests torrent_client, #2453: the reason was filed
+   *  under the service and the tile only ever said "Connection failed.") */
+  async function testConnection(service: string, id: string = service): Promise<boolean> {
     const j = await fetchJson('/api/test-connection', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -328,11 +330,11 @@ export function createSourcesModel({
     const msg = typeof raw === 'string' ? raw : raw ? JSON.stringify(raw) : '';
     model.setState((s) => {
       const said = { ...s.said };
-      if (msg) said[service] = msg;
-      else delete said[service];
+      if (msg) said[id] = msg;
+      else delete said[id];
       return {
         said,
-        warned: { ...s.warned, [service]: !!j.success && !!msg && msg.trim().startsWith('⚠') },
+        warned: { ...s.warned, [id]: !!j.success && !!msg && msg.trim().startsWith('⚠') },
       };
     });
     return !!j.success;
@@ -354,8 +356,8 @@ export function createSourcesModel({
     lidarr: () => testConnection('lidarr'),
     soundcloud: () =>
       fetchJson('/api/soundcloud/status').then((j) => j.available === true && j.reachable === true),
-    torrent: () => testConnection('torrent_client'),
-    usenet: () => testConnection('usenet_client'),
+    torrent: () => testConnection('torrent_client', 'torrent'),
+    usenet: () => testConnection('usenet_client', 'usenet'),
     prowlarr: () => testConnection('prowlarr'),
     // cookies can break it (#1126, #1233): it has a real test
     youtube: () => testConnection('youtube'),

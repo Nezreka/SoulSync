@@ -396,6 +396,26 @@ export function resetDiscoverTaste(): Promise<DiscoverResult & { cleared?: numbe
   return readJson(apiClient.delete('discover/feedback'));
 }
 
+// ── blocked genres: never recommended, never hiding what you own ──────────
+
+export interface GenreBlocksResult extends DiscoverResult {
+  genres?: string[];
+  /** the library's most used genres, to pick from (?suggest=1 only) */
+  suggestions?: string[];
+}
+
+export function fetchGenreBlocks(): Promise<GenreBlocksResult> {
+  return readJson(apiClient.get('discover/genre-blocks', { searchParams: { suggest: 1 } }));
+}
+
+export function addGenreBlock(genre: string): Promise<GenreBlocksResult> {
+  return readJson(apiClient.post('discover/genre-blocks', { json: { genre } }));
+}
+
+export function removeGenreBlock(genre: string): Promise<GenreBlocksResult> {
+  return readJson(apiClient.delete('discover/genre-blocks', { searchParams: { genre } }));
+}
+
 // ── Your week (the pulse banners) ──────────────────────────────────────────
 
 /**

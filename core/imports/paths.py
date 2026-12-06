@@ -17,7 +17,8 @@ from utils.logging_config import get_logger
 # imported helper because the path builder still needs it.
 from core.imports.album_naming import resolve_album_group
 from core.imports.album_types import album_types_config, format_album_types
-from core.imports.collab_artist import collab_primary, library_has_artist, library_has_identified_artist
+from core.imports.collab_artist import collab_primary
+from core.library2.artist_lookup import credit_knowledge
 from core.imports.compilation import is_various_artists_credit, is_various_artists_name
 from core.imports.library_names import library_names, swap_credit
 from core.library.case_folding import resolve_existing_case_dir
@@ -587,7 +588,24 @@ def sanitize_filename(filename: str) -> str:
         sanitized = "_" + sanitized
     # M8: truncate by UTF-8 BYTES (filesystem limits are byte-based), never
     # splitting a code point. Plain [:200] kept 200 CJK chars = 600 bytes.
-    return _truncate_utf8_bytes(sanitized, 200)
+    return _shorten(sanitized, _NAME_MAX_BYTES)
+
+
+_NAME_MAX_BYTES = 200
+
+
+def _shorten(name: str, max_bytes: int) -> str:
+    """``name`` when it fits, else cut and given a short hash of the whole name:
+    two long names that start the same (a 12 part classical title, a remix
+    list) used to cut to one name and land on each other. the same name always
+    gets the same hash, so a re-import finds its own file. the cut never ends
+    in a space or dot (windows drops those)."""
+    if len(name.encode("utf-8")) <= max_bytes:
+        return name
+    import hashlib
+    tag = " ~" + hashlib.sha1(name.encode("utf-8")).hexdigest()[:6]
+    head = _truncate_utf8_bytes(name, max_bytes - len(tag)).rstrip(". ")
+    return (head or "_") + tag
 
 
 def sanitize_context_values(context: dict) -> dict:
@@ -886,8 +904,7 @@ def _replace_template_variables(template: str, context: dict) -> str:
         # names the primary on its own, or no list splits it at all (#2028)
         primary = collab_primary(
             _raw_album_artist, artists_list, context.get("_track_artists_list"),
-            known_names=context.get("_collab_known_names") or (),
-            library_has=library_has_artist, library_knows=library_has_identified_artist)
+            known_names=context.get("_collab_known_names") or (), **credit_knowledge())
         if primary:
             # the list's name is raw: unsanitized, a collab album went to
             # "L.A.B." and a solo one to "L.A.B" (#1954), and a "/" in it
@@ -1138,6 +1155,28 @@ def auto_disc_folder(template: str, total_discs: int, disc_number: int, disc_lab
     if total_discs <= 1 or template_uses_disc_variable(template):
         return ""
     return f"{disc_label} {disc_number}"
+
+
+def template_keeps_discs_in_one_folder(template: str) -> bool:
+    """Do all discs of an album share one folder under ``template``?
+
+    True when the disc is placed in the file name and in no folder segment, so
+    neither a "$disc" folder nor the auto "Disc N" folder splits the album.
+    Asked of the RAW template, like ``template_uses_disc_variable``.
+    """
+    parts = (template or "").replace("\\", "/").split("/")
+    return (template_uses_disc_variable(parts[-1])
+            and not any(template_uses_disc_variable(p) for p in parts[:-1]))
+
+
+def looks_like_disc_folder(folder: str, disc_label: str = "Disc") -> bool:
+    """is this a per-disc folder ("Disc 1", "CD02", the user's own disc label)?"""
+    name = os.path.basename(os.path.normpath(folder or ""))
+    match = re.match(r"^(.*?)[\s._-]*\d+$", name)
+    if not match:
+        return False
+    labels = {"disc", "disk", "cd", (disc_label or "").strip().casefold()} - {""}
+    return match.group(1).strip().casefold() in labels
 
 
 _ALBUM_QUALITY_PINS: dict = {}
@@ -1877,9 +1916,9 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
             _album_artist_name = _artist_name
 
         # Check if the release or album artist indicates a compilation
+        from core.imports.compilation import is_various_artists_name
         if (not raw_album_type or raw_album_type == "album") and (
-            str(_album_artist_name or "").strip().lower() in ("various artists", "various", "va", "v.a.")
-            or str(artist_name or "").strip().lower() in ("various artists", "various", "va", "v.a.")
+            is_various_artists_name(_album_artist_name) or is_various_artists_name(artist_name)
         ):
             raw_album_type = "compilation"
             album_type_display = "Compilation"
@@ -2011,6 +2050,12 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
         # that one folder is whichever disc landed first, so every later track
         # of a box set would be funneled into it — collapsing all discs into a
         # single disc folder and colliding same-numbered filenames.
+        # That does not hold when the template puts the disc in the FILE NAME
+        # and in no folder ("$album/$cdnum-$track - $title"): every disc then
+        # shares one folder by design, the resolver's one folder is the right
+        # one, and the disc number in the name keeps filenames apart. Skipping
+        # reuse there split the album instead — a missing track whose release
+        # carried another $year (a remaster) got a second album folder.
         # Reorganize disables reuse outright (`_no_album_folder_reuse`): its whole
         # job is to move albums OUT of the folder they currently sit in, and the
         # resolver would answer with exactly that folder — making every reorganize
@@ -2018,7 +2063,11 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
         # complaint from TheHomeGuy).
         reuse_folder = None
         _multi_disc_album = total_discs > 1 or disc_number > 1
-        if (filename_base and not _multi_disc_album
+        # only when the disc really renders: $cdnum/$disc are empty for an
+        # album that resolved to one disc, so a stray disc 2 keeps the skip.
+        _discs_share_one_folder = (
+            total_discs > 1 and template_keeps_discs_in_one_folder(album_template))
+        if (filename_base and (not _multi_disc_album or _discs_share_one_folder)
                 and raw_album_type not in ("compilation", "compile", "compilations")
                 and not context.get("_no_album_folder_reuse")):
             try:
@@ -2057,6 +2106,13 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
             except Exception as _reuse_err:
                 logger.debug("[Existing Album Folder] lookup failed: %s", _reuse_err)
                 reuse_folder = None
+        # an album started under an old per-disc layout sits in "Disc 1" with
+        # only disc 1 downloaded. that one folder is not the album's folder,
+        # so a disc 2 track must not go into it.
+        if reuse_folder and _multi_disc_album and looks_like_disc_folder(reuse_folder, disc_label):
+            logger.info("[Existing Album Folder] %s is a disc folder, not reusing it for a "
+                        "one-folder multi-disc template", reuse_folder)
+            reuse_folder = None
         if reuse_folder and filename_base:
             final_path = os.path.join(reuse_folder, filename_base + file_ext)
             _ensure_dir(reuse_folder, exist_ok=True)

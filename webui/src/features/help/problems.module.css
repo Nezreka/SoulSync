@@ -1,0 +1,183 @@
+/* Problems (problems.tsx): the cards are Health's (.find in admin.module.css);
+   this is the tabs, the meta line and the lines under a card */
+
+.tabs {
+  display: flex;
+  gap: 6px;
+  margin: 4px 0 10px;
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--fg-a70);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tab:hover {
+  border-color: var(--line-a15);
+  color: var(--text-1);
+}
+
+.tab[aria-pressed='true'] {
+  border-color: rgba(var(--accent-rgb), 0.45);
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--text-1);
+}
+
+.tab:focus-visible,
+.chip:focus-visible,
+.link:focus-visible {
+  outline: 2px solid rgba(var(--accent-rgb), 0.7);
+  outline-offset: 2px;
+}
+
+.tabCount {
+  color: var(--fg-a55);
+  font-variant-numeric: tabular-nums;
+}
+
+.msg {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 4px 0 0;
+  color: var(--fg-a55);
+  font-size: 12px;
+}
+
+.logger {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.back {
+  color: var(--warning);
+  font-weight: 600;
+}
+
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-light-ink);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.lines {
+  margin-top: 10px;
+}
+
+.linesHead {
+  margin: 0 0 8px;
+  color: var(--fg-a70);
+  font-size: 12px;
+}
+
+.linesHead:focus {
+  outline: none;
+}
+
+.lineList {
+  max-height: 360px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--line-a06);
+  border-radius: var(--radius-lg);
+  background: var(--well-a40);
+  scrollbar-width: thin;
+}
+
+.line {
+  display: grid;
+  gap: 4px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line-a05);
+  font-size: 12px;
+}
+
+.line:last-child {
+  border-bottom: 0;
+}
+
+.lineTop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  color: var(--fg-a55);
+  font-size: 11.5px;
+}
+
+.lineLevel {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.line[data-sev='error'] .lineLevel {
+  color: var(--danger);
+}
+
+.line[data-sev='warning'] .lineLevel {
+  color: var(--warning);
+}
+
+.lineMsg {
+  color: var(--fg-a80);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.chip {
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-pill);
+  background: var(--elev-a04);
+  color: var(--fg-a70);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.chip:hover {
+  border-color: rgba(var(--accent-rgb), 0.45);
+  color: var(--text-1);
+}
+
+.err {
+  max-height: 180px;
+  margin: 2px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: var(--radius-md);
+  background: var(--well-a40);
+  color: var(--fg-a70);
+  font-family: var(--font-mono);
+  font-size: 10.8px;
+  line-height: 1.55;
+  white-space: pre;
+  scrollbar-width: thin;
+}

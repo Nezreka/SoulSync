@@ -126,7 +126,8 @@ def test_measure_loudness_runs_low_priority_on_one_audio_stream(monkeypatch):
         seen["cmd"], seen["timeout"] = cmd, kw.get("timeout")
         return Done()
 
-    monkeypatch.setattr(RG.subprocess, "run", fake_run)
+    # a background measurement runs through the governor (pausable mid-file)
+    monkeypatch.setattr(RG, "_background_run", fake_run)
     monkeypatch.setattr(RG, "_low_priority_prefix", lambda: ["nice", "-n", "19"])
     got = RG.measure_loudness("/v/film.mkv", audio_stream=0, timeout=900)
     assert got == {"integrated_lufs": -23.5, "true_peak_db": -3.0, "lra": 12.0}
@@ -138,7 +139,7 @@ def test_measure_loudness_runs_low_priority_on_one_audio_stream(monkeypatch):
     class Silent(Done):
         stderr = "Summary:\n I: -70.0 LUFS\n Peak: -90.0 dBFS\n"
 
-    monkeypatch.setattr(RG.subprocess, "run", lambda cmd, **kw: Silent())
+    monkeypatch.setattr(RG, "_background_run", lambda cmd, **kw: Silent())
     with pytest.raises(RuntimeError):
         RG.measure_loudness("/v/silence.flac")
 

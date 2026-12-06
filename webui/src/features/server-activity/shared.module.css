@@ -14,7 +14,7 @@
   font-weight: 700;
   letter-spacing: 0.02em;
   line-height: 1;
-  box-shadow: inset 0 0 0 1px var(--white-a10);
+  box-shadow: inset 0 0 0 1px var(--line-a10);
 }
 
 .avatarImg {
@@ -35,11 +35,11 @@
   width: 58px;
   aspect-ratio: 2 / 3;
   overflow: hidden;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-md);
-  background: linear-gradient(160deg, var(--white-a08), var(--white-a03));
-  box-shadow: 0 6px 16px var(--black-a45);
-  color: var(--white-a30);
+  background: linear-gradient(160deg, var(--elev-a08), var(--elev-a03));
+  box-shadow: 0 6px 16px var(--shadow-a45);
+  color: var(--fg-a30);
 }
 
 .poster[data-square] {
@@ -93,10 +93,10 @@
   align-items: center;
   gap: 6px;
   padding: 3px 8px;
-  border: 1px solid var(--white-a05);
+  border: 1px solid var(--line-a05);
   border-radius: var(--radius-sm);
-  background: var(--white-a06);
-  color: var(--white-a70);
+  background: var(--elev-a06);
+  color: var(--fg-a70);
   font-size: 11px;
   font-weight: 600;
   line-height: 1.35;
@@ -131,7 +131,7 @@
 }
 
 .arrow {
-  color: var(--white-a30);
+  color: var(--fg-a30);
 }
 
 /* ── facts ── */
@@ -139,13 +139,13 @@
 .fact {
   min-width: 0;
   padding: 10px 12px;
-  border: 1px solid var(--white-a06);
+  border: 1px solid var(--line-a06);
   border-radius: var(--radius-control);
-  background: var(--white-a03);
+  background: var(--elev-a03);
 }
 
 .factLabel {
-  color: var(--white-a30);
+  color: var(--fg-a30);
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.06em;
@@ -164,7 +164,7 @@
 
 .factSub {
   margin-top: 2px;
-  color: var(--white-a45);
+  color: var(--fg-a45);
   font-size: 11.5px;
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
@@ -175,14 +175,14 @@
   margin-top: 7px;
   overflow: hidden;
   border-radius: var(--radius-xs);
-  background: var(--white-a08);
+  background: var(--elev-a08);
 }
 
 .meter i {
   display: block;
   height: 100%;
   border-radius: var(--radius-xs);
-  background: var(--white-a70);
+  background: var(--elev-a70);
   transform-origin: left center;
   transition: transform var(--dur-slowest) var(--ease-out);
 }
@@ -197,9 +197,9 @@
   justify-content: center;
   gap: 7px;
   padding: 8px 13px;
-  border: 1px solid var(--white-a09);
+  border: 1px solid var(--line-a09);
   border-radius: var(--radius-control);
-  color: var(--white-a70);
+  color: var(--fg-a70);
   cursor: pointer;
   font-size: 12.5px;
   font-weight: 600;
@@ -213,8 +213,8 @@
 }
 
 .button:hover {
-  border-color: var(--white-a15);
-  background: var(--white-a05);
+  border-color: var(--line-a15);
+  background: var(--elev-a05);
   color: var(--sa-text);
 }
 
@@ -269,7 +269,7 @@
 .button[data-tone='link'] {
   padding-right: 2px;
   border-color: transparent;
-  color: var(--white-a45);
+  color: var(--fg-a45);
 }
 
 .button[data-tone='link']:hover {
@@ -289,7 +289,7 @@
   gap: 2px;
   padding: 3px;
   border-radius: var(--radius-control);
-  background: var(--white-a05);
+  background: var(--elev-a05);
 }
 
 .segThumb {
@@ -298,8 +298,8 @@
   bottom: 3px;
   left: 0;
   border-radius: var(--radius-md);
-  background: var(--white-a10);
-  box-shadow: 0 1px 2px var(--black-a40);
+  background: var(--elev-a10);
+  box-shadow: 0 1px 2px var(--shadow-a40);
   transition:
     transform var(--dur-moderate) var(--ease-emphasized),
     width var(--dur-moderate) var(--ease-emphasized);
@@ -313,7 +313,7 @@
   align-items: center;
   padding: 6px 14px;
   border-radius: var(--radius-md);
-  color: var(--white-a45);
+  color: var(--fg-a45);
   cursor: pointer;
   font-size: 13px;
   font-weight: 600;
@@ -322,7 +322,7 @@
 }
 
 .segButton:hover {
-  color: var(--white-a70);
+  color: var(--fg-a70);
 }
 
 .segButton[data-on] {
@@ -330,12 +330,12 @@
 }
 
 .segButton[data-on]:not([data-thumb]) {
-  background: var(--white-a10);
+  background: var(--elev-a10);
 }
 
 .segCount {
   margin-left: 6px;
-  color: var(--white-a45);
+  color: var(--fg-a45);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
@@ -354,9 +354,9 @@
   gap: 7px;
   height: 34px;
   padding: 0 11px 0 12px;
-  border: 1px solid var(--white-a09);
+  border: 1px solid var(--line-a09);
   border-radius: var(--radius-control);
-  color: var(--white-a70);
+  color: var(--fg-a70);
   cursor: pointer;
   font-size: 12.5px;
   white-space: nowrap;
@@ -366,13 +366,13 @@
 }
 
 .pill:hover {
-  border-color: var(--white-a15);
-  background: var(--white-a03);
+  border-color: var(--line-a15);
+  background: var(--elev-a03);
 }
 
 .pill[data-set] {
-  border-color: var(--white-a18);
-  background: var(--white-a05);
+  border-color: var(--line-a18);
+  background: var(--elev-a05);
   color: var(--sa-text);
 }
 
@@ -383,7 +383,7 @@
 }
 
 .pillChevron {
-  color: var(--white-a30);
+  color: var(--fg-a30);
 }
 
 .menuList {
@@ -395,11 +395,11 @@
   max-height: 320px;
   padding: 5px;
   overflow-y: auto;
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   border-radius: var(--radius-lg);
   outline: none;
   background: var(--sa-card-raised);
-  box-shadow: 0 18px 48px var(--black-a60);
+  box-shadow: 0 18px 48px var(--shadow-a60);
   animation: menuIn var(--dur-quick) var(--ease-out);
 }
 
@@ -414,13 +414,13 @@
   gap: 9px;
   padding: 8px 10px;
   border-radius: var(--radius-md);
-  color: var(--white-a70);
+  color: var(--fg-a70);
   cursor: pointer;
   font-size: 13px;
 }
 
 .menuItem[data-active] {
-  background: var(--white-a07);
+  background: var(--elev-a07);
   color: var(--sa-text);
 }
 
@@ -438,7 +438,7 @@
 }
 
 .menuHint {
-  color: var(--white-a30);
+  color: var(--fg-a30);
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
 }
@@ -467,10 +467,10 @@
   width: 52px;
   height: 52px;
   margin-bottom: 16px;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-circle);
-  background: radial-gradient(circle at 50% 30%, var(--white-a08), var(--white-a02));
-  color: var(--white-a50);
+  background: radial-gradient(circle at 50% 30%, var(--elev-a08), var(--elev-a02));
+  color: var(--fg-a50);
 }
 
 .emptyIcon[data-tone='warn'] {
@@ -487,7 +487,7 @@
 .emptyText {
   max-width: 340px;
   margin-top: 6px;
-  color: var(--white-a45);
+  color: var(--fg-a45);
   font-size: 12.5px;
   line-height: 1.55;
 }
@@ -502,9 +502,9 @@
   display: block;
   border-radius: var(--radius-sm);
   background:
-    linear-gradient(90deg, transparent 0%, var(--white-a05) 50%, transparent 100%) 0 0 / 200% 100%
+    linear-gradient(90deg, transparent 0%, var(--elev-a05) 50%, transparent 100%) 0 0 / 200% 100%
       no-repeat,
-    var(--white-a05);
+    var(--elev-a05);
   animation: skelSweep 1.6s var(--ease-standard) infinite;
 }
 

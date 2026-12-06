@@ -7,9 +7,9 @@ flow (request_link, then link_status until the person approves on
 acoustid.org) and the lookup call that sends both.
 
 the application key is soulsync's own, registered once by the maintainer, so
-nobody has to register an application of their own any more. until it is
-filled in, an ``ACOUSTID_APP_KEY`` env var or the old per-install
-"application API key" setting stands in, so nothing breaks today.
+nobody has to register an application of their own any more. an
+``ACOUSTID_APP_KEY`` env var or the install's own "application API key"
+setting still wins over it, as acoustid's rate limit is per application key.
 
 no network or config work happens at import.
 """
@@ -53,13 +53,19 @@ NEEDS_LINK_MESSAGE = ("AcoustID needs your account linked: Settings, Connections
 LINK_PENDING_MESSAGE = ("AcoustID has not approved your linked account yet: finish linking in "
                         "Settings, Connections, AcoustID.")
 
-# a link is bound to the application key that asked for it, so linking waits
-# for soulsync's own key: one made with an install's own key would stop
-# working the day the built-in key takes over
+# linking needs some application key to ask with. soulsync ships one, so this
+# only shows on a build with it blanked and no key of its own
 LINK_UNAVAILABLE_MESSAGE = ("Linking with one click arrives in a coming update; paste your key "
                             "from acoustid.org for now.")
 
 LINK_STATES = ('pending', 'approved', 'declined', 'expired', 'revoked', 'unknown')
+
+# a linked key only works with the application key that asked for it (#2411)
+LINK_SHARED_KEY_MESSAGE = ("Your AcoustID account was linked before your own application key was "
+                           "saved, so lookups still share SoulSync's key. Link again to use yours.")
+LINK_APP_GONE_MESSAGE = ("Your AcoustID account was linked with an application key that is no "
+                         "longer set. Link again.")
+
 # the key is dead in these states: acoustid says discard it
 DISCARD_STATES = ('declined', 'expired', 'revoked', 'unknown')
 
@@ -89,16 +95,52 @@ def has_builtin_app_key() -> bool:
     return bool(builtin_app_key())
 
 
-def app_key(cfg=None) -> str:
-    """the application key every call sends as ``client``: soulsync's own,
-    else the application key this install registered itself."""
-    own = builtin_app_key()
-    if own:
-        return own
+def _app_keys(cfg=None) -> Tuple[Any, str, str, str]:
+    """(cfg or None, env key, the install's own key, soulsync's built in key)"""
+    env = _str(os.environ.get(APP_KEY_ENV))
     try:
-        return _str(_cfg(cfg).get(APP_KEY_SETTING, ''))
-    except Exception:  # noqa: BLE001 - no config means no key
-        return ''
+        cfg = _cfg(cfg)
+        own = _str(cfg.get(APP_KEY_SETTING, ''))
+    except Exception:  # noqa: BLE001 - no config means no key of its own
+        cfg, own = None, ''
+    return cfg, env, own, _str(SOULSYNC_ACOUSTID_APP_KEY)
+
+
+def preferred_app_key(cfg=None) -> str:
+    """the env var, else the install's own key, else soulsync's. what a new
+    link is made with, and what lookups send when no link pins a key."""
+    _, env, own, builtin = _app_keys(cfg)
+    return env or own or builtin
+
+
+def _linked_app_tag(cfg) -> str:
+    """the tag of the application key the stored user key was linked with,
+    or '' when the user key wasn't linked here (pasted, or none)"""
+    rec = _link(cfg)
+    user = user_key(cfg)
+    if user and rec.get('app_tag') and rec.get('key_tag') == key_tag(user):
+        return rec['app_tag']
+    return ''
+
+
+def app_key(cfg=None) -> str:
+    """the application key every call sends as ``client``.
+
+    the env var first, then the application key this install registered
+    itself, then soulsync's own. acoustid rate limits each application key
+    across everyone using it, so an install's own key gets its own budget
+    instead of sharing soulsync's (#2390). a user key from one click linking
+    is bound to the application key that asked for it, so while that link
+    holds, lookups send that key. links are made with the preferred key
+    (#2411), so that is the own key whenever one was set before linking."""
+    cfg, env, own, builtin = _app_keys(cfg)
+    if cfg is not None:
+        tag = _linked_app_tag(cfg)
+        if tag:
+            for key in (env, own, builtin):
+                if key and key_tag(key) == tag:
+                    return key
+    return env or own or builtin
 
 
 def user_key(cfg=None) -> str:
@@ -210,9 +252,11 @@ def request_link(cfg=None, device: str = '', return_url: str = '') -> Dict[str, 
     """start linking: acoustid hands back a user key (stored at once, it works
     once the person approves), a short code and a url to show them."""
     cfg = _cfg(cfg)
-    if not has_builtin_app_key():
+    # the link is made with the key lookups prefer, so an install's own key
+    # gets the link too, not soulsync's shared one (#2411)
+    app = preferred_app_key(cfg)
+    if not app:
         return {'ok': False, 'unavailable': True, 'error': LINK_UNAVAILABLE_MESSAGE}
-    app = builtin_app_key()
     params: Dict[str, Any] = {}
     device = _str(device)[:100]
     if device:
@@ -223,6 +267,14 @@ def request_link(cfg=None, device: str = '', return_url: str = '') -> Dict[str, 
             return {'ok': False, 'error': 'return_url must be an http or https address'}
         params['return_url'] = return_url
     data = _call('POST', 'user/request_link', params, app)
+    builtin = builtin_app_key()
+    if data.get('status') != 'ok' and error_of(data)[0] and builtin and app != builtin:
+        # acoustid turned the own key away (not a network blip): link with
+        # soulsync's key instead, the card then says the link shares it
+        logger.warning("AcoustID refused a link with this install's own application key "
+                       "(code %s), linking with SoulSync's", error_of(data)[0])
+        app = builtin
+        data = _call('POST', 'user/request_link', params, app)
     if data.get('status') != 'ok':
         code, message = error_of(data)
         logger.warning("AcoustID request_link failed (code %s): %s", code, message)
@@ -309,6 +361,23 @@ def unlink(cfg=None) -> None:
     _save_link(cfg, {})
 
 
+def link_app_key(cfg=None) -> str:
+    """which application key a linked user key is bound to, for the card:
+    '' (not linked here), 'preferred' (the key lookups would pick anyway),
+    'shared' (soulsync's key, while an own key is set: linked before it was
+    saved) or 'missing' (that key is gone, so the link no longer works)."""
+    cfg, env, own, builtin = _app_keys(cfg)
+    tag = _linked_app_tag(cfg) if cfg is not None else ''
+    if not tag:
+        return ''
+    preferred = env or own or builtin
+    if key_tag(preferred) == tag:
+        return 'preferred'
+    if any(k and key_tag(k) == tag for k in (env, own, builtin)):
+        return 'shared'
+    return 'missing'
+
+
 def status(cfg=None, today: Optional[date] = None) -> Dict[str, Any]:
     """what the settings card shows. never carries a key."""
     cfg = _cfg(cfg)
@@ -322,13 +391,19 @@ def status(cfg=None, today: Optional[date] = None) -> Dict[str, Any]:
         source = 'linked'
     else:
         source = ''
+    link_app = link_app_key(cfg) if linked_here else ''
     needs = missing_user_key(cfg, today)
     if needs:
         message = NEEDS_LINK_MESSAGE
     elif key and state == 'pending':
         message = LINK_PENDING_MESSAGE
+    elif state == 'approved' and link_app == 'missing':
+        message = LINK_APP_GONE_MESSAGE
+    elif state == 'approved' and link_app == 'shared':
+        message = LINK_SHARED_KEY_MESSAGE
     else:
         message = ''
+    can_link = bool(preferred_app_key(cfg))
     return {
         'has_user_key': bool(key),
         'source': source,
@@ -338,8 +413,9 @@ def status(cfg=None, today: Optional[date] = None) -> Dict[str, Any]:
         'expires': rec.get('expires', '') if state == 'pending' else '',
         'has_app_key': bool(app_key(cfg)),
         'builtin_app_key': has_builtin_app_key(),
-        'can_link': has_builtin_app_key(),
-        'link_unavailable_message': '' if has_builtin_app_key() else LINK_UNAVAILABLE_MESSAGE,
+        'can_link': can_link,
+        'link_unavailable_message': '' if can_link else LINK_UNAVAILABLE_MESSAGE,
+        'link_app': link_app,
         'required_from': USER_KEY_REQUIRED_FROM.isoformat(),
         'required_now': user_key_required(today),
         'needs_link': needs,

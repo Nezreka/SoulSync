@@ -42,6 +42,8 @@ export interface PlayItem {
   /** a song's place on its album, when the page knows (smart levelling checks album order) */
   trackNumber?: number | null;
   discNumber?: number | null;
+  /** the playlist it was started from: one set to "don't count plays" keeps it out of history */
+  playlistId?: number;
 }
 
 export const MEDIA_KIND: Record<ItemType, MediaKind> = {

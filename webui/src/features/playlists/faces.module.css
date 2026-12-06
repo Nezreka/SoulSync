@@ -1,0 +1,43 @@
+.face {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  overflow: hidden;
+  border-radius: var(--radius-circle);
+  background: var(--elev-a20);
+  color: var(--text-1);
+  font-weight: 700;
+  line-height: 1;
+  box-shadow: 0 0 0 2px var(--bg-raised);
+  user-select: none;
+}
+
+.img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.stack {
+  display: inline-flex;
+  align-items: center;
+}
+
+.stack > * + * {
+  margin-left: -6px;
+}
+
+.more {
+  display: inline-grid;
+  place-items: center;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--elev-a10);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 700;
+  box-shadow: 0 0 0 2px var(--bg-raised);
+}

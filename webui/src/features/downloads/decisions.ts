@@ -26,6 +26,7 @@ export const DECISION_LABELS: Record<string, string> = {
   peer_queue: 'busy peer',
   quarantined: 'failed before',
   too_large: 'too large',
+  too_small: 'too small for lossless',
   blacklisted: 'blacklisted',
   duplicate: 'duplicate',
   unexplained: 'rejected',

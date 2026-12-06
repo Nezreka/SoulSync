@@ -58,6 +58,26 @@ def _height(resolution) -> int | None:
     return int(digits) if digits.isdigit() else None
 
 
+def admit(kind: str, item_id: str) -> None:
+    """the title's own checks (it exists, its rating is within this
+    profile's cap), without looking for its files. raises Refused"""
+    from api.video import get_video_db
+    from api.video.kids import kind_allows, video_cap
+    try:
+        ident = int(item_id)
+    except ValueError:
+        raise Refused(400, "bad_id", "That isn't a library id.") from None
+    conn = get_video_db()._get_connection()
+    try:
+        title = _title(conn, kind, ident)
+    finally:
+        conn.close()
+    if not title:
+        raise Refused(404, "not_found", "That isn't in your library.")
+    if not kind_allows(video_cap(), "movie" if kind == "movie" else "show", title["rating"]):
+        raise Refused(403, "restricted", "That isn't available on this profile.")
+
+
 def locate(kind: str, item_id: str, part: Any = None) -> Source:
     from api.video import get_video_db
     from api.video.kids import kind_allows, video_cap

@@ -28,6 +28,7 @@ import { moveNav } from '../-lib/nav-order';
 import { HomeSourcesPanel } from './home-sources';
 import { styles as k } from './kit';
 import { NAV, NAV_GROUPS } from './sections';
+import { SetupExtras } from './setup-extras';
 import s from './setup.module.css';
 import { inPlayer } from './trailer';
 
@@ -112,6 +113,7 @@ const STEPS = [
   { label: 'Movies', group: 'Libraries' },
   { label: 'TV', group: 'Libraries' },
   { label: 'Home videos', group: 'Libraries' },
+  { label: 'Extras', group: '' },
   { label: 'Who sees what', group: '' },
   { label: 'Sidebar', group: '' },
   { label: 'Done', group: '' },
@@ -981,7 +983,9 @@ function PlayerSetup({ data, firstTime }: { data: SetupPayload; firstTime: boole
             </div>
           ) : null}
 
-          {step === 4 ? (
+          {step === setupStep('Extras') ? <SetupExtras /> : null}
+
+          {step === setupStep('Who sees what') ? (
             <div className={s.body}>
               <div className={s.eyebrow}>People</div>
               <h1 className={s.title}>Who sees what</h1>
@@ -1044,7 +1048,7 @@ function PlayerSetup({ data, firstTime }: { data: SetupPayload; firstTime: boole
             </div>
           ) : null}
 
-          {step === 5 ? (
+          {step === setupStep('Sidebar') ? (
             <div className={s.body}>
               <div className={s.eyebrow}>Sidebar</div>
               <h1 className={s.title}>Arrange the sidebar</h1>

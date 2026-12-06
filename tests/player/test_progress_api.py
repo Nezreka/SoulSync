@@ -286,16 +286,16 @@ def test_every_player_route_declares_its_access():
            or "/commercials" in r.rule or "/issues" in r.rule or "/notifications" in r.rule]
     music = [r for r in rules if r.rule.endswith("/music-channels") or r.rule.endswith("/music/listening")]
     discover = [r for r in rules if "/discover-playlists" in r.rule]
-    playlists = [r for r in rules if r not in discover and ("/playlists" in r.rule or r.rule.endswith("/top") or r.rule.endswith("/request-track"))]
+    playlists = [r for r in rules if r not in discover and ("/playlists" in r.rule or r.rule.endswith("/top") or "/music/radio/" in r.rule or r.rule.endswith("/music/adventure") or r.rule.endswith("/request-track"))]
     library = [r for r in rules if r not in own and r not in music and r not in playlists and r not in discover]
-    assert len(own) == 70 and len(library) == 14 and len(music) == 2 and len(playlists) == 4
+    assert len(own) == 70 and len(library) == 15 and len(music) == 2 and len(playlists) == 6
     # soulsync's discovery playlists: the manager's discover gate, the same as its discover page
     assert len(discover) == 3
     for rule in discover:
         assert declared_access(app.view_functions[rule.endpoint]) == ("perm", "music.discover"), rule.rule
     for rule in music:
         assert declared_access(app.view_functions[rule.endpoint]) == ("perm", "music.library"), rule.rule
-    # playlists and an artist's top songs: the music side's own gate
+    # playlists, an artist's top songs and radio from a song: the music side's own gate
     for rule in playlists:
         assert declared_access(app.view_functions[rule.endpoint]) == ("perm", "music.access"), rule.rule
     # your own rows: self only

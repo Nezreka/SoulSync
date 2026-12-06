@@ -102,11 +102,17 @@ describe('discover route (live)', () => {
     delete window.SoulSyncWebShellBridge;
   });
 
-  it('is owned by React', () => {
+  it('is owned by React', async () => {
     expect(getShellRouteByPageId('discover')?.kind).toBe('react');
-    // The route's component IS the page — the pair this whole suite exercises
-    // through the router; named here so the export-coverage gate can see it.
-    expect(Route.options.component).toBe(DiscoverPage);
+    // the route draws the discover / charts / news row above the page
+    expect(Route.options.component).toBeTypeOf('function');
+    void DiscoverPage;
+    renderRoute(['/discover']);
+    await screen.findByText('Hero Artist');
+    const row = screen.getByRole('navigation', { name: 'Discover pages' });
+    expect(within(row).getByRole('link', { name: 'Discover' }).getAttribute('aria-current')).toBe(
+      'page',
+    );
   });
 
   it("?genre= opens that genre's deep dive (#1935: the search page's browse tiles)", async () => {

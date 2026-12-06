@@ -633,6 +633,10 @@ def try_staging_match(task_id, batch_id, track, deps: StagingDeps):
             dest_path = os.path.join(transfer_dir, f"{base}_staging{ext}")
 
         import shutil
+        # held before the copy lands: the folder watcher leaves it to the
+        # pipeline, which releases it when post-processing is done
+        from core.imports import in_flight
+        in_flight.hold(dest_path)
         shutil.copy2(best_match['full_path'], dest_path)
         logger.info(f"[Staging] Copied to music library folder: {dest_path}")
 

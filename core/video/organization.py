@@ -14,6 +14,8 @@ Settings (persisted as JSON in video.db ``video_settings['organization']``):
   - ``replace_existing``    : upgrade-replace a worse copy already in the library
   - ``transfer_mode``       : 'copy' (reclaim source unless torrent) | 'move'
   - ``carry_subtitles``     : bring sibling .srt/.ass alongside the video
+  - ``torrent_hardlinks``   : a seeding torrent's file goes into the library as a
+                              hardlink (no second copy on disk), a copy when it can't
 
 Template tokens
   Movies:   $title $titlefirst $year $quality $resolution $source $codec $edition
@@ -69,6 +71,9 @@ DEFAULTS = {
     "replace_existing": True,
     "transfer_mode": "copy",
     "carry_subtitles": True,
+    # radarr's "use hardlinks instead of copy": a torrent keeps seeding the
+    # same file the library plays, so it doesn't take the disk twice
+    "torrent_hardlinks": True,
     "save_artwork": True,    # nfo + artwork sidecars on by default (cheap, local) — best-in-class
     "write_nfo": True,
     "download_subtitles": True,    # on by default for new imports: fetches from the subtitle providers (external, rate-limited)
@@ -153,7 +158,7 @@ def normalize(raw: Any) -> dict:
     sb = str(raw.get("youtube_sponsorblock") or "").strip().lower()
     if sb in ("off", "mark", "remove"):
         d["youtube_sponsorblock"] = sb
-    for key in ("verify_with_ffprobe", "replace_existing", "carry_subtitles",
+    for key in ("verify_with_ffprobe", "replace_existing", "carry_subtitles", "torrent_hardlinks",
                 "save_artwork", "write_nfo", "download_subtitles", "recycle_deletes",
                 "youtube_embed_subs"):
         if key in raw:

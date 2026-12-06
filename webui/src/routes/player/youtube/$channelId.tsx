@@ -1,10 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 
+import { resumeFrom } from '../-engine/resume';
 import { clockDuration, compactCount, plainText } from '../-lib/format';
 import { remoteImage, youtubeThumb } from '../-lib/images';
+import { youtubeItems } from '../-lib/play-items';
 import { ytVideoCard } from '../-lib/rails';
-import { youtubeChannelQuery } from '../-player.api';
+import { progressLookupQuery, youtubeChannelQuery } from '../-player.api';
 import { DetailLayout, InfoPanel, Section } from '../-ui/detail';
 import {
   Badge,
@@ -13,23 +15,32 @@ import {
   Empty,
   Hero,
   PlayButton,
+  ResumePlay,
   Tabs,
   useViewMode,
   ViewToggle,
   styles as s,
 } from '../-ui/kit';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
-import { getEngine } from '../-ui/playback/use-player';
+import { getEngine, playItems } from '../-ui/playback/use-player';
 import { openVideoFrom, useYoutubePlay } from '../-ui/playback/youtube';
 import { useSections } from '../-ui/sections';
 import { Facts } from '../-ui/video-facts';
-import { useYoutubeWatchlistActions } from '../-ui/watchlist';
+import {
+  MarkChannelButton,
+  channelMarkWords,
+  useChannelWatchedConfirm,
+  useYoutubeCardActions,
+} from '../-ui/youtube-watched';
 
-type ChannelTab = 'all' | 'downloaded' | 'embed';
+type ChannelTab = 'all' | 'unwatched' | 'downloaded' | 'embed';
 
 export const Route = createFileRoute('/player/youtube/$channelId')({
   validateSearch: (search: Record<string, unknown>): { show?: ChannelTab; video?: string } => ({
-    ...(search.show === 'downloaded' || search.show === 'embed' || search.show === 'all'
+    ...(search.show === 'downloaded' ||
+    search.show === 'embed' ||
+    search.show === 'unwatched' ||
+    search.show === 'all'
       ? { show: search.show }
       : {}),
     // a recently added video: the channel opens on it
@@ -40,13 +51,19 @@ export const Route = createFileRoute('/player/youtube/$channelId')({
 
 function ChannelPage() {
   const sections = useSections();
-  const ytActions = useYoutubeWatchlistActions();
+  const ytActions = useYoutubeCardActions();
+  const [askMarkChannel, markChannelSheet] = useChannelWatchedConfirm();
   const [playYoutube, youtubeDialog] = useYoutubePlay();
   const [view, setView] = useViewMode('channel');
   const { channelId } = Route.useParams();
   const { show = 'all', video } = Route.useSearch();
   const navigate = useNavigate({ from: '/player/youtube/$channelId' });
   const data = useQuery({ ...youtubeChannelQuery(channelId), enabled: sections.video });
+  // the video the page opens on: where you got to in it
+  const saved = useQuery({
+    ...progressLookupQuery('youtube', video ? [video] : []),
+    enabled: sections.video && !!video,
+  });
 
   if (!sections.video) return <NotPartOfProfile what="YouTube" single />;
   if (data.isLoading)
@@ -55,12 +72,24 @@ function ChannelPage() {
 
   const { channel, videos } = data.data;
   const downloaded = videos.filter((v) => v.downloaded);
+  const unwatched = videos.filter((v) => !v.watched);
   const shown =
     show === 'downloaded'
       ? downloaded
       : show === 'embed'
         ? videos.filter((v) => !v.downloaded)
-        : videos;
+        : show === 'unwatched'
+          ? unwatched
+          : videos;
+  // the whole channel, the way a show's "mark watched" is: it asks first
+  const marks = channelMarkWords(unwatched.length, videos.length);
+  const markChannel = () =>
+    askMarkChannel({
+      id: channel.id,
+      title: channel.title,
+      unwatched: unwatched.length,
+      total: videos.length,
+    });
   const about = plainText(channel.description);
   const latest = videos.filter((v) => v.published_at).slice(0, 16);
   // newest first: what "play newest" starts and plays on through
@@ -98,13 +127,20 @@ function ChannelPage() {
           overview={null}
           actions={
             <>
-              <PlayButton label="Play" onPlay={() => playYoutube([focus])} why="" />
+              <ResumePlay
+                at={focus.downloaded ? resumeFrom(saved.data?.[focus.id]) : null}
+                onPlay={(from) => playYoutube([focus], 0, from ? { from } : undefined)}
+                why=""
+              />
               <PlayButton
                 label="Play newest"
                 primary={false}
                 onPlay={newest.length ? () => playYoutube(newest) : undefined}
                 why="This channel has no videos yet."
               />
+              {videos.length ? (
+                <MarkChannelButton label={marks.label} onClick={markChannel} />
+              ) : null}
             </>
           }
         />
@@ -122,6 +158,13 @@ function ChannelPage() {
                 <span>{compactCount(channel.subscribers)} subscribers</span>
               ) : null}
               <span>{videos.length.toLocaleString()} videos</span>
+              {videos.length ? (
+                <span>
+                  {unwatched.length
+                    ? `${unwatched.length.toLocaleString()} unwatched`
+                    : 'All watched'}
+                </span>
+              ) : null}
               {downloaded.length ? (
                 <span>{downloaded.length.toLocaleString()} downloaded</span>
               ) : null}
@@ -148,13 +191,17 @@ function ChannelPage() {
                 onPlay={
                   newest.some((v) => v.downloaded)
                     ? () => {
-                        playYoutube(newest.filter((v) => v.downloaded));
+                        // a queue you asked for: it plays as picked
+                        playItems(youtubeItems(newest));
                         getEngine().toggleShuffle();
                       }
                     : undefined
                 }
                 why="Shuffle plays your downloaded videos, and none are downloaded yet."
               />
+              {videos.length ? (
+                <MarkChannelButton label={marks.label} onClick={markChannel} />
+              ) : null}
             </>
           }
         />
@@ -191,6 +238,7 @@ function ChannelPage() {
                     value={show}
                     options={[
                       { value: 'all', label: `All ${videos.length}` },
+                      { value: 'unwatched', label: `Unwatched ${unwatched.length}` },
                       { value: 'downloaded', label: `Downloaded ${downloaded.length}` },
                       { value: 'embed', label: `Embed ${videos.length - downloaded.length}` },
                     ]}
@@ -211,12 +259,16 @@ function ChannelPage() {
                     title={
                       show === 'downloaded'
                         ? 'Nothing downloaded from this channel'
-                        : 'No videos here'
+                        : show === 'unwatched'
+                          ? 'All watched'
+                          : 'No videos here'
                     }
                   >
                     {show === 'downloaded'
                       ? 'Downloads you make from this channel in SoulSync show up here.'
-                      : 'SoulSync hasn’t listed this channel’s videos yet.'}
+                      : show === 'unwatched'
+                        ? 'You’ve watched everything SoulSync lists from this channel.'
+                        : 'SoulSync hasn’t listed this channel’s videos yet.'}
                   </Empty>
                 )}
               </div>
@@ -241,6 +293,7 @@ function ChannelPage() {
         }
       />
       {youtubeDialog}
+      {markChannelSheet}
     </>
   );
 }

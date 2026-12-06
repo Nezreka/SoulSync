@@ -215,6 +215,12 @@ export const WatchlistIcon = () => (
   </Icon>
 );
 
+export const StarIcon = () => (
+  <Icon>
+    <path d="M12 3.2l2.7 5.6 6.1.8-4.5 4.2 1.2 6.1L12 17l-5.5 2.9 1.2-6.1-4.5-4.2 6.1-.8z" />
+  </Icon>
+);
+
 export const PlaylistIcon = () => (
   <Icon>
     <path d="M3 6h12M3 11h12M3 16h7" />

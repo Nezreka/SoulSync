@@ -456,6 +456,23 @@ CREATE TABLE IF NOT EXISTS video_file_loudness (
 );
 CREATE INDEX IF NOT EXISTS idx_video_file_loudness_size ON video_file_loudness(size_bytes);
 
+-- video preview thumbnails (v84, core/video/preview_thumbs.py): the pictures
+-- above the seek bar, made in the background. keyed like the loudness, by
+-- file name + size, so a server scan that rewrites media_files keeps them.
+-- location: 'beside' (a .trickplay folder next to the video) or 'data' (the
+-- fallback folder); status: done | failed | skipped (no room, said in error)
+CREATE TABLE IF NOT EXISTS video_preview_thumbs (
+    file_name   TEXT NOT NULL,
+    size_bytes  INTEGER NOT NULL,
+    status      TEXT NOT NULL,
+    location    TEXT,
+    bytes       INTEGER NOT NULL DEFAULT 0,
+    attempts    INTEGER NOT NULL DEFAULT 0,
+    error       TEXT,
+    updated_at  REAL NOT NULL,
+    PRIMARY KEY (file_name, size_bytes)
+);
+
 CREATE TABLE IF NOT EXISTS video_file_probes (
     file_name          TEXT NOT NULL,
     size_bytes         INTEGER NOT NULL,
@@ -892,6 +909,8 @@ CREATE TABLE IF NOT EXISTS collection_definitions (
     window_start     TEXT,                            -- seasonal window 'MM-DD' (with window_end):
     window_end       TEXT,                            --   in-window syncs; out-of-window removes ours
     collection_mode  TEXT,                            -- Plex library behavior: default|hide|hideItems|showItems (NULL = leave alone)
+    show_on_home     INTEGER,                         -- its own row on the player home (NULL = the default, core/player/collections.placement)
+    show_in_guide    INTEGER,                         -- a live channel in the tv guide (NULL = the default)
     created_at       TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at       TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -920,6 +939,21 @@ CREATE TABLE IF NOT EXISTS collection_sync (
     members_sig    TEXT,                             -- signature of resolved members + settings
     member_count   INTEGER NOT NULL DEFAULT 0,
     synced_at      TEXT
+);
+
+-- what each collection holds in the library, resolved ahead of time for the
+-- player. home used to resolve 400 collections on the request (list ones fetch
+-- a remote chart) inside a 12s budget, so only the first few ever made it.
+-- the nightly sync and a background refresh write here, the player only reads.
+CREATE TABLE IF NOT EXISTS collection_members (
+    definition_id  INTEGER PRIMARY KEY REFERENCES collection_definitions(id) ON DELETE CASCADE,
+    media_type     TEXT NOT NULL DEFAULT 'movie',
+    member_ids     TEXT NOT NULL DEFAULT '[]',       -- library ids (movies.id / shows.id), resolve order
+    missing        INTEGER NOT NULL DEFAULT 0,       -- list members not in the library
+    def_updated_at TEXT,                             -- the definition's updated_at this was resolved from
+    library_sig    TEXT,                             -- the library's shape when resolved (smart ones redo on change)
+    error          TEXT,                             -- last resolve error (the members kept are the last good ones)
+    resolved_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 -- ── Library Maintenance: jobs & findings (mirrors the music repair standard) ──
@@ -996,11 +1030,33 @@ CREATE TABLE IF NOT EXISTS video_requests (
     resolved_at    TIMESTAMP,
     created_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     available_at   TEXT,                           -- when the approved title reached the library
-    quality_profile_id INTEGER                     -- asked-for quality profile (NULL = default)
+    quality_profile_id INTEGER,                    -- asked-for quality profile (NULL = default)
+    acquisition    TEXT,                           -- auto | manual (#2199)
+    source         TEXT DEFAULT 'soulsync',        -- soulsync | seerr (#2416)
+    requested_seasons TEXT,                        -- JSON list of specific seasons asked for, NULL = monitor policy (#2416)
+    target_library_id INTEGER,                     -- target video library id when known (#2416)
+    target_library_name TEXT,                      -- target library name snapshot (#2416)
+    approved_by_name TEXT,                         -- display name of approver/decliner (#2416)
+    modified_by    INTEGER,                        -- profile_id of last modifier (#2416)
+    modified_by_name TEXT,                         -- display name of last modifier (#2416)
+    modified_at    TIMESTAMP                       -- when the request was last modified (#2416)
 );
 CREATE INDEX IF NOT EXISTS idx_vreq_profile ON video_requests(profile_id);
 CREATE INDEX IF NOT EXISTS idx_vreq_status  ON video_requests(status);
 CREATE INDEX IF NOT EXISTS idx_vreq_title   ON video_requests(kind, tmdb_id);
+
+-- significant lifecycle events per request for expandable request history (#2416)
+CREATE TABLE IF NOT EXISTS video_request_events (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    request_id  INTEGER NOT NULL,
+    event_type  TEXT NOT NULL,                     -- submitted | approved | declined | modified | download_started | available
+    actor_id    INTEGER,
+    actor_name  TEXT,
+    source      TEXT,                              -- soulsync | seerr | system
+    details     TEXT,
+    created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_vreq_events_req ON video_request_events(request_id);
 
 -- a seerr request soulsync handled (#2324): seerr's webhook sends each request
 -- once per event, and soulsync answers each seerr request id once. what it

@@ -111,7 +111,7 @@ def title_allowed_for(profile_id: int, item_type: str, item_id: str) -> bool:
     need = NOTE_PERMISSIONS.get(item_type) or KIND_PERMISSIONS.get(item_type, ())
     if not need or not any(can(ctx, p) for p in need):
         return False
-    if item_type not in ("movie", "show", "episode"):
+    if item_type not in ("movie", "show", "episode", "season"):
         return True
     try:
         from api.video import get_video_db
@@ -120,9 +120,10 @@ def title_allowed_for(profile_id: int, item_type: str, item_id: str) -> bool:
         if cap is None:
             return True
         db = get_video_db()
-        if item_type == "episode":
+        if item_type in ("episode", "season"):
+            table = "episodes" if item_type == "episode" else "seasons"
             with db._get_connection() as conn:
-                row = conn.execute("SELECT show_id FROM episodes WHERE id = ?", (int(item_id),)).fetchone()
+                row = conn.execute(f"SELECT show_id FROM {table} WHERE id = ?", (int(item_id),)).fetchone()  # noqa: S608
             return bool(row) and library_title_allowed(db, "show", int(row[0]), cap)
         return library_title_allowed(db, item_type, int(item_id), cap)
     except Exception:  # noqa: BLE001 - can't tell: no
@@ -158,7 +159,8 @@ def social_home():
     guest = _guest(pid)
     out = social.catalogue()
     out.update({"success": True, "enabled": not guest, "capped": (not guest) and _capped(),
-                "prefs": social.get_prefs(_db(), pid) if not guest else {"see": "off", "tell_sender": False}})
+                "prefs": social.get_prefs(_db(), pid) if not guest else {"see": "off", "tell_sender": False,
+                                                                      "rate_prompt": False}})
     if not guest:
         try:
             out["unseen"] = sum(1 for s in social.inbox(_db(), pid) if not s["seen"])
@@ -257,7 +259,13 @@ def social_react_note(note_id):
     if got is None:
         return _gone()
     author = got.pop("author")
-    if got["added"] and author != pid:
+    if got["added"] and author != pid and notes.review_flag_of(db, note_id) == notes.REVIEW_BODY:
+        # the words of a review: the author hears it about their review
+        from api.player_reviews import notify_review_reaction, review_by_note
+        r = review_by_note(note_id)
+        if r:
+            notify_review_reaction(r, pid, got["emoji"])
+    elif got["added"] and author != pid:
         me = _who(pid).get("name") or "Someone"
         char = dict((r[0], r[2]) for r in social.REACTIONS).get(got["emoji"], "")
         _notify(author, "comment_reply", f"{me} reacted {char} to your comment", _clip(row[5], 120),
@@ -285,6 +293,18 @@ def _title_link(item_type: str, item_id: str) -> str:
                 return f"/player/tv/{int(row[0])}/episode/{int(item_id)}"
         if item_type == "album":
             return f"/player/music/album/{int(item_id)}"
+        if item_type == "youtube":
+            # its channel, on that video. the youtube home was a dead end
+            from api.video import get_video_db
+            from core.player import youtube
+            conn = get_video_db()._get_connection()
+            try:
+                channel = youtube.channel_ids(conn, [item_id]).get(str(item_id))
+            finally:
+                conn.close()
+            href = youtube.video_href(str(item_id), channel)
+            if href:
+                return href
     except Exception as e:  # noqa: BLE001
         logger.debug("social: no title link for %s %s: %s", item_type, item_id, e)
     return "/player"
@@ -294,6 +314,13 @@ def notify_reply(parent_row, reply: Dict[str, Any], replier: int) -> None:
     """a reply tells the comment's author (not themselves)"""
     author = int(parent_row[1])
     if author == int(replier):
+        return
+    if notes.review_flag_of(_db(), parent_row[0]) == notes.REVIEW_BODY:
+        # a reply on a review that came through the comments route
+        from api.player_reviews import notify_review_reply, review_by_note
+        r = review_by_note(parent_row[0])
+        if r:
+            notify_review_reply(r, reply, replier)
         return
     me = _who(replier).get("name") or "Someone"
     _notify(author, "comment_reply", f"{me} replied to your comment", _clip(reply.get("body"), 200),

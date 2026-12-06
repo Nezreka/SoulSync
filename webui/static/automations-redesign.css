@@ -17,18 +17,18 @@
 #automations-stats, .automations-stats {
     display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
     padding: 14px 18px; margin-bottom: 18px;
-    background: linear-gradient(180deg, rgba(255,255,255,0.045), var(--white-a02));
-    border: 1px solid var(--white-a07);
+    background: linear-gradient(180deg, var(--elev-a045), var(--elev-a02));
+    border: 1px solid var(--line-a07);
     border-radius: var(--radius-xl);
     backdrop-filter: blur(12px);
 }
 .automations-stats .auto-stat {
     display: inline-flex; align-items: baseline; gap: 7px;
     padding: 7px 14px; border-radius: var(--radius-control);
-    background: var(--white-a04);
-    border: 1px solid var(--white-a06);
+    background: var(--elev-a04);
+    border: 1px solid var(--line-a06);
     font-size: 12px; font-weight: 500; letter-spacing: .04em;
-    color: var(--white-a55); text-transform: uppercase;
+    color: var(--fg-a55); text-transform: uppercase;
 }
 .automations-stats .auto-stat strong {
     font-size: 19px; font-weight: 700; letter-spacing: 0;
@@ -42,9 +42,9 @@
     display: inline-flex; align-items: center; gap: 10px;
     padding: 8px 16px; border-radius: var(--radius-pill); cursor: pointer;
     font-size: 12.5px; font-weight: 600; letter-spacing: .03em;
-    color: var(--white-a45);
-    background: var(--white-a04);
-    border: 1px solid var(--white-a09);
+    color: var(--fg-a45);
+    background: var(--elev-a04);
+    border: 1px solid var(--line-a09);
     transition: all var(--dur-moderate) ease;
 }
 .automations-stats .auto-master-toggle.on {
@@ -56,14 +56,14 @@
 .automations-stats .auto-master-toggle:hover { transform: translateY(-1px); }
 .automations-stats .auto-master-sw {
     width: 34px; height: 18px; border-radius: var(--radius-pill); position: relative;
-    background: var(--white-a12); transition: background var(--dur-moderate) ease;
+    background: var(--elev-a12); transition: background var(--dur-moderate) ease;
 }
 .automations-stats .auto-master-toggle.on .auto-master-sw { background: rgba(var(--success-strong-rgb), 0.55); }
 .automations-stats .auto-master-sw::after {
     content: ''; position: absolute; top: 2px; left: 2px;
     width: 14px; height: 14px; border-radius: var(--radius-circle);
-    background: #fff; transition: transform var(--dur-moderate) cubic-bezier(.4, 1.6, .4, 1);
-    box-shadow: 0 1px 4px var(--black-a40);
+    background: var(--elev-a100); transition: transform var(--dur-moderate) cubic-bezier(.4, 1.6, .4, 1);
+    box-shadow: 0 1px 4px var(--shadow-a40);
 }
 .automations-stats .auto-master-toggle.on .auto-master-sw::after { transform: translateX(16px); }
 
@@ -75,25 +75,25 @@
     border-radius: var(--radius-md);
     transition: background var(--dur-fast) ease;
 }
-.automations-section-header:hover { background: rgba(255,255,255,0.025); }
+.automations-section-header:hover { background: var(--elev-a025); }
 .automations-section-header .section-chevron {
-    font-size: 9px; color: var(--white-a35);
+    font-size: 9px; color: var(--fg-a35);
     transition: transform var(--dur-moderate) ease;
 }
 .automations-section.collapsed .automations-section-header .section-chevron { transform: rotate(-90deg); }
 .automations-section-header .section-label {
     font-size: 12.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase;
-    color: var(--white-a65);
+    color: var(--fg-a65);
 }
 .automations-section-header .section-count {
     font-size: 11px; font-weight: 700; padding: 2px 9px; border-radius: var(--radius-pill);
     background: rgba(var(--accent-rgb), 0.14);
-    color: rgb(var(--accent-light-rgb));
+    color: var(--accent-light-ink);
     border: 1px solid rgba(var(--accent-rgb), 0.2);
 }
 .automations-section-header .section-line {
     flex: 1; height: 1px;
-    background: linear-gradient(90deg, var(--white-a09), transparent);
+    background: linear-gradient(90deg, var(--elev-a09), transparent);
 }
 .automations-section-header .section-actions { display: flex; gap: 4px; }
 .automations-section-header .section-action-btn {
@@ -102,7 +102,7 @@
     transition: all var(--dur-fast) ease;
 }
 .automations-section-header .section-action-btn:hover {
-    opacity: 1; background: var(--white-a06); border-color: var(--white-a08);
+    opacity: 1; background: var(--elev-a06); border-color: var(--line-a08);
 }
 .automations-section-header .section-action-btn.section-action-danger:hover {
     background: rgba(239, 68, 68, 0.12); border-color: rgba(239, 68, 68, 0.3);
@@ -139,8 +139,8 @@
     min-width: 0;
     display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap;
     padding: 12px 14px 11px 17px;
-    background: var(--white-a03);
-    border: 1px solid var(--white-a06);
+    background: var(--elev-a03);
+    border: 1px solid var(--line-a06);
     border-radius: var(--radius-lg);
     transition: transform var(--dur-quick) ease, border-color var(--dur-quick) ease, box-shadow var(--dur-quick) ease;
     overflow: hidden;
@@ -151,7 +151,7 @@
     background: linear-gradient(180deg, rgba(var(--success-strong-rgb), 0.85), rgba(var(--success-strong-rgb), 0.25));
     transition: background var(--dur-slow) ease, box-shadow var(--dur-slow) ease;
 }
-.automation-card.disabled::before { background: var(--white-a10); }
+.automation-card.disabled::before { background: var(--elev-a10); }
 .automation-card.running::before {
     background: linear-gradient(180deg, rgb(var(--accent-light-rgb)), rgba(var(--accent-rgb), 0.4));
     box-shadow: 0 0 14px rgba(var(--accent-rgb), 0.55);
@@ -173,8 +173,8 @@
 
 .automation-card:hover {
     transform: translateY(-2px);
-    border-color: rgba(255,255,255,0.13);
-    box-shadow: 0 10px 30px -12px var(--black-a60);
+    border-color: var(--line-a13);
+    box-shadow: 0 10px 30px -12px var(--shadow-a60);
 }
 
 .automation-card.errored {
@@ -207,7 +207,7 @@
     box-shadow: 0 0 8px rgba(var(--success-strong-rgb), 0.7);
 }
 .automation-card .automation-status.disabled {
-    background: var(--white-a18); box-shadow: none;
+    background: var(--elev-a18); box-shadow: none;
 }
 .automation-card .automation-status.running {
     background: rgb(var(--accent-light-rgb));
@@ -221,7 +221,7 @@
 
 .automation-card .automation-info { flex: 1; min-width: 0; }
 .automation-card .automation-name {
-    font-size: 13.5px; font-weight: 620; color: #fff;
+    font-size: 13.5px; font-weight: 620; color: var(--text-1);
     letter-spacing: .01em; margin-bottom: 5px;
     /* Two lines before truncating — names stay readable instead of
        collapsing to "Nightly wishlist sy…". */
@@ -244,7 +244,7 @@
     overflow: hidden; text-overflow: ellipsis;
 }
 .automation-card .flow-trigger {
-    color: rgb(var(--accent-light-rgb));
+    color: var(--accent-light-ink);
     background: rgba(var(--accent-rgb), 0.09);
 }
 .automation-card .flow-action {
@@ -260,7 +260,7 @@
     background: rgba(234, 179, 8, 0.08);
 }
 .automation-card .flow-arrow {
-    color: rgba(255,255,255,0.22); font-size: 11px; padding: 0 1px;
+    color: var(--fg-a22); font-size: 11px; padding: 0 1px;
 }
 
 /* meta line — countdown, runs, last-result */
@@ -268,25 +268,25 @@
    a second line beats invisible information). The 64-char JS cap on the
    facts keeps the wrap to one extra line at most. */
 .automation-card .automation-meta {
-    font-size: 11px; color: rgba(255,255,255,0.42);
+    font-size: 11px; color: var(--fg-a42);
     display: block; line-height: 1.8;
     overflow-wrap: anywhere;
 }
 .automation-card .auto-next-run {
     font-variant-numeric: tabular-nums;
-    color: rgba(var(--accent-light-rgb), 0.9);
+    color: rgba(var(--accent-light-ink-rgb), 0.9);
 }
 .automation-card .auto-runs-link {
     cursor: pointer; text-decoration: none;
     transition: color var(--dur-fast) ease;
 }
-.automation-card .auto-runs-link:hover { text-decoration: underline; color: rgb(var(--accent-light-rgb)); }
+.automation-card .auto-runs-link:hover { text-decoration: underline; color: var(--accent-light-ink); }
 /* Plain inline text — truncation is done in JS at a fixed length, so no
    layout-dependent trimming can misfire. Full facts in the hover tooltip. */
-.automation-card .auto-last-result { color: var(--white-a30); cursor: default; }
+.automation-card .auto-last-result { color: var(--fg-a30); cursor: default; }
 /* A skip is neither success nor failure — the run did not happen, so it reads
    as an aside rather than as a result. */
-.automation-card .auto-last-result.skipped { color: rgba(255,255,255,0.22); font-style: italic; }
+.automation-card .auto-last-result.skipped { color: var(--fg-a22); font-style: italic; }
 
 /* actions — quiet until the card is hovered (always-on for touch, below) */
 .automation-card .automation-actions {
@@ -299,19 +299,19 @@
     width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center;
     background: transparent;
     border: none;
-    border-radius: var(--radius-md); color: var(--white-a65);
+    border-radius: var(--radius-md); color: var(--fg-a65);
     cursor: pointer; font-size: 12px; line-height: 1;
     transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
 }
 .automation-card .automation-actions button:hover {
-    background: var(--white-a08);
-    color: #fff;
+    background: var(--elev-a08);
+    color: var(--text-1);
 }
 .automation-card .automation-actions .automation-delete-btn:hover {
     background: rgba(239, 68, 68, 0.14); color: rgb(252, 165, 165);
 }
 .automation-card .automation-actions .automation-group-btn.grouped {
-    color: rgb(var(--accent-light-rgb));
+    color: var(--accent-light-ink);
 }
 .automation-card .automation-toggle {
     position: relative; width: 36px; height: 20px; margin: 0 3px; cursor: pointer; flex-shrink: 0;
@@ -319,13 +319,13 @@
 .automation-card .automation-toggle input { opacity: 0; width: 0; height: 0; position: absolute; }
 .automation-card .automation-toggle .toggle-slider {
     position: absolute; inset: 0; border-radius: var(--radius-pill);
-    background: var(--white-a12);
+    background: var(--elev-a12);
     transition: background var(--dur-moderate) ease;
 }
 .automation-card .automation-toggle .toggle-slider::before {
     content: ''; position: absolute; top: 2.5px; left: 2.5px;
     width: 15px; height: 15px; border-radius: var(--radius-circle);
-    background: #fff; box-shadow: 0 1px 4px var(--black-a45);
+    background: var(--elev-a100); box-shadow: 0 1px 4px var(--shadow-a45);
     transition: transform var(--dur-moderate) cubic-bezier(.4, 1.6, .4, 1);
 }
 .automation-card .automation-toggle input:checked + .toggle-slider {
@@ -373,12 +373,12 @@
 }
 .automation-card .automation-output.visible {
     max-height: 300px; opacity: 1; margin-top: 10px;
-    border-top: 1px solid var(--white-a06);
+    border-top: 1px solid var(--line-a06);
     padding-top: 11px;
 }
 .automation-card .auto-progress-bar-wrap {
     height: 4px; border-radius: var(--radius-pill); overflow: hidden;
-    background: var(--white-a07); margin-bottom: 7px;
+    background: var(--elev-a07); margin-bottom: 7px;
 }
 .automation-card .auto-progress-bar {
     height: 100%; border-radius: var(--radius-pill);
@@ -389,7 +389,7 @@
 }
 .automation-card .auto-progress-bar::after {
     content: ''; position: absolute; inset: 0;
-    background: linear-gradient(90deg, transparent 30%, var(--white-a35) 50%, transparent 70%);
+    background: linear-gradient(90deg, transparent 30%, var(--elev-a35) 50%, transparent 70%);
     background-size: 200% 100%;
     animation: auto-bar-sheen 1.6s linear infinite;
 }
@@ -408,18 +408,18 @@
     box-shadow: 0 0 10px rgba(239, 68, 68, 0.4);
 }
 .automation-card .auto-progress-phase {
-    font-size: 11.5px; font-weight: 550; color: rgba(var(--accent-light-rgb), 0.9);
+    font-size: 11.5px; font-weight: 550; color: rgba(var(--accent-light-ink-rgb), 0.9);
     margin-bottom: 5px;
 }
 .automation-card .automation-output.finished .auto-progress-phase { color: rgb(134, 239, 172); }
 .automation-card .automation-output.error .auto-progress-phase { color: rgb(252, 165, 165); }
 .automation-card .auto-progress-log {
     font-family: 'SF Mono', ui-monospace, Menlo, Consolas, monospace;
-    font-size: 10.5px; line-height: 1.65; color: var(--white-a45);
+    font-size: 10.5px; line-height: 1.65; color: var(--fg-a45);
     max-height: 110px; overflow-y: auto;
     padding: 7px 10px; border-radius: 9px;
-    background: rgba(0,0,0,0.28);
-    border: 1px solid rgba(255,255,255,0.045);
+    background: var(--well-a28);
+    border: 1px solid var(--line-a045);
     mask-image: linear-gradient(180deg, transparent, #000 12px);
     -webkit-mask-image: linear-gradient(180deg, transparent, #000 12px);
 }
@@ -431,15 +431,15 @@
 }
 .automations-section .auto-hub-tab {
     padding: 7px 15px; border-radius: var(--radius-pill); cursor: pointer;
-    background: var(--white-a04); border: 1px solid var(--white-a08);
-    color: var(--white-a55); font-size: 12.5px; font-weight: 600; font-family: inherit;
+    background: var(--elev-a04); border: 1px solid var(--line-a08);
+    color: var(--fg-a55); font-size: 12.5px; font-weight: 600; font-family: inherit;
     transition: all var(--dur-quick) ease;
 }
-.automations-section .auto-hub-tab:hover { color: #fff; border-color: var(--white-a16); }
+.automations-section .auto-hub-tab:hover { color: var(--text-1); border-color: var(--line-a16); }
 .automations-section .auto-hub-tab.active {
     background: rgba(var(--accent-rgb), 0.14);
     border-color: rgba(var(--accent-rgb), 0.4);
-    color: rgb(var(--accent-light-rgb));
+    color: var(--accent-light-ink);
 }
 .automations-section .auto-hub-filter-pill {
     border-radius: var(--radius-pill); font-size: 11.5px;
@@ -459,21 +459,21 @@
 .automations-builder-view .builder-header {
     display: flex; align-items: center; gap: 12px;
     padding: 14px 18px; margin-bottom: 0;
-    background: linear-gradient(180deg, rgba(255,255,255,0.045), var(--white-a02));
-    border: 1px solid var(--white-a07);
+    background: linear-gradient(180deg, var(--elev-a045), var(--elev-a02));
+    border: 1px solid var(--line-a07);
     border-radius: 16px 16px 0 0; border-bottom: none;
 }
 .automations-builder-view .builder-back-btn {
     width: 34px; height: 34px; border-radius: var(--radius-control); cursor: pointer;
-    background: var(--white-a05); border: 1px solid var(--white-a09);
-    color: #fff; font-size: 15px;
+    background: var(--elev-a05); border: 1px solid var(--line-a09);
+    color: var(--text-1); font-size: 15px;
     transition: all var(--dur-fast) ease;
 }
-.automations-builder-view .builder-back-btn:hover { background: var(--white-a10); transform: translateX(-2px); }
+.automations-builder-view .builder-back-btn:hover { background: var(--elev-a10); transform: translateX(-2px); }
 .automations-builder-view .builder-name-input {
     flex: 1; min-width: 160px;
-    background: transparent; border: none; border-bottom: 2px solid var(--white-a10);
-    color: #fff; font-size: 17px; font-weight: 650; font-family: inherit;
+    background: transparent; border: none; border-bottom: 2px solid var(--line-a10);
+    color: var(--text-1); font-size: 17px; font-weight: 650; font-family: inherit;
     padding: 7px 4px; border-radius: 0;
     transition: border-color var(--dur-base) ease;
 }
@@ -482,20 +482,20 @@
 }
 .automations-builder-view .builder-group-input {
     width: 170px;
-    background: rgba(255,255,255,0.045); border: 1px solid var(--white-a08);
-    border-radius: var(--radius-control); color: var(--white-a80); font-size: 12.5px; font-family: inherit;
+    background: var(--elev-a045); border: 1px solid var(--line-a08);
+    border-radius: var(--radius-control); color: var(--fg-a80); font-size: 12.5px; font-family: inherit;
     padding: 8px 12px;
 }
 .automations-builder-view .builder-group-input:focus {
     outline: none; border-color: rgba(var(--accent-rgb), 0.5);
 }
 .automations-builder-view .btn-cancel {
-    background: var(--white-a05); border: 1px solid var(--white-a10);
-    color: var(--white-a70); padding: 9px 16px; border-radius: var(--radius-control);
+    background: var(--elev-a05); border: 1px solid var(--line-a10);
+    color: var(--fg-a70); padding: 9px 16px; border-radius: var(--radius-control);
     font-size: 13px; font-weight: 600; font-family: inherit; cursor: pointer;
     transition: all var(--dur-fast) ease;
 }
-.automations-builder-view .btn-cancel:hover { background: var(--white-a10); color: #fff; }
+.automations-builder-view .btn-cancel:hover { background: var(--elev-a10); color: var(--text-1); }
 .automations-builder-view .btn-save {
     background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.9), rgba(var(--accent-rgb), 0.65));
     border: 1px solid rgba(var(--accent-light-rgb), 0.4);
@@ -510,7 +510,7 @@
 
 .automations-builder-view .builder-content {
     display: flex; gap: 0; align-items: stretch;
-    border: 1px solid var(--white-a07); border-radius: 0 0 16px 16px;
+    border: 1px solid var(--line-a07); border-radius: 0 0 16px 16px;
     overflow: hidden; min-height: 520px;
 }
 
@@ -518,31 +518,31 @@
 .automations-builder-view .builder-sidebar {
     width: 300px; flex-shrink: 0; overflow-y: auto; max-height: 72vh;
     padding: 16px 14px;
-    background: rgba(255,255,255,0.025);
-    border-right: 1px solid var(--white-a06);
+    background: var(--elev-a025);
+    border-right: 1px solid var(--line-a06);
 }
 .automations-builder-view .sidebar-section { margin-bottom: 20px; }
 .automations-builder-view .sidebar-section-title {
     font-size: 11px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase;
-    color: rgba(var(--accent-light-rgb), 0.75);
+    color: rgba(var(--accent-light-ink-rgb), 0.75);
     padding: 0 4px 8px;
 }
 .automations-builder-view .block-item {
     display: flex; align-items: flex-start; gap: 10px; position: relative;
     padding: 10px 11px; margin-bottom: 7px; border-radius: 11px;
-    background: linear-gradient(180deg, var(--white-a04), var(--white-a02));
-    border: 1px solid var(--white-a07);
+    background: linear-gradient(180deg, var(--elev-a04), var(--elev-a02));
+    border: 1px solid var(--line-a07);
     cursor: grab;
     transition: transform var(--dur-fast) ease, border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
 }
 .automations-builder-view .block-item:hover {
     transform: translateX(3px);
     border-color: rgba(var(--accent-rgb), 0.35);
-    box-shadow: -3px 0 0 0 rgba(var(--accent-rgb), 0.5), 0 6px 16px -8px var(--black-a50);
+    box-shadow: -3px 0 0 0 rgba(var(--accent-rgb), 0.5), 0 6px 16px -8px var(--shadow-a50);
 }
 .automations-builder-view .block-item:active { cursor: grabbing; transform: scale(.985); }
 .automations-builder-view .block-item.coming-soon { opacity: .38; cursor: default; }
-.automations-builder-view .block-item.coming-soon:hover { transform: none; box-shadow: none; border-color: var(--white-a07); }
+.automations-builder-view .block-item.coming-soon:hover { transform: none; box-shadow: none; border-color: var(--line-a07); }
 .automations-builder-view .block-item-icon {
     width: 30px; height: 30px; flex-shrink: 0;
     display: flex; align-items: center; justify-content: center;
@@ -551,10 +551,10 @@
     border: 1px solid rgba(var(--accent-rgb), 0.15);
 }
 .automations-builder-view .block-item-label {
-    font-size: 12.5px; font-weight: 620; color: #fff; margin-bottom: 2px;
+    font-size: 12.5px; font-weight: 620; color: var(--text-1); margin-bottom: 2px;
 }
 .automations-builder-view .block-item-desc {
-    font-size: 10.5px; line-height: 1.45; color: var(--white-a40);
+    font-size: 10.5px; line-height: 1.45; color: var(--fg-a40);
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 .automations-builder-view .coming-soon-badge {
@@ -572,7 +572,7 @@
     padding: 26px 28px;
     background:
         radial-gradient(circle at 50% 0%, rgba(var(--accent-rgb), 0.05), transparent 60%),
-        radial-gradient(rgba(255,255,255,0.045) 1px, transparent 1.5px);
+        radial-gradient(var(--elev-a045) 1px, transparent 1.5px);
     background-size: auto, 22px 22px;
 }
 .automations-builder-view .flow-slot {
@@ -580,8 +580,8 @@
     transition: border-color var(--dur-base) ease, background var(--dur-base) ease, box-shadow var(--dur-base) ease;
 }
 .automations-builder-view .flow-slot.empty {
-    border: 2px dashed rgba(255,255,255,0.13);
-    background: rgba(255,255,255,0.015);
+    border: 2px dashed var(--line-a13);
+    background: var(--elev-a015);
     padding: 20px; text-align: center;
 }
 .automations-builder-view .flow-slot.empty:hover,
@@ -591,11 +591,11 @@
     box-shadow: 0 0 24px -6px rgba(var(--accent-rgb), 0.35), inset 0 0 20px rgba(var(--accent-rgb), 0.04);
 }
 .automations-builder-view .flow-slot.filled {
-    border: 1px solid var(--white-a09);
-    background: linear-gradient(180deg, var(--white-a05), var(--white-a02));
+    border: 1px solid var(--line-a09);
+    background: linear-gradient(180deg, var(--elev-a05), var(--elev-a02));
 }
 .automations-builder-view .flow-slot-prompt {
-    font-size: 12.5px; color: var(--white-a35);
+    font-size: 12.5px; color: var(--fg-a35);
 }
 .automations-builder-view .flow-slot-label {
     display: inline-flex; align-items: center; gap: 6px;
@@ -603,7 +603,7 @@
     padding: 3px 11px; border-radius: var(--radius-pill); margin-bottom: 8px;
 }
 .automations-builder-view .flow-slot-label.when {
-    color: rgb(var(--accent-light-rgb)); background: rgba(var(--accent-rgb), 0.12);
+    color: var(--accent-light-ink); background: rgba(var(--accent-rgb), 0.12);
     border: 1px solid rgba(var(--accent-rgb), 0.25);
 }
 .automations-builder-view .flow-slot-label.do {
@@ -635,11 +635,11 @@
     font-size: 13px; border-radius: var(--radius-md);
     background: rgba(var(--accent-rgb), 0.11); border: 1px solid rgba(var(--accent-rgb), 0.18);
 }
-.automations-builder-view .placed-block-label { font-size: 13.5px; font-weight: 650; color: #fff; flex: 1; }
+.automations-builder-view .placed-block-label { font-size: 13.5px; font-weight: 650; color: var(--text-1); flex: 1; }
 .automations-builder-view .placed-block-remove {
     width: 24px; height: 24px; border-radius: 7px; cursor: pointer;
     background: transparent; border: 1px solid transparent;
-    color: var(--white-a35); font-size: 11px;
+    color: var(--fg-a35); font-size: 11px;
     transition: all var(--dur-fast) ease;
 }
 .automations-builder-view .placed-block-remove:hover {
@@ -648,7 +648,7 @@
 .automations-builder-view .placed-block.locked { opacity: .92; }
 .automations-builder-view .placed-block-config {
     margin-top: 9px; padding-top: 9px;
-    border-top: 1px solid rgba(255,255,255,0.055);
+    border-top: 1px solid var(--line-a055);
 }
 .automations-builder-view .placed-block-config .config-row {
     display: flex; align-items: center; gap: 9px; flex-wrap: wrap;
@@ -656,7 +656,7 @@
 }
 .automations-builder-view .placed-block-config .config-row:last-child { margin-bottom: 0; }
 .automations-builder-view .placed-block-config .config-row > label {
-    font-size: 11.5px; font-weight: 600; color: var(--white-a55);
+    font-size: 11.5px; font-weight: 600; color: var(--fg-a55);
     min-width: 52px;
 }
 .automations-builder-view .placed-block-config input[type="text"],
@@ -664,9 +664,9 @@
 .automations-builder-view .placed-block-config input[type="time"],
 .automations-builder-view .placed-block-config select,
 .automations-builder-view .placed-block-config textarea {
-    background: var(--white-a05);
-    border: 1px solid var(--white-a09);
-    border-radius: 9px; color: #fff; font-size: 12.5px; font-family: inherit;
+    background: var(--elev-a05);
+    border: 1px solid var(--line-a09);
+    border-radius: 9px; color: var(--text-1); font-size: 12.5px; font-family: inherit;
     padding: 7px 10px;
     transition: border-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
 }
@@ -681,18 +681,18 @@
 .automations-builder-view .day-picker { display: flex; gap: 4px; flex-wrap: wrap; }
 .automations-builder-view .day-btn {
     padding: 5px 10px; border-radius: var(--radius-md); cursor: pointer;
-    background: rgba(255,255,255,0.045); border: 1px solid var(--white-a09);
-    color: var(--white-a50); font-size: 11.5px; font-weight: 600; font-family: inherit;
+    background: var(--elev-a045); border: 1px solid var(--line-a09);
+    color: var(--fg-a50); font-size: 11.5px; font-weight: 600; font-family: inherit;
     transition: all var(--dur-fast) ease;
 }
 .automations-builder-view .day-btn.active {
     background: rgba(var(--accent-rgb), 0.16);
     border-color: rgba(var(--accent-rgb), 0.45);
-    color: rgb(var(--accent-light-rgb));
+    color: var(--accent-light-ink);
 }
 .automations-builder-view .condition-builder {
     margin-top: 6px; padding: 10px; border-radius: var(--radius-control);
-    background: rgba(0,0,0,0.16); border: 1px solid var(--white-a05);
+    background: var(--well-a16); border: 1px solid var(--line-a05);
 }
 .automations-builder-view .condition-row {
     display: flex; align-items: center; gap: 7px; margin-bottom: 7px; flex-wrap: wrap;
@@ -700,7 +700,7 @@
 .automations-builder-view .remove-condition-btn {
     width: 22px; height: 22px; border-radius: var(--radius-sm); cursor: pointer;
     background: transparent; border: 1px solid transparent;
-    color: var(--white-a30); font-size: 10px;
+    color: var(--fg-a30); font-size: 10px;
     transition: all var(--dur-fast) ease;
 }
 .automations-builder-view .remove-condition-btn:hover {
@@ -714,7 +714,7 @@
     .automations-builder-view .builder-content { flex-direction: column; }
     .automations-builder-view .builder-sidebar {
         width: 100%; max-height: 240px;
-        border-right: none; border-bottom: 1px solid var(--white-a06);
+        border-right: none; border-bottom: 1px solid var(--line-a06);
     }
 }
 @media (max-width: 560px) {
@@ -740,10 +740,10 @@
 
 /* ── Run-history modal ──────────────────────────────────────────────────── */
 .automation-history-modal {
-    background: linear-gradient(180deg, rgba(30, 30, 46, 0.97), rgba(22, 22, 34, 0.97));
-    border: 1px solid var(--white-a09);
+    background: linear-gradient(180deg, rgba(var(--d-1e1e2e-rgb), 0.97), rgba(var(--b22-rgb), 0.97));
+    border: 1px solid var(--line-a09);
     border-radius: var(--radius-sheet);
-    box-shadow: 0 24px 80px -20px var(--black-a80), 0 0 40px -20px rgba(var(--accent-rgb), 0.25);
+    box-shadow: 0 24px 80px -20px var(--shadow-a80), 0 0 40px -20px rgba(var(--accent-rgb), 0.25);
     backdrop-filter: blur(20px);
     max-width: 640px; width: 92%; max-height: 78vh;
     display: flex; flex-direction: column; overflow: hidden;
@@ -751,31 +751,31 @@
 .automation-history-modal .history-modal-header {
     display: flex; align-items: center; justify-content: space-between;
     padding: 16px 20px;
-    border-bottom: 1px solid var(--white-a07);
-    background: var(--white-a02);
+    border-bottom: 1px solid var(--line-a07);
+    background: var(--elev-a02);
 }
 .automation-history-modal .history-modal-header h3 {
-    margin: 0; font-size: 15px; font-weight: 700; color: #fff; letter-spacing: .01em;
+    margin: 0; font-size: 15px; font-weight: 700; color: var(--text-1); letter-spacing: .01em;
 }
 .automation-history-modal .history-close-btn {
     width: 30px; height: 30px; border-radius: 9px; cursor: pointer;
-    background: var(--white-a05); border: 1px solid var(--white-a09);
-    color: var(--white-a70); font-size: 16px; line-height: 1;
+    background: var(--elev-a05); border: 1px solid var(--line-a09);
+    color: var(--fg-a70); font-size: 16px; line-height: 1;
     transition: all var(--dur-fast) ease;
 }
 .automation-history-modal .history-close-btn:hover {
-    background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.35); color: #fff;
+    background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.35); color: var(--text-1);
 }
 .automation-history-modal .history-modal-body {
     overflow-y: auto; padding: 14px 16px;
 }
 .automation-history-modal .history-entry {
-    border: 1px solid var(--white-a06);
+    border: 1px solid var(--line-a06);
     border-radius: var(--radius-lg); margin-bottom: 9px; overflow: hidden;
-    background: linear-gradient(180deg, rgba(255,255,255,0.032), rgba(255,255,255,0.012));
+    background: linear-gradient(180deg, var(--elev-a032), var(--elev-a012));
     transition: border-color var(--dur-fast) ease;
 }
-.automation-history-modal .history-entry:hover { border-color: var(--white-a12); }
+.automation-history-modal .history-entry:hover { border-color: var(--line-a12); }
 .automation-history-modal .history-entry-header {
     display: flex; align-items: center; gap: 10px;
     padding: 11px 13px; cursor: pointer; user-select: none;
@@ -793,38 +793,38 @@
     border: 1px solid rgba(239, 68, 68, 0.3);
 }
 .automation-history-modal .history-time {
-    font-size: 12px; color: var(--white-a55); font-variant-numeric: tabular-nums;
+    font-size: 12px; color: var(--fg-a55); font-variant-numeric: tabular-nums;
 }
 .automation-history-modal .history-duration {
-    font-size: 11px; color: var(--white-a35);
+    font-size: 11px; color: var(--fg-a35);
     margin-left: auto; font-variant-numeric: tabular-nums;
 }
 .automation-history-modal .history-summary {
-    font-size: 11.5px; color: var(--white-a45); padding: 0 13px 10px;
+    font-size: 11.5px; color: var(--fg-a45); padding: 0 13px 10px;
     display: flex; flex-wrap: wrap; gap: 5px 12px;
 }
 .automation-history-modal .history-log-section {
     margin: 0 13px 11px; padding: 8px 11px; border-radius: 9px;
-    background: var(--black-a30); border: 1px solid rgba(255,255,255,0.045);
+    background: var(--well-a30); border: 1px solid var(--line-a045);
     font-family: 'SF Mono', ui-monospace, Menlo, Consolas, monospace;
     font-size: 10.5px; line-height: 1.7; max-height: 180px; overflow-y: auto;
 }
-.automation-history-modal .history-log-line { color: var(--white-a50); }
+.automation-history-modal .history-log-line { color: var(--fg-a50); }
 .automation-history-modal .history-log-line.history-log-success { color: rgb(134, 239, 172); }
 .automation-history-modal .history-log-line.history-log-warning { color: rgb(253, 224, 71); }
 .automation-history-modal .history-log-line.history-log-error { color: rgb(252, 165, 165); }
 .automation-history-modal .history-loading,
 .automation-history-modal .history-empty {
     text-align: center; padding: 36px 16px;
-    color: var(--white-a40); font-size: 13px;
+    color: var(--fg-a40); font-size: 13px;
 }
 
 /* ── Group-assign dropdown ──────────────────────────────────────────────── */
 .auto-group-dropdown {
-    background: linear-gradient(180deg, rgba(34, 34, 50, 0.98), rgba(24, 24, 38, 0.98));
-    border: 1px solid var(--white-a10);
+    background: linear-gradient(180deg, rgba(var(--d-222232-rgb), 0.98), rgba(var(--d-181826-rgb), 0.98));
+    border: 1px solid var(--line-a10);
     border-radius: 13px;
-    box-shadow: 0 16px 48px -12px var(--black-a75);
+    box-shadow: 0 16px 48px -12px var(--shadow-a75);
     backdrop-filter: blur(16px);
     padding: 6px; min-width: 190px;
 }
@@ -832,25 +832,25 @@
     display: block; width: 100%; text-align: left;
     padding: 8px 12px; border-radius: 9px; cursor: pointer;
     background: transparent; border: none;
-    color: var(--white-a75); font-size: 12.5px; font-family: inherit;
+    color: var(--fg-a75); font-size: 12.5px; font-family: inherit;
     transition: all var(--dur-xfast) ease;
 }
 .auto-group-dropdown .auto-group-option:hover {
-    background: rgba(var(--accent-rgb), 0.12); color: #fff;
+    background: rgba(var(--accent-rgb), 0.12); color: var(--text-1);
 }
 .auto-group-dropdown .auto-group-option.active {
     background: rgba(var(--accent-rgb), 0.16);
-    color: rgb(var(--accent-light-rgb)); font-weight: 600;
+    color: var(--accent-light-ink); font-weight: 600;
 }
-.auto-group-dropdown .auto-group-option.ungroup { color: var(--white-a45); }
+.auto-group-dropdown .auto-group-option.ungroup { color: var(--fg-a45); }
 .auto-group-dropdown .auto-group-divider {
     height: 1px; margin: 5px 8px;
-    background: var(--white-a08);
+    background: var(--elev-a08);
 }
 .auto-group-dropdown .auto-group-input {
     width: calc(100% - 12px); margin: 4px 6px 6px;
-    background: var(--white-a05); border: 1px solid var(--white-a10);
-    border-radius: var(--radius-md); color: #fff; font-size: 12px; font-family: inherit;
+    background: var(--elev-a05); border: 1px solid var(--line-a10);
+    border-radius: var(--radius-md); color: var(--text-1); font-size: 12px; font-family: inherit;
     padding: 7px 10px;
 }
 .auto-group-dropdown .auto-group-input:focus {
@@ -866,14 +866,31 @@
     font-size: 10.5px; padding: 3px 8px; border-radius: 7px; cursor: pointer;
     background: rgba(var(--accent-rgb), 0.08);
     border: 1px solid rgba(var(--accent-rgb), 0.18);
-    color: rgba(var(--accent-light-rgb), 0.85);
+    color: rgba(var(--accent-light-ink-rgb), 0.85);
     transition: all .13s ease;
 }
 .automations-builder-view .variable-tag:hover {
     background: rgba(var(--accent-rgb), 0.18);
     border-color: rgba(var(--accent-rgb), 0.45);
-    color: #fff; transform: translateY(-1px);
+    color: var(--text-1); transform: translateY(-1px);
 }
+
+/* what each variable means, folded under the chips */
+.automations-builder-view .variable-help {
+    margin-top: 6px; font-size: 11px; color: var(--text-3);
+}
+.automations-builder-view .variable-help summary {
+    cursor: pointer; width: max-content;
+}
+.automations-builder-view .variable-help dl {
+    display: grid; grid-template-columns: max-content 1fr; gap: 3px 10px;
+    margin: 6px 0 0; max-height: 180px; overflow-y: auto;
+}
+.automations-builder-view .variable-help dt {
+    font-family: 'SF Mono', ui-monospace, Menlo, Consolas, monospace;
+    color: rgba(var(--accent-light-ink-rgb), 0.85);
+}
+.automations-builder-view .variable-help dd { margin: 0; }
 
 /* ── Families ──
    Sections were bare headers over a grid: no order, no organisation, and a
@@ -884,11 +901,11 @@
     --tile-glow: 148, 163, 184;
     position: relative;
     padding: 12px 14px 14px;
-    border: 1px solid var(--white-a05);
+    border: 1px solid var(--line-a05);
     border-radius: var(--radius-card);
     background:
         radial-gradient(90% 130% at 0% 0%, rgba(var(--tile-glow), 0.05), transparent 55%),
-        rgba(255,255,255,0.012);
+        var(--elev-a012);
     overflow: hidden;
 }
 .automations-section::before {
@@ -902,7 +919,7 @@
 }
 .automations-section .section-count {
     background: rgba(var(--tile-glow), 0.16);
-    color: #fff;
+    color: var(--text-1);
     border-color: rgba(var(--tile-glow), 0.28);
 }
 
@@ -919,16 +936,16 @@
     width: 100%; box-sizing: border-box;
     padding: 8px 11px;
     border-radius: 9px;
-    border: 1px solid var(--white-a09);
-    background: var(--white-a05);
-    color: #fff; font-size: 12.5px; font-family: inherit;
+    border: 1px solid var(--line-a09);
+    background: var(--elev-a05);
+    color: var(--text-1); font-size: 12.5px; font-family: inherit;
 }
 .builder-sidebar .block-search:focus {
     outline: none;
     border-color: rgba(var(--accent-rgb), 0.5);
     box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.12);
 }
-.builder-sidebar .block-search::placeholder { color: var(--white-a30); }
+.builder-sidebar .block-search::placeholder { color: var(--fg-a30); }
 
 .builder-sidebar .block-drawer { margin-bottom: 4px; }
 .builder-sidebar .block-drawer-head {
@@ -938,25 +955,25 @@
     background: transparent; color: inherit;
     cursor: pointer; text-align: left; font-family: inherit;
 }
-.builder-sidebar .block-drawer-head:hover { background: var(--white-a04); }
+.builder-sidebar .block-drawer-head:hover { background: var(--elev-a04); }
 .builder-sidebar .block-drawer-chevron {
-    font-size: 8px; color: var(--white-a30);
+    font-size: 8px; color: var(--fg-a30);
     transition: transform var(--dur-base) ease;
 }
 .builder-sidebar .block-drawer.collapsed .block-drawer-chevron { transform: rotate(-90deg); }
 .builder-sidebar .block-drawer-name {
     flex: 1; font-size: 11px; font-weight: 700;
     letter-spacing: .08em; text-transform: uppercase;
-    color: var(--white-a50);
+    color: var(--fg-a50);
 }
 .builder-sidebar .block-drawer-count {
     font-size: 10px; font-weight: 700;
     padding: 1px 7px; border-radius: var(--radius-pill);
-    background: var(--white-a06);
-    color: var(--white-a40);
+    background: var(--elev-a06);
+    color: var(--fg-a40);
 }
 .builder-sidebar .block-drawer.collapsed .block-drawer-body { display: none; }
 .builder-sidebar .block-search-empty {
     padding: 14px 6px; font-size: 12px; font-style: italic;
-    color: var(--white-a30);
+    color: var(--fg-a30);
 }

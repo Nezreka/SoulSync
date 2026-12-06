@@ -298,6 +298,31 @@ def register_routes(bp):
             return jsonify({"error": "couldn't remove the model files"}), 500
         return jsonify({"ok": True, "removed": removed})
 
+    # the GPU pack (#2442): the NVIDIA libraries Whisper needs on a graphics
+    # card, downloaded once beside the models. under /whisper, so admin only
+    @bp.route("/subtitles/whisper/gpu-pack", methods=["GET"])
+    def subtitles_gpu_pack_status():
+        from core.video.subtitles.ai import gpu_pack
+        return jsonify(gpu_pack.status())
+
+    @bp.route("/subtitles/whisper/gpu-pack", methods=["POST"])
+    def subtitles_gpu_pack_install():
+        from core.video.subtitles.ai import gpu_pack
+        ok, why = gpu_pack.start_install()
+        if not ok:
+            return jsonify({"error": why}), 409 if "already" in str(why) else 400
+        return jsonify({"ok": True}), 202
+
+    @bp.route("/subtitles/whisper/gpu-pack", methods=["DELETE"])
+    def subtitles_gpu_pack_remove():
+        from core.video.subtitles.ai import gpu_pack
+        try:
+            removed = gpu_pack.remove()
+        except RuntimeError as e:
+            return jsonify({"error": str(e)}), 409
+        # loaded libraries stay in memory until the server restarts
+        return jsonify({"ok": True, "removed": removed, "restart_needed": removed})
+
     @bp.route("/subtitles/ai/hardware", methods=["GET"])
     def subtitles_ai_hardware():
         from core.video.subtitles.ai import hardware

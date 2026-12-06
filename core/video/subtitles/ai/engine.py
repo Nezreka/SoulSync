@@ -126,6 +126,19 @@ _loaded: Dict[str, Any] = {"key": None, "model": None, "device": None, "used": 0
 CUDA_COMPUTE_ORDER = ("int8_float16", "float16", "int8_float32", "int8", "float32")
 
 
+def _gpu_smoke_test(model: Any) -> None:
+    """one second of silence through the model. a cuda model loads without
+    the math libraries and only fails on its first real job ("Library
+    libcublas.so.12 is not found", #2442), so the load alone proves nothing.
+    raises when the gpu can't run it, so the caller falls back to the cpu"""
+    import numpy as np  # noqa: PLC0415
+    segments, _info = model.transcribe(np.zeros(16000, dtype=np.float32), language="en", beam_size=1,
+                                       vad_filter=False, condition_on_previous_text=False,
+                                       without_timestamps=True)
+    for _s in segments:
+        pass
+
+
 def _cuda_compute_types() -> list:
     """the gpu precisions to try, fastest first: the ones ctranslate2 says
     this card supports, or all of them when it can't say"""
@@ -160,6 +173,7 @@ def load_model(model_dir: str, device_pref: str = "auto", threads: int = 0):
         for compute in _cuda_compute_types():
             try:
                 model = WhisperModel(model_dir, device="cuda", compute_type=compute)
+                _gpu_smoke_test(model)
                 device = "cuda"
                 if tried:
                     logger.info("ai subtitles: the gpu runs the model in %s", compute)

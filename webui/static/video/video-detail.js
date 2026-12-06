@@ -3341,7 +3341,7 @@
             });
             a.parentNode.insertBefore(chip, a);   // sits above the action buttons (renderActions won't wipe it)
         }
-        var st = dl.status, pct = Math.max(0, Math.min(100, dl.progress || 0));
+        var st = dl.status, pct = Math.round(Math.max(0, Math.min(100, dl.progress || 0)));
         if (st === 'completed') pct = 100;
         chip.className = 'vd-dlchip ' + (st === 'completed' ? 'is-done' : (st === 'failed' ? 'is-fail' : 'is-active'));
         var label = st === 'completed' ? 'Downloaded' : st === 'failed' ? 'Download failed'
@@ -4994,7 +4994,7 @@
                 var doneBtns = box.querySelectorAll('.vd-ep-getbtn');
                 for (var b = 0; b < doneBtns.length; b++) doneBtns[b].disabled = false;
             } else if (_dlActive[key]) {
-                var dl = _dlActive[key], pct = Math.max(0, Math.min(100, dl.progress || 0));
+                var dl = _dlActive[key], pct = Math.round(Math.max(0, Math.min(100, dl.progress || 0)));
                 var label = dl.status === 'downloading' ? (pct + '%') : (dl.status === 'searching' ? 'Searching' : 'Queued');
                 box.classList.add('vd-ep-get--busy');
                 if (stEl) stEl.innerHTML = '<span class="vd-ep-dl-bar"><span style="width:' + pct + '%"></span></span>' +

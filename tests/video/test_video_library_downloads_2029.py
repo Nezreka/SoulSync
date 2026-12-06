@@ -77,9 +77,10 @@ def test_client_grab_passes_the_category(monkeypatch):
     async def smart(adapter, url, category=None, save_path=None, fallback_magnet=None):
         seen["category"] = category
         return "hash"
-    monkeypatch.setattr(tc, "get_active_adapter", lambda: _A())
+    # a grab goes to the instance its library is routed to (#2336)
+    monkeypatch.setattr(tc, "get_adapter_for_client", lambda client_id=None: _A())
     monkeypatch.setattr(tb, "add_torrent_smart", smart)
-    monkeypatch.setattr(cg, "_torrent_category", lambda: "soulsync")
+    monkeypatch.setattr(cg, "_torrent_category", lambda client_id=None: "soulsync")
     assert cg.grab("torrent", "magnet:x", category="kids")["ok"]
     assert seen["category"] == "kids"
     assert cg.grab("torrent", "magnet:x")["ok"]

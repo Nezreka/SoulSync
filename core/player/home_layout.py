@@ -6,8 +6,9 @@ it is plain data with one meaning:
   style   = "standard" | "large" | "wide" | "ranked"
   ids     = the fixed ones in ROWS, "genre:<movie|show>:<genre name>",
             "lib-recent:<library id>", "lib-continue:<library id>" (a movie
-            or TV library the profile can see) or "home-memories" (when it
-            can see a home video library)
+            or TV library the profile can see), "home-memories" (when it
+            can see a home video library) or "collection:<id>" (a collection
+            switched to show on home)
 
 the server hands out the catalog (catalog()) with each row's label, hint,
 the styles it takes and its default, and cleans every layout it stores or
@@ -32,6 +33,13 @@ core/player/libraries.visible): a row for a library that is gone or hidden
 is dropped, a library's rows are added at the end, off, and "on this day"
 comes in on, just after continue, the first time a home library shows up.
 no ``libs`` is no libraries.
+
+collection rows work the same way. ``cols`` is the collections switched to
+show on home ([{id, title}], core/player/collections, pinned first): a row
+for one switched off is dropped, a new one comes in ON (an admin put it on
+home) after the last collection row, or after "collections" when there's
+none yet. a profile can still turn one off or move it. no ``cols`` is no
+collection rows.
 """
 
 from __future__ import annotations
@@ -89,6 +97,8 @@ MEMORIES = "home-memories"
 LIB_KINDS = ("movie", "show")
 # two rows a library, and on this day
 MAX_LIB_ROWS = 2 * MAX_LIBRARIES + 1
+COLLECTION_ROW = re.compile(r"^collection:(\d{1,9})$")
+MAX_COLLECTION_ROWS = 40
 ALL = "*"
 DEVICE_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 
@@ -118,6 +128,29 @@ def ensure_schema(db: Any) -> None:
 
 def is_library_row(rid: str) -> bool:
     return rid == MEMORIES or bool(LIB_ROW.match(rid or ""))
+
+
+def is_collection_row(rid: str) -> bool:
+    return bool(COLLECTION_ROW.match(rid or ""))
+
+
+def _collection_row_def(rid: str, cols: Optional[List[Dict[str, Any]]]) -> Optional[Dict[str, Any]]:
+    """a home collection's row, titled as the server titles it; None when it
+    isn't on home (switched off, out of season, gone)"""
+    m = COLLECTION_ROW.match(rid or "")
+    if not m:
+        return None
+    col = next((c for c in cols or [] if int(c.get("id") or 0) == int(m.group(1))), None)
+    if col is None:
+        return None
+    title = str(col.get("title") or col.get("name") or "Collection")
+    return {"id": rid, "label": title, "hint": "A collection on home",
+            "styles": list(_POSTER), "style": "standard", "on": True}
+
+
+def collection_rows(cols: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    return [d for d in (_collection_row_def(f"collection:{int(c['id'])}", cols)
+                        for c in (cols or [])[:MAX_COLLECTION_ROWS]) if d]
 
 
 def _lib_index(libs: Optional[List[Dict[str, Any]]]) -> Dict[int, Dict[str, Any]]:
@@ -158,10 +191,13 @@ def library_rows(libs: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
     return out
 
 
-def row_def(rid: str, libs: Optional[List[Dict[str, Any]]] = None) -> Optional[Dict[str, Any]]:
-    """a row's definition; genre and library rows are made from their id"""
+def row_def(rid: str, libs: Optional[List[Dict[str, Any]]] = None,
+            cols: Optional[List[Dict[str, Any]]] = None) -> Optional[Dict[str, Any]]:
+    """a row's definition; genre, library and collection rows are made from their id"""
     if is_library_row(rid):
         return _library_row_def(rid, libs)
+    if is_collection_row(rid):
+        return _collection_row_def(rid, cols)
     known = _ROW_BY_ID.get(rid)
     if known:
         rid, label, hint, styles, style, on = known
@@ -175,21 +211,42 @@ def row_def(rid: str, libs: Optional[List[Dict[str, Any]]] = None) -> Optional[D
             "styles": list(_POSTER), "style": "standard", "on": True}
 
 
-def catalog(libs: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+def catalog(libs: Optional[List[Dict[str, Any]]] = None,
+            cols: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     """everything a client needs to draw and edit a home, for a profile that
     can see these libraries"""
     return {
         "version": VERSION,
         "styles": [{"id": k, "label": v} for k, v in STYLE_LABELS.items()],
-        "rows": [row_def(r[0]) for r in ROWS] + library_rows(libs),
+        "rows": [row_def(r[0]) for r in ROWS] + library_rows(libs) + collection_rows(cols),
         "genre_row": "genre:<movie|show>:<genre name>",
         "library_rows": ["lib-recent:<library id>", "lib-continue:<library id>", MEMORIES],
+        "collection_row": "collection:<collection id>",
         "max_rows": MAX_ROWS,
     }
 
 
-def default_layout(libs: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
-    return normalize({"billboard": True, "rows": [{"id": r[0], "style": r[4], "on": r[5]} for r in ROWS]}, libs)
+def default_layout(libs: Optional[List[Dict[str, Any]]] = None,
+                   cols: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+    return normalize({"billboard": True, "rows": [{"id": r[0], "style": r[4], "on": r[5]} for r in ROWS]},
+                     libs, cols)
+
+
+def _with_collection_rows(rows: List[Dict[str, Any]], seen: set,
+                          cols: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    """the home collections a layout doesn't have yet, on, after the last
+    collection row it has (or after "collections"), in the server's order"""
+    new = [{"id": d["id"], "style": d["style"], "on": True}
+           for d in collection_rows(cols) if d["id"] not in seen]
+    if not new:
+        return rows
+    at = None
+    for i, r in enumerate(rows):
+        if is_collection_row(r["id"]) or (at is None and r["id"] == "collections"):
+            at = i + 1
+    if at is None:
+        at = len(rows)
+    return rows[:at] + new + rows[at:]
 
 
 def _with_library_rows(rows: List[Dict[str, Any]], seen: set,
@@ -208,27 +265,32 @@ def _with_library_rows(rows: List[Dict[str, Any]], seen: set,
     return rows
 
 
-def normalize(layout: Any, libs: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+def normalize(layout: Any, libs: Optional[List[Dict[str, Any]]] = None,
+              cols: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     """any stored layout made safe to draw: unknown rows out, a style a row
     can't take back to its own, duplicates gone, and rows home gained since
     it was saved added at the end, off (nothing new appears on a home
     someone arranged). rows for a library the profile can't see (gone,
     hidden) are dropped; see the module's note for the rest."""
     if not isinstance(layout, dict):
-        return default_layout(libs)
+        return default_layout(libs, cols)
     rows, seen = [], set()
-    own = lib_rows = 0
+    own = lib_rows = col_rows = 0
     for r in layout.get("rows") if isinstance(layout.get("rows"), list) else []:
         if not isinstance(r, dict):
             continue
         rid = str(r.get("id") or "")
-        d = row_def(rid, libs)
+        d = row_def(rid, libs, cols)
         if not d or rid in seen:
             continue
         about_lib = is_library_row(rid)
-        if (lib_rows if about_lib else own) >= (MAX_LIB_ROWS if about_lib else MAX_ROWS):
+        if is_collection_row(rid):
+            if col_rows >= MAX_COLLECTION_ROWS:
+                continue
+            col_rows += 1
+        elif (lib_rows if about_lib else own) >= (MAX_LIB_ROWS if about_lib else MAX_ROWS):
             continue
-        if about_lib:
+        elif about_lib:
             lib_rows += 1
         else:
             own += 1
@@ -240,24 +302,26 @@ def normalize(layout: Any, libs: Optional[List[Dict[str, Any]]] = None) -> Dict[
             own += 1
             rows.append({"id": r[0], "style": r[4], "on": False})
     rows = _with_library_rows(rows, seen, libs)
+    rows = _with_collection_rows(rows, seen, cols)
     return {"version": VERSION, "billboard": layout.get("billboard") is not False, "rows": rows}
 
 
-def clean(layout: Any, libs: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+def clean(layout: Any, libs: Optional[List[Dict[str, Any]]] = None,
+          cols: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     """a layout a client sent: refused when it isn't the contract's shape,
     then normalized. a library row is the contract's shape whichever
     library it names (one gone or hidden is dropped, not refused)."""
     if not isinstance(layout, dict):
         raise LayoutError("a layout is an object")
     rows = layout.get("rows")
-    if not isinstance(rows, list) or len(rows) > MAX_ROWS + MAX_LIB_ROWS:
+    if not isinstance(rows, list) or len(rows) > MAX_ROWS + MAX_LIB_ROWS + MAX_COLLECTION_ROWS:
         raise LayoutError(f"rows must be a list of at most {MAX_ROWS} (and the library rows)")
     own = 0
     for r in rows:
         if not isinstance(r, dict):
             raise LayoutError("each row is an object")
         rid = str(r.get("id") or "")
-        if not is_library_row(rid):
+        if not is_library_row(rid) and not is_collection_row(rid):
             own += 1
             if not row_def(rid):
                 raise LayoutError(f"not a row: {rid[:40]!r}")
@@ -265,7 +329,7 @@ def clean(layout: Any, libs: Optional[List[Dict[str, Any]]] = None) -> Dict[str,
             raise LayoutError(f"not a style: {str(r.get('style'))[:20]!r}")
     if own > MAX_ROWS:
         raise LayoutError(f"rows must be a list of at most {MAX_ROWS} (and the library rows)")
-    return normalize(layout, libs)
+    return normalize(layout, libs, cols)
 
 
 def device(value: Any) -> str:
@@ -279,7 +343,8 @@ def device(value: Any) -> str:
 
 
 def get(db: Any, profile_id: int, device_id: str = ALL,
-        libs: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+        libs: Optional[List[Dict[str, Any]]] = None,
+        cols: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     """{layout, scope}: this screen's own (scope 'device'), else the
     profile's shared one ('all'), else the default (scope None). always a
     clean layout, its library rows those of ``libs``."""
@@ -293,17 +358,18 @@ def get(db: Any, profile_id: int, device_id: str = ALL,
     for key, scope in order + [(ALL, "all")]:
         if key in found:
             try:
-                return {"layout": normalize(json.loads(found[key]), libs), "scope": scope}
+                return {"layout": normalize(json.loads(found[key]), libs, cols), "scope": scope}
             except (TypeError, ValueError):
                 continue
-    return {"layout": default_layout(libs), "scope": None}
+    return {"layout": default_layout(libs, cols), "scope": None}
 
 
 def put(db: Any, profile_id: int, layout: Any, device_id: str = ALL,
-        libs: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+        libs: Optional[List[Dict[str, Any]]] = None,
+        cols: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     """save for one screen, or for all of them (which also clears this
     screen's own, so it follows the shared one from now on)"""
-    cleaned = clean(layout, libs)
+    cleaned = clean(layout, libs, cols)
     ensure_schema(db)
     with db._get_connection() as conn:
         conn.execute(

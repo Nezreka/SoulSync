@@ -236,13 +236,19 @@ def get_discover_hero():
         from core.discovery.blocked import BlockedArtists
         blocked = BlockedArtists.load(database, get_current_profile_id())
         if not blocked.is_empty:
-            valid_artists = [a for a in valid_artists if not blocked.blocks_artist({
-                'artist_name': a.similar_artist_name,
-                'spotify_artist_id': a.similar_artist_spotify_id,
-                'itunes_artist_id': a.similar_artist_itunes_id,
-                'deezer_artist_id': getattr(a, 'similar_artist_deezer_id', None),
-                'musicbrainz_id': getattr(a, 'similar_artist_musicbrainz_id', None),
-            })]
+            # and nobody of a genre this profile blocked
+            blocked.prime(a.similar_artist_name for a in valid_artists)
+
+            def _card(a):
+                return {
+                    'artist_name': a.similar_artist_name,
+                    'spotify_artist_id': a.similar_artist_spotify_id,
+                    'itunes_artist_id': a.similar_artist_itunes_id,
+                    'deezer_artist_id': getattr(a, 'similar_artist_deezer_id', None),
+                    'musicbrainz_id': getattr(a, 'similar_artist_musicbrainz_id', None),
+                }
+            valid_artists = [a for a in valid_artists
+                             if not blocked.blocks_artist(_card(a)) and not blocked.blocks_genre(_card(a))]
 
         if not _hero_taste.is_empty:
             # less like this ranks lower everywhere: sink disliked artists

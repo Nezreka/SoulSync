@@ -5,6 +5,7 @@ Profile management endpoints — list, create, update, delete profiles.
 from flask import request
 from database.music_database import get_database
 from .auth import require_api_key
+from core.security.step_up import recent_auth
 from .helpers import api_success, api_error
 
 
@@ -24,6 +25,15 @@ def _sweep_video_profile_data(profile_id: int) -> None:
 def _sweep_player_profile_data(profile_id: int) -> None:
     """Best-effort: clear the deleted profile's player rows (progress,
     favorite channels, home layout) from player.db, a separate file."""
+    try:
+        # reviews first: their replies and helpful taps from others go with them
+        from core.player import reviews
+        from database.player_database import get_player_database
+        reviews.forget_profile(get_player_database(), profile_id)
+    except Exception:   # noqa: BLE001 - the sweep below still runs
+        import logging
+        logging.getLogger("api_profiles").debug(
+            "review sweep failed for %s", profile_id, exc_info=True)
     try:
         from database.player_database import get_player_database
         get_player_database().delete_profile_data(profile_id)
@@ -121,6 +131,11 @@ def register_routes(bp):
             kwargs["avatar_color"] = body["avatar_color"]
         if "avatar_url" in body:
             kwargs["avatar_url"] = body["avatar_url"]
+        if "theme" in body:
+            tv = str(body["theme"] or "").strip().lower()
+            if tv not in ("system", "dark", "light", "dim", "oled"):
+                return api_error("BAD_REQUEST", "Invalid theme.", 400)
+            kwargs["theme"] = tv
         if "is_admin" in body:
             kwargs["is_admin"] = int(bool(body["is_admin"]))
         if "pin" in body:
@@ -146,6 +161,7 @@ def register_routes(bp):
 
     @bp.route("/profiles/<int:profile_id>", methods=["DELETE"])
     @require_api_key
+    @recent_auth
     def delete_profile(profile_id):
         """Delete a profile and all its data. Cannot delete profile 1 (admin)."""
         if profile_id == 1:

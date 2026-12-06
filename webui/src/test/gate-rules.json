@@ -1,0 +1,32 @@
+{
+  "data_prefixes": ["/api/", "/stream/", "/auth/"],
+  "open_get": [
+    "/api/auth/oidc/available",
+    "/api/auth/oidc/callback",
+    "/api/auth/oidc/start",
+    "/api/auth/plex/available",
+    "/api/auth/recovery-question",
+    "/api/profiles",
+    "/api/profiles/current",
+    "/api/setup/status"
+  ],
+  "open_post": [
+    "/api/auth/login",
+    "/api/auth/logout",
+    "/api/auth/plex/check",
+    "/api/auth/plex/start",
+    "/api/auth/recovery-reset",
+    "/api/profiles/logout",
+    "/api/profiles/reset-pin-via-credential",
+    "/api/profiles/select",
+    "/api/profiles/verify-launch-pin"
+  ],
+  "page_apis": [
+    ["/api/playlist-explorer", "playlist-explorer"],
+    ["/api/import", "import"],
+    ["/api/auto-import", "import"],
+    ["/api/listening-stats", "stats"],
+    ["/api/sample", "sample-studio"],
+    ["/api/audiobooks", "audiobooks"]
+  ]
+}

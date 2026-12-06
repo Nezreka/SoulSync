@@ -152,18 +152,57 @@ export function vdlGroupKey(d: VdlDownload): string | null {
   return `g:${d.media_id ?? d.title ?? '?'}:s${c.season}`;
 }
 
-/** Split a group's rows into its batch head (the pack, if any) and the episode cards. */
+/**
+ * Split a group's rows into its batch head (the pack, if any), the episode
+ * cards, and any other packs of the same season.
+ *
+ * A season can hold more than one pack: a cancelled or failed grab and the one
+ * that replaced it. The live one is the head. The others are rows of their own,
+ * not episodes: counted as episodes, a failed old pack read "0 of 1 imported,
+ * 1 failed" while the new one downloaded with no row saying so (#2397).
+ */
 export function vdlSplitGroup(members: VdlDownload[]): {
   pack: VdlDownload | null;
   episodes: VdlDownload[];
+  otherPacks: VdlDownload[];
 } {
-  let pack: VdlDownload | null = null;
+  const packs: VdlDownload[] = [];
   const episodes: VdlDownload[] = [];
   for (const d of members || []) {
-    if (!pack && vdlIsPackRow(d)) pack = d;
+    if (vdlIsPackRow(d)) packs.push(d);
     else episodes.push(d);
   }
-  return { pack, episodes };
+  const pack = packs.find((d) => vdlIsActive(d.status)) ?? packs[0] ?? null;
+  return { pack, episodes, otherPacks: packs.filter((d) => d !== pack) };
+}
+
+/**
+ * One row per episode for a group's tally: the live grab, else the finished
+ * one, else the newest. A cancelled episode grabbed again is one episode, not
+ * one failed and one downloading (#2397). Every row still lists.
+ */
+export function vdlTallyEpisodes(episodes: VdlDownload[]): VdlDownload[] {
+  const rank = (d: VdlDownload) => (vdlIsActive(d.status) ? 2 : d.status === 'completed' ? 1 : 0);
+  const best = new Map<number, VdlDownload>();
+  for (const d of episodes) {
+    const n = vdlParseCtx(d).episode;
+    if (n == null) continue;
+    const had = best.get(n);
+    if (!had || rank(d) > rank(had)) best.set(n, d);
+  }
+  return episodes.filter((d) => {
+    const n = vdlParseCtx(d).episode;
+    return n == null || best.get(n) === d;
+  });
+}
+
+/**
+ * The rows a group's body lists: its episodes, or the pack itself while it has
+ * none, then any other packs of the season.
+ */
+export function vdlGroupRows(members: VdlDownload[]): VdlDownload[] {
+  const { pack, episodes, otherPacks } = vdlSplitGroup(members);
+  return [...(episodes.length ? episodes : pack ? [pack] : []), ...otherPacks];
 }
 
 /**

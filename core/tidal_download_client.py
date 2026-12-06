@@ -784,6 +784,10 @@ class TidalDownloadClient(DownloadSourcePlugin):
             )
             return ([exact], [])
 
+        from_album = await self._track_from_album()
+        if from_album is not None:
+            return ([from_album], [])
+
         logger.info(f"Searching Tidal for: {query}")
 
         try:
@@ -791,6 +795,11 @@ class TidalDownloadClient(DownloadSourcePlugin):
             queries_to_try = queries_to_try[:5]
 
             required_qualifiers = self._extract_qualifiers(query)
+            from core.downloads.track_hint import current_track_hint
+            from core.tidal_album_match import song_key
+            want_song = song_key((current_track_hint() or {}).get("title") or "")
+            loose_tracks: list = []
+            loose_query: Optional[str] = None
 
             tidal_tracks: list = []
             successful_query: Optional[str] = None
@@ -843,6 +852,18 @@ class TidalDownloadClient(DownloadSourcePlugin):
                                 if attempt_idx < len(queries_to_try) - 1:
                                     await asyncio.sleep(0.1)
                                 continue
+                        elif (want_song and attempt_idx < len(queries_to_try) - 1
+                              and not any(want_song in song_key(getattr(t, 'name', '')) for t in found)):
+                            # results, but none of them the song: a common
+                            # word ("Mirror") fills the page with others.
+                            # the next wording may find it; these stay as
+                            # the answer if nothing better turns up (#2443)
+                            if not loose_tracks:
+                                loose_tracks, loose_query = found, attempt_query
+                            logger.debug(f"Tidal '{attempt_query}' returned {len(found)} tracks, "
+                                         f"none titled like the song: trying the next wording")
+                            await asyncio.sleep(0.1)
+                            continue
                         else:
                             tidal_tracks = found
                             successful_query = attempt_query
@@ -857,6 +878,8 @@ class TidalDownloadClient(DownloadSourcePlugin):
                     if _classify_tidal_pushback(str(e)):
                         _log_tidal_download_pushback('search', exc=e)
 
+            if not tidal_tracks and loose_tracks:
+                tidal_tracks, successful_query = loose_tracks, loose_query
             if not tidal_tracks:
                 if last_error is not None:
                     import traceback
@@ -888,7 +911,9 @@ class TidalDownloadClient(DownloadSourcePlugin):
             for track in tidal_tracks:
                 try:
                     track_result = self._tidal_to_track_result(track, quality_info)
-                    track_result.set_quality(tier_quality)
+                    # the tier this track is really offered in, not just the
+                    # configured one (a 16-bit album read as 24/96, #2443)
+                    track_result.set_quality(self._real_quality(quality_key, track, tier_quality))
                     track_results.append(track_result)
                 except Exception as e:
                     logger.debug(f"Skipping track conversion error: {e}")
@@ -901,6 +926,82 @@ class TidalDownloadClient(DownloadSourcePlugin):
             import traceback
             traceback.print_exc()
             return ([], [])
+
+    @staticmethod
+    def _real_quality(quality_key: str, track, fallback):
+        try:
+            from core.tidal_album_match import effective_tier
+            return quality_from_tidal_tier(effective_tier(quality_key, track))
+        except Exception:  # noqa: BLE001 - the configured tier, as before
+            return fallback
+
+    _ALBUM_TTL = 1800.0
+    _ALBUM_MISS_TTL = 600.0
+
+    def _album_tracks(self, artist: str, album: str, expected: Optional[int]):
+        """(album, its tracks) for the release asked for, or (None, []).
+        one album search and one track list per album per half hour: an
+        18-track album asks tidal twice, not 18 times. a miss is kept ten
+        minutes so the album's other songs don't each search for it again"""
+        from core.tidal_album_match import album_key, norm, pick_album
+        key = (norm(artist), album_key(album))
+        now = time.monotonic()
+        cache = self.__dict__.setdefault("_album_cache", {})
+        hit = cache.get(key)
+        if hit and now - hit[0] < (self._ALBUM_TTL if hit[1] is not None else self._ALBUM_MISS_TTL):
+            return hit[1], hit[2]
+        found_album, tracks = None, []
+        _record_download_request()
+        results = self.session.search(f"{artist} {album}", models=[tidalapi.album.Album], limit=10)
+        albums = results.get('albums', []) if isinstance(results, dict) else []
+        found_album = pick_album(albums, artist, album, expected)
+        if found_album is not None:
+            _record_download_request()
+            tracks = list(found_album.tracks() or [])
+        cache[key] = (now, found_album, tracks)
+        return found_album, tracks
+
+    async def _track_from_album(self) -> Optional[TrackResult]:
+        """the song taken from its own album on tidal, by exact id (#2443).
+        None (and the text search runs) when the hint names no album, the
+        album isn't on tidal or isn't clearly the one asked for, or the song
+        isn't on it"""
+        from core.downloads.track_hint import current_track_hint
+        from core.tidal_album_match import pick_track
+        hint = current_track_hint() or {}
+        # only for an album download: one album lookup then serves all its
+        # songs. a single song from a playlist keeps the one search it had
+        if not hint.get("album_download"):
+            return None
+        title = str(hint.get("title") or "").strip()
+        album = str(hint.get("album_name") or hint.get("album") or "").strip()
+        artist = str(hint.get("album_artist") or hint.get("artist") or "").strip()
+        if not (artist and album and title):
+            return None
+        try:
+            found_album, tracks = await run_blocking(
+                self._album_tracks, artist, album, hint.get("album_tracks"))
+        except Exception as exc:  # noqa: BLE001 - the text search still runs
+            logger.debug(f"Tidal album lookup failed for {artist} - {album}: {exc}")
+            if _classify_tidal_pushback(str(exc)):
+                _log_tidal_download_pushback('album search', exc=exc)
+            return None
+        if found_album is None:
+            logger.info(f"Tidal: no album '{album}' by {artist}, searching for '{title}' instead")
+            return None
+        track = pick_track(tracks, title, duration_ms=hint.get("duration_ms") or None,
+                           isrc=hint.get("isrc"), track_number=hint.get("track_number"))
+        if track is None:
+            logger.info(f"Tidal: '{title}' isn't on '{found_album.name}' ({len(tracks)} tracks), "
+                        f"searching for it instead")
+            return None
+        quality_key = quality_tier_for_source('tidal', default='lossless')
+        quality_info = QUALITY_MAP.get(quality_key, QUALITY_MAP['lossless'])
+        result = self._tidal_to_track_result(track, quality_info)
+        result.set_quality(self._real_quality(quality_key, track, quality_from_tidal_tier(quality_key)))
+        logger.info(f"Tidal: took '{title}' from the album '{found_album.name}' "
+                    f"(track {getattr(track, 'track_num', '?')}, id {track.id}) instead of searching")
+        return result
 
     def _tidal_to_track_result(self, track, quality_info: dict) -> TrackResult:
         artist_name = track.artist.name if track.artist else 'Unknown Artist'

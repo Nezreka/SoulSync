@@ -35,7 +35,7 @@
   align-items: center;
   height: 34px;
   padding: 0 14px 0 12px;
-  border: 1px solid var(--white-a18);
+  border: 1px solid var(--line-a18);
   border-radius: var(--radius-pill);
   background: var(--black-a50);
   color: var(--text-1);
@@ -55,7 +55,7 @@
 }
 
 .sound:hover {
-  background: var(--white-a20);
+  background: var(--elev-a20);
 }
 
 .sound:focus-visible {

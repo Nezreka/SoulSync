@@ -155,6 +155,29 @@ describe('the chooser', () => {
     switchFor(box, 'Movies & TV').click();
     expect(switchTitles(box)).not.toContain('Video Discover');
   });
+
+  it('drops charts while discover is off, it lives under discover', () => {
+    const withCharts = {
+      ...PAYLOAD,
+      features: [
+        ...FEATURES,
+        {
+          id: 'charts',
+          label: 'Charts',
+          desc: '',
+          group: 'music',
+          pages: ['charts'],
+          parent: 'discover',
+        },
+      ],
+    };
+    const fst: Fst = { off: [], locked: false, dirty: false, reset: false };
+    const { box } = api.pfFeatureChooser(withCharts, fst);
+    document.body.append(box);
+    expect(switchTitles(box)).toContain('Charts');
+    switchFor(box, 'Discover').click();
+    expect(switchTitles(box)).not.toContain('Charts');
+  });
 });
 
 describe('the editor section', () => {
