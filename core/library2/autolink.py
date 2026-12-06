@@ -158,11 +158,9 @@ def credit_release_artist(credit: Any, known_names=()) -> str:
     ``credit`` is a whole credit line: its first artist. '' when it is one
     artist's name. ``known_names``: other names the release credits, which
     prove a line is a list, as the library's own artists do."""
-    from core.imports.collab_artist import (
-        credit_lead_artist, library_has_artist, library_has_identified_artist, library_has_name)
-    return credit_lead_artist(str(credit or ""), [n for n in known_names if n],
-                              library_has_artist, library_has_identified_artist,
-                              library_names=library_has_name)
+    from core.imports.collab_artist import credit_lead_artist
+    from core.library2.artist_lookup import credit_knowledge
+    return credit_lead_artist(str(credit or ""), [n for n in known_names if n], **credit_knowledge())
 
 
 def _primary_artist_provider_id(ti: Dict[str, Any]) -> Optional[str]:

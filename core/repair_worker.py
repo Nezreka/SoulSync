@@ -541,9 +541,8 @@ def _stale_legacy_subject(entity_id) -> Optional[Dict[str, Any]]:
     raise them again against the right subject; this guard covers the one
     already on screen.
 
-    An **absent** id is not stale: ``track_number_repair``'s folder scan raises
-    findings about files the catalogue does not know, and their fix is a pure
-    tag write.
+    An **absent** id is not stale here: a finding about a file the catalogue
+    does not hold has none, and its own fix says what it can do.
     """
     if not entity_id or _lib2_id(entity_id) is not None:
         return None
@@ -1606,10 +1605,18 @@ class RepairWorker:
                     f"AND entity_id NOT LIKE 'lib2:%'",
                     tuple(sorted(NATIVE_SUBJECT_FINDING_TYPES)),
                 )
-                if cursor.rowcount:
+                pruned = cursor.rowcount
+                # Track Number Repair's old folder scan named files, not
+                # tracks; its findings wrote tags and renamed files itself.
+                # The healer raises them again against the track
+                pruned += conn.execute(
+                    "DELETE FROM repair_findings WHERE status = 'pending' "
+                    "AND finding_type = 'track_number_mismatch' "
+                    "AND COALESCE(entity_id, '') = ''").rowcount
+                if pruned:
                     logger.info(
                         "Pruned %d pending findings whose subject predates "
-                        "the Library upgrade", cursor.rowcount)
+                        "the Library upgrade", pruned)
                 conn.commit()
             finally:
                 conn.close()
@@ -4102,6 +4109,12 @@ class RepairWorker:
         it used to keep a second hardcoded tuple that silently fell behind
         (genre_cleanup / replaygain_retag findings matched Fix All's count
         but were skipped by the fix loop, so "Fixed 0 of N").
+
+        A new handler follows docs/library-v2-data-flow.md: it changes the
+        catalogue, commits, and hands the files on (``follow.follow_approved``
+        or ``_follow_tags``), never through a tag codec or a file move of its
+        own. The few that still write files are listed there under "Existing
+        migration boundary", each with the reason; it is not a pattern to copy.
         """
         return {
             'dead_file': self._fix_dead_file,
@@ -4569,7 +4582,7 @@ class RepairWorker:
         """the first name in ``combined`` that is one artist (kept whole by
         the user, or identified in the library) but that ``parts`` breaks
         up. '' when the split leaves every such name whole (#2150)."""
-        from core.imports.collab_artist import library_has_identified_artist
+        from core.library2.artist_lookup import credit_knowledge
         from core.matching.artist_credit import known_act_keys, name_key as _key, split_names
 
         keys = known_act_keys(self._config_manager)
@@ -4578,6 +4591,7 @@ class RepairWorker:
             conn = self.db._get_connection()
 
             whole = _key(combined)
+            is_act = credit_knowledge(conn)["is_act"]
 
             def _known(name):
                 if _key(name) in keys:
@@ -4585,7 +4599,7 @@ class RepairWorker:
                 # the combined artist's own row vouches for nothing: its id may
                 # be one it picked up by name ("Øneheart, Malek"), and the scan
                 # already weighed it (the album's artist inside the name wins)
-                return _key(name) != whole and library_has_identified_artist(name, conn=conn)
+                return _key(name) != whole and is_act(name)
 
             have = {_key(p) for p in parts}
             for name in split_names(combined, known=_known):
@@ -5898,203 +5912,36 @@ class RepairWorker:
             pass
 
     def _fix_track_number(self, entity_type, entity_id, file_path, details):
-        """Fix track number in file tags, rename file, and update DB."""
-        correct_num = details.get('correct_track_num')
-        if correct_num is None:
-            return {'success': False, 'error': 'No correct track number in finding details'}
+        """Renumber a track from its release's tracklist: the catalogue first,
+        then its files follow by the approved road (Re-tag's writer for the
+        number tags, the Reorganize queue for the file name)."""
         stale = _stale_legacy_subject(entity_id)
         if stale:
             return stale
-
-        # iss29-E10: prove the file is reachable BEFORE touching the catalogue.
-        # The catalogue write used to be committed first and the file check ran
-        # afterwards, so on an unmounted root or a path-mapping miss the track
-        # was renumbered in both catalogues while the file on disk kept its old
-        # number — the two then disagreed permanently, with the finding left
-        # open against a track whose DB row already claims to be fixed.
-        if not file_path:
-            return {'success': False, 'error': 'No file path associated with this finding'}
-
-        # Resolve file path for cross-environment compat (Docker)
-        download_folder = None
-        if self._config_manager:
-            download_folder = self._config_manager.get('soulseek.download_path', '')
-        resolved = _resolve_file_path(file_path, self.transfer_folder, download_folder, config_manager=self._config_manager) or file_path
-
-        if not os.path.isfile(resolved):
-            return {'success': False, 'error': f'File not found: {os.path.basename(file_path)}'}
-
-        # A catalogue subject is optional here: the folder scan raises findings
-        # about files the catalogue does not know, and their fix is the tag
-        # write below.
-        native_track_id = _lib2_id(entity_id)
-        from core.library2.retag import repair_field_protection
-        try:
-            allowed = repair_field_protection(self.db, file_path, {'track_number': int(correct_num),
-                'disc_number': details.get('disc_number')}, track_id=native_track_id,
-                file_id=((details.get('library_v2') or {}).get('file_id') or details.get('file_id')))
-            if 'track_number' not in allowed or ('disc_number' in details and 'disc_number' not in allowed):
-                return {'success': True, 'action': 'preserved_manual_number', 'message': 'Manual numbering or hand tags preserved'}
-        except Exception as exc:
-            return {'success': False, 'error': str(exc)}
-        if native_track_id is not None:
-            conn = self.db._get_connection()
-            try:
-                from core.repair_jobs.track_number_repair import (
-                    _api_tracks_for_subject, _complete_group_tracklist, _edition_tracklists,
-                )
-                track = conn.execute('SELECT album_id FROM lib2_tracks WHERE id=?', (native_track_id,)).fetchone()
-                if track is None:
-                    return {'success': False, 'error': 'Library track no longer exists'}
-                editions, membership = _edition_tracklists(conn, track['album_id'])
-                group = [] if editions else _complete_group_tracklist(conn, track['album_id'])
-                tracks = _api_tracks_for_subject({'track_id': native_track_id}, group, editions, membership)
-                reference = next((t for t in tracks if t['lib2_track_id'] == native_track_id), None)
-                if reference is None:
-                    return {'success': False, 'retryable': True,
-                            'error': 'Complete, unambiguous release tracklist unavailable; retry after the catalogue is populated.'}
-                disc = reference['disc_number']
-                total = sum(t['disc_number'] == disc for t in tracks)
-                if (int(correct_num) != reference['track_number']
-                        or details.get('total_tracks') not in (None, 0, total)
-                        or details.get('disc_number') not in (None, disc)
-                        or details.get('total_discs') not in (None, 0, len({t['disc_number'] for t in tracks}))):
-                    return {'success': False, 'retryable': True,
-                            'error': 'Release numbering changed; rerun Track Number Repair before applying this finding.'}
-                details = {**details, 'total_tracks': total}
-            finally:
-                conn.close()
-
-        # Fix the file tag (the primary fix — works even without entity_id).
-        # `resolved` was established above, before the catalogue write.
-        try:
-            from core.repair_jobs.track_number_repair import (
-                _fix_track_number_tag,
-                _planned_prefix,
-                _rename_to_basename,
-            )
-
-            # Write corrected track number to file tags — skipped when the scan
-            # already judged the tag fine (#1009: a filename-only finding must
-            # not rewrite a correct tag with a different total).
-            if not details.get('tag_ok', False):
-                total_tracks = details.get('total_tracks')
-                if not total_tracks:
-                    # Fallback: read current total from file to preserve it
-                    try:
-                        from core.repair_jobs.track_number_repair import _read_track_number_tag
-                        from mutagen import File as MutagenFile
-                        audio = MutagenFile(resolved)
-                        if audio:
-                            _, total_tracks = _read_track_number_tag(audio)
-                    except Exception as e:
-                        logger.debug("Failed to read total_tracks tag from file: %s", e)
-                total_tracks = int(total_tracks or 0)
-                # iss29-E07: an aborted atomic save leaves the original
-                # untouched and the tags unwritten. Renaming on top of that
-                # produces a filename that contradicts the tag AND resolves the
-                # finding, so nothing ever revisits it.
-                if not _fix_track_number_tag(resolved, int(correct_num), total_tracks):
-                    return {
-                        'success': False,
-                        'error': (
-                            'Track number tag could not be written '
-                            f'({os.path.basename(resolved)}) — file left unchanged'
-                        ),
-                    }
-
-            # #1075: per-disc numbering needs the disc tag written too — the
-            # scan rode disc_ok/disc_number/total_discs in the finding, so
-            # approve applies exactly the promised disc change. Legacy
-            # findings lack disc_ok (defaults True) → no disc write, exactly
-            # the old behavior.
-            if not details.get('disc_ok', True) and details.get('disc_number'):
-                from core.repair_jobs.track_number_repair import _fix_disc_number_tag
-                # Same contract as the track tag above (iss29-E07): per-disc
-                # numbering is only enforceable when the disc tag actually
-                # landed, so a failed write must not reach the rename.
-                if not _fix_disc_number_tag(resolved, int(details['disc_number']),
-                                            int(details.get('total_discs') or 0)):
-                    return {
-                        'success': False,
-                        'error': (
-                            'Disc number tag could not be written '
-                            f'({os.path.basename(resolved)}) — file left unchanged'
-                        ),
-                    }
-
-            # Rename to EXACTLY what the finding promised (#1009 — the old code
-            # recomputed the prefix here and mangled 4-digit disc+track names:
-            # '0213 - X' became '133 - X'). Findings created before the plan
-            # rode along rebuild it conservatively: plain 1-3 digit prefixes
-            # get the 2-digit track; 4+ digit prefixes are left untouched
-            # (without the album's disc list we can't know DDTT's disc half).
-            fname = os.path.basename(resolved)
-            new_filename = details.get('new_filename')
-            if new_filename is None and 'tag_ok' not in details:   # legacy finding
-                base, ext = os.path.splitext(fname)
-                m = re.match(r'^(\d+)', base.strip())
-                prefix = m.group(1) if m else ''
-                planned = _planned_prefix(prefix, int(correct_num),
-                                          int(details.get('disc_number') or 1),
-                                          multi_disc=False)
-                if planned is not None and prefix:
-                    candidate = re.sub(r'^\d+', planned, base, count=1)
-                    if candidate != base:
-                        new_filename = candidate + ext
-            new_path = None
-            if new_filename:
-                # iss29-E08: a refused rename (destination occupied, source
-                # gone) must not be reported as a completed fix — that resolved
-                # the finding for a file still carrying the wrong name, and
-                # nothing would ever raise it again.
-                from core.repair_jobs.track_number_repair import rename_to_basename_result
-
-                new_path, rename_error = rename_to_basename_result(
-                    resolved, fname, os.path.splitext(new_filename)[0],
-                )
-                if rename_error:
-                    return {
-                        'success': False,
-                        'error': f'Could not rename {fname}: {rename_error}',
-                    }
-
-            # Update DB file path if renamed
-            if new_path:
-                try:
-                    self._record_renamed_file(
-                        native_track_id, file_path, resolved, new_path,
-                        file_id=((details.get('library_v2') or {}).get('file_id')
-                                 or details.get('file_id')),
-                    )
-                except Exception as e:
-                    logger.error("Failed to update dual DB file_path after rename: %s", e)
-                    try:
-                        if new_path and os.path.exists(new_path) and not os.path.exists(resolved):
-                            os.replace(new_path, resolved)
-                    except OSError as rollback_error:
-                        logger.error("Could not roll back track-number rename: %s", rollback_error)
-                    return {
-                        'success': False,
-                        'error': f'Could not synchronize renamed file path: {e}',
-                        'retryable': True,
-                    }
-
-            if native_track_id is not None:
-                conn = self.db._get_connection()
-                try:
-                    cursor = conn.execute('UPDATE lib2_tracks SET track_number=?, updated_at=CURRENT_TIMESTAMP WHERE id=?',
-                                          (int(correct_num), native_track_id))
-                    if not cursor.rowcount:
-                        return {'success': False, 'error': 'Library track no longer exists'}
-                    conn.commit()
-                finally:
-                    conn.close()
-            return {'success': True, 'action': 'fixed_track_number',
-                    'message': f'Updated track number to {correct_num}'}
-        except Exception as e:
-            logger.error("Error fixing track number for %s: %s", file_path, e)
-            return {'success': False, 'error': str(e)}
+        track_id = _lib2_id(entity_id)
+        if track_id is None:
+            # the old folder scan named files, not tracks
+            return {'success': False,
+                    'error': 'This finding is from the old folder scan; run Track Number Repair again'}
+        from core.repair_jobs.follow import follow_approved, follow_note
+        from core.repair_jobs.track_number_repair import NUMBER_FIELDS, apply_track_number_fix
+        settings = (self._config_manager.get('repair.jobs.track_number_repair.settings', {})
+                    if self._config_manager else {}) or {}
+        result = apply_track_number_fix(self.db, track_id, details or {}, settings=settings)
+        if not result.get('success') or result.get('action') != 'fixed_track_number':
+            return result
+        followed = follow_approved(self, [track_id], NUMBER_FIELDS,
+                                   reorganize=bool(settings.get('reorganize_files', True)),
+                                   config_manager=self._config_manager)
+        tags = followed.get('tags') or {}
+        if tags.get('failed'):
+            return {'success': False, 'retryable': True,
+                    'error': f"{result['message']}; " + '; '.join(
+                        str(e.get('error')) for e in tags.get('errors') or [])[:300]}
+        if 'reorganize' in followed:
+            result['reorganize'] = followed['reorganize']
+        result['message'] = f"{result['message']}{follow_note(followed)}"
+        return result
 
     def _record_lossy_replacement(self, entity_id, file_path, new_db_path,
                                   *, resolved=None, file_id=None,
@@ -6165,48 +6012,6 @@ class RepairWorker:
                 )
             if cursor.rowcount != 1:
                 raise RuntimeError("lossy replacement did not resolve exactly one file row")
-            conn.commit()
-        finally:
-            conn.close()
-
-    def _record_renamed_file(self, native_track_id, file_path, resolved, new_path,
-                             *, file_id=None) -> None:
-        """Point the catalogue at a file this worker just renamed or moved.
-
-        Both halves of ``track_number_repair`` land here. The folder-scan half
-        has no track to name — its findings are about files on disk — so it is
-        matched by path, which is the only handle it has. That fallback used to
-        address ``tracks`` instead, and for a native library it updated nothing:
-        the file moved and ``lib2_track_files`` kept pointing at a path that no
-        longer exists, which is precisely what ``path_drift_reconcile`` cannot
-        repair, because it looks the file up by that stored path.
-
-        The legacy write-through stays until the readers move (docs §32.3.1
-        stage 3): ``tracks.file_path`` is not one of the mirrored columns, so
-        nothing else would carry the new location across.
-        """
-        conn = self.db._get_connection()
-        try:
-            cursor = conn.cursor()
-            if native_track_id is not None:
-                if file_id:
-                    cursor.execute(
-                        "UPDATE lib2_track_files SET path=?, updated_at=CURRENT_TIMESTAMP "
-                        "WHERE id=?",
-                        (new_path, int(file_id)),
-                    )
-                else:
-                    cursor.execute(
-                        "UPDATE lib2_track_files SET path=?, updated_at=CURRENT_TIMESTAMP "
-                        "WHERE track_id=? AND path IN (?,?)",
-                        (new_path, native_track_id, file_path, resolved),
-                    )
-            else:
-                cursor.execute(
-                    "UPDATE lib2_track_files SET path=?, updated_at=CURRENT_TIMESTAMP "
-                    "WHERE path IN (?,?)",
-                    (new_path, file_path, resolved),
-                )
             conn.commit()
         finally:
             conn.close()
@@ -6619,74 +6424,44 @@ class RepairWorker:
             logger.debug("Failed to refresh lib2 tag cache for file %s: %s", file_id, e)
 
     def _fix_mbid_mismatch(self, entity_type, entity_id, file_path, details):
-        """Strip the wrong MusicBrainz recording id from the audio file.
-
-        iss32-S01: restored with the job. Path resolution goes through
-        ``_resolve_finding_path`` so a ``lib2:<track_id>`` entity resolves the
-        native way, like every other migrated file tool.
+        """A wrong recording id: cleared in the catalogue (while it still holds
+        the id the finding names), then Re-tag's writer takes it out of the
+        track's files, so a media server falls back to their title and artist.
         """
-        raw_path = details.get('file_path') or file_path
-        if not raw_path:
-            return {'success': False, 'error': 'No file path associated with this finding'}
-        resolved, native_track_id = self._resolve_finding_path(entity_id, raw_path)
-        if not resolved or not os.path.isfile(resolved):
-            return {'success': False, 'error': f'File not found: {os.path.basename(str(raw_path))}'}
-        try:
-            from core.repair_jobs.mbid_mismatch_detector import _remove_mbid_from_file
-            if not _remove_mbid_from_file(resolved):
-                return {'success': False,
-                        'error': 'MBID tag not found in file (may have been removed already)'}
-        except Exception as e:
-            return {'success': False, 'error': f'Failed to remove MBID: {e}'}
-        mbid = str(details.get('mbid') or 'unknown')
-        # The same bad id was copied onto the catalogue row at import, and the
-        # export waterfall's DB rung reads it from there -- stripping only the
-        # tag would keep exports resolving the wrong recording. Cleared only
-        # while it still holds THIS value, case-insensitively (the import
-        # lowercases, the tag need not have been).
-        if native_track_id is not None and mbid != 'unknown':
-            try:
-                self.db.clear_track_recording_mbid_if_matches(native_track_id, mbid)
-            except Exception as e:  # noqa: BLE001 - the file fix already landed
-                logger.debug("Could not clear lib2 recording MBID for track %s: %s",
-                             native_track_id, e)
-        return {
-            'success': True,
-            'action': 'removed_mbid',
-            'message': (f'Removed wrong MBID ({mbid[:8]}…) from '
-                        f'"{details.get("title", "unknown")}" — was pointing to '
-                        f'"{details.get("mb_title", "unknown")}"'),
-        }
+        from core.repair_jobs.mbid_mismatch_detector import RECORDING_TAG, apply_recording_fix
+        track_id = _lib2_id(entity_id)
+        result = apply_recording_fix(self.db, track_id, details or {})
+        if not result.get('success'):
+            return result
+        return self._follow_tags(result, track_id, [RECORDING_TAG], clear=[RECORDING_TAG])
 
     def _fix_album_mbid_mismatch(self, entity_type, entity_id, file_path, details):
-        """Rewrite a dissenting track's album MBID to the album's consensus.
+        """A file of an album carrying another release id than the library
+        holds: Re-tag's writer puts the library's into that file. Only the
+        file the finding names; the album's others already agree."""
+        from core.repair_jobs.mbid_mismatch_detector import RELEASE_TAG
+        track_id = _lib2_id(entity_id)
+        if track_id is None:
+            return {'success': False, 'error': 'The finding names no library track'}
+        return self._follow_tags(
+            {'success': True, 'action': 'rewrote_album_mbid',
+             'message': (f'Album MBID on "{details.get("title", "track")}" set to the library\'s '
+                         f'({str(details.get("library_mbid") or "")[:8]}…)')},
+            track_id, [RELEASE_TAG])
 
-        Only the dissenter is touched — the other tracks already agree, and
-        rewriting them would turn a one-file repair into an album-wide one.
-        """
-        consensus_mbid = details.get('consensus_mbid')
-        if not consensus_mbid:
-            return {'success': False, 'error': 'No consensus MBID in finding details'}
-        raw_path = details.get('file_path') or file_path
-        if not raw_path:
-            return {'success': False, 'error': 'No file path associated with this finding'}
-        resolved, _native_track_id = self._resolve_finding_path(entity_id, raw_path)
-        if not resolved or not os.path.isfile(resolved):
-            return {'success': False, 'error': f'File not found: {os.path.basename(str(raw_path))}'}
-        try:
-            from core.repair_jobs.mbid_mismatch_detector import _write_album_mbid_to_file
-            if not _write_album_mbid_to_file(resolved, consensus_mbid):
-                return {'success': False,
-                        'error': 'Could not write album MBID — unsupported format or write failed'}
-        except Exception as e:
-            return {'success': False, 'error': f'Failed to write album MBID: {e}'}
-        return {
-            'success': True,
-            'action': 'rewrote_album_mbid',
-            'message': (f'Updated album MBID on "{details.get("title", "track")}" '
-                        f'({str(details.get("wrong_mbid") or "")[:8]}… → '
-                        f'{str(consensus_mbid)[:8]}…)'),
-        }
+    def _follow_tags(self, result, track_id, fields, *, clear=()):
+        """the approved road for a tag-only fix: Re-tag's writer for exactly
+        ``fields`` of the track's files. A write that failed is the fix's
+        failure; the catalogue half stands and the fix can be retried."""
+        from core.library2.retag import write_approved
+        from core.repair_jobs.follow import follow_note
+        stats = write_approved(self.db, [int(track_id)], list(fields), clear=clear)
+        if stats.get('failed'):
+            return {'success': False, 'retryable': True,
+                    'error': '; '.join(str(e.get('error')) for e in stats.get('errors') or [])[:300]
+                             or 'Tag write failed'}
+        result['message'] = f"{result.get('message')}{follow_note({'tags': stats})}"
+        return result
 
     def _fix_missing_lyrics(self, entity_type, entity_id, file_path, details):
         """Apply a missing-lyrics finding: fetch + write the .lrc sidecar and
@@ -6770,7 +6545,9 @@ class RepairWorker:
 
     def _fix_missing_replaygain(self, entity_type, entity_id, file_path, details):
         """Apply a missing-ReplayGain finding: run the same ffmpeg ebur128 loudness
-        analysis the import pipeline uses and write the RG tags in place (#437)."""
+        analysis the import pipeline uses and write the RG tags in place (#437).
+        A library file gets it through Re-tag (``_replaygain_through_retag``);
+        the direct write below is for a file the library doesn't hold."""
         raw_path = details.get('file_path') or file_path
         if not raw_path:
             return {'success': False, 'error': 'No file path in finding'}
@@ -6780,24 +6557,19 @@ class RepairWorker:
             # the finding obsolete instead of leaving it pending forever (#1143).
             return {'success': False, 'stale': True,
                     'error': f'File not found on disk: {os.path.basename(raw_path)}'}
+        file_id, track_id = self._finding_library_file(details, raw_path, resolved)
+        if file_id and (native_track_id or track_id):
+            return self._replaygain_through_retag(native_track_id or track_id, file_id, resolved)
         try:
             from core.replaygain import (analyze_track, write_replaygain_tags,
                                          is_ffmpeg_available, get_target_lufs)
             target = get_target_lufs(self._config_manager)
-            # #2408: the background loudness check may have measured this file
-            # already. use that, ffmpeg on the whole file again buys nothing
-            stored = self._stored_loudness(details, raw_path, resolved, target)
-            if stored:
-                gain_db = stored['track_gain']
-                ok = write_replaygain_tags(resolved, gain_db, stored['track_peak_db'],
-                                           stored['album_gain'], stored['album_peak_db'])
-            else:
-                if not is_ffmpeg_available():
-                    return {'success': False, 'error': 'ffmpeg not available — cannot analyze ReplayGain'}
-                lufs, peak_dbfs = analyze_track(resolved)
-                # same formula as the import pipeline; target honours #1060's setting
-                gain_db = target - lufs
-                ok = write_replaygain_tags(resolved, gain_db, peak_dbfs)
+            if not is_ffmpeg_available():
+                return {'success': False, 'error': 'ffmpeg not available — cannot analyze ReplayGain'}
+            lufs, peak_dbfs = analyze_track(resolved)
+            # same formula as the import pipeline; target honours #1060's setting
+            gain_db = target - lufs
+            ok = write_replaygain_tags(resolved, gain_db, peak_dbfs)
         except Exception as e:
             logger.error("ReplayGain fix failed for %s: %s", os.path.basename(raw_path), e)
             return {'success': False, 'error': str(e)}
@@ -6808,26 +6580,68 @@ class RepairWorker:
         return {'success': True, 'action': 'applied_replaygain',
                 'message': f'Wrote ReplayGain ({gain_db:+.2f} dB)'}
 
-    def _stored_loudness(self, details, raw_path, resolved, target):
-        """what the loudness worker measured for this file, at ``target``, or
-        None. the row goes when the file changes, so it's this file's"""
+    def _finding_library_file(self, details, raw_path, resolved):
+        """``(file id, track id)`` of the library file a finding is about: its
+        ``library_v2`` file id, or the active file at its path. ``(None, None)``
+        when the library holds none"""
         file_id = (details.get('library_v2') or {}).get('file_id')
         try:
-            from core.library2.loudness_worker import stored_measurement
             conn = self.db._get_connection()
             try:
-                if not file_id:
-                    row = conn.execute(
-                        "SELECT id FROM lib2_track_files WHERE path IN (?, ?) "
-                        "AND COALESCE(file_state, 'active') = 'active' LIMIT 1",
-                        (raw_path, resolved)).fetchone()
-                    file_id = row[0] if row else None
-                return stored_measurement(conn, int(file_id), target) if file_id else None
+                row = (conn.execute("SELECT id, track_id FROM lib2_track_files WHERE id = ?",
+                                    (int(file_id),)).fetchone() if file_id else
+                       conn.execute("SELECT id, track_id FROM lib2_track_files WHERE path IN (?, ?) "
+                                    "AND COALESCE(file_state, 'active') = 'active' LIMIT 1",
+                                    (raw_path, resolved)).fetchone())
             finally:
                 conn.close()
-        except Exception as e:  # noqa: BLE001 - nothing stored: measure it
-            logger.debug("stored loudness lookup failed for %s: %s", os.path.basename(raw_path), e)
-            return None
+        except Exception as e:  # noqa: BLE001 - no library file to name
+            logger.debug("library file lookup failed for %s: %s", os.path.basename(raw_path), e)
+            return None, None
+        if not row:
+            return None, None
+        return int(row[0]), (int(row[1]) if row[1] is not None else None)
+
+    def _replaygain_through_retag(self, track_id, file_id, resolved):
+        """a library file's ReplayGain: what the loudness check measured, or a
+        measurement taken now and kept the same way, then written by Re-tag,
+        the one writer of a library file's tags (its file lock, a locked
+        album, hand-tagged files), over the file's own ReplayGain: that is
+        what the finding offered (#1060 re-analyses at a new target)"""
+        from core.library2 import loudness_worker as loud
+        from core.library2.retag import write_approved
+        from core.replaygain import analyze_track, get_target_lufs, is_ffmpeg_available
+        target = get_target_lufs(self._config_manager)
+        try:
+            conn = self.db._get_connection()
+            try:
+                have = loud.stored_measurement(conn, int(file_id), target)
+                if not have:
+                    # #2408: nothing measured yet. one ffmpeg run, kept as
+                    # the library's like the background check's
+                    if not is_ffmpeg_available():
+                        return {'success': False, 'error': 'ffmpeg not available — cannot analyze ReplayGain'}
+                    lufs, peak_dbfs = analyze_track(resolved)
+                    loud.store_measurement(conn, int(file_id), int(track_id), lufs, peak_dbfs, target)
+                    conn.commit()
+                    have = loud.stored_measurement(conn, int(file_id), target)
+            finally:
+                conn.close()
+            stats = write_approved(self.db, [int(track_id)], ['replaygain'], file_ids=[int(file_id)])
+        except Exception as e:
+            logger.error("ReplayGain fix failed for %s: %s", os.path.basename(resolved), e)
+            return {'success': False, 'error': str(e)}
+        if not stats.get('replaygain'):
+            if stats.get('locked'):
+                return {'success': False, 'error': 'The album is locked for tag writes'}
+            if stats.get('hand_tagged'):
+                return {'success': False, 'error': 'The file is hand-tagged, so its tags are yours'}
+            errors = stats.get('errors') or []
+            return {'success': False, 'error': (errors[0].get('error') if errors else None)
+                    or 'Could not write ReplayGain tags'}
+        gain_db = (have or {}).get('track_gain') or 0.0
+        return {'success': True, 'action': 'applied_replaygain',
+                'message': f'Wrote ReplayGain ({gain_db:+.2f} dB)'}
 
     def _fix_zero_length_mp4(self, entity_type, entity_id, file_path, details):
         """Remux an AAC file that reads no length into a plain MP4 and put its
@@ -7323,7 +7137,43 @@ class RepairWorker:
         }
 
     def _fix_album_tag_inconsistency(self, entity_type, entity_id, file_path, details):
-        """Normalize inconsistent tags across all tracks in an album to the canonical (majority) value."""
+        """Files of an album that differ from the library: Re-tag's writer
+        puts the library's album tags into them. A release the library holds
+        as several albums keeps #2072's fix (``_fix_server_split_tags``)."""
+        if details.get('server_split'):
+            return self._fix_server_split_tags(entity_type, entity_id, file_path, details)
+        from core.repair_jobs.album_tag_consistency import RETAG_FIELDS
+        from core.repair_jobs.follow import follow_approved, follow_note
+        inconsistencies = details.get('inconsistencies', [])
+        tracks = details.get('tracks', [])
+        if not inconsistencies or not tracks:
+            return {'success': False, 'error': 'No inconsistency data in finding'}
+        fields = sorted({RETAG_FIELDS[i['field']] for i in inconsistencies if i.get('field') in RETAG_FIELDS})
+        track_ids = sorted({t for t in (_lib2_id(info.get('track_id') or info.get('id')) for info in tracks)
+                            if t is not None})
+        if not track_ids:
+            return {'success': False, 'error': 'Native track identity missing; rerun the consistency scan'}
+        followed = follow_approved(self, track_ids, fields, reorganize=False,
+                                   config_manager=self._config_manager)
+        stats = followed.get('tags') or {}
+        if stats.get('failed'):
+            return {'success': False, 'retryable': True,
+                    'error': f"{stats['failed']} file(s) not written: "
+                             + '; '.join(str(e.get('error')) for e in stats.get('errors') or [])[:300]}
+        if not stats.get('written'):
+            return {'success': True, 'action': 'already_consistent',
+                    'message': 'The files already carry the library\'s album tags'}
+        return {'success': True, 'action': 'normalized_tags',
+                'message': f"Wrote the library's {', '.join(fields)} into {stats['written']} file(s)"
+                           + follow_note(followed)}
+
+    def _fix_server_split_tags(self, entity_type, entity_id, file_path, details):
+        """A release the library holds as several albums (#2072): the files of
+        all of them get the same album tags (the majority's), so a media
+        server shows one album. Unchanged from #2072 and the one tag write
+        left outside Re-tag: the library still holds several albums, so
+        Re-tag has nothing to write here. Settling it in the library (which
+        release they are) is its own change."""
         inconsistencies = details.get('inconsistencies', [])
         tracks = details.get('tracks', [])
         if not inconsistencies or not tracks:
@@ -7430,8 +7280,9 @@ class RepairWorker:
         track_id = _lib2_id(entity_id)
         if track_id is None:
             return {'success': False, 'error': 'No track in finding'}
+        from core.repair_jobs.follow import follow_note
         from core.repair_jobs.unknown_artist_recovery import (
-            apply_unknown_artist_fix, follow_note, follow_refiled_track)
+            apply_unknown_artist_fix, follow_refiled_track)
         settings = (self._config_manager.get('repair.jobs.unknown_artist_fixer.settings', {})
                     if self._config_manager else {}) or {}
         result = apply_unknown_artist_fix(self.db, track_id, details or {})
@@ -7516,18 +7367,29 @@ class RepairWorker:
         return self._artist_merge_change(change)
 
     def _fix_compilation_track_origin(self, entity_type, entity_id, file_path, details):
-        """Retag a compilation's songs as their original albums' and move them
-        there in the Library (#2077). Each song is checked again first: still
-        on the reviewed album, its file still where it was, not hand-tagged."""
+        """File a compilation's songs under their original albums (#2077):
+        the library first, then the files follow. Each song is checked again
+        first: still on the reviewed album, its file still where it was, not
+        hand-tagged, no title typed in by hand in the way.
+
+        The move is Use File Tags' (``tags_to_library.apply``), handed the
+        reviewed values instead of the file's: the song is filed on its
+        original album under the same artist (an artist's own compilation is
+        all the job handles), created when the library has none. Then Re-tag's
+        writer puts the album, date and numbers into the files, and the
+        Reorganize queue files them."""
         album_id = _lib2_id(entity_id)
         moves = (details or {}).get('moves') or []
         if album_id is None or not moves:
             return {'success': False, 'error': 'No songs to move in finding'}
         from core.library2 import tags_to_library
+        from core.library2.paths import resolve_lib2_path
         from core.library2.retag import repair_field_protection
-        from core.tag_writer import write_tag_fields
+        from core.repair_jobs.follow import follow_approved, follow_note
+        from core.tag_writer import read_file_tags
 
-        moved_ids, skipped, errors = [], 0, 0
+        from core.library2.importer import release_title_key
+        moved_ids, skipped, targets, filed_before = [], 0, {}, []
         for move in moves:
             to = move.get('to') or {}
             track_id = _lib2_id(move.get('track_id'))
@@ -7538,96 +7400,114 @@ class RepairWorker:
             conn = self.db._get_connection()
             try:
                 member = conn.execute('SELECT album_id FROM lib2_tracks WHERE id=?', (track_id,)).fetchone()
+                # where the song's file is filed now (a move may re-home it
+                # onto another track row and leave this one behind)
+                now = conn.execute(
+                    'SELECT t.id, t.album_id, al.title FROM lib2_track_files f'
+                    ' JOIN lib2_tracks t ON t.id = f.track_id JOIN lib2_albums al ON al.id = t.album_id'
+                    ' WHERE f.id=?', (move.get('file_id') or 0,)).fetchone()
             finally:
                 conn.close()
+            if (now is not None and now[1] != album_id
+                    and release_title_key(now[2] or '') == release_title_key(to['album_title'])):
+                # filed by an earlier apply whose file write failed: the
+                # library half is done, the files still follow it
+                filed_before.append(int(now[0]))
+                continue
             if member is None or member[0] != album_id:
                 skipped += 1   # moved or removed since the scan
                 continue
             fields = {
-                'album': to['album_title'], 'album_artist': to.get('album_artist') or None,
-                'year': to.get('date') or to.get('year'),
+                'album': to['album_title'], 'year': to.get('date') or to.get('year'),
                 'track_number': to.get('track_number'), 'disc_number': to.get('disc_number'),
-                'total_tracks': to.get('total_tracks'), 'total_discs': to.get('total_discs'),
-                'musicbrainz_albumid': to.get('release_id'),
-                'musicbrainz_releasegroupid': to.get('release_group_id'),
             }
             fields = {k: v for k, v in fields.items() if v not in (None, '')}
-            # the Library takes the file's tags again below, so a value it took
-            # from a file tag earlier (Use File Tags) is not in the way (#2084)
+            # a value the Library took from a file tag earlier (Use File
+            # Tags) is not in the way: the move below takes these the same
+            # way (#2084). An edit typed in by hand still is
             allowed = repair_field_protection(self.db, track_file, fields,
                                               track_id=track_id, file_id=move.get('file_id'),
                                               follows_file_tags=True)
-            # the album tag is the move: without it nothing else is written either
+            # the album is the move: without it nothing else changes either
             if 'album' not in allowed:
                 skipped += 1
                 continue
-            download_folder = self._config_manager.get('soulseek.download_path', '') if self._config_manager else None
-            resolved = _resolve_file_path(track_file, self.transfer_folder, download_folder,
-                                          config_manager=self._config_manager)
-            if not resolved:
-                from core.library2.paths import resolve_lib2_path
-                resolved = resolve_lib2_path(track_file, config_manager=self._config_manager)
-            if not resolved and os.path.isfile(track_file):
-                resolved = track_file
+            resolved = resolve_lib2_path(track_file, config_manager=self._config_manager) or track_file
             if not resolved or not os.path.exists(resolved):
                 skipped += 1
                 continue
-            try:
-                saved = write_tag_fields(resolved, allowed)
-                if not saved.get('success'):
-                    raise ValueError(saved.get('error') or 'Tag save failed')
-                moved_ids.append(track_id)
-            except Exception as exc:  # noqa: BLE001
-                logger.error("Error moving %s to its original album: %s", resolved, exc)
-                errors += 1
+            targets[os.path.normcase(os.path.realpath(resolved))] = allowed
+            moved_ids.append(track_id)
 
-        done = {}
+        if not moved_ids and not filed_before:
+            return {'success': True, 'action': 'nothing_to_change',
+                    'message': 'None of the songs could be moved: they changed since the scan, or are hand-tagged'}
+
+        def reviewed_tags(path):
+            """the file's own tags, with the reviewed album, date and numbers
+            in place of the compilation's: what the move files the song by"""
+            tags = read_file_tags(path)
+            wanted = targets.get(os.path.normcase(os.path.realpath(path)))
+            if wanted and not tags.get('error'):
+                tags = {**tags, **wanted}
+            return tags
+
+        done, now_ids = {}, list(filed_before)
         if moved_ids:
             self._undo_compilation_rename(album_id, moves)
-            # the Library follows the tags just written: the same move Use file
-            # tags makes. never a rename: with one song of the compilation in
-            # the library, "every file names another album" renamed the whole
-            # compilation and filed nothing (#2084)
+            # never a rename: with one song of the compilation in the library,
+            # "every song names another album" renamed the whole compilation and
+            # filed nothing (#2084)
             done = tags_to_library.apply(
                 self.db, moved_ids, profile_id=int((details or {}).get('library_owner_id') or 1),
-                allow_rename=False)
-            # an album made by that move was typed after the one the track
-            # left, a compilation. it is what MusicBrainz says it is, and it
-            # takes the release id the files now carry
+                read_tags=reviewed_tags, allow_rename=False)
+            # an album made by that move was typed after the one the track left,
+            # a compilation. it is what MusicBrainz says it is, and takes its ids
             conn = self.db._get_connection()
             try:
                 for moved in moves:
                     to = moved.get('to') or {}
-                    if (_lib2_id(moved.get('track_id')) not in moved_ids
-                            or to.get('kind') not in ('album', 'ep', 'single')):
+                    if _lib2_id(moved.get('track_id')) not in moved_ids:
                         continue
                     # where the file is now: the move may have re-homed it onto another track row
                     row = conn.execute(
-                        'SELECT t.album_id FROM lib2_track_files f JOIN lib2_tracks t ON t.id = f.track_id '
+                        'SELECT t.id, t.album_id FROM lib2_track_files f JOIN lib2_tracks t ON t.id = f.track_id '
                         'WHERE f.id=?', (moved.get('file_id') or 0,)).fetchone()
-                    if row is None or row[0] == album_id:
+                    if row is None or row[1] == album_id:
                         continue
-                    conn.execute(
-                        "UPDATE lib2_albums SET album_type=?, updated_at=CURRENT_TIMESTAMP "
-                        "WHERE id=? AND album_type='compilation'", (to['kind'], row[0]))
+                    now_ids.append(int(row[0]))
+                    if to.get('kind') in ('album', 'ep', 'single'):
+                        conn.execute(
+                            "UPDATE lib2_albums SET album_type=?, updated_at=CURRENT_TIMESTAMP "
+                            "WHERE id=? AND album_type='compilation'", (to['kind'], row[1]))
                     if to.get('release_id'):
                         conn.execute(
                             "UPDATE lib2_albums SET musicbrainz_id=? "
-                            "WHERE id=? AND COALESCE(musicbrainz_id,'')=''", (to['release_id'], row[0]))
+                            "WHERE id=? AND COALESCE(musicbrainz_id,'')=''", (to['release_id'], row[1]))
+                    if to.get('release_group_id'):
+                        conn.execute(
+                            "UPDATE lib2_albums SET musicbrainz_release_group_id=? "
+                            "WHERE id=? AND COALESCE(musicbrainz_release_group_id,'')=''",
+                            (to['release_group_id'], row[1]))
                 conn.commit()
             finally:
                 conn.close()
-        failed = len(done.get('failed') or []) + errors
+        # the library is right now: the files follow it
+        followed = follow_approved(
+            self, now_ids, ['album', 'album_artist', 'year', 'track_number', 'disc_number',
+                            'total_tracks', 'total_discs', 'MUSICBRAINZ_RELEASE_ID'],
+            config_manager=self._config_manager) if now_ids else {}
+        tags = followed.get('tags') or {}
+        failed = len(done.get('failed') or []) + int(tags.get('failed') or 0)
         if failed:
             return {'success': False, 'retryable': True,
-                    'error': f'{failed} song(s) could not be moved; {int(done.get("moved") or 0)} moved'}
-        if not moved_ids:
-            return {'success': True, 'action': 'nothing_to_change',
-                    'message': 'None of the songs could be moved: they changed since the scan, or are hand-tagged'}
+                    'error': f'{failed} song(s) could not be moved or written; {int(done.get("moved") or 0)} moved'}
         message = f"{int(done.get('moved') or 0)} song(s) filed under their original albums"
+        if filed_before:
+            message += f', {len(filed_before)} filed before'
         if skipped:
             message += f', {skipped} left where they were'
-        return {'success': True, 'action': 'moved_to_original_albums', 'message': message}
+        return {'success': True, 'action': 'moved_to_original_albums', 'message': message + follow_note(followed)}
 
     def _undo_compilation_rename(self, album_id, moves):
         """A compilation that an earlier run renamed to one of its songs'
@@ -7695,55 +7575,18 @@ class RepairWorker:
         return {'success': True, 'action': 'used_file_tags', 'message': ', '.join(parts).capitalize()}
 
     def _fix_album_release_year_mismatch(self, entity_type, entity_id, file_path, details):
-        """Align album and track release years to canonical release dates and rename folder."""
-        from core.repair_jobs.album_release_year_repair import apply_album_year_fix
-
+        """The album's files that are behind the library's original release
+        date get it through Re-tag's writer."""
+        from core.repair_jobs.album_release_year_repair import apply_release_year_fix
         # The album is the finding's subject. An upstream finding names a
         # legacy album id, which would be some other row in lib2_albums.
         stale = _stale_legacy_subject(entity_id)
         if stale:
             return stale
         album_id = _lib2_id(entity_id)
-        canonical_year = details.get('canonical_year')
-        canonical_date = details.get('canonical_date')
-        tracks = details.get('tracks', [])
-        folder_path = details.get('folder_path')
-        new_folder_name = details.get('new_folder_name')
-
-        if not album_id or not canonical_year:
-            return {'success': False, 'error': 'Missing album_id or canonical_year in finding details'}
-
-        # The job keeps its options in its settings dict, like every job.
-        cfg = self._config_manager
-        settings = (cfg.get('repair.jobs.album_release_year_repair.settings', {}) if cfg else {}) or {}
-        rename_folders = settings.get('rename_folders', True)
-        update_date_tag = settings.get('update_date_tag', True)
-
-        res = apply_album_year_fix(
-            db=self.db,
-            # the catalogue id from the finding's subject; a Navidrome TEXT
-            # album id (#1633) is a server mapping here, never this id
-            album_id=album_id,
-            canonical_year=str(canonical_year),
-            canonical_date=canonical_date,
-            tracks=tracks,
-            transfer_folder=self.transfer_folder,
-            config_manager=self._config_manager,
-            rename_folders=rename_folders,
-            update_date_tag=update_date_tag,
-            folder_path=folder_path,
-            new_folder_name=new_folder_name,
-        )
-
-        if res.get('success'):
-            return {
-                'success': True,
-                'action': 'aligned_release_year',
-                'fixed_files': res.get('fixed_files', 0),
-                'renamed_folder': res.get('renamed_folder'),
-                'message': '; '.join(res.get('changes', [])) or f'Aligned year to {canonical_year}',
-            }
-        return {'success': False, 'error': res.get('error') or 'Failed to align album release year'}
+        if not album_id:
+            return {'success': False, 'error': 'Missing album_id in finding details'}
+        return apply_release_year_fix(self, album_id, details or {})
 
     # --- Album Completeness Auto-Fill ---
 
@@ -9188,42 +9031,44 @@ class RepairWorker:
             self._batch_folders.setdefault(batch_id, set()).add(folder_path)
 
     def process_batch(self, batch_id: str):
-        """Scan all folders registered for a completed batch.
-
-        Runs the track number repair job on specific folders only.
-        """
+        """A download batch is in the library: Track Number Repair checks the
+        numbering of the albums its folders hold, as a scoped run by the job's
+        own settings (a job switched off is not run, #1207). The job heals the
+        catalogue and the files follow through Re-tag and Reorganize."""
         with self._batch_folders_lock:
             folders = self._batch_folders.pop(batch_id, set())
-
         if not folders:
             return
-
-        self._ensure_jobs_loaded()
-        tnr_job = self._jobs.get('track_number_repair')
-        if not tnr_job:
+        paths = self._catalogue_files_under(folders)
+        if not paths:
             return
+        try:
+            if self.run_job_now('track_number_repair', scope={'file_paths': paths},
+                                respect_enabled=True, background=True):
+                logger.info("[Repair] Batch %s: Track Number Repair requested for %d file(s)",
+                            batch_id, len(paths))
+        except Exception as e:  # noqa: BLE001 - the download stands; the next run catches up
+            logger.error("[Repair] Batch %s not requested: %s", batch_id, e)
 
-        def _do_scan():
-            context = JobContext(
-                db=self.db,
-                transfer_folder=self.transfer_folder,
-                config_manager=self._config_manager,
-                spotify_client=self.spotify_client,
-                itunes_client=self.itunes_client,
-                mb_client=self.mb_client,
-                should_stop=lambda: self.should_stop,
-                is_paused=lambda: False,  # Batch scans don't respect pause
-            )
-
-            try:
-                logger.info("[Repair] Batch %s: scanning %d folders", batch_id, len(folders))
-                result = tnr_job.scan_folders(list(folders), context)
-                logger.info("[Repair] Batch %s complete: scanned=%d fixed=%d errors=%d",
-                            batch_id, result.scanned, result.auto_fixed, result.errors)
-            except Exception as e:
-                logger.error("[Repair] Batch %s failed: %s", batch_id, e, exc_info=True)
-
-        threading.Thread(target=_do_scan, daemon=True).start()
+    def _catalogue_files_under(self, folders) -> list:
+        """the library's active files inside ``folders``"""
+        roots = [os.path.normpath(str(f)) for f in folders if f]
+        conn = None
+        try:
+            conn = self.db._get_connection()
+            out = []
+            for root in roots:
+                out.extend(str(r[0]) for r in conn.execute(
+                    "SELECT path FROM lib2_track_files WHERE COALESCE(file_state,'active')='active'"
+                    " AND (path LIKE ? OR path LIKE ?)",
+                    (root.rstrip(os.sep) + os.sep + '%', root.replace('\\', '/').rstrip('/') + '/%')))
+            return sorted(set(out))
+        except Exception as e:  # noqa: BLE001
+            logger.debug("batch folders not resolved: %s", e)
+            return []
+        finally:
+            if conn is not None:
+                conn.close()
 
     # ------------------------------------------------------------------
     # Path utilities

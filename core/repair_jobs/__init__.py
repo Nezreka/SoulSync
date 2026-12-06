@@ -1,4 +1,15 @@
-"""Repair Jobs Registry — all available maintenance jobs for the Library Worker."""
+"""Repair Jobs Registry — all available maintenance jobs for the Library Worker.
+
+Adding a job or changing what one does: read docs/library-v2-data-flow.md
+(the rule and its checklist) and docs/library-v2-job-map.md (which job owns
+what) first. In short: a job finds its cases in the ``lib2_*`` catalogue, not
+by opening files; it changes only the catalogue; tags and file names are
+written by Library Re-tag and Library Reorganize alone, reached through
+``follow.follow_approved`` (an approved finding) or
+``RepairWorker.request_projection`` (a live run). A job never calls a tag
+codec or a file mover of its own, and asks the existing kernel for a question
+(artist credits, paths, user-visible values) instead of answering it again.
+"""
 
 import importlib
 
@@ -92,9 +103,10 @@ JOB_LIBRARY_V2_EFFECTS: dict[str, frozenset[str]] = {
     'acoustid_scanner': frozenset({'observe', 'tags', 'metadata'}),
     'missing_cover_art': frozenset({'observe', 'metadata', 'tags', 'artwork'}),
     'missing_lyrics': frozenset({'observe', 'tags'}),
-    # Reads embedded MusicBrainz ids and, on fix, strips or rewrites the
-    # tag. Never moves, deletes or re-indexes a file.
-    'mbid_mismatch_detector': frozenset({'observe', 'tags'}),
+    # Checks the catalogue's MusicBrainz ids; a fix clears a wrong recording
+    # id in the catalogue and has Re-tag take it out of (or put the library's
+    # release id into) the files. Never moves, deletes or re-indexes a file.
+    'mbid_mismatch_detector': frozenset({'observe', 'metadata', 'tags'}),
     # Writes provider ids, artwork and descriptive columns onto lib2
     # rows. Touches no file and changes nothing about what is wanted.
     'native_enrichment_sweep': frozenset({'metadata', 'artwork'}),
@@ -105,10 +117,14 @@ JOB_LIBRARY_V2_EFFECTS: dict[str, frozenset[str]] = {
     'metadata_gap_filler': frozenset({'observe', 'metadata', 'tags'}),
     'fake_lossless_detector': frozenset({'observe', 'delete', 'wanted'}),
     'lossy_converter': frozenset({'observe', 'new_file', 'tags'}),
+    # reads the stored snapshots; a fix has Re-tag write the library's album
+    # tags. a release the library holds as several albums gets #2072's
+    # unify tags (the majority's), no join in the library
     'album_tag_consistency': frozenset({'observe', 'metadata', 'tags'}),
     # reads tags, and an approved finding saves them as manual edits. no file is written
     'use_file_tags': frozenset({'observe', 'metadata'}),
-    # an approved finding retags the files and moves the tracks in the library
+    # an approved finding moves the tracks in the library; the files follow
+    # through Re-tag and Reorganize
     'compilation_origins': frozenset({'observe', 'metadata', 'tags'}),
     # reads folders and tags; an approved finding moves albums between artist rows
     'artist_merge_review': frozenset({'observe', 'metadata'}),
@@ -150,9 +166,9 @@ JOB_LIBRARY_V2_EFFECTS: dict[str, frozenset[str]] = {
     # Writes a new artist.nfo sidecar next to the music; no audio file or
     # catalogue row changes.
     'artist_nfo_backfill': frozenset({'new_file'}),
-    # Writes the year tags, the album's catalogue year, and may rename the
-    # album folder (repointing its file rows).
-    'album_release_year_repair': frozenset({'observe', 'metadata', 'tags', 'path'}),
+    # Asks the original-date fetcher (catalogue) for albums missing it; a fix
+    # has Re-tag write ORIGINALDATE / ORIGINALYEAR into the files.
+    'album_release_year_repair': frozenset({'observe', 'metadata', 'tags'}),
     # Re-files a track onto its artist/album rows and may correct its tags;
     # the file itself is moved by Library Reorganize.
     'unknown_artist_fixer': frozenset({'observe', 'metadata', 'tags', 'wanted'}),
@@ -175,6 +191,7 @@ JOB_LOCK_SCOPE: dict[str, str] = {
     # is there as it is, it does not stop the album being completed
     'album_completeness': 'none',
     'album_edition_review': 'match',
+    # the files' original release date tags, through Re-tag
     'album_release_year_repair': 'tags',
     'album_tag_consistency': 'tags',
     # whose albums are whose: a reviewed artist keeps what it holds
@@ -184,8 +201,9 @@ JOB_LOCK_SCOPE: dict[str, str] = {
     'bpm_backfill': 'tags',
     'cache_evictor': 'none',
     'comma_artist_splitter': 'tags',
-    # it rewrites album tags, which a reviewed album keeps
-    'compilation_origins': 'tags',
+    # it moves a reviewed album's songs onto other albums: which release a
+    # song is on is what the match scope keeps
+    'compilation_origins': 'match',
     'dead_file_cleaner': 'report',
     'empty_folder_cleaner': 'none',
     'expired_download_cleaner': 'none',
@@ -196,7 +214,8 @@ JOB_LOCK_SCOPE: dict[str, str] = {
     'library_retag': 'tags',
     'live_commentary_cleaner': 'files',
     'lossy_converter': 'files',
-    'mbid_mismatch_detector': 'tags',
+    # clears a wrong id in the library; the files follow through Re-tag
+    'mbid_mismatch_detector': 'metadata',
     'metadata_gap_filler': 'metadata',
     'missing_cover_art': 'artwork',
     'missing_lyrics': 'tags',
@@ -215,7 +234,9 @@ JOB_LOCK_SCOPE: dict[str, str] = {
     'skip_audit_cleanup': 'none',
     'streamed_aac_repair': 'report',
     'suspect_album_tag_detector': 'match',
-    'track_number_repair': 'tags',
+    # renumbers the library's tracks; the files follow through Re-tag and
+    # Reorganize, which ask the lock for tags and files themselves
+    'track_number_repair': 'metadata',
     'unknown_artist_fixer': 'match',
     # an approved finding saves metadata the files name. a reviewed album keeps its own
     'use_file_tags': 'metadata',

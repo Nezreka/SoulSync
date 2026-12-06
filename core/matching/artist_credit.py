@@ -66,6 +66,12 @@ Only a sure separator cuts without evidence; nothing else is split on a
 guess: an unknown "A & B" stays one credit, which a
 later match can still split, where a wrong split leaves artists behind that
 nothing can merge reliably (P2-24).
+
+A caller asks this module (or ``artist_lookup.credit_knowledge`` for what the
+library holds) instead of splitting a credit itself; a reported case becomes a
+test in ``tests/matching/test_artist_credit_corpus.py`` and a fix of the rule
+here. Why: docs/library-v2-data-flow.md, "One question, one kernel" and
+"The rule".
 """
 
 from __future__ import annotations
@@ -389,7 +395,10 @@ def credits_cover(name: Any, credits: Iterable[Any]) -> Optional[List[str]]:
     text = name_key(name)
     original = text
     found = []
-    for credit in sorted({c for c in _names_of(credits)}, key=len, reverse=True):
+    # longest first, ties in the list's own order: a set's order hung on
+    # the hash seed, so "Drake, drake & DRAKE" came back in another order
+    # each run
+    for credit in sorted(dict.fromkeys(_names_of(credits)), key=len, reverse=True):
         key = name_key(credit)
         at = text.find(key)
         if at < 0:
@@ -747,6 +756,108 @@ def decide_credit(credit: Any, *, evidence: Iterable[Evidence] = (),
     return CreditDecision(_dedupe(found), via)
 
 
+# ── a release's lead ─────────────────────────────────────────────────────────
+
+# the separator the release lead's list steps take after a listed name. One
+# grammar of its own still: see the data-flow doc, "Existing migration
+# boundary"
+_LISTED_SEPARATOR_RE = re.compile(
+    r"^\s*(?:,|&|\+|/|;|×|x\s|and\s|with\s|vs\.?\s|feat\.?\s|ft\.?\s|featuring\s)",
+    re.IGNORECASE,
+)
+
+
+def _entry_name(entry: Any) -> str:
+    if isinstance(entry, dict):
+        return str(entry.get("name") or "").strip()
+    return str(entry or "").strip()
+
+
+def _leads_with(credit: Any, listed: Any) -> Optional[Tuple[str, str]]:
+    """(``listed``, the rest) when ``credit`` is that name plus more artists
+    (the name, then a separator, then more), else None"""
+    combined = str(credit or "").strip()
+    name = _entry_name(listed)
+    if not combined or not name or len(combined) <= len(name):
+        return None
+    if not combined.casefold().startswith(name.casefold()):
+        return None
+    sep = _LISTED_SEPARATOR_RE.match(combined[len(name):])
+    return (name, combined[len(name) + sep.end():].strip()) if sep else None
+
+
+def leads_with(credit: Any, listed: Any) -> str:
+    """``listed`` when ``credit`` is that name plus more artists, else ''"""
+    found = _leads_with(credit, listed)
+    return found[0] if found else ""
+
+
+def _safe(check: Optional[Callable[[str], Any]]) -> Optional[Callable[[str], bool]]:
+    return None if check is None else (lambda name: _ask(check, name))
+
+
+LISTED = ("album list", "track list")
+
+
+def release_lead(credit: Any, *, album_list: Optional[Sequence[Any]] = None,
+                 track_list: Optional[Sequence[Any]] = None, known: Iterable[Any] = (),
+                 is_act: Optional[Callable[[str], Any]] = None,
+                 is_artist: Optional[Callable[[str], Any]] = None,
+                 is_named: Optional[Callable[[str], Any]] = None) -> CreditDecision:
+    """who leads a release credited to ``credit`` (its folder's and album
+    artist tag's 'first listed' artist): one chain, most trusted first.
+
+    1. a provider's album list naming several artists: its first, in the
+       provider's order ("album list")
+    2. a list of one: that name, when the credit is that name plus more
+       ("album list")
+    3. the whole credit is an identified act or a keep-whole name: one
+       artist, unless a sure separator says it is a list (feat., x, ";", a
+       spaced "|" or "/"): "Above & Beyond" stays whole next to a track
+       credited to "Above" (#2131) ("act")
+    4. the track's first listed artist, when the credit is that name plus
+       more ("track list")
+    5. ``decide_credit`` with the context's names (``known``, both lists)
+       as vouched names and the library's artists for two parts or more:
+       "Creed, 3 Doors Down & Finger Eleven" with no list at all (#2028).
+       A name equal to the whole credit vouches for nothing: an album list
+       naming the line as one entry is the very case
+
+    The list steps name the lead first (``.primary``, via "album list" or
+    "track list"); the rest splits (``.primary`` the lead) or stays whole.
+    ``LISTED`` holds the list steps' vias."""
+    album = [_entry_name(e) for e in album_list or ()]
+    if album_list:
+        if len(album_list) > 1 and album[0]:
+            return CreditDecision(tuple(n for n in album if n), "album list")
+        found = _leads_with(credit, album_list[0]) if len(album_list) == 1 else None
+        if found:
+            return CreditDecision(found, "album list")
+    if (is_act is not None and len(sure_parts(credit)) <= 1
+            and _ask(is_act, str(credit or ""))):
+        return CreditDecision((clean_credit(credit),), "act")
+    found = _leads_with(credit, track_list[0]) if track_list else None
+    if found:
+        return CreditDecision(found, "track list")
+    return list_lead(credit, known=(*(known or ()), *(album_list or ()), *(track_list or ())),
+                     is_act=is_act, is_artist=is_artist, is_named=is_named)
+
+
+def list_lead(credit: Any, *, known: Iterable[Any] = (),
+              is_act: Optional[Callable[[str], Any]] = None,
+              is_artist: Optional[Callable[[str], Any]] = None,
+              is_named: Optional[Callable[[str], Any]] = None) -> CreditDecision:
+    """``release_lead``'s last step on its own, for a credit that came with no
+    list: ``decide_credit`` with the context's names as vouched names (one
+    equal to the whole credit vouches for nothing) and two library artists
+    enough for a list"""
+    combined = str(credit or "").strip()
+    whole = name_key(combined)
+    vouched = [n for n in (_entry_name(e) for e in known or ()) if n and name_key(n) != whole]
+    return decide_credit(combined, known=vouched, is_act=_safe(is_act),
+                         is_artist=_safe(is_artist), is_named=is_named, min_runs=2)
+
+
 def lookup_name(credit: Any, **knowledge: Any) -> str:
     """the one name to search a provider by: the lead ``decide_credit``
     finds, an act whose name reads as a list kept whole ("Above & Beyond"),
@@ -778,6 +889,7 @@ __all__ = [
     "STORED_SOURCES", "clean_credit", "kept_whole_artist_names",
     "kept_whole_keys", "known_act_keys", "parse_kept_whole_names",
     "remember_kept_whole_names",
-    "credit_verdict", "credits_confirm", "credits_cover", "decide_credit", "sure_parts", "leads_a_band", "lookup_name", "name_key",
+    "credit_verdict", "credits_confirm", "credits_cover", "decide_credit", "sure_parts", "leads_a_band",
+    "LISTED", "leads_with", "list_lead", "lookup_name", "name_key", "release_lead",
     "split_names", "stored_track_credits", "tokens", "unwrap_bytes_repr",
 ]

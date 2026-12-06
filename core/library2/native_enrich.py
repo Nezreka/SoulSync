@@ -1814,8 +1814,10 @@ def prune_browse_only_artists(conn) -> Dict[str, Any]:
     return {"pruned": len(artist_ids), "artist_ids": artist_ids}
 
 
-_IDENTIFIED_SQL = ("(COALESCE(a.spotify_id,'')<>'' OR COALESCE(a.musicbrainz_id,'')<>'' "
-                   "OR COALESCE(a.external_ids,'{}') NOT IN ('','{}'))")
+# a provider identified the row: the one definition (artist_lookup)
+from core.library2.artist_lookup import identified_sql as _identified_sql  # noqa: E402
+
+_IDENTIFIED_SQL = _identified_sql("a")
 
 
 def _clear_wrong_id_collab_artists(conn, split_artist_credits, normalize_name) -> int:

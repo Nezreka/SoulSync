@@ -17,6 +17,7 @@ import pytest
 import core.imports.library_names as names_mod
 from core.metadata import source as src_module
 from database.music_database import MusicDatabase
+from tests.credit_knowledge_fakes import knowledge
 
 
 @pytest.fixture()
@@ -52,8 +53,8 @@ def _tags(context, **settings):
     cfg = MagicMock()
     cfg.get.side_effect = lambda key, default=None: values.get(key, default)
     with patch.object(src_module, "get_config_manager", return_value=cfg), \
-            patch.object(src_module, "library_has_artist", lambda n: False), \
-            patch.object(src_module, "library_has_identified_artist", lambda n: False), \
+            patch.object(src_module, "credit_knowledge",
+                         knowledge(is_artist=lambda n: False, is_act=lambda n: False)), \
             patch.object(metadata_pkg, "get_deezer_client", lambda: None):
         return src_module.extract_source_metadata(
             context, context["artist"], {"is_album": True, "album_name": "database",

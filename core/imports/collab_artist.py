@@ -1,4 +1,6 @@
-"""the 'first listed artist' rule for collab album artists.
+"""the 'first listed artist' rule for collab album artists: the import's
+names for the credit kernel's answer (``core.matching.artist_credit.
+release_lead``, where the chain lives) and the library's lookups.
 
 a source can name a collab as one string ("grandson & K.Flay") while its
 artist list holds only the primary ("grandson"). the old rule only split
@@ -10,15 +12,23 @@ listed as itself stays whole.
 
 from __future__ import annotations
 
-import re
-
-from utils.logging_config import get_logger
-
-logger = get_logger("imports.collab_artist")
-
-_SEPARATOR_RE = re.compile(
-    r"^\s*(?:,|&|\+|/|;|×|x\s|and\s|with\s|vs\.?\s|feat\.?\s|ft\.?\s|featuring\s)",
-    re.IGNORECASE,
+# the library's three lookups live with the name lookup (one meaning of
+# "act", "artist" and "name" for every caller), the keep-whole names (#2150)
+# in the credit kernel; both re-exported here for the callers and tests that
+# import them from this module
+from core.library2.artist_lookup import (  # noqa: F401
+    credit_knowledge,
+    library_has_artist,
+    library_has_identified_artist,
+    library_has_name,
+)
+from core.matching.artist_credit import (  # noqa: F401
+    KEPT_WHOLE_SETTING,
+    KEPT_WHOLE_SETTINGS_KEY,
+    kept_whole_artist_names,
+    kept_whole_keys,
+    parse_kept_whole_names,
+    remember_kept_whole_names,
 )
 
 
@@ -29,23 +39,17 @@ def _name(entry) -> str:
 
 
 def listed_primary_of(combined: str, listed) -> str:
-    """the listed name when ``combined`` is that name plus more artists, else ''."""
-    combined = (combined or "").strip()
-    name = _name(listed)
-    if not combined or not name or len(combined) <= len(name):
-        return ""
-    if not combined.casefold().startswith(name.casefold()):
-        return ""
-    rest = combined[len(name):]
-    if not _SEPARATOR_RE.match(rest):
-        return ""
-    return name
+    """the listed name when ``combined`` is that name plus more artists, else ''
+    (the credit kernel's ``leads_with``)."""
+    from core.matching.artist_credit import leads_with
+    return leads_with(combined, listed)
 
 
 def first_listed_artist(album_artist: str, artists_list) -> str:
     """the album artist under 'first listed': the list's first entry when it
     names several, or its one entry when the album artist is that entry plus
-    collaborators. '' when the list can't tell (the caller keeps what it had)."""
+    collaborators. '' when the list can't tell (the caller keeps what it had).
+    ``release_lead``'s list steps."""
     if not artists_list:
         return ""
     if len(artists_list) > 1:
@@ -56,7 +60,7 @@ def first_listed_artist(album_artist: str, artists_list) -> str:
 def credit_segments(name: str) -> list:
     """each artist a credit string could name, in order: split at every
     separator except a slash inside a word ("AC/DC" stays one). For reading
-    a credit, not for deciding it (split_credit_primary does that)."""
+    a credit, not for deciding it (the kernel's ``release_lead`` does that)."""
     from core.matching.artist_credit import tokens
 
     names, seps = tokens(name)
@@ -69,8 +73,8 @@ def credit_segments(name: str) -> list:
     return out
 
 
-def split_credit_primary(album_artist: str, known_names=(), library_has=None,
-                         library_knows=None, library_names=None) -> str:
+def split_credit_primary(album_artist: str, known_names=(), is_artist=None,
+                         is_act=None, is_named=None) -> str:
     """the first artist of a credit the source gave as one string, '' when
     it can't tell the string is a list.
 
@@ -83,9 +87,9 @@ def split_credit_primary(album_artist: str, known_names=(), library_has=None,
     "Axwell & Sebastian Ingrosso, X" keeps the duo; two parts the library
     holds as artists make a list.
 
-    The kernel's two library questions stay apart: ``library_knows(name)``
+    The kernel's two library questions stay apart: ``is_act(name)``
     is "is this whole name one act" (a provider identified it, or the user
-    keeps it whole), ``library_has(name)`` is "is this part an artist" (one
+    keeps it whole), ``is_artist(name)`` is "is this part an artist" (one
     with a release of its own on disk; an id alone answers neither). A
     row named after the whole credit answers the second, never the first:
     3.6.8 made such rows out of credit lines (#2240), so "12th Planet,
@@ -93,108 +97,14 @@ def split_credit_primary(album_artist: str, known_names=(), library_has=None,
     list, while an identified "Above & Beyond" next to ghost "Above" and
     "Beyond" rows stays whole (#2131).
     """
-    from core.matching.artist_credit import decide_credit, name_key
-
-    combined = str(album_artist or "").strip()
-    whole = name_key(combined)
-    # a name equal to the whole credit says nothing about splitting it: an
-    # album list naming "Creed, 3 Doors Down & Finger Eleven" as one entry is
-    # the very case of #2028. A band stays whole because only a sure
-    # separator cuts without evidence ("MAN WITH A MISSION", "Bear vs. Shark")
-    known = [n for n in (_name(e) for e in known_names or ()) if n and name_key(n) != whole]
-
-    def is_act(name):
-        return _safe_lookup(library_knows, name)
-
-    def is_artist(name):
-        # an artist with a release of its own on disk; an id alone proves
-        # no part (a match by name gave old split leftovers ids)
-        return library_has is not None and _safe_lookup(library_has, name)
-
-    decision = decide_credit(combined, known=known,
-                             is_act=is_act if library_knows is not None else None,
-                             is_artist=is_artist if library_has is not None else None,
-                             is_named=library_names, min_runs=2)
+    from core.matching.artist_credit import list_lead
+    decision = list_lead(album_artist, known=known_names, is_act=is_act,
+                         is_artist=is_artist, is_named=is_named)
     return decision.primary if decision.split else ""
 
 
-def _safe_lookup(lookup, name) -> bool:
-    try:
-        return bool(lookup(name))
-    except Exception as exc:  # noqa: BLE001 - naming never fails over a lookup
-        logger.debug("artist lookup failed for %r: %s", name, exc)
-        return False
-
-
-def library_has_artist(name: str, conn=None) -> bool:
-    """does the library hold an artist by this name: one with a release of
-    its own on disk (``owned_sql('release_artist')``, the rule the Artists
-    list and the ghost heal use), in any profile's library: who an artist is
-    does not depend on who asks. Nothing a fetch or a match can make counts:
-    not a row that only exists as a credit, not an id on it (old splits left
-    rows like "Penny" and "Sparrow", a match by name gave some ids), not a
-    catalogue fetched for it. False on any doubt."""
-    name = str(name or "").strip()
-    if not name:
-        return False
-    own = conn is None
-    try:
-        if own:
-            from database.music_database import get_database
-            conn = get_database()._get_connection()
-        from core.library2.artist_lookup import artist_ids_named
-        from core.library2.sql_util import ANY_OWNER, owned_sql
-        return bool(artist_ids_named(
-            conn, name, where=owned_sql("release_artist", "lib2_artists", scope=ANY_OWNER)))
-    except Exception:  # noqa: BLE001 - naming never fails over a lookup
-        return False
-    finally:
-        if own and conn is not None:
-            try:
-                conn.close()
-            except Exception:  # noqa: S110 - cleanup only
-                pass
-
-
-def library_has_name(name: str, conn=None) -> bool:
-    """does the library hold any artist row by this name (a guest, a credit
-    line's part): the kernel's ``is_named``, proof for a part only where
-    commas alone bound it ("Eminem, Ed Sheeran" with Ed Sheeran a guest).
-    False on any doubt."""
-    name = str(name or "").strip()
-    if not name:
-        return False
-    own = conn is None
-    try:
-        if own:
-            from database.music_database import get_database
-            conn = get_database()._get_connection()
-        from core.library2.artist_lookup import artist_ids_named
-        return bool(artist_ids_named(conn, name))
-    except Exception:  # noqa: BLE001 - naming never fails over a lookup
-        return False
-    finally:
-        if own and conn is not None:
-            try:
-                conn.close()
-            except Exception:  # noqa: S110 - cleanup only
-                pass
-
-
-# the keep-whole names (#2150) live in the credit kernel; re-exported here
-# for the callers and tests that import them from this module
-from core.matching.artist_credit import (  # noqa: E402,F401
-    KEPT_WHOLE_SETTING,
-    KEPT_WHOLE_SETTINGS_KEY,
-    kept_whole_artist_names,
-    kept_whole_keys,
-    parse_kept_whole_names,
-    remember_kept_whole_names,
-)
-
-
-def credit_lead_artist(credit: str, known_names=(), library_has=None,
-                       library_knows=None, library_names=None) -> str:
+def credit_lead_artist(credit: str, known_names=(), is_artist=None,
+                       is_act=None, is_named=None) -> str:
     """the first artist of a credit line given as one name, when it is
     provably a list (#2240). the library files a release under an artist,
     never under a whole credit: "12th Planet, BARELY ALIVE & PhaseOne" made
@@ -203,76 +113,29 @@ def credit_lead_artist(credit: str, known_names=(), library_has=None,
     are artists ("Earth, Wind & Fire"). the folder's first-listed rule
     (collab_primary) for a credit that comes without artist lists."""
     return collab_primary(str(credit or "").strip(), known_names=known_names,
-                          library_has=library_has, library_knows=library_knows,
-                          library_names=library_names)
-
-
-def library_has_identified_artist(name: str, conn=None) -> bool:
-    """does the library hold an artist by exactly this name that a provider
-    identified, or one the user said is one artist. False on any doubt."""
-    name = str(name or "").strip()
-    if not name:
-        return False
-    from core.matching.artist_credit import name_key
-    if name_key(name) in kept_whole_keys():
-        return True
-    own = conn is None
-    try:
-        if own:
-            from database.music_database import get_database
-            conn = get_database()._get_connection()
-        from core.library2.artist_lookup import artist_ids_named
-        return bool(artist_ids_named(
-            conn, name, where="COALESCE(spotify_id,'') <> '' OR COALESCE(musicbrainz_id,'') <> '' "
-                              "OR COALESCE(external_ids,'{}') NOT IN ('','{}')"))
-    except Exception:  # noqa: BLE001 - naming never fails over a lookup
-        return False
-    finally:
-        if own and conn is not None:
-            try:
-                conn.close()
-            except Exception as exc:  # noqa: BLE001 - cleanup only
-                logger.debug("library lookup close failed: %s", exc)
-
-
-def _has_sure_separator(name) -> bool:
-    """a guest marker, ";" or a spaced "|" or "/" in the name: never part of
-    an act's name, whatever row the library holds by it (the kernel's
-    ``sure_parts``)"""
-    from core.matching.artist_credit import sure_parts
-    return len(sure_parts(name)) > 1
+                          is_artist=is_artist, is_act=is_act, is_named=is_named)
 
 
 def collab_primary(album_artist: str, album_artists=None, track_artists=None,
-                   known_names=(), library_has=None, library_knows=None,
-                   library_names=None) -> str:
+                   known_names=(), is_artist=None, is_act=None,
+                   is_named=None) -> str:
     """the album artist under 'first listed', '' when it stays as it is.
 
     one rule for the folder ($albumartist, both template builders) and the
     album artist tag, so a release never files under one name and tags
     under another.
 
-    ``library_knows(name)``: the library holds an identified artist by that
+    ``is_act(name)``: the library holds an identified artist by that
     exact name. such a name is one artist whatever its words are: a track
     credited to "Above" (or a library holding "Above" and "Beyond") never
     turns "Above & Beyond" into a list (#2131). a sure separator (feat.,
     x, ";", a spaced "|" or "/") still reads as one, those are never part of
     an act's name."""
-    primary = first_listed_artist(album_artist, album_artists)
-    if primary:
-        return primary
-    if (library_knows is not None and not _has_sure_separator(album_artist)
-            and _safe_lookup(library_knows, album_artist)):
-        return ""
-    if not primary and track_artists:
-        primary = listed_primary_of(album_artist, track_artists[0])
-    if not primary:
-        names = list(known_names or ())
-        names.extend(album_artists or ())
-        names.extend(track_artists or ())
-        primary = split_credit_primary(album_artist, names, library_has, library_knows,
-                                       library_names)
-    return primary
+    from core.matching.artist_credit import LISTED, release_lead
+    decision = release_lead(album_artist, album_list=album_artists, track_list=track_artists,
+                            known=known_names, is_act=is_act, is_artist=is_artist,
+                            is_named=is_named)
+    return decision.primary if decision.split or decision.via in LISTED else ""
 
 
 def album_lead_artist(album_ctx, download_artist: str) -> str:

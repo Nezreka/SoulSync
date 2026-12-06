@@ -31,7 +31,7 @@ __all__ = [
     "wipe_source_tags",
 ]
 
-_FILE_LOCKS: "weakref.WeakValueDictionary[str, threading.Lock]" = weakref.WeakValueDictionary()
+_FILE_LOCKS: "weakref.WeakValueDictionary[str, threading.RLock]" = weakref.WeakValueDictionary()
 _FILE_LOCKS_LOCK = threading.Lock()
 
 
@@ -121,14 +121,24 @@ def get_mutagen_symbols():
     )
 
 
-def get_file_lock(file_path: str) -> threading.Lock:
+def get_file_lock(file_path: str) -> threading.RLock:
+    """One lock per audio file for everything that writes or moves it: the
+    tag writers (Re-tag, Fill empty tags, ReplayGain) and Library
+    Reorganize's mover. A tag write and a move of the same file never run at
+    once: a save that lands after the move recreated the file at its old
+    path. Keyed by the real path, so two spellings of one file share it;
+    reentrant, so a writer holding it can call another that takes it."""
+    try:
+        key = os.path.normcase(os.path.realpath(str(file_path)))
+    except (TypeError, ValueError, OSError):
+        key = str(file_path)
     # Keep a per-path lock while it is actively referenced, but let it
     # fall out of the cache once nobody is using it anymore.
     with _FILE_LOCKS_LOCK:
-        lock = _FILE_LOCKS.get(file_path)
+        lock = _FILE_LOCKS.get(key)
         if lock is None:
-            lock = threading.Lock()
-            _FILE_LOCKS[file_path] = lock
+            lock = threading.RLock()
+            _FILE_LOCKS[key] = lock
         return lock
 
 

@@ -1407,28 +1407,35 @@ function FindingDetailBody({
       pushIf(rows, d.artist_name, 'Artist');
       pushIf(rows, d.matched_title, 'Matched To');
       pushIf(rows, d.file_title, 'File Title');
-      // These two are `!== undefined`, not truthy — track 0 must still show.
-      const numberChange: TagChange[] =
-        d.current_track_num !== undefined && d.correct_track_num !== undefined
-          ? [
-              {
-                key: 'track_number',
-                label: 'Track number',
-                before: text(d.current_track_num),
-                after: text(d.correct_track_num),
-              },
-            ]
-          : [];
+      // `!= null`, not truthy: track 0 must still show. The library's
+      // number changes only when the finding heals it; the file's follows.
+      const numberChange: TagChange[] = [];
+      if (d.correct_track_num != null && d.heal && d.current_track_num != null) {
+        numberChange.push({
+          key: 'library_track_number',
+          label: 'Library',
+          before: text(d.current_track_num),
+          after: text(d.correct_track_num),
+        });
+      }
+      if (
+        d.correct_track_num != null &&
+        d.file_track_num != null &&
+        text(d.file_track_num) !== text(d.correct_track_num)
+      ) {
+        numberChange.push({
+          key: 'file_track_number',
+          label: 'File tag',
+          before: text(d.file_track_num),
+          after: text(d.correct_track_num),
+        });
+      }
       pushIf(rows, finding.file_path, 'File', 'path');
       const changes = list<string>(d.changes);
       return (
         <>
           {media}
-          <TagChangeTable
-            rows={numberChange}
-            beforeLabel="In the file now"
-            afterLabel="After Apply"
-          />
+          <TagChangeTable rows={numberChange} beforeLabel="Now" afterLabel="After Apply" />
           {d.match_score ? (
             <div style={{ marginBottom: '8px' }}>
               <ScoreBar value={d.match_score} label="Title Match" />

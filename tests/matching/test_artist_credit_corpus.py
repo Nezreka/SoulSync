@@ -817,3 +817,17 @@ def test_a_guest_row_proves_a_part_only_between_commas(credit, lead):
     real = _lib("Eminem", "Charlie Puth")
     rows = _lib("Eminem", "Ed Sheeran", "Charlie Puth", "Selena Gomez", "Mumford", "Sons")
     assert split_credit_primary(credit, (), real, _lib(), rows) == lead
+
+
+def test_a_list_with_one_name_spelled_three_ways_comes_back_in_one_order():
+    """credits_cover read the list through a set: the order of names that
+    differ only by case hung on the hash seed of the process"""
+    import subprocess
+    import sys
+    code = ("from core.matching.artist_credit import decide_credit;"
+            "print(decide_credit('Drake, drake & DRAKE', evidence=[('spotify credits', "
+            "['Drake', 'drake', 'DRAKE'])]).names)")
+    seen = {subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                           env={**__import__("os").environ, "PYTHONHASHSEED": str(seed)},
+                           check=True).stdout for seed in (1, 2, 3, 4)}
+    assert len(seen) == 1

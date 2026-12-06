@@ -402,10 +402,23 @@ def test_a_file_that_just_changed_is_left_alone(lib):
 
 
 def test_a_file_another_writer_holds_is_left_alone(lib):
+    import threading
     from core.metadata.common import get_file_lock
-    lock = get_file_lock(str(lib.path))
-    with lock:
+    held, done = threading.Event(), threading.Event()
+
+    def writer():   # another thread: the lock is reentrant within one
+        with get_file_lock(str(lib.path)):
+            held.set()
+            done.wait(5)
+
+    thread = threading.Thread(target=writer)
+    thread.start()
+    held.wait(5)
+    try:
         _left_alone(lib, 'in_progress')
+    finally:
+        done.set()
+        thread.join(5)
 
 
 @pytest.mark.parametrize('key', ['soulseek.download_path', 'import.staging_path',

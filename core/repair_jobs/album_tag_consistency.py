@@ -1,9 +1,27 @@
-"""Album Tag Consistency Job — finds albums where tracks have inconsistent tags.
+"""Album Tag Consistency Job — finds albums whose files carry conflicting album tags.
 
-When tracks in the same album have different artist names, album names, or
-MusicBrainz release IDs, media servers like Navidrome split them into separate
-albums. This job detects these inconsistencies and offers to fix them by
-normalizing all tracks to the canonical (majority) value.
+When tracks in the same album have different album names, album artists or
+MusicBrainz release ids, media servers like Navidrome split them into
+separate albums. The job reads the files' stored tag snapshots (no file is
+opened; a file never read is read once through the snapshot fetcher).
+
+The library is the truth, not the majority of the files:
+
+* one album whose files disagree: the files that differ from the library are
+  listed with the library's value (Re-tag's own comparison,
+  ``retag.stored_differences``); applying hands exactly those tags to Re-tag's
+  writer.
+* one release the library holds as several albums (same title and artist,
+  or #2072's compilation filed under each performer): applying gives their
+  files the same album tags (the majority's), so a media server shows one
+  album, as #2072 did. That is the one write left outside Re-tag: the
+  library still holds several albums, so Re-tag has nothing to write there.
+  Settling which release they are in the library is its own change.
+
+For one album the job has no tag codec of its own.
+
+The rule this job follows, and a new one has to: docs/library-v2-data-flow.md
+(its checklist at the end) and docs/library-v2-job-map.md.
 """
 
 import json
@@ -14,8 +32,6 @@ from typing import Dict
 from core.library2.maintenance_subjects import active_file_subjects
 from collections import Counter
 
-from mutagen import File as MutagenFile
-
 from core.repair_jobs import register_job
 from core.repair_jobs.base import (
     get_scope_artist, JobContext, JobResult, RepairJob, artist_scoped_subjects, drop_hand_tagged,
@@ -23,12 +39,6 @@ from core.repair_jobs.base import (
 from utils.logging_config import get_logger
 
 logger = get_logger("repair_job.album_tag_consistency")
-
-
-def _read_tag(audio, tag_name):
-    """Compatibility adapter onto the shared partial-field codec."""
-    from core.tag_writer import read_tag_field
-    return read_tag_field(audio, tag_name)
 
 
 MISSING = '(missing)'
@@ -75,18 +85,6 @@ def _detect_inconsistencies(tag_data, check_album, check_artist, check_mbid):
             'outlier_count': len(outliers),
         })
     return inconsistencies
-
-
-def _write_tag(audio, tag_name, value):
-    """Set one field; callers must confirm the atomic save before reporting it."""
-    from core.tag_writer import set_tag_fields
-    if audio is None or value is None:
-        return False
-    try:
-        return bool(set_tag_fields(audio, {tag_name: value}))
-    except Exception as exc:
-        logger.debug("Failed to set tag %s: %s", tag_name, exc)
-        return False
 
 
 def split_group_key(artist_name, album_title):
@@ -259,38 +257,90 @@ def folder_split_album_artist(tags):
     return VARIOUS_ARTISTS if len(seen) >= 3 else None
 
 
+#: snapshots one run may read again (never read, or stored before ids were kept)
+MAX_FILE_READS = 2000
+#: a consistency field -> the tag field Re-tag writes for it
+RETAG_FIELDS = {'album': 'album', 'albumartist': 'album_artist',
+                'musicbrainz_albumid': 'MUSICBRAINZ_RELEASE_ID'}
+
+
 def _read_subject_tags(subjects, context, seen=None):
-    """The tags of each subject's file. ``seen`` is a ``{file id: tags}`` memo a
-    caller reading the same files in several passes hands in, so a file is
-    opened once."""
-    from core.library2.paths import resolve_lib2_path
-    tags = []
-    for subject in subjects:
-        if seen is not None and subject['file_id'] in seen:
-            if seen[subject['file_id']]:
-                tags.append(dict(seen[subject['file_id']]))
-            continue
-        if seen is not None:
-            seen[subject['file_id']] = None
-        raw = str(subject.get('path') or '')
-        path = raw if os.path.isfile(raw) else resolve_lib2_path(raw, config_manager=context.config_manager)
-        if not path:
-            continue
+    """The stored tags of each subject's file. ``seen`` is a ``{file id: tags}``
+    memo a caller reading the same files in several passes hands in."""
+    from core.library2.tag_cache import stored_snapshot
+    budget = getattr(context, '_consistency_reads', None)
+    if budget is None:
+        budget = [MAX_FILE_READS]
         try:
-            audio = MutagenFile(path, easy=False)
-            if audio is not None:
-                tags.append({'track_id': f"lib2:{subject['track_id']}", 'file_id': subject['file_id'],
-                    'album_id': subject['album_id'], 'owner_profile_id': subject.get('owner_profile_id'),
-                    'track_title': subject.get('title'), 'file_path': raw, 'resolved_path': path,
-                    'album_tag': _read_tag(audio, 'album'), 'albumartist_tag': _read_tag(audio, 'albumartist'),
-                    'mbid_tag': _read_tag(audio, 'musicbrainz_albumid'),
-                    'artist_tag': _read_tag(audio, 'artist'),
-                    'rg_tag': _read_tag(audio, 'musicbrainz_releasegroupid'), 'date_tag': _read_tag(audio, 'date')})
-                if seen is not None:
-                    seen[subject['file_id']] = dict(tags[-1])
-        except Exception as exc:
-            logger.debug('Unable to read consistency file %s: %s', raw, exc)
+            context._consistency_reads = budget
+        except AttributeError:
+            pass
+    tags = []
+    with closing(context.db._get_connection()) as conn:
+        for subject in subjects:
+            if seen is not None and subject['file_id'] in seen:
+                if seen[subject['file_id']]:
+                    tags.append(dict(seen[subject['file_id']]))
+                continue
+            if seen is not None:
+                seen[subject['file_id']] = None
+            snapshot = stored_snapshot(conn, subject['file_id'], subject.get('path'),
+                                       subject.get('tags_json'),
+                                       missing_tags_json=subject.get('missing_tags_json'),
+                                       need='source_ids', budget=budget)
+            if not snapshot or not any(k != '_validation' for k in snapshot):
+                continue
+            ids = snapshot.get('source_ids') or {}
+            albumartist = snapshot.get('albumartist')
+            if isinstance(albumartist, list):
+                albumartist = albumartist[0] if albumartist else None
+            tags.append({'track_id': f"lib2:{subject['track_id']}", 'file_id': subject['file_id'],
+                'album_id': subject['album_id'], 'owner_profile_id': subject.get('owner_profile_id'),
+                'track_title': subject.get('title'), 'file_path': str(subject.get('path') or ''),
+                'snapshot': snapshot,
+                'album_tag': snapshot.get('album'), 'albumartist_tag': albumartist,
+                'mbid_tag': ids.get('MUSICBRAINZ_RELEASE_ID'),
+                'artist_tag': snapshot.get('artist'),
+                'rg_tag': ids.get('MUSICBRAINZ_RELEASEGROUPID'), 'date_tag': snapshot.get('year')})
+            if seen is not None:
+                seen[subject['file_id']] = dict(tags[-1])
+        conn.commit()   # the snapshots fetched for files never read
     return tags
+
+
+def files_behind_library(context, tags, fields):
+    """the files whose album tags differ from the library's: ``{field:
+    (file value, library value)}`` per file id, Re-tag's own comparison on
+    the stored snapshot. A field the library holds no value for is no
+    difference: nothing would be written."""
+    from core.library2.retag import stored_differences
+    wanted = [RETAG_FIELDS[f] for f in fields if f in RETAG_FIELDS]
+    behind = {}
+    with closing(context.db._get_connection()) as conn:
+        for tag in tags:
+            track_id = int(str(tag['track_id']).split(':')[-1])
+            differs = stored_differences(conn, track_id, tag['snapshot'], wanted)
+            if differs:
+                behind[tag['file_id']] = differs
+    return behind
+
+
+def _against_library(context, tags, inconsistencies):
+    """the inconsistencies the library settles: each field's value becomes
+    the library's, and only the files that differ from it stay. Answers
+    ``(inconsistencies, files)``, both empty when the library holds none of
+    the values (there is nothing a write could put right)."""
+    behind = files_behind_library(context, tags, [i['field'] for i in inconsistencies])
+    settled = []
+    for inc in inconsistencies:
+        key = RETAG_FIELDS.get(inc['field'])
+        values = [d[key][1] for d in behind.values() if key in d]
+        if not values:
+            continue
+        settled.append({**inc, 'canonical': Counter(values).most_common(1)[0][0],
+                        'outlier_count': len(values)})
+    keys = {RETAG_FIELDS[i['field']] for i in settled}
+    return settled, [t for t in tags if keys & set(behind.get(t['file_id']) or {})]
 
 
 @register_job
@@ -300,23 +350,25 @@ class AlbumTagConsistencyJob(RepairJob):
     display_name = 'Album Tag Consistency'
     description = 'Finds albums where tracks have inconsistent tags causing media server splits'
     help_text = (
-        'Scans your library for albums where tracks have mismatched metadata — '
-        'different album names, artist names, or MusicBrainz release IDs across '
-        'tracks that belong to the same album.\n\n'
+        'Scans your library for albums whose files carry different album names, album '
+        'artists or MusicBrainz release ids, read from the tags the library stored for '
+        'each file.\n\n'
         'These inconsistencies cause media servers like Navidrome to split one album '
         'into multiple entries (e.g. "Simulation Theory" and "Simulation Theory (Super Deluxe)").\n\n'
-        'The fix normalizes all tracks in the album to the most common (majority) value, '
-        'then writes the corrected tags to the actual audio files.\n\n'
+        'The library is the reference, not the majority of the files: a finding lists the '
+        'files whose tags differ from the library, and applying it has Library Re-tag write '
+        'the library\'s values into them.\n\n'
         'A compilation with no album artist tag, filed as one album per track artist, '
         'is reported too: one folder, one title, several album artists, or the same '
         'title in three or more artist folders whose track numbers fit together as one record, '
         'or same-titled albums whose files carry one MusicBrainz release id wherever they sit, '
         'or that Deezer, Discogs, Spotify, Apple Music or MusicBrainz gave the same album id and '
         'whose track numbers fit together as one record.\n\n'
-        'Also reviews native album rows with the same artist and title that may '
-        'have split on your server. Conflicting years, release identities, editions '
-        'and library owners are kept separate. Apply only changes the listed files; '
-        'catalogue rows are never merged, and manual fields, hand tags and pins are protected.\n\n'
+        'Also reviews album rows with the same artist and title that may have split on your '
+        'server. Conflicting years, release identities, editions and library owners are kept '
+        'separate. Unify Tags gives their files the same album tags (the most common ones), '
+        'so the server shows one album; the albums stay apart in the library. Manual fields, '
+        'hand tags and pins are protected.\n\n'
         'Settings:\n'
         '- Check album name: Detect inconsistent album title tags\n'
         '- Check album artist: Detect inconsistent album artist tags\n'
@@ -710,15 +762,19 @@ class AlbumTagConsistencyJob(RepairJob):
                 tag_data, check_album, check_artist, check_mbid)
             if not inconsistencies or not context.create_finding:
                 continue
+            # the library's value is the one the files take, not the majority's
+            inconsistencies, tag_data = _against_library(context, tag_data, inconsistencies)
+            if not inconsistencies:
+                continue
 
             album_title = subjects[0].get('album_title')
             artist_name = subjects[0].get('artist_name')
             fields_affected = ', '.join(i['field'] for i in inconsistencies)
-            total_outliers = sum(i['outlier_count'] for i in inconsistencies)
+            total_outliers = len(tag_data)
             desc_parts = []
             for inc in inconsistencies:
                 variants_str = ' vs '.join(f'"{v}"' for v in inc['variants'][:3])
-                desc_parts.append(f"{inc['field']}: {variants_str}")
+                desc_parts.append(f"{inc['field']}: {variants_str}, the library has \"{inc['canonical']}\"")
 
             inserted = context.create_finding(
                 job_id=self.job_id,
@@ -728,7 +784,9 @@ class AlbumTagConsistencyJob(RepairJob):
                 entity_id=f"lib2:{album_id}",
                 file_path=None,
                 title=f'Inconsistent tags: {album_title} by {artist_name}',
-                description=f'{total_outliers} track(s) have mismatched {fields_affected}. ' + '; '.join(desc_parts),
+                description=(f'{total_outliers} file(s) differ from the library in {fields_affected}. '
+                             + '; '.join(desc_parts)
+                             + '. Apply has Library Re-tag write the library\'s values into them.'),
                 details={
                     'album_id': f"lib2:{album_id}",
                     'album_title': album_title,
@@ -764,23 +822,3 @@ class AlbumTagConsistencyJob(RepairJob):
                 log_line=(f'{unreadable} album(s) skipped because their files '
                           f'could not be read'),
                 log_type='warning')
-
-    def _resolve_path(self, file_path, context):
-        """Resolve a DB file path to an actual filesystem path."""
-        if not file_path:
-            return None
-        # Try as-is first
-        if os.path.exists(file_path):
-            return file_path
-        # Try relative to transfer folder
-        if context.transfer_folder:
-            joined = os.path.join(context.transfer_folder, file_path)
-            if os.path.exists(joined):
-                return joined
-        # Try with download path
-        download_path = context.config_manager.get('soulseek.download_path', '') if context.config_manager else ''
-        if download_path:
-            joined = os.path.join(download_path, file_path)
-            if os.path.exists(joined):
-                return joined
-        return None

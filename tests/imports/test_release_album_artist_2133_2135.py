@@ -26,6 +26,7 @@ from core.library_reorganize import _build_post_process_context
 from core.metadata import source as src_module
 from core.metadata.source import evaluate_batch_album_distrust, extract_source_metadata
 from core.search.manual_download import build_manual_tasks
+from tests.credit_knowledge_fakes import knowledge
 
 BAND = "Above & Beyond"
 TEMPLATE = "$albumartist/$album/$track - $artist - $title"
@@ -70,8 +71,8 @@ def _filed(monkeypatch, tmp_path, context):
     })
     monkeypatch.setattr(import_paths, "_get_config_manager", lambda: config)
     monkeypatch.setattr(import_paths, "_get_album_tracks_for_source", lambda *a: None)
-    monkeypatch.setattr(import_paths, "library_has_artist", lambda n: False)
-    monkeypatch.setattr(import_paths, "library_has_identified_artist", lambda n: False)
+    monkeypatch.setattr(import_paths, "credit_knowledge",
+                        knowledge(is_artist=lambda n: False, is_act=lambda n: False))
     verdict = _verdict(normalize_import_context(dict(context)))
     if verdict["distrusted"]:
         context["_batch_album_distrusted"] = True
@@ -90,8 +91,8 @@ def _tags(context, artist):
     cfg = MagicMock()
     cfg.get.side_effect = lambda key, default=None: values.get(key, default)
     with patch.object(src_module, "get_config_manager", return_value=cfg), \
-            patch.object(src_module, "library_has_artist", lambda n: False), \
-            patch.object(src_module, "library_has_identified_artist", lambda n: False):
+            patch.object(src_module, "credit_knowledge",
+                         knowledge(is_artist=lambda n: False, is_act=lambda n: False)):
         return extract_source_metadata(context, artist, {"album_name": "Group Therapy 250"})
 
 

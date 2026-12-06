@@ -103,30 +103,40 @@ def test_apply_native_finding_uses_lib2_resolver(tmp_path, monkeypatch):
     assert resolve_calls == ['stored/song.flac']
 
 
-def test_apply_native_finding_refreshes_lib2_tag_cache(tmp_path, monkeypatch):
+def test_apply_native_finding_writes_through_retag(tmp_path, monkeypatch):
+    """a library file's ReplayGain is written by Re-tag, the one writer of a
+    library file's tags (its file lock, a locked album, hand-tagged files,
+    the tag cache read back): the fix measures, keeps it, and hands over"""
     f = tmp_path / 'song.flac'
     f.write_bytes(b'\x00' * 64)
 
     w = _worker()
-    w.db = SimpleNamespace(_get_connection=lambda: MagicMock())
+    conn = MagicMock()
+    conn.execute.return_value.fetchone.return_value = (7, 1)   # file 7 of track 1
+    w.db = SimpleNamespace(_get_connection=lambda: conn)
     monkeypatch.setattr(
         'core.library2.paths.resolve_lib2_path', lambda raw, config_manager=None: str(f))
-    refreshed = {}
-    monkeypatch.setattr(
-        'core.library2.tag_cache.read_and_persist_tag_cache',
-        lambda conn, file_id, path: refreshed.update(file_id=file_id, path=path) or True,
-    )
+    kept, handed = [], []
+    monkeypatch.setattr('core.library2.loudness_worker.stored_measurement',
+                        lambda c, fid, ref: {'track_gain': -6.0} if kept else None)
+    monkeypatch.setattr('core.library2.loudness_worker.store_measurement',
+                        lambda c, fid, tid, lufs, peak, ref: kept.append((fid, tid, lufs, peak, ref)))
+    monkeypatch.setattr('core.library2.retag.write_approved',
+                        lambda db, tracks, fields, file_ids=None: handed.append((tracks, fields, file_ids))
+                        or {'replaygain': 1})
 
     with patch('core.replaygain.is_ffmpeg_available', return_value=True), \
          patch('core.replaygain.analyze_track', return_value=(-12.0, -1.5)), \
-         patch('core.replaygain.write_replaygain_tags', return_value=True), \
+         patch('core.replaygain.write_replaygain_tags',
+               side_effect=AssertionError('a library file is written by Re-tag')), \
          patch('core.replaygain.RG_REFERENCE_LUFS', -18.0):
         res = w._fix_missing_replaygain(
             'track', 'lib2:1', None,
             {'file_path': 'song.flac', 'library_v2': {'file_id': 7}})
 
-    assert res['success'] is True
-    assert refreshed == {'file_id': 7, 'path': str(f)}
+    assert res['success'] is True and res['message'] == 'Wrote ReplayGain (-6.00 dB)'
+    assert kept == [(7, 1, -12.0, -1.5, -18.0)]
+    assert handed == [([1], ['replaygain'], [7])]
 
 
 def test_job_is_registered_and_opt_in():
