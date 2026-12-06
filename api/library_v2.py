@@ -5070,22 +5070,10 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 entity_type=entity_type,
                 entity_id=entity_id,
             )
-            file_write = None
-            if body.get("write_to_files", True):
-                from core.library2.override_write_through import (
-                    apply_override_write_through,
-                    unlock_cleared_override,
-                )
+            # Release any explicit locks for cleared fields inside this fast DB txn.
+            if clear:
+                from core.library2.override_write_through import unlock_cleared_override
                 from core.library2.paths import resolve_lib2_path
-                if values:
-                    file_write = apply_override_write_through(
-                        conn,
-                        entity_type,
-                        entity_id,
-                        values,
-                        resolve_path=resolve_lib2_path,
-                        auto_lock=bool(body.get("auto_lock", True)),
-                    )
                 for cleared_field in clear:
                     unlock_cleared_override(
                         conn,
@@ -5100,6 +5088,23 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             return _fail(str(exc), exc.status)
         finally:
             conn.close()
+
+        # Default False until the UI ships preview/undo/lock indicators; when requested,
+        # run as a background job AFTER the DB transaction has committed and closed.
+        write_job = None
+        if values and bool(body.get("write_to_files", False)):
+            from core.library2.override_write_through import start_override_write_through_job
+            from core.library2.paths import resolve_lib2_path
+            job = start_override_write_through_job(
+                _conn,
+                entity_type,
+                entity_id,
+                values,
+                resolve_path=resolve_lib2_path,
+                auto_lock=bool(body.get("auto_lock", False)),
+            )
+            write_job = {"job_id": job["job_id"], "status": job["status"]}
+
         resp = {
             "success": True,
             "overrides": {
@@ -5107,8 +5112,8 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 for field_name, override in overrides.items()
             },
         }
-        if file_write is not None:
-            resp["file_write"] = file_write
+        if write_job is not None:
+            resp["write_job"] = write_job
         return jsonify(resp)
 
     @_route(
@@ -5156,37 +5161,40 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 profile_id=_profile(),
                 reason=body.get("reason"),
             )
-            file_write = None
-            if body.get("write_to_files", True):
-                from core.library2.override_write_through import apply_override_write_through
-                from core.library2.paths import resolve_lib2_path
-                file_write = apply_override_write_through(
-                    conn,
-                    entity_type,
-                    entity_id,
-                    {field_name: override.value},
-                    resolve_path=resolve_lib2_path,
-                    auto_lock=bool(body.get("auto_lock", True)),
-                )
             conn.commit()
-            resp = {
-                "success": True,
-                "override": {
-                    "entity_type": override.entity_type,
-                    "entity_id": override.entity_id,
-                    "field_name": override.field_name,
-                    "value": override.value,
-                    "reason": override.reason,
-                },
-            }
-            if file_write is not None:
-                resp["file_write"] = file_write
-            return jsonify(resp)
         except MetadataOverrideError as exc:
             conn.rollback()
             return _fail(str(exc), exc.status)
         finally:
             conn.close()
+
+        write_job = None
+        if bool(body.get("write_to_files", False)):
+            from core.library2.override_write_through import start_override_write_through_job
+            from core.library2.paths import resolve_lib2_path
+            job = start_override_write_through_job(
+                _conn,
+                entity_type,
+                entity_id,
+                {field_name: override.value},
+                resolve_path=resolve_lib2_path,
+                auto_lock=bool(body.get("auto_lock", False)),
+            )
+            write_job = {"job_id": job["job_id"], "status": job["status"]}
+
+        resp = {
+            "success": True,
+            "override": {
+                "entity_type": override.entity_type,
+                "entity_id": override.entity_id,
+                "field_name": override.field_name,
+                "value": override.value,
+                "reason": override.reason,
+            },
+        }
+        if write_job is not None:
+            resp["write_job"] = write_job
+        return jsonify(resp)
 
     def _unmonitor_tracks_and_delete(db, conn, *, artist_id: Optional[int] = None,
                                      album_ids: Optional[List[int]] = None,

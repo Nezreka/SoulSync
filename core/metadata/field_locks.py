@@ -59,7 +59,8 @@ _FIELD_CANONICAL_ALIASES: Dict[str, str] = {
 }
 
 # Small in-memory cache keyed by DB identity so hot tag-write paths don't hit SQLite per field.
-_CACHE: Dict[str, Tuple[float, int, Dict[str, FrozenSet[str]]]] = {}
+# Stores (timestamp, generation, by_path_map, by_track_id_map).
+_CACHE: Dict[str, Tuple[float, int, Dict[str, FrozenSet[str]], Dict[int, FrozenSet[str]]]] = {}
 _CACHE_TTL = 20.0
 _GENERATION = 0
 _CACHE_GUARD = threading.Lock()
@@ -117,34 +118,54 @@ def ensure_field_locks_schema(cursor: Any) -> None:
         cursor.execute(sql)
 
 
-def _all_locks_map(conn: Any = None) -> Dict[str, FrozenSet[str]]:
+def _all_locks_maps(
+    conn: Any = None,
+) -> Tuple[Dict[str, FrozenSet[str]], Dict[int, FrozenSet[str]]]:
     owned = conn is None
     try:
         conn = _open_conn() if owned else conn
     except Exception as exc:  # noqa: BLE001
         logger.debug("field_locks: no database to read: %s", exc)
-        return {}
+        return {}, {}
     try:
         key = _db_key(conn)
         now = time.monotonic()
         hit = _CACHE.get(key)
         if hit and hit[1] == _GENERATION and now - hit[0] < _CACHE_TTL:
-            return hit[2]
+            return hit[2], hit[3]
         cur = conn.cursor()
         if not _schema_present(cur):
-            found: Dict[str, FrozenSet[str]] = {}
+            by_path: Dict[str, FrozenSet[str]] = {}
+            by_track: Dict[int, FrozenSet[str]] = {}
         else:
-            rows = cur.execute("SELECT file_path_key, field_name FROM lib2_field_locks").fetchall()
-            buckets: Dict[str, set] = {}
-            for path_key, fname in rows:
-                buckets.setdefault(str(path_key), set()).add(canonical_field_name(fname))
-            found = {k: frozenset(v) for k, v in buckets.items()}
+            rows = cur.execute(
+                "SELECT file_path_key, track_id, field_name FROM lib2_field_locks"
+            ).fetchall()
+            path_buckets: Dict[str, set] = {}
+            track_buckets: Dict[int, set] = {}
+            for path_key, tid, fname in rows:
+                canon = canonical_field_name(fname)
+                if path_key:
+                    path_buckets.setdefault(str(path_key), set()).add(canon)
+                if tid is not None:
+                    try:
+                        track_buckets.setdefault(int(tid), set()).add(canon)
+                    except (TypeError, ValueError):
+                        pass
+            by_path = {k: frozenset(v) for k, v in path_buckets.items()}
+            by_track = {k: frozenset(v) for k, v in track_buckets.items()}
         with _CACHE_GUARD:
-            _CACHE[key] = (now, _GENERATION, found)
-        return found
+            _CACHE[key] = (now, _GENERATION, by_path, by_track)
+        return by_path, by_track
     finally:
         if owned:
             conn.close()
+
+
+def _all_locks_map(conn: Any = None) -> Dict[str, FrozenSet[str]]:
+    """Backwards-compatible path-keyed lock map."""
+    by_path, _by_track = _all_locks_maps(conn)
+    return by_path
 
 
 def lock_field(
@@ -176,36 +197,126 @@ def lock_field(
     return True
 
 
-def unlock_field(conn: Any, file_path: str, field_name: str) -> bool:
+def unlock_field(
+    conn: Any,
+    file_path: str,
+    field_name: str,
+    *,
+    track_id: Optional[int] = None,
+) -> bool:
     pkey = canonical_path_key(file_path)
     fname = canonical_field_name(field_name)
-    if not pkey or not fname:
+    if (not pkey and track_id is None) or not fname:
         return False
     cur = conn.cursor()
     if not _schema_present(cur):
         return False
-    cur.execute(
-        "DELETE FROM lib2_field_locks WHERE file_path_key = ? AND field_name = ?",
-        (pkey, fname),
-    )
+    if track_id is not None and pkey:
+        cur.execute(
+            "DELETE FROM lib2_field_locks WHERE (track_id = ? OR file_path_key = ?) AND field_name = ?",
+            (int(track_id), pkey, fname),
+        )
+    elif track_id is not None:
+        cur.execute(
+            "DELETE FROM lib2_field_locks WHERE track_id = ? AND field_name = ?",
+            (int(track_id), fname),
+        )
+    else:
+        cur.execute(
+            "DELETE FROM lib2_field_locks WHERE file_path_key = ? AND field_name = ?",
+            (pkey, fname),
+        )
     removed = cur.rowcount > 0
     if removed:
         invalidate()
     return removed
 
 
-def locked_fields_for_file(file_path: Any, conn: Any = None) -> FrozenSet[str]:
+def move_file_locks(
+    conn: Any,
+    old_path: Optional[str],
+    new_path: str,
+    *,
+    track_id: Optional[int] = None,
+) -> int:
+    """Migrate field locks (and undo history paths) when a file moves on disk
+    (Reorganize, quality upgrade, or format change)."""
+    new_key = canonical_path_key(new_path)
+    old_key = canonical_path_key(old_path) if old_path else ""
+    if not new_key:
+        return 0
+    cur = conn.cursor()
+    moved = 0
+    if _schema_present(cur):
+        if track_id is not None and old_key and old_key != new_key:
+            cur.execute(
+                "UPDATE OR IGNORE lib2_field_locks SET file_path_key = ? "
+                "WHERE track_id = ? OR file_path_key = ?",
+                (new_key, int(track_id), old_key),
+            )
+            moved = cur.rowcount
+            cur.execute(
+                "DELETE FROM lib2_field_locks WHERE file_path_key = ? AND file_path_key != ?",
+                (old_key, new_key),
+            )
+        elif track_id is not None:
+            cur.execute(
+                "UPDATE OR IGNORE lib2_field_locks SET file_path_key = ? WHERE track_id = ?",
+                (new_key, int(track_id)),
+            )
+            moved = cur.rowcount
+        elif old_key and old_key != new_key:
+            cur.execute(
+                "UPDATE OR IGNORE lib2_field_locks SET file_path_key = ? WHERE file_path_key = ?",
+                (new_key, old_key),
+            )
+            moved = cur.rowcount
+            cur.execute(
+                "DELETE FROM lib2_field_locks WHERE file_path_key = ? AND file_path_key != ?",
+                (old_key, new_key),
+            )
+        if moved > 0:
+            invalidate()
+    try:
+        from core.metadata.tag_history import move_history_path
+        move_history_path(conn, old_path, new_path, track_id=track_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("move_history_path skipped: %s", exc)
+    return moved
+
+
+def locked_fields_for_file(
+    file_path: Any,
+    conn: Any = None,
+    *,
+    track_id: Optional[int] = None,
+) -> FrozenSet[str]:
+    """Return locked canonical field names, looking up by ``track_id`` first
+    and ``file_path`` as fallback (unioned so neither loses locks)."""
+    by_path, by_track = _all_locks_maps(conn)
+    found: set = set()
+    if track_id is not None:
+        try:
+            found.update(by_track.get(int(track_id), frozenset()))
+        except (TypeError, ValueError):
+            pass
     pkey = canonical_path_key(file_path)
-    if not pkey:
-        return frozenset()
-    return _all_locks_map(conn).get(pkey, frozenset())
+    if pkey:
+        found.update(by_path.get(pkey, frozenset()))
+    return frozenset(found)
 
 
-def is_field_locked(file_path: Any, field_name: Any, conn: Any = None) -> bool:
+def is_field_locked(
+    file_path: Any,
+    field_name: Any,
+    conn: Any = None,
+    *,
+    track_id: Optional[int] = None,
+) -> bool:
     fname = canonical_field_name(field_name)
     if not fname:
         return False
-    return fname in locked_fields_for_file(file_path, conn=conn)
+    return fname in locked_fields_for_file(file_path, conn=conn, track_id=track_id)
 
 
 def filter_unlocked_fields(
@@ -214,9 +325,10 @@ def filter_unlocked_fields(
     *,
     conn: Any = None,
     locked: Optional[FrozenSet[str]] = None,
+    track_id: Optional[int] = None,
 ) -> Tuple[Dict[str, Any], List[str]]:
     """Split ``fields`` into ``(unlocked_dict, skipped_locked_keys)``."""
-    held = locked if locked is not None else locked_fields_for_file(file_path, conn=conn)
+    held = locked if locked is not None else locked_fields_for_file(file_path, conn=conn, track_id=track_id)
     if not held:
         return dict(fields), []
     allowed: Dict[str, Any] = {}
@@ -267,6 +379,7 @@ __all__ = [
     "ensure_field_locks_schema",
     "lock_field",
     "unlock_field",
+    "move_file_locks",
     "locked_fields_for_file",
     "is_field_locked",
     "filter_unlocked_fields",

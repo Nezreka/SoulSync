@@ -71,13 +71,16 @@ def test_extract_classical_from_mb_recording_parent_work_and_credits():
     assert meta["conductor"] == ["Carlos Kleiber"]
     assert "Wiener Philharmoniker (orchestra)" in meta["performer"]
 
-    # Composer-first sort and grouping applied automatically.
+    # Grouping is always set; composer-first albumartistsort is only applied when
+    # composer_as_album_artist=True (never overwrites artistsort of an orchestra).
     enriched = CL.apply_classical_tags(
         {**meta, "genre": "Classical", "artist": "Wiener Philharmoniker"},
         composer_first_sort=True,
+        composer_as_album_artist=True,
     )
+    assert enriched["album_artist"] == "Ludwig van Beethoven"
     assert enriched["albumartistsort"] == "Beethoven, Ludwig van"
-    assert enriched["artistsort"] == "Beethoven, Ludwig van"
+    assert "artistsort" not in enriched
     assert enriched["grouping"] == "Symphony No. 5 in C minor, Op. 67"
 
     # Non-classical tracks are untouched.

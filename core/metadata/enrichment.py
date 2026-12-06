@@ -156,7 +156,12 @@ def enhance_file_metadata(file_path: str, context: dict, artist: dict, album_inf
                 restore_locked_fields,
                 snapshot_locked_fields,
             )
-            _held_field_locks = locked_fields_for_file(file_path)
+            _lock_track_id = (
+                (context.get("track_id") if isinstance(context, dict) else None)
+                or (context.get("lib2_track_id") if isinstance(context, dict) else None)
+                or (album_info.get("track_id") if isinstance(album_info, dict) else None)
+            )
+            _held_field_locks = locked_fields_for_file(file_path, track_id=_lock_track_id)
             _locked_field_snapshot = (
                 snapshot_locked_fields(audio_file, symbols, _held_field_locks)
                 if _held_field_locks else {}
@@ -270,9 +275,12 @@ def enhance_file_metadata(file_path: str, context: dict, artist: dict, album_inf
             if album_info is not None and metadata.get("musicbrainz_release_id"):
                 album_info["musicbrainz_release_id"] = metadata["musicbrainz_release_id"]
 
-            art_ok = not cfg.get("metadata_enhancement.embed_album_art", True)
-            if not art_ok:
-                art_ok = bool(embed_album_art_metadata(audio_file, metadata) or art_snapshot)
+            if "cover_art" in _held_field_locks:
+                art_ok = True
+            else:
+                art_ok = not cfg.get("metadata_enhancement.embed_album_art", True)
+                if not art_ok:
+                    art_ok = bool(embed_album_art_metadata(audio_file, metadata) or art_snapshot)
 
             quality = context.get("_audio_quality", "")
             if quality and cfg.get("metadata_enhancement.tags.quality_tag", True) is not False:

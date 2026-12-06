@@ -181,10 +181,32 @@ def prepare_embedded_cover(
 
 
 def write_cover_sidecar_atomic(target_dir: str, image_data: bytes, filename: str = "cover.jpg") -> str:
-    """Atomically write full-resolution cover art bytes into ``target_dir``."""
+    """Atomically write full-resolution cover art bytes into ``target_dir``.
+
+    When writing a ``.jpg``/``.jpeg`` file and ``image_data`` is PNG or WebP,
+    transcodes to full-resolution JPEG so ``cover.jpg`` never holds non-JPEG bytes.
+    """
     import os
     import threading
     import uuid
+    if filename.lower().endswith((".jpg", ".jpeg")) and sniff_image_mime(image_data) != JPEG:
+        try:
+            from PIL import Image
+            with Image.open(io.BytesIO(image_data)) as img:
+                if img.mode in ("RGBA", "LA", "P"):
+                    rgba = img.convert("RGBA")
+                    flat = Image.new("RGB", rgba.size, (255, 255, 255))
+                    flat.paste(rgba, mask=rgba.split()[-1])
+                    img = flat
+                else:
+                    img = img.convert("RGB")
+                buf = io.BytesIO()
+                img.save(buf, format="JPEG", quality=92, optimize=True)
+                encoded = buf.getvalue()
+                if encoded:
+                    image_data = encoded
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("write_cover_sidecar_atomic JPEG transcode skipped: %s", exc)
     cover_path = os.path.join(target_dir, filename)
     tmp = f"{cover_path}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.sstmp"
     try:

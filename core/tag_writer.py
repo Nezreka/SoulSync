@@ -189,7 +189,7 @@ def set_tag_fields(audio, fields: Dict[str, Any]) -> List[str]:
 
 
 def write_tag_fields(file_path: str, fields: Dict[str, Any], *, cover_data=None,
-                     clear=(), force_locked: bool = False) -> Dict[str, Any]:
+                     clear=(), force_locked: bool = False, track_id: Optional[int] = None) -> Dict[str, Any]:
     """Atomically save selected fields, propagating integrity-check failures.
 
     ``clear`` names fields to take out in the same save: an edition switch
@@ -203,7 +203,7 @@ def write_tag_fields(file_path: str, fields: Dict[str, Any], *, cover_data=None,
             from core.metadata.field_locks import (
                 canonical_field_name, filter_unlocked_fields, locked_fields_for_file,
             )
-            held = locked_fields_for_file(file_path)
+            held = locked_fields_for_file(file_path, track_id=track_id)
             if held:
                 fields, skipped_locked = filter_unlocked_fields(file_path, fields, locked=held)
                 clear = tuple(k for k in (clear or ()) if canonical_field_name(k) not in held)
@@ -1001,7 +1001,7 @@ def write_tags_to_file(file_path: str, db_data: Dict[str, Any],
         if not force_locked:
             from core.metadata.common import get_mutagen_symbols as _get_sym
             from core.metadata.field_locks import locked_fields_for_file, snapshot_locked_fields
-            _held_locks = locked_fields_for_file(file_path)
+            _held_locks = locked_fields_for_file(file_path, track_id=db_data.get('track_id'))
             if _held_locks:
                 _sym = _get_sym()
                 if _sym:
@@ -1370,15 +1370,16 @@ def _embed_cover_art_data(audio, image_data: bytes, mime_type: str) -> bool:
         # the download tagger uses (core/metadata/cover_art.py)
         from core.metadata.common import get_config_manager, get_mutagen_symbols
         from core.metadata.cover_art import (
-            DEFAULT_EMBED_MAX_PX,
             flac_picture, mp4_cover, ogg_picture_comment, prepare_embedded_cover,
         )
         symbols = get_mutagen_symbols()
-        raw_max = get_config_manager().get("metadata_enhancement.embed_art_max_size", DEFAULT_EMBED_MAX_PX)
+        # Code default is 0 (preserve original size for existing installs); fresh
+        # installs get 1400 from core/settings.py defaults.
+        raw_max = get_config_manager().get("metadata_enhancement.embed_art_max_size", 0)
         try:
-            max_px = DEFAULT_EMBED_MAX_PX if raw_max is None else int(raw_max)
+            max_px = 0 if raw_max is None else int(raw_max)
         except (TypeError, ValueError):
-            max_px = DEFAULT_EMBED_MAX_PX
+            max_px = 0
         image_data, mime_type = prepare_embedded_cover(image_data, mime_type, max_px=max_px)
 
         if isinstance(audio.tags, ID3):

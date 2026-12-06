@@ -27,7 +27,6 @@ CLASSICAL_GENRES = frozenset({
     "chamber music",
     "opera",
     "baroque",
-    "romantic",
     "renaissance",
     "contemporary classical",
     "modern classical",
@@ -37,8 +36,6 @@ CLASSICAL_GENRES = frozenset({
     "sonata",
     "early music",
     "medieval",
-    "neoclassical",
-    "minimalism",
     "string quartet",
 })
 
@@ -277,29 +274,41 @@ def extract_classical_from_recording(
 
 
 def is_classical_track(fields: Dict[str, Any]) -> bool:
-    """True if the track's genre or work+composer metadata identifies it as classical."""
+    """True only when the track carries an explicit classical genre or release-level
+    ``is_classical`` signal. Never infers classical from ``work`` + ``composer`` alone
+    (Phase 3 writes ``work`` on pop songs too)."""
     if not isinstance(fields, dict):
         return False
+    if fields.get("is_classical") is True:
+        return True
     raw_genre = fields.get("genre") or fields.get("genres")
     genres: List[str] = []
     if isinstance(raw_genre, (list, tuple)):
         genres = [str(g).strip().lower() for g in raw_genre if g]
     elif isinstance(raw_genre, str):
         genres = [g.strip().lower() for g in re.split(r"[,;/]", raw_genre) if g.strip()]
-    if any(g in CLASSICAL_GENRES for g in genres):
-        return True
-    return bool(fields.get("work") and fields.get("composer"))
+    return any(g in CLASSICAL_GENRES for g in genres)
+
+
+def _norm_person(val: Any) -> str:
+    return "".join(ch for ch in str(val or "").casefold() if ch.isalnum())
 
 
 def apply_classical_tags(
     fields: Dict[str, Any],
     *,
     composer_first_sort: Optional[bool] = None,
+    composer_as_album_artist: bool = False,
 ) -> Dict[str, Any]:
-    """Return a copy of ``fields`` enriched with classical grouping and composer-first sort.
+    """Return a copy of ``fields`` enriched with classical grouping and safe composer sort.
 
-    Does not overwrite an explicit ``grouping``, ``artistsort``, or ``albumartistsort``
-    already present in ``fields``.
+    Following Picard/Plex/Navidrome conventions:
+    - Sets ``grouping`` to ``work`` when not already set.
+    - Never writes composer into ``artistsort`` when ``artist`` is a different person
+      (e.g. an orchestra or soloist), because media servers treat ``artistsort`` as the
+      sort key of ``artist``.
+    - Sets ``albumartistsort`` only when ``album_artist`` matches the composer, or when
+      ``composer_as_album_artist=True`` (which places composer in ``album_artist`` too).
     """
     result = dict(fields or {})
     if not is_classical_track(result):
@@ -309,10 +318,10 @@ def apply_classical_tags(
         try:
             from core.metadata.common import get_config_manager
             composer_first_sort = bool(
-                get_config_manager().get("metadata_enhancement.classical_composer_first_sort", True)
+                get_config_manager().get("metadata_enhancement.classical_composer_first_sort", False)
             )
         except Exception:  # noqa: BLE001
-            composer_first_sort = True
+            composer_first_sort = False
 
     if result.get("work") and not result.get("grouping"):
         result["grouping"] = result["work"]
@@ -326,9 +335,15 @@ def apply_classical_tags(
             explicit_sort = cs[0] if isinstance(cs, (list, tuple)) and cs else str(cs)
         sort_val = composer_sort_name(primary_comp, explicit_sort)
         if sort_val:
-            if not result.get("albumartistsort"):
-                result["albumartistsort"] = sort_val
-            if not result.get("artistsort"):
+            comp_norm = _norm_person(primary_comp)
+            if composer_as_album_artist:
+                result["album_artist"] = primary_comp
+                if not result.get("albumartistsort"):
+                    result["albumartistsort"] = sort_val
+            elif _norm_person(result.get("album_artist")) == comp_norm:
+                if not result.get("albumartistsort"):
+                    result["albumartistsort"] = sort_val
+            if _norm_person(result.get("artist")) == comp_norm and not result.get("artistsort"):
                 result["artistsort"] = sort_val
 
     return result

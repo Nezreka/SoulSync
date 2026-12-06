@@ -13,11 +13,16 @@ this module:
 from __future__ import annotations
 
 import os
+import threading
+import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from utils.logging_config import get_logger
 
 logger = get_logger("library2.override_write_through")
+
+_WRITE_JOBS: Dict[str, Dict[str, Any]] = {}
+_WRITE_JOBS_LOCK = threading.Lock()
 
 # Map (entity_type, override_field_name) -> audio tag field name.
 _TRACK_FIELD_MAP: Dict[str, str] = {
@@ -176,6 +181,73 @@ def _resolve_entity_files(
     return resolved
 
 
+def _resolve_artist_file_specs(
+    conn: Any,
+    artist_id: int,
+    values: Dict[str, Any],
+    *,
+    resolve_path: Optional[Callable[[str], Optional[str]]] = None,
+) -> List[Dict[str, Any]]:
+    """Build per-file tag specs for an artist rename/sort edit.
+
+    Writes ``artist`` / ``artistsort`` ONLY on tracks where ``t.artist_id == artist_id``,
+    and ``album_artist`` / ``albumartistsort`` ONLY on tracks whose album has
+    ``a.artist_id == artist_id``. Guest tracks on compilations or other artists' albums
+    keep their album's ``album_artist`` intact.
+    """
+    if not _table_exists(conn, "lib2_track_files") or not _table_exists(conn, "lib2_tracks"):
+        return []
+    new_name = values.get("name")
+    new_sort = values.get("sort_name")
+    if new_name is None and new_sort is None:
+        return []
+
+    aid = int(artist_id)
+    if _table_exists(conn, "lib2_albums"):
+        rows = conn.execute(
+            """
+            SELECT tf.track_id, tf.path, t.artist_id, a.artist_id
+            FROM lib2_track_files tf
+            JOIN lib2_tracks t ON t.id = tf.track_id
+            LEFT JOIN lib2_albums a ON a.id = t.album_id
+            WHERE (t.artist_id = ? OR a.artist_id = ?) AND tf.path IS NOT NULL
+            ORDER BY t.id ASC
+            """,
+            (aid, aid),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            """
+            SELECT tf.track_id, tf.path, t.artist_id, NULL
+            FROM lib2_track_files tf
+            JOIN lib2_tracks t ON t.id = tf.track_id
+            WHERE t.artist_id = ? AND tf.path IS NOT NULL
+            ORDER BY t.id ASC
+            """,
+            (aid,),
+        ).fetchall()
+
+    specs: List[Dict[str, Any]] = []
+    for tid, raw_path, track_aid, album_aid in rows:
+        fp = resolve_path(raw_path) if resolve_path else raw_path
+        if not fp or not os.path.isfile(fp):
+            continue
+        fields: Dict[str, Any] = {}
+        if track_aid is not None and int(track_aid) == aid:
+            if new_name is not None:
+                fields["artist"] = new_name
+            if new_sort is not None:
+                fields["artistsort"] = new_sort
+        if album_aid is not None and int(album_aid) == aid:
+            if new_name is not None:
+                fields["album_artist"] = new_name
+            if new_sort is not None:
+                fields["albumartistsort"] = new_sort
+        if fields:
+            specs.append({"track_id": int(tid), "file_path": fp, "fields": fields})
+    return specs
+
+
 def build_override_file_specs(
     conn: Any,
     entity_type: str,
@@ -184,10 +256,13 @@ def build_override_file_specs(
     *,
     resolve_path: Optional[Callable[[str], Optional[str]]] = None,
 ) -> List[Dict[str, Any]]:
-    tag_fields = map_override_fields(entity_type, values)
+    etype = str(entity_type or "").strip().lower()
+    if etype == "artist":
+        return _resolve_artist_file_specs(conn, entity_id, values, resolve_path=resolve_path)
+    tag_fields = map_override_fields(etype, values)
     if not tag_fields:
         return []
-    files = _resolve_entity_files(conn, entity_type, entity_id, resolve_path=resolve_path)
+    files = _resolve_entity_files(conn, etype, entity_id, resolve_path=resolve_path)
     return [
         {"track_id": tid, "file_path": fp, "fields": dict(tag_fields)}
         for tid, fp in files
@@ -217,10 +292,10 @@ def apply_override_write_through(
     values: Dict[str, Any],
     *,
     resolve_path: Optional[Callable[[str], Optional[str]]] = None,
-    auto_lock: bool = True,
+    auto_lock: bool = False,
 ) -> Dict[str, Any]:
     """Write UI metadata edits through to audio files via Phase 7 (undoable batch)
-    and auto-lock every edited field via Phase 6."""
+    and optionally auto-lock every edited field via Phase 6."""
     from core.metadata import field_locks as FL
     from core.metadata.tag_history import apply_batch_tag_changes
 
@@ -261,6 +336,105 @@ def apply_override_write_through(
     }
 
 
+def get_write_through_job(job_id: str) -> Optional[Dict[str, Any]]:
+    with _WRITE_JOBS_LOCK:
+        job = _WRITE_JOBS.get(job_id)
+        return dict(job) if job is not None else None
+
+
+def start_override_write_through_job(
+    get_conn: Callable[[], Any],
+    entity_type: str,
+    entity_id: int,
+    values: Dict[str, Any],
+    *,
+    resolve_path: Optional[Callable[[str], Optional[str]]] = None,
+    auto_lock: bool = False,
+) -> Dict[str, Any]:
+    """Run UI metadata write-through in a background thread so HTTP requests never
+    block on file I/O and no SQLite write transaction is held open across disk writes."""
+    job_id = uuid.uuid4().hex
+    state: Dict[str, Any] = {
+        "job_id": job_id,
+        "entity_type": entity_type,
+        "entity_id": int(entity_id),
+        "status": "queued",
+        "result": None,
+        "error": None,
+    }
+    with _WRITE_JOBS_LOCK:
+        _WRITE_JOBS[job_id] = state
+
+    def _run() -> None:
+        from core.metadata import field_locks as FL
+        from core.metadata.tag_history import apply_batch_tag_changes
+
+        with _WRITE_JOBS_LOCK:
+            _WRITE_JOBS[job_id]["status"] = "running"
+        try:
+            # 1. Short read-only lookup of affected files; close conn before file I/O.
+            read_conn = get_conn()
+            try:
+                specs = build_override_file_specs(
+                    read_conn, entity_type, entity_id, values, resolve_path=resolve_path
+                )
+            finally:
+                read_conn.close()
+
+            if not specs:
+                res = {
+                    "applied_files": 0,
+                    "changed_fields": 0,
+                    "batch_id": None,
+                    "locked_fields": [],
+                    "errors": [],
+                }
+            else:
+                # 2. File I/O runs outside any open write transaction; tag_history only
+                #    writes SQLite rows after disk saves finish.
+                write_conn = get_conn()
+                try:
+                    batch_res = apply_batch_tag_changes(
+                        write_conn,
+                        specs,
+                        label=f"UI edit ({entity_type} #{entity_id})",
+                        force_locked=True,
+                    )
+                    locked: List[str] = []
+                    if auto_lock and batch_res.get("success"):
+                        for spec in specs:
+                            fp = spec["file_path"]
+                            tid = spec.get("track_id")
+                            for fname in spec["fields"].keys():
+                                canon = FL.canonical_field_name(fname)
+                                if FL.lock_field(write_conn, fp, canon, track_id=tid, reason="ui_edit"):
+                                    if canon not in locked:
+                                        locked.append(canon)
+                    write_conn.commit()
+                finally:
+                    write_conn.close()
+                res = {
+                    "applied_files": int(batch_res.get("applied_files") or 0),
+                    "changed_fields": int(batch_res.get("changed_fields") or 0),
+                    "batch_id": batch_res.get("batch_id"),
+                    "locked_fields": sorted(locked),
+                    "errors": list(batch_res.get("errors") or []),
+                }
+
+            with _WRITE_JOBS_LOCK:
+                _WRITE_JOBS[job_id]["status"] = "completed"
+                _WRITE_JOBS[job_id]["result"] = res
+        except Exception as exc:  # noqa: BLE001
+            logger.error("override write-through job %s failed: %s", job_id, exc)
+            with _WRITE_JOBS_LOCK:
+                _WRITE_JOBS[job_id]["status"] = "failed"
+                _WRITE_JOBS[job_id]["error"] = str(exc)
+
+    thread = threading.Thread(target=_run, name=f"override-write-{job_id[:8]}", daemon=True)
+    thread.start()
+    return {"job_id": job_id, "status": "queued", "thread": thread}
+
+
 def unlock_cleared_override(
     conn: Any,
     entity_type: str,
@@ -272,14 +446,24 @@ def unlock_cleared_override(
     """Release Phase 6 field locks when a user clears a UI metadata override."""
     from core.metadata import field_locks as FL
 
-    mapped = map_override_fields(entity_type, {field_name: "x"})
+    etype = str(entity_type or "").strip().lower()
+    if etype == "artist":
+        specs = _resolve_artist_file_specs(conn, entity_id, {field_name: "x"}, resolve_path=resolve_path)
+        unlocked = 0
+        for spec in specs:
+            for fname in spec["fields"].keys():
+                if FL.unlock_field(conn, spec["file_path"], fname, track_id=spec.get("track_id")):
+                    unlocked += 1
+        return unlocked
+
+    mapped = map_override_fields(etype, {field_name: "x"})
     if not mapped:
         return 0
     tag_field = next(iter(mapped.keys()))
-    files = _resolve_entity_files(conn, entity_type, entity_id, resolve_path=resolve_path)
+    files = _resolve_entity_files(conn, etype, entity_id, resolve_path=resolve_path)
     unlocked = 0
-    for _tid, fp in files:
-        if FL.unlock_field(conn, fp, tag_field):
+    for tid, fp in files:
+        if FL.unlock_field(conn, fp, tag_field, track_id=tid):
             unlocked += 1
     return unlocked
 
@@ -289,5 +473,7 @@ __all__ = [
     "build_override_file_specs",
     "preview_override_write_through",
     "apply_override_write_through",
+    "start_override_write_through_job",
+    "get_write_through_job",
     "unlock_cleared_override",
 ]

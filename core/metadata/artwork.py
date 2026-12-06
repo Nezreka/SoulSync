@@ -818,17 +818,18 @@ def _write_embedded_art(audio_file, image_data: bytes, mime_type: str, symbols) 
     # mime label was written into the file as it came (core/metadata/cover_art.py)
     from core.metadata.art_preservation import _is_ogg
     from core.metadata.cover_art import (
-        DEFAULT_EMBED_MAX_PX,
         flac_picture,
         mp4_cover,
         ogg_picture_comment,
         prepare_embedded_cover,
     )
-    raw_max = get_config_manager().get("metadata_enhancement.embed_art_max_size", DEFAULT_EMBED_MAX_PX)
+    # Code default is 0 (preserve original size for existing installs); fresh
+    # installs get 1400 from core/settings.py defaults.
+    raw_max = get_config_manager().get("metadata_enhancement.embed_art_max_size", 0)
     try:
-        max_px = DEFAULT_EMBED_MAX_PX if raw_max is None else int(raw_max)
+        max_px = 0 if raw_max is None else int(raw_max)
     except (TypeError, ValueError):
-        max_px = DEFAULT_EMBED_MAX_PX
+        max_px = 0
     image_data, mime_type = prepare_embedded_cover(image_data, mime_type, max_px=max_px)
 
     if isinstance(audio_file, symbols.FLAC) and len(image_data) > FLAC_MAX_PICTURE_BYTES:

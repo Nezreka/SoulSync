@@ -23,8 +23,8 @@ def test_locked_empty_field_cannot_be_backfilled(tmp_path, monkeypatch):
     monkeypatch.setattr(FL, "_open_conn", lambda: conn)
     # Prevent _all_locks_map from closing our in-memory connection.
     monkeypatch.setattr(
-        FL, "_all_locks_map",
-        lambda c=None: {FL.canonical_path_key(str(f)): frozenset({"mood"})},
+        FL, "_all_locks_maps",
+        lambda c=None: ({FL.canonical_path_key(str(f)): frozenset({"mood"})}, {}),
     )
 
     f = make_audio(tmp_path, "flac")

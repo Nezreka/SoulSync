@@ -49,7 +49,7 @@ def test_ui_album_override_preview_write_through_autolock_and_undo(tmp_path, mon
 
     # 2. Apply writes through to both files, returns undo batch_id, and auto-locks edited fields.
     res = OWT.apply_override_write_through(
-        conn, "album", 10, {"title": "Geogaddi", "label": "Warp Records"}
+        conn, "album", 10, {"title": "Geogaddi", "label": "Warp Records"}, auto_lock=True
     )
     conn.commit()
     assert res["applied_files"] == 2
@@ -66,9 +66,10 @@ def test_ui_album_override_preview_write_through_autolock_and_undo(tmp_path, mon
 
     # 3. Background writer respects the auto-lock (cannot overwrite 'label').
     FL.invalidate()
-    monkeypatch.setattr(FL, "_all_locks_map", lambda c=None: {
-        FL.canonical_path_key(str(f1)): frozenset({"album", "label"}),
-    })
+    monkeypatch.setattr(FL, "_all_locks_maps", lambda c=None: (
+        {FL.canonical_path_key(str(f1)): frozenset({"album", "label"})},
+        {},
+    ))
     TW.write_tag_fields(str(f1), {"label": "Wrong Label", "mood": "Dreamy"})
     assert TF.read(sym.File(str(f1)), sym, "label") == ["Warp Records"]
     assert TF.read(sym.File(str(f1)), sym, "mood") == ["Dreamy"]

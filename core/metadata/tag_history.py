@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS lib2_music_tag_changes (
 LIB2_MUSIC_COVER_BACKUPS_DDL = """
 CREATE TABLE IF NOT EXISTS lib2_music_cover_backups (
     batch_id TEXT NOT NULL,
+    track_id INTEGER,
     file_path TEXT NOT NULL,
     mime TEXT,
     data BLOB,
@@ -62,6 +63,8 @@ CREATE TABLE IF NOT EXISTS lib2_music_cover_backups (
 _INDEXES = (
     "CREATE INDEX IF NOT EXISTS idx_lib2_music_tag_changes_batch "
     "ON lib2_music_tag_changes(batch_id)",
+    "CREATE INDEX IF NOT EXISTS idx_lib2_music_tag_changes_track "
+    "ON lib2_music_tag_changes(track_id)",
 )
 
 
@@ -81,13 +84,73 @@ def _schema_present(cursor: Any) -> bool:
 
 
 def ensure_tag_history_schema(cursor: Any) -> None:
-    if _schema_present(cursor):
+    if not _schema_present(cursor):
+        cursor.execute(LIB2_MUSIC_TAG_BATCHES_DDL)
+        cursor.execute(LIB2_MUSIC_TAG_CHANGES_DDL)
+        cursor.execute(LIB2_MUSIC_COVER_BACKUPS_DDL)
+        for sql in _INDEXES:
+            cursor.execute(sql)
         return
-    cursor.execute(LIB2_MUSIC_TAG_BATCHES_DDL)
-    cursor.execute(LIB2_MUSIC_TAG_CHANGES_DDL)
-    cursor.execute(LIB2_MUSIC_COVER_BACKUPS_DDL)
-    for sql in _INDEXES:
-        cursor.execute(sql)
+    # Add track_id column to existing lib2_music_cover_backups if upgraded from earlier schema.
+    cols = {
+        str(r[1]).lower()
+        for r in cursor.execute("PRAGMA table_info(lib2_music_cover_backups)").fetchall()
+    }
+    if "track_id" not in cols:
+        cursor.execute("ALTER TABLE lib2_music_cover_backups ADD COLUMN track_id INTEGER")
+
+
+def move_history_path(
+    conn: Any,
+    old_path: Optional[str],
+    new_path: str,
+    *,
+    track_id: Optional[int] = None,
+) -> int:
+    """Update recorded ``file_path`` in undo history when a file moves on disk."""
+    if not new_path:
+        return 0
+    cur = conn.cursor()
+    if not _schema_present(cur):
+        return 0
+    updated = 0
+    if track_id is not None and old_path and old_path != new_path:
+        cur.execute(
+            "UPDATE lib2_music_tag_changes SET file_path = ? WHERE track_id = ? OR file_path = ?",
+            (new_path, int(track_id), old_path),
+        )
+        updated += cur.rowcount
+        cols = {
+            str(r[1]).lower()
+            for r in cur.execute("PRAGMA table_info(lib2_music_cover_backups)").fetchall()
+        }
+        if "track_id" in cols:
+            cur.execute(
+                "UPDATE OR IGNORE lib2_music_cover_backups SET file_path = ? WHERE track_id = ? OR file_path = ?",
+                (new_path, int(track_id), old_path),
+            )
+        else:
+            cur.execute(
+                "UPDATE OR IGNORE lib2_music_cover_backups SET file_path = ? WHERE file_path = ?",
+                (new_path, old_path),
+            )
+    elif track_id is not None:
+        cur.execute(
+            "UPDATE lib2_music_tag_changes SET file_path = ? WHERE track_id = ?",
+            (new_path, int(track_id)),
+        )
+        updated += cur.rowcount
+    elif old_path and old_path != new_path:
+        cur.execute(
+            "UPDATE lib2_music_tag_changes SET file_path = ? WHERE file_path = ?",
+            (new_path, old_path),
+        )
+        updated += cur.rowcount
+        cur.execute(
+            "UPDATE OR IGNORE lib2_music_cover_backups SET file_path = ? WHERE file_path = ?",
+            (new_path, old_path),
+        )
+    return updated
 
 
 def _cover_fingerprint(data: Optional[bytes]) -> Optional[Dict[str, Any]]:
@@ -143,6 +206,7 @@ def preview_file_tag_changes(
     clear: Iterable[str] = (),
     cover_data: Optional[Tuple[bytes, str]] = None,
     conn: Any = None,
+    track_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Compute a side-by-side before/after diff for one audio file without mutating it."""
     from core.metadata import field_locks as FL
@@ -160,7 +224,7 @@ def preview_file_tag_changes(
     if audio is None:
         return {"file_path": file_path, "available": False, "error": "Unreadable audio file", "changes": [], "cover_change": None}
 
-    held_locks = FL.locked_fields_for_file(file_path, conn=conn)
+    held_locks = FL.locked_fields_for_file(file_path, conn=conn, track_id=track_id)
     changes: List[Dict[str, Any]] = []
 
     for raw_key, new_val in (fields or {}).items():
@@ -238,6 +302,7 @@ def preview_batch_tag_changes(file_specs: Sequence[Dict[str, Any]], *, conn: Any
             clear=spec.get("clear") or (),
             cover_data=spec.get("cover_data"),
             conn=conn,
+            track_id=spec.get("track_id"),
         ))
     return out
 
@@ -289,13 +354,14 @@ def apply_batch_tag_changes(
 
     reusing_batch = bool(batch_id)
     batch_id = batch_id or uuid.uuid4().hex
-    cur = conn.cursor()
-    ensure_tag_history_schema(cur)
 
     applied_files = 0
     changed_fields = 0
     skipped_locked: List[str] = []
     errors: List[str] = []
+    # Collect DB rows in memory so NO SQLite write transaction is held open across file I/O.
+    pending_changes: List[Tuple[str, Optional[int], str, str, str, str]] = []
+    pending_covers: List[Tuple[str, Optional[int], str, Optional[str], Optional[bytes], int]] = []
 
     symbols = get_mutagen_symbols()
     if not symbols:
@@ -330,7 +396,10 @@ def apply_batch_tag_changes(
                 errors.append(f"Could not open: {file_path}")
                 continue
 
-            held_locks = frozenset() if force_locked else FL.locked_fields_for_file(file_path, conn=conn)
+            held_locks = (
+                frozenset() if force_locked
+                else FL.locked_fields_for_file(file_path, conn=conn, track_id=track_id)
+            )
             to_write: Dict[str, Any] = {}
             for k, v in raw_fields.items():
                 if FL.canonical_field_name(k) in held_locks:
@@ -372,50 +441,59 @@ def apply_batch_tag_changes(
 
             audio_after = symbols.File(file_path)
             file_changed = False
+            tid_int = int(track_id) if track_id is not None else None
             for canon, before_vals in before_map.items():
                 after_vals = TF.read(audio_after, symbols, canon) if audio_after is not None else []
                 if before_vals != after_vals:
-                    cur.execute(
-                        """
-                        INSERT INTO lib2_music_tag_changes
-                            (batch_id, track_id, file_path, field_name, before_json, after_json)
-                        VALUES (?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            batch_id,
-                            int(track_id) if track_id is not None else None,
-                            file_path,
-                            canon,
-                            json.dumps(before_vals),
-                            json.dumps(after_vals),
-                        ),
-                    )
+                    pending_changes.append((
+                        batch_id,
+                        tid_int,
+                        file_path,
+                        canon,
+                        json.dumps(before_vals),
+                        json.dumps(after_vals),
+                    ))
                     changed_fields += 1
                     file_changed = True
 
             if cover_data is not None:
                 after_cover_bytes, _ = _extract_cover_bytes(file_path)
                 if after_cover_bytes != old_cover_bytes:
-                    cur.execute(
-                        """
-                        INSERT OR IGNORE INTO lib2_music_cover_backups
-                            (batch_id, file_path, mime, data, had_cover)
-                        VALUES (?, ?, ?, ?, ?)
-                        """,
-                        (
-                            batch_id,
-                            file_path,
-                            old_cover_mime,
-                            old_cover_bytes,
-                            1 if old_cover_bytes else 0,
-                        ),
-                    )
+                    pending_covers.append((
+                        batch_id,
+                        tid_int,
+                        file_path,
+                        old_cover_mime,
+                        old_cover_bytes,
+                        1 if old_cover_bytes else 0,
+                    ))
                     file_changed = True
 
             if file_changed:
                 applied_files += 1
 
+    # Persist all history rows in one fast DB burst AFTER file I/O finishes.
     if applied_files > 0:
+        cur = conn.cursor()
+        ensure_tag_history_schema(cur)
+        for row in pending_changes:
+            cur.execute(
+                """
+                INSERT INTO lib2_music_tag_changes
+                    (batch_id, track_id, file_path, field_name, before_json, after_json)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                row,
+            )
+        for crow in pending_covers:
+            cur.execute(
+                """
+                INSERT OR IGNORE INTO lib2_music_cover_backups
+                    (batch_id, track_id, file_path, mime, data, had_cover)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                crow,
+            )
         cur.execute(
             """
             INSERT INTO lib2_music_tag_batches (batch_id, label, file_count)
@@ -438,7 +516,36 @@ def apply_batch_tag_changes(
     }
 
 
-def undo_tag_batch(conn: Any, batch_id: str) -> Dict[str, Any]:
+def _resolve_undo_path(
+    conn: Any,
+    recorded_path: str,
+    track_id: Optional[int],
+    resolve_path: Optional[Any] = None,
+) -> Optional[str]:
+    """Locate the current file on disk for undo: prefer ``track_id`` lookup in
+    ``lib2_track_files`` when the recorded path no longer exists (file moved/reorganized)."""
+    if recorded_path and os.path.isfile(recorded_path):
+        return recorded_path
+    if track_id is not None:
+        try:
+            has_tf = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lib2_track_files'"
+            ).fetchone()
+            if has_tf:
+                row = conn.execute(
+                    "SELECT path FROM lib2_track_files WHERE track_id = ? AND path IS NOT NULL LIMIT 1",
+                    (int(track_id),),
+                ).fetchone()
+                if row and row[0]:
+                    cand = resolve_path(row[0]) if callable(resolve_path) else row[0]
+                    if cand and os.path.isfile(cand):
+                        return cand
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("undo track_id path fallback skipped: %s", exc)
+    return None
+
+
+def undo_tag_batch(conn: Any, batch_id: str, *, resolve_path: Optional[Any] = None) -> Dict[str, Any]:
     """One-click undo of a recorded music tag batch."""
     from core import tag_writer as TW
     from core.metadata import tagfields as TF
@@ -462,54 +569,74 @@ def undo_tag_batch(conn: Any, batch_id: str) -> Dict[str, Any]:
         return {"success": False, "error": "Mutagen unavailable"}
 
     change_rows = cur.execute(
-        "SELECT file_path, field_name, before_json FROM lib2_music_tag_changes "
+        "SELECT track_id, file_path, field_name, before_json FROM lib2_music_tag_changes "
         "WHERE batch_id = ? ORDER BY id DESC",
         (batch_id,),
     ).fetchall()
-    cover_rows = cur.execute(
-        "SELECT file_path, mime, data, had_cover FROM lib2_music_cover_backups WHERE batch_id = ?",
-        (batch_id,),
-    ).fetchall()
+    cover_cols = {
+        str(r[1]).lower()
+        for r in cur.execute("PRAGMA table_info(lib2_music_cover_backups)").fetchall()
+    }
+    if "track_id" in cover_cols:
+        cover_rows = cur.execute(
+            "SELECT track_id, file_path, mime, data, had_cover FROM lib2_music_cover_backups WHERE batch_id = ?",
+            (batch_id,),
+        ).fetchall()
+    else:
+        cover_rows = [
+            (None, fp, mime, data, had_cover)
+            for fp, mime, data, had_cover in cur.execute(
+                "SELECT file_path, mime, data, had_cover FROM lib2_music_cover_backups WHERE batch_id = ?",
+                (batch_id,),
+            ).fetchall()
+        ]
 
     by_file: Dict[str, List[Tuple[str, List[str]]]] = {}
-    for file_path, field_name, before_json in change_rows:
+    track_id_for_path: Dict[str, Optional[int]] = {}
+    for tid, file_path, field_name, before_json in change_rows:
         try:
             before_vals = json.loads(before_json) if before_json else []
         except Exception:  # noqa: BLE001
             before_vals = []
         by_file.setdefault(file_path, []).append((field_name, before_vals))
+        if tid is not None and file_path not in track_id_for_path:
+            track_id_for_path[file_path] = int(tid)
 
-    covers_by_file: Dict[str, Tuple[Optional[str], Optional[bytes], int]] = {
-        fp: (mime, bytes(data) if data else None, int(had_cover))
-        for fp, mime, data, had_cover in cover_rows
-    }
+    covers_by_file: Dict[str, Tuple[Optional[str], Optional[bytes], int]] = {}
+    for tid, fp, mime, data, had_cover in cover_rows:
+        covers_by_file[fp] = (mime, bytes(data) if data else None, int(had_cover))
+        if tid is not None and fp not in track_id_for_path:
+            track_id_for_path[fp] = int(tid)
 
     all_paths = list(dict.fromkeys(list(by_file.keys()) + list(covers_by_file.keys())))
     restored_files = 0
     restored_fields = 0
     errors: List[str] = []
 
-    for file_path in all_paths:
-        if not os.path.isfile(file_path):
-            errors.append(f"File missing on undo: {file_path}")
+    for recorded_path in all_paths:
+        target_path = _resolve_undo_path(
+            conn, recorded_path, track_id_for_path.get(recorded_path), resolve_path=resolve_path
+        )
+        if not target_path:
+            errors.append(f"File missing on undo: {recorded_path}")
             continue
-        with get_file_lock(file_path), _in_flight_hold(file_path):
-            audio = symbols.File(file_path)
+        with get_file_lock(target_path), _in_flight_hold(target_path):
+            audio = symbols.File(target_path)
             if audio is None:
-                errors.append(f"Could not open on undo: {file_path}")
+                errors.append(f"Could not open on undo: {target_path}")
                 continue
             if audio.tags is None and hasattr(audio, "add_tags"):
                 audio.add_tags()
 
-            for field_name, before_vals in by_file.get(file_path, []):
+            for field_name, before_vals in by_file.get(recorded_path, []):
                 if before_vals:
                     TF.write(audio, symbols, field_name, before_vals)
                 else:
                     TF.remove(audio, symbols, field_name)
                 restored_fields += 1
 
-            if file_path in covers_by_file:
-                mime, data, had_cover = covers_by_file[file_path]
+            if recorded_path in covers_by_file:
+                mime, data, had_cover = covers_by_file[recorded_path]
                 if had_cover and data:
                     TW._embed_cover_art_data(audio, data, mime or "image/jpeg")
                 else:
@@ -518,7 +645,7 @@ def undo_tag_batch(conn: Any, batch_id: str) -> Dict[str, Any]:
             if save_audio_file(audio, symbols):
                 restored_files += 1
             else:
-                errors.append(f"Atomic save failed on undo: {file_path}")
+                errors.append(f"Atomic save failed on undo: {target_path}")
 
     if not errors:
         cur.execute(
@@ -558,6 +685,7 @@ def list_tag_batches(conn: Any, limit: int = 20) -> List[Dict[str, Any]]:
 
 __all__ = [
     "ensure_tag_history_schema",
+    "move_history_path",
     "preview_file_tag_changes",
     "preview_batch_tag_changes",
     "apply_batch_tag_changes",
