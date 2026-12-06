@@ -11,9 +11,13 @@ counts toward:
   tv       show, season and episode requests, and YouTube videos (a
            channel's episode). a profile with no TV at all counts YouTube
            toward movies, so it never lands on a limit they can't see
-  anime    show, season and episode requests, the same ones TV counts:
-           an anime ask is a show ask today, so both limits see it and
-           neither hands out a free one
+  anime    show, season and episode requests of shows on the anime side.
+           while the anime rows are live (core.permission_store) a show ask
+           counts toward anime or TV by its show (one lookup for the window,
+           db.anime_side_refs), and one whose request is gone (so whose
+           show can't be told) counts toward both. before that an anime ask
+           is a show ask, so both limits see every one and neither hands out
+           a free one
 
 every place that checks or shows a limit asks here, so "3 of 5 movie asks
 left" is the same number on the Requests page, the ask sheet, Seerr, the
@@ -37,6 +41,7 @@ KINDS = P.LIMIT_KINDS
 # the video request kinds behind each video limit (youtube placed per profile)
 _VIDEO_KINDS = {"movies": ("movie",), "tv": ("show", "season", "episode"),
                 "anime": ("show", "season", "episode")}
+_SHOW_KINDS = ("show", "season", "episode")
 
 
 def kinds_shown(anime_side: bool) -> Tuple[str, ...]:
@@ -81,12 +86,53 @@ def music_asks_used(profile_id, days, music_db=None) -> Optional[int]:
         return None
 
 
+def _anime_rows_live() -> bool:
+    try:
+        from core.permission_store import anime_rows_live
+        return bool(anime_rows_live())
+    except Exception:  # noqa: BLE001 - can't say: every show ask counts toward both
+        return False
+
+
+def _split_show_asks(db, profile_id, days, kind: str, kinds: Tuple[str, ...]) -> int:
+    """the asks toward tv or anime once a show ask counts toward its own
+    show's kind: (kind, show tmdb id) for each logged ask in the window,
+    joined to its request (the log keeps no tmdb id; request ids are never
+    reused), the shows placed in one lookup. an ask of no known kind, or a
+    show ask whose request is gone, counts toward both. raises when it
+    can't be read."""
+    marks = ",".join("?" * len(kinds))
+    conn = db._get_connection()
+    try:
+        rows = conn.execute(
+            "SELECT l.kind, r.tmdb_id FROM video_request_log l "
+            "LEFT JOIN video_requests r ON r.id = l.request_id "
+            "WHERE l.profile_id = ? AND l.created_at >= datetime('now', ?) "
+            "AND (l.kind IS NULL OR l.kind IN (%s))" % marks,
+            [int(profile_id), "-%d days" % int(days), *kinds]).fetchall()
+    finally:
+        conn.close()
+    shows = {int(t) for k, t in rows if k in _SHOW_KINDS and t}
+    anime = set(db.anime_side_refs(tmdb_ids=sorted(shows))["tmdb_ids"]) if shows else set()
+    used = 0
+    for k, t in rows:
+        if k not in _SHOW_KINDS or not t:
+            used += 1                    # unknown kind, youtube, or a show that can't be told
+        elif (int(t) in anime) == (kind == "anime"):
+            used += 1
+    return used
+
+
 def video_asks_used(profile_id, days, kind: str, video_db=None,
                     perms: Optional[Mapping[str, Any]] = None) -> Optional[int]:
     """movie asks (kind 'movies'), show, episode and YouTube asks ('tv'), or
-    show and episode asks ('anime')."""
+    show and episode asks ('anime'). while the anime rows are live a show
+    ask counts toward tv or anime by its show (_split_show_asks)."""
     try:
-        used = _video_db(video_db).count_video_requests_since(
+        db = _video_db(video_db)
+        if kind in ("tv", "anime") and _anime_rows_live():
+            return _split_show_asks(db, profile_id, days, kind, video_kinds(kind, perms))
+        used = db.count_video_requests_since(
             int(profile_id), int(days), kinds=video_kinds(kind, perms))
         return None if used is None else int(used)
     except Exception:  # noqa: BLE001

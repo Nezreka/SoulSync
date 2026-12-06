@@ -15,6 +15,10 @@ own video pages:
 - "Ask first" (or a quality that always needs an OK) files a video request,
   which waits on the Requests page like any other, inside the request limit.
 - "Can't request" is seerr's own 403.
+- an anime show is held to the anime rows (access, get, rating, limit and
+  quality) on its detail and its request, and to anime's access on a list,
+  once the anime rows are live (api.video.access.place_show); a show nothing
+  can place is tv's. it is still asked for as a show.
 - the rating cap per type holds on every list, detail and request.
 - the quality comes from resolve_request_quality: overseerr's profileId is
   mapped, is4k picks the person's allowed 4K profile.
@@ -43,8 +47,11 @@ _FILTERS = {
     "declined": ("denied", None), "failed": ("denied", None),
 }
 
-# soulsync kind -> permission rows
-_ROWS = {"movie": ("movies", "movie"), "show": ("tv", "tv")}
+# soulsync kind -> (permission rows, resolver media); "anime" is a show on
+# the anime side, held to the anime rows
+_ROWS = {"movie": ("movies", "movie"), "show": ("tv", "tv"), "anime": ("anime", "anime")}
+# the quality profiles' media type each kind asks for (anime uses the show ones)
+_QUALITY_MEDIA = {"movie": "movie", "show": "tv", "anime": "tv"}
 
 REFUSE_UNKNOWN = "refuse"
 FALLBACK_UNKNOWN = "profile"
@@ -129,6 +136,7 @@ class SeerrCompat:
                  unknown_users: Callable[[], str] = lambda: FALLBACK_UNKNOWN,
                  quality_profiles: Callable[[], List[dict]] = lambda: [],
                  resolver: Optional[Callable[..., Any]] = None,
+                 anime_shows: Optional[Callable[[List[int], bool], set]] = None,
                  clock: Callable[[], float] = time.monotonic):
         self._engine = engine
         self._db = video_db
@@ -147,6 +155,7 @@ class SeerrCompat:
         self._unknown_users = unknown_users
         self._quality_profiles = quality_profiles
         self._resolver = resolver
+        self._anime_shows = anime_shows or self._default_anime_shows
         self._clock = clock
         self._ctx_cache: Dict[int, tuple] = {}
 
@@ -213,6 +222,48 @@ class SeerrCompat:
         self._ctx_cache[key] = (now, c)
         return c
 
+    # ---- which rows a show is held to ------------------------------------------
+
+    def _default_anime_shows(self, tmdb_ids: List[int], ask_tmdb: bool) -> set:
+        """the tmdb ids among these that are anime while the anime rows are
+        live: one title may ask TMDB first (``ask_tmdb``), a list never does."""
+        from api.video import access
+        db = self._db()
+        if ask_tmdb:
+            return {t for t in tmdb_ids if access.place_show(db, t) == "anime"}
+        return access.anime_tmdb_ids(db, tmdb_ids)
+
+    @staticmethod
+    def anime_on() -> bool:
+        """do the anime rows count (core.permission_store.anime_rows_live)?
+        before that anime is a show, held to tv's rows, whatever a map's
+        anime rows say."""
+        try:
+            from core.permission_store import anime_rows_live
+            return bool(anime_rows_live())
+        except Exception:  # noqa: BLE001 - can't say: tv's rows
+            return False
+
+    def _anime_set(self, tmdb_ids: List[int], ask_tmdb: bool = False) -> set:
+        try:
+            return set(self._anime_shows([int(t) for t in tmdb_ids if _int(t)], ask_tmdb) or ())
+        except Exception:  # noqa: BLE001 - can't say: tv's rows
+            logger.warning("seerr compat: couldn't place %d shows, holding them to tv", len(tmdb_ids),
+                           exc_info=True)
+            return set()
+
+    def place(self, kind: str, tmdb_id) -> str:
+        """'anime' for a show on the anime side, else the kind as given."""
+        if kind != "show" or not _int(tmdb_id) or not self.anime_on():
+            return kind
+        return "anime" if int(tmdb_id) in self._anime_set([int(tmdb_id)], ask_tmdb=True) else kind
+
+    def may_shows(self, p: dict, mode: str = "ask") -> bool:
+        """may this profile ask for (or get right away) shows of either kind,
+        tv or anime? what seerr's series bits say; each title is still held to
+        its own rows when it's asked for."""
+        return self.may(p, "show", mode) or (self.anime_on() and self.may(p, "anime", mode))
+
     def may(self, p: dict, kind: str, mode: str = "ask") -> bool:
         """may this profile see (mode ask) or get right away (download) this kind."""
         if not p or p.get("disabled"):
@@ -227,7 +278,7 @@ class SeerrCompat:
         return P.can(self.ctx(p), _ROWS[kind][0] + ".access")
 
     def video_allowed(self, p: dict) -> bool:
-        return self.sees(p, "movie") or self.sees(p, "show")
+        return self.sees(p, "movie") or self.sees(p, "show") or (self.anime_on() and self.sees(p, "anime"))
 
     def caps(self, p: dict) -> Dict[str, Optional[int]]:
         """{kind: rating cap age or None} for the acting profile."""
@@ -235,10 +286,10 @@ class SeerrCompat:
 
         c = self.ctx(p)
         if c.get("is_admin"):
-            return {"movie": None, "show": None}
+            return {"movie": None, "show": None, "anime": None}
         perms = c.get("perms")
         if not isinstance(perms, Mapping):
-            return {"movie": 0, "show": 0}
+            return {"movie": 0, "show": 0, "anime": 0}
 
         def cap(v):
             if v == "any":
@@ -246,7 +297,10 @@ class SeerrCompat:
             return cap_age(v) if v else 0
         movie = perms.get("movies.max_rating")
         tv = perms.get("tv.max_rating")
-        return {"movie": cap(movie), "show": cap(movie if tv == P.FOLLOW else tv)}
+        # a map with no anime row (an old one) reads tv's
+        anime = perms.get("anime.max_rating", tv)
+        return {"movie": cap(movie), "show": cap(movie if tv == P.FOLLOW else tv),
+                "anime": cap(movie if anime == P.FOLLOW else anime)}
 
     # ---- quality ---------------------------------------------------------------
 
@@ -259,7 +313,7 @@ class SeerrCompat:
 
     def qualities(self, p: dict, kind: str) -> List[dict]:
         """the quality profiles this profile may ask for, for this kind."""
-        cat, mt = _ROWS[kind]
+        cat, mt = _ROWS[kind][0], _QUALITY_MEDIA[kind]
         c = self.ctx(p)
         return [q for q in self._all_qualities()
                 if q.get("media_type") in (None, mt) and P.can(c, cat + ".quality", q["id"])]
@@ -272,10 +326,11 @@ class SeerrCompat:
         return ids[0] if ids else None
 
     def _kind_default(self, kind: str) -> Optional[int]:
-        """the household's default quality for this kind (Settings > Quality)."""
+        """the household's default quality for this kind (Settings > Quality;
+        anime takes the show one)."""
         try:
             from core.video.quality_profile import kind_default_id
-            return kind_default_id(self._db(), kind) or 0
+            return kind_default_id(self._db(), "movie" if kind == "movie" else "show") or 0
         except Exception:  # noqa: BLE001 - the resolver falls back to the first allowed
             return None
 
@@ -319,10 +374,15 @@ class SeerrCompat:
 
     def services(self, p: dict, kind: str, server_id: Optional[int] = None):
         """/service/radarr|sonarr: soulsync's quality profiles this person may
-        ask for, as overseerr servers (one for 4K when they may ask for 4K)."""
+        ask for, as overseerr servers (one for 4K when they may ask for 4K).
+        a profile that may ask for anime shows but not tv ones gets anime's."""
         if not self.may(p, kind):
-            return [] if server_id is None else None
-        allowed = self.qualities(p, kind)
+            if kind != "show" or not self.anime_on() or not self.may(p, "anime"):
+                return [] if server_id is None else None
+            kind_rows = "anime"
+        else:
+            kind_rows = kind
+        allowed = self.qualities(p, kind_rows)
         groups = [(0, "SoulSync", False, [q for q in allowed if not is_4k(q)]),
                   (1, "SoulSync 4K", True, [q for q in allowed if is_4k(q)])]
         servers = []
@@ -330,7 +390,7 @@ class SeerrCompat:
             if not qs:
                 continue
             srv = {"id": sid, "name": name, "is4k": four, "isDefault": True,
-                   "activeProfileId": self.default_quality(p, kind, qs), "activeDirectory": "",
+                   "activeProfileId": self.default_quality(p, kind_rows, qs), "activeDirectory": "",
                    "activeTags": []}
             if kind == "show":
                 srv.update(activeAnimeProfileId=None, activeAnimeDirectory=None,
@@ -353,8 +413,10 @@ class SeerrCompat:
         if not self.video_allowed(p):
             return 0
         c = self.ctx(p)
-        req = {k: self.may(p, k) for k in ("movie", "show")}
-        auto = {k: req[k] and self.may(p, k, "download") for k in ("movie", "show")}
+        # series bits: tv or anime (each title is held to its own rows when asked)
+        req = {"movie": self.may(p, "movie"), "show": self.may_shows(p)}
+        auto = {"movie": req["movie"] and self.may(p, "movie", "download"),
+                "show": req["show"] and self.may_shows(p, "download")}
         fours = {k: req[k] and any(is_4k(q) for q in self.qualities(p, k)) for k in ("movie", "show")}
         bits = 0
 
@@ -452,8 +514,17 @@ class SeerrCompat:
         """the titles this profile may see: kinds it has access to, under its
         rating cap per kind (a kids profile's lists keep only what is rated
         under it). people and other cards pass."""
-        items = [i for i in items or []
-                 if i.get("kind") not in ("movie", "show") or self.sees(p, i["kind"])]
+        items = list(items or [])
+        anime = set()
+        if self.anime_on() and self.sees(p, "show") != self.sees(p, "anime"):
+            # an anime show is anime's to see, one lookup for the list
+            anime = self._anime_set([i.get("tmdb_id") for i in items if i.get("kind") == "show"])
+
+        def seen(i):
+            if i.get("kind") == "show" and _int(i.get("tmdb_id")) in anime:
+                return self.sees(p, "anime")
+            return self.sees(p, i["kind"])
+        items = [i for i in items if i.get("kind") not in ("movie", "show") or seen(i)]
         caps = self.caps(p)
         if caps["movie"] is None and caps["show"] is None:
             return items
@@ -537,8 +608,9 @@ class SeerrCompat:
 
     def details(self, kind: str, tmdb_id: int, pid=None) -> dict:
         p = self.profile(pid)
+        rk = self.place(kind, tmdb_id)
         # a kind it can't use, or over the acting profile's rating cap, reads as not there
-        if not self.sees(p, kind) or not self._title_allowed(kind, tmdb_id, self.caps(p)[kind]):
+        if not self.sees(p, rk) or not self._title_allowed(kind, tmdb_id, self.caps(p)[rk]):
             raise SeerrError(404, "Unable to retrieve %s." % ("movie" if kind == "movie" else "series"))
         d = self._detail(kind, tmdb_id)
         if not d:
@@ -671,13 +743,15 @@ class SeerrCompat:
         tmdb_id = _int(body.get("mediaId"))
         if not kind or not tmdb_id or tmdb_id <= 0:
             raise SeerrError(400, "mediaType (movie or tv) and mediaId are required.")
-        if not self.may(p, kind):
+        # the rows that hold it: an anime show's are anime's
+        rk = self.place(kind, tmdb_id)
+        if not self.may(p, rk):
             raise SeerrError(403, "You do not have permission to request %s."
-                             % ("movies" if kind == "movie" else "series"))
+                             % ("movies" if kind == "movie" else "anime" if rk == "anime" else "series"))
         seasons = parse_seasons(body.get("seasons")) if kind == "show" else None
-        if not self._title_allowed(kind, tmdb_id, self.caps(p)[kind]):
+        if not self._title_allowed(kind, tmdb_id, self.caps(p)[rk]):
             raise SeerrError(403, "This title is restricted for your profile.")
-        quality, needs_ok = self.resolve_quality(p, kind, body)
+        quality, needs_ok = self.resolve_quality(p, rk, body)
         meta = request_metadata(kind, tmdb_id, {}, lambda k, t: self._engine().tmdb_detail(k, t))
         if kind == "movie" and meta["owned"]:
             raise SeerrError(409, "This movie is already available.")
@@ -697,9 +771,9 @@ class SeerrCompat:
             real = []
         if not meta["title"]:
             raise SeerrError(404, "Unable to retrieve that title.")
-        if self.may(p, kind, "download") and not needs_ok:
+        if self.may(p, rk, "download") and not needs_ok:
             return self._add_now(p, kind, tmdb_id, meta, real, seasons, quality)
-        return self._file_request(p, kind, tmdb_id, meta, real, seasons, quality)
+        return self._file_request(p, kind, tmdb_id, meta, real, seasons, quality, rows=rk)
 
     def _created(self, rid: int, status: int, media_status: int, p: dict, kind: str,
                  tmdb_id: int, seasons: Optional[List[int]], quality=None) -> dict:
@@ -777,14 +851,16 @@ class SeerrCompat:
 
     def _quota(self, p, kind) -> Optional[Dict[str, int]]:
         """{limit, days} from the acting profile's limit for this kind
-        (movies, or tv for a show), or None."""
+        (movies, tv for a show, anime for an anime show), or None."""
         from core.requests.asks import quota_for
         c = self.ctx(p)
         return quota_for(c.get("perms"), P.ask_limit_kind(kind, c.get("perms")) or "movies",
                          is_admin=bool(c.get("is_admin")))
 
-    def _file_request(self, p, kind, tmdb_id, meta, real, seasons, quality=None) -> dict:
-        """ask first (or a quality that needs an OK): a video request an admin approves."""
+    def _file_request(self, p, kind, tmdb_id, meta, real, seasons, quality=None, rows=None) -> dict:
+        """ask first (or a quality that needs an OK): a video request an admin
+        approves. ``rows``: the kind whose limit it spends (anime for an anime
+        show), filed as ``kind``."""
         from core.requests.quota import over_quota, quota_message
 
         db = self._db()
@@ -800,10 +876,11 @@ class SeerrCompat:
                                  today=self._today()).get(int(tmdb_id)) or {}
         if title_status.blocks_request(kind, got.get("status"), got.get("state")):
             raise SeerrError(409, "Request for this media already exists.")
-        quota = self._quota(p, kind)
+        rows = rows or kind
+        quota = self._quota(p, rows)
         from core.requests.asks import asks_used
         perms = self.ctx(p).get("perms")
-        limit_kind = P.ask_limit_kind(kind, perms) or "movies"
+        limit_kind = P.ask_limit_kind(rows, perms) or "movies"
         used = asks_used(pid, quota["days"], limit_kind, perms=perms, video_db=db) if quota else 0
         # a count that can't be read is a full quota, never a free ask
         if quota and over_quota(quota, quota["limit"] if used is None else used):

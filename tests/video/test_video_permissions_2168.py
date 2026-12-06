@@ -106,7 +106,7 @@ def test_route_access_table():
     assert route_access("/api/video/downloads/quality/profiles", "GET") == ("perm", P_SIDE)
     assert route_access("/api/video/downloads/quality/profiles", "POST") == ("admin", None)
     assert route_access("/api/video/detail/movie/<int:movie_id>/metadata", "PUT") == ("admin", None)
-    assert route_access("/api/video/downloads/grab", "POST") == ("perm", ("movies.get", "tv.get"))
+    assert route_access("/api/video/downloads/grab", "POST") == ("perm", ("movies.get", "tv.get", "anime.get"))
     assert route_access("/api/video/youtube/follow", "POST") == ("perm", ("video.youtube",))
     assert route_access("/api/video/requests/<int:request_id>/approve", "POST") == \
         ("perm", ("requests.moderate",))

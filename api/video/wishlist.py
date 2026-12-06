@@ -231,10 +231,12 @@ def _annotate_trouble(kind, items):
         logger.exception("wishlist trouble annotation failed")
 
 
-def _quality_for_add(db, body):
+def _quality_for_add(db, body, anime: bool = False):
     """{"quality": id or None} for a wishlist add by this profile, or the
     response to send instead: a refusal for a quality it may not pick, or
-    the request the add became when the quality needs an OK first."""
+    the request the add became when the quality needs an OK first. a show
+    on the anime side is held to the anime rows (``anime``: the add named it
+    anime and was checked, else access.place_show)."""
     from flask import jsonify
 
     from . import access
@@ -242,7 +244,10 @@ def _quality_for_add(db, body):
     if access.is_admin():
         wanted = body.get("quality_profile_id")
         return {"quality": int(wanted) if str(wanted or "").isdigit() and int(wanted) > 0 else None}
-    d = access.resolve(db, kind, body.get("quality_profile_id"))
+    rk = kind
+    if kind == "show":
+        rk = "anime" if anime and access.anime_live() else access.place_show(db, (body.get("show") or {}).get("tmdb_id"))
+    d = access.resolve(db, rk, body.get("quality_profile_id"))
     if d.refused:
         return access.quality_refusal(d)
     if not d.needs_approval:
@@ -550,7 +555,8 @@ def register_routes(bp):
         srv = _server()
         db = get_video_db()
         anime = body.get("anime")
-        if isinstance(anime, dict) and not isinstance(body.get("show"), dict):
+        named_anime = isinstance(anime, dict) and not isinstance(body.get("show"), dict)
+        if named_anime:
             from .anime_kind import refuse_unless_anime
             refused = refuse_unless_anime(db, [anime.get("tmdb_id")], ask_tmdb=True)
             if refused is not None:
@@ -572,7 +578,7 @@ def register_routes(bp):
         # the quality (#2168): what this profile may pick for the kind, its
         # default when it picks none. a quality that needs an OK first turns
         # the add into a request (same row, same Requests page)
-        held = _quality_for_add(db, body)
+        held = _quality_for_add(db, body, anime=named_anime)
         if not isinstance(held, dict):
             return held
         try:

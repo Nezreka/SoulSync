@@ -119,8 +119,9 @@ def create_video_blueprint() -> Blueprint:
     #     kind (/detail/movie/…, /tmdb/show/…) needs that kind's own access,
     #     and a show path whose show is anime needs anime's while the two differ
     #   • actions that fetch something → "download right away" for the kind
-    #     the body names (movies.get / tv.get); youtube follows also need
-    #     video.youtube
+    #     the body names (movies.get / tv.get / anime.get; a show body whose
+    #     show is anime is anime's while the two differ); youtube follows
+    #     also need video.youtube
     @bp.before_request
     def _video_perm_gate():
         from flask import request, jsonify
@@ -177,6 +178,8 @@ def create_video_blueprint() -> Blueprint:
                     return _no("Downloads are disabled for this profile.", "movies.get")
                 return None
             k = access.path_kind(path, body)
+            if k == "show":
+                k = access.body_show_kind(get_video_db, path, body)
             if k and not access.has_kind(k):
                 return access.kind_refusal(k)
             if not access.may_get(k):

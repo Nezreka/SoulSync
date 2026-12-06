@@ -76,7 +76,7 @@ NOT_ASKS = frozenset({
 # everywhere an admin key from settings would not: see the module doc)
 NEVER_PREFIXES = ("/rest", "/api/devices/", "/api/v1/", "/mcp", "/lidarr/", "/api/seerr")
 
-_REQUEST_PERMS = ("music.get", "movies.get", "tv.get", "books.get", "podcasts.get")
+_REQUEST_PERMS = ("music.get", "movies.get", "tv.get", "anime.get", "books.get", "podcasts.get")
 
 _touched: Dict[str, float] = {}
 _touch_lock = threading.Lock()

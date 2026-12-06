@@ -729,8 +729,8 @@ def test_api_model_delete_and_cancel_download(client, tmp_path):
 
 def test_route_access_for_the_new_routes():
     from api.video.access import route_access
-    assert route_access("/api/video/subtitles/ai/jobs", "POST") == ("perm", ("movies.get", "tv.get"))
-    assert route_access("/api/video/subtitles/ai/jobs/3/cancel", "POST") == ("perm", ("movies.get", "tv.get"))
+    assert route_access("/api/video/subtitles/ai/jobs", "POST") == ("perm", ("movies.get", "tv.get", "anime.get"))
+    assert route_access("/api/video/subtitles/ai/jobs/3/cancel", "POST") == ("perm", ("movies.get", "tv.get", "anime.get"))
     assert route_access("/api/video/subtitles/ai/bench", "POST") == ("admin", None)
     assert route_access("/api/video/subtitles/whisper/models/tiny", "DELETE") == ("admin", None)
     assert route_access("/api/video/subtitles/whisper/download/cancel", "POST") == ("admin", None)
