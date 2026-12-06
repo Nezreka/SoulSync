@@ -102,21 +102,38 @@ def ensure_provider_credits_schema(cursor: Any) -> None:
                 DELETE FROM lib2_provider_credits
                  WHERE entity_type = '{entity}' AND entity_id = OLD.id;
             END""")
-    # an artist that loses (or changes) a spotify/deezer id loses the guest
-    # credits that id brought, unless its current ids still name it there.
+    # an artist that loses (or changes) a provider id loses the guest credits
+    # that id brought, unless its current ids still name it there.
     # 3.6.1 linked credits at read time through the artist's current ids, so a
     # cleared borrowed id unlinked them at once; materialized rows stayed for
-    # good. a trigger catches every path that changes the id (a match, the
-    # borrowed-identity healer, Dedupe Source IDs).
-    deezer_new = "TRIM(CAST(json_extract(NEW.external_ids, '$.deezer') AS TEXT))"
-    deezer_old = "TRIM(CAST(json_extract(OLD.external_ids, '$.deezer') AS TEXT))"
-    still = (f"(source = 'spotify' AND source_artist_id = NEW.spotify_id) OR "
-             f"(source = 'deezer' AND source_artist_id = {deezer_new})")
-    for source, column, old_id, new_id in (
-            ("spotify", "spotify_id", "OLD.spotify_id", "NEW.spotify_id"),
-            ("deezer", "external_ids", deezer_old, deezer_new)):
+    # good. triggers catch every path that changes the id across all credit
+    # sources (a match, the borrowed-identity healer, Dedupe Source IDs, #2456).
+    ext_exprs = {
+        src: (
+            f"TRIM(CAST(json_extract(OLD.external_ids, '$.{src}') AS TEXT))",
+            f"TRIM(CAST(json_extract(NEW.external_ids, '$.{src}') AS TEXT))",
+        )
+        for src in ("deezer", "tidal", "discogs", "jiosaavn")
+    }
+    still_parts = [
+        "(source = 'spotify' AND source_artist_id = NEW.spotify_id)",
+        "(source = 'musicbrainz' AND source_artist_id = NEW.musicbrainz_id)",
+    ] + [
+        f"(source = '{src}' AND source_artist_id = {new_expr})"
+        for src, (_old_expr, new_expr) in ext_exprs.items()
+    ]
+    still = " OR ".join(still_parts)
+    trigger_specs = [
+        ("spotify", "spotify_id", "OLD.spotify_id", "NEW.spotify_id"),
+        ("musicbrainz", "musicbrainz_id", "OLD.musicbrainz_id", "NEW.musicbrainz_id"),
+    ] + [
+        (src, "external_ids", old_expr, new_expr)
+        for src, (old_expr, new_expr) in ext_exprs.items()
+    ]
+    for source, column, old_id, new_id in trigger_specs:
+        cursor.execute(f"DROP TRIGGER IF EXISTS trg_lib2_artist_{source}_credits_unlink")
         cursor.execute(f"""
-            CREATE TRIGGER IF NOT EXISTS trg_lib2_artist_{source}_credits_unlink
+            CREATE TRIGGER trg_lib2_artist_{source}_credits_unlink
             AFTER UPDATE OF {column} ON lib2_artists
             WHEN COALESCE({old_id}, '') <> '' AND COALESCE({old_id}, '') <> COALESCE({new_id}, '')
             BEGIN
