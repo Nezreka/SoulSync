@@ -16,8 +16,11 @@ from typing import Any, Dict, List, Optional, Tuple
 MIN_PLAUSIBLE_YEAR = 1877
 
 # Placeholder strings that must never be written into core identity tags (#2420).
-# Note: "Various Artists" is intentionally NOT here because it is a valid
-# compilation album_artist; #800 handles Various Artists over a real album_artist.
+# Only strings that no real release has ever used. Short/symbolic names like
+# "-" (Ed Sheeran), "?" (XXXTentacion), "Album" (Public Image Ltd), "Untitled"
+# (Korn), "NA", and "None" are real release/artist/track names and must stay allowed.
+# "Various Artists" is also allowed (valid compilation album_artist; #800 handles
+# Various Artists over a real album_artist).
 PLACEHOLDER_STRINGS = frozenset({
     "",
     "unknown",
@@ -28,20 +31,6 @@ PLACEHOLDER_STRINGS = frozenset({
     "no artist",
     "no album",
     "no title",
-    "artist",
-    "album",
-    "track",
-    "n/a",
-    "na",
-    "none",
-    "null",
-    "nil",
-    "tbd",
-    "tba",
-    "???",
-    "---",
-    "-",
-    "?",
 })
 
 _IDENTITY_FIELDS = frozenset({
@@ -97,13 +86,8 @@ def is_placeholder_value(field: str, value: Any) -> bool:
             return True
         return all(is_placeholder_value(fname, v) for v in value)
     text = normalize_unicode_nfc(str(value)).strip()
-    stripped = text.strip("[]<>()").strip().casefold()
-    if stripped in PLACEHOLDER_STRINGS:
-        return True
-    # Catch "untitled" as an artist or album name (a track can legitimately be called "Untitled").
-    if stripped == "untitled" and fname != "title":
-        return True
-    return False
+    stripped = text.strip("[]<>").strip().casefold()
+    return stripped in PLACEHOLDER_STRINGS
 
 
 def is_valid_release_date(value: Any, *, max_year: Optional[int] = None) -> bool:

@@ -1,0 +1,152 @@
+{
+  "Ed Sheeran / - / Boat": {
+    "TALB": {
+      "frame": "TALB",
+      "text": [
+        "-"
+      ]
+    },
+    "TIT2": {
+      "frame": "TIT2",
+      "text": [
+        "Boat"
+      ]
+    },
+    "TPE1": {
+      "frame": "TPE1",
+      "text": [
+        "Ed Sheeran"
+      ]
+    },
+    "TPE2": {
+      "frame": "TPE2",
+      "text": [
+        "Ed Sheeran"
+      ]
+    },
+    "__id3_version__": [
+      2,
+      4
+    ]
+  },
+  "Korn / Untitled / Starting Over": {
+    "TALB": {
+      "frame": "TALB",
+      "text": [
+        "Untitled"
+      ]
+    },
+    "TIT2": {
+      "frame": "TIT2",
+      "text": [
+        "Starting Over"
+      ]
+    },
+    "TPE1": {
+      "frame": "TPE1",
+      "text": [
+        "Korn"
+      ]
+    },
+    "TPE2": {
+      "frame": "TPE2",
+      "text": [
+        "Korn"
+      ]
+    },
+    "__id3_version__": [
+      2,
+      4
+    ]
+  },
+  "NA / Album / None": {
+    "TALB": {
+      "frame": "TALB",
+      "text": [
+        "Album"
+      ]
+    },
+    "TIT2": {
+      "frame": "TIT2",
+      "text": [
+        "None"
+      ]
+    },
+    "TPE1": {
+      "frame": "TPE1",
+      "text": [
+        "NA"
+      ]
+    },
+    "TPE2": {
+      "frame": "TPE2",
+      "text": [
+        "NA"
+      ]
+    },
+    "__id3_version__": [
+      2,
+      4
+    ]
+  },
+  "Public Image Ltd / Album / Rise": {
+    "TALB": {
+      "frame": "TALB",
+      "text": [
+        "Album"
+      ]
+    },
+    "TIT2": {
+      "frame": "TIT2",
+      "text": [
+        "Rise"
+      ]
+    },
+    "TPE1": {
+      "frame": "TPE1",
+      "text": [
+        "Public Image Ltd"
+      ]
+    },
+    "TPE2": {
+      "frame": "TPE2",
+      "text": [
+        "Public Image Ltd"
+      ]
+    },
+    "__id3_version__": [
+      2,
+      4
+    ]
+  },
+  "XXXTentacion / ? / Moonlight": {
+    "TALB": {
+      "frame": "TALB",
+      "text": [
+        "?"
+      ]
+    },
+    "TIT2": {
+      "frame": "TIT2",
+      "text": [
+        "Moonlight"
+      ]
+    },
+    "TPE1": {
+      "frame": "TPE1",
+      "text": [
+        "XXXTentacion"
+      ]
+    },
+    "TPE2": {
+      "frame": "TPE2",
+      "text": [
+        "XXXTentacion"
+      ]
+    },
+    "__id3_version__": [
+      2,
+      4
+    ]
+  }
+}

@@ -11,7 +11,7 @@ from core.metadata import classical as CL
 from core.metadata import tag_guards as TG
 from core.metadata import tagfields as TF
 from core.metadata.common import get_mutagen_symbols
-from tests.tagging._harness import CONTAINERS, make_audio
+from tests.tagging._harness import CONTAINERS, check_golden, dump_tags, make_audio
 
 
 # ---------------------------------------------------------------------------
@@ -100,14 +100,50 @@ def test_split_work_and_movement_title_fallback():
 
 
 def test_placeholder_guard_rejects_junk_allows_real_and_various():
-    for bad in ("Unknown Artist", "[Unknown]", "unknown", "N/A", "None", "???", ""):
+    for bad in ("Unknown Artist", "[Unknown]", "unknown", "Unknown Album", "No Artist", ""):
         assert TG.is_placeholder_value("artist", bad) is True
-    assert TG.is_placeholder_value("album", "Untitled") is True
-    # Track titled "Untitled" is legitimately common (e.g. Interpol, Sigur Ros).
-    assert TG.is_placeholder_value("title", "Untitled") is False
-    # Compilation album_artist "Various Artists" is NOT a placeholder.
-    assert TG.is_placeholder_value("album_artist", "Various Artists") is False
-    assert TG.is_placeholder_value("artist", "Aphex Twin") is False
+    # Real album/artist/track names must NEVER be dropped:
+    # "-" (Ed Sheeran), "?" (XXXTentacion), "Album" (PiL), "Untitled" (Korn),
+    # artist "NA" / "?", title "None", compilation "Various Artists".
+    for field, real in (
+        ("album", "-"),
+        ("album", "?"),
+        ("album", "Album"),
+        ("album", "Untitled"),
+        ("artist", "NA"),
+        ("artist", "?"),
+        ("title", "None"),
+        ("title", "Untitled"),
+        ("album_artist", "Various Artists"),
+        ("artist", "Aphex Twin"),
+    ):
+        assert TG.is_placeholder_value(field, real) is False, f"Dropped real {field}={real!r}"
+
+
+@pytest.mark.parametrize("container", CONTAINERS)
+def test_real_symbolic_and_short_names_write_golden(tmp_path, container):
+    """Real titles like '-', '?', 'Album', 'Untitled', artist 'NA', title 'None'
+    must survive write_tags_to_file untouched across all 6 containers."""
+    cases = [
+        ("Ed Sheeran", "-", "Boat"),
+        ("XXXTentacion", "?", "Moonlight"),
+        ("Public Image Ltd", "Album", "Rise"),
+        ("Korn", "Untitled", "Starting Over"),
+        ("NA", "Album", "None"),
+    ]
+    snapshots = {}
+    for idx, (artist, album, title) in enumerate(cases):
+        sub = tmp_path / f"case_{idx}"
+        sub.mkdir()
+        f = make_audio(sub, container)
+        res = TW.write_tags_to_file(
+            str(f),
+            {"artist_name": artist, "album_title": album, "title": title},
+            embed_cover=False,
+        )
+        assert res["success"] is True
+        snapshots[f"{artist} / {album} / {title}"] = dump_tags(f)
+    check_golden(f"real_symbolic_names__{container}", snapshots)
 
 
 def test_invented_date_guard_and_precision_preservation():
