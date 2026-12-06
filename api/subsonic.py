@@ -1875,10 +1875,20 @@ def _is_initial_play_request() -> bool:
     return True
 
 
-def _proxy_with_headers(url: str, headers: Optional[Dict[str, str]] = None) -> Optional[Response]:
+def _proxy_with_headers(
+    url: str,
+    headers: Optional[Dict[str, str]] = None,
+    *,
+    on_error: Optional[Callable[[], None]] = None,
+) -> Optional[Response]:
     proxy = _hooks.get("proxy_url")
     if not proxy:
         return None
+    if on_error is not None:
+        try:
+            return proxy(url, headers, on_error=on_error)
+        except TypeError:
+            pass
     try:
         return proxy(url, headers)
     except TypeError:
@@ -1944,7 +1954,11 @@ def _try_direct_otf_stream(ctx, otf_id: int) -> Optional[Response]:
     )
     if not plan.raw:
         return None
-    resp = _proxy_with_headers(resolved.url, resolved.headers)
+    resp = _proxy_with_headers(
+        resolved.url,
+        resolved.headers,
+        on_error=lambda: OTF.clear_stream_cache(otf_id),
+    )
     if not isinstance(resp, Response) or resp.status_code >= 400:
         OTF.clear_stream_cache(otf_id)
         return None

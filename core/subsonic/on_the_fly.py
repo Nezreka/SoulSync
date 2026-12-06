@@ -39,6 +39,7 @@ _MIN_EXTERNAL_QUERY_LEN = 2
 _DEFAULT_SEARCH_TIMEOUT_S = 4.0
 _STREAM_CACHE_TTL_S = 20 * 60.0
 _STREAM_CACHE_MAX = 256
+_MAX_AVAILABLE_WAIT_S = 15.0
 
 _PROVIDER_PREFIX = {
     "spotify": "sp",
@@ -86,6 +87,7 @@ class ResolvedOtfStream:
     file_size: int = 0
     bitrate: int = 128
     video_url: str = ""
+    available_at: float = 0.0
 
 
 def clamp_ttl_days(value: Any) -> int:
@@ -499,6 +501,22 @@ def _best_candidate(entries, title: str, artist: str, duration_ms: int) -> Optio
     return best
 
 
+def _parse_available_at(*sources: Dict[str, Any]) -> float:
+    for src in sources:
+        if not isinstance(src, dict):
+            continue
+        raw = src.get("available_at")
+        if raw is None:
+            continue
+        try:
+            val = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if val > 0:
+            return val
+    return 0.0
+
+
 def _pick_audio_stream(info: Dict[str, Any]) -> Optional[ResolvedOtfStream]:
     """Select the best direct HTTPS audio-only stream format from yt-dlp info."""
     if not isinstance(info, dict):
@@ -544,6 +562,7 @@ def _pick_audio_stream(info: Dict[str, Any]) -> Optional[ResolvedOtfStream]:
             file_size=max(0, size),
             bitrate=max(32, abr),
             video_url=str(info.get("webpage_url") or ""),
+            available_at=_parse_available_at(best, info),
         )
 
     direct_url = info.get("url")
@@ -559,6 +578,7 @@ def _pick_audio_stream(info: Dict[str, Any]) -> Optional[ResolvedOtfStream]:
             file_size=int(info.get("filesize") or info.get("filesize_approx") or 0),
             bitrate=max(32, int(round(float(info.get("abr") or 128)))),
             video_url=str(info.get("webpage_url") or ""),
+            available_at=_parse_available_at(info),
         )
     return None
 
@@ -599,6 +619,8 @@ def resolve_stream(
         logger.debug("yt_dlp not installed; cannot resolve direct OTF stream")
         return None
 
+    # Let yt-dlp choose working YouTube clients on its own instead of forcing
+    # ios/android/web, which can return storyboards only under SABR (#2457).
     opts: Dict[str, Any] = {
         "quiet": True,
         "no_warnings": True,
@@ -606,7 +628,6 @@ def resolve_stream(
         "skip_download": True,
         "format": "bestaudio[protocol^=http]/bestaudio/best",
         "socket_timeout": 12,
-        "extractor_args": {"youtube": {"player_client": ["ios", "android", "web"]}},
     }
     with _lock_for(otf_id):
         now = time.monotonic()
@@ -643,6 +664,19 @@ def resolve_stream(
         if resolved is None:
             return None
 
+        # Honor yt-dlp's site-required availability delay (e.g. YouTube n-sig
+        # / client cooldown) before serving the resolved stream URL (#2457).
+        if resolved.available_at > 0:
+            wait = min(max(0.0, float(resolved.available_at) - time.time()), _MAX_AVAILABLE_WAIT_S)
+            if wait > 0:
+                logger.debug(
+                    "OTF fast start waiting %.2fs for site-required availability on otf-%s",
+                    wait,
+                    otf_id,
+                )
+                time.sleep(wait)
+
+        now = time.monotonic()
         with _stream_cache_lock:
             if len(_stream_cache) >= _STREAM_CACHE_MAX:
                 expired = [k for k, (ts, _) in _stream_cache.items() if now - ts >= _STREAM_CACHE_TTL_S]

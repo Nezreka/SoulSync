@@ -12745,7 +12745,7 @@ _AUDIO_MIME_TYPES = {
 }
 
 
-def _proxy_stream_url_with_range(stream_url, extra_headers=None):
+def _proxy_stream_url_with_range(stream_url, extra_headers=None, on_error=None):
     """Proxy a stream URL to the client, forwarding Range and optional upstream
     headers (needed for YouTube audio CDNs and bridged media servers) without
     buffering the whole file."""
@@ -12783,13 +12783,33 @@ def _proxy_stream_url_with_range(stream_url, extra_headers=None):
         upstream.close()
         return Response(b'', status=upstream.status_code, headers=passthrough)
 
+    raw_len = str(passthrough.get('Content-Length') or '').strip()
+    expected_len = int(raw_len) if raw_len.isdigit() and int(raw_len) > 0 else 0
+
     def _gen():
+        sent = 0
+        failed = False
+        finished = False
         try:
             for chunk in upstream.iter_content(chunk_size=64 * 1024):
                 if chunk:
+                    sent += len(chunk)
                     yield chunk
+            finished = True
+        except Exception as e:
+            failed = True
+            logger.warning("Stream proxy interrupted after %d bytes: %s", sent, e)
+            raise
         finally:
             upstream.close()
+            if not failed and finished and expected_len and sent < expected_len:
+                failed = True
+                logger.warning("Stream proxy ended early (%d/%d bytes)", sent, expected_len)
+            if failed and callable(on_error):
+                try:
+                    on_error()
+                except Exception:
+                    logger.debug("Stream proxy on_error callback failed", exc_info=True)
 
     return Response(_gen(), status=upstream.status_code, headers=passthrough)
 
