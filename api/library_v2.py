@@ -2959,7 +2959,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             from core.metadata.field_locks import locked_fields_for_file
             result = read_embedded_tags(target_path)
             provenance = get_track_provenance(conn, track_id)
-            locked = sorted(locked_fields_for_file(target_path, conn=conn))
+            locked = sorted(locked_fields_for_file(target_path, conn=conn, track_id=track_id))
         return jsonify({
             "success": True,
             **result,
@@ -3006,11 +3006,13 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 if action == "lock":
                     lock_field(conn, target_path, key, track_id=track_id, reason="manual")
                 else:
-                    unlock_field(conn, target_path, key)
+                    unlock_field(conn, target_path, key, track_id=track_id)
                 conn.commit()
                 return jsonify({
                     "success": True,
-                    "locked_fields": sorted(locked_fields_for_file(target_path, conn=conn)),
+                    "locked_fields": sorted(
+                        locked_fields_for_file(target_path, conn=conn, track_id=track_id)
+                    ),
                 })
 
         from core.library.file_tags import write_embedded_tag
@@ -3122,6 +3124,121 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             conn.commit()
         status = 200 if res.get("success") else 400
         return jsonify(res), status
+
+    @_route("/api/library/v2/tag-health")
+    def lib2_tag_health():
+        """Library-wide Tag Health score, letter grade, and actionable issue summary (Phase 8)."""
+        from core.metadata.tag_health import library_tag_health
+        with closing(_conn()) as conn:
+            health = library_tag_health(conn)
+        return jsonify({"success": True, **health})
+
+    @_route("/api/library/v2/albums/<int:album_id>/tag-health")
+    def lib2_album_tag_health(album_id):
+        """Per-album Tag Health score, grade, and badge (Phase 8)."""
+        from core.metadata.tag_health import album_tag_health
+        with closing(_conn()) as conn:
+            health = album_tag_health(conn, album_id)
+        return jsonify({"success": True, **health})
+
+    @_route("/api/library/v2/make-it-perfect", methods=["POST"])
+    def lib2_make_it_perfect():
+        """Preview (dry_run=True) or start/resume a background Make it perfect run (Phase 8)."""
+        body = request.get_json(silent=True) or {}
+        scope = str(body.get("scope") or "").strip().lower()
+        entity_id = body.get("entity_id")
+        dry_run = bool(body.get("dry_run", True))
+        run_id = body.get("run_id")
+
+        from core.library2.paths import resolve_lib2_path
+        from core.metadata.make_perfect import VALID_SCOPES, run_make_it_perfect
+        if scope not in VALID_SCOPES:
+            return _fail(f"Invalid scope: {scope!r}")
+        if scope != "library" and entity_id is None:
+            return _fail(f"entity_id is required for scope={scope!r}")
+
+        if dry_run:
+            with closing(_conn()) as conn:
+                res = run_make_it_perfect(
+                    conn,
+                    scope,
+                    int(entity_id) if entity_id is not None else None,
+                    run_id=run_id,
+                    dry_run=True,
+                    resolve_path=resolve_lib2_path,
+                )
+            return jsonify(res), (200 if res.get("success") else 400)
+
+        import uuid
+        assigned_id = str(run_id) if run_id else uuid.uuid4().hex
+
+        def _bg():
+            with closing(_conn()) as bg_conn:
+                run_make_it_perfect(
+                    bg_conn,
+                    scope,
+                    int(entity_id) if entity_id is not None else None,
+                    run_id=assigned_id,
+                    dry_run=False,
+                    resolve_path=resolve_lib2_path,
+                )
+                bg_conn.commit()
+
+        threading.Thread(target=_bg, name=f"make-perfect-{assigned_id[:8]}", daemon=True).start()
+        return jsonify({"success": True, "run_id": assigned_id, "status": "queued"})
+
+    @_route("/api/library/v2/make-it-perfect/runs/<run_id>")
+    def lib2_make_it_perfect_status(run_id):
+        """Poll status of a Make it perfect run from lib2_perfect_runs (Phase 8)."""
+        with closing(_conn()) as conn:
+            has_tbl = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lib2_perfect_runs'"
+            ).fetchone()
+            if not has_tbl:
+                return _fail("Run not found", 404)
+            row = conn.execute(
+                "SELECT run_id, scope, entity_id, status, total_tracks, processed_tracks, "
+                "updated_files, skipped_locked, last_track_id, batch_id, error, created_at, updated_at "
+                "FROM lib2_perfect_runs WHERE run_id = ?",
+                (run_id,),
+            ).fetchone()
+        if not row:
+            return _fail("Run not found", 404)
+        return jsonify({
+            "success": True,
+            "run": {
+                "run_id": row[0],
+                "scope": row[1],
+                "entity_id": row[2],
+                "status": row[3],
+                "total_tracks": int(row[4] or 0),
+                "processed_tracks": int(row[5] or 0),
+                "updated_files": int(row[6] or 0),
+                "skipped_locked": int(row[7] or 0),
+                "last_track_id": int(row[8] or 0),
+                "batch_id": row[9],
+                "error": row[10],
+                "created_at": row[11],
+                "updated_at": row[12],
+            },
+        })
+
+    @_route("/api/library/v2/presets/managed-library", methods=["GET", "POST"])
+    def lib2_managed_library_preset():
+        """Inspect or apply the Managed library onboarding preset (Phase 13)."""
+        from core.metadata.common import get_config_manager
+        from core.metadata.managed_library_preset import (
+            apply_managed_library_preset,
+            describe_managed_library_preset,
+        )
+        cfg = get_config_manager()
+        if request.method == "GET":
+            return jsonify({"success": True, **describe_managed_library_preset(cfg)})
+        body = request.get_json(silent=True) or {}
+        exclude = body.get("exclude_keys") or ()
+        overrides = body.get("overrides") if isinstance(body.get("overrides"), dict) else None
+        res = apply_managed_library_preset(cfg, exclude_keys=exclude, overrides=overrides)
+        return jsonify(res)
 
     @_route("/api/library/v2/unmatched")
     def lib2_unmatched():

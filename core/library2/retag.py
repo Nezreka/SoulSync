@@ -1189,7 +1189,13 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
         stats['errors'].append({'error': 'Reviewed file no longer belongs to this track/library'})
     if history_changes or history_covers:
         try:
+            from core.metadata.consensus import record_field_provenance
             from core.metadata.tag_history import record_external_batch
+            prov_source = (
+                str(policy.get('source') or '').strip().lower()
+                if policy.get('source') and str(policy.get('source')).lower() != 'auto'
+                else 'library'
+            )
             hconn = database._get_connection()
             try:
                 stats['batch_id'] = record_external_batch(
@@ -1198,6 +1204,16 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                     changes=history_changes,
                     cover_backups=history_covers,
                 )
+                for tid, _fp, canon, _bvals, avals in history_changes:
+                    if tid is not None and avals:
+                        record_field_provenance(
+                            hconn,
+                            int(tid),
+                            canon,
+                            avals[0] if len(avals) == 1 else ", ".join(avals),
+                            [prov_source],
+                            0.85,
+                        )
                 hconn.commit()
             finally:
                 hconn.close()

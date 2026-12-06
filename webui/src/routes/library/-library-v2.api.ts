@@ -2681,13 +2681,30 @@ export async function editTrackFileTag(
   key: string,
   value: string,
   fileId?: number,
+  overrideLock = false,
 ): Promise<void> {
+  const payload: Record<string, unknown> = { key, value };
+  if (fileId != null) payload.file_id = fileId;
+  if (overrideLock) payload.override_lock = true;
   await lib2Json(
-    apiClient.post(`library/v2/tracks/${trackId}/file-tags/edit`, {
-      json: fileId == null ? { key, value } : { key, value, file_id: fileId },
-    }),
+    apiClient.post(`library/v2/tracks/${trackId}/file-tags/edit`, { json: payload }),
     'Failed to edit tag',
   );
+}
+
+export async function toggleTrackFileTagLock(
+  trackId: number,
+  key: string,
+  action: 'lock' | 'unlock',
+  fileId?: number,
+): Promise<string[]> {
+  const payload: Record<string, unknown> = { key, action };
+  if (fileId != null) payload.file_id = fileId;
+  const res = await lib2Json<Ok & { locked_fields?: string[] }>(
+    apiClient.post(`library/v2/tracks/${trackId}/file-tags/edit`, { json: payload }),
+    'Failed to update tag lock',
+  );
+  return res.locked_fields ?? [];
 }
 
 export function libraryV2TrackFileTagsQueryOptions(

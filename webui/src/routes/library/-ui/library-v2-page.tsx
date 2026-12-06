@@ -74,6 +74,7 @@ import {
   deleteLibraryV2Entity,
   deleteLibraryV2Files,
   editTrackFileTag,
+  toggleTrackFileTagLock,
   enrichLibraryV2Entity,
   fetchLibraryV2AlbumHistory,
   fetchLibraryV2ArtistDeletePreview,
@@ -14610,8 +14611,8 @@ function TrackTagsPanel({
   const [error, setError] = useState<string | null>(null);
 
   const editMutation = useMutation({
-    mutationFn: ({ key, value }: { key: string; value: string }) =>
-      editTrackFileTag(trackId, key, value, fileId),
+    mutationFn: ({ key, value, overrideLock }: { key: string; value: string; overrideLock?: boolean }) =>
+      editTrackFileTag(trackId, key, value, fileId, Boolean(overrideLock)),
     onSuccess: () => {
       void queryClient.invalidateQueries({
         queryKey: [...LIBRARY_V2_QUERY_KEY, 'track-file-tags', trackId],
@@ -14633,6 +14634,20 @@ function TrackTagsPanel({
     },
   });
 
+  const lockMutation = useMutation({
+    mutationFn: ({ key, action }: { key: string; action: 'lock' | 'unlock' }) =>
+      toggleTrackFileTagLock(trackId, key, action, fileId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: [...LIBRARY_V2_QUERY_KEY, 'track-file-tags', trackId],
+      });
+      setError(null);
+    },
+    onError: (err) => {
+      setError(err instanceof Error ? err.message : 'Failed to update tag lock');
+    },
+  });
+
   if (query.isLoading) {
     return <div className={styles.inlineLoading}>Reading tags from file…</div>;
   }
@@ -14648,6 +14663,8 @@ function TrackTagsPanel({
     return <p>{data?.reason || 'File tags not available.'}</p>;
   }
   const tags = data.tags ?? {};
+  const provenance = data.provenance ?? {};
+  const lockedSet = new Set((data.locked_fields ?? []).map((f) => f.toLowerCase()));
   const buckets = groupFileTags(tags);
 
   const handleStartEdit = (key: string, value: string) => {
@@ -14663,7 +14680,7 @@ function TrackTagsPanel({
       setError('Tag key cannot be empty');
       return;
     }
-    editMutation.mutate({ key: k, value });
+    editMutation.mutate({ key: k, value, overrideLock: lockedSet.has(k.toLowerCase()) });
   };
 
   const section = (title: string, entries: [string, string][], compact = false) =>
@@ -14718,6 +14735,8 @@ function TrackTagsPanel({
                 </div>
               );
             }
+            const isLocked = lockedSet.has(key.toLowerCase());
+            const prov = provenance[key.toLowerCase()] ?? provenance[key];
             return (
               <div
                 key={key}
@@ -14727,9 +14746,40 @@ function TrackTagsPanel({
                 title={canWrite ? 'Click to edit tag' : undefined}
                 onClick={canWrite ? () => handleStartEdit(key, value) : undefined}
               >
-                <span className={styles.fileTagKey}>{fileTagLabel(key)}</span>
+                <span className={styles.fileTagKey}>
+                  {fileTagLabel(key)}
+                  {isLocked ? (
+                    <span className={styles.fileTagChip} style={{ marginLeft: 6 }} title="Locked against overwrites">
+                      Locked
+                    </span>
+                  ) : null}
+                </span>
                 <span className={styles.fileTagValue}>
                   {value}
+                  {prov?.summary || (prov?.sources?.length ? prov.sources.join(' + ') : '') ? (
+                    <span
+                      className={styles.fileTagChip}
+                      style={{ marginLeft: 6 }}
+                      title={`Sources: ${(prov.sources ?? []).join(', ')} (${Math.round((prov.confidence ?? 0) * 100)}%)`}
+                    >
+                      {prov.summary || prov.sources.join(' + ')}
+                    </span>
+                  ) : null}
+                  {canWrite ? (
+                    <button
+                      type="button"
+                      className={styles.btnGhost}
+                      style={{ marginLeft: 6, padding: '1px 6px', fontSize: '0.75em' }}
+                      disabled={lockMutation.isPending}
+                      aria-label={isLocked ? `Unlock ${fileTagLabel(key)}` : `Lock ${fileTagLabel(key)}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        lockMutation.mutate({ key, action: isLocked ? 'unlock' : 'lock' });
+                      }}
+                    >
+                      {isLocked ? 'Unlock' : 'Lock'}
+                    </button>
+                  ) : null}
                   {canWrite ? (
                     <span className={styles.editIndicator}>
                       <SvgIcon name="edit" />

@@ -3886,3 +3886,11 @@ Side-by-side tag diffs, selective field writes, and one-click batch undo for lib
 - `GET /api/library/v2/tag-history/batches?limit=20`: list recent music tag write batches (`batch_id`, `label`, `file_count`, `created_at`, `undone_at`), including batches recorded by Re-tag and Edition Retag.
 - `POST /api/library/v2/tag-history/batches/<batch_id>/undo`: one-click idempotent undo of a recorded music tag batch, restoring prior tag values, removing newly added fields, and restoring or clearing embedded cover art (follows moved files via `track_id`).
 - `GET /api/library/v2/metadata-overrides/write-jobs/<job_id>`: poll the status of a background UI metadata write-through job (`queued`, `running`, `completed`, `failed`).
+- `GET /api/library/v2/tracks/<track_id>/file-tags`: read live embedded tags from the track file alongside per-field consensus `provenance` (`{value, sources, confidence, summary}`) and `locked_fields`.
+- `POST /api/library/v2/tracks/<track_id>/file-tags/edit`: edit an embedded tag (`{key, value, override_lock?, lock?}`) or lock/unlock a field (`{key, action: "lock"|"unlock"}`) so background writers and re-tags never overwrite it.
+- `GET /api/library/v2/tag-health`: library-wide Tag Health score (`0..100`), letter grade, badge, and open category counts with plain-English summary.
+- `GET /api/library/v2/albums/<album_id>/tag-health`: per-album Tag Health score, grade, badge (`perfect`, `good`, `needs_attention`, `incomplete`), and missing fields.
+- `POST /api/library/v2/make-it-perfect`: preview (`dry_run: true`, default) or start/resume (`dry_run: false`, optional `run_id`) a background Make it perfect run for `{scope: "track"|"album"|"artist"|"library", entity_id?}`. Respects per-field locks and records a unified undo `batch_id`.
+- `GET /api/library/v2/make-it-perfect/runs/<run_id>`: poll the status and progress of a Make it perfect run (`status`, `total_tracks`, `processed_tracks`, `updated_files`, `skipped_locked`, `batch_id`).
+- `GET /api/library/v2/presets/managed-library`: inspect the Managed library onboarding preset checklist with current config values.
+- `POST /api/library/v2/presets/managed-library`: apply the Managed library preset (optional `{exclude_keys?, overrides?}`); every setting is written to its own config key and stays individually switchable.
