@@ -242,9 +242,6 @@ def _legacy_field(tag):
     return _freeform_field(tag)
 
 
-_FALSE_FLAG = {"", "0", "false", "no", "none"}
-
-
 def write_tag(audio, tag, value, symbols):
     """Write Picard's native frames/atoms and preserve multi-value fields."""
     from core.metadata import tagfields
@@ -252,7 +249,7 @@ def write_tag(audio, tag, value, symbols):
     if not values:
         return
     field = tag_field(tag)
-    if field.kind == "flag" and str(values[0]).strip().lower() in _FALSE_FLAG:
+    if field.kind == "flag" and tagfields._flag_off(values[0]):
         # a flag set to false is no flag: the table's flag writer always
         # writes "on", so "False" used to tag a file as a compilation
         remove_tag(audio, tag, symbols)

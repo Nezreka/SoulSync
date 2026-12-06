@@ -83,7 +83,7 @@ def test_an_editor_delete_takes_it_out_everywhere(tmp_path, container, field):
 
 
 @pytest.mark.parametrize("container", CONTAINERS)
-@pytest.mark.parametrize("off", ["0", "False", "no", ""])
+@pytest.mark.parametrize("off", ["0", "False", "no", "", "off", "Off"])
 def test_a_compilation_edited_off_removes_the_flag(tmp_path, container, off):
     path = make_audio(tmp_path, container)
     assert write_embedded_tag(str(path), "compilation", "1").get("success")
@@ -94,7 +94,7 @@ def test_a_compilation_edited_off_removes_the_flag(tmp_path, container, off):
 
 
 @pytest.mark.parametrize("container", ["mp3", "flac", "m4a", "opus"])
-@pytest.mark.parametrize("off", [False, 0, "False", "0", "no"])
+@pytest.mark.parametrize("off", [False, 0, "False", "0", "no", "off"])
 def test_the_table_never_writes_a_false_flag_as_on(tmp_path, container, off):
     path = make_audio(tmp_path, container)
     audio = mutagen.File(str(path))
@@ -103,6 +103,22 @@ def test_the_table_never_writes_a_false_flag_as_on(tmp_path, container, off):
     symbols = get_mutagen_symbols()
     TF.write(audio, symbols, "compilation", True)
     TF.write(audio, symbols, "compilation", off)
+    assert TF.read(audio, symbols, "compilation") == []
+
+
+@pytest.mark.parametrize("container", ["mp3", "flac", "m4a", "opus"])
+@pytest.mark.parametrize("off", [False, 0, "False", "0", "no", "off", "OFF", ""])
+def test_the_music_tag_writer_takes_the_same_words_for_off(tmp_path, container, off):
+    """musicbrainz_tags.write_tag and the table agree on what "off" is: it had
+    its own list without "off" (Gemini, Phase 2 review)"""
+    path = make_audio(tmp_path, container)
+    audio = mutagen.File(str(path))
+    if audio.tags is None:
+        audio.add_tags()
+    symbols = get_mutagen_symbols()
+    MBT.write_tag(audio, "COMPILATION", "1", symbols)
+    assert TF.read(audio, symbols, "compilation")
+    MBT.write_tag(audio, "COMPILATION", off, symbols)
     assert TF.read(audio, symbols, "compilation") == []
 
 
