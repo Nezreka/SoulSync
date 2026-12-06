@@ -131,6 +131,7 @@ def ensure_table(cursor) -> None:
             play_count INTEGER NOT NULL DEFAULT 0,
             promoted INTEGER NOT NULL DEFAULT 0,
             last_played_at REAL,
+            last_play_source TEXT,
             created_at REAL NOT NULL
         )
     """)
@@ -139,6 +140,8 @@ def ensure_table(cursor) -> None:
         cursor.execute("ALTER TABLE subsonic_otf_tracks ADD COLUMN provider TEXT")
     if "provider_id" not in cols:
         cursor.execute("ALTER TABLE subsonic_otf_tracks ADD COLUMN provider_id TEXT")
+    if "last_play_source" not in cols:
+        cursor.execute("ALTER TABLE subsonic_otf_tracks ADD COLUMN last_play_source TEXT")
     cursor.execute(
         "CREATE INDEX IF NOT EXISTS idx_subsonic_otf_promoted_time "
         "ON subsonic_otf_tracks (promoted, last_played_at, created_at)"
@@ -744,27 +747,73 @@ def fetch_audio(
         return path
 
 
-def record_play(db, otf_id: int, *, same_listen_ok: bool = False) -> Optional[Dict[str, Any]]:
-    """count a play. ``same_listen_ok``: the scrobble at a listen's end. the
-    stream start already counted that listen when it came within one song
-    length (plus a minute) of it, so it isn't counted twice: two counts are
-    what sends a song to the wishlist (#2433). a replay after it ended counts"""
+def record_play(
+    db,
+    otf_id: int,
+    *,
+    same_listen_ok: bool = False,
+    source: str = "stream",
+    stream_dedup_s: float = 30.0,
+) -> Optional[Dict[str, Any]]:
+    """count a play.
+
+    ``source='stream'``: a stream start. rapid duplicate stream starts for the
+    same song (preloads / player retries within ``stream_dedup_s``) count once
+    so a preloaded track is never wished without being heard (#2460).
+
+    ``source='scrobble'``: a completed listen reported by the app. if this
+    song's previous count came from a stream start, settle that listen to
+    ``scrobble`` without incrementing again so a preloaded track or the app's
+    first scrobble is not double-counted (#2433, #2460). subsequent scrobbles
+    always count as replays.
+
+    ``same_listen_ok``: legacy flag kept for direct callers that pass no
+    ``source``; suppresses a duplicate within one song length plus a minute.
+    """
     now = time.time()
+    src = "scrobble" if source == "scrobble" else "stream"
     with _conn(db) as conn:
         ensure_table(conn.cursor())
-        if same_listen_ok:
-            cur = conn.execute(
-                "SELECT last_played_at, duration_ms FROM subsonic_otf_tracks WHERE id = ?",
-                (int(otf_id),)).fetchone()
-            if cur and cur["last_played_at"]:
+        cur = conn.execute(
+            "SELECT last_played_at, last_play_source, duration_ms "
+            "FROM subsonic_otf_tracks WHERE id = ?",
+            (int(otf_id),),
+        ).fetchone()
+        if not cur:
+            return None
+        last_at = cur["last_played_at"]
+        last_src = cur["last_play_source"]
+        if src == "scrobble":
+            if last_src == "stream":
+                conn.execute(
+                    "UPDATE subsonic_otf_tracks "
+                    "SET last_play_source = 'scrobble', last_played_at = ? WHERE id = ?",
+                    (now, int(otf_id)),
+                )
+                conn.commit()
+                row = conn.execute(
+                    "SELECT * FROM subsonic_otf_tracks WHERE id = ?", (int(otf_id),)
+                ).fetchone()
+                return dict(row) if row else None
+        elif same_listen_ok:
+            if last_at:
                 window = max(int(cur["duration_ms"] or 0) / 1000.0, 120.0) + 60.0
-                if now - float(cur["last_played_at"]) <= window:
-                    row = conn.execute("SELECT * FROM subsonic_otf_tracks WHERE id = ?",
-                                       (int(otf_id),)).fetchone()
+                if now - float(last_at) <= window:
+                    row = conn.execute(
+                        "SELECT * FROM subsonic_otf_tracks WHERE id = ?", (int(otf_id),)
+                    ).fetchone()
                     return dict(row) if row else None
+        elif last_at and last_src == "stream" and (now - float(last_at)) <= float(stream_dedup_s):
+            row = conn.execute(
+                "SELECT * FROM subsonic_otf_tracks WHERE id = ?", (int(otf_id),)
+            ).fetchone()
+            return dict(row) if row else None
+
         conn.execute(
-            "UPDATE subsonic_otf_tracks SET play_count = play_count + 1, last_played_at = ? WHERE id = ?",
-            (now, int(otf_id)),
+            "UPDATE subsonic_otf_tracks "
+            "SET play_count = play_count + 1, last_played_at = ?, last_play_source = ? "
+            "WHERE id = ?",
+            (now, src, int(otf_id)),
         )
         conn.commit()
         row = conn.execute(
