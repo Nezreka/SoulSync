@@ -245,6 +245,7 @@ OPTED_IN = {
     "discover_routes.image_proxy": A.PLAYBACK,
     "discover_routes.serve_cached_image": A.PLAYBACK,
     "podcasts_api.show_detail": A.PLAYBACK,
+    "podcasts_api.audio_proxy": A.PLAYBACK,
     "podcasts_api.podcasts_watchlist_list": A.PLAYBACK,
     "audiobooks_api.library": A.PLAYBACK,
     "audiobooks_api.library_cover": A.PLAYBACK,
