@@ -59,13 +59,25 @@ def fill_episode_context(tmdb_id: Any, episodes: List[Dict[str, Any]],
 
 
 def show_poster(tmdb_id: Any, engine: Optional[Callable[[], Any]] = None) -> Optional[str]:
-    """the show's poster from TMDB, or None"""
+    """the show's poster, or None.
+
+    a show in the library answers TMDB with a redirect to its library title,
+    and that was read as "no poster": every episode wished for a show you
+    have part of (the usual reason to wish one) landed with an initials
+    circle. a library show gets its library poster, the same url the
+    manager's own wishlist adds store."""
     try:
         d = (engine or _engine)().tmdb_detail("show", int(tmdb_id))
     except Exception:  # noqa: BLE001
         logger.debug("episode context: show %s unreadable", tmdb_id, exc_info=True)
         return None
-    if not d or d.get("redirect"):
+    if not d:
+        return None
+    redirect = d.get("redirect")
+    if redirect:
+        lib_id = redirect.get("id") if isinstance(redirect, dict) else None
+        if redirect.get("source") == "library" and lib_id is not None:
+            return f"/api/video/poster/show/{int(lib_id)}"
         return None
     return d.get("poster_url") or None
 

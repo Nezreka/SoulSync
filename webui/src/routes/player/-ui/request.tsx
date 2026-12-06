@@ -8,7 +8,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { requestOptionsQuery, requestTitle, type RequestResult } from '../-player.api';
+import {
+  requestOptionsQuery,
+  requestTitle,
+  titleStandingQuery,
+  type RequestResult,
+} from '../-player.api';
 import { styles as s } from './kit';
 
 export function RequestButton({
@@ -25,30 +30,45 @@ export function RequestButton({
   poster?: string | null;
 }) {
   const options = useQuery(requestOptionsQuery());
+  // already wanted, by you or anyone: the server's word before any click
+  const standing = useQuery({ ...titleStandingQuery(kind, tmdbId), enabled: tmdbId > 0 }).data;
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<RequestResult | null>(null);
   const mode = options.data?.[kind] ?? 'none';
   if (mode === 'none') return null;
 
-  const done = result && result.state !== 'error';
-  const label = busy
-    ? mode === 'download'
-      ? 'Adding…'
-      : 'Asking…'
-    : result?.state === 'got'
-      ? 'On your wishlist'
-      : result?.state === 'asked'
-        ? result.already
-          ? 'Already requested'
-          : 'Requested'
-        : result?.state === 'on-the-way'
-          ? 'Already on the way'
-          : result?.state === 'owned'
-            ? 'Already in your library'
-            : mode === 'download'
-              ? 'Request'
-              : 'Request';
+  const known = result
+    ? null
+    : standing?.request === 'available'
+      ? 'Already in your library'
+      : standing?.request === 'mine'
+        ? 'Requested'
+        : standing?.request === 'on_the_way'
+          ? standing.status === 'downloading'
+            ? 'Downloading'
+            : 'On your wishlist'
+          : null;
+  const done = (result && result.state !== 'error') || !!known;
+  const label = known
+    ? known
+    : busy
+      ? mode === 'download'
+        ? 'Adding…'
+        : 'Asking…'
+      : result?.state === 'got'
+        ? 'On your wishlist'
+        : result?.state === 'asked'
+          ? result.already
+            ? 'Already requested'
+            : 'Requested'
+          : result?.state === 'on-the-way'
+            ? 'Already on the way'
+            : result?.state === 'owned'
+              ? 'Already in your library'
+              : mode === 'download'
+                ? 'Request'
+                : 'Request';
 
   return (
     <span className={s.requestWrap}>
@@ -70,6 +90,10 @@ export function RequestButton({
           setResult(r);
           if (r.state === 'got' || r.state === 'owned')
             void queryClient.invalidateQueries({ queryKey: ['player', 'video-catalog'] });
+          if (r.state !== 'error')
+            void queryClient.invalidateQueries({
+              queryKey: ['player', 'title-standing', kind, tmdbId],
+            });
         }}
         data-nav
       >
@@ -79,7 +103,9 @@ export function RequestButton({
         <span className={s.requestError} role="alert">
           {result.message}
         </span>
-      ) : mode === 'ask' && !result ? (
+      ) : !result && !known && standing?.request === 'others' ? (
+        <span className={s.notYet}>Someone already asked: yours joins that request</span>
+      ) : mode === 'ask' && !result && !known ? (
         <span className={s.notYet}>Sent to whoever approves requests</span>
       ) : null}
     </span>

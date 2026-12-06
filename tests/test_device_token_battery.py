@@ -117,6 +117,7 @@ OPTED_IN = {
     "user_playlists.add_user_playlist_tracks": A.PLAYBACK,
     "user_playlists.remove_matching_user_playlist_tracks": A.PLAYBACK,
     "user_playlists.like_songs": A.PLAYBACK,
+    "user_playlists.get_user_playlist_cover": A.PLAYBACK,
     "user_playlists.unlike_songs": A.PLAYBACK,
     "player.player_discover_playlists": A.PLAYBACK,
     "player.player_discover_playlist": A.PLAYBACK,

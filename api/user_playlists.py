@@ -429,6 +429,9 @@ def clear_user_playlist_cover(playlist_id):
 
 @bp.route('/api/user-playlists/<int:playlist_id>/cover', methods=['GET'])
 @requires("music.access")
+# the app shows this on the Playlists tab: without the mark a paired device
+# was refused and Vibes drew an empty square (Dec 5)
+@device_playback
 def get_user_playlist_cover(playlist_id):
     # Reads are NOT owner-scoped: the media-server sync fetches this URL with
     # no session (and Plex fetches it server-side), so get_current_profile_id()

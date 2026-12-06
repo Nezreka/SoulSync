@@ -3967,6 +3967,12 @@
   border-color: var(--info);
 }
 
+/* already on the wishlist or asked for: not a gap anymore, on its way */
+.episodeMissingPill[data-state='wanted'] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
 .episodeRuntimeBadge {
   position: absolute;
   right: 7px;
