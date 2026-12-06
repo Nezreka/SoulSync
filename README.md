@@ -336,7 +336,7 @@ At home, nothing: the app uses your home network address. Outside, your router h
 - **Automatic remote access (UPnP / NAT-PMP)** in Settings > Devices. Off by default. When your router answers, SoulSync opens the port, renews it and says which one is active (it steps to another port if the router's own admin page sits on 8443).
 - **Forward TCP 8443** on your router to the SoulSync machine yourself.
 
-In Docker, publish the port as well (`- "8443:8443"` under `ports:`); the default compose file only publishes 8008.
+In Docker, publish the port as well (`- "8443:8443"` under `ports:`); the default compose file only publishes 8008. Publishing it on another host port (`- "28443:8443"`)? Tell SoulSync with `SOULSYNC_CONNECT_PUBLISHED_PORT=28443` under `environment:`, so the app is told to dial 28443, not 8443.
 
 **Check reachability** in Settings > Devices fetches a one-time link through your remote address, and shows the same link as a QR to open on your phone with Wi-Fi off, so you see it reach the server from outside. If your internet provider gives you no public address of your own (CGNAT), no port forward will work; Tailscale or a Cloudflare Tunnel (below) still does, for the app too.
 

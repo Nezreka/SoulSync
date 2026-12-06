@@ -87,6 +87,36 @@ def connect_tls_port(config_manager=None) -> int:
     return DEFAULT_TLS_PORT
 
 
+def published_port(config_manager=None) -> int | None:
+    """the host side of a docker port mapping for the pairing port, when one
+    is set (SOULSYNC_CONNECT_PUBLISHED_PORT or connect.published_port)"""
+    env_val = os.environ.get("SOULSYNC_CONNECT_PUBLISHED_PORT")
+    if env_val:
+        try:
+            port = int(env_val)
+            if 0 < port < 65536:
+                return port
+        except ValueError:
+            pass
+    if config_manager is not None:
+        try:
+            cfg = int(config_manager.get("connect.published_port", 0) or 0)
+            if 0 < cfg < 65536:
+                return cfg
+        except Exception as exc:  # noqa: BLE001
+            log.debug("published port config lookup failed: %s", exc)
+    return None
+
+
+def advertised_tls_port(config_manager=None) -> int:
+    """the port apps are told to dial: the pairing port as the network sees
+    it. in docker the container listens on 8443 but compose may publish it as
+    another host port ("28443:8443"); the answer said 8443 and the app found
+    the server but couldn't connect (app issue #1). set SOULSYNC_CONNECT_PUBLISHED_PORT
+    (or connect.published_port) to the host side; unset, it's the listener's"""
+    return published_port(config_manager) or connect_tls_port(config_manager)
+
+
 def dns_id(identity: ServerIdentity) -> str:
     """The DNS/cert form of the server's identity: lookup_id[:32] (a
     DNS label holds at most 63 chars; the full lookup_id is 64)."""
@@ -329,7 +359,7 @@ def local_hello(get_database, config_manager) -> dict | None:
     if not store.serving_fingerprint():
         return None
     return {"soulsync": True, "v": 1, "fingerprint": identity.fingerprint,
-            "lookup_id": identity.lookup_id, "https_port": connect_tls_port(config_manager)}
+            "lookup_id": identity.lookup_id, "https_port": advertised_tls_port(config_manager)}
 
 
 def local_answer(get_database, config_manager, selector: str, reply_key: bytes) -> bytes | None:
@@ -350,7 +380,7 @@ def local_answer(get_database, config_manager, selector: str, reply_key: bytes) 
                 identity,
                 observed_public_ip=_best_public_ip(None),
                 lan_ips=_lan_ips_with_hint(config_manager),
-                port=connect_tls_port(config_manager),
+                port=advertised_tls_port(config_manager),
                 external_port=_upnp_mapper.external_port if _upnp_mapper else None,
             )
             return connect_answer.build_sealed_answer(identity, code_hash_hex, addresses, fingerprint, reply_key)
@@ -378,6 +408,8 @@ def start(get_database, config_manager, *, port: int | None = None) -> PresenceC
         log.info("connect rendezvous: no TLS certificate yet; presence not started")
         return None
     tls_port = port if port is not None else connect_tls_port(config_manager)
+    # what apps dial: the published port when docker maps it elsewhere
+    dial_port = published_port(config_manager) or tls_port
 
     service_url = ""
     try:
@@ -394,7 +426,7 @@ def start(get_database, config_manager, *, port: int | None = None) -> PresenceC
             identity,
             observed_public_ip=_best_public_ip(observed),
             lan_ips=_lan_ips_with_hint(config_manager),
-            port=tls_port,
+            port=dial_port,
             external_port=_upnp_mapper.external_port if _upnp_mapper else None,
         ),
         # follows the listener: the local one, then the public one once issued
@@ -617,7 +649,7 @@ def current_addresses(get_database, config_manager) -> list[str]:
         identity, store = _identity_and_store(get_database, config_manager)
         if not store.serving_fingerprint():
             return []
-        tls_port = connect_tls_port(config_manager)
+        tls_port = advertised_tls_port(config_manager)
         observed = _best_public_ip()
         ext_port = _upnp_mapper.external_port if _upnp_mapper else None
         return build_address_list(
@@ -765,7 +797,7 @@ def pairing_status(get_database, config_manager) -> dict:
 def app_targets(config_manager) -> list[dict]:
     """the addresses a paired app will try, as plain ip and port, home ones
     first: what the sealed answer carries, for the admin to read (#2328)."""
-    tls_port = connect_tls_port(config_manager)
+    tls_port = advertised_tls_port(config_manager)
     out: list[dict] = []
     for ip in _lan_ips_with_hint(config_manager):
         try:

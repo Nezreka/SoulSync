@@ -34,6 +34,7 @@ services:
       - "8888:8888"   # Spotify OAuth callback — keep in sync with SOULSYNC_SPOTIFY_CALLBACK_PORT above
       - "8889:8889"   # Tidal OAuth callback   — keep in sync with SOULSYNC_TIDAL_CALLBACK_PORT above
       - "8443:8443"   # SoulSync Player app (remote streaming). forward this port, or turn on automatic remote access in Settings > Devices
+      #   publishing it on another host port ("28443:8443")? set SOULSYNC_CONNECT_PUBLISHED_PORT=28443 below
     volumes:
       # Persistent data volumes
       - ./config:/app/config
