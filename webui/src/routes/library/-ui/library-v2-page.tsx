@@ -141,6 +141,7 @@ import {
   startLibraryV2UpgradeScan,
   unlinkLibraryV2ArtistAlias,
   unlinkLibraryV2Duplicate,
+  getLibraryV2OverrideWriteJob,
   updateLibraryV2MetadataOverrides,
   updateLibraryV2ArtistSettings,
   updateLibraryV2UiPreferences,
@@ -3051,6 +3052,86 @@ function ReadOnlyFields({
   );
 }
 
+function pollOverrideWriteJob(jobId: string) {
+  window.showToast?.('Writing metadata changes to audio files in the background...', 'info');
+  let attempts = 0;
+  const maxAttempts = 60;
+  const timer = window.setInterval(() => {
+    attempts += 1;
+    void getLibraryV2OverrideWriteJob(jobId)
+      .then((job) => {
+        if (job.status === 'completed') {
+          window.clearInterval(timer);
+          const count = job.applied_files ?? 0;
+          window.showToast?.(
+            `Updated ${count} file${count === 1 ? '' : 's'}. Undo anytime from Retag.`,
+            'success',
+          );
+        } else if (job.status === 'failed') {
+          window.clearInterval(timer);
+          window.showToast?.(job.error || 'Could not write metadata to audio files.', 'error');
+        } else if (attempts >= maxAttempts) {
+          window.clearInterval(timer);
+        }
+      })
+      .catch(() => {
+        if (attempts >= maxAttempts) window.clearInterval(timer);
+      });
+  }, 1000);
+}
+
+function OverrideWriteOptions({
+  idPrefix,
+  writeToFiles,
+  autoLock,
+  disabled,
+  onWriteToFiles,
+  onAutoLock,
+}: {
+  idPrefix: string;
+  writeToFiles: boolean;
+  autoLock: boolean;
+  disabled: boolean;
+  onWriteToFiles: (next: boolean) => void;
+  onAutoLock: (next: boolean) => void;
+}) {
+  return (
+    <div className={styles.overrideWriteOptions}>
+      <label htmlFor={`${idPrefix}-write-to-files`} className={styles.overrideWriteCheck}>
+        <input
+          id={`${idPrefix}-write-to-files`}
+          type="checkbox"
+          checked={writeToFiles}
+          disabled={disabled}
+          onChange={(e) => {
+            const next = e.target.checked;
+            onWriteToFiles(next);
+            if (!next) onAutoLock(false);
+          }}
+        />
+        <span>Also write changes to audio files</span>
+      </label>
+      {writeToFiles ? (
+        <>
+          <label htmlFor={`${idPrefix}-auto-lock`} className={styles.overrideWriteCheck}>
+            <input
+              id={`${idPrefix}-auto-lock`}
+              type="checkbox"
+              checked={autoLock}
+              disabled={disabled}
+              onChange={(e) => onAutoLock(e.target.checked)}
+            />
+            <span>Lock edited fields against automatic re-tagging</span>
+          </label>
+          <p className={styles.overrideWriteHint}>
+            Writes run in the background and can be undone in one click from Retag.
+          </p>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
 /** Save or clear user overrides on one row, then refresh the page. */
 function useOverrideSave(
   kind: LibraryV2MetadataEntity,
@@ -3060,12 +3141,22 @@ function useOverrideSave(
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [writeToFiles, setWriteToFiles] = useState(false);
+  const [autoLock, setAutoLock] = useState(false);
   async function save(values: Record<string, unknown>, clear: string[] = []) {
     if (!id) return;
     setBusy(true);
     setError(null);
     try {
-      await updateLibraryV2MetadataOverrides(kind, id, values, clear);
+      const opts =
+        writeToFiles && Object.keys(values).length > 0
+          ? {
+              writeToFiles: true,
+              autoLock,
+              onWriteJob: (jobId: string) => pollOverrideWriteJob(jobId),
+            }
+          : undefined;
+      await updateLibraryV2MetadataOverrides(kind, id, values, clear, opts);
       await queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
       onSaved();
     } catch (caught) {
@@ -3073,7 +3164,7 @@ function useOverrideSave(
       setBusy(false);
     }
   }
-  return { busy, error, save };
+  return { busy, error, save, writeToFiles, setWriteToFiles, autoLock, setAutoLock };
 }
 
 /** A labelled text field of the metadata edit forms. */
@@ -3139,7 +3230,8 @@ function AlbumMetadataForm({
   album: EditableAlbumMetadata;
   onSaved: () => void;
 }) {
-  const { busy, error, save } = useOverrideSave('release_group', album.id, onSaved);
+  const { busy, error, save, writeToFiles, setWriteToFiles, autoLock, setAutoLock } =
+    useOverrideSave('release_group', album.id, onSaved);
   const [title, setTitle] = useState(album.title);
   const [year, setYear] = useState(album.year === null ? '' : String(album.year));
   const [releaseDate, setReleaseDate] = useState(album.release_date ?? '');
@@ -3258,6 +3350,14 @@ function AlbumMetadataForm({
         value={mood}
         disabled={busy}
         onChange={setMood}
+      />
+      <OverrideWriteOptions
+        idPrefix="lib2-album"
+        writeToFiles={writeToFiles}
+        autoLock={autoLock}
+        disabled={busy}
+        onWriteToFiles={setWriteToFiles}
+        onAutoLock={setAutoLock}
       />
       {error ? (
         <div className={styles.searchError} role="alert">
@@ -3785,7 +3885,8 @@ function EditArtistModal({
   artist: LibraryV2ArtistDetail;
   onClose: () => void;
 }) {
-  const { busy, error, save } = useOverrideSave('artist', artist.id, onClose);
+  const { busy, error, save, writeToFiles, setWriteToFiles, autoLock, setAutoLock } =
+    useOverrideSave('artist', artist.id, onClose);
   const [name, setName] = useState(artist.name);
   const [genres, setGenres] = useState(artist.genres.join(', '));
   const [summary, setSummary] = useState(artist.summary ?? '');
@@ -3863,6 +3964,14 @@ function EditArtistModal({
         value={label}
         disabled={busy}
         onChange={setLabel}
+      />
+      <OverrideWriteOptions
+        idPrefix="lib2-artist"
+        writeToFiles={writeToFiles}
+        autoLock={autoLock}
+        disabled={busy}
+        onWriteToFiles={setWriteToFiles}
+        onAutoLock={setAutoLock}
       />
       {error ? <div className={styles.searchError}>{error}</div> : null}
       <div className={styles.modalActions}>
@@ -14283,7 +14392,8 @@ function TrackDetailModal({
 }
 
 function TrackMetadataForm({ track, onSaved }: { track: LibraryV2Track; onSaved: () => void }) {
-  const { busy, error, save } = useOverrideSave('track', track.id, onSaved);
+  const { busy, error, save, writeToFiles, setWriteToFiles, autoLock, setAutoLock } =
+    useOverrideSave('track', track.id, onSaved);
   const [title, setTitle] = useState(track.title ?? '');
   const [trackNumber, setTrackNumber] = useState(
     track.track_number === null ? '' : String(track.track_number),
@@ -14380,6 +14490,14 @@ function TrackMetadataForm({ track, onSaved }: { track: LibraryV2Track; onSaved:
         value={mood}
         disabled={busy}
         onChange={setMood}
+      />
+      <OverrideWriteOptions
+        idPrefix="lib2-track"
+        writeToFiles={writeToFiles}
+        autoLock={autoLock}
+        disabled={busy}
+        onWriteToFiles={setWriteToFiles}
+        onAutoLock={setAutoLock}
       />
       {error ? <div className={styles.searchError}>{error}</div> : null}
       <div className={styles.modalActions}>

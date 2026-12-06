@@ -272,6 +272,39 @@ def enhance_file_metadata(file_path: str, context: dict, artist: dict, album_inf
             # artist is final (core/metadata/tag_keep.py)
             write_compilation_flag(audio_file, symbols, metadata)
 
+            # Phase 9: apply classical grouping and safe composer-first sort
+            # only on genuine classical genres (never pop tracks).
+            try:
+                from core.metadata.classical import apply_classical_tags, is_classical_track
+                _classical_in = {
+                    "genre": metadata.get("genre"),
+                    "artist": metadata.get("artist"),
+                    "album_artist": metadata.get("album_artist"),
+                    "composer": (
+                        tagfields.read(audio_file, symbols, "composer")
+                        or metadata.get("composer")
+                    ),
+                    "work": (
+                        tagfields.read(audio_file, symbols, "work")
+                        or [metadata.get("work")]
+                    )[0],
+                    "grouping": (
+                        tagfields.read(audio_file, symbols, "grouping")
+                        or [metadata.get("grouping")]
+                    )[0],
+                    "artistsort": (tagfields.read(audio_file, symbols, "artistsort") or [None])[0],
+                    "albumartistsort": (
+                        tagfields.read(audio_file, symbols, "albumartistsort") or [None]
+                    )[0],
+                }
+                if is_classical_track(_classical_in):
+                    _classical_out = apply_classical_tags(_classical_in)
+                    for _ck in ("grouping", "artistsort", "albumartistsort"):
+                        if _classical_out.get(_ck) and _classical_out.get(_ck) != _classical_in.get(_ck):
+                            tagfields.write(audio_file, symbols, _ck, _classical_out[_ck])
+            except Exception as _cexc:  # noqa: BLE001
+                logger.debug("Classical tag enrichment skipped for %s: %s", file_path, _cexc)
+
             if album_info is not None and metadata.get("musicbrainz_release_id"):
                 album_info["musicbrainz_release_id"] = metadata["musicbrainz_release_id"]
 
@@ -299,6 +332,42 @@ def enhance_file_metadata(file_path: str, context: dict, artist: dict, album_inf
 
             if not save_audio_file(audio_file, symbols):
                 return False
+
+            # Phase 6: persist per-field provenance after file I/O when track_id is known.
+            if _lock_track_id is not None:
+                try:
+                    from core.metadata import consensus as _CS
+                    from core.metadata import field_locks as _FL
+                    _pconn = _FL._open_conn()
+                    if _pconn is not None:
+                        try:
+                            _raw_srcs = (
+                                context.get("_provenance_sources")
+                                if isinstance(context, dict) else None
+                            )
+                            if not _raw_srcs:
+                                _src = context.get("source") if isinstance(context, dict) else None
+                                _raw_srcs = [_src] if _src else (
+                                    ["musicbrainz"] if metadata.get("musicbrainz_recording_id") else ["metadata"]
+                                )
+                            _src_list = [str(s).strip().lower() for s in _raw_srcs if s] or ["metadata"]
+                            _conf = 0.9 if "musicbrainz" in _src_list else 0.8
+                            for _pf in (
+                                "title", "artist", "album", "album_artist", "date", "genre",
+                                "label", "isrc", "copyright", "mood", "bpm", "key",
+                                "composer", "work", "movement",
+                                "musicbrainz_recording_id", "musicbrainz_release_id", "musicbrainz_artist_id",
+                            ):
+                                _pval = metadata.get(_pf)
+                                if _pval not in (None, "", []):
+                                    _CS.record_field_provenance(
+                                        _pconn, int(_lock_track_id), _pf, _pval, _src_list, _conf
+                                    )
+                            _pconn.commit()
+                        finally:
+                            _pconn.close()
+                except Exception as _pexc:  # noqa: BLE001
+                    logger.debug("Provenance record skipped for track %s: %s", _lock_track_id, _pexc)
 
             verified = verify_metadata_written(file_path)
             if verified:

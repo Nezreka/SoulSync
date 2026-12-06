@@ -1266,18 +1266,59 @@ export type LibraryV2MetadataEntity =
   | 'release_edition'
   | 'recording';
 
+export interface LibraryV2MetadataOverrideOptions {
+  writeToFiles?: boolean;
+  autoLock?: boolean;
+  onWriteJob?: (jobId: string) => void;
+}
+
+export interface LibraryV2OverrideWriteJob {
+  job_id: string;
+  entity_type: string;
+  entity_id: number;
+  status: 'queued' | 'running' | 'completed' | 'failed';
+  applied_files?: number;
+  changed_fields?: number;
+  batch_id?: string | null;
+  locked_fields?: string[];
+  errors?: string[];
+  error?: string | null;
+}
+
+export async function getLibraryV2OverrideWriteJob(
+  jobId: string,
+): Promise<LibraryV2OverrideWriteJob> {
+  const payload = await lib2Json<Ok & { job: LibraryV2OverrideWriteJob }>(
+    apiClient.get(`library/v2/metadata-overrides/write-jobs/${encodeURIComponent(jobId)}`),
+    'Could not check tag write job',
+  );
+  return payload.job;
+}
+
 export async function updateLibraryV2MetadataOverrides(
   entity: LibraryV2MetadataEntity,
   entityId: number,
   values: Record<string, unknown>,
   clear: string[] = [],
+  options?: LibraryV2MetadataOverrideOptions,
 ): Promise<Record<string, unknown>> {
-  const payload = await lib2Json<Ok & { overrides?: Record<string, unknown> }>(
+  const body: Record<string, unknown> = { set: values, clear };
+  if (options?.writeToFiles) {
+    body.write_to_files = true;
+    body.auto_lock = Boolean(options.autoLock);
+  }
+  const payload = await lib2Json<
+    Ok & { overrides?: Record<string, unknown>; write_through?: { job_id?: string } }
+  >(
     apiClient.patch(`library/v2/metadata-overrides/${entity}/${entityId}`, {
-      json: { set: values, clear },
+      json: body,
     }),
     'Edit failed',
   );
+  const jobId = payload.write_through?.job_id;
+  if (jobId && options?.onWriteJob) {
+    options.onWriteJob(jobId);
+  }
   return payload.overrides ?? {};
 }
 

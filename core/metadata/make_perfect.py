@@ -336,7 +336,9 @@ def _build_track_desired_fields(conn: Any, row: Dict[str, Any]) -> Dict[str, Any
         if fname not in fields and info.get("value") not in (None, ""):
             fields[fname] = info["value"]
 
-    return fields
+    # Phase 9: enrich genuine classical tracks with grouping and safe composer sort.
+    from core.metadata.classical import apply_classical_tags
+    return apply_classical_tags(fields)
 
 
 def run_make_it_perfect(
