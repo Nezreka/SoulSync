@@ -40,14 +40,8 @@
   "----:com.apple.iTunes:ENGINEER": [
     "engineer value é ü 日本"
   ],
-  "----:com.apple.iTunes:INITIALKEY": [
-    "key value é ü 日本"
-  ],
   "----:com.apple.iTunes:ISRC": [
     "isrc value é ü 日本"
-  ],
-  "----:com.apple.iTunes:ITUNESADVISORY": [
-    "1"
   ],
   "----:com.apple.iTunes:ITUNES_ALBUM_ID": [
     "itunes_album_id value é ü 日本"
@@ -75,9 +69,6 @@
   ],
   "----:com.apple.iTunes:MOOD": [
     "mood value é ü 日本"
-  ],
-  "----:com.apple.iTunes:MOVEMENTNAME": [
-    "movement value é ü 日本"
   ],
   "----:com.apple.iTunes:MusicBrainz Album Artist Id": [
     "11111111-2222-3333-4444-2d6db7db4dab"
@@ -146,8 +137,8 @@
   "----:com.apple.iTunes:SPOTIFY_TRACK_ID": [
     "spotify_track_id value é ü 日本"
   ],
-  "----:com.apple.iTunes:SYNCEDLYRICS": [
-    "[00:01.00]line one\n[00:02.50]line two"
+  "----:com.apple.iTunes:initialkey": [
+    "key value é ü 日本"
   ],
   "aART": [
     "A"
@@ -167,6 +158,9 @@
       1,
       0
     ]
+  ],
+  "rtng": [
+    1
   ],
   "soaa": [
     "albumartistsort value é ü 日本"
@@ -200,6 +194,9 @@
   ],
   "©lyr": [
     "line one\nline two"
+  ],
+  "©mvn": [
+    "movement value é ü 日本"
   ],
   "©nam": [
     "T"

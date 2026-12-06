@@ -336,11 +336,9 @@ def read_lyrics_from_file(file_path: str, *, include_sidecar: bool = True) -> Di
                         out["plain"] = strip_lrc_timestamps(raw_uslt)
                     else:
                         out["plain"] = raw_uslt
-                sylt = audio.tags.getall("SYLT")
+                sylt = [f for f in audio.tags.getall("SYLT") if getattr(f, "format", None) == 2]
                 if sylt:
-                    # Prefer millisecond-timed (format == 2) lyrics frames.
-                    chosen = next((f for f in sylt if getattr(f, "format", None) == 2), sylt[0])
-                    pairs = getattr(chosen, "text", None) or []
+                    pairs = getattr(sylt[0], "text", None) or []
                     if pairs:
                         out["synced"] = format_lrc([(str(t), int(ms)) for t, ms in pairs])
                         if not out["plain"]:

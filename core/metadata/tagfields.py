@@ -318,12 +318,14 @@ def write_at(audio: Any, symbols: Any, field: Field, value: Any) -> bool:
             role = address[5:]
             frame_cls = _id3_frame(symbols, "TIPL")
             existing = []
-            for frame in audio.tags.getall("TIPL"):
-                for pair in getattr(frame, "people", None) or []:
-                    if len(pair) >= 2 and str(pair[0]).casefold() != role.casefold():
-                        existing.append([str(pair[0]), str(pair[1])])
+            for frame_id in ("TIPL", "IPLS"):
+                for frame in audio.tags.getall(frame_id):
+                    for pair in getattr(frame, "people", None) or []:
+                        if len(pair) >= 2 and str(pair[0]).casefold() != role.casefold():
+                            existing.append([str(pair[0]), str(pair[1])])
             merged = existing + [[role, str(v)] for v in values]
             audio.tags.delall("TIPL")
+            audio.tags.delall("IPLS")
             audio.tags.add(frame_cls(encoding=3, people=merged))
         elif address.startswith("TXXX:"):
             keys = _id3_user_text_keys(audio.tags, address)
@@ -384,15 +386,22 @@ def read_at(audio: Any, symbols: Any, field: Field) -> List[str]:
             return found
         if field.kind == "sylt":
             from core.metadata.lyrics_tags import format_lrc
-            sylt_frames = audio.tags.getall("SYLT")
+            sylt_frames = [f for f in audio.tags.getall("SYLT") if getattr(f, "format", None) == 2]
             if not sylt_frames:
                 return []
-            chosen = next((f for f in sylt_frames if getattr(f, "format", None) == 2), sylt_frames[0])
-            pairs = getattr(chosen, "text", None) or []
+            pairs = getattr(sylt_frames[0], "text", None) or []
             return [format_lrc([(str(t), int(ms)) for t, ms in pairs])] if pairs else []
         if address.startswith("TXXX:"):
             keys = _id3_user_text_keys(audio.tags, address)
-            return [str(t) for t in (audio.tags[keys[0]].text or [])] if keys else []
+            raw_id3 = [str(t) for t in (audio.tags[keys[0]].text or [])] if keys else []
+            if field.kind == "advisory":
+                out = []
+                for v in raw_id3:
+                    code = _advisory_code(v)
+                    if code is not None:
+                        out.append(str(code))
+                return out
+            return raw_id3
         if address.startswith("UFID:"):
             frames = [f for f in audio.tags.getall("UFID") if f.owner == address[5:]]
             return [f.data.decode("utf-8", "replace") if isinstance(f.data, bytes) else str(f.data) for f in frames]
@@ -428,26 +437,20 @@ def remove_at(audio: Any, symbols: Any, field: Field) -> bool:
             role = address[5:].casefold()
             remaining = []
             removed = False
-            for frame in audio.tags.getall("TIPL"):
-                for pair in getattr(frame, "people", None) or []:
-                    if len(pair) >= 2 and str(pair[0]).casefold() == role:
-                        removed = True
-                    elif len(pair) >= 2:
-                        remaining.append([str(pair[0]), str(pair[1])])
+            for frame_id in ("TIPL", "IPLS"):
+                for frame in audio.tags.getall(frame_id):
+                    for pair in getattr(frame, "people", None) or []:
+                        if len(pair) >= 2 and str(pair[0]).casefold() == role:
+                            removed = True
+                        elif len(pair) >= 2:
+                            remaining.append([str(pair[0]), str(pair[1])])
             if removed:
                 audio.tags.delall("TIPL")
+                audio.tags.delall("IPLS")
                 if remaining:
                     frame_cls = _id3_frame(symbols, "TIPL")
                     audio.tags.add(frame_cls(encoding=3, people=remaining))
             return removed
-        if field.kind == "sylt":
-            from core.metadata.lyrics_tags import format_lrc
-            sylt_frames = audio.tags.getall("SYLT")
-            if not sylt_frames:
-                return []
-            chosen = next((f for f in sylt_frames if getattr(f, "format", None) == 2), sylt_frames[0])
-            pairs = getattr(chosen, "text", None) or []
-            return [format_lrc([(str(t), int(ms)) for t, ms in pairs])] if pairs else []
         if address.startswith("TXXX:"):
             keys = _id3_user_text_keys(audio.tags, address)
             for key in keys:
@@ -462,6 +465,17 @@ def remove_at(audio: Any, symbols: Any, field: Field) -> bool:
         audio.tags.delall(address)
         return had
     key = _mp4_key(field.mp4) if kind == "mp4" else field.vorbis
+    if field.kind == "sylt" and kind == "mp4":
+        if key not in audio:
+            return False
+        from core.metadata.lyrics_tags import is_synced_lrc
+        raw = audio.get(key) or []
+        if not isinstance(raw, (list, tuple)):
+            raw = [raw]
+        if any(is_synced_lrc(v.decode("utf-8", "replace") if isinstance(v, bytes) else str(v)) for v in raw):
+            del audio[key]
+            return True
+        return False
     if key in audio:
         del audio[key]
         return True

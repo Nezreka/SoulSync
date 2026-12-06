@@ -365,13 +365,12 @@ def _extract_tags(audio: Any, symbols: Any) -> Dict[str, str]:
                     out.setdefault("lyrics", val)
         except Exception as exc:  # noqa: S110 — optional USLT walk
             logger.debug("ID3 USLT walk failed: %s", exc)
-        # SYLT (synchronised lyrics).
+        # SYLT (synchronised lyrics, millisecond format=2 only).
         try:
-            sylt_frames = tags.getall("SYLT")
+            sylt_frames = [f for f in tags.getall("SYLT") if getattr(f, "format", None) == 2]
             if sylt_frames:
                 from core.metadata.lyrics_tags import format_lrc
-                chosen = next((f for f in sylt_frames if getattr(f, "format", None) == 2), sylt_frames[0])
-                pairs = getattr(chosen, "text", None) or []
+                pairs = getattr(sylt_frames[0], "text", None) or []
                 if pairs:
                     out.setdefault("synced_lyrics", format_lrc([(str(t), int(ms)) for t, ms in pairs]))
         except Exception as exc:  # noqa: S110 — optional SYLT walk

@@ -2004,7 +2004,12 @@ def _serialize_track(
                         "replaygain_album_peak",
                     )
                 )
-                has_lyrics = bool(tags_data.get("lyrics") or tags_data.get("unsyncedlyrics"))
+                has_lyrics = bool(
+                    tags_data.get("lyrics")
+                    or tags_data.get("unsyncedlyrics")
+                    or tags_data.get("synced_lyrics")
+                    or tags_data.get("syncedlyrics")
+                )
             except (AttributeError, TypeError, ValueError):
                 has_rg = False
                 has_lyrics = False

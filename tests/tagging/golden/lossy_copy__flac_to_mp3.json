@@ -6,6 +6,29 @@
     "mime": "image/png",
     "type": 3
   },
+  "MVNM": {
+    "frame": "MVNM",
+    "text": [
+      "movement value é ü 日本"
+    ]
+  },
+  "SYLT::eng": {
+    "desc": "",
+    "format": 2,
+    "frame": "SYLT",
+    "lang": "eng",
+    "text": [
+      [
+        "line one",
+        1000
+      ],
+      [
+        "line two",
+        2500
+      ]
+    ],
+    "type": 1
+  },
   "TALB": {
     "frame": "TALB",
     "text": [
@@ -91,6 +114,12 @@
     "frame": "TIT2",
     "text": [
       "T"
+    ]
+  },
+  "TKEY": {
+    "frame": "TKEY",
+    "text": [
+      "key value é ü 日本"
     ]
   },
   "TLAN": {
@@ -261,13 +290,6 @@
       "deezer_track_id value é ü 日本"
     ]
   },
-  "TXXX:INITIALKEY": {
-    "desc": "INITIALKEY",
-    "frame": "TXXX",
-    "text": [
-      "key value é ü 日本"
-    ]
-  },
   "TXXX:ITUNESADVISORY": {
     "desc": "ITUNESADVISORY",
     "frame": "TXXX",
@@ -294,13 +316,6 @@
     "frame": "TXXX",
     "text": [
       "itunes_track_id value é ü 日本"
-    ]
-  },
-  "TXXX:MOVEMENTNAME": {
-    "desc": "MOVEMENTNAME",
-    "frame": "TXXX",
-    "text": [
-      "movement value é ü 日本"
     ]
   },
   "TXXX:MusicBrainz Album Artist Id": {
@@ -406,13 +421,6 @@
     "frame": "TXXX",
     "text": [
       "spotify_track_id value é ü 日本"
-    ]
-  },
-  "TXXX:SYNCEDLYRICS": {
-    "desc": "SYNCEDLYRICS",
-    "frame": "TXXX",
-    "text": [
-      "[00:01.00]line one\n[00:02.50]line two"
     ]
   },
   "TXXX:WORK": {
