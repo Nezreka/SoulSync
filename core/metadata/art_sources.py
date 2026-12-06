@@ -32,6 +32,13 @@ ART_CAPABLE_SOURCES: Tuple[str, ...] = (
     "caa", "itunes", "deezer", "qobuz", "tidal", "spotify", "audiodb",
 )
 
+# Sensible free default cover-art source order (Phase 12): high-res sources that
+# need no API keys or accounts (Apple/iTunes up to 3000px, Deezer 1800px,
+# Cover Art Archive, TheAudioDB).
+DEFAULT_FREE_ART_ORDER: Tuple[str, ...] = (
+    "itunes", "deezer", "caa", "audiodb",
+)
+
 # Minimum byte size for a fetched image to count as a real cover. Mirrors the
 # existing Cover Art Archive guard in ``artwork.py`` (a 1x1 pixel, a
 # placeholder, or a truncated download is a miss, not a hit).
