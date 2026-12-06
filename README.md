@@ -487,7 +487,7 @@ Live batches with speed and ETA, "download this next", and a step-by-step detail
 - **File organization**: templates for albums, singles, compilations, playlists, music videos, podcasts and audiobooks (`$albumartist/$album/$track - $title` and friends). Every template shows the path it makes right under it as you type.
 
 <details>
-<summary><b>More on naming templates</b>: release labels, explicit badges, same-name artists, lookalike characters</summary>
+<summary><b>More on naming templates</b>: release labels, explicit badges, same-name artists, lookalike characters, Lidarr's layout</summary>
 
 <br>
 
@@ -496,7 +496,8 @@ Live batches with speed and ETA, "download this next", and a step-by-step detail
 - **Artists that share a name**: `$albumartistclash` / `$albumartistinfo` / `$albumartistcomposite` (MusicBrainz disambiguation, else country and genre) so two artists called Nirvana get their own folders.
 - **One name per artist**: downloads are filed and tagged under the name your library uses, found by id, so a source that still says "Machine Gun Kelly" files into your `mgk/` folder, and an iTunes "Δέσποινα Βανδή" into your `Despina Vandi/` one. Set your own name per artist in **Artist Settings**.
 - **Lookalike characters**: an opt-in mode keeps `AC∕DC` and `What's Going On？` instead of underscoring them.
-- **Live preview**: the path under each template updates as you type, for a plain, explicit or multi-disc release, or an artist that shares its name.
+- **Lidarr's layout**: **Colons in names** picks how a colon is written (`Vol. 4_ Live` by default, or Smart's `Vol. 4 - Live`), and **Other symbols in names** set to Lidarr style writes `AC+DC` instead of `AC_DC` and a run of the same dot, dash, underscore or space as one. `$albumartistthe` moves a leading The, A or An to the end (`Beatles, The`) and `$albumartisttheletter` gives the first letter or digit among its first two characters, else `_` (`B`). Lidarr's default artist folder is `{Artist Name}`; with Smart and Lidarr style, `$albumartisttheletter/$albumartistthe/$album ($year)/$albumartist - $album - $track - $title` gives the artist and album folders of its custom Artist Folder Format `{Artist NameFirstCharacter}/{Artist NameThe}`, while disc folders and file names follow SoulSync's own settings.
+- **Live preview**: the path under each template updates as you type, for a plain, explicit or multi-disc release, an artist that shares its name, or a name full of symbols.
 
 </details>
 

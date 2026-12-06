@@ -5014,7 +5014,7 @@
           {
             "method": "POST",
             "url": "/api/settings/path-preview",
-            "body": "{\"scenario\":\"explicit\",\"templates\":{\"album_path\":\"$albumartist/$album ($year)/$track - $title\",\"compilation_path\":\"Compilations/$album/$track - $artist - $title\",\"single_path\":\"$albumartist/$albumartist - $title/$title\",\"playlist_item\":\"$position - $title\",\"video_path\":\"$artist/$title-video\",\"sample_path\":\"$artist/$track - $chop\"},\"settings\":{\"auto_disambiguation\":true,\"collab_artist_mode\":\"all\",\"artistletter_symbol_fallback\":false,\"unicode_substitution\":true,\"disc_label\":\"CD\"}}"
+            "body": "{\"scenario\":\"explicit\",\"templates\":{\"album_path\":\"$albumartist/$album ($year)/$track - $title\",\"compilation_path\":\"Compilations/$album/$track - $artist - $title\",\"single_path\":\"$albumartist/$albumartist - $title/$title\",\"playlist_item\":\"$position - $title\",\"video_path\":\"$artist/$title-video\",\"sample_path\":\"$artist/$track - $chop\"},\"settings\":{\"auto_disambiguation\":true,\"collab_artist_mode\":\"all\",\"artistletter_symbol_fallback\":false,\"unicode_substitution\":true,\"colon_replacement\":\"smart\",\"illegal_character_replacement\":\"lidarr\",\"disc_label\":\"CD\"}}"
           }
         ]
       },
@@ -5032,7 +5032,7 @@
           {
             "method": "POST",
             "url": "/api/settings/path-preview",
-            "body": "{\"scenario\":\"standard\",\"templates\":{\"album_path\":\"$albumartist/$album ($year)/$track - $title-guard\",\"compilation_path\":\"Compilations/$album/$track - $artist - $title\",\"single_path\":\"$albumartist/$albumartist - $title/$title\",\"playlist_item\":\"$position - $title\",\"video_path\":\"$artist/$title-video\",\"sample_path\":\"$artist/$track - $chop\"},\"settings\":{\"auto_disambiguation\":true,\"collab_artist_mode\":\"all\",\"artistletter_symbol_fallback\":false,\"unicode_substitution\":true,\"disc_label\":\"CD\"}}"
+            "body": "{\"scenario\":\"standard\",\"templates\":{\"album_path\":\"$albumartist/$album ($year)/$track - $title-guard\",\"compilation_path\":\"Compilations/$album/$track - $artist - $title\",\"single_path\":\"$albumartist/$albumartist - $title/$title\",\"playlist_item\":\"$position - $title\",\"video_path\":\"$artist/$title-video\",\"sample_path\":\"$artist/$track - $chop\"},\"settings\":{\"auto_disambiguation\":true,\"collab_artist_mode\":\"all\",\"artistletter_symbol_fallback\":false,\"unicode_substitution\":true,\"colon_replacement\":\"smart\",\"illegal_character_replacement\":\"lidarr\",\"disc_label\":\"CD\"}}"
           }
         ],
         "settings": {
@@ -5073,7 +5073,7 @@
           {
             "method": "POST",
             "url": "/api/settings/path-preview",
-            "body": "{\"scenario\":\"standard\",\"templates\":{\"album_path\":\"$albumartist/$album ($year)/$track - $title\",\"compilation_path\":\"Compilations/$album/$track - $artist - $title-guard\",\"single_path\":\"$albumartist/$albumartist - $title/$title\",\"playlist_item\":\"$position - $title\",\"video_path\":\"$artist/$title-video\",\"sample_path\":\"$artist/$track - $chop\"},\"settings\":{\"auto_disambiguation\":true,\"collab_artist_mode\":\"all\",\"artistletter_symbol_fallback\":false,\"unicode_substitution\":true,\"disc_label\":\"CD\"}}"
+            "body": "{\"scenario\":\"standard\",\"templates\":{\"album_path\":\"$albumartist/$album ($year)/$track - $title\",\"compilation_path\":\"Compilations/$album/$track - $artist - $title-guard\",\"single_path\":\"$albumartist/$albumartist - $title/$title\",\"playlist_item\":\"$position - $title\",\"video_path\":\"$artist/$title-video\",\"sample_path\":\"$artist/$track - $chop\"},\"settings\":{\"auto_disambiguation\":true,\"collab_artist_mode\":\"all\",\"artistletter_symbol_fallback\":false,\"unicode_substitution\":true,\"colon_replacement\":\"smart\",\"illegal_character_replacement\":\"lidarr\",\"disc_label\":\"CD\"}}"
           }
         ],
         "settings": {
@@ -5097,7 +5097,7 @@
           {
             "method": "POST",
             "url": "/api/settings/path-preview",
-            "body": "{\"scenario\":\"standard\",\"templates\":{\"album_path\":\"$albumartist/$album ($year)/$track - $title\",\"compilation_path\":\"Compilations/$album/$track - $artist - $title\",\"single_path\":\"$albumartist/$albumartist - $title/$title-guard\",\"playlist_item\":\"$position - $title\",\"video_path\":\"$artist/$title-video\",\"sample_path\":\"$artist/$track - $chop\"},\"settings\":{\"auto_disambiguation\":true,\"collab_artist_mode\":\"all\",\"artistletter_symbol_fallback\":false,\"unicode_substitution\":true,\"disc_label\":\"CD\"}}"
+            "body": "{\"scenario\":\"standard\",\"templates\":{\"album_path\":\"$albumartist/$album ($year)/$track - $title\",\"compilation_path\":\"Compilations/$album/$track - $artist - $title\",\"single_path\":\"$albumartist/$albumartist - $title/$title-guard\",\"playlist_item\":\"$position - $title\",\"video_path\":\"$artist/$title-video\",\"sample_path\":\"$artist/$track - $chop\"},\"settings\":{\"auto_disambiguation\":true,\"collab_artist_mode\":\"all\",\"artistletter_symbol_fallback\":false,\"unicode_substitution\":true,\"colon_replacement\":\"smart\",\"illegal_character_replacement\":\"lidarr\",\"disc_label\":\"CD\"}}"
           }
         ],
         "settings": {
@@ -5121,7 +5121,7 @@
           {
             "method": "POST",
             "url": "/api/settings/path-preview",
-            "body": "{\"scenario\":\"standard\",\"templates\":{\"album_path\":\"$albumartist/$album ($year)/$track - $title\",\"compilation_path\":\"Compilations/$album/$track - $artist - $title\",\"single_path\":\"$albumartist/$albumartist - $title/$title\",\"playlist_item\":\"$position - $title\",\"video_path\":\"$artist/$title-video\",\"sample_path\":\"$artist/$track - $chop\"},\"settings\":{\"auto_disambiguation\":true,\"collab_artist_mode\":\"all\",\"artistletter_symbol_fallback\":false,\"unicode_substitution\":true,\"disc_label\":\"CD\"}}"
+            "body": "{\"scenario\":\"standard\",\"templates\":{\"album_path\":\"$albumartist/$album ($year)/$track - $title\",\"compilation_path\":\"Compilations/$album/$track - $artist - $title\",\"single_path\":\"$albumartist/$albumartist - $title/$title\",\"playlist_item\":\"$position - $title\",\"video_path\":\"$artist/$title-video\",\"sample_path\":\"$artist/$track - $chop\"},\"settings\":{\"auto_disambiguation\":true,\"collab_artist_mode\":\"all\",\"artistletter_symbol_fallback\":false,\"unicode_substitution\":true,\"colon_replacement\":\"smart\",\"illegal_character_replacement\":\"lidarr\",\"disc_label\":\"CD\"}}"
           }
         ],
         "settings": {
@@ -5145,7 +5145,7 @@
           {
             "method": "POST",
             "url": "/api/settings/path-preview",
-            "body": "{\"scenario\":\"standard\",\"templates\":{\"album_path\":\"$albumartist/$album ($year)/$track - $title\",\"compilation_path\":\"Compilations/$album/$track - $artist - $title\",\"single_path\":\"$albumartist/$albumartist - $title/$title\",\"playlist_item\":\"$position - $title-guard\",\"video_path\":\"$artist/$title-video\",\"sample_path\":\"$artist/$track - $chop\"},\"settings\":{\"auto_disambiguation\":true,\"collab_artist_mode\":\"all\",\"artistletter_symbol_fallback\":false,\"unicode_substitution\":true,\"disc_label\":\"CD\"}}"
+            "body": "{\"scenario\":\"standard\",\"templates\":{\"album_path\":\"$albumartist/$album ($year)/$track - $title\",\"compilation_path\":\"Compilations/$album/$track - $artist - $title\",\"single_path\":\"$albumartist/$albumartist - $title/$title\",\"playlist_item\":\"$position - $title-guard\",\"video_path\":\"$artist/$title-video\",\"sample_path\":\"$artist/$track - $chop\"},\"settings\":{\"auto_disambiguation\":true,\"collab_artist_mode\":\"all\",\"artistletter_symbol_fallback\":false,\"unicode_substitution\":true,\"colon_replacement\":\"smart\",\"illegal_character_replacement\":\"lidarr\",\"disc_label\":\"CD\"}}"
           }
         ],
         "settings": {
@@ -5169,7 +5169,7 @@
           {
             "method": "POST",
             "url": "/api/settings/path-preview",
-            "body": "{\"scenario\":\"standard\",\"templates\":{\"album_path\":\"$albumartist/$album ($year)/$track - $title\",\"compilation_path\":\"Compilations/$album/$track - $artist - $title\",\"single_path\":\"$albumartist/$albumartist - $title/$title\",\"playlist_item\":\"$position - $title\",\"video_path\":\"$artist/$title-video-guard\",\"sample_path\":\"$artist/$track - $chop\"},\"settings\":{\"auto_disambiguation\":true,\"collab_artist_mode\":\"all\",\"artistletter_symbol_fallback\":false,\"unicode_substitution\":true,\"disc_label\":\"CD\"}}"
+            "body": "{\"scenario\":\"standard\",\"templates\":{\"album_path\":\"$albumartist/$album ($year)/$track - $title\",\"compilation_path\":\"Compilations/$album/$track - $artist - $title\",\"single_path\":\"$albumartist/$albumartist - $title/$title\",\"playlist_item\":\"$position - $title\",\"video_path\":\"$artist/$title-video-guard\",\"sample_path\":\"$artist/$track - $chop\"},\"settings\":{\"auto_disambiguation\":true,\"collab_artist_mode\":\"all\",\"artistletter_symbol_fallback\":false,\"unicode_substitution\":true,\"colon_replacement\":\"smart\",\"illegal_character_replacement\":\"lidarr\",\"disc_label\":\"CD\"}}"
           }
         ],
         "settings": {
@@ -5193,7 +5193,7 @@
           {
             "method": "POST",
             "url": "/api/settings/path-preview",
-            "body": "{\"scenario\":\"standard\",\"templates\":{\"album_path\":\"$albumartist/$album ($year)/$track - $title\",\"compilation_path\":\"Compilations/$album/$track - $artist - $title\",\"single_path\":\"$albumartist/$albumartist - $title/$title\",\"playlist_item\":\"$position - $title\",\"video_path\":\"$artist/$title-video\",\"sample_path\":\"$artist/$track - $chop-guard\"},\"settings\":{\"auto_disambiguation\":true,\"collab_artist_mode\":\"all\",\"artistletter_symbol_fallback\":false,\"unicode_substitution\":true,\"disc_label\":\"CD\"}}"
+            "body": "{\"scenario\":\"standard\",\"templates\":{\"album_path\":\"$albumartist/$album ($year)/$track - $title\",\"compilation_path\":\"Compilations/$album/$track - $artist - $title\",\"single_path\":\"$albumartist/$albumartist - $title/$title\",\"playlist_item\":\"$position - $title\",\"video_path\":\"$artist/$title-video\",\"sample_path\":\"$artist/$track - $chop-guard\"},\"settings\":{\"auto_disambiguation\":true,\"collab_artist_mode\":\"all\",\"artistletter_symbol_fallback\":false,\"unicode_substitution\":true,\"colon_replacement\":\"smart\",\"illegal_character_replacement\":\"lidarr\",\"disc_label\":\"CD\"}}"
           }
         ],
         "settings": {
@@ -5217,7 +5217,7 @@
           {
             "method": "POST",
             "url": "/api/settings/path-preview",
-            "body": "{\"scenario\":\"standard\",\"templates\":{\"album_path\":\"$albumartist/$album ($year)/$track - $title\",\"compilation_path\":\"Compilations/$album/$track - $artist - $title\",\"single_path\":\"$albumartist/$albumartist - $title/$title\",\"playlist_item\":\"$position - $title\",\"video_path\":\"$artist/$title-video\",\"sample_path\":\"$artist/$track - $chop\"},\"settings\":{\"auto_disambiguation\":true,\"collab_artist_mode\":\"all\",\"artistletter_symbol_fallback\":false,\"unicode_substitution\":true,\"disc_label\":\"Disc\"}}"
+            "body": "{\"scenario\":\"standard\",\"templates\":{\"album_path\":\"$albumartist/$album ($year)/$track - $title\",\"compilation_path\":\"Compilations/$album/$track - $artist - $title\",\"single_path\":\"$albumartist/$albumartist - $title/$title\",\"playlist_item\":\"$position - $title\",\"video_path\":\"$artist/$title-video\",\"sample_path\":\"$artist/$track - $chop\"},\"settings\":{\"auto_disambiguation\":true,\"collab_artist_mode\":\"all\",\"artistletter_symbol_fallback\":false,\"unicode_substitution\":true,\"colon_replacement\":\"smart\",\"illegal_character_replacement\":\"lidarr\",\"disc_label\":\"Disc\"}}"
           }
         ],
         "settings": {
@@ -5241,7 +5241,7 @@
           {
             "method": "POST",
             "url": "/api/settings/path-preview",
-            "body": "{\"scenario\":\"standard\",\"templates\":{\"album_path\":\"$albumartist/$album ($year)/$track - $title\",\"compilation_path\":\"Compilations/$album/$track - $artist - $title\",\"single_path\":\"$albumartist/$albumartist - $title/$title\",\"playlist_item\":\"$position - $title\",\"video_path\":\"$artist/$title-video\",\"sample_path\":\"$artist/$track - $chop\"},\"settings\":{\"auto_disambiguation\":true,\"collab_artist_mode\":\"first\",\"artistletter_symbol_fallback\":false,\"unicode_substitution\":true,\"disc_label\":\"CD\"}}"
+            "body": "{\"scenario\":\"standard\",\"templates\":{\"album_path\":\"$albumartist/$album ($year)/$track - $title\",\"compilation_path\":\"Compilations/$album/$track - $artist - $title\",\"single_path\":\"$albumartist/$albumartist - $title/$title\",\"playlist_item\":\"$position - $title\",\"video_path\":\"$artist/$title-video\",\"sample_path\":\"$artist/$track - $chop\"},\"settings\":{\"auto_disambiguation\":true,\"collab_artist_mode\":\"first\",\"artistletter_symbol_fallback\":false,\"unicode_substitution\":true,\"colon_replacement\":\"smart\",\"illegal_character_replacement\":\"lidarr\",\"disc_label\":\"CD\"}}"
           }
         ],
         "settings": {
@@ -5265,7 +5265,7 @@
           {
             "method": "POST",
             "url": "/api/settings/path-preview",
-            "body": "{\"scenario\":\"standard\",\"templates\":{\"album_path\":\"$albumartist/$album ($year)/$track - $title\",\"compilation_path\":\"Compilations/$album/$track - $artist - $title\",\"single_path\":\"$albumartist/$albumartist - $title/$title\",\"playlist_item\":\"$position - $title\",\"video_path\":\"$artist/$title-video\",\"sample_path\":\"$artist/$track - $chop\"},\"settings\":{\"auto_disambiguation\":false,\"collab_artist_mode\":\"all\",\"artistletter_symbol_fallback\":false,\"unicode_substitution\":true,\"disc_label\":\"CD\"}}"
+            "body": "{\"scenario\":\"standard\",\"templates\":{\"album_path\":\"$albumartist/$album ($year)/$track - $title\",\"compilation_path\":\"Compilations/$album/$track - $artist - $title\",\"single_path\":\"$albumartist/$albumartist - $title/$title\",\"playlist_item\":\"$position - $title\",\"video_path\":\"$artist/$title-video\",\"sample_path\":\"$artist/$track - $chop\"},\"settings\":{\"auto_disambiguation\":false,\"collab_artist_mode\":\"all\",\"artistletter_symbol_fallback\":false,\"unicode_substitution\":true,\"colon_replacement\":\"smart\",\"illegal_character_replacement\":\"lidarr\",\"disc_label\":\"CD\"}}"
           }
         ],
         "settings": {
@@ -5289,7 +5289,7 @@
           {
             "method": "POST",
             "url": "/api/settings/path-preview",
-            "body": "{\"scenario\":\"standard\",\"templates\":{\"album_path\":\"$albumartist/$album ($year)/$track - $title\",\"compilation_path\":\"Compilations/$album/$track - $artist - $title\",\"single_path\":\"$albumartist/$albumartist - $title/$title\",\"playlist_item\":\"$position - $title\",\"video_path\":\"$artist/$title-video\",\"sample_path\":\"$artist/$track - $chop\"},\"settings\":{\"auto_disambiguation\":true,\"collab_artist_mode\":\"all\",\"artistletter_symbol_fallback\":true,\"unicode_substitution\":true,\"disc_label\":\"CD\"}}"
+            "body": "{\"scenario\":\"standard\",\"templates\":{\"album_path\":\"$albumartist/$album ($year)/$track - $title\",\"compilation_path\":\"Compilations/$album/$track - $artist - $title\",\"single_path\":\"$albumartist/$albumartist - $title/$title\",\"playlist_item\":\"$position - $title\",\"video_path\":\"$artist/$title-video\",\"sample_path\":\"$artist/$track - $chop\"},\"settings\":{\"auto_disambiguation\":true,\"collab_artist_mode\":\"all\",\"artistletter_symbol_fallback\":true,\"unicode_substitution\":true,\"colon_replacement\":\"smart\",\"illegal_character_replacement\":\"lidarr\",\"disc_label\":\"CD\"}}"
           }
         ],
         "settings": {
@@ -5313,7 +5313,7 @@
           {
             "method": "POST",
             "url": "/api/settings/path-preview",
-            "body": "{\"scenario\":\"standard\",\"templates\":{\"album_path\":\"$albumartist/$album ($year)/$track - $title\",\"compilation_path\":\"Compilations/$album/$track - $artist - $title\",\"single_path\":\"$albumartist/$albumartist - $title/$title\",\"playlist_item\":\"$position - $title\",\"video_path\":\"$artist/$title-video\",\"sample_path\":\"$artist/$track - $chop\"},\"settings\":{\"auto_disambiguation\":true,\"collab_artist_mode\":\"all\",\"artistletter_symbol_fallback\":false,\"unicode_substitution\":false,\"disc_label\":\"CD\"}}"
+            "body": "{\"scenario\":\"standard\",\"templates\":{\"album_path\":\"$albumartist/$album ($year)/$track - $title\",\"compilation_path\":\"Compilations/$album/$track - $artist - $title\",\"single_path\":\"$albumartist/$albumartist - $title/$title\",\"playlist_item\":\"$position - $title\",\"video_path\":\"$artist/$title-video\",\"sample_path\":\"$artist/$track - $chop\"},\"settings\":{\"auto_disambiguation\":true,\"collab_artist_mode\":\"all\",\"artistletter_symbol_fallback\":false,\"unicode_substitution\":false,\"colon_replacement\":\"smart\",\"illegal_character_replacement\":\"lidarr\",\"disc_label\":\"CD\"}}"
           }
         ],
         "settings": {
@@ -5324,6 +5324,54 @@
       },
       "asked": false,
       "shows": ["file_organization.unicode_substitution"]
+    },
+    "#colon-replacement": {
+      "sel": "#colon-replacement",
+      "kind": "select",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "smart",
+      "to": "underscore",
+      "saves": {
+        "requests": [
+          {
+            "method": "POST",
+            "url": "/api/settings/path-preview",
+            "body": "{\"scenario\":\"standard\",\"templates\":{\"album_path\":\"$albumartist/$album ($year)/$track - $title\",\"compilation_path\":\"Compilations/$album/$track - $artist - $title\",\"single_path\":\"$albumartist/$albumartist - $title/$title\",\"playlist_item\":\"$position - $title\",\"video_path\":\"$artist/$title-video\",\"sample_path\":\"$artist/$track - $chop\"},\"settings\":{\"auto_disambiguation\":true,\"collab_artist_mode\":\"all\",\"artistletter_symbol_fallback\":false,\"unicode_substitution\":true,\"colon_replacement\":\"underscore\",\"illegal_character_replacement\":\"lidarr\",\"disc_label\":\"CD\"}}"
+          }
+        ],
+        "settings": {
+          "file_organization": {
+            "colon_replacement": "underscore"
+          }
+        }
+      },
+      "asked": "underscore",
+      "shows": ["file_organization.colon_replacement"]
+    },
+    "#illegal-character-replacement": {
+      "sel": "#illegal-character-replacement",
+      "kind": "select",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "lidarr",
+      "to": "underscore",
+      "saves": {
+        "requests": [
+          {
+            "method": "POST",
+            "url": "/api/settings/path-preview",
+            "body": "{\"scenario\":\"standard\",\"templates\":{\"album_path\":\"$albumartist/$album ($year)/$track - $title\",\"compilation_path\":\"Compilations/$album/$track - $artist - $title\",\"single_path\":\"$albumartist/$albumartist - $title/$title\",\"playlist_item\":\"$position - $title\",\"video_path\":\"$artist/$title-video\",\"sample_path\":\"$artist/$track - $chop\"},\"settings\":{\"auto_disambiguation\":true,\"collab_artist_mode\":\"all\",\"artistletter_symbol_fallback\":false,\"unicode_substitution\":true,\"colon_replacement\":\"smart\",\"illegal_character_replacement\":\"underscore\",\"disc_label\":\"CD\"}}"
+          }
+        ],
+        "settings": {
+          "file_organization": {
+            "illegal_character_replacement": "underscore"
+          }
+        }
+      },
+      "asked": "underscore",
+      "shows": ["file_organization.illegal_character_replacement"]
     },
     "#reorganize-preserve-casing": {
       "sel": "#reorganize-preserve-casing",
@@ -15319,10 +15367,17 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#path-preview-scenarios \"Symbols\"": {
+      "label": "Symbols",
+      "anchor": "path-preview-scenarios",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#stg-library-naming-music \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-library-naming-music",
-      "count": 13,
+      "count": 15,
       "sides": ["music", "video"],
       "scenario": "music"
     },
