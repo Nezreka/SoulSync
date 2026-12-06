@@ -116,3 +116,17 @@ def test_a_failed_copy_keeps_anime_off_and_tries_again(db, monkeypatch):
     monkeypatch.setattr(db, "list_permission_templates", real)
     assert store.anime_rows_live(db) is True
     assert _perms(db, "kids")["anime.access"] is False
+
+
+def test_the_members_own_answer_says_whether_anime_counts(db, monkeypatch):
+    # Profile & account names anime only once the anime rows count (PR 3)
+    kids = _template(db, "kids")
+    pid = db.create_profile(name="kid_c")
+    db.set_profile_permission_layers(pid, int(kids["id"]), "{}")
+    member = db.get_profile(pid)
+    monkeypatch.setattr(store, "anime_side_on", lambda: False)
+    assert store.me_payload(db, member)["anime"] is False
+    monkeypatch.setattr(store, "anime_side_on", lambda: True)
+    out = store.me_payload(db, member)
+    assert out["anime"] is True
+    assert out["effective"]["anime.access"] is False      # kids' tv, copied

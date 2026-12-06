@@ -425,11 +425,15 @@ def profile_payload(db, profile: Mapping[str, Any]) -> Dict[str, Any]:
 
 def me_payload(db, profile: Mapping[str, Any]) -> Dict[str, Any]:
     """GET /api/profiles/me/permissions: the member's own effective map and
-    summary, never the layers or anyone else's."""
+    summary, never the layers or anyone else's. ``anime`` says whether the
+    anime rows count yet (anime_rows_live), so the member's own account names
+    anime only when there is an anime side."""
     eff, source = effective_for(db, profile)
     is_admin = P.is_admin_row(profile)
+    anime = anime_rows_live(db)
     return {"success": True, "profile_id": profile.get("id"), "is_admin": is_admin, "source": source,
-            "effective": eff, "summary": P.summarize(eff, is_admin=is_admin, name="You", anime=anime_rows_live(db))}
+            "anime": anime, "effective": eff,
+            "summary": P.summarize(eff, is_admin=is_admin, name="You", anime=anime)}
 
 
 def _resolve_reset(reset, categories) -> List[str]:

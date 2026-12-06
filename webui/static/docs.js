@@ -60,7 +60,7 @@
     function _docsAllowsOne(need, v) {
         if (need === 'everyone') return true;
         if (typeof need !== 'string' || need === 'admin') return false;
-        const video = () => v.on('movies.access') || v.on('tv.access');
+        const video = () => v.on('movies.access') || v.on('tv.access') || v.on('anime.access');
         if (need === 'video') return video();
         const get = /^([a-z]+)\.get(?:=(ask|download))?$/.exec(need);
         if (get) {

@@ -116,13 +116,20 @@ export function categoriesFor(catalogue: Catalogue, layer: 'P' | 'T') {
   );
 }
 
+/** the catalogue sends the Anime category only while the anime rows count */
+export const animeLive = (catalogue: Catalogue | null | undefined) =>
+  !!catalogue?.categories.some((c) => c.id === 'anime');
+
+/** shows and anime use TV's rating words */
+export const showRated = (row: CatalogueRow) =>
+  row.id.startsWith('tv.') || row.id.startsWith('anime.');
+
 export function qualityFor(row: CatalogueRow, quality: QualityOptions | null): QualityOption[] {
   if (!quality || !row.media) return [];
-  return row.media === 'music'
-    ? quality.music
-    : row.media === 'movie'
-      ? quality.movies
-      : quality.tv;
+  if (row.media === 'music') return quality.music;
+  if (row.media === 'movie') return quality.movies;
+  if (row.media === 'anime') return quality.anime ?? quality.tv;
+  return quality.tv;
 }
 
 // ── values in words ──
@@ -169,7 +176,7 @@ export function valueText(
     case 'mode':
       return modeLabel(row, str(value), layer);
     case 'rating':
-      return ratingLabel(value, row.id.startsWith('games.') ? 'games' : row.id.startsWith('tv.'));
+      return ratingLabel(value, row.id.startsWith('games.') ? 'games' : showRated(row));
     case 'count':
       return countText(value);
     case 'set':
@@ -296,14 +303,26 @@ export interface PersonCells {
   music: Cell;
   movies: Cell;
   tv: Cell;
+  /** only while the anime rows count */
+  anime?: Cell;
   books: Cell;
   requests: Cell;
 }
 
-/** music, movies and TV each have their own request limit */
-export type LimitKind = 'music' | 'movies' | 'tv';
-const LIMIT_LABEL: Record<LimitKind, string> = { music: 'Music', movies: 'Movies', tv: 'TV' };
-const LIMIT_NOUN: Record<LimitKind, string> = { music: 'music', movies: 'movie', tv: 'TV' };
+/** music, movies, TV and anime each have their own request limit */
+export type LimitKind = 'music' | 'movies' | 'tv' | 'anime';
+const LIMIT_LABEL: Record<LimitKind, string> = {
+  music: 'Music',
+  movies: 'Movies',
+  tv: 'TV',
+  anime: 'Anime',
+};
+const LIMIT_NOUN: Record<LimitKind, string> = {
+  music: 'music',
+  movies: 'movie',
+  tv: 'TV',
+  anime: 'anime',
+};
 
 /** a kind's limit from a map; an older map's one requests.limit reads for every kind */
 export function limitOf(eff: PermMap, kind: LimitKind): { n: number; days: number } | null {
@@ -317,6 +336,8 @@ export function personCells(
   eff: PermMap,
   quality: QualityOptions | null,
   asks: AsksByKind | null = null,
+  /** there is an anime library and its rows count (animeLive) */
+  anime = false,
 ): PersonCells {
   const q = quality ?? { music: [], movies: [], tv: [] };
   const sub = (...bits: Array<string | null | false | undefined>) =>
@@ -352,6 +373,20 @@ export function personCells(
         ),
       }
     : off;
+  const animeRating = eff['anime.max_rating'] === 'follow' ? movieRating : eff['anime.max_rating'];
+  const animeCell: Cell | undefined = !anime
+    ? undefined
+    : eff['anime.access']
+      ? {
+          ...modeCell(eff['anime.get'], 'Watches'),
+          sub: sub(
+            qualityNames(eff['anime.quality'], q.anime ?? q.tv),
+            typeof animeRating === 'string' &&
+              animeRating !== 'any' &&
+              ratingLabel(animeRating, true),
+          ),
+        }
+      : off;
   const books: Cell = eff['books.access']
     ? modeCell(eff['books.get'], 'Listens')
     : eff['podcasts.access']
@@ -363,8 +398,9 @@ export function personCells(
     music: !!eff['music.access'] && eff['music.get'] === 'ask',
     movies: !!eff['movies.access'] && eff['movies.get'] === 'ask',
     tv: !!eff['tv.access'] && eff['tv.get'] === 'ask',
+    anime: anime && !!eff['anime.access'] && eff['anime.get'] === 'ask',
   };
-  const limits = (['music', 'movies', 'tv'] as const)
+  const limits = (['music', 'movies', 'tv', 'anime'] as const)
     .filter((k) => on[k])
     .map((k) => ({ kind: k, limit: limitOf(eff, k) }))
     .filter((x): x is { kind: LimitKind; limit: { n: number; days: number } } => !!x.limit);
@@ -399,7 +435,9 @@ export function personCells(
       sub: sameDays ? `asks ${periodWords(limits[0].limit.days)}` : undefined,
     };
   }
-  return { music, movies, tv, books, requests };
+  return animeCell
+    ? { music, movies, tv, anime: animeCell, books, requests }
+    : { music, movies, tv, books, requests };
 }
 
 export interface PersonRow {

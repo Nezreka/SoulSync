@@ -39,6 +39,15 @@ const GAME_RATING_LABELS: Record<string, string> = {
   R: 'M',
   any: 'Any',
 };
+/** the ratings that can follow movies (core.permissions.FOLLOW_ROWS) */
+export const FOLLOW_ROWS = ['tv.max_rating', 'games.max_rating', 'anime.max_rating'];
+/** shows and anime use TV's rating words (games have their own) */
+export const showRated = (row: CatalogueRow) =>
+  row.id.startsWith('tv.') || row.id.startsWith('anime.');
+
+/** the anime rows count: the catalogue sends them only while there is an
+ *  anime library and they have taken TV's values once */
+export const animeLive = (model: Model) => model.rowsById.has('anime.access');
 
 /** the draft: what the admin has picked so far */
 export interface Draft {
@@ -199,18 +208,17 @@ export function resolve(model: Model, draft: Draft): Resolved {
   }
   const eff: PermMap = {};
   for (const r of model.stored) {
-    if (r.kind === 'choice' || r.id === 'tv.max_rating' || r.id === 'games.max_rating') continue;
+    if (r.kind === 'choice' || FOLLOW_ROWS.includes(r.id)) continue;
     eff[r.id] = clamp(r, raw[r.id], model.policy[r.id]);
   }
-  for (const followId of ['tv.max_rating', 'games.max_rating'] as const) {
-    const fRow = model.rowsById.get(followId);
-    if (fRow) {
-      let fCeiling = model.policy[followId];
-      if (fCeiling === FOLLOW) fCeiling = model.policy['movies.max_rating'];
-      let fRaw = raw[followId];
-      if (fRaw === FOLLOW) fRaw = eff['movies.max_rating'];
-      eff[followId] = clamp(fRow, fRaw, fCeiling);
-    }
+  for (const id of FOLLOW_ROWS) {
+    const row = model.rowsById.get(id);
+    if (!row) continue;
+    let ceiling = model.policy[id];
+    if (ceiling === FOLLOW) ceiling = model.policy['movies.max_rating'];
+    let want = raw[id];
+    if (want === FOLLOW) want = eff['movies.max_rating'];
+    eff[id] = clamp(row, want, ceiling);
   }
   for (const r of model.stored) {
     if (r.kind !== 'choice') continue;
@@ -357,13 +365,14 @@ export function ratingWord(row: CatalogueRow, v: Value, movies?: Value): string 
   if (v === FOLLOW)
     return `Same as movies${movies ? ` (${labels[str(movies)] ?? str(movies)})` : ''}`;
   if (v === 'any') return 'Any';
-  if (row.id.startsWith('tv.') || row.id.startsWith('games.')) return labels[str(v)] ?? str(v);
+  if (showRated(row) || row.id.startsWith('games.')) return labels[str(v)] ?? str(v);
   return str(v);
 }
 
 export function qualityOptionsFor(model: Model, media: string | null): QualityOption[] {
   if (media === 'movie') return model.quality.movies;
   if (media === 'tv') return model.quality.tv;
+  if (media === 'anime') return model.quality.anime ?? model.quality.tv;
   if (media === 'music') return model.quality.music;
   return [];
 }
@@ -466,7 +475,7 @@ export function softLabel(label: string): string {
 
 /** what the picked mode means, in the row's own words */
 export function modeHelp(row: CatalogueRow, v: Value): string {
-  const verb = row.id.startsWith('movies.') || row.id.startsWith('tv.') ? 'watch' : 'listen to';
+  const verb = row.id.startsWith('movies.') || showRated(row) ? 'watch' : 'listen to';
   const podcast = row.id.startsWith('podcasts.');
   if (v === 'download') {
     const tail = row.id.startsWith('books.') || podcast ? '' : ' Never counts toward their limit.';
@@ -477,7 +486,7 @@ export function modeHelp(row: CatalogueRow, v: Value): string {
   if (v === 'ask') {
     if (podcast)
       return "Require approval: they ask for episodes, and each one lands in your Requests. New episodes don't download on their own.";
-    return `Require approval: what they pick lands in your Requests.${row.id === 'tv.get' ? ' A season or a whole series is one request.' : ''}`;
+    return `Require approval: what they pick lands in your Requests.${row.id === 'tv.get' || row.id === 'anime.get' ? ' A season or a whole series is one request.' : ''}`;
   }
   if (podcast) return 'Follow only: they see new episodes, nothing downloads for them.';
   return `Requests off: they ${verb} what's here, nothing new comes in.`;

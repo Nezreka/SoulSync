@@ -497,7 +497,7 @@ The **Library** page shows the same library three ways. Pick one with the switch
 
 **Anime.** Once the anime folder is set (Settings > Library > Folders (Video)), the library has an **Anime** tab beside Movies and Shows, with its own count, needs, columns and saved views. A show is on it when its files sit in the Anime or Anime 4K library; a show with no files yet is on it when it is anime by type (set by hand, or its server library is marked anime). **Shows** lists the rest, so every show is on exactly one tab. An anime title is still a show everywhere else: its page, bulk actions, watchlist and wishlist work as they do for any show. With no anime folder there is no Anime tab and Shows lists every show.
 
-For a profile that is not an admin the page stays a plain poster wall, with the same Anime tab. Until anime has access settings of its own it follows TV's: a profile without TV access sees no anime, and the TV rating limit holds back anime over it.
+For a profile that is not an admin the page stays a plain poster wall, with the same Anime tab. Anime has its own switch, requests and rating limit under Settings > People, after TV shows. They start as a copy of TV's the first time the anime folder is set, and after that they stand on their own: a profile with anime off sees no Anime tab, a profile with only anime on still gets the video side, and the anime rating limit holds back anime over it whatever TV's limit is.
 `
         },
         {
