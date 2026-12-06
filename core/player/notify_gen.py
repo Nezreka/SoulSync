@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import re
 import time
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set
 
@@ -411,6 +412,16 @@ def _ep_label(e: Dict[str, Any]) -> str:
     return f"S{int(e.get('season_number') or 0)} E{int(e.get('episode_number') or 0)}"
 
 
+_LABEL = re.compile(r"S(\d+) E(\d+)")
+
+
+def _episode_order(label: str) -> tuple:
+    """"S2 E20" -> (2, 20): the day's list reads in episode order, however
+    the runs that found them were spread"""
+    m = _LABEL.fullmatch(label)
+    return (int(m.group(1)), int(m.group(2))) if m else (1 << 30, 0)
+
+
 def _earlier(ctx: Ctx, pid: int, group_key: str) -> Dict[int, str]:
     """the episodes an earlier note today already named: {id: label}"""
     with ctx.pdb._get_connection() as conn:
@@ -472,7 +483,8 @@ def _episodes_arrived(ctx: Ctx, eps: List[Dict[str, Any]], out: Dict[str, int]) 
             key = f"new_episode:{sid}:{N.local_day(prefs, ctx.now)}"
             named = _earlier(ctx, pid, key)
             named.update({e["id"]: _ep_label(e) for e in new})
-            ids, labels = list(named), list(named.values())
+            ordered = sorted(named.items(), key=lambda kv: _episode_order(kv[1]))
+            ids, labels = [i for i, _ in ordered], [lab for _, lab in ordered]
             if len(ids) == 1:
                 e = new[0]
                 title = f"New episode of {name}"

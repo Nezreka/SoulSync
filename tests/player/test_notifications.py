@@ -221,6 +221,23 @@ def test_new_episodes_batch_per_show_per_day_for_watchers_only(db, vdb):
     assert len(notes(db, 2)) == 2
 
 
+def test_the_days_episode_list_reads_in_episode_order(db, vdb):
+    """a run finds S2 E20, a later one S2 E17 and S1 E4: the note read
+    "S2 E20, S3 E7, S2 E19, S2 E17" in arrival order"""
+    vdb.episode(40, show=8, season=1, number=1)
+    prime(db, vdb)
+    watched(db, 2, 40, 8, NOON - DAY)
+    vdb.episode(41, 8, 2, 20)
+    vdb.episode(42, 8, 3, 7)
+    G.run(ctx(db, vdb))
+    vdb.episode(43, 8, 2, 17)
+    vdb.episode(44, 8, 1, 4)
+    G.run(ctx(db, vdb, now=NOON + 900))
+    got = notes(db, 2)
+    assert len(got) == 1
+    assert got[0]["body"] == "S1 E4, S2 E17, S2 E20, S3 E7"
+
+
 def test_an_upgrade_of_an_old_episode_is_not_news(db, vdb):
     prime(db, vdb)
     watched(db, 2, 20, 6, NOON - DAY)
