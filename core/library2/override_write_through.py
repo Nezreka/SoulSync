@@ -253,6 +253,35 @@ def _artist_membership_exprs(conn: Any) -> Tuple[str, List[int], str, List[int],
     return track_expr, [0] * track_param_count, album_expr, [0] * album_param_count, has_albums
 
 
+def _artist_candidates(conn: Any) -> Tuple[str, str, int]:
+    """(cte, from, params) narrowing an artist's write-through to that artist's
+    tracks through the indexes, on the real lib2 schema; ("", "", 0) elsewhere.
+    without it the membership check ran over every file in the library: 2-8 s
+    for one artist on a 358k-track library, about 5 ms with it. the rows are
+    the same (the cte is exactly the union the membership check can match)."""
+    a_cols = _table_columns(conn, "lib2_albums")
+    if not (
+        _table_exists(conn, "lib2_track_artists")
+        and _table_exists(conn, "lib2_album_artists")
+        and "primary_artist_id" in a_cols
+    ):
+        return "", "lib2_track_files tf JOIN lib2_tracks t ON t.id = tf.track_id", 0
+    cte = (
+        "WITH cand(id) AS ("
+        "SELECT track_id FROM lib2_track_artists WHERE artist_id = ? "
+        "UNION SELECT t2.id FROM lib2_albums a2 JOIN lib2_tracks t2 ON t2.album_id = a2.id "
+        "WHERE a2.primary_artist_id = ? "
+        "UNION SELECT t3.id FROM lib2_album_artists laa3 JOIN lib2_tracks t3 "
+        "ON t3.album_id = laa3.album_id WHERE laa3.artist_id = ?) "
+    )
+    # cross join fixes the order (sqlite never reorders one): the artist's
+    # candidates first, then their tracks and files, so it can't pick a scan
+    return cte, (
+        "cand CROSS JOIN lib2_tracks t ON t.id = cand.id "
+        "JOIN lib2_track_files tf ON tf.track_id = t.id"
+    ), 3
+
+
 def _resolve_entity_files(
     conn: Any,
     entity_type: str,
@@ -287,16 +316,16 @@ def _resolve_entity_files(
         album_join = "LEFT JOIN lib2_albums a ON a.id = t.album_id" if has_albums else ""
         params = [aid] * (len(t_slots) + len(a_slots))
         if params:
+            cte, from_sql, cand_n = _artist_candidates(conn)
             rows = conn.execute(
                 f"""
-                SELECT tf.track_id, tf.path
-                FROM lib2_track_files tf
-                JOIN lib2_tracks t ON t.id = tf.track_id
+                {cte}SELECT tf.track_id, tf.path
+                FROM {from_sql}
                 {album_join}
                 WHERE ({track_expr} OR {album_expr}) AND tf.path IS NOT NULL
                 ORDER BY t.id ASC
                 """,
-                params,
+                [aid] * cand_n + params,
             ).fetchall()
 
     resolved: List[Tuple[int, str]] = []
@@ -358,18 +387,18 @@ def _resolve_artist_file_specs(
     # SELECT computes (is_track_artist, is_album_artist) cleanly for both schemas.
     select_params = [aid] * len(t_slots) + [aid] * len(a_slots)
     where_params = [aid] * len(t_slots) + [aid] * len(a_slots)
+    cte, from_sql, cand_n = _artist_candidates(conn)
     rows = conn.execute(
         f"""
-        SELECT tf.track_id, tf.path,
+        {cte}SELECT tf.track_id, tf.path,
                CASE WHEN {track_expr} THEN 1 ELSE 0 END AS is_track_artist,
                CASE WHEN {album_expr} THEN 1 ELSE 0 END AS is_album_artist
-        FROM lib2_track_files tf
-        JOIN lib2_tracks t ON t.id = tf.track_id
+        FROM {from_sql}
         {album_join}
         WHERE ({track_expr} OR {album_expr}) AND tf.path IS NOT NULL
         ORDER BY t.id ASC
         """,
-        select_params + where_params,
+        [aid] * cand_n + select_params + where_params,
     ).fetchall()
 
     from core.metadata import tagfields as TF

@@ -418,3 +418,23 @@ def test_phase12_missing_artist_art_scan_and_fix_on_real_schema(tmp_path, monkey
     assert verify.execute("SELECT image_url FROM lib2_artists WHERE id = 1").fetchone()[0] == "https://cdn.example/nujabes.jpg"
     assert verify.execute("SELECT image_url FROM lib2_artists WHERE id = 2").fetchone()[0] is None
     verify.close()
+
+
+def test_artist_write_through_reaches_files_through_the_indexes(tmp_path):
+    """an artist rename scanned every file in the library to find one artist's:
+    2-8 s on a 358k-track library. on the real schema it goes through the
+    credit and album indexes, never a scan of lib2_track_files."""
+    import core.library2.override_write_through as W
+
+    conn = _create_real_lib2_db(tmp_path / "plan.db")
+    cte, from_sql, n = W._artist_candidates(conn)
+    assert n == 3 and from_sql.startswith("cand CROSS JOIN")
+    te, ts, ae, as_, has_albums = W._artist_membership_exprs(conn)
+    plan = conn.execute(
+        f"EXPLAIN QUERY PLAN {cte}SELECT tf.track_id FROM {from_sql} "
+        f"LEFT JOIN lib2_albums a ON a.id = t.album_id "
+        f"WHERE ({te} OR {ae}) AND tf.path IS NOT NULL",
+        [7] * (n + len(ts) + len(as_)),
+    ).fetchall()
+    details = " | ".join(str(r[-1]) for r in plan)
+    assert "SCAN tf" not in details, details
