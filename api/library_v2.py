@@ -3207,6 +3207,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                         dry_run=False,
                         resolve_path=resolve_lib2_path,
                         should_yield=governor_should_yield,
+                        wait_on_yield=True,
                     )
                     bg_conn.commit()
             finally:

@@ -37,7 +37,7 @@ def perfect_db(tmp_path, monkeypatch):
         CREATE TABLE lib2_track_files (id INTEGER PRIMARY KEY, track_id INTEGER, path TEXT, tags_json TEXT);
         CREATE TABLE lib2_track_analysis (track_id INTEGER PRIMARY KEY, bpm REAL, camelot_key TEXT);
         CREATE TABLE repair_findings (
-            id INTEGER PRIMARY KEY, job_id TEXT, entity_type TEXT, entity_id INTEGER, status TEXT
+            id INTEGER PRIMARY KEY, job_id TEXT, entity_type TEXT, entity_id TEXT, status TEXT
         );
     """)
     conn.commit()
@@ -61,12 +61,12 @@ def test_library_and_album_tag_health_scores_and_badges(perfect_db):
     }
     perfect_db.execute("INSERT INTO lib2_track_files VALUES (1, 1, '/a.flac', ?)", (json.dumps(full_tags),))
 
-    # Album 2: bare tags + open findings ("incomplete" badge)
+    # Album 2: bare tags + pending findings matching RepairWorker shape ("incomplete" badge)
     perfect_db.execute("INSERT INTO lib2_albums VALUES (2, 1, 'Homework', NULL, NULL, NULL, NULL, NULL)")
     perfect_db.execute("INSERT INTO lib2_tracks VALUES (2, 2, 1, 'Da Funk', NULL, NULL, NULL, NULL, NULL, 0)")
     perfect_db.execute("INSERT INTO lib2_track_files VALUES (2, 2, '/b.flac', ?)", (json.dumps({"title": "Da Funk"}),))
-    perfect_db.execute("INSERT INTO repair_findings VALUES (1, 'missing_cover_art', 'album', 2, 'open')")
-    perfect_db.execute("INSERT INTO repair_findings VALUES (2, 'missing_lyrics', 'album', 2, 'open')")
+    perfect_db.execute("INSERT INTO repair_findings VALUES (1, 'missing_cover_art', 'album', 'lib2:2', 'pending')")
+    perfect_db.execute("INSERT INTO repair_findings VALUES (2, 'missing_lyrics', 'album', 'lib2:2', 'pending')")
     perfect_db.commit()
 
     badges = THL.albums_tag_health_batch(perfect_db, [1, 2])

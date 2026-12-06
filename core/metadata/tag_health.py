@@ -40,6 +40,7 @@ def _db_cache_key(conn: Any) -> str:
 # Repair job IDs that represent tag/art/metadata health issues, mapped to
 # (category_key, plain_label, weight_per_item, fix_action).
 TAG_HEALTH_JOBS: Dict[str, tuple] = {
+    "library_retag": ("out_of_sync_tags", "files out of sync with library tags", 2.0, "retag_files"),
     "missing_cover_art": ("missing_cover_art", "missing cover art", 3.0, "fill_cover_art"),
     "missing_lyrics": ("missing_lyrics", "missing lyrics", 1.5, "fill_lyrics"),
     "album_tag_consistency": ("inconsistent_album_tags", "inconsistent album tags", 2.5, "fix_album_consistency"),
@@ -52,6 +53,31 @@ TAG_HEALTH_JOBS: Dict[str, tuple] = {
     "track_number_repair": ("missing_track_numbers", "missing track numbers", 2.0, "repair_track_numbers"),
     "untagged_downloads": ("untagged_files", "untagged files", 4.0, "tag_untagged_files"),
 }
+
+# Track-scoped repair jobs normalize against total_tracks instead of total_albums
+# so a large track count does not skew album-level normalization.
+_TRACK_SCOPED_JOBS = frozenset({
+    "library_retag",
+    "missing_lyrics",
+    "metadata_gap_filler",
+    "replaygain_filler",
+    "bpm_backfill",
+    "track_number_repair",
+    "untagged_downloads",
+})
+
+
+def _parse_entity_id(raw: Any) -> int | None:
+    """Parse repair_findings.entity_id values like 'lib2:42', '42', or 42."""
+    if raw is None:
+        return None
+    s = str(raw).strip()
+    if s.startswith("lib2:"):
+        s = s[5:]
+    try:
+        return int(s)
+    except (TypeError, ValueError):
+        return None
 
 # Per-track embedded tag checks used for live album badges (weights sum to 100).
 _ALBUM_CHECK_WEIGHTS = {
@@ -148,18 +174,20 @@ def albums_tag_health_batch(conn: Any, album_ids: Sequence[int]) -> Dict[int, Di
         album_covers[int(row[0])] = bool(row[1])
 
     tracks_by_album: Dict[int, List[Dict[str, bool]]] = {aid: [] for aid in ids}
+    track_to_album: Dict[int, int] = {}
     if _table_exists(conn, "lib2_tracks") and _table_exists(conn, "lib2_track_files"):
         rows = conn.execute(
             f"""
-            SELECT t.album_id, tf.tags_json
+            SELECT t.id, t.album_id, tf.tags_json
             FROM lib2_tracks t
             LEFT JOIN lib2_track_files tf ON tf.track_id = t.id
             WHERE t.album_id IN ({placeholders})
             """,
             ids,
         ).fetchall()
-        for aid, tags_raw in rows:
+        for tid, aid, tags_raw in rows:
             aid_int = int(aid)
+            track_to_album[int(tid)] = aid_int
             tags = _parse_tags_json(tags_raw)
             has_cov = album_covers.get(aid_int, False) or bool(tags.get("has_picture"))
             tracks_by_album.setdefault(aid_int, []).append(_track_health_flags(tags, has_cover=has_cov))
@@ -169,16 +197,42 @@ def albums_tag_health_batch(conn: Any, album_ids: Sequence[int]) -> Dict[int, Di
         job_keys = tuple(TAG_HEALTH_JOBS.keys())
         job_ph = ",".join("?" for _ in job_keys)
         try:
-            frows = conn.execute(
-                f"""
-                SELECT entity_id, job_id FROM repair_findings
-                WHERE status = 'open' AND entity_type = 'album'
-                  AND entity_id IN ({placeholders}) AND job_id IN ({job_ph})
-                """,
-                (*ids, *job_keys),
-            ).fetchall()
-            for eid, jid in frows:
-                findings_by_album.setdefault(int(eid), []).append(str(jid))
+            # RepairWorker stores entity_id as TEXT like 'lib2:42' (and older/test rows may store '42').
+            album_eids = [val for aid in ids for val in (f"lib2:{aid}", str(aid))]
+            for i in range(0, len(album_eids), 400):
+                chunk = album_eids[i:i + 400]
+                eid_ph = ",".join("?" for _ in chunk)
+                frows = conn.execute(
+                    f"""
+                    SELECT entity_id, job_id FROM repair_findings
+                    WHERE status = 'pending' AND entity_type = 'album'
+                      AND entity_id IN ({eid_ph}) AND job_id IN ({job_ph})
+                    """,
+                    (*chunk, *job_keys),
+                ).fetchall()
+                for eid, jid in frows:
+                    parsed = _parse_entity_id(eid)
+                    if parsed is not None and parsed in findings_by_album:
+                        findings_by_album[parsed].append(str(jid))
+
+            if track_to_album:
+                track_eids = [val for tid in track_to_album for val in (f"lib2:{tid}", str(tid))]
+                for i in range(0, len(track_eids), 400):
+                    chunk = track_eids[i:i + 400]
+                    eid_ph = ",".join("?" for _ in chunk)
+                    trows = conn.execute(
+                        f"""
+                        SELECT entity_id, job_id FROM repair_findings
+                        WHERE status = 'pending' AND entity_type = 'track'
+                          AND entity_id IN ({eid_ph}) AND job_id IN ({job_ph})
+                        """,
+                        (*chunk, *job_keys),
+                    ).fetchall()
+                    for eid, jid in trows:
+                        tid_parsed = _parse_entity_id(eid)
+                        aid_mapped = track_to_album.get(tid_parsed) if tid_parsed is not None else None
+                        if aid_mapped is not None and aid_mapped in findings_by_album:
+                            findings_by_album[aid_mapped].append(str(jid))
         except Exception as exc:  # noqa: BLE001
             logger.debug("repair_findings lookup skipped: %s", exc)
 
@@ -261,7 +315,7 @@ def library_tag_health(conn: Any, *, use_cache: bool = True) -> Dict[str, Any]:
         try:
             rows = conn.execute(
                 f"SELECT job_id, COUNT(*) FROM repair_findings "
-                f"WHERE status = 'open' AND job_id IN ({ph}) GROUP BY job_id",
+                f"WHERE status = 'pending' AND job_id IN ({ph}) GROUP BY job_id",
                 job_keys,
             ).fetchall()
             counts = {str(r[0]): int(r[1]) for r in rows}
@@ -269,7 +323,8 @@ def library_tag_health(conn: Any, *, use_cache: bool = True) -> Dict[str, Any]:
             logger.debug("library_tag_health findings query skipped: %s", exc)
             counts = {}
 
-        denom = max(total_albums, 1)
+        album_denom = max(total_albums, 1)
+        track_denom = max(total_tracks, album_denom)
         for job_id, (cat_key, label, weight, fix_action) in TAG_HEALTH_JOBS.items():
             cnt = counts.get(job_id, 0)
             if cnt <= 0:
@@ -281,8 +336,9 @@ def library_tag_health(conn: Any, *, use_cache: bool = True) -> Dict[str, Any]:
                 "count": cnt,
                 "fix_action": fix_action,
             })
+            denom = track_denom if job_id in _TRACK_SCOPED_JOBS else album_denom
             # Normalized impact capped per category so one large backlog doesn't zero out everything.
-            penalty += min(25.0, (cnt / denom) * 20.0 * weight)
+            penalty += min(25.0, (cnt / denom) * 30.0 * weight)
 
     categories.sort(key=lambda c: c["count"], reverse=True)
     score = int(round(max(0.0, min(100.0, 100.0 - penalty))))
@@ -307,6 +363,7 @@ def library_tag_health(conn: Any, *, use_cache: bool = True) -> Dict[str, Any]:
 
 __all__ = [
     "TAG_HEALTH_JOBS",
+    "invalidate_tag_health_cache",
     "score_to_grade",
     "score_to_badge",
     "album_tag_health",

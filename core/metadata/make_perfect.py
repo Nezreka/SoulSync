@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -110,20 +111,106 @@ def _table_columns(conn: Any, table: str) -> set:
         return set()
 
 
+def _scope_filter_sql(
+    conn: Any,
+    scope: str,
+    entity_id: Optional[int],
+    *,
+    after_track_id: int,
+    t_cols: set,
+    a_cols: set,
+    tf_cols: set,
+) -> Tuple[str, List[Any]]:
+    """Build WHERE clause and params matching both the production lib2 schema
+    (``lib2_albums.primary_artist_id`` + ``lib2_track_artists``) and simplified
+    schemas with ``artist_id``."""
+    where_clauses = ["t.id > ?", "tf.path IS NOT NULL", "tf.path <> ''"]
+    params: List[Any] = [int(after_track_id)]
+    if "file_state" in tf_cols:
+        where_clauses.append(
+            "COALESCE(tf.file_state, 'active') NOT IN ('missing_confirmed', 'deleted')"
+        )
+    if scope == "track":
+        where_clauses.append("t.id = ?")
+        params.append(int(entity_id))
+    elif scope == "album":
+        where_clauses.append("t.album_id = ?")
+        params.append(int(entity_id))
+    elif scope == "artist":
+        eid = int(entity_id)
+        artist_checks: List[str] = []
+        if "artist_id" in t_cols:
+            artist_checks.append("t.artist_id = ?")
+            params.append(eid)
+        album_artist_col = (
+            "primary_artist_id"
+            if "primary_artist_id" in a_cols
+            else ("artist_id" if "artist_id" in a_cols else None)
+        )
+        if album_artist_col:
+            artist_checks.append(f"a.{album_artist_col} = ?")
+            params.append(eid)
+        if _table_columns(conn, "lib2_track_artists"):
+            artist_checks.append(
+                "EXISTS (SELECT 1 FROM lib2_track_artists lta "
+                "WHERE lta.track_id = t.id AND lta.artist_id = ?)"
+            )
+            params.append(eid)
+        if _table_columns(conn, "lib2_album_artists"):
+            artist_checks.append(
+                "EXISTS (SELECT 1 FROM lib2_album_artists laa "
+                "WHERE laa.album_id = t.album_id AND laa.artist_id = ?)"
+            )
+            params.append(eid)
+        if artist_checks:
+            where_clauses.append("(" + " OR ".join(artist_checks) + ")")
+        else:
+            where_clauses.append("1 = 0")
+    return " AND ".join(where_clauses), params
+
+
+def _count_target_tracks(
+    conn: Any,
+    scope: str,
+    entity_id: Optional[int],
+    *,
+    after_track_id: int = 0,
+) -> int:
+    t_cols = _table_columns(conn, "lib2_tracks")
+    a_cols = _table_columns(conn, "lib2_albums")
+    tf_cols = _table_columns(conn, "lib2_track_files")
+    where_sql, params = _scope_filter_sql(
+        conn, scope, entity_id,
+        after_track_id=after_track_id,
+        t_cols=t_cols, a_cols=a_cols, tf_cols=tf_cols,
+    )
+    album_join = "LEFT JOIN lib2_albums a ON a.id = t.album_id" if scope == "artist" and a_cols else ""
+    row = conn.execute(
+        f"SELECT COUNT(*) FROM lib2_tracks t "
+        f"JOIN lib2_track_files tf ON tf.track_id = t.id "
+        f"{album_join} WHERE {where_sql}",
+        params,
+    ).fetchone()
+    return int(row[0] or 0) if row else 0
+
+
 def _select_target_tracks(
     conn: Any,
     scope: str,
     entity_id: Optional[int],
     *,
     after_track_id: int = 0,
+    limit: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
     """Fetch target tracks and their file paths + analysis BPM/key, ordered by track id
-    for deterministic resumability."""
+    for deterministic resumability. Pass ``limit`` to avoid loading the whole library."""
     t_cols = _table_columns(conn, "lib2_tracks")
     a_cols = _table_columns(conn, "lib2_albums")
     ar_cols = _table_columns(conn, "lib2_artists")
+    tf_cols = _table_columns(conn, "lib2_track_files")
     ta_cols = _table_columns(conn, "lib2_track_analysis")
     has_analysis = bool(ta_cols)
+    has_track_artists = bool(_table_columns(conn, "lib2_track_artists"))
 
     def col(alias: str, cols: set, name: str, default: str = "NULL") -> str:
         return f"{alias}.{name}" if name in cols else default
@@ -139,17 +226,41 @@ def _select_target_tracks(
     else:
         analysis_key = "NULL"
 
-    where_clauses = ["t.id > ?"]
-    params: List[Any] = [int(after_track_id)]
-    if scope == "track":
-        where_clauses.append("t.id = ?")
-        params.append(int(entity_id))
-    elif scope == "album":
-        where_clauses.append("t.album_id = ?")
-        params.append(int(entity_id))
-    elif scope == "artist":
-        where_clauses.append("(t.artist_id = ? OR a.artist_id = ?)")
-        params.extend([int(entity_id), int(entity_id)])
+    album_artist_col = (
+        "primary_artist_id"
+        if "primary_artist_id" in a_cols
+        else ("artist_id" if "artist_id" in a_cols else None)
+    )
+    if "artist_id" in t_cols and album_artist_col:
+        artist_id_expr = f"COALESCE(t.artist_id, a.{album_artist_col})"
+    elif has_track_artists and album_artist_col:
+        artist_id_expr = (
+            "(SELECT lta.artist_id FROM lib2_track_artists lta "
+            "WHERE lta.track_id = t.id ORDER BY lta.position ASC LIMIT 1)"
+        )
+        artist_id_expr = f"COALESCE({artist_id_expr}, a.{album_artist_col})"
+    elif album_artist_col:
+        artist_id_expr = f"a.{album_artist_col}"
+    elif "artist_id" in t_cols:
+        artist_id_expr = "t.artist_id"
+    else:
+        artist_id_expr = "NULL"
+
+    artist_name_expr = (
+        f"COALESCE(NULLIF(t.track_artist, ''), {col('ar', ar_cols, 'name')})"
+        if "track_artist" in t_cols
+        else col("ar", ar_cols, "name")
+    )
+
+    where_sql, params = _scope_filter_sql(
+        conn, scope, entity_id,
+        after_track_id=after_track_id,
+        t_cols=t_cols, a_cols=a_cols, tf_cols=tf_cols,
+    )
+    limit_sql = ""
+    if limit is not None and int(limit) > 0:
+        limit_sql = "LIMIT ?"
+        params.append(int(limit))
 
     sql = f"""
         SELECT
@@ -166,7 +277,7 @@ def _select_target_tracks(
             {col('a', a_cols, 'year')},
             {col('a', a_cols, 'label')},
             {col('a', a_cols, 'musicbrainz_id')},
-            {col('ar', ar_cols, 'name')},
+            {artist_name_expr},
             {col('ar', ar_cols, 'musicbrainz_id')},
             tf.path,
             {analysis_bpm},
@@ -174,10 +285,11 @@ def _select_target_tracks(
         FROM lib2_tracks t
         JOIN lib2_track_files tf ON tf.track_id = t.id
         LEFT JOIN lib2_albums a ON a.id = t.album_id
-        LEFT JOIN lib2_artists ar ON ar.id = COALESCE(t.artist_id, a.artist_id)
+        LEFT JOIN lib2_artists ar ON ar.id = {artist_id_expr}
         {analysis_join}
-        WHERE {' AND '.join(where_clauses)}
+        WHERE {where_sql}
         ORDER BY t.id ASC
+        {limit_sql}
     """
     rows = conn.execute(sql, params).fetchall()
     out: List[Dict[str, Any]] = []
@@ -240,14 +352,21 @@ def run_make_it_perfect(
     cover_provider: Optional[Callable[[Dict[str, Any]], Optional[Tuple[bytes, str]]]] = None,
     lyrics_provider: Optional[Callable[[Dict[str, Any]], Optional[str]]] = None,
     should_yield: Optional[Callable[[], bool]] = None,
+    wait_on_yield: bool = False,
+    yield_poll_seconds: float = 2.0,
+    chunk_size: int = 50,
+    cancel_event: Optional[threading.Event] = None,
 ) -> Dict[str, Any]:
     """Run (or resume) 'Make it perfect' for a track, album, artist, or the whole library.
 
-    - ``dry_run=True`` returns side-by-side diffs without writing any files.
+    - ``dry_run=True`` returns paged side-by-side diffs without writing any files.
     - ``run_id`` resumes a previously paused run from its saved ``last_track_id``.
     - ``should_yield()`` is checked between tracks so background runs pause cleanly
-      when the governor yields to playback.
+      when the governor yields to playback. When ``wait_on_yield=True``, the run
+      commits its checkpoint as ``paused``, waits for the governor to clear, marks
+      itself ``running`` again, and finishes all remaining tracks under one batch.
     """
+    from core.metadata import tag_health as THL
     from core.metadata import tag_history as TH
 
     scope = str(scope or "").strip().lower()
@@ -282,14 +401,18 @@ def run_make_it_perfect(
     else:
         run_id = uuid.uuid4().hex
 
-    targets = _select_target_tracks(conn, scope, entity_id, after_track_id=cursor_track_id)
-    total_tracks = prior_processed + len(targets)
-
     if dry_run:
+        total_remaining = _count_target_tracks(
+            conn, scope, entity_id, after_track_id=cursor_track_id
+        )
+        fetch_limit = (int(preview_limit) + 1) if (preview_limit is not None and preview_limit > 0) else None
+        rows = _select_target_tracks(
+            conn, scope, entity_id, after_track_id=cursor_track_id, limit=fetch_limit
+        )
         has_more = False
-        page_targets = targets
-        if preview_limit is not None and preview_limit > 0 and len(targets) > preview_limit:
-            page_targets = targets[:preview_limit]
+        page_targets = rows
+        if preview_limit is not None and preview_limit > 0 and len(rows) > preview_limit:
+            page_targets = rows[:preview_limit]
             has_more = True
         specs = []
         last_seen_id = cursor_track_id
@@ -316,13 +439,16 @@ def run_make_it_perfect(
             "dry_run": True,
             "scope": scope,
             "entity_id": entity_id,
-            "total_tracks": len(targets),
+            "total_tracks": total_remaining,
             "returned_tracks": len(specs),
             "has_more": has_more,
             "next_after_track_id": last_seen_id if has_more else None,
             "previews": previews,
         }
 
+    total_tracks = prior_processed + _count_target_tracks(
+        conn, scope, entity_id, after_track_id=cursor_track_id
+    )
     cur.execute(
         """
         INSERT INTO lib2_perfect_runs
@@ -336,67 +462,118 @@ def run_make_it_perfect(
         """,
         (run_id, scope, entity_id, total_tracks, prior_processed, prior_updated, prior_skipped, cursor_track_id),
     )
+    conn.commit()
 
-    specs_to_apply: List[Dict[str, Any]] = []
     processed = prior_processed
+    updated_files = prior_updated
+    skipped_locked = prior_skipped
     last_tid = cursor_track_id
+    active_batch_id = prior_batch_id
+    all_errors: List[str] = []
     paused = False
+    step_limit = max(1, int(chunk_size or 50))
+    poll_s = max(0.005, float(yield_poll_seconds))
 
-    for row in targets:
-        if should_yield is not None and should_yield():
-            paused = True
+    def _checkpoint(status_val: str) -> None:
+        err_text = "; ".join(all_errors) or None
+        cur.execute(
+            """
+            UPDATE lib2_perfect_runs
+            SET status = ?, processed_tracks = ?, updated_files = ?, skipped_locked = ?,
+                last_track_id = ?, batch_id = COALESCE(?, batch_id), error = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE run_id = ?
+            """,
+            (
+                status_val,
+                processed,
+                updated_files,
+                skipped_locked,
+                last_tid,
+                active_batch_id,
+                err_text,
+                run_id,
+            ),
+        )
+        conn.commit()
+
+    def _flush(specs: List[Dict[str, Any]]) -> None:
+        nonlocal updated_files, skipped_locked, active_batch_id
+        if not specs:
+            return
+        apply_res = TH.apply_batch_tag_changes(
+            conn,
+            specs,
+            label=f"Make it perfect ({scope})",
+            batch_id=active_batch_id,
+        )
+        updated_files += int(apply_res.get("applied_files") or 0)
+        skipped_locked += len(apply_res.get("skipped_locked") or [])
+        if apply_res.get("batch_id"):
+            active_batch_id = apply_res["batch_id"]
+        if apply_res.get("errors"):
+            all_errors.extend(apply_res["errors"])
+
+    while True:
+        chunk = _select_target_tracks(
+            conn, scope, entity_id, after_track_id=last_tid, limit=step_limit
+        )
+        if not chunk:
             break
-        fp = resolve_path(row["file_path"]) if resolve_path else row["file_path"]
-        last_tid = row["track_id"]
-        processed += 1
-        if not fp or not os.path.isfile(fp):
-            continue
-        fields = _build_track_desired_fields(conn, row)
-        if lyrics_provider:
-            lrc = lyrics_provider(row)
-            if lrc:
-                fields["synced_lyrics"] = lrc
-        cov = cover_provider(row) if cover_provider else None
-        specs_to_apply.append({
-            "file_path": fp,
-            "track_id": row["track_id"],
-            "fields": fields,
-            "cover_data": cov,
-        })
+        specs_to_apply: List[Dict[str, Any]] = []
+        for row in chunk:
+            if cancel_event is not None and cancel_event.is_set():
+                paused = True
+                break
+            if should_yield is not None and should_yield():
+                _flush(specs_to_apply)
+                specs_to_apply = []
+                _checkpoint("paused")
+                if not wait_on_yield:
+                    paused = True
+                    break
+                while should_yield():
+                    if cancel_event is not None:
+                        if cancel_event.wait(poll_s):
+                            paused = True
+                            break
+                    else:
+                        time.sleep(poll_s)
+                if paused:
+                    break
+                _checkpoint("running")
 
-    apply_res = TH.apply_batch_tag_changes(
-        conn,
-        specs_to_apply,
-        label=f"Make it perfect ({scope})",
-        batch_id=prior_batch_id,
-    )
-    updated_files = prior_updated + int(apply_res.get("applied_files") or 0)
-    skipped_locked = prior_skipped + len(apply_res.get("skipped_locked") or [])
-    final_status = "paused" if paused else ("completed" if apply_res.get("success") else "failed")
-    err_text = "; ".join(apply_res.get("errors") or []) or None
+            fp = resolve_path(row["file_path"]) if resolve_path else row["file_path"]
+            last_tid = int(row["track_id"])
+            processed += 1
+            if not fp or not os.path.isfile(fp):
+                continue
+            fields = _build_track_desired_fields(conn, row)
+            if lyrics_provider:
+                lrc = lyrics_provider(row)
+                if lrc:
+                    fields["synced_lyrics"] = lrc
+            cov = cover_provider(row) if cover_provider else None
+            specs_to_apply.append({
+                "file_path": fp,
+                "track_id": row["track_id"],
+                "fields": fields,
+                "cover_data": cov,
+            })
 
-    cur.execute(
-        """
-        UPDATE lib2_perfect_runs
-        SET status = ?, processed_tracks = ?, updated_files = ?, skipped_locked = ?,
-            last_track_id = ?, batch_id = COALESCE(?, batch_id), error = ?,
-            updated_at = CURRENT_TIMESTAMP
-        WHERE run_id = ?
-        """,
-        (
-            final_status,
-            processed,
-            updated_files,
-            skipped_locked,
-            last_tid,
-            apply_res.get("batch_id"),
-            err_text,
-            run_id,
-        ),
-    )
+        _flush(specs_to_apply)
+        if paused:
+            _checkpoint("paused")
+            break
+        _checkpoint("running")
+
+    final_status = "paused" if paused else ("completed" if not all_errors else "failed")
+    _checkpoint(final_status)
+    if updated_files > prior_updated:
+        THL.invalidate_tag_health_cache()
 
     return {
-        "success": apply_res.get("success", False),
+        "success": len(all_errors) == 0,
         "run_id": run_id,
         "scope": scope,
         "entity_id": entity_id,
@@ -406,8 +583,8 @@ def run_make_it_perfect(
         "updated_files": updated_files,
         "skipped_locked": skipped_locked,
         "last_track_id": last_tid,
-        "batch_id": apply_res.get("batch_id"),
-        "errors": apply_res.get("errors") or [],
+        "batch_id": active_batch_id,
+        "errors": all_errors,
     }
 
 

@@ -35,7 +35,7 @@ def _make_full_db(tmp_path):
             size_bytes INTEGER DEFAULT 1000, owner_profile_id INTEGER
         );
         CREATE TABLE repair_findings (id INTEGER PRIMARY KEY, job_id TEXT, status TEXT,
-            entity_type TEXT, entity_id INTEGER);
+            entity_type TEXT, entity_id TEXT);
         """
     )
     f = make_audio(tmp_path, "flac")
@@ -45,7 +45,7 @@ def _make_full_db(tmp_path):
     conn.execute("INSERT INTO lib2_albums VALUES (10, 1, 'Syro', '2014-09-19', 2014, 'Warp', 'https://cdn/c.jpg', '11111111-2222-3333-4444-555555555502')")
     conn.execute("INSERT INTO lib2_tracks VALUES (100, 10, 1, 'minipops 67', 'GBBPW1400001', 120.0, 'Hypnotic', '(c) Warp', '11111111-2222-3333-4444-555555555503', 0)")
     conn.execute("INSERT INTO lib2_track_files (id, track_id, path, tags_json) VALUES (1, 100, ?, '{}')", (str(f),))
-    conn.execute("INSERT INTO repair_findings VALUES (1, 'missing_lyrics', 'open', 'album', 10)")
+    conn.execute("INSERT INTO repair_findings VALUES (1, 'missing_lyrics', 'pending', 'album', 'lib2:10')")
     CS.record_field_provenance(conn, 100, "label", "Warp", ["musicbrainz", "qobuz"], 0.96)
     conn.commit()
     conn.close()

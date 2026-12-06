@@ -397,11 +397,21 @@ class MissingCoverArtJob(RepairJob):
             ).fetchone() is not None
             albums_by_artist: dict = {}
             if has_albums:
-                for aid, atitle in conn.execute(
-                    "SELECT artist_id, title FROM lib2_albums WHERE title IS NOT NULL"
-                ).fetchall():
-                    if aid is not None and atitle:
-                        albums_by_artist.setdefault(int(aid), []).append(str(atitle))
+                alb_cols = {
+                    str(r[1]).lower()
+                    for r in conn.execute("PRAGMA table_info(lib2_albums)").fetchall()
+                }
+                alb_artist_col = (
+                    "primary_artist_id"
+                    if "primary_artist_id" in alb_cols
+                    else ("artist_id" if "artist_id" in alb_cols else None)
+                )
+                if alb_artist_col and "title" in alb_cols:
+                    for aid, atitle in conn.execute(
+                        f"SELECT {alb_artist_col}, title FROM lib2_albums WHERE title IS NOT NULL"
+                    ).fetchall():
+                        if aid is not None and atitle:
+                            albums_by_artist.setdefault(int(aid), []).append(str(atitle))
         except Exception as exc:  # noqa: BLE001
             logger.debug("missing_cover_art artist scan skipped: %s", exc)
             return

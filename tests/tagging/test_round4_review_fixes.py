@@ -188,7 +188,7 @@ def test_r4_fix4_tag_health_ttl_cache():
     h1 = THL.library_tag_health(conn, use_cache=True)
     assert h1["open_issue_count"] == 0
 
-    conn.execute("INSERT INTO repair_findings VALUES (1, 'missing_lyrics', 'open')")
+    conn.execute("INSERT INTO repair_findings VALUES (1, 'missing_lyrics', 'pending')")
     conn.commit()
     # Cached hit still returns 0 until invalidated.
     h2 = THL.library_tag_health(conn, use_cache=True)

@@ -196,6 +196,63 @@ def _table_exists(conn: Any, name: str) -> bool:
     return row is not None
 
 
+def _table_columns(conn: Any, name: str) -> set:
+    try:
+        return {str(r[1]).lower() for r in conn.execute(f"PRAGMA table_info({name})").fetchall()}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+def _artist_membership_exprs(conn: Any) -> Tuple[str, List[int], str, List[int], bool]:
+    """Return SQL boolean expressions for (is_track_artist, is_album_artist) that work
+    on both the production ``core/library2/schema.py`` layout (``lib2_albums.primary_artist_id``
+    + ``lib2_track_artists`` / ``lib2_album_artists``) and simplified ``artist_id`` schemas."""
+    t_cols = _table_columns(conn, "lib2_tracks")
+    a_cols = _table_columns(conn, "lib2_albums")
+    has_albums = bool(a_cols)
+    has_lta = _table_exists(conn, "lib2_track_artists")
+    has_laa = _table_exists(conn, "lib2_album_artists")
+    album_artist_col = (
+        "primary_artist_id"
+        if "primary_artist_id" in a_cols
+        else ("artist_id" if "artist_id" in a_cols else None)
+    )
+
+    album_parts: List[str] = []
+    if album_artist_col:
+        album_parts.append(f"a.{album_artist_col} = ?")
+    if has_laa:
+        album_parts.append(
+            "EXISTS (SELECT 1 FROM lib2_album_artists laa "
+            "WHERE laa.album_id = t.album_id AND laa.artist_id = ?)"
+        )
+    album_expr = "(" + " OR ".join(album_parts) + ")" if album_parts else "0"
+    album_param_count = len(album_parts)
+
+    track_parts: List[str] = []
+    if "artist_id" in t_cols:
+        track_parts.append("t.artist_id = ?")
+    if has_lta:
+        track_parts.append(
+            "EXISTS (SELECT 1 FROM lib2_track_artists lta "
+            "WHERE lta.track_id = t.id AND lta.artist_id = ?)"
+        )
+    if "artist_id" not in t_cols and album_artist_col:
+        # In the production lib2 schema tracks inherit their album's primary artist
+        # unless lib2_track_artists explicitly credits different artist(s).
+        if has_lta:
+            track_parts.append(
+                f"(a.{album_artist_col} = ? AND NOT EXISTS ("
+                "SELECT 1 FROM lib2_track_artists lta2 WHERE lta2.track_id = t.id))"
+            )
+        else:
+            track_parts.append(f"a.{album_artist_col} = ?")
+    track_expr = "(" + " OR ".join(track_parts) + ")" if track_parts else "0"
+    track_param_count = len(track_parts)
+
+    return track_expr, [0] * track_param_count, album_expr, [0] * album_param_count, has_albums
+
+
 def _resolve_entity_files(
     conn: Any,
     entity_type: str,
@@ -225,28 +282,21 @@ def _resolve_entity_files(
             (int(entity_id),),
         ).fetchall()
     elif etype == "artist":
-        if _table_exists(conn, "lib2_albums"):
+        aid = int(entity_id)
+        track_expr, t_slots, album_expr, a_slots, has_albums = _artist_membership_exprs(conn)
+        album_join = "LEFT JOIN lib2_albums a ON a.id = t.album_id" if has_albums else ""
+        params = [aid] * (len(t_slots) + len(a_slots))
+        if params:
             rows = conn.execute(
-                """
+                f"""
                 SELECT tf.track_id, tf.path
                 FROM lib2_track_files tf
                 JOIN lib2_tracks t ON t.id = tf.track_id
-                LEFT JOIN lib2_albums a ON a.id = t.album_id
-                WHERE (t.artist_id = ? OR a.artist_id = ?) AND tf.path IS NOT NULL
+                {album_join}
+                WHERE ({track_expr} OR {album_expr}) AND tf.path IS NOT NULL
                 ORDER BY t.id ASC
                 """,
-                (int(entity_id), int(entity_id)),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                """
-                SELECT tf.track_id, tf.path
-                FROM lib2_track_files tf
-                JOIN lib2_tracks t ON t.id = tf.track_id
-                WHERE t.artist_id = ? AND tf.path IS NOT NULL
-                ORDER BY t.id ASC
-                """,
-                (int(entity_id),),
+                params,
             ).fetchall()
 
     resolved: List[Tuple[int, str]] = []
@@ -301,42 +351,39 @@ def _resolve_artist_file_specs(
         if arow and arow[0]:
             old_name = str(arow[0]).strip()
 
-    if _table_exists(conn, "lib2_albums"):
-        rows = conn.execute(
-            """
-            SELECT tf.track_id, tf.path, t.artist_id, a.artist_id
-            FROM lib2_track_files tf
-            JOIN lib2_tracks t ON t.id = tf.track_id
-            LEFT JOIN lib2_albums a ON a.id = t.album_id
-            WHERE (t.artist_id = ? OR a.artist_id = ?) AND tf.path IS NOT NULL
-            ORDER BY t.id ASC
-            """,
-            (aid, aid),
-        ).fetchall()
-    else:
-        rows = conn.execute(
-            """
-            SELECT tf.track_id, tf.path, t.artist_id, NULL
-            FROM lib2_track_files tf
-            JOIN lib2_tracks t ON t.id = tf.track_id
-            WHERE t.artist_id = ? AND tf.path IS NOT NULL
-            ORDER BY t.id ASC
-            """,
-            (aid,),
-        ).fetchall()
+    track_expr, t_slots, album_expr, a_slots, has_albums = _artist_membership_exprs(conn)
+    album_join = "LEFT JOIN lib2_albums a ON a.id = t.album_id" if has_albums else ""
+    if not t_slots and not a_slots:
+        return []
+    # SELECT computes (is_track_artist, is_album_artist) cleanly for both schemas.
+    select_params = [aid] * len(t_slots) + [aid] * len(a_slots)
+    where_params = [aid] * len(t_slots) + [aid] * len(a_slots)
+    rows = conn.execute(
+        f"""
+        SELECT tf.track_id, tf.path,
+               CASE WHEN {track_expr} THEN 1 ELSE 0 END AS is_track_artist,
+               CASE WHEN {album_expr} THEN 1 ELSE 0 END AS is_album_artist
+        FROM lib2_track_files tf
+        JOIN lib2_tracks t ON t.id = tf.track_id
+        {album_join}
+        WHERE ({track_expr} OR {album_expr}) AND tf.path IS NOT NULL
+        ORDER BY t.id ASC
+        """,
+        select_params + where_params,
+    ).fetchall()
 
     from core.metadata import tagfields as TF
     from core.metadata.common import get_mutagen_symbols
     symbols = get_mutagen_symbols()
 
     specs: List[Dict[str, Any]] = []
-    for tid, raw_path, track_aid, album_aid in rows:
+    for tid, raw_path, is_track_artist, is_album_artist in rows:
         fp = resolve_path(raw_path) if resolve_path else raw_path
         if not fp or not os.path.isfile(fp):
             continue
         audio = symbols.File(fp) if symbols else None
         fields: Dict[str, Any] = {}
-        if track_aid is not None and int(track_aid) == aid:
+        if is_track_artist:
             if new_name is not None:
                 cur_artist = (TF.read(audio, symbols, "artist") or [""])[0] if audio is not None else ""
                 fields["artist"] = _replace_artist_in_text(cur_artist, old_name, str(new_name))
@@ -347,7 +394,7 @@ def _resolve_artist_file_specs(
                         fields["artists"] = updated_artists
             if new_sort is not None:
                 fields["artistsort"] = new_sort
-        if album_aid is not None and int(album_aid) == aid:
+        if is_album_artist:
             if new_name is not None:
                 cur_aa = (TF.read(audio, symbols, "album_artist") or [""])[0] if audio is not None else ""
                 fields["album_artist"] = _replace_artist_in_text(cur_aa, old_name, str(new_name))
