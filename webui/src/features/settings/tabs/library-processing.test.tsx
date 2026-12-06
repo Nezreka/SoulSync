@@ -283,6 +283,7 @@ describe('Whisper lyrics (#2448)', () => {
     expect(input('whisper-lyrics-model')).toBeNull();
     expect(input('whisper-lyrics-language')).toBeNull();
     expect(input('whisper-lyrics-vad')).toBeNull();
+    expect(input('whisper-lyrics-separate')).toBeNull();
   });
 
   it('lists the downloaded models from the status, and saves the picks', async () => {
@@ -300,12 +301,14 @@ describe('Whisper lyrics (#2448)', () => {
     fireEvent.change(input('whisper-lyrics-model'), { target: { value: 'large-v3' } });
     fireEvent.change(input('whisper-lyrics-language'), { target: { value: 'it' } });
     fireEvent.click(input('whisper-lyrics-vad'));
+    fireEvent.click(input('whisper-lyrics-separate'));
     await waitFor(() => expect(store.hasPending()).toBe(false));
     expect(saved()).toEqual({
       metadata_enhancement: {
         whisper_lyrics_model: 'large-v3',
         whisper_lyrics_language: 'it',
         whisper_lyrics_vad: true,
+        whisper_lyrics_separate: true,
       },
     });
   });

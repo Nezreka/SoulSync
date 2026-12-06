@@ -697,6 +697,18 @@ export function MusicTags({ store }: { store: SettingsStore }) {
                 />
               </Row>
               <Row
+                label="Separate the vocals first"
+                htmlFor="whisper-lyrics-separate"
+                help="Splits each song into vocals and music with Sample Studio's separator, then transcribes only the vocals. Whisper hears far more of the words over a band."
+                more="Slower: about the song's own length on a server without a graphics card, and 1 to 1.5 GB of memory while it runs. The first use downloads the separation model. If the split fails, the whole song is transcribed as before."
+              >
+                <Switch
+                  id="whisper-lyrics-separate"
+                  checked={meta.whisper_lyrics_separate === true}
+                  onChange={(event) => setMeta('whisper_lyrics_separate')(event.target.checked)}
+                />
+              </Row>
+              <Row
                 label="Skip the quiet parts first"
                 htmlFor="whisper-lyrics-vad"
                 help="Runs a speech detector first and only transcribes what it hears as voice. Saves time on a server without a graphics card."

@@ -1011,6 +1011,9 @@ class ConfigManager:
                 # skip quiet parts with a speech detector first: off, it
                 # misses singing over music (#2448)
                 "whisper_lyrics_vad": False,
+                # split the vocals out first (Sample Studio's htdemucs): far
+                # more words over a band, about the song's length on a cpu (#2448)
+                "whisper_lyrics_separate": False,
                 "post_process_order": ["musicbrainz", "deezer", "audiodb", "tidal", "qobuz", "lastfm", "genius"],
                 # Ordered preferred cover-art sources (empty = use the
                 # download's own art, i.e. today's behavior). Resolved + walked

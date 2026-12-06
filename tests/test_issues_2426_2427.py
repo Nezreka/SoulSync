@@ -85,6 +85,67 @@ def test_the_transcribe_call_follows_the_vad_setting_2448(tmp_path, monkeypatch)
     assert seen[-1]["vad_filter"] is True and seen[-1]["language"] == "fr"
 
 
+def test_vocals_only_hands_back_the_vocal_stem_2448(tmp_path):
+    """#2448: whisper hears the band's words better with the band taken out"""
+    class _Sep:
+        def separate(self, path, out_dir):
+            p = tmp_path / "vocals.wav"
+            p.write_bytes(b"RIFF")
+            return {"vocals": str(p), "drums": str(tmp_path / "drums.wav")}
+    assert WL.vocals_only("song.flac", str(tmp_path), separator=_Sep()) == str(tmp_path / "vocals.wav")
+
+
+def test_a_separation_that_fails_falls_back_to_the_whole_song_2448(tmp_path):
+    class _Boom:
+        def separate(self, path, out_dir):
+            raise RuntimeError("model download failed")
+    assert WL.vocals_only("song.flac", str(tmp_path), separator=_Boom()) is None
+
+    class _NoVocals:
+        def separate(self, path, out_dir):
+            return {"drums": str(tmp_path / "drums.wav")}
+    assert WL.vocals_only("song.flac", str(tmp_path), separator=_NoVocals()) is None
+
+
+def test_the_transcribe_call_reads_the_vocals_when_asked_2448(tmp_path, monkeypatch):
+    from core.video.subtitles.ai import engine as E
+    read = []
+
+    class _Model:
+        def transcribe(self, path, **opts):
+            seg = type("S", (), {"start": 0.5, "end": 2.0, "text": "la la la love",
+                                 "avg_logprob": -0.2, "no_speech_prob": 0.1, "compression_ratio": 1.2})
+            return iter([seg]), None
+    monkeypatch.setattr(E, "load_model", lambda *a, **k: (_Model(), "cpu"))
+    monkeypatch.setattr(WL, "_extract_mono_wav", lambda src, wav, **k: read.append(src))
+    seen_dirs = []
+
+    def _vocals(path, work_dir, **k):
+        seen_dirs.append(work_dir)
+        return work_dir + "/vocals.wav"
+    monkeypatch.setattr(WL, "vocals_only", _vocals)
+    WL._run_transcribe("song.flac", str(tmp_path / "x.wav"), str(tmp_path), device="auto", lang="",
+                       background=False, cancel_check=None, separate=True)
+    assert read[-1].endswith("/vocals.wav")
+    import os
+    assert not os.path.exists(seen_dirs[-1])  # the stems are thrown away
+    # off (the default): the whole song, as before
+    WL._run_transcribe("song.flac", str(tmp_path / "x.wav"), str(tmp_path), device="auto", lang="",
+                       background=False, cancel_check=None)
+    assert read[-1] == "song.flac"
+
+
+def test_separating_is_off_unless_turned_on_2448():
+    class _CM:
+        def __init__(self, v):
+            self.v = v
+
+        def get(self, key, default=None):
+            return self.v if key == "metadata_enhancement.whisper_lyrics_separate" else default
+    assert WL.separate_enabled(_CM(False)) is False
+    assert WL.separate_enabled(_CM(True)) is True
+
+
 def test_whisper_default_config_import_and_lock_check(tmp_path, monkeypatch):
     """#2427: is_enabled() reads core.settings.config_manager without ImportError,
     and generate_lyrics_for_file respects core.library2.locks."""

@@ -159,6 +159,34 @@ def _resolve_model_name(config_manager=None, requested: Optional[str] = None) ->
     return W.DEFAULT_WHISPER_MODEL
 
 
+def separate_enabled(config_manager=None) -> bool:
+    """split the vocals out first (Sample Studio's htdemucs). off by default:
+    about the song's own length on a cpu and 1-1.5 GB of memory per song"""
+    cm = _default_config_manager(config_manager)
+    if cm is None:
+        return False
+    return bool(cm.get("metadata_enhancement.whisper_lyrics_separate", False))
+
+
+def vocals_only(audio_path: str, work_dir: str, *, separator: Any = None) -> Optional[str]:
+    """the song's vocals on their own (#2448): whisper hears the words
+    instead of the band. a wav in ``work_dir``, or None when separation isn't
+    installed or fails, and the caller transcribes the whole mix as before"""
+    try:
+        if separator is None:
+            from core.sample.stems import DemucsSeparator, stems_available
+            if not stems_available():
+                return None
+            separator = DemucsSeparator()
+        paths = separator.separate(audio_path, work_dir)
+        vocals = (paths or {}).get("vocals")
+        return vocals if vocals and os.path.isfile(vocals) else None
+    except Exception as exc:  # noqa: BLE001 - the mix still gets transcribed
+        logger.warning("Whisper lyrics: couldn't separate the vocals of %s, using the whole song: %s",
+                       audio_path, exc)
+        return None
+
+
 def vad_enabled(config_manager=None) -> bool:
     """skip the quiet parts first (silero vad). off by default for songs"""
     cm = _default_config_manager(config_manager)
@@ -272,10 +300,20 @@ def _run_transcribe(
     background: bool,
     cancel_check: Optional[Callable[[], bool]],
     vad: bool = False,
+    separate: bool = False,
 ) -> Optional[str]:
     from core.video.subtitles.ai import engine as ai_engine
 
-    _extract_mono_wav(audio_path, tmp_wav, background=background)
+    source = audio_path
+    stem_dir = None
+    if separate:
+        stem_dir = tempfile.mkdtemp(prefix="soulsync-whisper-vocals-")
+        source = vocals_only(audio_path, stem_dir) or audio_path
+    try:
+        _extract_mono_wav(source, tmp_wav, background=background)
+    finally:
+        if stem_dir:
+            shutil.rmtree(stem_dir, ignore_errors=True)
     model, _dev = ai_engine.load_model(model_dir, device_pref=device)
     opts = song_transcribe_options(lang=lang, vad=vad)
     seg_iter, _info = model.transcribe(tmp_wav, **opts)
@@ -344,6 +382,7 @@ def transcribe_to_lrc(
                 background=background,
                 cancel_check=cancel_check,
                 vad=vad_enabled(cm),
+                separate=separate_enabled(cm),
             )
     finally:
         try:
