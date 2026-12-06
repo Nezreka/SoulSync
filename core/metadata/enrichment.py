@@ -151,6 +151,16 @@ def enhance_file_metadata(file_path: str, context: dict, artist: dict, album_inf
             # composer, gapless padding) is kept across the clear; what it says
             # about the release is not (core/metadata/tag_keep.py)
             kept_snapshot = snapshot_kept_tags(audio_file, symbols)
+            from core.metadata.field_locks import (
+                locked_fields_for_file,
+                restore_locked_fields,
+                snapshot_locked_fields,
+            )
+            _held_field_locks = locked_fields_for_file(file_path)
+            _locked_field_snapshot = (
+                snapshot_locked_fields(audio_file, symbols, _held_field_locks)
+                if _held_field_locks else {}
+            )
 
             if hasattr(audio_file, "clear_pictures"):
                 audio_file.clear_pictures()
@@ -274,6 +284,10 @@ def enhance_file_metadata(file_path: str, context: dict, artist: dict, album_inf
             # original so import never strips existing art (#764). No-op when
             # new art was embedded — that path is unchanged.
             restore_embedded_art(audio_file, symbols, art_snapshot)
+
+            # Per-field locks always win over automated download tagging.
+            if _locked_field_snapshot:
+                restore_locked_fields(audio_file, symbols, _locked_field_snapshot)
 
             if not save_audio_file(audio_file, symbols):
                 return False

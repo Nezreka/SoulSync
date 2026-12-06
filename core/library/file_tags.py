@@ -523,11 +523,23 @@ def _stringify(value: Any) -> str:
         return ""
 
 
-def write_embedded_tag(file_path: str, tag_key: str, value: str | None) -> Dict[str, Any]:
+def write_embedded_tag(
+    file_path: str, tag_key: str, value: str | None, *, override_lock: bool = False
+) -> Dict[str, Any]:
     """Write or delete a tag in an audio file via mutagen.
 
     Atomic save via save_audio_file verifies that audio integrity is maintained.
+    Refuses to overwrite/delete a field locked via ``core.metadata.field_locks``
+    unless ``override_lock=True``.
     """
+    if not override_lock:
+        from core.metadata.field_locks import is_field_locked
+        if is_field_locked(file_path, tag_key):
+            return {
+                "success": False,
+                "locked": True,
+                "error": f"Field '{tag_key}' is locked.",
+            }
     symbols = get_mutagen_symbols()
     if symbols is None:
         return {"success": False, "error": "Mutagen is unavailable."}

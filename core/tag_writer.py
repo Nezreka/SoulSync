@@ -188,7 +188,7 @@ def set_tag_fields(audio, fields: Dict[str, Any]) -> List[str]:
 
 
 def write_tag_fields(file_path: str, fields: Dict[str, Any], *, cover_data=None,
-                     clear=()) -> Dict[str, Any]:
+                     clear=(), force_locked: bool = False) -> Dict[str, Any]:
     """Atomically save selected fields, propagating integrity-check failures.
 
     ``clear`` names fields to take out in the same save: an edition switch
@@ -197,6 +197,18 @@ def write_tag_fields(file_path: str, fields: Dict[str, Any], *, cover_data=None,
     try:
         if os.path.splitext(file_path)[1].lower() not in SUPPORTED_EXTENSIONS:
             return {'success': False, 'error': 'Unsupported format'}
+        skipped_locked: List[str] = []
+        if not force_locked:
+            from core.metadata.field_locks import (
+                canonical_field_name, filter_unlocked_fields, locked_fields_for_file,
+            )
+            held = locked_fields_for_file(file_path)
+            if held:
+                fields, skipped_locked = filter_unlocked_fields(file_path, fields, locked=held)
+                clear = tuple(k for k in (clear or ()) if canonical_field_name(k) not in held)
+                if 'cover_art' in held:
+                    cover_data = None
+                    skipped_locked.append('cover_art')
         audio = MutagenFile(file_path)
         written = set_tag_fields(audio, fields)
         for key in clear or ():
@@ -207,11 +219,17 @@ def write_tag_fields(file_path: str, fields: Dict[str, Any], *, cover_data=None,
                 return {'success': False, 'error': 'Cover art could not be embedded'}
             written.append('cover_art')
         if not written:
-            return {'success': True, 'written_fields': []}
+            res = {'success': True, 'written_fields': []}
+            if skipped_locked:
+                res['skipped_locked'] = skipped_locked
+            return res
         from core.metadata.common import save_audio_file, get_mutagen_symbols
         if not save_audio_file(audio, get_mutagen_symbols()):
             return {'success': False, 'error': 'Atomic save aborted by the audio integrity check — tags not written'}
-        return {'success': True, 'written_fields': written}
+        res = {'success': True, 'written_fields': written}
+        if skipped_locked:
+            res['skipped_locked'] = skipped_locked
+        return res
     except Exception as exc:
         return {'success': False, 'error': str(exc)}
 
@@ -940,7 +958,8 @@ def download_cover_art(cover_url: str) -> Optional[Tuple[bytes, str]]:
 def write_tags_to_file(file_path: str, db_data: Dict[str, Any],
                        embed_cover: bool = True,
                        cover_url: Optional[str] = None,
-                       cover_data: Optional[Tuple[bytes, str]] = None) -> Dict[str, Any]:
+                       cover_data: Optional[Tuple[bytes, str]] = None,
+                       force_locked: bool = False) -> Dict[str, Any]:
     """
     Write DB metadata into audio file tags. Only writes fields that have DB values.
     Returns { success, written_fields, error }
@@ -964,6 +983,18 @@ def write_tags_to_file(file_path: str, db_data: Dict[str, Any],
         # Ensure tags exist
         if audio.tags is None:
             audio.add_tags()
+
+        _locked_snapshot = {}
+        if not force_locked:
+            from core.metadata.common import get_mutagen_symbols as _get_sym
+            from core.metadata.field_locks import locked_fields_for_file, snapshot_locked_fields
+            _held_locks = locked_fields_for_file(file_path)
+            if _held_locks:
+                _sym = _get_sym()
+                if _sym:
+                    _locked_snapshot = snapshot_locked_fields(audio, _sym, _held_locks)
+                if 'cover_art' in _held_locks:
+                    embed_cover = False
 
         written = []
 
@@ -1112,6 +1143,13 @@ def write_tags_to_file(file_path: str, db_data: Dict[str, Any],
                 art_ok = _embed_cover_art(audio, cover_url)
             if art_ok:
                 written.append('cover_art')
+
+        if _locked_snapshot:
+            from core.metadata.common import get_mutagen_symbols as _get_sym
+            from core.metadata.field_locks import restore_locked_fields
+            _sym = _get_sym()
+            if _sym:
+                restore_locked_fields(audio, _sym, _locked_snapshot)
 
         # Save — atomically (#819): write into a temp copy + atomic replace so an
         # interrupted/OOM-killed save can never truncate the user's file. Same

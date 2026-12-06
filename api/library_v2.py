@@ -2950,12 +2950,22 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             return _fail("file_id must be an integer")
         with closing(_conn()) as conn:
             file_row = track_file_row(conn, track_id, int(file_id) if file_id else None)
-        if not file_row or not file_row.get("path"):
-            return jsonify({"success": True, "available": False, "reason": "No file on this track."})
-        abs_path = resolve_lib2_path(file_row["path"])
-        from core.library.file_tags import read_embedded_tags
-        result = read_embedded_tags(abs_path or file_row["path"])
-        return jsonify({"success": True, **result})
+            if not file_row or not file_row.get("path"):
+                return jsonify({"success": True, "available": False, "reason": "No file on this track."})
+            abs_path = resolve_lib2_path(file_row["path"])
+            target_path = abs_path or file_row["path"]
+            from core.library.file_tags import read_embedded_tags
+            from core.metadata.consensus import get_track_provenance
+            from core.metadata.field_locks import locked_fields_for_file
+            result = read_embedded_tags(target_path)
+            provenance = get_track_provenance(conn, track_id)
+            locked = sorted(locked_fields_for_file(target_path, conn=conn))
+        return jsonify({
+            "success": True,
+            **result,
+            "provenance": provenance,
+            "locked_fields": locked,
+        })
 
     @_route("/api/library/v2/tracks/<int:track_id>/file-tags/edit", methods=["POST"])
     def lib2_track_file_tags_edit(track_id):
@@ -2986,12 +2996,32 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         from core.library2.track_files import track_file_row
         with closing(_conn()) as conn:
             file_row = track_file_row(conn, track_id, file_id)
-        if not file_row or not file_row.get("path"):
-            return _fail("No file on this track.")
-        abs_path = resolve_lib2_path(file_row["path"])
+            if not file_row or not file_row.get("path"):
+                return _fail("No file on this track.")
+            abs_path = resolve_lib2_path(file_row["path"])
+            target_path = abs_path or file_row["path"]
+            action = str(body.get("action") or "").strip().lower()
+            if action in ("lock", "unlock"):
+                from core.metadata.field_locks import lock_field, locked_fields_for_file, unlock_field
+                if action == "lock":
+                    lock_field(conn, target_path, key, track_id=track_id, reason="manual")
+                else:
+                    unlock_field(conn, target_path, key)
+                conn.commit()
+                return jsonify({
+                    "success": True,
+                    "locked_fields": sorted(locked_fields_for_file(target_path, conn=conn)),
+                })
 
         from core.library.file_tags import write_embedded_tag
-        res = write_embedded_tag(abs_path or file_row["path"], key, value)
+        res = write_embedded_tag(
+            target_path, key, value, override_lock=bool(body.get("override_lock"))
+        )
+        if res.get("success") and body.get("lock") is True:
+            from core.metadata.field_locks import lock_field
+            with closing(_conn()) as conn:
+                lock_field(conn, target_path, key, track_id=track_id, reason="manual")
+                conn.commit()
         return jsonify(res)
 
     @_route("/api/library/v2/unmatched")

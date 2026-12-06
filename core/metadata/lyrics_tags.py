@@ -194,6 +194,7 @@ def write_lyrics_to_file(
     embed: bool = True,
     write_sidecar: bool = True,
     synced_in_mp4: bool = False,
+    override_lock: bool = False,
 ) -> Dict[str, Any]:
     """Write plain, synced, and/or enhanced lyrics to an audio file and optional ``.lrc`` sidecar.
 
@@ -243,6 +244,17 @@ def write_lyrics_to_file(
     if not plain_text and not line_synced and not sidecar_lrc:
         result["error"] = "No lyrics provided"
         return result
+
+    if embed:
+        if not override_lock:
+            from core.metadata.field_locks import locked_fields_for_file
+            held_locks = locked_fields_for_file(file_path)
+            if "lyrics" in held_locks:
+                plain_text = ""
+            if "synced_lyrics" in held_locks:
+                line_synced = ""
+        if not plain_text and not line_synced:
+            embed = False
 
     if embed:
         symbols = get_mutagen_symbols()
