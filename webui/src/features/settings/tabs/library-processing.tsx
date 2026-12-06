@@ -34,6 +34,7 @@ import { GenresCard } from './downloads/filtering-view';
 import { useLoadedDraft, useLoads, useSettings } from './library-card';
 import { MusicTagOptions, RedownloadDeleted } from './library-organization';
 import { text } from './source-panels';
+import { ManagedLibraryPresetCard, TagHealthCard } from './tag-health-and-preset';
 
 type Section_ = Record<string, unknown>;
 
@@ -828,6 +829,9 @@ export function MusicTags({ store }: { store: SettingsStore }) {
 
       <SectionLabel title="Genres" hint="Which genre tags are kept when music is tagged" />
       <GenresCard store={store} />
+
+      <TagHealthCard />
+      <ManagedLibraryPresetCard />
     </>
   );
 }
