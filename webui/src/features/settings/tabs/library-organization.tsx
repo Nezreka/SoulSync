@@ -257,9 +257,13 @@ const ALBUM_MORE = (
     &ldquo;acoustic&rdquo;); each is added on its own when the template leaves it out, unless
     Automatically add disambiguation is off. <code>$explicit</code> gives [E] on explicit tracks,{' '}
     <code>$contentrating</code> [E] or [C], <code>$contentratingfull</code> [Explicit] or [Clean];
-    empty when the source doesn&apos;t say, and in a folder they follow the album. To tell
-    same-named artists apart: <code>$albumartistdisambiguation</code> (MusicBrainz&apos;s note, like
-    &ldquo;US grunge band&rdquo;), <code>$albumartistcountry</code>, <code>$albumartistgenre</code>,{' '}
+    empty when the source doesn&apos;t say, and in a folder they follow the album.{' '}
+    <code>$albumartistthe</code> moves a leading The, A or An to the end (Beatles, The) and{' '}
+    <code>$albumartisttheletter</code> is its first letter or digit, else <code>_</code>{' '}
+    (Lidarr&apos;s <code>{'{Artist NameThe}'}</code> and{' '}
+    <code>{'{Artist NameFirstCharacter}'}</code>). To tell same-named artists apart:{' '}
+    <code>$albumartistdisambiguation</code> (MusicBrainz&apos;s note, like &ldquo;US grunge
+    band&rdquo;), <code>$albumartistcountry</code>, <code>$albumartistgenre</code>,{' '}
     <code>$albumartistinfo</code> (the first of those three the artist has),{' '}
     <code>$albumartistcomposite</code> (the note, else country and genre together) and{' '}
     <code>$albumartistclash</code> (info, but only when another artist in your library shares the
@@ -631,7 +635,9 @@ export function MusicNaming({ store }: { store: SettingsStore }) {
             <>
               Off, they become <code>_</code> (<code>AC_DC</code>). On, <code>AC∕DC</code> and{' '}
               <code>What&apos;s Going On？</code>, and a trailing dot is kept (<code>DAMN․</code>).
-              New downloads only; run Reorganize to rename what&apos;s already there.
+              Colons in names set to anything but Underscore, and Other symbols in names set to
+              Lidarr style, come first; lookalikes then cover only what they leave, such as a
+              trailing dot. New downloads only; run Reorganize to rename what&apos;s already there.
             </>
           }
         >
@@ -639,6 +645,64 @@ export function MusicNaming({ store }: { store: SettingsStore }) {
             id="unicode-substitution"
             checked={org.unicode_substitution === true}
             onChange={(event) => setOrg('unicode_substitution', event.target.checked)}
+          />
+        </Row>
+        <Row
+          label="Colons in names"
+          htmlFor="colon-replacement"
+          help="Windows does not allow a colon in names, so it is replaced in folder and file names."
+          more={
+            <>
+              Underscore is how SoulSync has always named it (<code>Vol. 4_ Live</code>). Smart
+              writes a colon followed by a space as a dash between spaces (
+              <code>Vol. 4 - Live</code>) and any other colon as a dash (<code>12:30</code> becomes{' '}
+              <code>12-30</code>). With lookalike characters on, Underscore gives the lookalike
+              instead. Music video names keep their own rules. New downloads only; run Reorganize to
+              rename what&apos;s already there.
+            </>
+          }
+        >
+          <Select
+            id="colon-replacement"
+            value={text(org.colon_replacement) || 'underscore'}
+            onChange={(event) => setOrg('colon_replacement', event.target.value || 'underscore')}
+            options={[
+              { value: 'underscore', label: 'Underscore (Vol. 4_ Live)' },
+              { value: 'delete', label: 'Delete (Vol. 4 Live)' },
+              { value: 'smart', label: 'Smart (Vol. 4 - Live, 12:30 becomes 12-30)' },
+              { value: 'space_dash_space', label: 'Space dash space (Vol. 4 - Live)' },
+              { value: 'dash', label: 'Dash (Vol. 4- Live)' },
+            ]}
+          />
+        </Row>
+        <Row
+          label="Other symbols in names"
+          htmlFor="illegal-character-replacement"
+          help={'How the other characters Windows does not allow (? / \\ " * | < >) are replaced.'}
+          more={
+            <>
+              Underscore writes <code>AC_DC</code>. Lidarr style writes <code>/</code> and{' '}
+              <code>\</code> as <code>+</code> (<code>AC+DC</code>), <code>?</code> as{' '}
+              <code>!</code> and <code>*</code> as <code>-</code>, drops{' '}
+              <code>&lt; &gt; | &quot;</code>, writes a run of the same dot, dash, underscore or
+              space as one (<code>...</code> as <code>.</code>), trims leading dots and spaces, and
+              keeps a title&apos;s final dot inside a folder name (<code>DAMN. (2017)</code>). With
+              lookalike characters on, Underscore gives the lookalike instead. Music video names
+              keep their own rules. New downloads only; run Reorganize to rename what&apos;s already
+              there.
+            </>
+          }
+        >
+          <Select
+            id="illegal-character-replacement"
+            value={text(org.illegal_character_replacement) || 'underscore'}
+            onChange={(event) =>
+              setOrg('illegal_character_replacement', event.target.value || 'underscore')
+            }
+            options={[
+              { value: 'underscore', label: 'Underscore (AC_DC)' },
+              { value: 'lidarr', label: 'Lidarr style (AC+DC)' },
+            ]}
           />
         </Row>
       </Card>

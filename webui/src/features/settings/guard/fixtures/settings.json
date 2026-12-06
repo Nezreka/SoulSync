@@ -84,8 +84,10 @@
   },
   "file_organization": {
     "collab_artist_mode": "all",
+    "colon_replacement": "smart",
     "disc_label": "CD",
     "enabled": true,
+    "illegal_character_replacement": "lidarr",
     "templates": {
       "album_path": "$albumartist/$album ($year)/$track - $title",
       "audiobook_path": "$author/$title",
