@@ -5076,6 +5076,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                     apply_override_write_through,
                     unlock_cleared_override,
                 )
+                from core.library2.paths import resolve_lib2_path
                 if values:
                     file_write = apply_override_write_through(
                         conn,
@@ -5132,6 +5133,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                     profile_id=_profile(),
                 )
                 from core.library2.override_write_through import unlock_cleared_override
+                from core.library2.paths import resolve_lib2_path
                 unlock_cleared_override(
                     conn,
                     entity_type,
@@ -5157,6 +5159,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             file_write = None
             if body.get("write_to_files", True):
                 from core.library2.override_write_through import apply_override_write_through
+                from core.library2.paths import resolve_lib2_path
                 file_write = apply_override_write_through(
                     conn,
                     entity_type,
