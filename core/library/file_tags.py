@@ -141,7 +141,9 @@ _VORBIS_ALLOWED_KEYS = frozenset({
     "title", "artist", "albumartist", "album_artist", "album",
     "date", "year", "genre", "tracknumber", "discnumber",
     "tracktotal", "totaltracks", "totaldiscs", "bpm", "mood",
-    "copyright", "publisher", "language", "style", "quality",
+    # "label" is where the writers put the record label on vorbis (tagfields):
+    # it wasn't listed, so the tag view never showed it on flac, ogg or opus
+    "copyright", "publisher", "label", "language", "style", "quality",
     "isrc", "barcode", "catalognumber", "asin", "script",
     "media", "originaldate", "releasecountry", "releasestatus",
     "releasetype", "artists", "composer", "performer",
