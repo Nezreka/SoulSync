@@ -247,6 +247,7 @@ OPTED_IN = {
     "podcasts_api.podcasts_watchlist_list": A.PLAYBACK,
     "audiobooks_api.library": A.PLAYBACK,
     "audiobooks_api.library_cover": A.PLAYBACK,
+    "audiobooks_api.library_about": A.PLAYBACK,
     "video_api.subtitles_search": A.PLAYBACK,
     "video_api.subtitles_manual_download": A.PLAYBACK,
     "profile_admin.get_avatar": A.PLAYBACK,
