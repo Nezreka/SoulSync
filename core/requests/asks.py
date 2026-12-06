@@ -1,8 +1,9 @@
-"""a member's asks, counted per kind (music, movies, TV).
+"""a member's asks, counted per kind (music, movies, TV, anime).
 
 each kind has its own request limit (music.request_limit,
-movies.request_limit, tv.request_limit): "5 movie asks a week" is five
-movies, and a show or an album never spends it. an ask counts toward:
+movies.request_limit, tv.request_limit, anime.request_limit): "5 movie asks
+a week" is five movies, and a show or an album never spends it. an ask
+counts toward:
 
   music    albums and tracks (grouped the way core.requests.music groups
            them) and music videos, from the music db's ask log
@@ -10,6 +11,9 @@ movies, and a show or an album never spends it. an ask counts toward:
   tv       show, season and episode requests, and YouTube videos (a
            channel's episode). a profile with no TV at all counts YouTube
            toward movies, so it never lands on a limit they can't see
+  anime    show, season and episode requests, the same ones TV counts:
+           an anime ask is a show ask today, so both limits see it and
+           neither hands out a free one
 
 every place that checks or shows a limit asks here, so "3 of 5 movie asks
 left" is the same number on the Requests page, the ask sheet, Seerr, the
@@ -31,7 +35,13 @@ logger = get_logger("requests.asks")
 KINDS = P.LIMIT_KINDS
 
 # the video request kinds behind each video limit (youtube placed per profile)
-_VIDEO_KINDS = {"movies": ("movie",), "tv": ("show", "season", "episode")}
+_VIDEO_KINDS = {"movies": ("movie",), "tv": ("show", "season", "episode"),
+                "anime": ("show", "season", "episode")}
+
+
+def kinds_shown(anime_side: bool) -> Tuple[str, ...]:
+    """the kinds a limit list shows: anime only while there is an anime library."""
+    return tuple(k for k in KINDS if anime_side or k != "anime")
 
 
 def _music_db(db=None):
@@ -73,7 +83,8 @@ def music_asks_used(profile_id, days, music_db=None) -> Optional[int]:
 
 def video_asks_used(profile_id, days, kind: str, video_db=None,
                     perms: Optional[Mapping[str, Any]] = None) -> Optional[int]:
-    """movie asks (kind 'movies') or show, episode and YouTube asks ('tv')."""
+    """movie asks (kind 'movies'), show, episode and YouTube asks ('tv'), or
+    show and episode asks ('anime')."""
     try:
         used = _video_db(video_db).count_video_requests_since(
             int(profile_id), int(days), kinds=video_kinds(kind, perms))
@@ -118,4 +129,4 @@ def status(profile_id, perms: Optional[Mapping[str, Any]], kind: str, *, is_admi
             "remaining": max(0, quota["limit"] - used)}
 
 
-__all__ = ["KINDS", "video_kinds", "music_asks_used", "video_asks_used", "asks_used", "quota_for", "status"]
+__all__ = ["KINDS", "kinds_shown", "video_kinds", "music_asks_used", "video_asks_used", "asks_used", "quota_for", "status"]

@@ -79,7 +79,7 @@ def _audit(action, target_id=None, target_name=None, detail=None):
 @bp.route("/api/permissions/catalogue", methods=["GET"])
 @admin_only
 def catalogue():
-    return jsonify(dict(P.catalogue_payload(), success=True))
+    return jsonify(dict(P.catalogue_payload(anime=store.anime_side_on()), success=True))
 
 
 @bp.route("/api/permissions/quality-options", methods=["GET"])
@@ -89,8 +89,8 @@ def quality_options():
     display tags and a short range line ("720p to 1080p"). video Default
     (id 0) is always there. the video list is the request resolver's own
     (core.video.quality_profile.quality_options), so the 4K tag here is the
-    one "4K always asks" applies to."""
-    out = {"music": [], "movies": [], "tv": []}
+    one "4K always asks" applies to. anime picks from the show profiles."""
+    out = {"music": [], "movies": [], "tv": [], "anime": []}
     try:
         for qp in get_database().list_quality_profiles():
             out["music"].append({"id": qp.get("id"), "name": qp.get("name"),
@@ -106,6 +106,7 @@ def quality_options():
         logger.debug("video quality profiles unreadable: %s", exc)
     out["movies"] = [r for r in rows if r.get("media_type") in (None, "movie")]
     out["tv"] = [r for r in rows if r.get("media_type") in (None, "tv")]
+    out["anime"] = list(out["tv"])
     return jsonify(dict(out, success=True))
 
 
@@ -207,15 +208,16 @@ def asks_used():
     """the People list's Requests column (#2166 follow-up 10): for every
     member with a request limit, the asks spent in each limited kind's
     window (core/requests/asks.py, the same count every limit check uses).
-    {"used": {"<id>": {"music"|"movies"|"tv": {kind, limit, days, used,
-    remaining}}}}; a kind whose count can't be read is left out (the row
-    shows just the limit)."""
+    {"used": {"<id>": {"music"|"movies"|"tv"|"anime": {kind, limit, days,
+    used, remaining}}}}; a kind whose count can't be read is left out (the
+    row shows just the limit), and anime with no anime library."""
     from core.requests import asks
     db = get_database()
     try:
         video_db = get_video_db() if get_video_db is not None else None
     except Exception:  # noqa: BLE001 - the video kinds are left out below
         video_db = None
+    kinds_shown = asks.kinds_shown(store.anime_side_on())
     out = {}
     for prof in db.get_all_profiles():
         if P.is_admin_row(prof):
@@ -225,7 +227,7 @@ def asks_used():
         except store.PermissionsUnavailable:
             continue
         kinds = {}
-        for kind in asks.KINDS:
+        for kind in kinds_shown:
             quota = asks.quota_for(eff, kind)
             if quota is None or (kind != "music" and video_db is None):
                 continue
@@ -289,8 +291,9 @@ def put_profile_permissions(profile_id):
 @self_only
 def my_asks():
     """the caller's own asks per limited kind, for Profile & account's
-    "5 asks a week, 2 used": {"asks": {"music"|"movies"|"tv": {kind, limit,
-    days, used, remaining}}}. only kinds with a limit; admins have none. a
+    "5 asks a week, 2 used": {"asks": {"music"|"movies"|"tv"|"anime": {kind,
+    limit, days, used, remaining}}}. only kinds with a limit (anime only with
+    an anime library); admins have none. a
     count that can't be read reads as the limit spent (the same answer the
     ask itself gets)."""
     from core.requests import asks
@@ -308,7 +311,7 @@ def my_asks():
     except Exception as exc:  # noqa: BLE001 - PermissionsUnavailable or a db that can't answer
         return _unavailable(exc)
     out = {}
-    for kind in asks.KINDS:
+    for kind in asks.kinds_shown(store.anime_side_on()):
         if asks.quota_for(eff, kind) is None:
             continue
         video_db = None

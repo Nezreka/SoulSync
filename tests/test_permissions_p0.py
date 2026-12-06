@@ -444,7 +444,7 @@ def test_cache_matches_reports_real_behaviour_changes_only():
                                      "movies.get": "ask"})
     assert P.cache_matches(prof, split) == []                       # the cache can't see a split
     assert P.cache_matches(prof, split, strict=True) == ["movies.get"]  # the migration's verify can
-    assert P.cache_matches(prof, member_perms("adult"), strict=True) == ["allowed_sides", "cap", "tv.max_rating"]
+    assert P.cache_matches(prof, member_perms("adult"), strict=True) == ["allowed_sides", "anime.max_rating", "cap", "tv.max_rating"]
 
 
 def test_signup_overrides_reproduce_what_signup_gives_today():

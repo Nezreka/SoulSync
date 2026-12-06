@@ -109,9 +109,10 @@ def test_a_member_cant_raise_their_own_permissions(member, db):
 
 
 def test_catalogue(member):
+    # no anime library here, so the anime rows are left out
     body = _as(1).get("/api/permissions/catalogue").get_json()
-    assert body["success"] and len(body["rows"]) == len(P.CATALOGUE_ROWS)
-    assert [c["id"] for c in body["categories"]] == list(P.CATEGORY_IDS)
+    assert body["success"] and len(body["rows"]) == len([r for r in P.CATALOGUE_ROWS if r.category != "anime"])
+    assert [c["id"] for c in body["categories"]] == [c for c in P.CATEGORY_IDS if c != "anime"]
     assert body["open_policy"] == P.OPEN_POLICY
 
 

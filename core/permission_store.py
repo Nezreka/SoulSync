@@ -141,6 +141,18 @@ def context_for(db, profile_id) -> Dict[str, Any]:
     return P.make_context(pid, is_admin=P.is_admin_row(profile), perms=eff, source=source)
 
 
+def anime_side_on() -> bool:
+    """is there an anime library (the anime folder is set)? the anime rows
+    only mean something then: the catalogue and the summaries leave them out
+    until there is one. unreadable reads as no."""
+    try:
+        from api.video import get_video_db
+        from core.video.library_manager import anime_side_on as _on
+        return bool(_on(get_video_db()))
+    except Exception:  # noqa: BLE001 - no video side, no anime side
+        return False
+
+
 def needs_look(db) -> Dict[str, List[str]]:
     try:
         raw = db.get_metadata("perm_needs_look")
@@ -311,7 +323,8 @@ def profile_payload(db, profile: Mapping[str, Any]) -> Dict[str, Any]:
         "changed_categories": changed_categories,
         "capped": [r["id"] for r in rows if r["capped"]],
         "needs_look": nl or [],
-        "summary": P.summarize(eff, is_admin=P.is_admin_row(profile), name=profile.get("name") or "They"),
+        "summary": P.summarize(eff, is_admin=P.is_admin_row(profile), name=profile.get("name") or "They",
+                               anime=anime_side_on()),
     }
 
 
@@ -321,7 +334,7 @@ def me_payload(db, profile: Mapping[str, Any]) -> Dict[str, Any]:
     eff, source = effective_for(db, profile)
     is_admin = P.is_admin_row(profile)
     return {"success": True, "profile_id": profile.get("id"), "is_admin": is_admin, "source": source,
-            "effective": eff, "summary": P.summarize(eff, is_admin=is_admin, name="You")}
+            "effective": eff, "summary": P.summarize(eff, is_admin=is_admin, name="You", anime=anime_side_on())}
 
 
 def _resolve_reset(reset, categories) -> List[str]:
@@ -643,7 +656,7 @@ def set_signup_template(db, template_id) -> Dict[str, Any]:
 
 SIGNUP_MOVED_KEY = "perm_signup_settings_moved"
 SIGNUP_TEMPLATE_NAME = "New sign-ups"
-_GET_ROWS = ("music.get", "movies.get", "tv.get", "books.get", "podcasts.get")
+_GET_ROWS = ("music.get", "movies.get", "tv.get", "anime.get", "books.get", "podcasts.get")
 
 
 def signup_settings_perms(get, guest: Mapping[str, Any]) -> Dict[str, Any]:
@@ -811,7 +824,7 @@ def wish_refusal(db, profile_id, track: Optional[Mapping[str, Any]] = None) -> O
 
 
 __all__ = ["PermissionsUnavailable", "PermissionRequestError", "load_policy", "layers_for", "effective_for",
-           "context_for", "needs_look", "signup_template_id", "write_cache", "effective_all", "recompute",
+           "context_for", "anime_side_on", "needs_look", "signup_template_id", "write_cache", "effective_all", "recompute",
            "resync_after_legacy_update", "templates_payload", "profile_payload", "me_payload",
            "change_profile", "change_policy", "policy_payload", "create_template", "change_template",
            "delete_template", "set_signup_template", "music_rights", "wish_refusal",

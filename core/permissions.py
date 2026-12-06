@@ -307,10 +307,11 @@ MODE_LABELS = {"download": "Auto-approve", "ask": "Require approval", "none": "R
 ROW_VALUE_LABELS = {"podcasts.get": {"download": "Auto-approve", "ask": "Require approval",
                                      "none": "Follow only"}}
 RATINGS = ("G", "PG", "PG-13", "R", "any")          # low to high
-FOLLOW = "follow"                                   # tv/games max_rating: same as movies
+FOLLOW = "follow"                                   # tv/games/anime max_rating: same as movies
 TV_RATING_LABELS = {"G": "TV-Y7", "PG": "TV-PG", "PG-13": "TV-14", "R": "TV-MA", "any": "Any"}
 GAMES_RATING_LABELS = {"G": "E", "PG": "E10+", "PG-13": "T", "R": "M", "any": "Any"}
-_FOLLOW_RATING_IDS = frozenset({"tv.max_rating", "games.max_rating"})
+# the ratings that follow the movie one (decision 5) unless set on their own
+FOLLOW_ROWS: Tuple[str, ...] = ("tv.max_rating", "games.max_rating", "anime.max_rating")
 ALL = "*"                                           # a SET that allows every id, later ones too
 QUALITY_TOKENS = ("4k",)                            # SET_FLAG tokens: "every 4K profile"
 COUNT_MAX = 1000
@@ -322,6 +323,7 @@ CATEGORIES: List[Dict[str, str]] = [
     {"id": "movies", "label": "Movies",
      "help": "Movies, plus the Movies & TV pages they share with TV shows."},
     {"id": "tv", "label": "TV shows", "help": "Shows and seasons."},
+    {"id": "anime", "label": "Anime", "help": "Anime shows, held apart from TV once an anime library is set."},
     {"id": "music", "label": "Music", "help": "Library, discover, playlists and downloads."},
     {"id": "books", "label": "Audiobooks & podcasts", "help": "Books and shows to listen to."},
     {"id": "games", "label": "Games",
@@ -353,7 +355,7 @@ class Perm:
     also_in: Tuple[str, ...] = ()       # other categories that show the same row (shared video pages)
     needs: Tuple[str, ...] = ()         # any of these must be on for the row to matter ("turn on X first")
     set_row: str = ""                   # CHOICE: the SET row it must sit inside
-    media: str = ""                     # quality rows: music | movie | tv
+    media: str = ""                     # quality rows: music | movie | tv | anime
     legacy: str = ""                    # the old column that caches it
     enforced_at: Tuple[str, ...] = ()   # where the server checks it (and the findings it closes)
 
@@ -477,6 +479,28 @@ CATALOGUE_ROWS: Tuple[Perm, ...] = (
        default=None, set_row="tv.quality", needs=("tv.access",), media="tv"),
     _p("tv.quality_ask", SET_FLAG, "tv", "Needs my OK", "These always come to you first.",
        default=[], needs=("tv.access",), media="tv"),
+
+    # ── anime ────────────────────────────────────────────────────────────
+    # the tv rows again, for anime shows. the catalogue leaves the category
+    # out while there is no anime library (catalogue_payload)
+    _p("anime.access", BOOL, "anime", "Anime",
+       "Browse, search, watch and ask for anime.", default=True, legacy="allowed_sides"),
+    _p("anime.get", MODE, "anime", "Anime requests",
+       "Auto-approve, Require approval or Requests off. A season or a whole series is one request.",
+       default="download", values=MODES, needs=("anime.access",), legacy="can_download"),
+    _p("anime.max_rating", RATING, "anime", "Maximum content rating",
+       "Anime ratings follow the movie one unless you set their own: PG-13 allows up to TV-14.",
+       default=FOLLOW, needs=("anime.access",), legacy="max_rating"),
+    _p("anime.request_limit", COUNT, "anime", "Request limit",
+       "Anime show, season and episode asks. A season or a whole series is one ask.",
+       default={"n": 0, "days": 7}, needs=("anime.access",), legacy="request_limit"),
+    _p("anime.quality", SET, "anime", "Allowed quality profiles", "Only profiles for shows.",
+       default=ALL, needs=("anime.access",), media="anime"),
+    _p("anime.quality_default", CHOICE, "anime", "Default quality profile",
+       "What a request gets when they don't pick.",
+       default=None, set_row="anime.quality", needs=("anime.access",), media="anime"),
+    _p("anime.quality_ask", SET_FLAG, "anime", "Needs my OK", "These always come to you first.",
+       default=[], needs=("anime.access",), media="anime"),
 
     # ── music ────────────────────────────────────────────────────────────
     _p("music.access", BOOL, "music", "Music side", "Library, search and discover.",
@@ -670,14 +694,14 @@ PRESENTATION_IDS: Tuple[str, ...] = tuple(r.id for r in CATALOGUE_ROWS if r.pres
 PAGE_ROWS: Tuple[Perm, ...] = tuple(r for r in CATALOGUE_ROWS if r.pages)
 
 # ── request limits, one per kind ─────────────────────────────────────────
-# music, movies and TV each have their own limit. "requests.limit" was the
-# one shared row before; it's still read as "every kind's" so an old caller
-# (a body that sets it, a can() that asks it) keeps working: setting it sets
-# all three, and asking it is held to the strictest.
-LIMIT_KINDS: Tuple[str, ...] = ("music", "movies", "tv")
+# music, movies, TV and anime each have their own limit. "requests.limit"
+# was the one shared row before; it's still read as "every kind's" so an old
+# caller (a body that sets it, a can() that asks it) keeps working: setting
+# it sets all of them, and asking it is held to the strictest.
+LIMIT_KINDS: Tuple[str, ...] = ("music", "movies", "tv", "anime")
 LIMIT_ROWS: Dict[str, str] = {k: "%s.request_limit" % k for k in LIMIT_KINDS}
 OLD_LIMIT = "requests.limit"
-LIMIT_WORDS = {"music": "music", "movies": "movie", "tv": "TV"}
+LIMIT_WORDS = {"music": "music", "movies": "movie", "tv": "TV", "anime": "anime"}
 
 # what an ask is, to the limit it counts toward. a season, a whole series
 # and an episode are TV; a music video is music. youtube rides with TV, or
@@ -685,7 +709,8 @@ LIMIT_WORDS = {"music": "music", "movies": "movie", "tv": "TV"}
 _ASK_KIND = {"album": "music", "track": "music", "single": "music", "music": "music",
              "music_video": "music", "artist": "music",
              "movie": "movies", "movies": "movies",
-             "show": "tv", "tv": "tv", "series": "tv", "season": "tv", "episode": "tv"}
+             "show": "tv", "tv": "tv", "series": "tv", "season": "tv", "episode": "tv",
+             "anime": "anime"}
 
 
 def limit_words(lim: Mapping[str, int], kind: Optional[str] = None) -> str:
@@ -700,7 +725,7 @@ def limit_words(lim: Mapping[str, int], kind: Optional[str] = None) -> str:
 
 
 def ask_limit_kind(kind, perms: Optional[Mapping[str, Any]] = None) -> Optional[str]:
-    """'music' | 'movies' | 'tv' for an ask of this kind, else None. a youtube
+    """'music' | 'movies' | 'tv' | 'anime' for an ask of this kind, else None. a youtube
     video counts toward TV (it's a channel's episode), or toward movies when
     the profile can't see TV at all, so it never lands on a limit they can't
     see."""
@@ -763,7 +788,7 @@ def _open_value(row: Perm):
     if row.kind == MODE:
         return row.values[-1]
     if row.kind == RATING:
-        return FOLLOW if row.id in _FOLLOW_RATING_IDS else "any"
+        return FOLLOW if row.id in FOLLOW_ROWS else "any"
     if row.kind == COUNT:
         return {"n": 0, "days": 7}
     if row.kind == SET:
@@ -811,8 +836,8 @@ TEMPLATE_DEFAULTS: Dict[str, Any] = {pid: CATALOGUE[pid].default for pid in STOR
 def admin_map() -> Dict[str, Any]:
     """what an admin has: every row at its most, no restriction."""
     out = {pid: _copy(_open_value(CATALOGUE[pid])) for pid in STORED_IDS}
-    out["tv.max_rating"] = "any"
-    out["games.max_rating"] = "any"
+    for pid in FOLLOW_ROWS:
+        out[pid] = "any"
     out["requests.see_all"] = True
     out["requests.moderate"] = True
     return out
@@ -864,7 +889,7 @@ def coerce(perm_id: str, value: Any) -> Any:
             return value
         raise PermissionDataError("%s takes one of %s" % (perm_id, ", ".join(row.values)))
     if k == RATING:
-        if value in RATINGS or (perm_id in _FOLLOW_RATING_IDS and value == FOLLOW):
+        if value in RATINGS or (perm_id in FOLLOW_ROWS and value == FOLLOW):
             return value
         raise PermissionDataError("%s takes one of %s" % (perm_id, ", ".join(RATINGS)))
     if k == COUNT:
@@ -988,18 +1013,18 @@ def _resolve(policy: Dict[str, Any], base: Dict[str, Any], overrides: Dict[str, 
     eff: Dict[str, Any] = {}
     for pid in STORED_IDS:
         row = CATALOGUE[pid]
-        if row.kind == CHOICE or pid in _FOLLOW_RATING_IDS:
+        if row.kind == CHOICE or pid in FOLLOW_ROWS:
             continue
         eff[pid] = clamp(pid, raw[pid], policy[pid])
-    # tv and games follow the movie rating (decision 5); the ceiling may follow too
-    for follow_id in ("tv.max_rating", "games.max_rating"):
-        f_raw = raw[follow_id]
-        f_ceiling = policy[follow_id]
-        if f_ceiling == FOLLOW:
-            f_ceiling = policy["movies.max_rating"]
-        if f_raw == FOLLOW:
-            f_raw = eff["movies.max_rating"]
-        eff[follow_id] = clamp(follow_id, f_raw, f_ceiling)
+    # tv, games and anime follow the movie rating (decision 5); the ceiling may follow too
+    for pid in FOLLOW_ROWS:
+        want = raw[pid]
+        ceiling = policy[pid]
+        if ceiling == FOLLOW:
+            ceiling = policy["movies.max_rating"]
+        if want == FOLLOW:
+            want = eff["movies.max_rating"]
+        eff[pid] = clamp(pid, want, ceiling)
     # a default only counts inside what's allowed; else the policy's, else none
     for pid in STORED_IDS:
         row = CATALOGUE[pid]
@@ -1058,7 +1083,7 @@ def explain(policy: Optional[Mapping[str, Any]], template: Optional[Mapping[str,
     out = []
     for pid in STORED_IDS:
         want = raw[pid]
-        if pid in _FOLLOW_RATING_IDS and want == FOLLOW:
+        if pid in FOLLOW_ROWS and want == FOLLOW:
             want = eff["movies.max_rating"]
         capped = CATALOGUE[pid].kind != CHOICE and _canon(eff[pid]) != _canon(want)
         out.append({"id": pid, "value": eff[pid], "source": "override" if pid in ov else base_source,
@@ -1096,11 +1121,11 @@ def impact(before: Mapping[int, Mapping[str, Any]], after: Mapping[int, Mapping[
 
 _PRESET_FIELDS = ("allowed_sides", "can_download", "hide_explicit", "max_rating")
 LEGACY_GROUPS: Dict[str, Tuple[str, ...]] = {
-    "allowed_sides": ("music.access", "movies.access", "tv.access"),
+    "allowed_sides": ("music.access", "movies.access", "tv.access", "anime.access"),
     "allowed_pages": tuple(r.id for r in PAGE_ROWS),
-    "can_download": ("music.get", "movies.get", "tv.get", "books.get", "podcasts.get", "games.get"),
+    "can_download": ("music.get", "movies.get", "tv.get", "anime.get", "books.get", "podcasts.get", "games.get"),
     "hide_explicit": ("music.hide_explicit",),
-    "max_rating": ("movies.max_rating", "tv.max_rating", "games.max_rating"),
+    "max_rating": ("movies.max_rating", "tv.max_rating", "anime.max_rating", "games.max_rating"),
     "request_limit": tuple(LIMIT_ROWS.values()),
 }
 # the request_limit group covers both columns
@@ -1142,9 +1167,9 @@ def perms_from_legacy(profile: Mapping[str, Any]) -> Tuple[Dict[str, Any], List[
     perms = {pid: _copy(TEMPLATE_DEFAULTS[pid]) for pid in STORED_IDS}
     sides = _sides(profile)
     perms["music.access"] = sides in ("music", "both")
-    perms["movies.access"] = perms["tv.access"] = sides in ("video", "both")
+    perms["movies.access"] = perms["tv.access"] = perms["anime.access"] = sides in ("video", "both")
     dl = bool(profile.get("can_download", True))
-    for pid in ("music.get", "movies.get", "tv.get", "games.get"):
+    for pid in ("music.get", "movies.get", "tv.get", "anime.get", "games.get"):
         perms[pid] = "download" if dl else "ask"
     perms["books.get"] = perms["podcasts.get"] = "download" if dl else "none"
     perms["music.hide_explicit"] = bool(profile.get("hide_explicit"))
@@ -1156,7 +1181,7 @@ def perms_from_legacy(profile: Mapping[str, Any]) -> Tuple[Dict[str, Any], List[
         reasons.append("max_rating %r has no catalogue rating" % (profile.get("max_rating"),))
         rating = "G"
     perms["movies.max_rating"] = rating
-    perms["tv.max_rating"] = FOLLOW
+    perms["tv.max_rating"] = perms["anime.max_rating"] = FOLLOW
     perms["games.max_rating"] = FOLLOW
     try:
         n = int(profile.get("request_limit") or 0)
@@ -1166,7 +1191,7 @@ def perms_from_legacy(profile: Mapping[str, Any]) -> Tuple[Dict[str, Any], List[
         n, days = 0, 7
     # music and video each counted against these columns on their own, so
     # every kind starts from them: nobody's music allowance shrinks, and
-    # movies and TV each get what video had
+    # movies, TV and anime each get what video had
     if n <= 0:
         lim = {"n": 0, "days": 7}
     else:
@@ -1256,7 +1281,7 @@ def cache_matches(profile: Mapping[str, Any], eff: Mapping[str, Any], *, strict:
 
     strict (the migration's verify step) also holds the per-type rows the
     cache can't hold to the one switch they came from: every get mode to
-    can_download, tv's rating to max_rating. after the migration a split
+    can_download, tv's and anime's ratings to max_rating. after the migration a split
     (movies download, music ask) is real and only can() sees it."""
     old = legacy_behaviour(profile)
     new = legacy_behaviour(dict(profile, **legacy_from_perms(eff)))
@@ -1264,20 +1289,21 @@ def cache_matches(profile: Mapping[str, Any], eff: Mapping[str, Any], *, strict:
     if not strict:
         return out
     dl = old["can_download"]
-    for pid in ("music.get", "movies.get", "tv.get", "games.get"):
+    for pid in ("music.get", "movies.get", "tv.get", "anime.get", "games.get"):
         if (eff.get(pid) == "download") != dl:
             out.append(pid)
     for pid in ("books.get", "podcasts.get"):
         if (eff.get(pid) == "download") != dl:
             out.append(pid)
-    for kind in ("movies", "tv"):
+    for kind in ("movies", "tv", "anime"):
         lim = limit_of(eff, kind)
         if ((lim["n"], lim["days"]) if lim["n"] > 0 else None) != old["quota"]:
             out.append(LIMIT_ROWS[kind])
     from core.content_filter import cap_age
-    tv = eff.get("tv.max_rating")
-    if cap_age(None if tv in (None, "any") else tv) != old["cap"]:
-        out.append("tv.max_rating")
+    for pid in ("tv.max_rating", "anime.max_rating"):
+        rating = eff.get(pid)
+        if cap_age(None if rating in (None, "any") else rating) != old["cap"]:
+            out.append(pid)
     return sorted(set(out))
 
 
@@ -1499,7 +1525,8 @@ NOT_ALLOWED = "not_allowed"
 # a get row's label names the setting ("Movie requests"); a refusal says
 # what the member can't do (#2192)
 REFUSAL_LABELS = {"music.get": "Getting music", "movies.get": "Getting movies", "tv.get": "Getting shows",
-                  "books.get": "Getting books", "podcasts.get": "Getting episodes", "games.get": "Getting games"}
+                  "anime.get": "Getting anime", "books.get": "Getting books", "podcasts.get": "Getting episodes",
+                  "games.get": "Getting games"}
 
 
 def refusal_body(permission: str) -> Dict[str, Any]:
@@ -1697,14 +1724,16 @@ class QualityDecision:
 
 QUALITY_NOT_ALLOWED = "quality_not_allowed"
 _MEDIA_ROWS = {"music": "music", "movie": "movies", "movies": "movies", "tv": "tv", "show": "tv",
-               "episode": "tv", "season": "tv", "series": "tv"}
-# what a quality profile's media_type must be (or None, both) for each kind
-_MEDIA_TYPE_FOR = {"movies": "movie", "tv": "tv"}
+               "episode": "tv", "season": "tv", "series": "tv", "anime": "anime"}
+# what a quality profile's media_type must be (or None, both) for each kind.
+# anime shows use the show profiles
+_MEDIA_TYPE_FOR = {"movies": "movie", "tv": "tv", "anime": "tv"}
 
 
 def media_row(media_type) -> Optional[str]:
-    """'music' | 'movies' | 'tv' for anything naming one (movie, show,
-    episode, season...), else None."""
+    """'music' | 'movies' | 'tv' | 'anime' for anything naming one (movie,
+    show, episode, season...), else None. a show is 'tv' here: telling an
+    anime show apart is the caller's."""
     return _MEDIA_ROWS.get(str(media_type or "").strip().lower())
 
 
@@ -1785,13 +1814,13 @@ def resolve_request_quality(profile: Optional[Mapping[str, Any]], media_type: st
     kind_default: the household's default for this kind, used when the
       person has no default of their own and it sits in their set.
 
-    the rules, for movies and tv (music has no "needs my OK" row):
+    the rules, for movies, tv and anime (music has no "needs my OK" row):
       admins: what they asked for (None = the normal default), never refused,
         never asked. an unknown id with options given is the normal default.
       no access to the kind, or "can't request": refused (not_allowed).
       the allowed set: {kind}.quality ("*" = every profile for this kind)
-        intersected with the profiles whose media type fits (movie or tv, or
-        both). nothing left: refused (quality_not_allowed).
+        intersected with the profiles whose media type fits (movie, or tv for
+        tv and anime, or both). nothing left: refused (quality_not_allowed).
       nothing asked: the person's default ({kind}.quality_default when it's in
         the set), else the household kind default when it's in the set, else
         the first allowed. an open set ("*") with no default of its own is
@@ -1807,7 +1836,7 @@ def resolve_request_quality(profile: Optional[Mapping[str, Any]], media_type: st
         which every path turns into a request."""
     kind = media_row(media_type)
     if kind is None:
-        raise ValueError("media_type is music, movie or tv")
+        raise ValueError("media_type is music, movie, tv or anime")
     wanted = _qid(requested_id)
     opts = _option_list(options, kind)
     known = {o["id"]: o for o in opts} if opts is not None else None
@@ -1903,9 +1932,12 @@ def _needs_ok(eff, kind: str, quality_id, opts, kind_default) -> bool:
 
 # ── "what they can do" ───────────────────────────────────────────────────
 
-def summarize(eff: Mapping[str, Any], *, is_admin: bool = False, name: str = "They") -> Dict[str, Any]:
+def summarize(eff: Mapping[str, Any], *, is_admin: bool = False, name: str = "They",
+              anime: bool = False) -> Dict[str, Any]:
     """a short plain-words summary of an effective map, by category, built
-    from the map itself so it is the truth, not a restatement of the form."""
+    from the map itself so it is the truth, not a restatement of the form.
+    ``anime``: there is an anime library, so the anime rows mean something
+    and get their own line."""
     if is_admin:
         return {"sentence": "%s can use everything, including settings and people." % name,
                 "lines": [], "never": []}
@@ -1944,6 +1976,13 @@ def summarize(eff: Mapping[str, Any], *, is_admin: bool = False, name: str = "Th
             bits.append("up to %s" % TV_RATING_LABELS.get(tv, tv))
         bits += asks_bit("tv")
         lines.append({"category": "tv", "text": ", ".join(bits) + "."})
+    if anime and eff.get("anime.access"):
+        bits = ["Anime: %s" % mode_words(eff["anime.get"])]
+        rating = eff.get("anime.max_rating")
+        if rating not in (None, "any"):
+            bits.append("up to %s" % TV_RATING_LABELS.get(rating, rating))
+        bits += asks_bit("anime")
+        lines.append({"category": "anime", "text": ", ".join(bits) + "."})
     if eff.get("music.access"):
         bits = ["Music: %s" % mode_words(eff["music.get"])]
         if eff.get("music.hide_explicit"):
@@ -1972,9 +2011,11 @@ def summarize(eff: Mapping[str, Any], *, is_admin: bool = False, name: str = "Th
         lines.append({"category": "games", "text": ", ".join(bits) + "."})
     never = [second_person(CATALOGUE[pid].label) for pid in STORED_IDS
              if CATALOGUE[pid].kind == BOOL and not eff.get(pid) and not CATALOGUE[pid].group
-             and pid not in ("requests.see_all", "requests.moderate")]
+             and pid not in ("requests.see_all", "requests.moderate")
+             and (anime or CATALOGUE[pid].category != "anime")]
     sides = [c for c, on in (("music", eff.get("music.access")), ("movies", eff.get("movies.access")),
-                             ("TV shows", eff.get("tv.access"))) if on]
+                             ("TV shows", eff.get("tv.access")),
+                             ("anime", anime and eff.get("anime.access"))) if on]
     verb = "use" if name in ("You", "They") else "uses"
     if len(sides) > 2:
         what = ", ".join(sides[:-1]) + " and " + sides[-1]
@@ -1984,11 +2025,15 @@ def summarize(eff: Mapping[str, Any], *, is_admin: bool = False, name: str = "Th
     return {"sentence": sentence, "lines": lines, "never": never}
 
 
-def catalogue_payload() -> Dict[str, Any]:
+def catalogue_payload(*, anime: bool = True) -> Dict[str, Any]:
     """GET /api/permissions/catalogue: categories in rail order, each with
-    its rows. plain data, no lookups."""
+    its rows. plain data, no lookups: the route says whether there is an
+    anime library, and without one the Anime category and its rows are
+    left out (they mean nothing until there is one)."""
     rows = []
     for r in CATALOGUE_ROWS:
+        if not anime and r.category == "anime":
+            continue
         rows.append({
             "id": r.id, "kind": r.kind, "category": r.category, "label": r.label, "help": r.help,
             "default": r.default, "values": list(r.values), "pages": list(r.pages),
@@ -1996,10 +2041,11 @@ def catalogue_payload() -> Dict[str, Any]:
             "set_row": r.set_row or None, "media": r.media or None, "presentation": r.presentation,
             "stored": r.stored, "legacy": r.legacy or None,
             "value_labels": (ROW_VALUE_LABELS.get(r.id) or MODE_LABELS if r.kind == MODE else
-                             (TV_RATING_LABELS if r.id == "tv.max_rating" else
-                              GAMES_RATING_LABELS if r.id == "games.max_rating" else {})),
+                             (GAMES_RATING_LABELS if r.id == "games.max_rating" else
+                              TV_RATING_LABELS if r.id in FOLLOW_ROWS else {})),
         })
-    return {"categories": CATEGORIES, "rows": rows, "kinds": list(KINDS), "modes": list(MODES),
+    categories = [c for c in CATEGORIES if anime or c["id"] != "anime"]
+    return {"categories": categories, "rows": rows, "kinds": list(KINDS), "modes": list(MODES),
             "ratings": list(RATINGS), "follow": FOLLOW, "all": ALL, "quality_tokens": list(QUALITY_TOKENS),
             "open_policy": OPEN_POLICY}
 
@@ -2011,7 +2057,8 @@ __all__ = ["profile_can_download", "owner_may_get", "owner_mode", "download_deni
            "PAGE_EXCLUSIVE_APIS", "page_for_path", "page_denied",
            # people and permissions
            "Perm", "CATALOGUE", "CATALOGUE_ROWS", "CATEGORIES", "CATEGORY_IDS", "STORED_IDS",
-           "PRESENTATION_IDS", "PAGE_ROWS", "PAGE_OWNER", "KINDS", "MODES", "RATINGS", "FOLLOW", "ALL",
+           "PRESENTATION_IDS", "PAGE_ROWS", "PAGE_OWNER", "KINDS", "MODES", "RATINGS", "FOLLOW", "FOLLOW_ROWS",
+           "ALL",
            "OPEN_POLICY", "FLOOR", "TEMPLATE_DEFAULTS", "BUILTIN_TEMPLATES", "LEGACY_GROUPS",
            "LEGACY_COLUMNS", "PERSONAL_AUTOMATION_ACTIONS", "PermissionDataError", "coerce",
            "clean_layer", "clamp", "effective", "explain", "diff_overrides", "impact", "admin_map",
