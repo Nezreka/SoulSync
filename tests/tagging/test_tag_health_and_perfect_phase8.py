@@ -81,10 +81,12 @@ def test_library_and_album_tag_health_scores_and_badges(perfect_db):
     assert "synced_lyrics" in badges[2]["missing"]
     assert "missing_cover_art" in badges[2]["open_findings"]
 
-    lib = THL.library_tag_health(perfect_db)
+    lib = THL.library_tag_health(perfect_db, use_cache=False)
     assert lib["total_albums"] == 2
     assert lib["open_issue_count"] == 2
-    assert lib["score"] < 100
+    # 1/2 albums missing cover art (min(40, 100*0.5*3)=40) + 1/2 tracks missing lyrics (min(40, 100*0.5*1.5)=40) => score 20
+    assert lib["score"] == 20
+    assert lib["grade"] == "F"
     assert any(c["job_id"] == "missing_cover_art" and c["fix_action"] == "fill_cover_art" for c in lib["categories"])
 
 

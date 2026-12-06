@@ -3132,10 +3132,15 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
     @_route("/api/library/v2/tag-health")
     def lib2_tag_health():
         """Library-wide Tag Health score, letter grade, and actionable issue summary (Phase 8)."""
+        from core.metadata.make_perfect import get_active_library_run
         from core.metadata.tag_health import library_tag_health
         with closing(_conn()) as conn:
             health = library_tag_health(conn)
-        return jsonify({"success": True, **health})
+            active_run = get_active_library_run(conn)
+        payload = {"success": True, **health}
+        if active_run is not None:
+            payload["active_run"] = active_run
+        return jsonify(payload)
 
     @_route("/api/library/v2/albums/<int:album_id>/tag-health")
     def lib2_album_tag_health(album_id):
@@ -3158,6 +3163,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         from core.metadata.make_perfect import (
             VALID_SCOPES,
             acquire_perfect_run_slot,
+            get_shutdown_event,
             governor_should_yield,
             release_perfect_run_slot,
             run_make_it_perfect,
@@ -3220,6 +3226,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                         resolve_path=resolve_lib2_path,
                         should_yield=governor_should_yield,
                         wait_on_yield=True,
+                        cancel_event=get_shutdown_event(),
                     )
                     bg_conn.commit()
             finally:

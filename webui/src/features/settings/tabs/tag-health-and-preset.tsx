@@ -3,10 +3,10 @@
  * cards for Settings > Library > Tags and artwork (Music).
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from "react";
 
-import { Btn, Card, SectionLabel } from '../ui';
-import css from './tag-health-and-preset.module.css';
+import { Btn, Card, SectionLabel } from "../ui";
+import css from "./tag-health-and-preset.module.css";
 
 export interface TagHealthPayload {
   success: boolean;
@@ -17,6 +17,7 @@ export interface TagHealthPayload {
   total_tracks: number;
   open_issue_count: number;
   summary: string;
+  active_run?: MakePerfectRunStatus | null;
   categories: Array<{
     key: string;
     job_id: string;
@@ -33,7 +34,11 @@ export interface MakePerfectPreviewPayload {
   returned_tracks: number;
   has_more: boolean;
   next_after_track_id: number | null;
-  previews: Array<{ file_path: string; available: boolean; changes: Array<{ changed: boolean }> }>;
+  previews: Array<{
+    file_path: string;
+    available: boolean;
+    changes: Array<{ changed: boolean }>;
+  }>;
   error?: string;
 }
 
@@ -41,7 +46,7 @@ export interface MakePerfectRunStatus {
   run_id: string;
   scope: string;
   entity_id: number | null;
-  status: 'queued' | 'running' | 'paused' | 'completed' | 'failed';
+  status: "queued" | "running" | "paused" | "completed" | "failed";
   total_tracks: number;
   processed_tracks: number;
   updated_files: number;
@@ -80,7 +85,9 @@ export function TagHealthCard({
 }) {
   const [health, setHealth] = useState<TagHealthPayload | null>(null);
   const [loading, setLoading] = useState(true);
-  const [preview, setPreview] = useState<MakePerfectPreviewPayload | null>(null);
+  const [preview, setPreview] = useState<MakePerfectPreviewPayload | null>(
+    null,
+  );
   const [busy, setBusy] = useState(false);
   const [activeRun, setActiveRun] = useState<MakePerfectRunStatus | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -96,10 +103,15 @@ export function TagHealthCard({
 
   const loadHealth = useCallback(async () => {
     try {
-      const resp = await fetch('/api/library/v2/tag-health');
+      const resp = await fetch("/api/library/v2/tag-health");
       if (!resp.ok) return;
       const data = (await resp.json()) as TagHealthPayload;
-      if (aliveRef.current && data?.success) setHealth(data);
+      if (aliveRef.current && data?.success) {
+        setHealth(data);
+        if (data.active_run) {
+          setActiveRun((prev) => prev ?? data.active_run ?? null);
+        }
+      }
     } catch {
       // Non-fatal: card stays hidden if endpoint unavailable in older builds.
     } finally {
@@ -115,7 +127,8 @@ export function TagHealthCard({
   // Poll active background Make it perfect run until terminal status.
   useEffect(() => {
     if (!activeRun) return;
-    if (activeRun.status === 'completed' || activeRun.status === 'failed') return;
+    if (activeRun.status === "completed" || activeRun.status === "failed")
+      return;
 
     let cancelled = false;
     const timer = window.setInterval(
@@ -126,16 +139,20 @@ export function TagHealthCard({
               `/api/library/v2/make-it-perfect/runs/${encodeURIComponent(activeRun.run_id)}`,
             );
             if (!resp.ok || cancelled || !aliveRef.current) return;
-            const data = (await resp.json()) as { success?: boolean; run?: MakePerfectRunStatus };
-            if (!data?.success || !data.run || cancelled || !aliveRef.current) return;
+            const data = (await resp.json()) as {
+              success?: boolean;
+              run?: MakePerfectRunStatus;
+            };
+            if (!data?.success || !data.run || cancelled || !aliveRef.current)
+              return;
             setActiveRun(data.run);
-            if (data.run.status === 'completed') {
+            if (data.run.status === "completed") {
               setStatusMsg(
                 `Make it perfect finished: ${data.run.processed_tracks} of ${data.run.total_tracks} tracks checked, ${data.run.updated_files} files updated. Undo anytime from Retag.`,
               );
               void loadHealth();
-            } else if (data.run.status === 'failed') {
-              setErrorMsg(data.run.error || 'Make it perfect failed.');
+            } else if (data.run.status === "failed") {
+              setErrorMsg(data.run.error || "Make it perfect failed.");
             }
           } catch {
             // Transient poll failure; retry next tick.
@@ -156,11 +173,11 @@ export function TagHealthCard({
     setErrorMsg(null);
     setStatusMsg(null);
     try {
-      const resp = await fetch('/api/library/v2/make-it-perfect', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const resp = await fetch("/api/library/v2/make-it-perfect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          scope: 'library',
+          scope: "library",
           dry_run: true,
           limit: 50,
           after_track_id: afterTrackId,
@@ -168,12 +185,14 @@ export function TagHealthCard({
       });
       const data = (await resp.json()) as MakePerfectPreviewPayload;
       if (!resp.ok || !data.success) {
-        setErrorMsg(data.error || 'Could not preview Make it perfect.');
+        setErrorMsg(data.error || "Could not preview Make it perfect.");
         return;
       }
       setPreview(data);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Preview request failed.');
+      setErrorMsg(
+        err instanceof Error ? err.message : "Preview request failed.",
+      );
     } finally {
       setBusy(false);
     }
@@ -184,10 +203,10 @@ export function TagHealthCard({
     setErrorMsg(null);
     setStatusMsg(null);
     try {
-      const resp = await fetch('/api/library/v2/make-it-perfect', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scope: 'library', dry_run: false }),
+      const resp = await fetch("/api/library/v2/make-it-perfect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scope: "library", dry_run: false }),
       });
       const data = (await resp.json()) as {
         success?: boolean;
@@ -196,16 +215,16 @@ export function TagHealthCard({
         error?: string;
       };
       if (!resp.ok || !data.success) {
-        setErrorMsg(data.error || 'Could not start Make it perfect.');
+        setErrorMsg(data.error || "Could not start Make it perfect.");
         return;
       }
-      const rid = data.run_id ?? '';
+      const rid = data.run_id ?? "";
       if (rid) {
         setActiveRun({
           run_id: rid,
-          scope: 'library',
+          scope: "library",
           entity_id: null,
-          status: 'queued',
+          status: "queued",
           total_tracks: preview?.total_tracks ?? health?.total_tracks ?? 0,
           processed_tracks: 0,
           updated_files: 0,
@@ -218,7 +237,9 @@ export function TagHealthCard({
         `Make it perfect started in the background (run ${rid}). It pauses automatically during playback and can be undone in one click from Retag.`,
       );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not start Make it perfect.');
+      setErrorMsg(
+        err instanceof Error ? err.message : "Could not start Make it perfect.",
+      );
     } finally {
       setBusy(false);
     }
@@ -231,18 +252,21 @@ export function TagHealthCard({
   ).length;
   const runInProgress =
     activeRun !== null &&
-    (activeRun.status === 'queued' ||
-      activeRun.status === 'running' ||
-      activeRun.status === 'paused');
+    (activeRun.status === "queued" ||
+      activeRun.status === "running" ||
+      activeRun.status === "paused");
 
   return (
     <Card>
-      <SectionLabel title="Tag health" hint="Overall metadata and artwork completeness" />
+      <SectionLabel
+        title="Tag health"
+        hint="Starts at 100; each issue category deducts up to 40 points by share affected × weight"
+      />
       <div className={css.headerRow}>
         <div className={css.scoreGroup}>
           <span className={css.scoreValue}>{health.score}</span>
           <span className={css.gradeBadge}>
-            Grade {health.grade} ({health.badge.replace('_', ' ')})
+            Grade {health.grade} ({health.badge.replace("_", " ")})
           </span>
         </div>
         <span>
@@ -254,15 +278,20 @@ export function TagHealthCard({
         <div className={css.categoryList}>
           {health.categories.slice(0, 6).map((cat) => (
             <span key={cat.job_id} className={css.categoryChip}>
-              <span className={css.categoryCount}>{cat.count.toLocaleString()}</span>
+              <span className={css.categoryCount}>
+                {cat.count.toLocaleString()}
+              </span>
               <span>{cat.label}</span>
             </span>
           ))}
         </div>
       ) : null}
       <div className={css.actionsRow}>
-        <Btn disabled={busy || runInProgress} onClick={() => void runPreview(0)}>
-          {busy ? 'Working...' : 'Preview Make it perfect'}
+        <Btn
+          disabled={busy || runInProgress}
+          onClick={() => void runPreview(0)}
+        >
+          {busy ? "Working..." : "Preview Make it perfect"}
         </Btn>
         {preview ? (
           <Btn
@@ -270,7 +299,7 @@ export function TagHealthCard({
             disabled={busy || runInProgress}
             onClick={() => void startMakeItPerfect()}
           >
-            {runInProgress ? 'Running...' : 'Run Make it perfect'}
+            {runInProgress ? "Running..." : "Run Make it perfect"}
           </Btn>
         ) : null}
         {preview?.has_more && preview.next_after_track_id != null ? (
@@ -281,24 +310,31 @@ export function TagHealthCard({
             Next 50 tracks
           </Btn>
         ) : null}
-        <Btn kind="ghost" small disabled={busy} onClick={() => void loadHealth()}>
+        <Btn
+          kind="ghost"
+          small
+          disabled={busy}
+          onClick={() => void loadHealth()}
+        >
           Refresh
         </Btn>
       </div>
       {preview ? (
         <p className={css.notice}>
-          Previewed {preview.returned_tracks} of {preview.total_tracks} tracks ({changedInPage} with
-          tag changes in this page).
+          Previewed {preview.returned_tracks} of {preview.total_tracks} tracks (
+          {changedInPage} with tag changes in this page).
         </p>
       ) : null}
       {activeRun && runInProgress ? (
         <p className={css.notice}>
-          {activeRun.status === 'paused'
+          {activeRun.status === "paused"
             ? `Paused for playback or server load (${activeRun.processed_tracks} / ${activeRun.total_tracks} tracks). Resumes automatically when clear.`
             : `Running Make it perfect: ${activeRun.processed_tracks} / ${activeRun.total_tracks} tracks (${activeRun.updated_files} files updated).`}
         </p>
       ) : null}
-      {statusMsg && !runInProgress ? <p className={css.notice}>{statusMsg}</p> : null}
+      {statusMsg && !runInProgress ? (
+        <p className={css.notice}>{statusMsg}</p>
+      ) : null}
       {errorMsg ? <p className={css.errorNotice}>{errorMsg}</p> : null}
     </Card>
   );
@@ -327,7 +363,7 @@ export function ManagedLibraryPresetCard({
 
   const loadPreset = useCallback(async () => {
     try {
-      const resp = await fetch('/api/library/v2/presets/managed-library');
+      const resp = await fetch("/api/library/v2/presets/managed-library");
       if (!resp.ok) return;
       const data = (await resp.json()) as ManagedPresetPayload;
       if (aliveRef.current && data?.success) setPreset(data);
@@ -357,9 +393,9 @@ export function ManagedLibraryPresetCard({
     setNotice(null);
     setErrorMsg(null);
     try {
-      const resp = await fetch('/api/library/v2/presets/managed-library', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const resp = await fetch("/api/library/v2/presets/managed-library", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ exclude_keys: [...excluded] }),
       });
       const data = (await resp.json()) as {
@@ -369,18 +405,20 @@ export function ManagedLibraryPresetCard({
         error?: string;
       };
       if (!resp.ok || !data.success) {
-        setErrorMsg(data.error || 'Could not apply Managed library preset.');
+        setErrorMsg(data.error || "Could not apply Managed library preset.");
         return;
       }
       setNotice(
         `Applied ${data.applied?.length ?? 0} settings` +
-          (data.skipped?.length ? ` (${data.skipped.length} skipped)` : '') +
-          '. Every option stays individually switchable.',
+          (data.skipped?.length ? ` (${data.skipped.length} skipped)` : "") +
+          ". Every option stays individually switchable.",
       );
       await loadPreset();
       await onApplied?.();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not apply preset.');
+      setErrorMsg(
+        err instanceof Error ? err.message : "Could not apply preset.",
+      );
     } finally {
       setBusy(false);
     }
@@ -407,7 +445,9 @@ export function ManagedLibraryPresetCard({
               <span>
                 <span className={css.presetLabel}>
                   {item.label}
-                  {item.already_set ? <span className={css.presetTag}>On</span> : null}
+                  {item.already_set ? (
+                    <span className={css.presetTag}>On</span>
+                  ) : null}
                 </span>
                 <span className={css.presetDesc}>{item.description}</span>
               </span>
@@ -418,10 +458,10 @@ export function ManagedLibraryPresetCard({
       <div className={css.actionsRow}>
         <Btn kind="primary" disabled={busy} onClick={() => void applyPreset()}>
           {busy
-            ? 'Applying...'
+            ? "Applying..."
             : preset.fully_applied
-              ? 'Re-apply Managed library preset'
-              : 'Apply Managed library preset'}
+              ? "Re-apply Managed library preset"
+              : "Apply Managed library preset"}
         </Btn>
       </div>
       {notice ? <p className={css.notice}>{notice}</p> : null}

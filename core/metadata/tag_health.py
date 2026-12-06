@@ -337,8 +337,9 @@ def library_tag_health(conn: Any, *, use_cache: bool = True) -> Dict[str, Any]:
                 "fix_action": fix_action,
             })
             denom = track_denom if job_id in _TRACK_SCOPED_JOBS else album_denom
-            # Normalized impact capped per category so one large backlog doesn't zero out everything.
-            penalty += min(25.0, (cnt / denom) * 30.0 * weight)
+            # Penalty follows the share of the library affected: min(40, 100 * fraction * weight),
+            # e.g. ~7.7% out of sync at weight 2 costs ~15 points (85 / B), capped at 40 per category.
+            penalty += min(40.0, 100.0 * (cnt / denom) * weight)
 
     categories.sort(key=lambda c: c["count"], reverse=True)
     score = int(round(max(0.0, min(100.0, 100.0 - penalty))))

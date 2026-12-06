@@ -29,6 +29,22 @@ logger = get_logger("metadata.make_perfect")
 
 _ACTIVE_RUNS: Dict[str, Tuple[str, Optional[int]]] = {}
 _ACTIVE_RUNS_LOCK = threading.Lock()
+_SHUTDOWN_EVENT = threading.Event()
+
+
+def get_shutdown_event() -> threading.Event:
+    """Process-wide shutdown event checked by background Make it perfect runs."""
+    return _SHUTDOWN_EVENT
+
+
+def shutdown_perfect_runs() -> None:
+    """Signal active Make it perfect runs to checkpoint 'paused' and exit cleanly."""
+    _SHUTDOWN_EVENT.set()
+
+
+def reset_shutdown_event() -> None:
+    """Clear the shutdown event (used by tests)."""
+    _SHUTDOWN_EVENT.clear()
 
 
 def scopes_overlap(
@@ -660,12 +676,165 @@ def run_make_it_perfect(
     }
 
 
+def list_interrupted_perfect_runs(conn: Any) -> List[Dict[str, Any]]:
+    """Return Make it perfect runs left in 'running' or 'paused' in the DB."""
+    if not _schema_present(conn.cursor()):
+        return []
+    rows = conn.execute(
+        "SELECT run_id, scope, entity_id, status, total_tracks, processed_tracks, "
+        "updated_files, skipped_locked, last_track_id, batch_id, error, created_at, updated_at "
+        "FROM lib2_perfect_runs "
+        "WHERE status IN ('running', 'paused') "
+        "ORDER BY created_at ASC, rowid ASC"
+    ).fetchall()
+    return [
+        {
+            "run_id": str(r[0]),
+            "scope": str(r[1]),
+            "entity_id": r[2],
+            "status": str(r[3]),
+            "total_tracks": int(r[4] or 0),
+            "processed_tracks": int(r[5] or 0),
+            "updated_files": int(r[6] or 0),
+            "skipped_locked": int(r[7] or 0),
+            "last_track_id": int(r[8] or 0),
+            "batch_id": r[9],
+            "error": r[10],
+            "created_at": r[11],
+            "updated_at": r[12],
+        }
+        for r in rows
+    ]
+
+
+def get_active_library_run(conn: Any) -> Optional[Dict[str, Any]]:
+    """Return the latest active ('running' or 'paused') library-wide run, if any."""
+    if not _schema_present(conn.cursor()):
+        return None
+    row = conn.execute(
+        "SELECT run_id, scope, entity_id, status, total_tracks, processed_tracks, "
+        "updated_files, skipped_locked, last_track_id, batch_id, error, created_at, updated_at "
+        "FROM lib2_perfect_runs "
+        "WHERE scope = 'library' AND status IN ('running', 'paused') "
+        "ORDER BY updated_at DESC, rowid DESC LIMIT 1"
+    ).fetchone()
+    if not row:
+        return None
+    return {
+        "run_id": str(row[0]),
+        "scope": str(row[1]),
+        "entity_id": row[2],
+        "status": str(row[3]),
+        "total_tracks": int(row[4] or 0),
+        "processed_tracks": int(row[5] or 0),
+        "updated_files": int(row[6] or 0),
+        "skipped_locked": int(row[7] or 0),
+        "last_track_id": int(row[8] or 0),
+        "batch_id": row[9],
+        "error": row[10],
+        "created_at": row[11],
+        "updated_at": row[12],
+    }
+
+
+def resume_interrupted_perfect_runs(
+    open_conn: Callable[[], Any],
+    *,
+    resolve_path: Optional[Callable[[str], Optional[str]]] = None,
+    should_yield: Optional[Callable[[], bool]] = None,
+    yield_poll_seconds: float = 2.0,
+    cancel_event: Optional[threading.Event] = None,
+    background: bool = True,
+) -> List[str]:
+    """Resume any Make it perfect runs left 'running' or 'paused' after a restart.
+
+    Runs are resumed sequentially through the background governor so they never
+    overlap each other or fight active playback. Runs already active in this
+    process are skipped. Returns the list of ``run_id``s scheduled to resume.
+    """
+    from contextlib import closing
+
+    with closing(open_conn()) as conn:
+        candidates = list_interrupted_perfect_runs(conn)
+
+    with _ACTIVE_RUNS_LOCK:
+        active_ids = set(_ACTIVE_RUNS.keys())
+    pending = [r for r in candidates if r["run_id"] not in active_ids]
+    if not pending:
+        return []
+
+    if resolve_path is None:
+        try:
+            from core.library2.paths import resolve_lib2_path
+            resolve_path = resolve_lib2_path
+        except Exception:  # noqa: BLE001
+            resolve_path = None
+
+    yield_fn = should_yield if should_yield is not None else governor_should_yield
+    stop_ev = cancel_event if cancel_event is not None else _SHUTDOWN_EVENT
+    scheduled_ids = [r["run_id"] for r in pending]
+
+    def _worker() -> None:
+        for item in pending:
+            if stop_ev.is_set():
+                break
+            rid = item["run_id"]
+            scope = item["scope"]
+            eid = item["entity_id"]
+            conflict = acquire_perfect_run_slot(rid, scope, eid)
+            if conflict is not None:
+                logger.info(
+                    "Skipping startup resume of Make it perfect run %s (conflicts with active %s)",
+                    rid, conflict,
+                )
+                continue
+            try:
+                logger.info(
+                    "Resuming interrupted Make it perfect run %s (scope=%s, last_track_id=%s)",
+                    rid, scope, item["last_track_id"],
+                )
+                with closing(open_conn()) as bg_conn:
+                    run_make_it_perfect(
+                        bg_conn,
+                        scope,
+                        eid,
+                        run_id=rid,
+                        dry_run=False,
+                        resolve_path=resolve_path,
+                        should_yield=yield_fn,
+                        wait_on_yield=True,
+                        yield_poll_seconds=yield_poll_seconds,
+                        cancel_event=stop_ev,
+                    )
+                    bg_conn.commit()
+            except Exception as exc:  # noqa: BLE001
+                logger.error("Failed resuming Make it perfect run %s: %s", rid, exc)
+            finally:
+                release_perfect_run_slot(rid)
+
+    if background:
+        threading.Thread(
+            target=_worker,
+            name="make-perfect-recovery",
+            daemon=True,
+        ).start()
+    else:
+        _worker()
+    return scheduled_ids
+
+
 __all__ = [
     "VALID_SCOPES",
     "scopes_overlap",
     "acquire_perfect_run_slot",
     "release_perfect_run_slot",
+    "get_shutdown_event",
+    "shutdown_perfect_runs",
+    "reset_shutdown_event",
     "governor_should_yield",
     "ensure_perfect_runs_schema",
+    "list_interrupted_perfect_runs",
+    "get_active_library_run",
+    "resume_interrupted_perfect_runs",
     "run_make_it_perfect",
 ]
