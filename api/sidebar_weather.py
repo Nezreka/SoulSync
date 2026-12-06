@@ -76,6 +76,8 @@ from pathlib import Path
 import requests
 from flask import Blueprint, jsonify, request
 
+from core.connect.device_access import device_playback
+
 from utils.logging_config import get_logger
 from core.permissions import signed_in
 
@@ -692,6 +694,8 @@ def _weather_payload(cfg=None, shared=True):
 
 @bp.route("/api/weather", methods=["GET"])
 @signed_in
+# the app's sidebar paints the same sky (read only, the profile's own weather)
+@device_playback
 def get_weather():
     # the asking profile's weather (#2163): the install's for an admin, their
     # own for anyone else, off with no profile
