@@ -49,6 +49,8 @@ interface WeatherData {
   enabled?: boolean;
   units?: string;
   holidays?: boolean;
+  /** an admin's view only: members without a town of their own read the household's */
+  share_household?: boolean;
   location?: { name?: string; query?: string } | null;
   snapshot?: { fetched_at?: string; current?: { temp?: number } | null } | null;
 }
@@ -104,6 +106,8 @@ function useWeather(opened: number) {
   const [enabled, setEnabled] = useState(true);
   const [holidays, setHolidays] = useState(true);
   const [celsius, setCelsius] = useState(false);
+  /** null: not an admin, so no switch */
+  const [household, setHousehold] = useState<boolean | null>(null);
   const [status, setStatus] = useState('Loading…');
   const [failed, setFailed] = useState(false);
   /** for the hero: null until it loaded */
@@ -125,6 +129,7 @@ function useWeather(opened: number) {
       setEnabled(data.enabled !== false);
       setCelsius(data.units === 'celsius');
       setHolidays(data.holidays !== false);
+      setHousehold(typeof data.share_household === 'boolean' ? data.share_household : null);
       setStatus(weatherStatus(data));
       setFailed(false);
       setLine({ place: data.location?.name || '', enabled: data.enabled !== false });
@@ -149,6 +154,7 @@ function useWeather(opened: number) {
     enabled,
     holidays,
     celsius,
+    household,
     status,
     failed,
     line,
@@ -213,6 +219,21 @@ function useWeather(opened: number) {
         // the sidebar is re-read either way and shows what the server holds
       } finally {
         rebootSidebar();
+      }
+    },
+    async toggleHousehold(next: boolean) {
+      setHousehold(next);
+      try {
+        const response = await fetch('/api/weather/household', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ enabled: next }),
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        toast(next ? 'Household weather shared' : 'Household weather not shared', 'success');
+      } catch (error) {
+        setHousehold(!next);
+        toast('Could not update the setting: ' + message(error), 'error');
       }
     },
     async toggleUnits(next: boolean) {
@@ -305,6 +326,20 @@ function WeatherCard({ weather }: { weather: Weather }) {
           onChange={(event) => void weather.toggleUnits(event.target.checked)}
         />
       </Row>
+      {weather.household !== null ? (
+        <Row
+          label="Share with the household"
+          htmlFor="sw-household"
+          help="Profiles that haven't set a town of their own (kids, a guest) see this weather and its holidays too."
+          more="Off, each profile sees only the town it sets for itself, for a server with people in other places."
+        >
+          <Switch
+            id="sw-household"
+            checked={weather.household}
+            onChange={(event) => void weather.toggleHousehold(event.target.checked)}
+          />
+        </Row>
+      ) : null}
     </Card>
   );
 }

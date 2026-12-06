@@ -3877,3 +3877,12 @@ Manage multiple simultaneous torrent/usenet client instances and per-library rou
 - `GET /api/download-clients/routing` — list per-library download routing overrides and effective resolved values.
 - `PUT /api/download-clients/routing/<library_key>` — save per-library overrides (`torrent_client_id`, `usenet_client_id`, `torrent_category`, `usenet_category`, `torrent_save_path`, `completed_path`, `prowlarr_indexer_ids`, `download_source_priority`).
 - `DELETE /api/download-clients/routing/<library_key>` — reset a library back to global defaults.
+
+## Sidebar weather
+
+Each profile has its own weather (#2163): an admin's is the install's, anyone else's is the town they set for themselves.
+
+- `GET /api/weather`: `{enabled, location, units, snapshot, scene, holidays, own}` for the asking profile, readable with a paired device's token. `scene` is `rain`, `snow`, `wind` or `clear`. An admin's answer also carries `share_household`. A member with no town of their own gets the install's weather with `household: true` when the admin shares it, else no location.
+- `PUT /api/weather/location` `{location}`: a ZIP or a city for the asking profile; an empty string turns it off.
+- `PUT /api/weather/display`, `PUT /api/weather/holidays` `{enabled}` and `PUT /api/weather/units` `{use_celsius}`: the asking profile's own switches.
+- `PUT /api/weather/household` `{enabled}` (admin): members who haven't set a town see the install's weather. Off by default, for a server with people in other places.

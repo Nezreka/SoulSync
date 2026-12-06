@@ -454,4 +454,28 @@ describe('Sidebar Weather', () => {
     expect(shell.showToast).toHaveBeenCalledWith('Sidebar weather turned off', 'success');
     expect(shell.showToast).toHaveBeenCalledWith('Sidebar weather off', 'success');
   });
+
+  it("a member sees no household switch; it is the admin's", async () => {
+    tile();
+    await waitFor(() => expect(box('sw-location').value).toBe('97501'));
+    expect(document.getElementById('sw-household')).toBeNull();
+  });
+
+  it('the admin shares the household weather with one switch', async () => {
+    weather.share_household = false;
+    tile();
+    await waitFor(() => expect(box('sw-household')).not.toBeNull());
+    expect(box('sw-household').checked).toBe(false);
+    fireEvent.click(box('sw-household'));
+    await waitFor(() =>
+      expect(calls.filter((c) => c.method === 'PUT')).toContainEqual({
+        url: '/api/weather/household',
+        method: 'PUT',
+        body: { enabled: true },
+      }),
+    );
+    await waitFor(() =>
+      expect(shell.showToast).toHaveBeenCalledWith('Household weather shared', 'success'),
+    );
+  });
 });

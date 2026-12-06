@@ -485,7 +485,9 @@ def test_get_feature_off_with_no_location(client, monkeypatch):
     body = client.get("/api/weather").get_json()
     assert body == {"success": True, "enabled": True, "location": None,
                     "units": "fahrenheit", "snapshot": None, "scene": None,
-                    "holidays": True, "own": False}
+                    "holidays": True, "own": False,
+                    # the admin sees the household switch (off by default)
+                    "share_household": False}
     assert _forecast_calls([]) == []
 
 
@@ -702,6 +704,43 @@ def test_member_never_sees_the_admins_weather(client, monkeypatch, cfg, db):
     assert body["own"] is True
     assert "Medford" not in json.dumps(body)
     assert _forecast_calls(calls) == []
+
+
+def test_the_household_switch_is_off_until_the_admin_turns_it_on(client, monkeypatch, cfg, db):
+    """#2163 stays fixed by default: a member somewhere else never sees your town."""
+    _admin_in_medford(client, monkeypatch)
+    assert client.get("/api/weather").get_json()["share_household"] is False
+    _as(monkeypatch, 5)
+    assert client.get("/api/weather").get_json()["location"] is None
+    # and a member can't turn it on
+    assert client.put("/api/weather/household", json={"enabled": True}).status_code == 403
+    assert cfg.get(sw.SHARE_KEY, False) is False
+
+
+def test_a_shared_household_gives_kids_the_family_weather(client, monkeypatch, cfg, db):
+    """the kids' profile, in the same house, had no sky at all."""
+    _admin_in_medford(client, monkeypatch)
+    resp = client.put("/api/weather/household", json={"enabled": True})
+    assert resp.get_json() == {"success": True, "share_household": True}
+    _as(monkeypatch, 5)
+    _fake_http(monkeypatch)
+    body = client.get("/api/weather").get_json()
+    assert body["location"]["name"] == "Medford"
+    assert body["snapshot"] is not None and body["scene"]
+    assert body["own"] is False and body["household"] is True
+    # nothing written to the member's own row
+    assert "weather_profile:5" not in db.rows
+
+
+def test_a_members_own_town_still_wins_over_the_household(client, monkeypatch, cfg, db):
+    _admin_in_medford(client, monkeypatch)
+    client.put("/api/weather/household", json={"enabled": True})
+    _as(monkeypatch, 5)
+    _fake_http(monkeypatch, geocode=_GEOCODE_DE)
+    client.put("/api/weather/location", json={"location": "Berlin"})
+    body = client.get("/api/weather").get_json()
+    assert body["location"]["name"] == "Berlin" and body["own"] is True
+    assert "household" not in body
 
 
 def test_member_sets_their_own_place(client, monkeypatch, cfg, db, tmp_path):

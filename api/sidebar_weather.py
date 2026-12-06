@@ -702,7 +702,42 @@ def get_weather():
     cfg, shared = _viewer_settings()
     if cfg is None:
         return jsonify(_off_payload())
-    return jsonify(_weather_payload(cfg, shared))
+    if not shared and _uses_household(cfg):
+        return jsonify({**_weather_payload(config_manager, True), "own": False, "household": True})
+    payload = _weather_payload(cfg, shared)
+    if shared:
+        payload["share_household"] = bool(config_manager.get(SHARE_KEY, False))
+    return jsonify(payload)
+
+
+# a household (kids, a guest, a partner) sits under one sky, a server of
+# members around the world doesn't (#2163). off unless the admin turns it on:
+# then a member who never set a town of their own reads the install's.
+SHARE_KEY = "weather.share_household"
+
+
+def _uses_household(member_cfg):
+    """a member with no town of their own, on an install that shares its weather"""
+    if not bool(config_manager.get(SHARE_KEY, False)):
+        return False
+    if _location_payload(config_manager) is None:
+        return False
+    return _location_payload(member_cfg) is None
+
+
+@bp.route("/api/weather/household", methods=["PUT"])
+@signed_in
+def put_weather_household():
+    """the admin's switch: members without a town of their own see the household weather"""
+    from core import profile_context
+    if not profile_context.is_admin_request():
+        return jsonify({"success": False, "error": "Only an admin can share the household weather"}), 403
+    data = request.get_json(silent=True) or {}
+    if "enabled" not in data:
+        return jsonify({"success": False, "error": "enabled is required"}), 400
+    enabled = bool(data["enabled"])
+    config_manager.set(SHARE_KEY, enabled)
+    return jsonify({"success": True, "share_household": enabled})
 
 
 def _no_profile():
