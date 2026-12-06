@@ -5,7 +5,8 @@ the video blueprint reads the same effective permissions as everything else
 
   movies.access / tv.access   two switches: a tv-only profile never reaches
                               a movie, anywhere (lists drop them through the
-                              kids layer, a direct hit gets the calm refusal)
+                              kids layer, a direct hit gets the calm refusal);
+                              anime.access opens the side on its own too
   movies.get / tv.get         download right away / ask first / can't request
   movies.max_rating, tv.max_rating (tv follows the movie one by default)
   movies.request_limit, tv.request_limit (youtube asks count toward tv),
@@ -36,7 +37,7 @@ logger = get_logger("video_api.access")
 _ROW = {"movie": "movies", "movies": "movies", "m": "movies",
         "show": "tv", "shows": "tv", "tv": "tv", "episode": "tv", "season": "tv", "series": "tv",
         "t": "tv"}
-VIDEO_SIDE = ("movies.access", "tv.access")
+VIDEO_SIDE = ("movies.access", "tv.access", "anime.access")
 
 
 def row_for(kind) -> Optional[str]:

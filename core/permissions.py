@@ -373,7 +373,8 @@ def _p(*args, **kw) -> Perm:
     return Perm(*args, **kw)
 
 
-_VIDEO_NEEDS = ("movies.access", "tv.access")
+# anime alone opens the video side too (its pages and Library's Anime tab)
+_VIDEO_NEEDS = ("movies.access", "tv.access", "anime.access")
 
 CATALOGUE_ROWS: Tuple[Perm, ...] = (
     # ── general & account ────────────────────────────────────────────────
@@ -427,31 +428,31 @@ CATALOGUE_ROWS: Tuple[Perm, ...] = (
        "These always come to you first.", default=[], needs=("movies.access",), media="movie"),
     # the movies & tv pages, shared by both kinds
     _p("video.dashboard", BOOL, "movies", "Dashboard", "The movies & TV home page.",
-       default=True, pages=("video-dashboard",), group="Movies & TV pages", also_in=("tv",),
+       default=True, pages=("video-dashboard",), group="Movies & TV pages", also_in=("tv", "anime"),
        needs=_VIDEO_NEEDS, legacy="allowed_pages"),
     _p("video.search", BOOL, "movies", "Search", "Find movies and shows.",
-       default=True, pages=("video-search",), group="Movies & TV pages", also_in=("tv",),
+       default=True, pages=("video-search",), group="Movies & TV pages", also_in=("tv", "anime"),
        needs=_VIDEO_NEEDS, legacy="allowed_pages"),
     _p("video.library", BOOL, "movies", "Library", "What's already on the server.",
-       default=True, pages=("video-library",), group="Movies & TV pages", also_in=("tv",),
+       default=True, pages=("video-library",), group="Movies & TV pages", also_in=("tv", "anime"),
        needs=_VIDEO_NEEDS, legacy="allowed_pages"),
     _p("video.discover", BOOL, "movies", "Discover", "Trending, upcoming and recommended.",
-       default=True, pages=("video-discover",), group="Movies & TV pages", also_in=("tv",),
+       default=True, pages=("video-discover",), group="Movies & TV pages", also_in=("tv", "anime"),
        needs=_VIDEO_NEEDS, legacy="allowed_pages", planned_prefixes=("/api/video/discover",)),
     _p("video.calendar", BOOL, "movies", "Calendar", "Air dates and releases, plus the iCal feed.",
-       default=True, pages=("video-calendar",), group="Movies & TV pages", also_in=("tv",),
+       default=True, pages=("video-calendar",), group="Movies & TV pages", also_in=("tv", "anime"),
        needs=_VIDEO_NEEDS, legacy="allowed_pages", planned_prefixes=("/api/video/calendar",)),
     _p("video.watchlist", BOOL, "movies", "Watchlist", "Follow people, studios and channels.",
-       default=True, pages=("video-watchlist",), group="Movies & TV pages", also_in=("tv",),
+       default=True, pages=("video-watchlist",), group="Movies & TV pages", also_in=("tv", "anime"),
        needs=_VIDEO_NEEDS, legacy="allowed_pages", planned_prefixes=("/api/video/watchlist",)),
     _p("video.wishlist", BOOL, "movies", "Wishlist", "What they're waiting for.",
-       default=True, pages=("video-wishlist",), group="Movies & TV pages", also_in=("tv",),
+       default=True, pages=("video-wishlist",), group="Movies & TV pages", also_in=("tv", "anime"),
        needs=_VIDEO_NEEDS, legacy="allowed_pages", planned_prefixes=("/api/video/wishlist",)),
     _p("video.downloads", BOOL, "movies", "Downloads", "The movies & tv download queue.",
-       default=True, pages=("video-downloads",), group="Movies & TV pages", also_in=("tv",),
+       default=True, pages=("video-downloads",), group="Movies & TV pages", also_in=("tv", "anime"),
        needs=_VIDEO_NEEDS, legacy="allowed_pages"),
     _p("video.youtube", BOOL, "movies", "YouTube channels", "Follow channels and get new uploads.",
-       default=True, group="Movies & TV pages", also_in=("tv",), needs=_VIDEO_NEEDS,
+       default=True, group="Movies & TV pages", also_in=("tv", "anime"), needs=_VIDEO_NEEDS,
        planned_prefixes=("/api/video/youtube",),
        enforced_at=("NEW: api/video/youtube.py follows (S9)",)),
 
@@ -692,6 +693,20 @@ CATALOGUE: Dict[str, Perm] = {r.id: r for r in CATALOGUE_ROWS}
 STORED_IDS: Tuple[str, ...] = tuple(r.id for r in CATALOGUE_ROWS if r.stored)
 PRESENTATION_IDS: Tuple[str, ...] = tuple(r.id for r in CATALOGUE_ROWS if r.presentation)
 PAGE_ROWS: Tuple[Perm, ...] = tuple(r for r in CATALOGUE_ROWS if r.pages)
+# the anime rows and the tv rows they start from
+ANIME_FROM_TV: Tuple[Tuple[str, str], ...] = tuple(
+    (r.id, "anime." + r.id.split(".", 1)[1]) for r in CATALOGUE_ROWS if r.category == "tv" and r.stored)
+
+
+def anime_as_tv(eff: Mapping[str, Any]) -> Dict[str, Any]:
+    """an effective map whose anime rows say what its tv rows say: what the
+    anime rows mean while there is no anime library (anime is a show then,
+    held to tv's switches)."""
+    out = dict(eff)
+    for tv_id, anime_id in ANIME_FROM_TV:
+        if tv_id in out:
+            out[anime_id] = _copy(out[tv_id])
+    return out
 
 # ── request limits, one per kind ─────────────────────────────────────────
 # music, movies, TV and anime each have their own limit. "requests.limit"
@@ -1226,7 +1241,7 @@ def legacy_from_perms(eff: Mapping[str, Any]) -> Dict[str, Any]:
     """the old columns for an effective map (the written-through cache).
     allowed_pages is None when every page row is on, as the editor writes it."""
     music = bool(eff.get("music.access"))
-    video = bool(eff.get("movies.access")) or bool(eff.get("tv.access"))
+    video = bool(eff.get("movies.access")) or bool(eff.get("tv.access")) or bool(eff.get("anime.access"))
     sides = "both" if music and video else "video" if video else "music"
     if all(eff.get(r.id) for r in PAGE_ROWS):
         pages = None
@@ -2059,7 +2074,7 @@ __all__ = ["profile_can_download", "owner_may_get", "owner_mode", "download_deni
            "Perm", "CATALOGUE", "CATALOGUE_ROWS", "CATEGORIES", "CATEGORY_IDS", "STORED_IDS",
            "PRESENTATION_IDS", "PAGE_ROWS", "PAGE_OWNER", "KINDS", "MODES", "RATINGS", "FOLLOW", "FOLLOW_ROWS",
            "ALL",
-           "OPEN_POLICY", "FLOOR", "TEMPLATE_DEFAULTS", "BUILTIN_TEMPLATES", "LEGACY_GROUPS",
+           "ANIME_FROM_TV", "anime_as_tv", "OPEN_POLICY", "FLOOR", "TEMPLATE_DEFAULTS", "BUILTIN_TEMPLATES", "LEGACY_GROUPS",
            "LEGACY_COLUMNS", "PERSONAL_AUTOMATION_ACTIONS", "PermissionDataError", "coerce",
            "clean_layer", "clamp", "effective", "explain", "diff_overrides", "impact", "admin_map",
            "floor_map", "perms_from_legacy", "template_from_legacy", "legacy_from_perms",

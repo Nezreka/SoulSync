@@ -437,11 +437,12 @@ def test_a_page_list_always_hides_chat_today_and_the_mapping_says_so():
 
 def test_cache_matches_reports_real_behaviour_changes_only():
     prof = legacy_row(allowed_pages=None, max_rating="pg-13", request_limit=-1)
-    eff = member_perms("adult", **{"movies.access": False, "tv.access": False, "movies.max_rating": "PG-13"})
+    eff = member_perms("adult", **{"movies.access": False, "tv.access": False, "anime.access": False,
+                                   "movies.max_rating": "PG-13"})
     assert P.cache_matches(prof, eff) == []
     assert P.cache_matches(prof, member_perms("adult")) == ["allowed_sides", "cap"]
-    split = member_perms("adult", **{"movies.access": False, "tv.access": False, "movies.max_rating": "PG-13",
-                                     "movies.get": "ask"})
+    split = member_perms("adult", **{"movies.access": False, "tv.access": False, "anime.access": False,
+                                     "movies.max_rating": "PG-13", "movies.get": "ask"})
     assert P.cache_matches(prof, split) == []                       # the cache can't see a split
     assert P.cache_matches(prof, split, strict=True) == ["movies.get"]  # the migration's verify can
     assert P.cache_matches(prof, member_perms("adult"), strict=True) == ["allowed_sides", "anime.max_rating", "cap", "tv.max_rating"]

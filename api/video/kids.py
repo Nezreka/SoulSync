@@ -18,41 +18,56 @@ from utils.logging_config import get_logger
 logger = get_logger("video_api.kids")
 
 
+_SAME = object()
+
+
 class VideoCap:
     """what a profile may see on the video side, per kind (#2166): a rating
-    cap age for movies and one for shows (None = no cap), and the kinds it
-    can't see at all (movies.access / tv.access off). every helper here
-    takes one of these or the old plain int cap (one age for both kinds).
+    cap age for movies, one for shows and one for anime (None = no cap), and
+    the kinds it can't see at all (movies.access / tv.access /
+    anime.access off). anime left out follows shows, age and block alike.
+    every helper here takes one of these or the old plain int cap (one age
+    for every kind).
 
     ``hidden``: the libraries an admin hid from this profile in the player
     (core/player/libraries.py). a title in one of them is not this
     profile's to see or play, whatever its rating."""
 
-    __slots__ = ("movie", "show", "blocked", "hidden")
+    __slots__ = ("movie", "show", "anime", "blocked", "hidden")
 
-    def __init__(self, movie=None, show=None, blocked=(), hidden=()):
-        self.movie, self.show, self.blocked = movie, show, frozenset(blocked)
+    def __init__(self, movie=None, show=None, blocked=(), hidden=(), anime=_SAME):
+        blocked = frozenset(blocked)
+        if anime is _SAME:
+            anime = show
+            if "show" in blocked:
+                blocked = blocked | {"anime"}
+        self.movie, self.show, self.anime, self.blocked = movie, show, anime, blocked
         self.hidden = frozenset(int(x) for x in hidden)
 
     def __repr__(self):  # pragma: no cover - debugging
-        return "VideoCap(movie=%r, show=%r, blocked=%r, hidden=%r)" % (
-            self.movie, self.show, sorted(self.blocked), sorted(self.hidden))
+        return "VideoCap(movie=%r, show=%r, anime=%r, blocked=%r, hidden=%r)" % (
+            self.movie, self.show, self.anime, sorted(self.blocked), sorted(self.hidden))
 
     def __eq__(self, other):
-        return isinstance(other, VideoCap) and (self.movie, self.show, self.blocked, self.hidden) == (
-            other.movie, other.show, other.blocked, other.hidden)
+        return isinstance(other, VideoCap) and (self.movie, self.show, self.anime, self.blocked, self.hidden) == (
+            other.movie, other.show, other.anime, other.blocked, other.hidden)
 
     __hash__ = None
 
+    def age(self, kind):
+        """the cap age for a kind ('movie' | 'show' | 'anime')"""
+        k = _cap_kind(kind)
+        return self.movie if k == "movie" else self.anime if k == "anime" else self.show
+
     def sees(self, kind) -> bool:
-        k = _kind(kind)
+        k = _cap_kind(kind)
         return k is not None and k not in self.blocked
 
     def allows(self, kind, rating) -> bool:
-        k = _kind(kind)
+        k = _cap_kind(kind)
         if k is None or k in self.blocked:
             return False
-        return title_allowed(rating, self.movie if k == "movie" else self.show)
+        return title_allowed(rating, self.age(k))
 
 
 def kind_allows(cap, kind, rating) -> bool:
@@ -101,21 +116,24 @@ def cap_from_perms(perms, *, is_admin=False):
     if is_admin:
         return None
     if not isinstance(perms, dict):
-        return VideoCap(0, 0, ("movie", "show"))
+        return VideoCap(0, 0, ("movie", "show", "anime"))
 
     def _age(v):
         return None if v in (None, "any") else cap_age(v)
 
+    def _rating(row):
+        v = perms.get(row, FOLLOW)
+        return movie_rating if v == FOLLOW else v
+
     movie_rating = perms.get("movies.max_rating", "any")
-    tv_rating = perms.get("tv.max_rating", FOLLOW)
-    if tv_rating == FOLLOW:
-        tv_rating = movie_rating
-    blocked = tuple(k for k, row in (("movie", "movies"), ("show", "tv"))
+    # a map from before the anime rows reads anime as shows
+    anime_row = "anime" if "anime.access" in perms else "tv"
+    blocked = tuple(k for k, row in (("movie", "movies"), ("show", "tv"), ("anime", anime_row))
                     if not perms.get("%s.access" % row))
-    movie, show = _age(movie_rating), _age(tv_rating)
-    if movie is None and show is None and not blocked:
+    movie, show, anime = _age(movie_rating), _age(_rating("tv.max_rating")), _age(_rating("%s.max_rating" % anime_row))
+    if movie is None and show is None and anime is None and not blocked:
         return None
-    return VideoCap(movie, show, blocked)
+    return VideoCap(movie, show, blocked, anime=anime)
 
 
 def video_cap():
@@ -163,8 +181,8 @@ def _with_hidden_libraries(cap, c):
     if not hidden:
         return cap
     if isinstance(cap, VideoCap):
-        return VideoCap(cap.movie, cap.show, cap.blocked, hidden)
-    # an old plain int cap is one age for both kinds
+        return VideoCap(cap.movie, cap.show, cap.blocked, hidden, anime=cap.anime)
+    # an old plain int cap is one age for every kind
     return VideoCap(cap, cap, (), hidden)
 
 
@@ -180,9 +198,9 @@ def feed_cap(profile):
         perms = effective_for_row(profile)
     except Exception:  # noqa: BLE001 - can't vouch for the profile: nothing
         logger.warning("calendar feed: no permissions for profile %s", (profile or {}).get("id"))
-        return VideoCap(0, 0, ("movie", "show")), False
+        return VideoCap(0, 0, ("movie", "show", "anime")), False
     cap = cap_from_perms(perms)
-    sees = bool(perms.get("movies.access")) or bool(perms.get("tv.access"))
+    sees = bool(perms.get("movies.access")) or bool(perms.get("tv.access")) or bool(perms.get("anime.access"))
     return cap, sees
 
 
@@ -197,21 +215,29 @@ def restricted_response(kind=None):
 
 
 def _kind(k):
+    """the kind a title is stored as: 'movie' | 'show' (an anime show is a
+    show in the database), else None. what the rating lookups take."""
     k = str(k or "").lower()
     if k in ("movie", "movies", "m"):
         return "movie"
-    if k == "anime":
-        return "show"      # anime is a show until it has access settings of its own
-    if k in ("show", "shows", "tv", "t", "episode"):
+    if k in ("anime", "show", "shows", "tv", "t", "episode"):
         return "show"
     return None
+
+
+def _cap_kind(k):
+    """the kind a cap holds a title to: 'movie' | 'show' | 'anime', else None.
+    an anime title has its own access and age; its lookups stay 'show'."""
+    if str(k or "").lower() == "anime":
+        return "anime"
+    return _kind(k)
 
 
 def library_title_allowed(db, kind, library_id, cap) -> bool:
     if cap is None:
         return True
     k = _kind(kind)
-    if not k or not kind_visible(cap, k):
+    if not k or not kind_visible(cap, _cap_kind(kind)):
         return False
     if _in_hidden_library(db, cap, k, [library_id]):
         return False
@@ -220,7 +246,7 @@ def library_title_allowed(db, kind, library_id, cap) -> bool:
     except Exception:  # noqa: BLE001 - can't vouch, so no
         logger.exception("kids: rating lookup failed for %s %s", kind, library_id)
         return False
-    return kind_allows(cap, k, rating)
+    return kind_allows(cap, _cap_kind(kind), rating)
 
 
 def tmdb_title_rating(db, kind, tmdb_id):
@@ -249,9 +275,9 @@ def tmdb_title_rating(db, kind, tmdb_id):
 def tmdb_title_allowed(db, kind, tmdb_id, cap) -> bool:
     if cap is None:
         return True
-    if not kind_visible(cap, _kind(kind)) or _kind(kind) is None:
+    if _kind(kind) is None or not kind_visible(cap, _cap_kind(kind)):
         return False
-    if isinstance(cap, VideoCap) and (cap.movie if _kind(kind) == "movie" else cap.show) is None:
+    if isinstance(cap, VideoCap) and cap.age(kind) is None:
         return True        # this kind has no rating cap: no lookup needed
     return kind_allows(cap, kind, tmdb_title_rating(db, kind, tmdb_id))
 
@@ -259,13 +285,13 @@ def tmdb_title_allowed(db, kind, tmdb_id, cap) -> bool:
 def _needs_rating(cap, k) -> bool:
     """does a title of kind k need its rating looked up under this cap?"""
     if isinstance(cap, VideoCap):
-        return k not in cap.blocked and (cap.movie if k == "movie" else cap.show) is not None
+        return k not in cap.blocked and cap.age(k) is not None
     return cap is not None
 
 
 def rating_capped(cap, kind) -> bool:
     """is this kind held to a rating cap (its titles need a rating lookup)?"""
-    k = _kind(kind)
+    k = _cap_kind(kind)
     return k is not None and _needs_rating(cap, k)
 
 
@@ -282,9 +308,9 @@ def filter_tmdb_items(db, items, cap, kind_key="kind", id_key="tmdb_id"):
         return items
     want: dict = {"movie": set(), "show": set()}
     for it in items:
-        k = _kind(it.get(kind_key)) if isinstance(it, dict) else None
-        if k and it.get(id_key) is not None and _needs_rating(cap, k):
-            want[k].add(it.get(id_key))
+        ck = _cap_kind(it.get(kind_key)) if isinstance(it, dict) else None
+        if ck and it.get(id_key) is not None and _needs_rating(cap, ck):
+            want[_kind(ck)].add(it.get(id_key))
     ratings = {}
     for k, ids in want.items():
         if ids:
@@ -298,7 +324,7 @@ def filter_tmdb_items(db, items, cap, kind_key="kind", id_key="tmdb_id"):
         if not isinstance(it, dict):
             continue
         raw_kind = str(it.get(kind_key) or "").lower()
-        k = _kind(raw_kind)
+        k, ck = _kind(raw_kind), _cap_kind(raw_kind)
         if k is None and raw_kind in ("person", "studio", "collection", "company", "channel"):
             out.append(it)
             continue
@@ -308,16 +334,16 @@ def filter_tmdb_items(db, items, cap, kind_key="kind", id_key="tmdb_id"):
             if isinstance(cap, VideoCap) and cap.movie is None and cap.show is None:
                 out.append(it)
             continue
-        if not kind_visible(cap, k):
+        if not kind_visible(cap, ck):
             continue
-        if not _needs_rating(cap, k):
+        if not _needs_rating(cap, ck):
             out.append(it)
             continue
         try:
             rows = ratings.get(k, {}).get(int(it.get(id_key))) or []
         except (TypeError, ValueError):
             rows = []
-        if kind_allows(cap, k, strictest(rows)):
+        if kind_allows(cap, ck, strictest(rows)):
             out.append(it)
     return out
 
@@ -326,10 +352,10 @@ def filter_library_items(db, items, cap, kind, id_key="id"):
     """drop library-keyed rows (one kind) over the cap, one query."""
     if cap is None or not items:
         return items
-    k = _kind(kind)
-    if k is None or not kind_visible(cap, k):
+    k, ck = _kind(kind), _cap_kind(kind)
+    if k is None or not kind_visible(cap, ck):
         return []
-    rated = _needs_rating(cap, k)
+    rated = _needs_rating(cap, ck)
     if not rated and not hidden_libraries(cap):
         return items
     ids = [it.get(id_key) for it in items if isinstance(it, dict) and it.get(id_key) is not None]
@@ -348,7 +374,7 @@ def filter_library_items(db, items, cap, kind, id_key="id"):
             continue
         if rid in gone:
             continue
-        if not rated or kind_allows(cap, k, ratings.get(rid)):
+        if not rated or kind_allows(cap, ck, ratings.get(rid)):
             out.append(it)
     return out
 

@@ -104,15 +104,22 @@ def layers_for(db, profile: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 def effective_for(db, profile: Mapping[str, Any]) -> Tuple[Dict[str, Any], str]:
-    """(effective map, source) for a profile row. raises PermissionsUnavailable."""
+    """(effective map, source) for a profile row. raises PermissionsUnavailable.
+    until the anime rows are live (anime_rows_live) they say what tv says.
+    that is asked before the layers are read: the first time it says yes it
+    copies tv into anime, and layers read before that would still hold anime
+    at its catalogue default."""
     if P.is_admin_row(profile):
         return P.admin_map(), "admin"
+    live = anime_rows_live(db)
     lay = layers_for(db, profile)
     try:
         eff = P.effective(lay["policy"], lay["template"],
                           lay["overrides"] if lay["source"] == "template" else {}, profile)
     except P.PermissionDataError as exc:
         raise PermissionsUnavailable(str(exc)) from exc
+    if not live:
+        eff = P.anime_as_tv(eff)
     return eff, lay["source"]
 
 
@@ -162,8 +169,7 @@ def anime_side_on() -> bool:
 # first, so no anime row is read before it.
 
 ANIME_COPIED_KEY = "perm_anime_copied_from_tv"
-TV_TO_ANIME: Tuple[Tuple[str, str], ...] = tuple(
-    (r.id, "anime." + r.id.split(".", 1)[1]) for r in P.CATALOGUE_ROWS if r.category == "tv" and r.stored)
+TV_TO_ANIME: Tuple[Tuple[str, str], ...] = P.ANIME_FROM_TV
 _copied: Dict[str, bool] = {}
 
 
@@ -279,6 +285,7 @@ def effective_all(db, *, policy=None, templates=None, overrides_for=None) -> Dic
     template set ({id: perms}) or per-profile overrides ({pid: map}), for
     impact previews. profiles on their own settings (legacy) are left out."""
     pol = load_policy(db) if policy is None else policy
+    live = anime_rows_live(db)
     out: Dict[int, Dict[str, Any]] = {}
     for prof in _members(db):
         lay = layers_for(db, prof)
@@ -290,7 +297,8 @@ def effective_all(db, *, policy=None, templates=None, overrides_for=None) -> Dic
         ov = lay["overrides"]
         if overrides_for is not None and prof["id"] in overrides_for:
             ov = overrides_for[prof["id"]]
-        out[int(prof["id"])] = P.effective(pol, tpl, ov, prof)
+        eff = P.effective(pol, tpl, ov, prof)
+        out[int(prof["id"])] = eff if live else P.anime_as_tv(eff)
     return out
 
 

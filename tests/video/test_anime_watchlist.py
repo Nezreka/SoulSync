@@ -250,15 +250,21 @@ def test_with_no_anime_folder_kind_anime_is_refused(env):
     assert _tab(client, "anime")[0] == set()
 
 
-def test_members_get_the_anime_tab_gated_like_tv(env):
+def test_members_get_the_anime_tab_by_anime_access(env):
     client, _db, _server, as_member = env
     as_member()
     assert _tab(client, "anime")[0] == ANIME_TAB
+    # tv off no longer takes anime with it
     as_member(**{"tv.access": False})
+    assert _tab(client, "anime")[0] == ANIME_TAB
+    as_member(**{"anime.access": False})
     assert _tab(client, "anime")[0] == set()
-    as_member(**{"tv.max_rating": "PG-13"})
+    as_member(**{"anime.max_rating": "PG-13"})
     # Frieren is TV-PG; Kaiju No. 8 (TV-MA) and the unrated follow are held back
     assert _tab(client, "anime")[0] == {"Frieren"}
+    # and tv's own limit no longer holds anime
+    as_member(**{"tv.max_rating": "PG-13"})
+    assert _tab(client, "anime")[0] == ANIME_TAB
     as_member(**{"movies.access": False})
     assert _tab(client, "anime")[0] == ANIME_TAB
 

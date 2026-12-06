@@ -114,7 +114,7 @@ def test_route_access_table():
     assert route_access("/api/video/calendar/feed/%s.ics" % ("a" * 40), "GET") == ("public", None)
 
 
-P_SIDE = ("movies.access", "tv.access")
+P_SIDE = ("movies.access", "tv.access", "anime.access")
 
 
 # ── movies and tv are separate ───────────────────────────────────────────
@@ -192,10 +192,12 @@ def test_tv_rating_follows_the_movie_rating():
     assert kind_allows(teen, "show", "TV-14") and not kind_allows(teen, "show", "TV-MA")
     assert kind_allows(teen, "movie", "PG-13") and not kind_allows(teen, "movie", "R")
     own = cap_from_perms(member_perms("teen", **{"tv.max_rating": "PG"}))
-    assert own == VideoCap(14, 8, ())
+    # anime follows the movie rating, not tv's own
+    assert own == VideoCap(14, 8, (), anime=14)
     assert not kind_allows(own, "show", "TV-14") and kind_allows(own, "show", "TV-PG")
     # a raw map that still says "follow" (a legacy read) follows too
-    raw = dict(member_perms("adult"), **{"movies.max_rating": "PG", "tv.max_rating": P.FOLLOW})
+    raw = dict(member_perms("adult"), **{"movies.max_rating": "PG", "tv.max_rating": P.FOLLOW,
+                                         "anime.max_rating": P.FOLLOW})
     assert cap_from_perms(raw) == VideoCap(8, 8, ())
     assert cap_from_perms(member_perms("adult")) is None
     assert cap_from_perms(P.admin_map(), is_admin=True) is None
