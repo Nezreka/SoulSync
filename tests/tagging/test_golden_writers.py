@@ -28,19 +28,29 @@ def _pinned_settings(monkeypatch):
 # a value for every field the table knows, of the kind the field takes
 def _every_field_values():
     values = {}
-    for name, field in TF.FIELDS.items():
+    for idx, (name, field) in enumerate(TF.FIELDS.items()):
         if field.kind == "int":
             values[name] = 128
         elif field.kind == "flag":
             values[name] = True
+        elif field.kind == "advisory":
+            values[name] = "1"
+        elif field.kind == "tmcl":
+            values[name] = ["Slash (guitar)", "Axl Rose (vocals)"]
         elif name in ("artists", "album_artists"):
             values[name] = ["Alpha One", "Beta Two"]
         elif name == "date":
             values[name] = "2021-03-14"
+        elif name == "originaldate":
+            values[name] = "2020-01-15"
+        elif name == "originalyear":
+            values[name] = "2020"
         elif name == "lyrics":
             values[name] = "line one\nline two"
         elif name == "encoder":
             continue                       # ffmpeg's: volatile by design
+        elif name.startswith("musicbrainz_") or name == "acoustid_id":
+            values[name] = f"11111111-2222-3333-4444-{idx:012d}"
         else:
             values[name] = f"{name} value é ü 日本"
     return values

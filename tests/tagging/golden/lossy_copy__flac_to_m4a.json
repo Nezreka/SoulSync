@@ -3,18 +3,60 @@
     "Alpha One",
     "Beta Two"
   ],
+  "----:com.apple.iTunes:ARRANGER": [
+    "arranger value é ü 日本"
+  ],
   "----:com.apple.iTunes:ARTISTS": [
     "Alpha One",
     "Beta Two"
   ],
+  "----:com.apple.iTunes:ASIN": [
+    "asin value é ü 日本"
+  ],
+  "----:com.apple.iTunes:Acoustid Id": [
+    "11111111-2222-3333-4444-000000000046"
+  ],
+  "----:com.apple.iTunes:BARCODE": [
+    "barcode value é ü 日本"
+  ],
+  "----:com.apple.iTunes:CATALOGNUMBER": [
+    "catalognumber value é ü 日本"
+  ],
   "----:com.apple.iTunes:CONDUCTOR": [
     "conductor value é ü 日本"
+  ],
+  "----:com.apple.iTunes:DEEZER_ALBUM_ID": [
+    "deezer_album_id value é ü 日本"
+  ],
+  "----:com.apple.iTunes:DEEZER_ARTIST_ID": [
+    "deezer_artist_id value é ü 日本"
+  ],
+  "----:com.apple.iTunes:DEEZER_TRACK_ID": [
+    "deezer_track_id value é ü 日本"
+  ],
+  "----:com.apple.iTunes:DISCSUBTITLE": [
+    "discsubtitle value é ü 日本"
+  ],
+  "----:com.apple.iTunes:ENGINEER": [
+    "engineer value é ü 日本"
   ],
   "----:com.apple.iTunes:INITIALKEY": [
     "key value é ü 日本"
   ],
   "----:com.apple.iTunes:ISRC": [
     "isrc value é ü 日本"
+  ],
+  "----:com.apple.iTunes:ITUNESADVISORY": [
+    "1"
+  ],
+  "----:com.apple.iTunes:ITUNES_ALBUM_ID": [
+    "itunes_album_id value é ü 日本"
+  ],
+  "----:com.apple.iTunes:ITUNES_ARTIST_ID": [
+    "itunes_artist_id value é ü 日本"
+  ],
+  "----:com.apple.iTunes:ITUNES_TRACK_ID": [
+    "itunes_track_id value é ü 日本"
   ],
   "----:com.apple.iTunes:LABEL": [
     "label value é ü 日本"
@@ -25,14 +67,84 @@
   "----:com.apple.iTunes:LYRICIST": [
     "lyricist value é ü 日本"
   ],
+  "----:com.apple.iTunes:MEDIA": [
+    "media value é ü 日本"
+  ],
+  "----:com.apple.iTunes:MIXER": [
+    "mixer value é ü 日本"
+  ],
+  "----:com.apple.iTunes:MOOD": [
+    "mood value é ü 日本"
+  ],
   "----:com.apple.iTunes:MOVEMENTNAME": [
     "movement value é ü 日本"
+  ],
+  "----:com.apple.iTunes:MusicBrainz Album Artist Id": [
+    "11111111-2222-3333-4444-000000000052"
+  ],
+  "----:com.apple.iTunes:MusicBrainz Album Id": [
+    "11111111-2222-3333-4444-000000000049"
+  ],
+  "----:com.apple.iTunes:MusicBrainz Album Release Country": [
+    "releasecountry value é ü 日本"
+  ],
+  "----:com.apple.iTunes:MusicBrainz Album Status": [
+    "releasestatus value é ü 日本"
+  ],
+  "----:com.apple.iTunes:MusicBrainz Album Type": [
+    "releasetype value é ü 日本"
+  ],
+  "----:com.apple.iTunes:MusicBrainz Artist Id": [
+    "11111111-2222-3333-4444-000000000051"
+  ],
+  "----:com.apple.iTunes:MusicBrainz Label Id": [
+    "11111111-2222-3333-4444-000000000054"
+  ],
+  "----:com.apple.iTunes:MusicBrainz Release Group Id": [
+    "11111111-2222-3333-4444-000000000050"
+  ],
+  "----:com.apple.iTunes:MusicBrainz Release Track Id": [
+    "11111111-2222-3333-4444-000000000048"
+  ],
+  "----:com.apple.iTunes:MusicBrainz Track Id": [
+    "11111111-2222-3333-4444-000000000047"
+  ],
+  "----:com.apple.iTunes:MusicBrainz Work Id": [
+    "11111111-2222-3333-4444-000000000053"
+  ],
+  "----:com.apple.iTunes:ORIGINALALBUM": [
+    "originalalbum value é ü 日本"
+  ],
+  "----:com.apple.iTunes:ORIGINALDATE": [
+    "2020-01-15"
+  ],
+  "----:com.apple.iTunes:ORIGINALYEAR": [
+    "2020"
+  ],
+  "----:com.apple.iTunes:PERFORMER": [
+    "Slash (guitar)",
+    "Axl Rose (vocals)"
+  ],
+  "----:com.apple.iTunes:PRODUCER": [
+    "producer value é ü 日本"
   ],
   "----:com.apple.iTunes:QUALITY": [
     "AAC-256"
   ],
   "----:com.apple.iTunes:REMIXER": [
     "remixer value é ü 日本"
+  ],
+  "----:com.apple.iTunes:SCRIPT": [
+    "script value é ü 日本"
+  ],
+  "----:com.apple.iTunes:SPOTIFY_ALBUM_ID": [
+    "spotify_album_id value é ü 日本"
+  ],
+  "----:com.apple.iTunes:SPOTIFY_ARTIST_ID": [
+    "spotify_artist_id value é ü 日本"
+  ],
+  "----:com.apple.iTunes:SPOTIFY_TRACK_ID": [
+    "spotify_track_id value é ü 日本"
   ],
   "aART": [
     "A"

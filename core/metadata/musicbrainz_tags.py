@@ -161,7 +161,8 @@ def release_tags(release, album_artist_names=None):
             tags[tag] = release[field].lower() if field == "status" else release[field]
     labels = release.get("label-info") or []
     for tag, values in (("LABEL", [(x.get("label") or {}).get("name") for x in labels]),
-                        ("CATALOGNUMBER", [x.get("catalog-number") for x in labels])):
+                        ("CATALOGNUMBER", [x.get("catalog-number") for x in labels]),
+                        ("MUSICBRAINZ_LABELID", [(x.get("label") or {}).get("id") for x in labels])):
         if any(values):
             tags[tag] = list(dict.fromkeys(v for v in values if v))
     media = release.get("media") or []
@@ -169,6 +170,8 @@ def release_tags(release, album_artist_names=None):
         tags["TOTALDISCS"] = str(len(media))
         if media[0].get("format"):
             tags["MEDIA"] = media[0]["format"]
+        if len(media) == 1 and (media[0].get("title") or "").strip():
+            tags["DISCSUBTITLE"] = media[0]["title"].strip()
     if (release.get("text-representation") or {}).get("script"):
         tags["SCRIPT"] = release["text-representation"]["script"]
     return tags
@@ -179,9 +182,9 @@ def release_tags(release, album_artist_names=None):
 #: none. ALBUMARTISTSORT and the artist ids follow the credit, not the pressing
 RELEASE_TAGS = (
     "MUSICBRAINZ_RELEASE_ID", "MUSICBRAINZ_RELEASEGROUPID", "MUSICBRAINZ_ALBUMCOMMENT",
-    "MUSICBRAINZ_RELEASETRACKID", "RELEASETYPE", "RELEASESTATUS", "RELEASECOUNTRY",
-    "BARCODE", "CATALOGNUMBER", "LABEL", "MEDIA", "ASIN", "SCRIPT",
-    "ORIGINALDATE", "ORIGINALYEAR",
+    "MUSICBRAINZ_RELEASETRACKID", "MUSICBRAINZ_LABELID", "RELEASETYPE", "RELEASESTATUS",
+    "RELEASECOUNTRY", "BARCODE", "CATALOGNUMBER", "LABEL", "MEDIA", "ASIN", "SCRIPT",
+    "ORIGINALDATE", "ORIGINALYEAR", "ORIGINALALBUM", "DISCSUBTITLE",
 )
 
 
@@ -245,10 +248,17 @@ def _legacy_field(tag):
 def write_tag(audio, tag, value, symbols):
     """Write Picard's native frames/atoms and preserve multi-value fields."""
     from core.metadata import tagfields
+    field = tag_field(tag)
+    if field.kind == "tmcl":
+        pairs = tagfields._performer_pairs(value)
+        if not pairs:
+            return
+        _drop_legacy(audio, tag, field, symbols)
+        tagfields.write_at(audio, symbols, field, pairs)
+        return
     values = [str(v) for v in (value if isinstance(value, (list, tuple)) else [value]) if v is not None]
     if not values:
         return
-    field = tag_field(tag)
     if field.kind == "flag" and tagfields._flag_off(values[0]):
         # a flag set to false is no flag: the table's flag writer always
         # writes "on", so "False" used to tag a file as a compilation

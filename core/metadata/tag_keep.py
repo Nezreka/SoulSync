@@ -43,9 +43,10 @@ _MP4_FREEFORM = "----:com.apple.iTunes:"
 # (kind, key, payload) entries, opaque to the caller
 KeptSnapshot = List[Tuple[str, str, Any]]
 
-# facts about the recording, by their name in tagfields.FIELDS
+# facts about the recording (and release facts that only survive when no
+# metadata source replaces them), by their name in tagfields.FIELDS
 KEPT_FIELDS = ("bpm", "key", "composer", "lyricist", "conductor", "remixer", "grouping", "work",
-               "movement", "language", "encoder")
+               "movement", "language", "encoder", "lyrics", "copyright", "label")
 
 # and the ones with no single field: families of tags, credits lists, gapless
 _KEPT_RAW = {

@@ -16,7 +16,15 @@ from tests.tagging._harness import make_audio
 
 CONTAINERS = ["mp3", "flac", "ogg", "opus", "m4a", "aiff"]
 # values that aren't free text: a flag reads back as on, a number as itself
-SPECIAL = {"compilation": True, "bpm": 128, "date": "2019-03-04"}
+SPECIAL = {
+    "compilation": True,
+    "bpm": 128,
+    "date": "2019-03-04",
+    "originaldate": "2018-05-01",
+    "originalyear": "2018",
+    "explicit": "1",
+    "performer": "Slash (guitar)",
+}
 # left out of the tag view on purpose: noise next to the tags people edit
 # (the passlist in core/library/file_tags.py says so)
 HIDDEN = {"encoder"}
@@ -53,6 +61,8 @@ def test_every_field_the_table_writes_is_seen_by_the_inspector(tmp_path, contain
     texts = " ".join(_texts(seen))
     if name == "compilation":
         assert str((seen.get("tags") or {}).get("compilation")).lower() in ("1", "true"), seen
+    elif name == "explicit":
+        assert str((seen.get("tags") or {}).get("explicit")) == "1", seen
     elif name == "bpm":
         assert "128" in texts, seen
     else:

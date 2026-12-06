@@ -1,4 +1,7 @@
 {
+  "acoustid_id": [
+    "11111111-2222-3333-4444-000000000046"
+  ],
   "album": [
     "Al"
   ],
@@ -12,6 +15,9 @@
   "albumartistsort": [
     "albumartistsort value é ü 日本"
   ],
+  "arranger": [
+    "arranger value é ü 日本"
+  ],
   "artist": [
     "A"
   ],
@@ -22,8 +28,17 @@
   "artistsort": [
     "artistsort value é ü 日本"
   ],
+  "asin": [
+    "asin value é ü 日本"
+  ],
+  "barcode": [
+    "barcode value é ü 日本"
+  ],
   "bpm": [
     "128"
+  ],
+  "catalognumber": [
+    "catalognumber value é ü 日本"
   ],
   "compilation": [
     "1"
@@ -40,8 +55,23 @@
   "date": [
     "2021-03-14"
   ],
+  "deezer_album_id": [
+    "deezer_album_id value é ü 日本"
+  ],
+  "deezer_artist_id": [
+    "deezer_artist_id value é ü 日本"
+  ],
+  "deezer_track_id": [
+    "deezer_track_id value é ü 日本"
+  ],
   "discnumber": [
     "1"
+  ],
+  "discsubtitle": [
+    "discsubtitle value é ü 日本"
+  ],
+  "engineer": [
+    "engineer value é ü 日本"
   ],
   "genre": [
     "genre value é ü 日本"
@@ -55,6 +85,18 @@
   "isrc": [
     "isrc value é ü 日本"
   ],
+  "itunes_album_id": [
+    "itunes_album_id value é ü 日本"
+  ],
+  "itunes_artist_id": [
+    "itunes_artist_id value é ü 日本"
+  ],
+  "itunes_track_id": [
+    "itunes_track_id value é ü 日本"
+  ],
+  "itunesadvisory": [
+    "1"
+  ],
   "label": [
     "label value é ü 日本"
   ],
@@ -67,17 +109,87 @@
   "lyrics": [
     "line one\nline two"
   ],
+  "media": [
+    "media value é ü 日本"
+  ],
   "metadata_block_picture": [
     "AAAAAwAAAAlpbWFnZS9wbmcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEaJUE5HDQoaCgAAAA1JSERSAAAAAQAAAAEIBgAAAB8VxIkAAAANSURBVHjaY2T4z1APAAOGAYBaNH1rAAAAAElFTkSuQmCC"
+  ],
+  "mixer": [
+    "mixer value é ü 日本"
+  ],
+  "mood": [
+    "mood value é ü 日本"
   ],
   "movementname": [
     "movement value é ü 日本"
   ],
+  "musicbrainz_albumartistid": [
+    "11111111-2222-3333-4444-000000000052"
+  ],
+  "musicbrainz_albumid": [
+    "11111111-2222-3333-4444-000000000049"
+  ],
+  "musicbrainz_artistid": [
+    "11111111-2222-3333-4444-000000000051"
+  ],
+  "musicbrainz_labelid": [
+    "11111111-2222-3333-4444-000000000054"
+  ],
+  "musicbrainz_releasegroupid": [
+    "11111111-2222-3333-4444-000000000050"
+  ],
+  "musicbrainz_releasetrackid": [
+    "11111111-2222-3333-4444-000000000048"
+  ],
+  "musicbrainz_trackid": [
+    "11111111-2222-3333-4444-000000000047"
+  ],
+  "musicbrainz_workid": [
+    "11111111-2222-3333-4444-000000000053"
+  ],
+  "originalalbum": [
+    "originalalbum value é ü 日本"
+  ],
+  "originaldate": [
+    "2020-01-15"
+  ],
+  "originalyear": [
+    "2020"
+  ],
+  "performer": [
+    "Slash (guitar)",
+    "Axl Rose (vocals)"
+  ],
+  "producer": [
+    "producer value é ü 日本"
+  ],
   "quality": [
     "AAC-256"
   ],
+  "releasecountry": [
+    "releasecountry value é ü 日本"
+  ],
+  "releasestatus": [
+    "releasestatus value é ü 日本"
+  ],
+  "releasetype": [
+    "releasetype value é ü 日本"
+  ],
   "remixer": [
     "remixer value é ü 日本"
+  ],
+  "script": [
+    "script value é ü 日本"
+  ],
+  "spotify_album_id": [
+    "spotify_album_id value é ü 日本"
+  ],
+  "spotify_artist_id": [
+    "spotify_artist_id value é ü 日本"
+  ],
+  "spotify_track_id": [
+    "spotify_track_id value é ü 日本"
   ],
   "title": [
     "T"

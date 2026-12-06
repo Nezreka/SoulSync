@@ -23,6 +23,12 @@
       "Electronic"
     ]
   },
+  "TCOP": {
+    "frame": "TCOP",
+    "text": [
+      "(c) Old"
+    ]
+  },
   "TDRC": {
     "frame": "TDRC",
     "text": [
@@ -65,11 +71,23 @@
       "1/2"
     ]
   },
+  "TPUB": {
+    "frame": "TPUB",
+    "text": [
+      "Old Label"
+    ]
+  },
   "TRCK": {
     "frame": "TRCK",
     "text": [
       "3/12"
     ]
+  },
+  "USLT::eng": {
+    "desc": "",
+    "frame": "USLT",
+    "lang": "eng",
+    "text": "la la"
   },
   "__id3_version__": [
     2,
