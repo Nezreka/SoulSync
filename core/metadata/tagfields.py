@@ -32,7 +32,7 @@ class Field(NamedTuple):
     id3: str
     vorbis: str
     mp4: str
-    kind: str = "text"          # text | int | flag | advisory | tipl | tmcl
+    kind: str = "text"          # text | int | flag | advisory | tipl | tmcl | sylt
 
 
 FIELDS: Dict[str, Field] = {
@@ -64,6 +64,7 @@ FIELDS: Dict[str, Field] = {
     "asin": Field("TXXX:ASIN", "asin", "----:ASIN"),
     "isrc": Field("TSRC", "isrc", "----:ISRC"),
     "lyrics": Field("USLT", "lyrics", "\xa9lyr"),
+    "synced_lyrics": Field("SYLT", "syncedlyrics", "\xa9lyr", "sylt"),
     "quality": Field("TXXX:QUALITY", "quality", "----:QUALITY"),
     # flags and mood
     "explicit": Field("TXXX:ITUNESADVISORY", "itunesadvisory", "rtng", "advisory"),
@@ -289,6 +290,25 @@ def write_at(audio: Any, symbols: Any, field: Field, value: Any) -> bool:
         else:
             audio[field.vorbis] = [_format_performer(inst, name) for inst, name in pairs]
         return True
+    if field.kind == "sylt":
+        values = _values(value)
+        if not values:
+            return False
+        from core.metadata.lyrics_tags import format_lrc, parse_lrc
+        raw_lrc = str(values[0])
+        pairs = parse_lrc(raw_lrc)
+        if not pairs:
+            return False
+        canonical_lrc = format_lrc(pairs)
+        if kind == "id3":
+            from mutagen.id3 import SYLT
+            audio.tags.delall("SYLT")
+            audio.tags.add(SYLT(encoding=3, lang="eng", format=2, type=1, desc="", text=pairs))
+        elif kind == "mp4":
+            audio[_mp4_key(field.mp4)] = [canonical_lrc]
+        else:
+            audio[field.vorbis] = [canonical_lrc]
+        return True
     values = _values(value)
     if not values:
         return False
@@ -362,6 +382,14 @@ def read_at(audio: Any, symbols: Any, field: Field) -> List[str]:
                         if formatted:
                             found.append(formatted)
             return found
+        if field.kind == "sylt":
+            from core.metadata.lyrics_tags import format_lrc
+            sylt_frames = audio.tags.getall("SYLT")
+            if not sylt_frames:
+                return []
+            chosen = next((f for f in sylt_frames if getattr(f, "format", None) == 2), sylt_frames[0])
+            pairs = getattr(chosen, "text", None) or []
+            return [format_lrc([(str(t), int(ms)) for t, ms in pairs])] if pairs else []
         if address.startswith("TXXX:"):
             keys = _id3_user_text_keys(audio.tags, address)
             return [str(t) for t in (audio.tags[keys[0]].text or [])] if keys else []
@@ -383,6 +411,10 @@ def read_at(audio: Any, symbols: Any, field: Field) -> List[str]:
             if code is not None:
                 out.append(str(code))
         return out
+    if field.kind == "sylt" and kind == "mp4":
+        from core.metadata.lyrics_tags import is_synced_lrc
+        out = [v.decode("utf-8", "replace") if isinstance(v, bytes) else str(v) for v in raw]
+        return [t for t in out if is_synced_lrc(t)]
     return [v.decode("utf-8", "replace") if isinstance(v, bytes) else str(v) for v in raw]
 
 
@@ -408,6 +440,14 @@ def remove_at(audio: Any, symbols: Any, field: Field) -> bool:
                     frame_cls = _id3_frame(symbols, "TIPL")
                     audio.tags.add(frame_cls(encoding=3, people=remaining))
             return removed
+        if field.kind == "sylt":
+            from core.metadata.lyrics_tags import format_lrc
+            sylt_frames = audio.tags.getall("SYLT")
+            if not sylt_frames:
+                return []
+            chosen = next((f for f in sylt_frames if getattr(f, "format", None) == 2), sylt_frames[0])
+            pairs = getattr(chosen, "text", None) or []
+            return [format_lrc([(str(t), int(ms)) for t, ms in pairs])] if pairs else []
         if address.startswith("TXXX:"):
             keys = _id3_user_text_keys(audio.tags, address)
             for key in keys:

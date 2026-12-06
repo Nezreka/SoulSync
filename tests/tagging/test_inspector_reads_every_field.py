@@ -24,6 +24,7 @@ SPECIAL = {
     "originalyear": "2018",
     "explicit": "1",
     "performer": "Slash (guitar)",
+    "synced_lyrics": "[00:01.00]line one\n[00:02.50]line two",
 }
 # left out of the tag view on purpose: noise next to the tags people edit
 # (the passlist in core/library/file_tags.py says so)

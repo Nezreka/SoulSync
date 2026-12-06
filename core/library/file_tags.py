@@ -85,7 +85,7 @@ _NATIVE_EDIT_FIELDS = {
     "releasestatus": "RELEASESTATUS", "releasetype": "RELEASETYPE", "script": "SCRIPT",
     "asin": "ASIN", "acoustid_id": "ACOUSTID_ID",
     "musicbrainz_work_id": "MUSICBRAINZ_WORKID", "musicbrainz_workid": "MUSICBRAINZ_WORKID",
-    "musicbrainz_labelid": "MUSICBRAINZ_LABELID",
+    "musicbrainz_labelid": "MUSICBRAINZ_LABELID", "synced_lyrics": "SYNCED_LYRICS",
 }
 
 # a few keys mean the same field under two spellings: one label for both,
@@ -95,6 +95,7 @@ _LABEL_ALIASES = {
     "movementname": "movement",
     "albumartists": "album_artists",
     "itunesadvisory": "explicit",
+    "syncedlyrics": "synced_lyrics",
     "musicbrainz album id": "musicbrainz_albumid",
     "musicbrainz artist id": "musicbrainz_artistid",
     "musicbrainz album artist id": "musicbrainz_albumartistid",
@@ -205,7 +206,7 @@ _VORBIS_ALLOWED_KEYS = frozenset({
     "genius_track_id", "genius_url", "lastfm_url",
     "replaygain_track_gain", "replaygain_track_peak",
     "replaygain_album_gain", "replaygain_album_peak",
-    "lyrics", "unsyncedlyrics",
+    "lyrics", "unsyncedlyrics", "syncedlyrics",
     "grouping", "conductor", "remixer", "lyricist", "initialkey", "key",
     "movementname", "movement", "work", "albumartists", "album_artists",
     "compilation", "artistsort", "albumartistsort",
@@ -364,6 +365,17 @@ def _extract_tags(audio: Any, symbols: Any) -> Dict[str, str]:
                     out.setdefault("lyrics", val)
         except Exception as exc:  # noqa: S110 — optional USLT walk
             logger.debug("ID3 USLT walk failed: %s", exc)
+        # SYLT (synchronised lyrics).
+        try:
+            sylt_frames = tags.getall("SYLT")
+            if sylt_frames:
+                from core.metadata.lyrics_tags import format_lrc
+                chosen = next((f for f in sylt_frames if getattr(f, "format", None) == 2), sylt_frames[0])
+                pairs = getattr(chosen, "text", None) or []
+                if pairs:
+                    out.setdefault("synced_lyrics", format_lrc([(str(t), int(ms)) for t, ms in pairs]))
+        except Exception as exc:  # noqa: S110 — optional SYLT walk
+            logger.debug("ID3 SYLT walk failed: %s", exc)
         # TIPL / IPLS (involved people: producer, engineer, mix, arranger).
         try:
             role_buckets: Dict[str, list] = {}
@@ -425,6 +437,10 @@ def _extract_tags(audio: Any, symbols: Any) -> Dict[str, str]:
                 val = _stringify(tags[key])
                 if val:
                     out[label] = val
+        if "lyrics" in out:
+            from core.metadata.lyrics_tags import is_synced_lrc
+            if is_synced_lrc(out["lyrics"]):
+                out.setdefault("synced_lyrics", out["lyrics"])
         # Freeform MP4 atoms — prefix ----:com.apple.iTunes:
         for k in tags.keys():
             if not isinstance(k, str) or not k.startswith("----"):

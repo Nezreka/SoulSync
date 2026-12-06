@@ -51,9 +51,9 @@ KEPT_FIELDS = ("bpm", "key", "composer", "lyricist", "conductor", "remixer", "gr
 # and the ones with no single field: families of tags, credits lists, gapless
 _KEPT_RAW = {
     # involved people / musician credits (2.4 and 2.3), movement number, relative volume
-    "id3": ("TIPL", "TMCL", "IPLS", "MVIN", "RVA2"),
+    "id3": ("TIPL", "TMCL", "IPLS", "MVIN", "RVA2", "SYLT"),
     "vorbis": ("performer", "arranger", "producer", "engineer", "mixer", "djmixer", "writer",
-               "movement", "movementnumber", "movementtotal"),
+               "movement", "movementnumber", "movementtotal", "syncedlyrics"),
     "mp4": ("pgap", "\xa9mvi", "\xa9mvc", "shwm",
             _MP4_FREEFORM + "iTunSMPB", _MP4_FREEFORM + "iTunNORM",
             _MP4_FREEFORM + "PRODUCER", _MP4_FREEFORM + "ENGINEER", _MP4_FREEFORM + "MIXER",

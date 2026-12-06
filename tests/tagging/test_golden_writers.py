@@ -27,8 +27,9 @@ def _pinned_settings(monkeypatch):
 
 # a value for every field the table knows, of the kind the field takes
 def _every_field_values():
+    import hashlib
     values = {}
-    for idx, (name, field) in enumerate(TF.FIELDS.items()):
+    for name, field in TF.FIELDS.items():
         if field.kind == "int":
             values[name] = 128
         elif field.kind == "flag":
@@ -47,10 +48,13 @@ def _every_field_values():
             values[name] = "2020"
         elif name == "lyrics":
             values[name] = "line one\nline two"
+        elif name == "synced_lyrics":
+            values[name] = "[00:01.00]line one\n[00:02.50]line two"
         elif name == "encoder":
             continue                       # ffmpeg's: volatile by design
         elif name.startswith("musicbrainz_") or name == "acoustid_id":
-            values[name] = f"11111111-2222-3333-4444-{idx:012d}"
+            tail = hashlib.sha1(name.encode("ascii")).hexdigest()[:12]
+            values[name] = f"11111111-2222-3333-4444-{tail}"
         else:
             values[name] = f"{name} value é ü 日本"
     return values
