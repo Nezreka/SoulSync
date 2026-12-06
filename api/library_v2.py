@@ -5070,19 +5070,45 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 entity_type=entity_type,
                 entity_id=entity_id,
             )
+            file_write = None
+            if body.get("write_to_files", True):
+                from core.library2.override_write_through import (
+                    apply_override_write_through,
+                    unlock_cleared_override,
+                )
+                if values:
+                    file_write = apply_override_write_through(
+                        conn,
+                        entity_type,
+                        entity_id,
+                        values,
+                        resolve_path=resolve_lib2_path,
+                        auto_lock=bool(body.get("auto_lock", True)),
+                    )
+                for cleared_field in clear:
+                    unlock_cleared_override(
+                        conn,
+                        entity_type,
+                        entity_id,
+                        cleared_field,
+                        resolve_path=resolve_lib2_path,
+                    )
             conn.commit()
         except MetadataOverrideError as exc:
             conn.rollback()
             return _fail(str(exc), exc.status)
         finally:
             conn.close()
-        return jsonify({
+        resp = {
             "success": True,
             "overrides": {
                 field_name: override.value
                 for field_name, override in overrides.items()
             },
-        })
+        }
+        if file_write is not None:
+            resp["file_write"] = file_write
+        return jsonify(resp)
 
     @_route(
         "/api/library/v2/metadata-overrides/<entity_type>/<int:entity_id>/<field_name>",
@@ -5105,6 +5131,14 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                     field_name=field_name,
                     profile_id=_profile(),
                 )
+                from core.library2.override_write_through import unlock_cleared_override
+                unlock_cleared_override(
+                    conn,
+                    entity_type,
+                    entity_id,
+                    field_name,
+                    resolve_path=resolve_lib2_path,
+                )
                 conn.commit()
                 return jsonify({"success": True, "removed": removed})
 
@@ -5120,8 +5154,19 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 profile_id=_profile(),
                 reason=body.get("reason"),
             )
+            file_write = None
+            if body.get("write_to_files", True):
+                from core.library2.override_write_through import apply_override_write_through
+                file_write = apply_override_write_through(
+                    conn,
+                    entity_type,
+                    entity_id,
+                    {field_name: override.value},
+                    resolve_path=resolve_lib2_path,
+                    auto_lock=bool(body.get("auto_lock", True)),
+                )
             conn.commit()
-            return jsonify({
+            resp = {
                 "success": True,
                 "override": {
                     "entity_type": override.entity_type,
@@ -5130,7 +5175,10 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                     "value": override.value,
                     "reason": override.reason,
                 },
-            })
+            }
+            if file_write is not None:
+                resp["file_write"] = file_write
+            return jsonify(resp)
         except MetadataOverrideError as exc:
             conn.rollback()
             return _fail(str(exc), exc.status)
