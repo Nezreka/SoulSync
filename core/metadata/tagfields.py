@@ -23,6 +23,8 @@ addresses, as written in the table:
 
 from __future__ import annotations
 
+import unicodedata
+
 from typing import Any, Dict, List, NamedTuple, Optional
 
 MP4_FREEFORM = "----:com.apple.iTunes:"
@@ -138,7 +140,11 @@ def _values(value: Any) -> List[Any]:
     if value is None:
         return []
     items = value if isinstance(value, (list, tuple)) else [value]
-    return [v for v in items if v is not None and v != ""]
+    return [
+        unicodedata.normalize("NFC", v) if isinstance(v, str) else v
+        for v in items
+        if v is not None and v != ""
+    ]
 
 
 def _mp4_key(address: str) -> str:
@@ -203,10 +209,10 @@ def _parse_performer_entry(item: Any) -> Optional[tuple]:
     """Return ``(instrument, name)`` for one performer entry.
     Accepts ``("guitar", "Slash")`` or ``"Slash (guitar)"`` or ``"Slash"``."""
     if isinstance(item, (list, tuple)) and len(item) == 2:
-        inst = str(item[0] or "").strip()
-        name = str(item[1] or "").strip()
+        inst = unicodedata.normalize("NFC", str(item[0] or "").strip())
+        name = unicodedata.normalize("NFC", str(item[1] or "").strip())
         return (inst, name) if name else None
-    text = str(item or "").strip()
+    text = unicodedata.normalize("NFC", str(item or "").strip())
     if not text:
         return None
     if text.endswith(")") and " (" in text:

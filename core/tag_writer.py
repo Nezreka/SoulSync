@@ -126,7 +126,8 @@ def set_tag_fields(audio, fields: Dict[str, Any]) -> List[str]:
         audio.add_tags()
     if not isinstance(audio.tags, ID3) and not isinstance(audio, (FLAC, OggVorbis, OggOpus, MP4)):
         raise ValueError('Unsupported audio tag format')
-    values = {_FIELD_ALIASES.get(k, k): v for k, v in fields.items() if v is not None}
+    from core.metadata.tag_guards import normalize_unicode_nfc
+    values = {_FIELD_ALIASES.get(k, k): normalize_unicode_nfc(v) for k, v in fields.items() if v is not None}
     written = []
     from core.metadata import tagfields
     from core.metadata.common import get_mutagen_symbols
@@ -1034,10 +1035,24 @@ def write_tags_to_file(file_path: str, db_data: Dict[str, Any],
             if keeps_various_album_artist(_current.get('album_artist'), album_artist, artist):
                 album_artist = None
 
+        # Phase 9 (#2420, #2426): never write placeholder identity strings even into
+        # empty tags, and never write invalid/invented release dates.
+        from core.metadata.tag_guards import (
+            is_placeholder_value,
+            is_valid_release_date,
+            normalize_unicode_nfc,
+        )
+        title = None if (title is not None and is_placeholder_value('title', title)) else normalize_unicode_nfc(title)
+        artist = None if (artist is not None and is_placeholder_value('artist', artist)) else normalize_unicode_nfc(artist)
+        album = None if (album is not None and is_placeholder_value('album', album)) else normalize_unicode_nfc(album)
+        album_artist = None if (album_artist is not None and is_placeholder_value('album_artist', album_artist)) else normalize_unicode_nfc(album_artist)
+
         # Prefer the full release_date (e.g. 2023-09-01) when the DB has one;
         # fall back to the year-only int. _date_to_write() then writes the full
         # date and still preserves an equally-specific existing file date (#824).
         year = db_data.get('release_date') or db_data.get('year')
+        if year is not None and not is_valid_release_date(year):
+            year = None
         genres = db_data.get('genres')
         track_num = db_data.get('track_number')
         total_tracks = db_data.get('track_count')
