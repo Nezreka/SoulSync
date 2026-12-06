@@ -99,7 +99,7 @@ describe('library v2 metadata api', () => {
         return HttpResponse.json({
           success: true,
           overrides: { title: 'Edited Album' },
-          write_through: { job_id: 'wt-job-1', status: 'queued' },
+          write_job: { job_id: 'wt-job-1', status: 'queued' },
         });
       }),
       http.get('/api/library/v2/metadata-overrides/write-jobs/wt-job-1', () =>

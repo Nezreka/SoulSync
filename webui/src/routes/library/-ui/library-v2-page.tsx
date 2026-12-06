@@ -13,6 +13,7 @@ import {
   type ReactNode,
   createContext,
   Fragment,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -6854,11 +6855,194 @@ const RELEASE_KIND_LABELS: Record<string, string> = {
   compilation: 'Compilation',
 };
 
+interface AlbumTagHealthData {
+  success: boolean;
+  album_id: number;
+  score: number;
+  grade: string;
+  badge: string;
+  missing: string[];
+  open_findings: string[];
+}
+
+export function AlbumTagHealthBadge({
+  albumId,
+  canTag,
+  pollIntervalMs = 1000,
+}: {
+  albumId: number;
+  canTag: boolean;
+  pollIntervalMs?: number;
+}) {
+  const [health, setHealth] = useState<AlbumTagHealthData | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [pendingApply, setPendingApply] = useState<{ changed: number; total: number } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const aliveRef = useRef(true);
+  const pollTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      if (pollTimerRef.current !== null) {
+        window.clearInterval(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const loadHealth = useCallback(async () => {
+    try {
+      const resp = await fetch(`/api/library/v2/albums/${albumId}/tag-health`);
+      if (!resp.ok) return;
+      const data = (await resp.json()) as AlbumTagHealthData;
+      if (aliveRef.current && data?.success) setHealth(data);
+    } catch {
+      // Non-fatal if endpoint unavailable.
+    }
+  }, [albumId]);
+
+  useEffect(() => {
+    setPendingApply(null);
+    setNotice(null);
+    void loadHealth();
+  }, [loadHealth]);
+
+  async function previewAlbumPerfect() {
+    setBusy(true);
+    setNotice(null);
+    try {
+      const resp = await fetch('/api/library/v2/make-it-perfect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scope: 'album', entity_id: albumId, dry_run: true, limit: 200 }),
+      });
+      const data = (await resp.json()) as {
+        success?: boolean;
+        total_tracks?: number;
+        previews?: Array<{ changes?: Array<{ changed: boolean }> }>;
+        error?: string;
+      };
+      if (!resp.ok || !data.success) {
+        setNotice(data.error || 'Preview failed');
+        return;
+      }
+      const changed = (data.previews ?? []).filter((p) => p.changes?.some((c) => c.changed)).length;
+      if (changed === 0) {
+        setNotice('Tags already match');
+        setPendingApply(null);
+      } else {
+        setPendingApply({ changed, total: data.total_tracks ?? changed });
+      }
+    } catch {
+      setNotice('Preview failed');
+    } finally {
+      if (aliveRef.current) setBusy(false);
+    }
+  }
+
+  async function applyAlbumPerfect() {
+    setBusy(true);
+    setNotice(null);
+    try {
+      const resp = await fetch('/api/library/v2/make-it-perfect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scope: 'album', entity_id: albumId, dry_run: false }),
+      });
+      const data = (await resp.json()) as { success?: boolean; run_id?: string; error?: string };
+      if (!resp.ok || !data.success || !data.run_id) {
+        setNotice(data.error || 'Could not start Make it perfect');
+        setBusy(false);
+        return;
+      }
+      setPendingApply(null);
+      setNotice('Running...');
+      const runId = data.run_id;
+      if (pollTimerRef.current !== null) window.clearInterval(pollTimerRef.current);
+      const timer = window.setInterval(() => {
+        void (async () => {
+          try {
+            const st = await fetch(
+              `/api/library/v2/make-it-perfect/runs/${encodeURIComponent(runId)}`,
+            );
+            if (!st.ok) return;
+            const stData = (await st.json()) as {
+              success?: boolean;
+              run?: { status: string; updated_files: number; error?: string | null };
+            };
+            const run = stData?.run;
+            if (!run) return;
+            if (run.status === 'completed') {
+              window.clearInterval(timer);
+              pollTimerRef.current = null;
+              if (aliveRef.current) {
+                setBusy(false);
+                setNotice(`Updated ${run.updated_files} files (undo in Retag)`);
+                void loadHealth();
+              }
+            } else if (run.status === 'failed') {
+              window.clearInterval(timer);
+              pollTimerRef.current = null;
+              if (aliveRef.current) {
+                setBusy(false);
+                setNotice(run.error || 'Make it perfect failed');
+              }
+            }
+          } catch {
+            // Retry on next tick.
+          }
+        })();
+      }, Math.max(10, pollIntervalMs));
+      pollTimerRef.current = timer;
+    } catch {
+      setNotice('Could not start Make it perfect');
+      setBusy(false);
+    }
+  }
+
+  if (!health) return null;
+
+  const missingTip =
+    health.missing.length > 0 ? `Missing: ${health.missing.join(', ')}` : 'All checks passing';
+
+  return (
+    <span className={styles.detailLabel} title={missingTip}>
+      <span>
+        Tag health: {health.score} ({health.grade})
+      </span>
+      {canTag && health.score < 100 && !pendingApply ? (
+        <button
+          type="button"
+          className={`${styles.btnGhost} ${styles.fileTagLockBtn}`}
+          disabled={busy}
+          onClick={() => void previewAlbumPerfect()}
+        >
+          {busy ? 'Working...' : 'Make it perfect'}
+        </button>
+      ) : null}
+      {canTag && pendingApply ? (
+        <button
+          type="button"
+          className={`${styles.btnPrimary} ${styles.fileTagLockBtn}`}
+          disabled={busy}
+          onClick={() => void applyAlbumPerfect()}
+        >
+          Apply to {pendingApply.changed} track{pendingApply.changed === 1 ? '' : 's'}
+        </button>
+      ) : null}
+      {notice ? <span className={styles.fileTagChipInline}>{notice}</span> : null}
+    </span>
+  );
+}
+
 function AlbumDetailView({ albumId }: { albumId: number }) {
   const navigate = useNavigate();
   const canWish = useLibraryV2CanWish();
   const canSearch = useLibraryV2CanSearch();
   const canGrab = useLibraryV2CanGrab();
+  const canTag = useLibraryV2CanTag();
   const previousArtist = Route.useSearch().artist;
   const openTrackArtist = useOpenTrackArtist();
   const lockedIds = useLockedIds();
@@ -7024,6 +7208,9 @@ function AlbumDetailView({ albumId }: { albumId: number }) {
                     <SvgIcon name="folder" />
                     {formatFileSize(album.total_size_bytes)}
                   </span>
+                ) : null}
+                {album.tracks_present > 0 ? (
+                  <AlbumTagHealthBadge albumId={album.id} canTag={canTag} />
                 ) : null}
               </div>
               {album.genres.length > 0 ? (

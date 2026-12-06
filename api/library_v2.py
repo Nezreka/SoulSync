@@ -5306,6 +5306,12 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 existing_ov = get_field_overrides(conn, entity_type="artist", entity_id=entity_id)
                 if "name" in existing_ov and isinstance(existing_ov["name"].value, str):
                     prev_artist_name = existing_ov["name"].value
+                else:
+                    arow = conn.execute(
+                        "SELECT name FROM lib2_artists WHERE id = ?", (entity_id,)
+                    ).fetchone()
+                    if arow and arow[0]:
+                        prev_artist_name = str(arow[0]).strip()
             for field_name, value in values.items():
                 set_field_override(
                     conn,
@@ -5420,6 +5426,12 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 existing_ov = get_field_overrides(conn, entity_type="artist", entity_id=entity_id)
                 if "name" in existing_ov and isinstance(existing_ov["name"].value, str):
                     prev_artist_name = existing_ov["name"].value
+                else:
+                    arow = conn.execute(
+                        "SELECT name FROM lib2_artists WHERE id = ?", (entity_id,)
+                    ).fetchone()
+                    if arow and arow[0]:
+                        prev_artist_name = str(arow[0]).strip()
             override = set_field_override(
                 conn,
                 entity_type=entity_type,

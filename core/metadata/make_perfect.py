@@ -130,6 +130,14 @@ def _scope_filter_sql(
         where_clauses.append(
             "COALESCE(tf.file_state, 'active') NOT IN ('missing_confirmed', 'deleted')"
         )
+    if "is_primary" in tf_cols:
+        where_clauses.append(
+            "(tf.is_primary = 1 OR NOT EXISTS ("
+            "SELECT 1 FROM lib2_track_files tfp "
+            "WHERE tfp.track_id = t.id AND tfp.is_primary = 1 "
+            "AND tfp.path IS NOT NULL AND tfp.path <> ''"
+            "))"
+        )
     if scope == "track":
         where_clauses.append("t.id = ?")
         params.append(int(entity_id))
@@ -281,7 +289,9 @@ def _select_target_tracks(
             {col('ar', ar_cols, 'musicbrainz_id')},
             tf.path,
             {analysis_bpm},
-            {analysis_key}
+            {analysis_key},
+            {col('t', t_cols, 'album_id')},
+            {col('ar', ar_cols, 'id')}
         FROM lib2_tracks t
         JOIN lib2_track_files tf ON tf.track_id = t.id
         LEFT JOIN lib2_albums a ON a.id = t.album_id
@@ -311,13 +321,70 @@ def _select_target_tracks(
             "musicbrainz_artist_id": r[14],
             "file_path": r[15],
             "key": r[17],
+            "album_id": int(r[18]) if r[18] is not None else None,
+            "artist_id": int(r[19]) if r[19] is not None else None,
         })
     return out
 
 
+def _overlay_metadata_overrides(conn: Any, row: Dict[str, Any], fields: Dict[str, Any]) -> None:
+    """Apply user metadata overrides (including 'Use file tags' values) from
+    ``lib2_metadata_overrides`` so Make it perfect never reverts deliberate edits."""
+    has_ov = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lib2_metadata_overrides'"
+    ).fetchone()
+    if not has_ov:
+        return
+    import json
+
+    def _load(etype: str, eid: Optional[int]) -> Dict[str, Any]:
+        if not eid:
+            return {}
+        out: Dict[str, Any] = {}
+        for fname, vjson in conn.execute(
+            "SELECT field_name, value_json FROM lib2_metadata_overrides "
+            "WHERE entity_type = ? AND entity_id = ?",
+            (etype, int(eid)),
+        ).fetchall():
+            try:
+                out[str(fname).lower()] = json.loads(vjson)
+            except Exception:  # noqa: BLE001
+                continue
+        return out
+
+    ar_ov = _load("artist", row.get("artist_id"))
+    if ar_ov.get("name"):
+        fields["artist"] = ar_ov["name"]
+    if ar_ov.get("sort_name"):
+        fields["artistsort"] = ar_ov["sort_name"]
+
+    alb_ov = _load("release_group", row.get("album_id"))
+    if alb_ov.get("title"):
+        fields["album"] = alb_ov["title"]
+    if alb_ov.get("release_date"):
+        fields["date"] = str(alb_ov["release_date"])
+    elif alb_ov.get("year") not in (None, ""):
+        fields["date"] = str(alb_ov["year"])
+    for ov_k, tag_k in (("label", "label"), ("genres", "genre"), ("mood", "mood"), ("explicit", "explicit")):
+        if alb_ov.get(ov_k) not in (None, "", []):
+            fields[tag_k] = alb_ov[ov_k]
+
+    trk_ov = _load("track", row.get("track_id"))
+    for ov_k, tag_k in (
+        ("title", "title"),
+        ("bpm", "bpm"),
+        ("mood", "mood"),
+        ("explicit", "explicit"),
+        ("isrc", "isrc"),
+        ("copyright", "copyright"),
+    ):
+        if trk_ov.get(ov_k) not in (None, "", []):
+            fields[tag_k] = trk_ov[ov_k]
+
+
 def _build_track_desired_fields(conn: Any, row: Dict[str, Any]) -> Dict[str, Any]:
     """Assemble the complete desired tag dict for one track from catalogue + analysis
-    + consensus provenance."""
+    + consensus provenance + user metadata overrides."""
     from core.metadata.consensus import get_track_provenance
 
     fields: Dict[str, Any] = {}
@@ -335,6 +402,9 @@ def _build_track_desired_fields(conn: Any, row: Dict[str, Any]) -> Dict[str, Any
     for fname, info in prov.items():
         if fname not in fields and info.get("value") not in (None, ""):
             fields[fname] = info["value"]
+
+    # User overrides (Edit dialogs and 'Use file tags') always outrank raw provider columns.
+    _overlay_metadata_overrides(conn, row, fields)
 
     # Phase 9: enrich genuine classical tracks with grouping and safe composer sort.
     from core.metadata.classical import apply_classical_tags

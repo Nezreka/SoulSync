@@ -1308,14 +1308,14 @@ export async function updateLibraryV2MetadataOverrides(
     body.auto_lock = Boolean(options.autoLock);
   }
   const payload = await lib2Json<
-    Ok & { overrides?: Record<string, unknown>; write_through?: { job_id?: string } }
+    Ok & { overrides?: Record<string, unknown>; write_job?: { job_id?: string; status?: string } }
   >(
     apiClient.patch(`library/v2/metadata-overrides/${entity}/${entityId}`, {
       json: body,
     }),
     'Edit failed',
   );
-  const jobId = payload.write_through?.job_id;
+  const jobId = payload.write_job?.job_id;
   if (jobId && options?.onWriteJob) {
     options.onWriteJob(jobId);
   }
