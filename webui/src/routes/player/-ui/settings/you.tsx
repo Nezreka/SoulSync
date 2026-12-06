@@ -585,6 +585,8 @@ export function LookSection() {
         <Row
           label="Theme"
           help="Saved with your profile on desktop and phone. System follows your device."
+          // eighteen themes are wider than the row: beside them the words got one word a line
+          stacked
         >
           <Choices
             label="Theme"
