@@ -369,3 +369,107 @@ def test_pip_s_own_output_is_kept_available():
     """Each failure mode needs a different action and the output is what says
     which — so it is shown, not swallowed into a generic message."""
     assert "ytdlp-detail" in _tile() and "data.detail" in _youtube()
+
+
+# ── #2452: an environment uv built has no pip ───────────────────────────────
+
+import sys as _sys  # noqa: E402
+
+import core.ytdlp_update as _yu  # noqa: E402
+
+_NO_PIP = "/opt/soulsync/.venv/bin/python: No module named pip"
+
+
+def _uv_on_path(monkeypatch, where="/usr/local/bin/uv"):
+    monkeypatch.setattr(_yu.shutil, "which", lambda name: where if name == "uv" else None)
+
+
+def _recording(*replies):
+    calls = []
+    queue = list(replies)
+
+    def runner(cmd, timeout):
+        calls.append(cmd)
+        return queue.pop(0)
+    return runner, calls
+
+
+def test_a_venv_without_pip_installs_through_uv(monkeypatch):
+    """the proxmox community script builds the venv with `uv venv`, which adds
+    no pip: the button always failed there"""
+    _uv_on_path(monkeypatch)
+    monkeypatch.setattr(_yu, "_env_is_writable", lambda: True)
+    runner, calls = _recording((1, "", _NO_PIP),
+                               (0, "", "Resolved 4 packages\nInstalled 2 packages\n + yt-dlp==2026.12.6"))
+    out = run_update(NIGHTLY, python="/venv/python", runner=runner)
+    assert out["ok"] is True and out["changed"] is True, out
+    assert len(calls) == 2
+    assert calls[1] == ["/usr/local/bin/uv", "pip", "install", "-U", "--python", "/venv/python",
+                        "--prerelease", "allow", "yt-dlp[default]"]
+
+
+def test_uv_on_stable_does_not_ask_for_prereleases(monkeypatch):
+    cmd = _yu.uv_command(STABLE, "/py", uv="/uv")
+    assert "--prerelease" not in cmd and cmd[-1] == "yt-dlp[default]"
+
+
+def test_uv_is_not_used_when_pip_works(monkeypatch):
+    _uv_on_path(monkeypatch)
+    monkeypatch.setattr(_yu, "_env_is_writable", lambda: True)
+    runner, calls = _recording((0, "Successfully installed yt-dlp", ""))
+    run_update(NIGHTLY, python="/py", runner=runner)
+    assert len(calls) == 1 and calls[0][1:3] == ["-m", "pip"]
+
+
+def test_no_pip_and_no_uv_says_what_to_install(monkeypatch):
+    monkeypatch.setattr(_yu.shutil, "which", lambda name: None)
+    monkeypatch.setattr(_yu, "_env_is_writable", lambda: True)
+    runner, calls = _recording((1, "", _NO_PIP))
+    out = run_update(NIGHTLY, python="/py", runner=runner)
+    assert out["ok"] is False and len(calls) == 1
+    assert "uv" in out["message"]
+
+
+def test_uv_crashing_is_not_reported_as_uv_missing(monkeypatch):
+    _uv_on_path(monkeypatch)
+    monkeypatch.setattr(_yu, "_env_is_writable", lambda: True)
+    calls = []
+
+    def runner(cmd, timeout):
+        calls.append(cmd)
+        if len(calls) == 1:
+            return 1, "", _NO_PIP
+        raise OSError("exec format error")
+    out = run_update(NIGHTLY, python="/py", runner=runner)
+    assert out["ok"] is False
+    assert "uv isn't installed" not in out["message"]
+    assert "exec format error" in out["detail"]
+
+
+@pytest.mark.parametrize("uv_says", ["Checked 3 packages in 2ms", "Audited 1 package in 4ms"])
+def test_uv_with_nothing_new_does_not_demand_a_restart(uv_says):
+    r = interpret_result(0, "", "Resolved 3 packages in 120ms\n" + uv_says)
+    assert r["ok"] is True and r["changed"] is False and r["restart_required"] is False
+
+
+def test_uv_installing_something_still_asks_for_the_restart():
+    r = interpret_result(0, "", "Resolved 3 packages\nPrepared 1 package\nUninstalled 1 package\n"
+                                "Installed 1 package\n - yt-dlp==2026.11.23\n + yt-dlp==2026.12.6")
+    assert r["changed"] is True and r["restart_required"] is True
+
+
+def test_the_overlay_retry_stays_on_uv(monkeypatch, tmp_path):
+    """a read-only venv (docker as non-root) retries into the overlay folder; on
+    a uv venv that retry must not go back to the pip that isn't there"""
+    _uv_on_path(monkeypatch)
+    monkeypatch.setattr(_yu, "_env_is_writable", lambda: True)
+    monkeypatch.setattr(_yu, "overlay_dir", lambda: tmp_path / "overlay")
+    monkeypatch.setattr(_sys, "path", list(_sys.path))
+    runner, calls = _recording((1, "", _NO_PIP),
+                               (1, "", "error: failed to remove file: Permission denied (os error 13)"),
+                               (0, "", "Installed 2 packages"))
+    out = run_update(NIGHTLY, python="/py", runner=runner)
+    assert out["ok"] is True, out
+    assert len(calls) == 3
+    assert calls[2][0] == "/usr/local/bin/uv"
+    assert calls[2][calls[2].index("--target") + 1] == str(tmp_path / "overlay")
