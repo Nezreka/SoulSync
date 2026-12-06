@@ -2046,6 +2046,38 @@ class MusicBrainzService:
             _add(entry.get('sort-name'))
         return cleaned
 
+    def resolve_artist_aliases_detailed(self, mbid: str) -> Optional[list]:
+        """Fetch structured MusicBrainz aliases preserving ``locale``, ``primary``,
+        ``type``, and ``sort-name`` for script/language selection (Phase 10).
+
+        Returns a list of dicts or None if MusicBrainz did not answer.
+        """
+        if not mbid:
+            return None
+        try:
+            data = self.mb_client.get_artist(
+                mbid, includes=['aliases'], raise_on_error=True)
+        except Exception as e:
+            logger.debug("resolve_artist_aliases_detailed: get_artist(%s) raised: %s", mbid, e)
+            return None
+        if not data:
+            return None
+        detailed = []
+        for entry in data.get('aliases') or []:
+            if not isinstance(entry, dict):
+                continue
+            name = str(entry.get('name') or '').strip()
+            if not name:
+                continue
+            detailed.append({
+                'name': name,
+                'sort-name': str(entry.get('sort-name') or '').strip() or None,
+                'locale': str(entry.get('locale') or '').strip() or None,
+                'primary': bool(entry.get('primary')),
+                'type': str(entry.get('type') or '').strip() or None,
+            })
+        return detailed
+
     def update_artist_aliases(self, artist_id: int, aliases: list) -> None:
         """Persist the alias list to ``lib2_artists.aliases`` as a JSON array.
 
