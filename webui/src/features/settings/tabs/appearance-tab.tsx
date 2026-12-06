@@ -31,6 +31,7 @@ import {
   resolveAppearance,
   savedEffectValue,
 } from './appearance';
+import { LanguageCard } from './appearance/language-card';
 import { useChanged, useValues } from './downloads/behaviour-view';
 import { ViewPanel } from './downloads/downloads-page';
 import { VideoPagesCard } from './library-video-prefs';
@@ -671,6 +672,7 @@ export function AppearancePage({ store, opened }: SettingsTabProps) {
         <div className={s.cards}>
           {featuresLocked ? null : <FeaturesCard />}
           <LookCard store={store} />
+          <LanguageCard />
           <EffectsCard store={store} reread={reread} />
           <WeatherCard weather={weather} />
           <VideoPagesCard />

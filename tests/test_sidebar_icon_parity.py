@@ -6,7 +6,9 @@ page, one icon, on both sides."""
 import re
 from pathlib import Path
 
-INDEX = (Path(__file__).resolve().parent.parent / "webui" / "index.html").read_text(encoding="utf-8")
+from tests.source_i18n import read as read_template
+
+INDEX = read_template(Path(__file__).resolve().parent.parent / "webui" / "index.html")
 
 
 def _icon(attr):
