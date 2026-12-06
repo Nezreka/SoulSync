@@ -237,7 +237,8 @@ describe('the torrent client', () => {
     await act(() => model.testOne('torrent'));
     expect(calls[0].body).toEqual({ service: 'torrent_client' });
     expect(dot.className).toBe('ind-status-dot ind-status-dot-error');
-    expect(model.getState().said.torrent_client).toBe('login refused');
+    // kept under the tile's id, which the row reads (#2453: it sat under torrent_client)
+    expect(model.getState().said.torrent).toBe('login refused');
   });
 });
 
