@@ -702,12 +702,38 @@ def get_weather():
     cfg, shared = _viewer_settings()
     if cfg is None:
         return jsonify(_off_payload())
+    if not shared and _device_on_an_admin_profile():
+        # a paired tv or phone is never an admin (it can't change settings), so
+        # the admin's own profile read as a member with no town: the app's
+        # sidebar never had a sky. reading the install's weather is safe here,
+        # this route only reads and devices can't call the ones that write
+        cfg, shared = config_manager, True
     if not shared and _uses_household(cfg):
         return jsonify({**_weather_payload(config_manager, True), "own": False, "household": True})
     payload = _weather_payload(cfg, shared)
     if shared:
         payload["share_household"] = bool(config_manager.get(SHARE_KEY, False))
     return jsonify(payload)
+
+
+def _device_on_an_admin_profile():
+    """a paired device signed in to an admin profile (profile 1, or is_admin)"""
+    from flask import g
+    try:
+        if not getattr(g, "device_auth", False):
+            return False
+        pid = getattr(g, "profile_id", None)
+    except RuntimeError:
+        return False
+    if pid is None:
+        return False
+    try:
+        if int(pid) == 1:
+            return True
+        from core.profile_context import is_admin_profile
+        return bool(is_admin_profile(int(pid)))
+    except Exception:  # noqa: BLE001 - unreadable reads as not an admin
+        return False
 
 
 # a household (kids, a guest, a partner) sits under one sky, a server of

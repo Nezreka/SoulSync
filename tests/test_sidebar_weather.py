@@ -717,6 +717,37 @@ def test_the_household_switch_is_off_until_the_admin_turns_it_on(client, monkeyp
     assert cfg.get(sw.SHARE_KEY, False) is False
 
 
+def _on_a_device(client, pid):
+    """the request comes from a paired device signed in to this profile: never an admin"""
+    from flask import g
+
+    def _device():
+        g.device_auth = True
+        g.profile_id = pid
+
+    # the app already served the setup requests, so the hook goes straight in
+    client.application.before_request_funcs.setdefault(None, []).append(_device)
+
+
+def test_the_admin_on_a_paired_tv_sees_the_household_weather(client, monkeypatch, cfg, db):
+    """a device is never an admin, so the admin's app read as a member with no town."""
+    _admin_in_medford(client, monkeypatch)
+    _as(monkeypatch, 1, admin=False)
+    _on_a_device(client, 1)
+    _fake_http(monkeypatch)
+    body = client.get("/api/weather").get_json()
+    assert body["location"]["name"] == "Medford"
+    assert body["scene"]
+
+
+def test_a_member_on_a_paired_tv_still_gets_only_their_own(client, monkeypatch, cfg, db):
+    _admin_in_medford(client, monkeypatch)
+    _as(monkeypatch, 5, admin=False)
+    monkeypatch.setattr("core.profile_context.is_admin_profile", lambda pid: False)
+    _on_a_device(client, 5)
+    assert client.get("/api/weather").get_json()["location"] is None
+
+
 def test_a_shared_household_gives_kids_the_family_weather(client, monkeypatch, cfg, db):
     """the kids' profile, in the same house, had no sky at all."""
     _admin_in_medford(client, monkeypatch)
