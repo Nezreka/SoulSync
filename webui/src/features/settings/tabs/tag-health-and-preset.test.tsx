@@ -127,7 +127,9 @@ describe('TagHealthCard (Phase 8 UI)', () => {
 
     // Start background run -> polls paused -> completed -> refreshes Tag Health to 96
     fireEvent.click(screen.getByRole('button', { name: 'Run Make it perfect' }));
-    expect(await screen.findByText(/Make it perfect finished: 75 of 75 tracks/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Make it perfect finished: 75 of 75 tracks/),
+    ).toBeInTheDocument();
     expect(await screen.findByText('96')).toBeInTheDocument();
   });
 

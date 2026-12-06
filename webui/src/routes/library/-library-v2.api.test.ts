@@ -118,13 +118,11 @@ describe('library v2 metadata api', () => {
     );
 
     await expect(
-      updateLibraryV2MetadataOverrides(
-        'release_group',
-        55,
-        { title: 'Edited Album' },
-        [],
-        { writeToFiles: true, autoLock: true, onWriteJob },
-      ),
+      updateLibraryV2MetadataOverrides('release_group', 55, { title: 'Edited Album' }, [], {
+        writeToFiles: true,
+        autoLock: true,
+        onWriteJob,
+      }),
     ).resolves.toEqual({ title: 'Edited Album' });
     expect(onWriteJob).toHaveBeenCalledWith('wt-job-1');
 

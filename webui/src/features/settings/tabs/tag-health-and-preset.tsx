@@ -118,29 +118,32 @@ export function TagHealthCard({
     if (activeRun.status === 'completed' || activeRun.status === 'failed') return;
 
     let cancelled = false;
-    const timer = window.setInterval(() => {
-      void (async () => {
-        try {
-          const resp = await fetch(
-            `/api/library/v2/make-it-perfect/runs/${encodeURIComponent(activeRun.run_id)}`,
-          );
-          if (!resp.ok || cancelled || !aliveRef.current) return;
-          const data = (await resp.json()) as { success?: boolean; run?: MakePerfectRunStatus };
-          if (!data?.success || !data.run || cancelled || !aliveRef.current) return;
-          setActiveRun(data.run);
-          if (data.run.status === 'completed') {
-            setStatusMsg(
-              `Make it perfect finished: ${data.run.processed_tracks} of ${data.run.total_tracks} tracks checked, ${data.run.updated_files} files updated. Undo anytime from Retag.`,
+    const timer = window.setInterval(
+      () => {
+        void (async () => {
+          try {
+            const resp = await fetch(
+              `/api/library/v2/make-it-perfect/runs/${encodeURIComponent(activeRun.run_id)}`,
             );
-            void loadHealth();
-          } else if (data.run.status === 'failed') {
-            setErrorMsg(data.run.error || 'Make it perfect failed.');
+            if (!resp.ok || cancelled || !aliveRef.current) return;
+            const data = (await resp.json()) as { success?: boolean; run?: MakePerfectRunStatus };
+            if (!data?.success || !data.run || cancelled || !aliveRef.current) return;
+            setActiveRun(data.run);
+            if (data.run.status === 'completed') {
+              setStatusMsg(
+                `Make it perfect finished: ${data.run.processed_tracks} of ${data.run.total_tracks} tracks checked, ${data.run.updated_files} files updated. Undo anytime from Retag.`,
+              );
+              void loadHealth();
+            } else if (data.run.status === 'failed') {
+              setErrorMsg(data.run.error || 'Make it perfect failed.');
+            }
+          } catch {
+            // Transient poll failure; retry next tick.
           }
-        } catch {
-          // Transient poll failure; retry next tick.
-        }
-      })();
-    }, Math.max(10, pollIntervalMs));
+        })();
+      },
+      Math.max(10, pollIntervalMs),
+    );
 
     return () => {
       cancelled = true;
@@ -284,8 +287,8 @@ export function TagHealthCard({
       </div>
       {preview ? (
         <p className={css.notice}>
-          Previewed {preview.returned_tracks} of {preview.total_tracks} tracks ({changedInPage}{' '}
-          with tag changes in this page).
+          Previewed {preview.returned_tracks} of {preview.total_tracks} tracks ({changedInPage} with
+          tag changes in this page).
         </p>
       ) : null}
       {activeRun && runInProgress ? (

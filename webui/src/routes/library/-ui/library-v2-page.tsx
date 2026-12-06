@@ -6961,40 +6961,43 @@ export function AlbumTagHealthBadge({
       setNotice('Running...');
       const runId = data.run_id;
       if (pollTimerRef.current !== null) window.clearInterval(pollTimerRef.current);
-      const timer = window.setInterval(() => {
-        void (async () => {
-          try {
-            const st = await fetch(
-              `/api/library/v2/make-it-perfect/runs/${encodeURIComponent(runId)}`,
-            );
-            if (!st.ok) return;
-            const stData = (await st.json()) as {
-              success?: boolean;
-              run?: { status: string; updated_files: number; error?: string | null };
-            };
-            const run = stData?.run;
-            if (!run) return;
-            if (run.status === 'completed') {
-              window.clearInterval(timer);
-              pollTimerRef.current = null;
-              if (aliveRef.current) {
-                setBusy(false);
-                setNotice(`Updated ${run.updated_files} files (undo in Retag)`);
-                void loadHealth();
+      const timer = window.setInterval(
+        () => {
+          void (async () => {
+            try {
+              const st = await fetch(
+                `/api/library/v2/make-it-perfect/runs/${encodeURIComponent(runId)}`,
+              );
+              if (!st.ok) return;
+              const stData = (await st.json()) as {
+                success?: boolean;
+                run?: { status: string; updated_files: number; error?: string | null };
+              };
+              const run = stData?.run;
+              if (!run) return;
+              if (run.status === 'completed') {
+                window.clearInterval(timer);
+                pollTimerRef.current = null;
+                if (aliveRef.current) {
+                  setBusy(false);
+                  setNotice(`Updated ${run.updated_files} files (undo in Retag)`);
+                  void loadHealth();
+                }
+              } else if (run.status === 'failed') {
+                window.clearInterval(timer);
+                pollTimerRef.current = null;
+                if (aliveRef.current) {
+                  setBusy(false);
+                  setNotice(run.error || 'Make it perfect failed');
+                }
               }
-            } else if (run.status === 'failed') {
-              window.clearInterval(timer);
-              pollTimerRef.current = null;
-              if (aliveRef.current) {
-                setBusy(false);
-                setNotice(run.error || 'Make it perfect failed');
-              }
+            } catch {
+              // Retry on next tick.
             }
-          } catch {
-            // Retry on next tick.
-          }
-        })();
-      }, Math.max(10, pollIntervalMs));
+          })();
+        },
+        Math.max(10, pollIntervalMs),
+      );
       pollTimerRef.current = timer;
     } catch {
       setNotice('Could not start Make it perfect');
@@ -14916,8 +14919,15 @@ function TrackTagsPanel({
   const [error, setError] = useState<string | null>(null);
 
   const editMutation = useMutation({
-    mutationFn: ({ key, value, overrideLock }: { key: string; value: string; overrideLock?: boolean }) =>
-      editTrackFileTag(trackId, key, value, fileId, Boolean(overrideLock)),
+    mutationFn: ({
+      key,
+      value,
+      overrideLock,
+    }: {
+      key: string;
+      value: string;
+      overrideLock?: boolean;
+    }) => editTrackFileTag(trackId, key, value, fileId, Boolean(overrideLock)),
     onSuccess: () => {
       void queryClient.invalidateQueries({
         queryKey: [...LIBRARY_V2_QUERY_KEY, 'track-file-tags', trackId],
@@ -15077,7 +15087,9 @@ function TrackTagsPanel({
                       type="button"
                       className={`${styles.btnGhost} ${styles.fileTagLockBtn}`}
                       disabled={lockMutation.isPending}
-                      aria-label={isLocked ? `Unlock ${fileTagLabel(key)}` : `Lock ${fileTagLabel(key)}`}
+                      aria-label={
+                        isLocked ? `Unlock ${fileTagLabel(key)}` : `Lock ${fileTagLabel(key)}`
+                      }
                       onClick={(e) => {
                         e.stopPropagation();
                         lockMutation.mutate({ key, action: isLocked ? 'unlock' : 'lock' });
