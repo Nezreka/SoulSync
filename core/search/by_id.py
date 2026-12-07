@@ -373,18 +373,25 @@ def resolve_identifier(
                     "song.link couldn't name that song or album on Spotify, Apple Music "
                     "or Deezer. Paste the link from one of those instead."))
     if not targets:
-        # A SoundCloud link is real, just not a METADATA link — it resolves in
-        # the search bar (any source; the route is forced), not here. Say so
-        # instead of the generic 'not a link' scold (#865 follow-up).
-        try:
-            from core.soundcloud_client import is_soundcloud_url
-            if is_soundcloud_url(raw):
-                return _empty_result(raw, message=(
-                    'SoundCloud links resolve in the main search bar — paste it '
-                    'there and SoulSync fetches the track directly (works for '
-                    'unlisted/private share links too).'))
-        except Exception as exc:   # noqa: BLE001 - hint only, never break the resolver
-            logger.debug("soundcloud hint skipped: %s", exc)
+        # Unified multi-service link resolver: Tidal, Qobuz, Bandcamp, YouTube,
+        # SoundCloud, playlists, and cross-catalog fallbacks (Wave 3).
+        from core.search import link_resolver
+
+        parsed_any = link_resolver.parse_any_music_link(raw)
+        if parsed_any is not None and parsed_any.service != 'songlink':
+            lr = link_resolver.resolve_music_link(
+                raw,
+                deps=deps,
+                client_resolver=client_resolver,
+            )
+            if lr.get('available'):
+                return _project_link_result(raw, lr)
+            return _empty_result(
+                raw,
+                source=parsed_any.service,
+                message=lr.get('error') or _MSG_NOT_FOUND,
+            )
+
         logger.info(f"Link/ID resolve: not a recognized link {raw!r}")
         return _empty_result(raw, message=_MSG_NOT_A_LINK)
 
@@ -422,5 +429,86 @@ def resolve_identifier(
                     f"Link/ID resolve: {target.source} {kind} {target.id} failed: {e}"
                 )
 
+    # Multi-catalog fallback when the owning service missed or was unconfigured.
+    from core.search import link_resolver
+
+    lr = link_resolver.resolve_music_link(raw, deps=deps, client_resolver=client_resolver)
+    if lr.get('available'):
+        return _project_link_result(raw, lr)
+
     logger.info(f"Link/ID resolve: no source resolved {raw!r}")
     return _empty_result(raw, source=targets[0].source, message=_MSG_NOT_FOUND)
+
+
+def _project_link_result(raw: str, lr: dict) -> dict:
+    """Project a unified link_resolver result onto enhanced-search/by-id's card shape."""
+    kind = lr.get('kind')
+    source = lr.get('resolved_via') or lr.get('source') or ''
+    if ':' in source:
+        source = source.split(':', 1)[0]
+
+    res = {
+        'source': source,
+        'resolved_via': lr.get('resolved_via') or source,
+        'catalog_chain': lr.get('catalog_chain') or [],
+        'albums': [],
+        'tracks': [],
+        'artists': [],
+        'available': True,
+        'query': raw,
+        'message': '',
+        'link_result': lr,
+    }
+    if kind == 'album':
+        res['albums'] = [{
+            'id': str(lr.get('id') or ''),
+            'name': lr.get('title') or '',
+            'artist': lr.get('artist') or 'Unknown Artist',
+            'image_url': lr.get('image_url') or '',
+            'release_date': lr.get('release_date') or '',
+            'total_tracks': lr.get('total_tracks') or 0,
+            'album_type': lr.get('album_type') or 'album',
+            'external_urls': lr.get('external_urls') or {},
+        }]
+    elif kind == 'artist':
+        res['artists'] = [{
+            'id': str(lr.get('id') or ''),
+            'name': lr.get('title') or '',
+            'image_url': lr.get('image_url') or '',
+            'external_urls': lr.get('external_urls') or {},
+        }]
+    elif kind == 'playlist':
+        res['tracks'] = [
+            {
+                'id': str(t.get('id') or ''),
+                'name': t.get('title') or '',
+                'artist': t.get('artist') or 'Unknown Artist',
+                'album': t.get('album') or lr.get('title') or '',
+                'duration_ms': int(t.get('duration_ms') or 0),
+                'image_url': t.get('image_url') or lr.get('image_url') or '',
+                'release_date': lr.get('release_date') or '',
+                'external_urls': lr.get('external_urls') or {},
+            }
+            for t in (lr.get('tracks') or [])
+        ] or [{
+            'id': str(lr.get('id') or ''),
+            'name': lr.get('title') or '',
+            'artist': lr.get('artist') or 'Playlist',
+            'album': lr.get('title') or '',
+            'duration_ms': 0,
+            'image_url': lr.get('image_url') or '',
+            'release_date': '',
+            'external_urls': lr.get('external_urls') or {},
+        }]
+    else:
+        res['tracks'] = [{
+            'id': str(lr.get('id') or ''),
+            'name': lr.get('title') or '',
+            'artist': lr.get('artist') or 'Unknown Artist',
+            'album': lr.get('album') or '',
+            'duration_ms': int(lr.get('duration_ms') or 0),
+            'image_url': lr.get('image_url') or '',
+            'release_date': lr.get('release_date') or '',
+            'external_urls': lr.get('external_urls') or {},
+        }]
+    return res
