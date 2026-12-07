@@ -55,6 +55,41 @@
   color: var(--text-1);
 }
 
+/* ── sort (#2469) ────────────────────────────────────────────────────────── */
+.sortMenu {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 2px 2px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--elev-a05);
+}
+
+.sortLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg-a60);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sortSelect {
+  height: 30px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--text-1);
+  font: inherit;
+  cursor: pointer;
+}
+
+.sortSelect:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 /* ── needs a look ────────────────────────────────────────────────────────── */
 .needsRow {
   display: flex;

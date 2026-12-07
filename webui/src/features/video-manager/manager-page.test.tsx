@@ -535,6 +535,27 @@ describe('the views', () => {
     await waitFor(() => expect(lastCall('manager/titles')?.url).toContain('sort=size&dir=asc'));
   });
 
+  it('#2469: the poster grid sorts too, newest first, and flips with the arrow', async () => {
+    await mount();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Sort' }), {
+      target: { value: 'added' },
+    });
+    await waitFor(() => expect(lastCall('manager/titles')?.url).toContain('sort=added&dir=desc'));
+    fireEvent.click(screen.getByRole('button', { name: /^Descending/ }));
+    await waitFor(() => expect(lastCall('manager/titles')?.url).toContain('sort=added&dir=asc'));
+  });
+
+  it('#2469: movies and tv each keep their own order, across a reload', async () => {
+    await mount();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Sort' }), { target: { value: 'size' } });
+    await waitFor(() => expect(lastCall('manager/titles')?.url).toContain('sort=size&dir=desc'));
+    expect(JSON.parse(window.localStorage.getItem('vmgr:sort') ?? '{}')).toEqual({
+      'movies:posters': { by: 'size', dir: 'desc' },
+    });
+    // a show-only order is offered on the tv side, not the movie one
+    expect(screen.queryByRole('option', { name: 'Missing episodes' })).toBeNull();
+  });
+
   it('lists the files themselves, and never shows the last view under the new one', async () => {
     await mount();
     fireEvent.click(screen.getByRole('button', { name: 'Files' }));

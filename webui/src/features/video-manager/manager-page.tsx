@@ -38,6 +38,7 @@ import { HistoryDialog, UndoStrip, ViewsMenu } from './manager-extras';
 import { ActiveFilters, FilterPanel } from './manager-filters';
 import { ChannelsGrid, LegacyPosters } from './manager-legacy';
 import { FilesTable, PosterGrid, TitleTable, type ColumnId, defaultColumns } from './manager-views';
+import { SortMenu, defaultDir, rememberSort, rememberedSort, sortOptions } from './sort-menu';
 import { TitleSheet } from './title-sheet';
 import { EMPTY_FILTERS } from './types';
 import s from './video-manager.module.css';
@@ -116,7 +117,13 @@ export function ManagerPage() {
     remembered<ViewMode>('vmgr:view', 'posters'),
   );
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
-  const [sort, setSort] = useState<Sort>(DEFAULT_SORT.posters);
+  // #2469: the order each side and view was last sorted in
+  const [sort, setSort] = useState<Sort>(() =>
+    rememberedSort(
+      remembered<Tab>('vmgr:tab', 'movies') === 'shows' ? 'shows' : 'movies',
+      remembered<ViewMode>('vmgr:view', 'posters'),
+    ),
+  );
   const [page, setPage] = useState(1);
   const [facets, setFacets] = useState<Facets | null>(null);
   const [titles, setTitles] = useState<TitleRow[]>([]);
@@ -162,7 +169,7 @@ export function ManagerPage() {
     if (next === view) return;
     setViewState(next);
     remember('vmgr:view', next);
-    setSort(DEFAULT_SORT[next]);
+    setSort(rememberedSort(side, next));
     setPage(1);
     setSelected(new Set());
     clearRows();
@@ -174,7 +181,7 @@ export function ManagerPage() {
     setFilters(EMPTY_FILTERS);
     setPage(1);
     setSelected(new Set());
-    setSort(DEFAULT_SORT[view]);
+    setSort(rememberedSort(next === 'shows' ? 'shows' : 'movies', view));
     setFacets(null);
     clearRows();
   };
@@ -309,19 +316,18 @@ export function ManagerPage() {
       needs: has ? filters.needs.filter((n) => n !== need) : [...filters.needs, need],
     });
   };
+  /** a column head: the same column flips, a new one opens its own way */
   const changeSort = (by: string) => {
-    setSort((prev) =>
-      prev.by === by
-        ? { by, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
-        : {
-            by,
-            // Shelf Life opens lowest first: the titles worth a look
-            dir:
-              by === 'title' || by === 'path' || by === 'codec' || by === 'shelf_life'
-                ? 'asc'
-                : 'desc',
-          },
+    pickSort(
+      sort.by === by
+        ? { by, dir: sort.dir === 'asc' ? 'desc' : 'asc' }
+        : // Shelf Life opens lowest first: the titles worth a look
+          { by, dir: defaultDir(by) },
     );
+  };
+  const pickSort = (next: Sort) => {
+    setSort(next);
+    rememberSort(side, view, next);
     setPage(1);
   };
   const changeColumns = (next: ColumnId[]) => {
@@ -475,6 +481,13 @@ export function ManagerPage() {
                   size={posterSize}
                   range={POSTER_SIZES}
                   onChange={setPosterSize}
+                />
+              )}
+              {restricted ? null : (
+                <SortMenu
+                  options={sortOptions(side, view, shelfThreshold != null)}
+                  value={sort}
+                  onChange={pickSort}
                 />
               )}
               {restricted ? null : <ViewSwitch value={view} onChange={setView} />}
