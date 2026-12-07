@@ -805,6 +805,9 @@ def register_routes(bp):
         db.annotate_requests_in_library(rows)
         db.annotate_request_progress(rows)
         _annotate_held(db, rows)
+        # #2467: what an approved request is actually doing
+        from core.requests.video_progress import annotate as annotate_search
+        annotate_search(db, rows)
         if hasattr(db, "annotate_request_enrichment"):
             db.annotate_request_enrichment(rows, profiles_by_id=_profiles_by_id())
         moderator = access.is_moderator()
@@ -991,6 +994,49 @@ def register_routes(bp):
             logger.exception("request-approved event publish failed")
         return jsonify({"success": True, "wished": wished, "kind": req["kind"],
                         "approved": len(claimed), "acquisition": "manual" if held else "auto"})
+
+    @bp.route("/requests/<int:request_id>/search", methods=["POST"])
+    def video_request_search(request_id):
+        """#2467: Search now on an approved request, from the Requests page.
+        the rows live on the requesters' wishlists, not the admin's, so every
+        claimant's rows are cleared of their backoff and searched on every
+        source (a title wished by two people is still one search)."""
+        from . import access, get_video_db
+        if not _is_admin() and not access.is_moderator():
+            return jsonify({"success": False, "error": "Admin only."}), 403
+        db = get_video_db()
+        req = db.get_video_request(request_id)
+        if not req:
+            return jsonify({"success": False, "error": "Unknown request."}), 404
+        if req.get("status") != "approved" or req.get("kind") not in ("movie", "show", "episode"):
+            return jsonify({"success": False, "error": "Only an approved movie or show is searched."}), 409
+        refused = _moderation_refusal(db, req)
+        if refused:
+            return refused
+        pids = sorted({int(r.get("profile_id") or 1) for r in db.list_video_requests(status="approved", limit=1000)
+                       if _claim_key(r) == _claim_key(req)} | {int(req.get("profile_id") or 1)})
+        kind = "movie" if req["kind"] == "movie" else "episode"
+        scope = req["kind"]
+        sn = req.get("season_number") if scope == "episode" else None
+        en = req.get("episode_number") if scope == "episode" else None
+        try:
+            from core.automation.handlers.video_process_wishlist import reset_source_cooldowns
+            from core.video.wishlist_search import manual_search
+            reset_source_cooldowns()
+            out = {"queued": 0, "skipped": 0, "total": 0}
+            for pid in pids:
+                db.reset_wishlist_search_state(kind, req["tmdb_id"], season_number=sn,
+                                               episode_number=en, profile_id=pid)
+                res = manual_search(scope, req["tmdb_id"], season_number=sn, episode_number=en,
+                                    all_sources=True, profile_id=pid)
+                for k in ("queued", "skipped", "total"):
+                    out[k] += int(res.get(k) or 0)
+                if res.get("missing_target"):
+                    out["missing_target"] = res["missing_target"]
+        except Exception:  # noqa: BLE001
+            logger.exception("request search failed for %s", request_id)
+            return jsonify({"success": False, "error": "Search failed to start"}), 500
+        return jsonify({"success": True, **out})
 
     @bp.route("/requests/approve-all", methods=["POST"])
     def video_request_approve_all():

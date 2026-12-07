@@ -23,7 +23,14 @@ type Env = {
 };
 
 function helpers(env: Env, win: Record<string, unknown> = {}) {
-  const names = ['requestStatus', 'progressOf', 'holdsByDefault', 'picks', 'pickRelease'];
+  const names = [
+    'requestStatus',
+    'stageWord',
+    'progressOf',
+    'holdsByDefault',
+    'picks',
+    'pickRelease',
+  ];
   const body = names.map((n) => extractFunction(n, JS)).join('\n');
   const toast = vi.fn();
   // eslint-disable-next-line @typescript-eslint/no-implied-eval

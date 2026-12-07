@@ -214,6 +214,12 @@ An admin session or an admin-scope API key can make and read mirrored playlists 
 
 A `profile_id` that isn't a whole number, the guest, or a turned-off profile answers `400`; a profile that doesn't exist answers `404`. A read key can't call these routes. An admin key counts as an admin even with Require login on.
 
+### Where an approved movie or TV request stands (web UI routes)
+
+- Approving a movie, show or episode request (by hand, a straight get, or a Seerr request taken right away) searches for it at once: the wishlist run, over just that title, with every gate it always has. Nothing runs for a held request or while that kind's wishlist automation is off. What isn't found stays on the wishlist.
+- `GET /api/video/requests`: an approved row still on its way (or partly, or given up on) carries `search: {stage, searches, last_search_at, refusal}`. `stage` is `importing`, `downloading`, `not_released`, `refused` (a release was found and turned down, `refusal` says why), `not_found`, `waiting` (not searched yet) or `gave_up`. `searches` counts fruitless searches in a row; `last_search_at` is UTC.
+- `POST /api/video/requests/<id>/search` (admins, moderators): clears the backoff and searches every source now, on the wishlist of everyone who asked for that title. `{success, queued, skipped, total}`; `409` unless the request is an approved movie, show or episode.
+
 ### Approved requests that wait for a release pick (web UI routes)
 
 Each kind (music, movies, TV, audiobooks) can be set to have an admin pick the release instead of grabbing the best match. Everything starts on automatic. Music videos, YouTube videos and podcast episodes always download right away.

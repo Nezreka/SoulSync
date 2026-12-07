@@ -2497,6 +2497,8 @@ body[data-side="video"] .settings-group[data-svc-side="music"].svc-side-active #
     background: rgba(var(--accent-rgb), 0.16); color: var(--accent-light-ink);
     border: 1px solid rgba(var(--accent-rgb), 0.3); }
 .vreq-status-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+/* #2467: how often it was searched, when, and why the best find was turned down */
+.vreq-search-line { margin-top: 6px; font-size: 12px; line-height: 1.4; color: var(--text-3); overflow-wrap: anywhere; }
 .vreq-status-pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px;
     border-radius: var(--radius-pill); font-size: 12px; font-weight: 600;
     background: var(--elev-a06); border: 1px solid var(--line-a08); }

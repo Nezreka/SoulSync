@@ -14131,6 +14131,39 @@ class VideoDatabase:
         finally:
             conn.close()
 
+    def request_search_state(self, kind, tmdb_id, *, profile_id, season_number=None,
+                             episode_number=None) -> dict:
+        """one request's wishlist rows that are still wanted, summed up for the
+        Requests page (#2467): how many, how many aren't out yet, the most
+        fruitless searches in a row, the last search, and the newest reason a
+        found release was turned down."""
+        wk = "movie" if kind == "movie" else "episode"
+        where = ("kind=? AND tmdb_id=? AND profile_id=? AND awaiting_selection=0 "
+                 "AND status NOT IN ('downloaded','failed')")
+        args: list = [wk, int(tmdb_id), int(profile_id)]
+        if kind == "episode":
+            where += " AND season_number=? AND episode_number=?"
+            args += [int(season_number or 0), int(episode_number or 0)]
+        conn = self._get_connection()
+        try:
+            row = conn.execute(
+                "SELECT COUNT(*) AS wanted, "
+                "COALESCE(SUM(CASE WHEN status='monitored' OR (kind='episode' AND air_date IS NOT NULL "
+                "  AND air_date != '' AND date(air_date) > date('now')) THEN 1 ELSE 0 END), 0) AS unreleased, "
+                "COALESCE(MAX(search_attempts), 0) AS searches, MAX(last_search_at) AS last_search_at "
+                "FROM video_wishlist WHERE " + where, args).fetchone()
+            why = conn.execute(
+                "SELECT last_refusal FROM video_wishlist WHERE " + where +
+                " AND COALESCE(last_refusal, '') != '' ORDER BY last_search_at DESC LIMIT 1", args).fetchone()
+            out = dict(row) if row else {}
+            out["refusal"] = why[0] if why else None
+            return out
+        except sqlite3.Error:
+            logger.exception("request_search_state failed")
+            return {}
+        finally:
+            conn.close()
+
     # ── approved requests held for a release pick (#2199) ───────────────
     # video_requests.acquisition = 'manual' on the approved rows, and their
     # wishlist rows awaiting_selection = 1 until the picked release lands

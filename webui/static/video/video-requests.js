@@ -389,7 +389,35 @@
             }
             return { text: 'Partly here' + (p.failed ? ' · ' + p.failed + ' failed' : ''), tone: 'partial' };
         }
-        return { text: 'On the way', tone: 'onway' };
+        return { text: stageWord(r) || 'On the way', tone: 'onway' };
+    }
+
+    // #2467: what an approved request is doing right now, from the backend's
+    // r.search {stage, searches, last_search_at, refusal}
+    function stageWord(r) {
+        var st = r && r.search && r.search.stage;
+        if (st === 'importing') return 'Importing';
+        if (st === 'downloading') return 'Downloading';
+        if (st === 'not_released') return 'Not out yet';
+        if (st === 'waiting') return 'Waiting for its first search';
+        if (st === 'not_found' || st === 'refused') return 'Still looking';
+        return '';
+    }
+
+    // the line under the status: how often it was searched, when, and why the
+    // best release found was turned down. '' when there is nothing to add
+    function searchLine(r, now) {
+        var s = r && r.search;
+        if (!s || !s.stage) return '';
+        if (s.stage === 'not_released') return 'It gets searched for once it’s released';
+        if (s.stage !== 'not_found' && s.stage !== 'refused' && s.stage !== 'gave_up') return '';
+        var n = Number(s.searches) || 0;
+        var parts = [];
+        if (n > 0) parts.push('Searched ' + (n === 1 ? 'once' : n + ' times') + (s.refusal ? '' : ', nothing found yet'));
+        var when = relativeTime(s.last_search_at, now);
+        if (when) parts.push('last ' + when);
+        if (s.refusal) parts.push('turned down: ' + s.refusal);
+        return parts.join(' · ');
     }
 
     // 0-100 for a show still arriving, null when a bar would say nothing
@@ -404,7 +432,11 @@
     // is there something left for a search to find
     function canSearchAgain(r) {
         if (!r || r.status !== 'approved') return false;
-        return r.state === 'failed' || (r.state === 'partial' && progressOf(r).failed > 0);
+        if (r.state === 'failed' || (r.state === 'partial' && progressOf(r).failed > 0)) return true;
+        // #2467: still looking, not out yet or not searched yet: search it now
+        var st = r.search && r.search.stage;
+        return r.state === 'on_the_way' && (st === 'waiting' || st === 'not_found' ||
+            st === 'refused' || st === 'not_released');
     }
 
     // the chosen profile's name, '' for the default or one that's gone
@@ -973,6 +1005,10 @@
             ? '<button class="vreq-btn vreq-btn--primary" type="button" data-vreq-approve="' + first.id + '"' +
               (holdsByDefault(g.kind) ? ' title="Approve, then pick its release"' : '') + '>Approve</button>'
             : '';
+        if (!approve && isAdmin() && canSearchAgain(g.lead)) {
+            approve = '<button class="vreq-btn" type="button" data-vreq-search="' + esc(g.key) + '">' +
+                (g.lead.state === 'on_the_way' ? 'Search now' : 'Search again') + '</button>';
+        }
         if (!approve && picks(g)) {
             approve = g.kind === 'show'
                 ? '<a class="vreq-btn vreq-btn--primary" href="/requests?tab=pick" data-vreq-pick-tab>Pick releases</a>'
@@ -1042,6 +1078,7 @@
                     (headerMeta ? '<div class="vreq-sub">' + esc(headerMeta) + '</div>' : '') +
                     seasonsHtml(g) +
                     '<div class="vreq-status-row"><span class="vreq-status vreq-status-pill vreq-status--' + st.tone + '">' + esc(st.text) + '</span></div>' +
+                    (searchLine(g.lead) ? '<div class="vreq-search-line">' + esc(searchLine(g.lead)) + '</div>' : '') +
                     bar +
                 '</div>' +
                 '<div class="vreq-actions">' +
@@ -1328,10 +1365,11 @@
             confirmText: 'Withdraw', destructive: true }).then(function (yes) { if (yes) go(); });
     }
 
-    // admin: a title the searches gave up on, cleared and tried on every source
+    // admin: search a title now on every source, its backoff cleared. the
+    // rows are on the requesters' wishlists, so it goes through the request
+    // (#2467), not the admin's own wishlist
     function searchAgain(g) {
-        act('/api/video/wishlist/retry', 'POST',
-            { scope: g.kind === 'movie' ? 'movie' : 'show', tmdb_id: g.tmdb_id },
+        act('/api/video/requests/' + g.lead.id + '/search', 'POST', {},
             function (j) {
                 if (j.missing_target) return 'Set a download folder first';
                 if (!j.total) return 'Nothing left to search for';
@@ -1416,7 +1454,9 @@
             else if (g.kind !== 'youtube' && named) items.push({ id: 'seasons', label: 'Approve with quality…' });
             items.push({ id: 'decline', label: 'Decline…', danger: true });
         }
-        if (admin && canSearchAgain(g.lead)) items.push({ id: 'retry', label: 'Search again' });
+        if (admin && canSearchAgain(g.lead)) {
+            items.push({ id: 'retry', label: g.lead.state === 'on_the_way' ? 'Search now' : 'Search again' });
+        }
         if (picks(g)) items.push({ id: 'pick-auto', label: 'Download automatically instead' });
         if (g.bucket === 'pending' && !admin && mineIn(g)) items.push({ id: 'withdraw', label: 'Withdraw', danger: true });
         if (g.kind === 'youtube') {
@@ -1518,6 +1558,12 @@
                 var rowEl = ap.closest('[data-vreq-row]');
                 var g = rowEl && findGroup(rowEl.getAttribute('data-vreq-row'));
                 if (g) approve(g, null, ap);
+                return;
+            }
+            var sn = e.target.closest('[data-vreq-search]');
+            if (sn) {
+                var sg = findGroup(sn.getAttribute('data-vreq-search'));
+                if (sg) searchAgain(sg);
                 return;
             }
             var pk = e.target.closest('[data-vreq-pick]');
