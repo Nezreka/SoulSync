@@ -101,4 +101,29 @@ def fetch_releases(repo: str, timeout: int = 10, limit: int = 15) -> List[Dict[s
     return data if isinstance(data, list) else []
 
 
-__all__ = ["parse_semver", "evaluate_update", "fetch_releases"]
+def latest_download(releases: List[Dict[str, Any]], suffixes: tuple) -> Optional[Dict[str, Any]]:
+    """the newest published, non-prerelease release of another soulsync
+    project and its downloads: what the support sheet offers (the player app's
+    apk, the companion's browser zips). files keyed by the suffix they end in,
+    so a renamed release still finds its apk. None when there's no release"""
+    for rel in releases or []:
+        if not isinstance(rel, dict) or rel.get('draft') or rel.get('prerelease'):
+            continue
+        files: Dict[str, str] = {}
+        for asset in rel.get('assets') or []:
+            name = str((asset or {}).get('name') or '')
+            url = (asset or {}).get('browser_download_url')
+            for suffix in suffixes:
+                if url and name.lower().endswith(suffix) and suffix not in files:
+                    files[suffix] = url
+        tag = str(rel.get('tag_name') or '').strip()
+        return {
+            'version': tag[1:] if tag[:1] in ('v', 'V') else tag or None,
+            'published_at': rel.get('published_at'),
+            'release_url': rel.get('html_url'),
+            'files': files,
+        }
+    return None
+
+
+__all__ = ["parse_semver", "evaluate_update", "fetch_releases", "latest_download"]

@@ -12351,12 +12351,13 @@ def redownload_search_sources(track_id):
         # replaces. An explicit choice from the caller still wins.
         from core.library.redownload import resolve_track_id as _resolve_redownload_track_id
         from core.quality.selection import profile_id_for_library_track
+        from contextlib import closing as _closing
         resolved_track_id = track_id
         try:
-            with closing(get_database()._get_connection()) as _rc:
+            with _closing(get_database()._get_connection()) as _rc:
                 resolved_track_id = _resolve_redownload_track_id(_rc, track_id)
-        except Exception:  # noqa: BLE001 - unknown track falls back to global default profile
-            pass
+        except Exception as _resolve_err:  # noqa: BLE001 - unknown track falls back to global default profile
+            logger.debug("redownload: track %s not resolved, default profile: %s", track_id, _resolve_err)
         quality_profile_id = profile_id_for_library_track(
             get_database(), resolved_track_id,
             explicit=parse_strict_int(data.get('quality_profile_id')),
@@ -15883,6 +15884,40 @@ def check_for_update():
     number + severity; the commit-SHA comparison stays as the fallback
     signal when no release info is available."""
     return jsonify(_update_check_payload())
+
+
+# the other soulsync projects the support sheet offers: their newest release
+# and its files, looked up at most once an hour (github's anonymous limit is
+# 60 an hour, shared with the update check)
+_PROJECT_REPOS = {
+    'player': ("Nezreka/soulsync-mobile-app", ('.apk',)),
+    'companion': ("Nezreka/soulsync-extension", ('-chrome.zip', '-firefox.zip')),
+}
+_projects_cache = {'at': 0.0, 'data': None}
+
+
+@app.route('/api/support/projects', methods=['GET'])
+@signed_in
+def support_projects():
+    """newest release of the player app and the browser companion, for the
+    support sheet's download buttons. a project github can't answer for is
+    null: the sheet falls back to its releases page"""
+    import time as _time
+    now = _time.time()
+    cached = _projects_cache['data']
+    if cached is None or now - _projects_cache['at'] >= _UPDATE_CHECK_INTERVAL:
+        from core.update_check import fetch_releases, latest_download
+        data = {}
+        for key, (repo, suffixes) in _PROJECT_REPOS.items():
+            try:
+                data[key] = latest_download(fetch_releases(repo, timeout=8, limit=5), suffixes)
+            except Exception as e:  # noqa: BLE001 - offline or rate limited
+                logger.debug("project release check failed for %s: %s", repo, e)
+                data[key] = (cached or {}).get(key)
+        _projects_cache['data'] = data
+        _projects_cache['at'] = now
+        cached = data
+    return jsonify(cached)
 
 
 def _update_check_payload():

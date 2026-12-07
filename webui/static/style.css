@@ -1518,10 +1518,12 @@ body.max-performance .nav-button.active:hover {
     background: linear-gradient(165deg, rgb(var(--n30-rgb)) 0%, rgb(var(--n22-rgb)) 100%);
     border-radius: var(--radius-xl);
     border: 1px solid var(--line-a08);
-    width: 420px;
-    max-width: 90vw;
-    padding: 40px 36px;
-    text-align: center;
+    width: 620px;
+    max-width: calc(100vw - 32px);
+    max-height: calc(100vh - 48px);
+    overflow-y: auto;
+    padding: 28px 30px 30px;
+    text-align: left;
     box-shadow: 0 24px 80px var(--shadow-a60);
     transform: scale(1);
     transition: transform var(--dur-slow) ease-in-out;
@@ -1550,14 +1552,18 @@ body.max-performance .nav-button.active:hover {
 }
 
 .support-modal-logo {
+    display: flex;
+    align-items: center;
+    gap: 14px;
     margin-bottom: 20px;
+    padding-right: 28px;
 }
 
 .support-modal-logo-img {
-    width: 56px;
-    height: 56px;
+    width: 48px;
+    height: 48px;
+    flex-shrink: 0;
     border-radius: var(--radius-card);
-    margin-bottom: 12px;
     box-shadow: 0 4px 20px var(--shadow-a40);
 }
 
@@ -1575,13 +1581,10 @@ body.max-performance .nav-button.active:hover {
 
 .support-modal-message {
     font-family: 'SF Pro Text', -apple-system, sans-serif;
-    font-size: 13px;
-    line-height: 1.6;
-    color: var(--fg-a50);
-    margin: 0 0 28px 0;
-    max-width: 340px;
-    margin-left: auto;
-    margin-right: auto;
+    font-size: 13.5px;
+    line-height: 1.65;
+    color: var(--fg-a60);
+    margin: 0 0 22px;
 }
 
 .support-modal-links {
@@ -1650,49 +1653,6 @@ body.max-performance .nav-button.active:hover {
 
 /* the support modal's "my other projects": quieter than the support links
    above, so the ask stays the ask */
-.support-projects {
-    margin-top: 26px;
-    padding-top: 20px;
-    border-top: 1px solid var(--line-a08);
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    text-align: left;
-}
-
-.support-projects-label {
-    font-family: 'SF Pro Text', -apple-system, sans-serif;
-    font-size: 10.5px;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--fg-a40);
-    margin-bottom: 2px;
-}
-
-.support-project {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 10px 12px;
-    border-radius: var(--radius-control);
-    border: 1px solid var(--line-a06);
-    background: var(--elev-a03);
-    text-decoration: none;
-    transition: background var(--dur-base) ease, border-color var(--dur-base) ease, transform var(--dur-base) ease;
-}
-
-.support-project:hover {
-    background: rgba(var(--accent-rgb), 0.08);
-    border-color: rgba(var(--accent-rgb), 0.28);
-    transform: translateY(-1px);
-}
-
-.support-project:focus-visible {
-    outline: 2px solid rgba(var(--accent-rgb), 0.7);
-    outline-offset: 2px;
-}
-
 .support-project-icon {
     flex-shrink: 0;
     width: 34px;
@@ -1710,37 +1670,279 @@ body.max-performance .nav-button.active:hover {
     height: 18px;
 }
 
-.support-project-text {
-    flex: 1;
+.support-modal-heading {
     min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
 }
 
-.support-project-name {
+.support-modal-tagline {
+    margin: 3px 0 0;
     font-family: 'SF Pro Text', -apple-system, sans-serif;
-    font-size: 13px;
-    font-weight: 650;
-    color: var(--fg-a90);
-}
-
-.support-project-desc {
-    font-family: 'SF Pro Text', -apple-system, sans-serif;
-    font-size: 11.5px;
-    line-height: 1.4;
+    font-size: 12.5px;
     color: var(--fg-a50);
 }
 
-.support-project-go {
-    flex-shrink: 0;
-    font-size: 14px;
-    color: var(--fg-a30);
-    transition: color var(--dur-base) ease;
+/* the sheet's sections: one row of tabs, the chosen one lit in the accent */
+.support-tabs {
+    display: flex;
+    gap: 6px;
+    padding: 4px;
+    margin-bottom: 22px;
+    border-radius: var(--radius-control);
+    background: var(--elev-a03);
+    border: 1px solid var(--line-a06);
+    overflow-x: auto;
+    scrollbar-width: none;
 }
 
-.support-project:hover .support-project-go {
+.support-tab {
+    flex: 1 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: 9px 12px;
+    border: 1px solid transparent;
+    border-radius: calc(var(--radius-control) - 3px);
+    background: transparent;
+    color: var(--fg-a55);
+    font-family: 'SF Pro Text', -apple-system, sans-serif;
+    font-size: 12.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background var(--dur-base) ease, color var(--dur-base) ease, border-color var(--dur-base) ease;
+}
+
+.support-tab svg {
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+}
+
+.support-tab:hover {
+    color: var(--fg-a85);
+    background: var(--elev-a04);
+}
+
+.support-tab[aria-selected="true"] {
+    color: var(--fg-a95);
+    background: rgba(var(--accent-rgb), 0.16);
+    border-color: rgba(var(--accent-rgb), 0.32);
+}
+
+.support-tab[aria-selected="true"] svg {
     color: var(--accent-light-ink);
+}
+
+.support-tab:focus-visible,
+.support-action:focus-visible,
+.support-inline-link:focus-visible {
+    outline: 2px solid rgba(var(--accent-rgb), 0.7);
+    outline-offset: 2px;
+}
+
+.support-pane[hidden] {
+    display: none;
+}
+
+.support-hero {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 12px;
+}
+
+.support-project-icon {
+    flex-shrink: 0;
+    width: 44px;
+    height: 44px;
+    border-radius: var(--radius-card);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--accent-light-ink);
+    background: rgba(var(--accent-rgb), 0.12);
+    border: 1px solid rgba(var(--accent-rgb), 0.22);
+}
+
+.support-project-icon svg {
+    width: 22px;
+    height: 22px;
+}
+
+.support-hero-text {
+    min-width: 0;
+}
+
+.support-hero-name {
+    margin: 0;
+    font-family: 'SF Pro Display', -apple-system, sans-serif;
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -0.2px;
+    color: var(--fg-a95);
+}
+
+.support-hero-version {
+    margin: 2px 0 0;
+    font-family: 'SF Pro Text', -apple-system, sans-serif;
+    font-size: 12px;
+    color: var(--fg-a50);
+    font-variant-numeric: tabular-nums;
+}
+
+.support-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 14px;
+}
+
+.support-chip {
+    padding: 3px 10px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--line-a10);
+    background: var(--elev-a04);
+    font-family: 'SF Pro Text', -apple-system, sans-serif;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--fg-a70);
+}
+
+.support-detail {
+    margin: 0 0 18px;
+    font-family: 'SF Pro Text', -apple-system, sans-serif;
+    font-size: 13.5px;
+    line-height: 1.65;
+    color: var(--fg-a70);
+}
+
+.support-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 20px;
+}
+
+.support-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 9px 16px;
+    border-radius: var(--radius-control);
+    border: 1px solid var(--line-a12);
+    background: var(--elev-a05);
+    color: var(--fg-a85);
+    font-family: 'SF Pro Text', -apple-system, sans-serif;
+    font-size: 13px;
+    font-weight: 600;
+    text-decoration: none;
+    cursor: pointer;
+    transition: background var(--dur-base) ease, border-color var(--dur-base) ease, transform var(--dur-base) ease;
+}
+
+.support-action:hover {
+    background: var(--elev-a08);
+    border-color: var(--line-a20);
+    transform: translateY(-1px);
+}
+
+.support-action-primary {
+    background: rgba(var(--accent-rgb), 0.9);
+    border-color: rgba(var(--accent-rgb), 1);
+    color: var(--fg-a95);
+}
+
+.support-action-primary:hover {
+    background: rgba(var(--accent-rgb), 1);
+    border-color: rgba(var(--accent-light-rgb), 0.9);
+    box-shadow: 0 6px 22px rgba(var(--accent-rgb), 0.3);
+}
+
+/* how to get it, numbered: the step's first words carry it, the rest explains */
+.support-steps {
+    margin: 0;
+    padding: 16px 16px 16px 18px;
+    list-style: none;
+    counter-reset: support-step;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    border-radius: var(--radius-card);
+    background: var(--elev-a03);
+    border: 1px solid var(--line-a06);
+}
+
+.support-steps li {
+    position: relative;
+    padding-left: 32px;
+    font-family: 'SF Pro Text', -apple-system, sans-serif;
+    font-size: 12.5px;
+    line-height: 1.6;
+    color: var(--fg-a65);
+    counter-increment: support-step;
+}
+
+.support-steps li::before {
+    content: counter(support-step);
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 21px;
+    height: 21px;
+    border-radius: var(--radius-pill);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--accent-light-ink);
+    background: rgba(var(--accent-rgb), 0.14);
+}
+
+.support-steps strong {
+    color: var(--fg-a90);
+    font-weight: 650;
+}
+
+.support-inline-link {
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-weight: 600;
+    color: var(--accent-light-ink);
+    cursor: pointer;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.support-code {
+    padding: 1px 6px;
+    border-radius: var(--radius-xs);
+    background: var(--elev-a06);
+    font-family: 'SF Mono', 'Fira Code', monospace;
+    font-size: 11.5px;
+    color: var(--fg-a85);
+    word-break: break-all;
+}
+
+.support-note {
+    margin: 14px 0 0;
+    font-family: 'SF Pro Text', -apple-system, sans-serif;
+    font-size: 12px;
+    color: var(--fg-a45);
+}
+
+@media (max-width: 560px) {
+    .support-modal {
+        padding: 22px 18px 24px;
+    }
+    /* four tabs don't fit a phone's width: two by two */
+    .support-tabs {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+    }
 }
 
 /* Version Section */
