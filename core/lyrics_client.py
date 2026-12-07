@@ -524,9 +524,47 @@ class LyricsClient:
                 logger.debug(f"Lyrics fetch incomplete for {artist_name} - {track_name}: {fetch.reason}")
                 return False, fetch.reason
 
-            # No lyrics found (definitive): optional local Whisper fallback (#2427)
+            # No lyrics found (definitive): try additional online sources (if enabled),
+            # then optional local Whisper fallback (#2427) as the last resort.
             if fetch.status != STATUS_FOUND:
                 logger.debug(f"No lyrics found on LRClib for: {artist_name} - {track_name}")
+                try:
+                    from core import lyrics_providers
+                    from core.settings import config_manager
+                    src_cfg = lyrics_providers.get_lyrics_source_config(config_manager)
+                    extra_enabled = [
+                        pid for pid in src_cfg["order"]
+                        if pid != "lrclib" and src_cfg["enabled"].get(pid, False)
+                    ]
+                    if extra_enabled:
+                        for pid in extra_enabled:
+                            ms = lyrics_providers.fetch_lyrics_multi_source(
+                                track_name,
+                                artist_name,
+                                album=album_name,
+                                duration_seconds=duration_seconds,
+                                config_manager=config_manager,
+                                source_override=pid,
+                                max_wait_seconds=max_wait_seconds,
+                            )
+                            if ms.status == STATUS_FOUND and ms.candidate is not None:
+                                cand = ms.candidate
+                                elrc_path = os.path.splitext(audio_file_path)[0] + '.elrc'
+                                if cand.enhanced:
+                                    with open(elrc_path, 'w', encoding='utf-8') as f:
+                                        f.write(cand.enhanced)
+                                if cand.synced:
+                                    with open(lrc_path, 'w', encoding='utf-8') as f:
+                                        f.write(cand.synced)
+                                    self._embed_lyrics(audio_file_path, cand.synced)
+                                    return True, None
+                                if cand.plain:
+                                    with open(txt_path, 'w', encoding='utf-8') as f:
+                                        f.write(cand.plain)
+                                    self._embed_lyrics(audio_file_path, cand.plain)
+                                    return True, None
+                except Exception as ms_exc:  # noqa: BLE001
+                    logger.debug(f"Multi-source lyrics fallback skipped for {track_name}: {ms_exc}")
                 try:
                     from core import whisper_lyrics
                     from core.settings import config_manager

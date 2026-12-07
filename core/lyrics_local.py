@@ -24,6 +24,7 @@ logger = get_logger("lyrics_local")
 Lyrics = Tuple[Optional[str], Optional[str]]   # (synced LRC, plain text)
 
 _STAMP = re.compile(r"\[(\d+):(\d+(?:\.\d+)?)\]")
+_WORD_STAMP = re.compile(r"<(\d+):(\d+(?:\.\d+)?)>")
 _OFFSET = re.compile(r"^\s*\[offset:\s*([+-]?\d+)\s*\]\s*$", re.IGNORECASE | re.MULTILINE)
 
 AUDIO_EXTENSIONS = {
@@ -72,7 +73,14 @@ def apply_lrc_offset(text: Optional[str]) -> Optional[str]:
     def move(m: re.Match) -> str:
         return _fmt_stamp(int(m.group(1)) * 60 + float(m.group(2)) - shift)
 
-    return _STAMP.sub(move, without_tag).strip("\n")
+    def move_word(m: re.Match) -> str:
+        seconds = max(0.0, int(m.group(1)) * 60 + float(m.group(2)) - shift)
+        minutes = int(seconds // 60)
+        rest = seconds - minutes * 60
+        return f"<{minutes:02d}:{rest:05.2f}>"
+
+    shifted = _STAMP.sub(move, without_tag)
+    return _WORD_STAMP.sub(move_word, shifted).strip("\n")
 
 
 def read_sidecar(audio_path: str) -> Lyrics:
@@ -180,6 +188,107 @@ def read_local(audio_path: Optional[str]) -> Tuple[Optional[str], Optional[str],
     if tag_plain:
         return None, tag_plain, "embedded"
     return None, None, None
+
+
+def read_local_rich(audio_path: Optional[str]) -> dict:
+    """Rich local lyrics lookup returning ``{synced, enhanced, plain, source, sync_type}``.
+
+    Checks ``.elrc`` (word-by-word enhanced LRC sidecar) alongside ``.lrc`` /
+    ``.txt`` and embedded tags. Keeps standard line-synced LRC in ``synced``
+    and word-synced LRC in ``enhanced`` so both legacy and karaoke players get
+    the exact format they need.
+    """
+    empty = {"synced": None, "enhanced": None, "plain": None, "source": None, "sync_type": "none"}
+    if not audio_path or not os.path.isfile(audio_path):
+        return empty
+
+    from core import lyrics_enhanced as LE
+
+    stem, _ = os.path.splitext(audio_path)
+    enhanced: Optional[str] = None
+    elrc_path = stem + ".elrc"
+    try:
+        if os.path.isfile(elrc_path):
+            with open(elrc_path, "r", encoding="utf-8", errors="replace") as fh:
+                elrc_body = fh.read().strip()
+            if elrc_body and LE.is_synced_lrc(elrc_body):
+                enhanced = apply_lrc_offset(elrc_body)
+    except OSError as exc:
+        logger.debug("enhanced sidecar read skipped for %s: %s", elrc_path, exc)
+
+    synced, plain, source = read_local(audio_path)
+    if synced and LE.is_enhanced_lrc(synced):
+        if not enhanced:
+            enhanced = synced
+        synced = LE.enhanced_to_line_lrc(synced) or synced
+    elif enhanced and not synced:
+        synced = LE.enhanced_to_line_lrc(enhanced)
+        source = "sidecar"
+
+    if enhanced and LE.is_enhanced_lrc(enhanced):
+        sync_type = "word"
+    elif synced:
+        sync_type = "line"
+    elif plain:
+        sync_type = "plain"
+    else:
+        sync_type = "none"
+
+    return {
+        "synced": synced,
+        "enhanced": enhanced,
+        "plain": plain,
+        "source": source,
+        "sync_type": sync_type,
+    }
+
+
+def cache_enhanced_sidecar(
+    audio_path: Optional[str],
+    synced: Optional[str],
+    enhanced: Optional[str],
+    plain: Optional[str],
+    config_manager: Any,
+) -> bool:
+    """Save line ``.lrc``/``.txt`` and optional ``.elrc`` sidecar beside a library file."""
+    wrote_line = cache_sidecar(audio_path, synced, plain, config_manager)
+    if not enhanced or not audio_path or not cache_enabled(config_manager):
+        return wrote_line
+    if os.path.splitext(audio_path)[1].lower() not in AUDIO_EXTENSIONS or not os.path.isfile(audio_path):
+        return wrote_line
+    try:
+        from core.library.path_resolver import library_base_dirs
+        roots = library_base_dirs(config_manager)
+    except Exception:  # noqa: BLE001
+        return wrote_line
+    real = os.path.realpath(audio_path)
+    inside = False
+    for root in roots or []:
+        try:
+            base = os.path.realpath(root)
+            if os.path.commonpath([base, real]) == base:
+                inside = True
+                break
+        except (ValueError, OSError):
+            continue
+    if not inside or not os.access(os.path.dirname(real), os.W_OK):
+        return wrote_line
+    stem, _ = os.path.splitext(real)
+    elrc_target = stem + ".elrc"
+    if os.path.exists(elrc_target):
+        return wrote_line
+    try:
+        from core.library2 import locks
+        if locks.blocks_file(real, "tags", "Lyrics"):
+            return wrote_line
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("enhanced sidecar lock check skipped: %s", exc)
+    try:
+        with open(elrc_target, "x", encoding="utf-8") as fh:
+            fh.write(enhanced.strip() + "\n")
+        return True
+    except OSError:
+        return wrote_line
 
 
 def cache_enabled(config_manager: Any) -> bool:
