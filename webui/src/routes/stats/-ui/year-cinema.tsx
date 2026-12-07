@@ -67,30 +67,32 @@ export function TiltGlassCard({
 }
 
 /**
- * Live full-bleed official Music Video backdrop for Year in Listening.
+ * Purpose-built 16:9 Framed Official Music Video Cinema Screen.
  *
- * Reuses SoulSync's server-cached `/api/discover/backdrop-video` lookup and
- * `BackdropVideo` YouTube nocookie player: stays invisible until YouTube
- * reports PLAYING, falls back from song MV -> artist MV automatically, and
- * supports unmuting into Spotlight MV mode right inside the story.
+ * Unlike full-bleed background video (which clashes with typography on
+ * unrelated slides), this renders ONLY inside slides where the MV is the star
+ * (#1 Artist, #1 Track, or a Trading Card preview), stays completely hidden
+ * until YouTube reports PLAYING, and gives a clean 1-click Sound toggle that
+ * pauses the SoulSync audio soundtrack automatically when unmuted.
  */
-export function YearStoryVideoBackdrop({
+export function FramedMusicVideo({
   artist,
   title,
   enabled,
-  spotlight,
-  muted,
-  onLiveChange,
+  onPauseSoundtrack,
+  onClose,
+  compact = false,
 }: {
   artist: string | null;
   title?: string | null;
   enabled: boolean;
-  spotlight: boolean;
-  muted: boolean;
-  onLiveChange: (live: boolean) => void;
+  onPauseSoundtrack?: () => void;
+  onClose?: () => void;
+  compact?: boolean;
 }) {
   const [refused, setRefused] = useState<ReadonlySet<string>>(() => new Set());
   const [live, setLive] = useState(false);
+  const [soundOn, setSoundOn] = useState(false);
   const reduced = prefersReducedMotion();
   const active = enabled && !reduced && Boolean(artist);
 
@@ -122,38 +124,66 @@ export function YearStoryVideoBackdrop({
     [],
   );
 
-  const handleLive = useCallback(
-    (isLive: boolean) => {
-      setLive(isLive);
-      onLiveChange(isLive);
-    },
-    [onLiveChange],
-  );
-
   useEffect(() => {
-    if (!active || !videoId) {
-      setLive(false);
-      onLiveChange(false);
-    }
-  }, [active, videoId, onLiveChange]);
+    setSoundOn(false);
+    setLive(false);
+  }, [artist, title]);
 
   if (!active || !videoId) return null;
 
   return (
     <div
-      className={`${styles.videoBackdrop}${live ? ` ${styles.videoBackdropLive}` : ''}${
-        spotlight ? ` ${styles.videoBackdropSpotlight}` : ''
+      className={`${styles.mvFrame}${live ? ` ${styles.mvFrameLive}` : ''}${
+        compact ? ` ${styles.mvFrameCompact}` : ''
       }`}
-      aria-hidden="true"
     >
-      <BackdropVideo
-        videoId={videoId}
-        playing={active}
-        muted={muted}
-        onUnplayable={handleUnplayable}
-        onLiveChange={handleLive}
-      />
-      <div className={styles.videoScrim} />
+      <div className={styles.mvFrameViewport}>
+        <BackdropVideo
+          videoId={videoId}
+          playing={active}
+          muted={!soundOn}
+          onUnplayable={handleUnplayable}
+          onLiveChange={setLive}
+        />
+        <div className={styles.mvFrameVignette} aria-hidden="true" />
+        <div className={styles.mvFrameTop}>
+          <span className={styles.mvFrameBadge}>
+            <span className={styles.mvLiveDot} aria-hidden="true" />
+            OFFICIAL MV
+          </span>
+          <div className={styles.mvFrameControls}>
+            <button
+              type="button"
+              className={`${styles.mvSoundBtn}${soundOn ? ` ${styles.mvSoundBtnOn}` : ''}`}
+              aria-pressed={soundOn}
+              aria-label={soundOn ? 'Mute music video' : 'Unmute music video'}
+              onClick={() => {
+                setSoundOn((prev) => {
+                  const next = !prev;
+                  if (next) onPauseSoundtrack?.();
+                  return next;
+                });
+              }}
+            >
+              {soundOn ? '🔊 Sound On' : '🔇 Tap for Sound'}
+            </button>
+            {onClose ? (
+              <button
+                type="button"
+                className={styles.mvCloseBtn}
+                aria-label="Close music video preview"
+                onClick={onClose}
+              >
+                ✕
+              </button>
+            ) : null}
+          </div>
+        </div>
+        <div className={styles.mvFrameCaption}>
+          <strong>{title ?? artist}</strong>
+          {title && artist ? <span>{artist}</span> : null}
+        </div>
+      </div>
     </div>
   );
 }
@@ -385,13 +415,41 @@ export function SoundClockSlide({ year }: { year: YearInListening }) {
           </text>
         </svg>
 
-        <div className={styles.clockMeta}>
-          {clock.dayparts.map((part) => (
-            <div key={part.label} className={styles.daypartCard}>
-              <span className={styles.daypartValue}>{part.share}%</span>
-              <span className={styles.daypartLabel}>{part.label}</span>
+        <div className={styles.clockRightCol}>
+          <div className={styles.clockMeta}>
+            {clock.dayparts.map((part) => (
+              <div key={part.label} className={styles.daypartCard}>
+                <span className={styles.daypartValue}>{part.share}%</span>
+                <span className={styles.daypartLabel}>{part.label}</span>
+              </div>
+            ))}
+          </div>
+          {Array.isArray(year.weekdays) && year.weekdays.some((n) => n > 0) ? (
+            <div className={styles.weekdayPanel} aria-label="Listening by day of week">
+              <div className={styles.weekdayHeader}>
+                <span>Weekly Pulse</span>
+                {clock.weekendShare > 0 ? <em>{clock.weekendShare}% weekends</em> : null}
+              </div>
+              <div className={styles.weekdayBars}>
+                {(['M', 'T', 'W', 'T', 'F', 'S', 'S'] as const).map((lbl, idx) => {
+                  const val = year.weekdays?.[idx] ?? 0;
+                  const maxW = Math.max(1, ...(year.weekdays ?? [1]));
+                  const isMax = val === maxW && val > 0;
+                  return (
+                    <div key={`${lbl}-${idx}`} className={styles.weekdayCol}>
+                      <span className={styles.weekdayTrack}>
+                        <span
+                          className={`${styles.weekdayFill}${isMax ? ` ${styles.weekdayFillPeak}` : ''}`}
+                          style={{ height: `${Math.max(10, Math.round((val / maxW) * 100))}%` }}
+                        />
+                      </span>
+                      <span className={styles.weekdayLbl}>{lbl}</span>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          ))}
+          ) : null}
         </div>
       </div>
     </div>
@@ -534,37 +592,44 @@ function CrestGlyph({ crest }: { crest: PersonaCrest }) {
   }
 }
 
-/** Your Listening DNA / Archetype reveal slide. */
+/** Your Listening DNA / Archetype reveal slide — styled as a 3D Holographic Membership Pass. */
 export function PersonaSlide({ year }: { year: YearInListening }) {
   const persona: ListeningPersona = useMemo(() => deriveListeningPersona(year), [year]);
+  const yr = (year.period?.end ?? '').slice(0, 4) || String(new Date().getFullYear());
   return (
     <div className={styles.slide}>
       <p className={styles.kicker}>Your listening DNA</p>
-      <div
-        className={styles.personaCrest}
-        style={{
-          ['--persona-accent' as string]: persona.accent,
-          ['--persona-secondary' as string]: persona.secondary,
-        }}
-      >
-        <span className={styles.personaRing} aria-hidden="true" />
-        <CrestGlyph crest={persona.crest} />
-      </div>
-      <h2 className={styles.heroSmall}>{persona.title}</h2>
-      <div className={styles.personaChips}>
-        <span className={styles.personaStatusChip}>Sound Status: {persona.soundStatus}</span>
-        <span className={styles.personaPlaceChip}>Listening Place: {persona.listeningPlace}</span>
-      </div>
-      <p className={styles.personaTagline}>{persona.tagline}</p>
-      <p className={styles.lede}>{persona.description}</p>
-      <div className={styles.personaTraits}>
-        {persona.traits.map((trait) => (
-          <div key={trait.label} className={styles.personaTrait}>
-            <strong>{trait.value}</strong>
-            <span>{trait.label}</span>
-          </div>
-        ))}
-      </div>
+      <TiltGlassCard className={styles.dnaPass} intensity={9}>
+        <div className={styles.dnaPassHeader}>
+          <span>SOULSYNC SONIC PASSPORT · {yr}</span>
+          <span>VERIFIED</span>
+        </div>
+        <div
+          className={styles.personaCrest}
+          style={{
+            ['--persona-accent' as string]: persona.accent,
+            ['--persona-secondary' as string]: persona.secondary,
+          }}
+        >
+          <span className={styles.personaRing} aria-hidden="true" />
+          <CrestGlyph crest={persona.crest} />
+        </div>
+        <h2 className={styles.heroSmall}>{persona.title}</h2>
+        <div className={styles.personaChips}>
+          <span className={styles.personaStatusChip}>Sound Status: {persona.soundStatus}</span>
+          <span className={styles.personaPlaceChip}>Listening Place: {persona.listeningPlace}</span>
+        </div>
+        <p className={styles.personaTagline}>{persona.tagline}</p>
+        <p className={styles.lede}>{persona.description}</p>
+        <div className={styles.personaTraits}>
+          {persona.traits.map((trait) => (
+            <div key={trait.label} className={styles.personaTrait}>
+              <strong>{trait.value}</strong>
+              <span>{trait.label}</span>
+            </div>
+          ))}
+        </div>
+      </TiltGlassCard>
     </div>
   );
 }

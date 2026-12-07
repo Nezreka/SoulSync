@@ -479,12 +479,22 @@ function drawBeatRings(
   ctx.strokeStyle = accent;
   const cx = W / 2;
   const cy = H * 0.44;
-  for (let i = 0; i < 3; i++) {
-    const r = W * (0.24 + i * 0.14) + pulse * 26 * s;
-    ctx.lineWidth = (2.2 - i * 0.5) * s;
-    ctx.globalAlpha = 0.12 - i * 0.03 + pulse * 0.08;
+  for (let ring = 0; ring < 5; ring += 1) {
+    const rx = W * (0.2 + ring * 0.11) + pulse * (18 + ring * 6) * s;
+    const ry = rx * 0.78;
+    ctx.lineWidth = (2.1 - ring * 0.28) * s;
+    ctx.globalAlpha = 0.12 - ring * 0.018 + pulse * 0.08;
     ctx.beginPath();
-    ctx.arc(cx, cy, r, sec * 0.4 + i, sec * 0.4 + i + Math.PI * 1.55);
+    for (let a = 0; a <= Math.PI * 2 + 0.12; a += 0.14) {
+      const morph =
+        Math.sin(a * 3 + sec * (0.7 + ring * 0.1) + ring) * (20 + pulse * 18) * s +
+        Math.cos(a * 2 - sec * 0.5 + ring * 1.3) * 14 * s;
+      const x = cx + Math.cos(a) * (rx + morph);
+      const y = cy + Math.sin(a) * (ry + morph * 0.85);
+      if (a === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
     ctx.stroke();
   }
   ctx.restore();

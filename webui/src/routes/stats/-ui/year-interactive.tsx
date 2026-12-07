@@ -12,6 +12,7 @@ import {
   deriveListeningAge,
   deriveListeningPersona,
 } from '../-year.persona';
+import { FramedMusicVideo, TiltGlassCard } from './year-cinema';
 import styles from './year-story.module.css';
 
 const SPRINT_COLORS = ['#f43f5e', '#38bdf8', '#facc15', '#a855f7', '#34d399'];
@@ -67,6 +68,19 @@ export function ArtistSprintSlide({ year }: { year: YearInListening }) {
 
   const maxCum = Math.max(1, sorted[0]?.cumulative ?? 1);
   const leader = sorted[0];
+  const prevFrame = frameIdx > 0 ? frames[frameIdx - 1] : null;
+  const prevLeader = useMemo(() => {
+    if (!prevFrame) return null;
+    const top = [...prevFrame.entries].sort(
+      (a, b) => b.cumulative - a.cumulative || a.name.localeCompare(b.name),
+    )[0];
+    return top && top.cumulative > 0 ? top.name : null;
+  }, [prevFrame]);
+  const leadChanged = Boolean(
+    prevLeader && leader && leader.cumulative > 0 && prevLeader !== leader.name,
+  );
+  const finished = frames.length > 0 && frameIdx >= frames.length - 1;
+  const racePct = frames.length > 1 ? Math.round((frameIdx / (frames.length - 1)) * 100) : 100;
 
   const replay = () => {
     setFrameIdx(0);
@@ -76,7 +90,14 @@ export function ArtistSprintSlide({ year }: { year: YearInListening }) {
   return (
     <div className={styles.slide}>
       <p className={styles.kicker}>Top artist sprint</p>
-      <h2 className={styles.heroSmall}>{current?.label ?? 'The Race for #1'}</h2>
+      <div className={styles.sprintTitleRow}>
+        <h2 className={styles.heroSmall}>{current?.label ?? 'The Race for #1'}</h2>
+        {leadChanged ? (
+          <span className={styles.leadChangeBadge}>⚡ LEAD CHANGE</span>
+        ) : finished ? (
+          <span className={styles.finishFlagBadge}>🏁 FINAL STANDINGS</span>
+        ) : null}
+      </div>
       <p className={styles.lede}>
         {leader && leader.cumulative > 0
           ? `${leader.name} leads the pack with ${leader.cumulative.toLocaleString()} cumulative plays.`
@@ -84,6 +105,9 @@ export function ArtistSprintSlide({ year }: { year: YearInListening }) {
       </p>
 
       <div className={styles.sprintTrack} role="region" aria-label="Top artist sprint race">
+        <div className={styles.sprintProgressStrip} aria-hidden="true">
+          <span style={{ width: `${racePct}%` }} />
+        </div>
         {sorted.map((entry, idx) => {
           const pct = Math.max(6, Math.round((entry.cumulative / maxCum) * 100));
           const color = colorByArtist.get(entry.name.toLowerCase()) ?? SPRINT_COLORS[0];
@@ -160,15 +184,21 @@ export function ArtistSprintSlide({ year }: { year: YearInListening }) {
 /** Single 3D mouse-tilting holographic trading card with click-to-flip back stats. */
 function HoloTradingCard({
   card,
+  forceFlipped,
   activeVideo,
   onSelectVideo,
 }: {
   card: ArtistTradingCard;
+  forceFlipped: boolean;
   activeVideo: boolean;
   onSelectVideo: (artist: string, title?: string | null) => void;
 }) {
   const [flipped, setFlipped] = useState(false);
   const [tilt, setTilt] = useState({ rx: 0, ry: 0, mx: 50, my: 50 });
+
+  useEffect(() => {
+    setFlipped(forceFlipped);
+  }, [forceFlipped]);
 
   const handleMove = (e: MouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -205,15 +235,11 @@ function HoloTradingCard({
         tabIndex={0}
         aria-pressed={flipped}
         aria-label={`${card.name} ${card.rarity} trading card. Press to flip for stats.`}
-        onClick={() => {
-          setFlipped((f) => !f);
-          onSelectVideo(card.name, card.topTrack);
-        }}
+        onClick={() => setFlipped((f) => !f)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             setFlipped((f) => !f);
-            onSelectVideo(card.name, card.topTrack);
           }
         }}
       >
@@ -273,7 +299,7 @@ function HoloTradingCard({
               onSelectVideo(card.name, card.topTrack);
             }}
           >
-            {activeVideo ? '🎬 MV Active' : '🎬 Play MV Backdrop'}
+            {activeVideo ? '🎬 Previewing MV' : '🎬 Watch Official MV'}
           </button>
         </div>
       </div>
@@ -284,32 +310,58 @@ function HoloTradingCard({
 /** Collectible 3D Holographic Artist Trading Cards showcase. */
 export function TradingCardsSlide({
   year,
-  activeVideoArtist,
-  onSelectVideo,
+  videoEnabled,
+  onPauseSoundtrack,
 }: {
   year: YearInListening;
-  activeVideoArtist: string | null;
-  onSelectVideo: (artist: string, title?: string | null) => void;
+  videoEnabled: boolean;
+  onPauseSoundtrack?: () => void;
 }) {
   const cards = useMemo(() => buildTradingCards(year), [year]);
+  const [allFlipped, setAllFlipped] = useState(false);
+  const [previewMv, setPreviewMv] = useState<{ artist: string; title?: string | null } | null>(
+    null,
+  );
   return (
     <div className={styles.slide}>
       <p className={styles.kicker}>Collector&apos;s edition</p>
-      <h2 className={styles.heroSmall}>Your Top 5 Trading Cards</h2>
+      <div className={styles.cardsTitleBar}>
+        <h2 className={styles.heroSmall}>Your Top 5 Trading Cards</h2>
+        <button
+          type="button"
+          className={styles.flipAllBtn}
+          onClick={() => setAllFlipped((f) => !f)}
+        >
+          {allFlipped ? '↻ Show Fronts' : '↻ Flip All Cards'}
+        </button>
+      </div>
       <p className={styles.lede}>
-        Tilt for holographic foil, tap any card to flip for deep stats and load their official music
-        video behind the stage.
+        Tilt for holographic foil, tap any card to flip for deep stats, or preview their official
+        music video.
       </p>
       <div className={styles.holoDeck}>
         {cards.map((card) => (
           <HoloTradingCard
             key={card.name}
             card={card}
-            activeVideo={activeVideoArtist?.toLowerCase() === card.name.toLowerCase()}
-            onSelectVideo={onSelectVideo}
+            forceFlipped={allFlipped}
+            activeVideo={previewMv?.artist.toLowerCase() === card.name.toLowerCase()}
+            onSelectVideo={(artist, title) => setPreviewMv({ artist, title })}
           />
         ))}
       </div>
+      {previewMv && videoEnabled ? (
+        <div className={styles.cardMvDrawer}>
+          <FramedMusicVideo
+            artist={previewMv.artist}
+            title={previewMv.title}
+            enabled={videoEnabled}
+            compact
+            onPauseSoundtrack={onPauseSoundtrack}
+            onClose={() => setPreviewMv(null)}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -356,6 +408,9 @@ export function SongQuizSlide({
           const isPicked = picked === idx;
           const showCorrect = answered && opt.isWinner;
           const showWrong = answered && isPicked && !opt.isWinner;
+          const maxQuizPlays = Math.max(1, winner.plays);
+          const pct = Math.max(12, Math.round((opt.plays / maxQuizPlays) * 100));
+          const letter = String.fromCharCode(65 + idx);
           return (
             <button
               key={`${opt.name}-${idx}`}
@@ -366,6 +421,14 @@ export function SongQuizSlide({
               disabled={answered}
               onClick={() => setPicked(idx)}
             >
+              {answered ? (
+                <span
+                  className={styles.quizRevealBar}
+                  style={{ width: `${pct}%` }}
+                  aria-hidden="true"
+                />
+              ) : null}
+              <span className={styles.quizLetter}>{letter}</span>
               <span className={styles.quizThumb}>
                 {opt.imageUrl ? <img src={opt.imageUrl} alt="" loading="lazy" /> : <span>♪</span>}
               </span>
@@ -507,62 +570,64 @@ export function ReceiptSlide({ year }: { year: YearInListening }) {
       <p className={styles.kicker}>Itemized summary</p>
       <h2 className={styles.heroSmall}>Your Listening Receipt</h2>
 
-      <div className={styles.receiptPaper} aria-label="Your year listening receipt">
-        <div className={styles.receiptHeader}>
-          <strong>SOULSYNC RECORDS</strong>
-          <span>{year.period.label.toUpperCase()}</span>
-          <span>ORDER #{String(year.totals.plays).padStart(6, '0')}</span>
-        </div>
-        <div className={styles.receiptDivider} />
-        <div className={styles.receiptCols}>
-          <span>QTY &nbsp; ITEM</span>
-          <span>PLAYS</span>
-        </div>
-        <ol className={styles.receiptItems}>
-          {tracks.map((tr, idx) => (
-            <li key={`${tr.name}-${idx}`}>
-              <span className={styles.receiptItemLeft}>
-                <em>0{idx + 1}</em>
-                <span>
-                  <b>{tr.name}</b>
-                  <small>{tr.artist}</small>
+      <TiltGlassCard className={styles.receiptTilt} intensity={7}>
+        <div className={styles.receiptPaper} aria-label="Your year listening receipt">
+          <div className={styles.receiptHeader}>
+            <strong>SOULSYNC RECORDS</strong>
+            <span>{year.period.label.toUpperCase()}</span>
+            <span>ORDER #{String(year.totals.plays).padStart(6, '0')}</span>
+          </div>
+          <div className={styles.receiptDivider} />
+          <div className={styles.receiptCols}>
+            <span>QTY &nbsp; ITEM</span>
+            <span>PLAYS</span>
+          </div>
+          <ol className={styles.receiptItems}>
+            {tracks.map((tr, idx) => (
+              <li key={`${tr.name}-${idx}`}>
+                <span className={styles.receiptItemLeft}>
+                  <em>0{idx + 1}</em>
+                  <span>
+                    <b>{tr.name}</b>
+                    <small>{tr.artist}</small>
+                  </span>
                 </span>
-              </span>
-              <span className={styles.receiptItemRight}>{tr.plays.toLocaleString()}</span>
-            </li>
-          ))}
-        </ol>
-        <div className={styles.receiptDivider} />
-        <div className={styles.receiptTotals}>
-          <div>
-            <span>SUBTOTAL TIME</span>
-            <strong>{describeListeningTime(year.totals.minutes).toUpperCase()}</strong>
+                <span className={styles.receiptItemRight}>{tr.plays.toLocaleString()}</span>
+              </li>
+            ))}
+          </ol>
+          <div className={styles.receiptDivider} />
+          <div className={styles.receiptTotals}>
+            <div>
+              <span>SUBTOTAL TIME</span>
+              <strong>{describeListeningTime(year.totals.minutes).toUpperCase()}</strong>
+            </div>
+            <div>
+              <span>NEW DISCOVERIES</span>
+              <strong>{(year.discoveries ?? []).length.toLocaleString()} ACTS</strong>
+            </div>
+            <div>
+              <span>TOTAL PLAYS</span>
+              <strong>{year.totals.plays.toLocaleString()}</strong>
+            </div>
+            <div>
+              <span>SOUND STATUS</span>
+              <strong>{persona.soundStatus.toUpperCase()}</strong>
+            </div>
           </div>
-          <div>
-            <span>NEW DISCOVERIES</span>
-            <strong>{(year.discoveries ?? []).length.toLocaleString()} ACTS</strong>
+          <div className={styles.receiptBarcode} aria-hidden="true">
+            {Array.from({ length: 38 }, (_, i) => (
+              <span
+                key={i}
+                style={{
+                  width: `${(i * 13) % 4 === 0 ? 3 : (i * 7) % 3 === 0 ? 2 : 1}px`,
+                }}
+              />
+            ))}
           </div>
-          <div>
-            <span>TOTAL PLAYS</span>
-            <strong>{year.totals.plays.toLocaleString()}</strong>
-          </div>
-          <div>
-            <span>SOUND STATUS</span>
-            <strong>{persona.soundStatus.toUpperCase()}</strong>
-          </div>
+          <p className={styles.receiptThanks}>OWNED BY YOU · PLAYED ON SOULSYNC</p>
         </div>
-        <div className={styles.receiptBarcode} aria-hidden="true">
-          {Array.from({ length: 38 }, (_, i) => (
-            <span
-              key={i}
-              style={{
-                width: `${(i * 13) % 4 === 0 ? 3 : (i * 7) % 3 === 0 ? 2 : 1}px`,
-              }}
-            />
-          ))}
-        </div>
-        <p className={styles.receiptThanks}>OWNED BY YOU · PLAYED ON SOULSYNC</p>
-      </div>
+      </TiltGlassCard>
 
       <button type="button" className={styles.copyButton} onClick={downloadReceipt}>
         {saved ? 'Receipt saved!' : '⬇ Save receipt PNG'}
