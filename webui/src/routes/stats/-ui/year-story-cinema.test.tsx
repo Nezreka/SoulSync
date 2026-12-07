@@ -196,13 +196,29 @@ describe('YearStory cinema overhaul', () => {
     fireEvent.click(screen.getByLabelText('Jump to Sound Clock'));
     expect(await screen.findByText('Late Night')).toBeInTheDocument();
 
+    // Listening Place Live Diorama
+    fireEvent.click(screen.getByLabelText('Jump to Listening Place'));
+    expect(await screen.findByText('Your listening place')).toBeInTheDocument();
+    expect(screen.getByText('Midnight Rain-Lit Highway')).toBeInTheDocument();
+
+    // Sound Status Relationship Stage
+    fireEvent.click(screen.getByLabelText('Jump to Sound Status'));
+    expect(await screen.findByText('Your sound status')).toBeInTheDocument();
+    expect(screen.getByText('LOVE TRIANGLE')).toBeInTheDocument();
+
+    // Your Year as a Book (Interactive 3D Hardcover!)
+    fireEvent.click(screen.getByLabelText('Jump to Your Year as a Book'));
+    expect(await screen.findByText('If your year were a book')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Open your year book to read the blurb'));
+    expect(screen.getByLabelText('Close your year book')).toHaveAttribute('aria-pressed', 'true');
+
     // Listening DNA + Sound Status
     fireEvent.click(screen.getByLabelText('Jump to Listening DNA'));
     expect(await screen.findByText('Your listening DNA')).toBeInTheDocument();
     expect(screen.getByText(/Sound Status:/i)).toBeInTheDocument();
 
-    // Thermal-paper Listening Receipt
-    fireEvent.click(screen.getByLabelText('Jump to Your Receipt'));
+    // Quick-peek Receipt button jumps straight to Receipt
+    fireEvent.click(screen.getByLabelText('Open your listening receipt'));
     expect(await screen.findByText('SOULSYNC RECORDS')).toBeInTheDocument();
   });
 

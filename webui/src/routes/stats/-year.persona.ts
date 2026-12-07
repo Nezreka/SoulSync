@@ -185,6 +185,33 @@ export const SLIDE_MOODS: Record<YearSlideKind, SlideMood> = {
     bgTo: '#060814',
     label: 'Sound Clock',
   },
+  'listening-place': {
+    accent: '#22d3ee',
+    secondary: '#f43f5e',
+    tertiary: '#a855f7',
+    bgFrom: '#050816',
+    bgMid: '#111632',
+    bgTo: '#04060f',
+    label: 'Listening Place',
+  },
+  'sound-status': {
+    accent: '#fb7185',
+    secondary: '#facc15',
+    tertiary: '#c084fc',
+    bgFrom: '#1a0612',
+    bgMid: '#300b22',
+    bgTo: '#0f040b',
+    label: 'Sound Status',
+  },
+  'year-book': {
+    accent: '#f59e0b',
+    secondary: '#fb7185',
+    tertiary: '#38bdf8',
+    bgFrom: '#140c06',
+    bgMid: '#26170c',
+    bgTo: '#0b0704',
+    label: 'Your Year as a Book',
+  },
   persona: {
     accent: '#facc15',
     secondary: '#ec4899',
@@ -276,6 +303,50 @@ export interface ListeningAgeSummary {
   eraBlurb: string;
   dominantDecade: string;
   decades: { decade: number; label: string; plays: number; share: number }[];
+}
+
+export type SoundStatusKind =
+  | 'devoted'
+  | 'triangle'
+  | 'explorer'
+  | 'situationship'
+  | 'committed'
+  | 'nomad';
+
+export interface SoundStatusDetail {
+  kind: SoundStatusKind;
+  label: string;
+  headline: string;
+  description: string;
+  featured: { name: string; imageUrl: string | null; plays: number }[];
+}
+
+export type DioramaSceneId =
+  | 'neon-rain'
+  | 'rooftop-sunset'
+  | 'vinyl-lounge'
+  | 'sunrise-cafe'
+  | 'backstage-strobe';
+
+export interface ListeningPlaceDetail {
+  scene: DioramaSceneId;
+  title: string;
+  subtitle: string;
+  atmosphere: string;
+  coordinates: string;
+  palette: [string, string, string];
+}
+
+export interface YearBookDetail {
+  title: string;
+  subtitle: string;
+  edition: string;
+  chapters: number;
+  genreTag: string;
+  blurb: string;
+  coverFrom: string;
+  coverTo: string;
+  foilColor: string;
 }
 
 export interface SeasonEra {
@@ -701,6 +772,211 @@ export function deriveListeningAge(year: YearInListening): ListeningAgeSummary |
     eraBlurb,
     dominantDecade: topDecade.label,
     decades,
+  };
+}
+
+/** Spotify-2026-inspired Sound Status: your listening relationship status. */
+export function deriveSoundStatusDetail(year: YearInListening): SoundStatusDetail {
+  const plays = Math.max(1, year.totals?.plays ?? 0);
+  const artists = year.top_artists ?? [];
+  const top1 = artists[0];
+  const top2 = artists[1];
+  const loyaltyPct = top1 ? Math.round((top1.plays / plays) * 100) : 0;
+  const closeRivals = Boolean(top1 && top2 && top2.plays / Math.max(1, top1.plays) >= 0.52);
+  const discoveries = (year.discoveries ?? []).length;
+  const clock = summarizeClock(year.hours, year.weekdays, year.top_hour?.hour);
+  const lateShare = clock.dayparts.find((d) => d.label === 'Late Night')?.share ?? 0;
+
+  if (closeRivals && top1 && top2) {
+    return {
+      kind: 'triangle',
+      label: 'Love Triangle',
+      headline: `Torn between ${top1.name} & ${top2.name}`,
+      description: `You kept bouncing back and forth all year — ${top1.plays.toLocaleString()} plays vs. ${top2.plays.toLocaleString()} plays, and neither would let go.`,
+      featured: [top1, top2].map((a) => ({
+        name: a.name,
+        imageUrl: a.image_url ?? null,
+        plays: a.plays,
+      })),
+    };
+  }
+
+  if (loyaltyPct >= 30 && top1) {
+    return {
+      kind: 'devoted',
+      label: 'Hopelessly Devoted',
+      headline: `All in on ${top1.name}`,
+      description: `${loyaltyPct}% of your entire year belonged to one artist. When you fall for a sound, nobody else even comes close.`,
+      featured: [{ name: top1.name, imageUrl: top1.image_url ?? null, plays: top1.plays }],
+    };
+  }
+
+  if (discoveries >= 8) {
+    return {
+      kind: 'explorer',
+      label: 'Single & Exploring',
+      headline: `${discoveries} brand-new obsessions`,
+      description: `You refused to settle down — welcoming ${discoveries} new artists into your library history for the very first time.`,
+      featured: artists.slice(0, 2).map((a) => ({
+        name: a.name,
+        imageUrl: a.image_url ?? null,
+        plays: a.plays,
+      })),
+    };
+  }
+
+  if (
+    lateShare >= 28 ||
+    (clock.peakHour !== null && (clock.peakHour >= 22 || clock.peakHour <= 3))
+  ) {
+    return {
+      kind: 'situationship',
+      label: 'Midnight Situationship',
+      headline: 'Only texting back after 10pm',
+      description: `Your real soundtrack wakes up when the city goes quiet${top1 ? `, usually with ${top1.name} on repeat` : ''}.`,
+      featured: top1
+        ? [{ name: top1.name, imageUrl: top1.image_url ?? null, plays: top1.plays }]
+        : [],
+    };
+  }
+
+  if ((year.totals?.artists ?? 0) >= 65) {
+    return {
+      kind: 'nomad',
+      label: 'Keeping Options Open',
+      headline: `${(year.totals?.artists ?? 0).toLocaleString()} artists in rotation`,
+      description:
+        'Every week had a different vibe, a different lane, and zero fear of switching moods mid-commute.',
+      featured: artists.slice(0, 2).map((a) => ({
+        name: a.name,
+        imageUrl: a.image_url ?? null,
+        plays: a.plays,
+      })),
+    };
+  }
+
+  return {
+    kind: 'committed',
+    label: 'In a Serious Commitment',
+    headline: top1 ? `Steady all year with ${top1.name}` : 'Steady with your favorites',
+    description: `${(year.totals?.active_days ?? 0).toLocaleString()} days of showing up and pressing play on the shelf you actually own.`,
+    featured: top1
+      ? [{ name: top1.name, imageUrl: top1.image_url ?? null, plays: top1.plays }]
+      : [],
+  };
+}
+
+/** Atmospheric Listening Place scene matched to your clock, loyalty, and discovery rhythm. */
+export function deriveListeningPlaceDetail(year: YearInListening): ListeningPlaceDetail {
+  const clock = summarizeClock(year.hours, year.weekdays, year.top_hour?.hour);
+  const lateShare = clock.dayparts.find((d) => d.label === 'Late Night')?.share ?? 0;
+  const morningShare = clock.dayparts.find((d) => d.label === 'Morning')?.share ?? 0;
+  const peakH = clock.peakHour;
+  const topGenre = year.top_genres?.[0]?.genre ?? 'your favorite records';
+  const topArtist = year.top_artists?.[0]?.name ?? 'your #1 artist';
+  const discoveries = (year.discoveries ?? []).length;
+  const streak = year.streak?.days ?? 0;
+
+  if (lateShare >= 26 || (peakH !== null && (peakH >= 22 || peakH <= 3))) {
+    return {
+      scene: 'neon-rain',
+      title: 'Midnight Rain-Lit Highway',
+      subtitle: 'Wet asphalt, neon reflections, and zero speed limits.',
+      atmosphere: `Your after-hours rotation of ${topGenre} and ${topArtist} sounds like cruising through sodium streetlights at 1 AM.`,
+      coordinates: '35.6762° N · AFTER HOURS',
+      palette: ['#060b1f', '#22d3ee', '#f43f5e'],
+    };
+  }
+
+  if (morningShare >= 30 || (peakH !== null && peakH >= 5 && peakH <= 10)) {
+    return {
+      scene: 'sunrise-cafe',
+      title: 'Sunlit Corner Café at 7 AM',
+      subtitle: 'Warm espresso steam, golden window rays, and fresh momentum.',
+      atmosphere: `You set the tone early — kicking off mornings with ${topArtist} before the rest of the world hits play.`,
+      coordinates: '48.8566° N · GOLDEN MORNING',
+      palette: ['#24130a', '#facc15', '#fb923c'],
+    };
+  }
+
+  if (discoveries >= 8) {
+    return {
+      scene: 'vinyl-lounge',
+      title: 'Underground Crate-Digger Lounge',
+      subtitle: 'Warm tube amps, hidden B-sides, and stacks of fresh wax.',
+      atmosphere: `${discoveries} brand-new artists joined your rotation this year — pure late-evening record-shop discovery energy.`,
+      coordinates: '51.5072° N · DEEP CUTS',
+      palette: ['#180c1f', '#a855f7', '#14b8a6'],
+    };
+  }
+
+  if (streak >= 14) {
+    return {
+      scene: 'backstage-strobe',
+      title: 'Backstage Soundcheck Arena',
+      subtitle: 'Sub-bass rumbling through the floor, lasers cutting the haze.',
+      atmosphere: `A ${streak}-day unbroken streak with ${topArtist} headlining — pure front-row mainstage devotion.`,
+      coordinates: '34.0522° N · MAIN STAGE',
+      palette: ['#1a0614', '#f43f5e', '#38bdf8'],
+    };
+  }
+
+  return {
+    scene: 'rooftop-sunset',
+    title: 'Golden-Hour Rooftop Terrace',
+    subtitle: 'City skyline glowing violet, speakers wide open at dusk.',
+    atmosphere: `Anchored by ${topGenre} and ${topArtist}, your year lived in that sweet spot where afternoon turns to electric evening.`,
+    coordinates: '40.7128° N · GOLDEN HOUR',
+    palette: ['#1b0b22', '#f97316', '#ec4899'],
+  };
+}
+
+/** Spotify-2026-inspired "Your Year as a Book": generates a custom hardcover book from your year. */
+export function deriveYearBook(year: YearInListening): YearBookDetail {
+  const persona = deriveListeningPersona(year);
+  const age = deriveListeningAge(year);
+  const topArtist = year.top_artists?.[0]?.name ?? 'Sound';
+  const topTrack = year.top_tracks?.[0]?.name;
+  const topGenre = year.top_genres?.[0]?.genre ?? 'Eclectic Cuts';
+  const yr = (year.period?.end ?? '').slice(0, 4) || String(new Date().getFullYear());
+  const chapters = Math.max(1, (year.months ?? []).filter((m) => m.plays > 0).length);
+
+  const titleByPersona: Record<string, [string, string]> = {
+    'iron-streaker': [`Never Off Air`, `A ${year.streak?.days ?? chapters}-Day Unbroken Signal`],
+    'loop-alchemist': [`The Gospel of ${topArtist}`, `And Other Songs You Refused to Skip`],
+    'midnight-devotee': [`Notes After Midnight`, `Late-Night Frequencies in ${topGenre}`],
+    'first-listen-scout': [
+      `The Crate Digger's Almanac`,
+      `${(year.discoveries ?? []).length} New Worlds Discovered`,
+    ],
+    'sonic-nomad': [
+      `Passport to Nowhere`,
+      `${(year.totals?.artists ?? 0).toLocaleString()} Voices in One Year`,
+    ],
+    'dawn-chaser': [`First Light, Loud Speakers`, `Morning Rituals & ${topArtist}`],
+    'album-purist': [`Side A to the Run-Out Groove`, `Living Inside Full Records`],
+    'golden-hour': [`The Curated Shelf`, `Owned, Played, and Remembered`],
+  };
+
+  const [title, subtitle] = titleByPersona[persona.id] ?? [
+    `The Sound of ${yr}`,
+    `Featuring ${topArtist}`,
+  ];
+
+  const blurb = `Spanning ${(year.totals?.plays ?? 0).toLocaleString()} plays across ${chapters} active chapters, this ${yr} edition chronicles a year defined by ${topArtist}${
+    topTrack ? ` and the undeniable pull of "${topTrack}"` : ''
+  }${age ? `. Its ears stayed tuned to the ${age.dominantDecade} (${age.eraTitle}).` : '.'}`;
+
+  return {
+    title,
+    subtitle,
+    edition: `FIRST EDITION · ${yr}`,
+    chapters,
+    genreTag: topGenre.toUpperCase(),
+    blurb,
+    coverFrom: persona.accent,
+    coverTo: persona.secondary,
+    foilColor: '#fde68a',
   };
 }
 

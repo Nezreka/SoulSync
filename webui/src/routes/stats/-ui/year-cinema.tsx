@@ -200,19 +200,27 @@ export function YearAmbientCanvas({
   playing,
   bpm,
   audioElement,
+  chapterKey = 0,
 }: {
   mood: SlideMood;
   playing: boolean;
   bpm?: number | null;
   audioElement: () => HTMLAudioElement | null;
+  chapterKey?: number;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const moodRef = useRef(mood);
   const playingRef = useRef(playing);
   const bpmRef = useRef(bpm);
+  const shockRef = useRef(0);
   moodRef.current = mood;
   playingRef.current = playing;
   bpmRef.current = bpm;
+
+  // Trigger a luminous expanding topographic shockwave on every chapter change
+  useEffect(() => {
+    shockRef.current = performance.now();
+  }, [chapterKey]);
 
   useEffect(() => {
     if (prefersReducedMotion()) return;
@@ -246,42 +254,28 @@ export function YearAmbientCanvas({
       const m = moodRef.current;
       const audio = audioElement();
       const beatTime = playingRef.current && audio && !audio.paused ? audio.currentTime : sec;
-      const pulse = playingRef.current ? beatPulseAt(beatTime, bpmRef.current ?? 118) : 0.15;
+      const pulse = playingRef.current ? beatPulseAt(beatTime, bpmRef.current ?? 118) : 0.22;
+      const shockElapsed = (now - shockRef.current) / 900;
+      const shock = shockElapsed >= 0 && shockElapsed < 1 ? 1 - shockElapsed : 0;
 
       ctx!.clearRect(0, 0, width, height);
 
-      // Floating bokeh dust particles
+      // Bold, living Spotify-2026-style topographic elevation contours that drift & breathe on the beat
+      const cx = width * (0.5 + Math.sin(sec * 0.14) * 0.05);
+      const cy = height * (0.48 + Math.cos(sec * 0.12) * 0.04);
+      const baseR = Math.min(width, height) * 0.16;
       ctx!.save();
-      for (let i = 0; i < 26; i++) {
-        const seed = i * 137.508;
-        const x =
-          ((Math.sin(seed) * 0.5 + 0.5) * width + Math.sin(sec * 0.35 + i) * 32 + width) % width;
-        const speed = 10 + (i % 5) * 5;
-        const y = height - ((sec * speed + i * 79) % (height + 40)) + 20;
-        const r = 1.6 + (i % 4) * 1.1 + pulse * 0.8;
-        ctx!.fillStyle = i % 3 === 0 ? m.secondary : i % 2 === 0 ? m.accent : m.tertiary;
-        ctx!.globalAlpha = 0.08 + (i % 3) * 0.04 + pulse * 0.06;
+      for (let ring = 0; ring < 9; ring += 1) {
+        const radiusX = baseR + ring * 78 + pulse * (18 + ring * 7) + shock * 28;
+        const radiusY = radiusX * 0.7;
+        ctx!.strokeStyle = ring % 3 === 0 ? m.accent : ring % 3 === 1 ? m.secondary : m.tertiary;
+        ctx!.lineWidth = ring % 3 === 0 ? 1.75 : 1.1;
+        ctx!.globalAlpha = (ring % 3 === 0 ? 0.14 : 0.085) + pulse * (0.11 - ring * 0.008);
         ctx!.beginPath();
-        ctx!.arc(x, y, r, 0, Math.PI * 2);
-        ctx!.fill();
-      }
-
-      // Audio-reactive flowing topographic contour rings (breathe & morph to the song's BPM)
-      const cx = width / 2;
-      const cy = height * 0.46;
-      const baseR = Math.min(width, height) * 0.22;
-      ctx!.save();
-      for (let ring = 0; ring < 6; ring += 1) {
-        const radiusX = baseR + ring * 68 + pulse * (14 + ring * 6);
-        const radiusY = radiusX * 0.72;
-        ctx!.strokeStyle = ring % 2 === 0 ? m.accent : m.secondary;
-        ctx!.lineWidth = 1.25 - ring * 0.12;
-        ctx!.globalAlpha = 0.055 + pulse * (0.065 - ring * 0.008);
-        ctx!.beginPath();
-        for (let a = 0; a <= Math.PI * 2 + 0.1; a += 0.14) {
+        for (let a = 0; a <= Math.PI * 2 + 0.12; a += 0.12) {
           const morph =
-            Math.sin(a * 3 + sec * (0.6 + ring * 0.08) + ring) * (18 + pulse * 16) +
-            Math.cos(a * 2 - sec * 0.45 + ring * 1.4) * (12 + ring * 3);
+            Math.sin(a * 3 + sec * (0.55 + ring * 0.07) + ring * 0.9) * (24 + pulse * 22) +
+            Math.cos(a * 2 - sec * 0.42 + ring * 1.4) * (16 + ring * 3.5);
           const x = cx + Math.cos(a) * (radiusX + morph);
           const y = cy + Math.sin(a) * (radiusY + morph * 0.85);
           if (a === 0) ctx!.moveTo(x, y);
@@ -290,25 +284,56 @@ export function YearAmbientCanvas({
         ctx!.closePath();
         ctx!.stroke();
       }
-      ctx!.restore();
 
-      // Faint rhythmic horizon wave along the bottom
-      if (playingRef.current) {
+      // Expanding luminous chapter-cut shockwave ring
+      if (shock > 0) {
+        const sr = (1 - shock) * Math.max(width, height) * 0.65;
         ctx!.strokeStyle = m.accent;
-        ctx!.lineWidth = 1.5;
-        ctx!.globalAlpha = 0.14 + pulse * 0.16;
+        ctx!.lineWidth = 2.5 * shock;
+        ctx!.globalAlpha = 0.28 * shock;
         ctx!.beginPath();
-        const step = Math.max(12, Math.floor(width / 80));
-        const baseY = height - 64;
-        for (let x = 0; x <= width; x += step) {
-          const norm = x / width;
-          const env = Math.sin(norm * Math.PI);
-          const amp = (6 + pulse * 18) * env;
-          const y = baseY + Math.sin(norm * 14 + sec * 4.2) * amp * Math.cos(norm * 5 - sec * 2.1);
-          if (x === 0) ctx!.moveTo(x, y);
-          else ctx!.lineTo(x, y);
-        }
+        ctx!.arc(width / 2, height * 0.48, sr, 0, Math.PI * 2);
         ctx!.stroke();
+      }
+
+      // Floating bokeh dust particles
+      for (let i = 0; i < 30; i++) {
+        const seed = i * 137.508;
+        const x =
+          ((Math.sin(seed) * 0.5 + 0.5) * width + Math.sin(sec * 0.35 + i) * 36 + width) % width;
+        const speed = 10 + (i % 5) * 5;
+        const y = height - ((sec * speed + i * 79) % (height + 40)) + 20;
+        const r = 1.6 + (i % 4) * 1.2 + pulse * 0.9;
+        ctx!.fillStyle = i % 3 === 0 ? m.secondary : i % 2 === 0 ? m.accent : m.tertiary;
+        ctx!.globalAlpha = 0.1 + (i % 3) * 0.05 + pulse * 0.08;
+        ctx!.beginPath();
+        ctx!.arc(x, y, r, 0, Math.PI * 2);
+        ctx!.fill();
+      }
+
+      // Dual audio-reactive harmonic horizon ribbons along the bottom
+      if (playingRef.current) {
+        const step = Math.max(10, Math.floor(width / 96));
+        const baseY = height - 66;
+        for (let w = 0; w < 2; w += 1) {
+          ctx!.strokeStyle = w === 0 ? m.accent : m.tertiary;
+          ctx!.lineWidth = w === 0 ? 2 : 1.2;
+          ctx!.globalAlpha = (w === 0 ? 0.24 : 0.14) + pulse * 0.2;
+          ctx!.beginPath();
+          for (let x = 0; x <= width; x += step) {
+            const norm = x / width;
+            const env = Math.sin(norm * Math.PI);
+            const amp = (8 + pulse * (w === 0 ? 24 : 15)) * env;
+            const y =
+              baseY +
+              Math.sin(norm * (14 + w * 4) + sec * (4.4 - w)) *
+                amp *
+                Math.cos(norm * 5 - sec * 2.1 + w);
+            if (x === 0) ctx!.moveTo(x, y);
+            else ctx!.lineTo(x, y);
+          }
+          ctx!.stroke();
+        }
       }
       ctx!.restore();
 

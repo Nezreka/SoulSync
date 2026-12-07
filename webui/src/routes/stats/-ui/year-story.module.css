@@ -4529,6 +4529,433 @@ button.soundtrack:hover {
   }
 }
 
+/* ============================================================================
+ * Tactile Film Grain, Directional Spring Transitions, Receipt Peek,
+ * Live Diorama Listening Place, Sound Status, and Interactive 3D Hardcover Book
+ * ============================================================================ */
+
+.filmGrain {
+  position: fixed;
+  inset: -40px;
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0.045;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.85) 0.7px, transparent 0.7px);
+  background-size: 6px 6px;
+  animation: grainDrift 0.9s steps(3) infinite;
+}
+
+@keyframes grainDrift {
+  0% {
+    transform: translate(0, 0);
+  }
+  33% {
+    transform: translate(-3px, 2px);
+  }
+  66% {
+    transform: translate(2px, -3px);
+  }
+  100% {
+    transform: translate(0, 0);
+  }
+}
+
+.chapterTransition {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+.chapterTransition[data-dir='next'] {
+  animation: sweepFromRight 0.52s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.chapterTransition[data-dir='prev'] {
+  animation: sweepFromLeft 0.52s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes sweepFromRight {
+  from {
+    opacity: 0;
+    transform: translateX(42px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes sweepFromLeft {
+  from {
+    opacity: 0;
+    transform: translateX(-42px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+.editorialVolumeHero {
+  margin: 6px auto 18px;
+}
+
+.editorialHeroNumber {
+  font-size: clamp(4.2rem, 11vw, 7.6rem);
+  letter-spacing: -0.05em;
+  line-height: 0.96;
+  background: linear-gradient(
+    135deg,
+    #fff 10%,
+    var(--mood-accent, #38bdf8) 58%,
+    var(--mood-tertiary, #34d399) 100%
+  );
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 12px 34px color-mix(in srgb, var(--mood-accent, #38bdf8) 32%, transparent));
+}
+
+.receiptPeekBtn {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(10, 14, 24, 0.72);
+  backdrop-filter: blur(14px);
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.2s ease, border-color 0.2s ease;
+}
+
+.receiptPeekBtn:hover {
+  transform: translateY(-2px);
+  border-color: var(--mood-accent, var(--accent-light));
+}
+
+/* --- Live Procedural Listening Place Diorama Postcard --- */
+.dioramaPostcard {
+  position: relative;
+  width: min(600px, 100%);
+  aspect-ratio: 16 / 9;
+  margin: 14px auto 18px;
+  border-radius: 24px;
+  overflow: hidden;
+  border: 1.5px solid color-mix(in srgb, var(--mood-accent, #22d3ee) 55%, rgba(255, 255, 255, 0.18));
+  box-shadow:
+    0 28px 72px rgba(0, 0, 0, 0.62),
+    0 0 54px color-mix(in srgb, var(--mood-accent, #22d3ee) 26%, transparent);
+}
+
+.dioramaCanvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.dioramaOverlay {
+  position: absolute;
+  inset: 0;
+  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: left;
+  background: linear-gradient(
+    180deg,
+    rgba(4, 7, 15, 0.56) 0%,
+    rgba(4, 7, 15, 0.08) 42%,
+    rgba(4, 7, 15, 0.84) 100%
+  );
+}
+
+.dioramaCoords {
+  align-self: flex-start;
+  padding: 4px 11px;
+  border-radius: var(--radius-pill);
+  background: rgba(6, 9, 16, 0.7);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: var(--mood-accent, #22d3ee);
+}
+
+.dioramaTitle {
+  margin: auto 0 4px;
+  font-size: clamp(1.5rem, 3.2vw, 2.3rem);
+  font-weight: 900;
+  letter-spacing: -0.025em;
+  color: #fff;
+}
+
+.dioramaSubtitle {
+  margin: 0;
+  font-size: 0.9rem;
+  color: rgba(255, 255, 255, 0.82);
+}
+
+/* --- Sound Status Relationship Visual Stage --- */
+.statusVisualStage {
+  margin: 12px auto 18px;
+  display: flex;
+  justify-content: center;
+}
+
+.statusTriangleVisual {
+  position: relative;
+  width: 290px;
+  height: 128px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--mood-accent, #fb7185);
+}
+
+.statusLinkSvg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0.85;
+}
+
+.statusOrbAvatar {
+  position: relative;
+  z-index: 2;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 2.5px solid var(--mood-accent, #fb7185);
+  background: rgba(16, 10, 22, 0.9);
+  display: grid;
+  place-items: center;
+  font-size: 2rem;
+  font-weight: 900;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+}
+
+.statusOrbAvatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.statusOrbLeft {
+  animation: orbFloat 4.2s ease-in-out infinite;
+}
+
+.statusOrbRight {
+  animation: orbFloat 4.2s ease-in-out 0.9s infinite;
+}
+
+.statusHeartNode {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, var(--mood-accent, #fb7185), var(--mood-secondary, #facc15));
+  color: #06090e;
+  font-weight: 900;
+  box-shadow: 0 0 24px color-mix(in srgb, var(--mood-accent, #fb7185) 60%, transparent);
+}
+
+.statusSingleVisual {
+  position: relative;
+  width: 130px;
+  height: 130px;
+  display: grid;
+  place-items: center;
+}
+
+.statusHaloRing {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px dashed color-mix(in srgb, var(--mood-accent, #fb7185) 70%, transparent);
+  animation: spinSlow 12s linear infinite;
+}
+
+.statusPill {
+  display: inline-block;
+  padding: 6px 18px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(135deg, var(--mood-accent, #fb7185), var(--mood-secondary, #facc15));
+  color: #06090e;
+  font-size: 0.78rem;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+}
+
+/* --- Interactive 3D Hardcover Book (Your Year as a Book) --- */
+.bookScene {
+  perspective: 1400px;
+  margin: 18px auto 16px;
+  display: flex;
+  justify-content: center;
+}
+
+.book3d {
+  position: relative;
+  width: 268px;
+  height: 364px;
+  transform-style: preserve-3d;
+  cursor: pointer;
+  transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.book3d:hover {
+  transform: rotateY(-8deg) rotateX(3deg);
+}
+
+.bookOpened {
+  transform: translateX(74px) rotateY(-4deg);
+}
+
+.bookOpened:hover {
+  transform: translateX(74px) rotateY(-4deg);
+}
+
+.bookInsidePage {
+  position: absolute;
+  inset: 6px 6px 6px 10px;
+  border-radius: 4px 12px 12px 4px;
+  padding: 24px 22px;
+  background: linear-gradient(90deg, #e7dfd0 0%, #f9f5ec 12%, #f9f5ec 100%);
+  color: #1c1917;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: left;
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.6);
+}
+
+.bookPageKicker {
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #78716c;
+}
+
+.bookPageTitle {
+  margin: 8px 0 10px;
+  font-size: 1.2rem;
+  font-weight: 900;
+  line-height: 1.2;
+  color: #1c1917;
+}
+
+.bookPageBlurb {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.55;
+  color: #44403c;
+  flex: 1;
+}
+
+.bookPageFoot {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #78716c;
+  border-top: 1px solid #d6cec0;
+  padding-top: 8px;
+}
+
+.bookFrontCover {
+  position: absolute;
+  inset: 0;
+  border-radius: 6px 14px 14px 6px;
+  padding: 24px 22px 20px 30px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: left;
+  transform-origin: left center;
+  transition: transform 0.75s cubic-bezier(0.22, 1, 0.36, 1);
+  backface-visibility: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow:
+    inset 14px 0 22px rgba(0, 0, 0, 0.32),
+    0 24px 60px rgba(0, 0, 0, 0.62);
+}
+
+.bookOpened .bookFrontCover {
+  transform: rotateY(-132deg);
+}
+
+.bookSpineCrease {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 16px;
+  width: 2px;
+  background: rgba(0, 0, 0, 0.28);
+  box-shadow: 2px 0 0 rgba(255, 255, 255, 0.14);
+}
+
+.bookCoverEdition {
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: var(--foil, #fde68a);
+}
+
+.bookCoverCenter {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bookCoverRule {
+  display: block;
+  width: 44px;
+  height: 2px;
+  background: var(--foil, #fde68a);
+  opacity: 0.85;
+}
+
+.bookCoverTitle {
+  font-size: 1.65rem;
+  line-height: 1.12;
+  font-weight: 900;
+  color: #fff;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+}
+
+.bookCoverSub {
+  font-size: 0.82rem;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.86);
+}
+
+.bookCoverBottom {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--foil, #fde68a);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .spotlightRing,
   .personaRing,
@@ -4540,7 +4967,13 @@ button.soundtrack:hover {
   .flamePulseRing,
   .genreOrb,
   .streakSpark,
-  .receiptTilt {
+  .receiptTilt,
+  .filmGrain,
+  .chapterTransition[data-dir='next'],
+  .chapterTransition[data-dir='prev'],
+  .statusOrbLeft,
+  .statusOrbRight,
+  .statusHaloRing {
     animation: none;
   }
 }

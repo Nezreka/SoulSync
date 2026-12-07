@@ -71,9 +71,12 @@ import {
 import {
   ArtistSprintSlide,
   ListeningAgeSlide,
+  ListeningPlaceSlide,
   ReceiptSlide,
   SongQuizSlide,
+  SoundStatusSlide,
   TradingCardsSlide,
+  YearBookSlide,
 } from './year-interactive';
 import styles from './year-story.module.css';
 
@@ -107,6 +110,7 @@ const AUTOPLAY_SLIDE_MS = 6_500;
 export function YearStory({ onClose }: YearStoryProps) {
   const { data, isPending, isError, error } = useQuery(yearInListeningQueryOptions());
   const [step, setStep] = useState(0);
+  const [direction, setDirection] = useState<'next' | 'prev'>('next');
   const [autoPlay, setAutoPlay] = useState(false);
   const [videoEnabled, setVideoEnabled] = useState(true);
   const touchStartX = useRef<number | null>(null);
@@ -124,10 +128,12 @@ export function YearStory({ onClose }: YearStoryProps) {
   }, []);
 
   const next = useCallback(() => {
+    setDirection('next');
     setStep((s) => Math.min(s + 1, slides.length - 1));
   }, [slides.length]);
 
   const previous = useCallback(() => {
+    setDirection('prev');
     setStep((s) => Math.max(s - 1, 0));
   }, []);
 
@@ -230,7 +236,10 @@ export function YearStory({ onClose }: YearStoryProps) {
         playing={soundtrackPlaying}
         bpm={soundtrack.controller.current?.bpm}
         audioElement={audioElement}
+        chapterKey={current}
       />
+
+      <div className={styles.filmGrain} aria-hidden="true" />
 
       <div className={styles.pips} role="tablist" aria-label="Story chapters">
         {slides.map((slide, index) => {
@@ -249,6 +258,7 @@ export function YearStory({ onClose }: YearStoryProps) {
               }`}
               onClick={() => {
                 setAutoPlay(false);
+                setDirection(index < current ? 'prev' : 'next');
                 setStep(index);
               }}
             >
@@ -310,22 +320,40 @@ export function YearStory({ onClose }: YearStoryProps) {
             </p>
           </div>
         ) : (
-          <YearSlide
-            key={activeKind}
-            kind={activeKind}
-            year={data}
-            onNavigate={onClose}
-            soundtrack={soundtrack}
-            videoEnabled={videoEnabled && Array.isArray(data?.hours)}
-            onPauseSoundtrack={pauseSoundtrack}
-            onStartAutoPlay={() => {
-              setAutoPlay(true);
-              next();
-            }}
-            onAdvanceNext={next}
-          />
+          <div key={activeKind} className={styles.chapterTransition} data-dir={direction}>
+            <YearSlide
+              kind={activeKind}
+              year={data}
+              onNavigate={onClose}
+              soundtrack={soundtrack}
+              videoEnabled={videoEnabled && Array.isArray(data?.hours)}
+              onPauseSoundtrack={pauseSoundtrack}
+              onStartAutoPlay={() => {
+                setAutoPlay(true);
+                next();
+              }}
+              onAdvanceNext={next}
+            />
+          </div>
         )}
       </div>
+
+      {slides.includes('receipt') && activeKind !== 'receipt' && activeKind !== 'card' ? (
+        <button
+          type="button"
+          className={styles.receiptPeekBtn}
+          aria-label="Open your listening receipt"
+          title="View Listening Receipt"
+          onClick={() => {
+            setAutoPlay(false);
+            setDirection('next');
+            setStep(slides.indexOf('receipt'));
+          }}
+        >
+          <span aria-hidden="true">🧾</span>
+          <span>Receipt</span>
+        </button>
+      ) : null}
 
       <div className={styles.controls}>
         <button
@@ -663,13 +691,12 @@ function YearSlide({
       return (
         <div className={styles.slide}>
           <p className={styles.kicker}>You listened</p>
-          <TiltGlassCard className={styles.heroGlassCard} intensity={7}>
-            <span className={styles.stageBadge}>TOTAL PLAYS THIS YEAR</span>
-            <h2 className={styles.hero}>
+          <div className={styles.editorialVolumeHero}>
+            <h2 className={`${styles.hero} ${styles.editorialHeroNumber}`}>
               <CountUp value={year.totals.plays} />
             </h2>
             <p className={styles.lede}>times</p>
-          </TiltGlassCard>
+          </div>
           <div className={styles.factRow}>
             <Reveal index={1}>
               <TiltGlassCard className={styles.factGlassCard} intensity={11}>
@@ -1169,6 +1196,15 @@ function YearSlide({
 
     case 'listening-age':
       return <ListeningAgeSlide year={year} />;
+
+    case 'listening-place':
+      return <ListeningPlaceSlide year={year} />;
+
+    case 'sound-status':
+      return <SoundStatusSlide year={year} />;
+
+    case 'year-book':
+      return <YearBookSlide year={year} />;
 
     case 'persona':
       return <PersonaSlide year={year} />;

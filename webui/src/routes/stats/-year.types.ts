@@ -185,6 +185,9 @@ export type YearSlideKind =
   | 'busiest-day'
   | 'calendar'
   | 'when'
+  | 'listening-place'
+  | 'sound-status'
+  | 'year-book'
   | 'persona'
   | 'receipt'
   | 'card';

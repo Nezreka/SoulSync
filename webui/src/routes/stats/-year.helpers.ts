@@ -128,7 +128,12 @@ export function buildYearSlides(year: YearInListening | null | undefined): YearS
   if (ownDaySlide) slides.push('busiest-day');
   if ((year.days ?? []).length >= 1) slides.push('calendar');
   if (hasHour || (hasPeakDay && !ownDaySlide)) slides.push('when');
-  if (Array.isArray(year.hours)) slides.push('persona');
+  if (Array.isArray(year.hours)) {
+    slides.push('listening-place');
+    slides.push('sound-status');
+    slides.push('year-book');
+    slides.push('persona');
+  }
   if (Array.isArray(year.hours) && tracks.length >= 2) slides.push('receipt');
 
   slides.push('card');

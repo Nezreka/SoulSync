@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState, type CSSProperties, type MouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 
-import type { ArtistTradingCard } from '../-year.persona';
+import type { ArtistTradingCard, DioramaSceneId } from '../-year.persona';
 import type { YearInListening } from '../-year.types';
 
 import { prefersReducedMotion } from '../-year.animation';
@@ -11,6 +11,9 @@ import {
   buildTradingCards,
   deriveListeningAge,
   deriveListeningPersona,
+  deriveListeningPlaceDetail,
+  deriveSoundStatusDetail,
+  deriveYearBook,
 } from '../-year.persona';
 import { FramedMusicVideo, TiltGlassCard } from './year-cinema';
 import styles from './year-story.module.css';
@@ -632,6 +635,321 @@ export function ReceiptSlide({ year }: { year: YearInListening }) {
       <button type="button" className={styles.copyButton} onClick={downloadReceipt}>
         {saved ? 'Receipt saved!' : '⬇ Save receipt PNG'}
       </button>
+    </div>
+  );
+}
+
+/** Procedural 60fps live atmospheric diorama canvas for your Listening Place. */
+function DioramaCanvas({
+  scene,
+  palette,
+}: {
+  scene: DioramaSceneId;
+  palette: [string, string, string];
+}) {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas) return;
+    let ctx: CanvasRenderingContext2D | null = null;
+    try {
+      ctx = canvas.getContext('2d');
+    } catch {
+      return;
+    }
+    if (!ctx) return;
+
+    const W = 560;
+    const H = 315;
+    let raf = 0;
+
+    const draw = (now: number) => {
+      const t = now / 1000;
+      const bg = ctx!.createLinearGradient(0, 0, 0, H);
+      bg.addColorStop(0, palette[0]);
+      bg.addColorStop(0.62, palette[1] + '33');
+      bg.addColorStop(1, '#05070e');
+      ctx!.fillStyle = bg;
+      ctx!.fillRect(0, 0, W, H);
+
+      if (scene === 'neon-rain') {
+        // Blurred glowing highway taillights & neon rain streaks
+        for (let i = 0; i < 12; i += 1) {
+          const x = ((i * 73 + t * (16 + (i % 4) * 8)) % (W + 80)) - 40;
+          const y = H * 0.56 + Math.sin(i * 2.1) * 18;
+          const r = 16 + (i % 4) * 10;
+          const g = ctx!.createRadialGradient(x, y, 0, x, y, r);
+          g.addColorStop(0, i % 2 === 0 ? palette[1] : palette[2]);
+          g.addColorStop(1, 'transparent');
+          ctx!.save();
+          ctx!.globalAlpha = 0.45;
+          ctx!.fillStyle = g;
+          ctx!.beginPath();
+          ctx!.arc(x, y, r, 0, Math.PI * 2);
+          ctx!.fill();
+          ctx!.restore();
+        }
+        // Wet road reflections
+        ctx!.fillStyle = 'rgba(4, 7, 16, 0.72)';
+        ctx!.fillRect(0, H * 0.64, W, H * 0.36);
+        // Falling neon rain streaks
+        ctx!.save();
+        ctx!.strokeStyle = palette[1];
+        ctx!.lineWidth = 1.2;
+        for (let i = 0; i < 42; i += 1) {
+          const rx = ((i * 37 + t * 24) % (W + 40)) - 20;
+          const ry = (i * 53 + t * (260 + (i % 5) * 40)) % (H + 30);
+          ctx!.globalAlpha = 0.25 + (i % 3) * 0.12;
+          ctx!.beginPath();
+          ctx!.moveTo(rx, ry);
+          ctx!.lineTo(rx - 5, ry + 18);
+          ctx!.stroke();
+        }
+        ctx!.restore();
+      } else if (scene === 'sunrise-cafe') {
+        // Warm rising sun + diagonal window rays + drifting steam curls
+        const sun = ctx!.createRadialGradient(W * 0.76, H * 0.34, 8, W * 0.76, H * 0.34, 150);
+        sun.addColorStop(0, '#fef08a');
+        sun.addColorStop(0.45, palette[1] + '88');
+        sun.addColorStop(1, 'transparent');
+        ctx!.fillStyle = sun;
+        ctx!.fillRect(0, 0, W, H);
+        ctx!.save();
+        ctx!.strokeStyle = '#fffbeb';
+        ctx!.lineWidth = 2;
+        for (let i = 0; i < 5; i += 1) {
+          ctx!.globalAlpha = 0.22;
+          ctx!.beginPath();
+          const sx = W * 0.24 + i * 28;
+          for (let dy = 0; dy < 110; dy += 8) {
+            const x = sx + Math.sin(dy * 0.08 - t * 2.2 + i) * 10;
+            const y = H * 0.82 - dy;
+            if (dy === 0) ctx!.moveTo(x, y);
+            else ctx!.lineTo(x, y);
+          }
+          ctx!.stroke();
+        }
+        ctx!.restore();
+      } else if (scene === 'backstage-strobe') {
+        // Sweeping concert laser beams cutting through stage haze
+        ctx!.save();
+        for (let i = 0; i < 6; i += 1) {
+          const originX = (W / 5) * i;
+          const sway = Math.sin(t * (1.2 + i * 0.2) + i) * 180;
+          const grad = ctx!.createLinearGradient(originX, 0, originX + sway, H);
+          grad.addColorStop(0, i % 2 === 0 ? palette[1] : palette[2]);
+          grad.addColorStop(1, 'transparent');
+          ctx!.globalAlpha = 0.26;
+          ctx!.fillStyle = grad;
+          ctx!.beginPath();
+          ctx!.moveTo(originX - 8, 0);
+          ctx!.lineTo(originX + 8, 0);
+          ctx!.lineTo(originX + sway + 54, H);
+          ctx!.lineTo(originX + sway - 54, H);
+          ctx!.closePath();
+          ctx!.fill();
+        }
+        ctx!.restore();
+      } else if (scene === 'vinyl-lounge') {
+        // Glowing concentric vinyl resonance waves + floating warm dust motes
+        ctx!.save();
+        for (let r = 1; r <= 7; r += 1) {
+          ctx!.strokeStyle = r % 2 === 0 ? palette[1] : palette[2];
+          ctx!.globalAlpha = 0.24 - r * 0.02;
+          ctx!.lineWidth = 1.6;
+          ctx!.beginPath();
+          ctx!.arc(W * 0.5, H * 0.56, r * 28 + Math.sin(t * 2 + r) * 5, 0, Math.PI * 2);
+          ctx!.stroke();
+        }
+        ctx!.restore();
+      } else {
+        // Golden-hour rooftop skyline silhouette + shimmering sunset + twinkling windows
+        const orb = ctx!.createRadialGradient(W * 0.5, H * 0.56, 10, W * 0.5, H * 0.56, 175);
+        orb.addColorStop(0, '#fde047');
+        orb.addColorStop(0.4, palette[1]);
+        orb.addColorStop(1, 'transparent');
+        ctx!.fillStyle = orb;
+        ctx!.fillRect(0, 0, W, H);
+
+        ctx!.fillStyle = '#090612';
+        const buildings = [48, 86, 62, 118, 74, 132, 92, 66, 108, 76, 56, 94];
+        const bw = W / buildings.length;
+        buildings.forEach((bh, idx) => {
+          const bx = idx * bw;
+          const by = H - bh;
+          ctx!.fillRect(bx, by, bw - 2, bh);
+          ctx!.fillStyle = '#fde68a';
+          for (let wy = by + 10; wy < H - 12; wy += 14) {
+            for (let wx = bx + 8; wx < bx + bw - 10; wx += 11) {
+              if ((idx * 7 + wy + wx) % 5 === 0) {
+                ctx!.globalAlpha = 0.35 + 0.35 * Math.sin(t * 2 + idx + wy);
+                ctx!.fillRect(wx, wy, 4, 6);
+              }
+            }
+          }
+          ctx!.globalAlpha = 1;
+          ctx!.fillStyle = '#090612';
+        });
+      }
+
+      if (!prefersReducedMotion()) {
+        raf = requestAnimationFrame(draw);
+      }
+    };
+
+    raf = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(raf);
+  }, [scene, palette]);
+
+  return (
+    <canvas
+      ref={ref}
+      width={560}
+      height={315}
+      className={styles.dioramaCanvas}
+      aria-hidden="true"
+    />
+  );
+}
+
+/** Spotify-2026-inspired Listening Place: live 60fps procedural atmospheric diorama postcard. */
+export function ListeningPlaceSlide({ year }: { year: YearInListening }) {
+  const place = useMemo(() => deriveListeningPlaceDetail(year), [year]);
+  return (
+    <div className={styles.slide}>
+      <p className={styles.kicker}>Your listening place</p>
+      <div className={styles.dioramaPostcard}>
+        <DioramaCanvas scene={place.scene} palette={place.palette} />
+        <div className={styles.dioramaOverlay}>
+          <span className={styles.dioramaCoords}>{place.coordinates}</span>
+          <h2 className={styles.dioramaTitle}>{place.title}</h2>
+          <p className={styles.dioramaSubtitle}>{place.subtitle}</p>
+        </div>
+      </div>
+      <p className={styles.lede}>{place.atmosphere}</p>
+    </div>
+  );
+}
+
+/** Spotify-2026-inspired Sound Status: editorial relationship visual with linked artist portraits. */
+export function SoundStatusSlide({ year }: { year: YearInListening }) {
+  const status = useMemo(() => deriveSoundStatusDetail(year), [year]);
+  const pair = status.featured.length >= 2;
+  return (
+    <div className={styles.slide}>
+      <p className={styles.kicker}>Your sound status</p>
+      <div className={styles.statusVisualStage}>
+        {pair ? (
+          <div className={styles.statusTriangleVisual}>
+            <svg viewBox="0 0 280 120" className={styles.statusLinkSvg} aria-hidden="true">
+              <path
+                d="M52,60 Q140,8 228,60 Q140,112 52,60"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.5"
+                strokeDasharray="6 6"
+              />
+            </svg>
+            {status.featured.slice(0, 2).map((artist, idx) => (
+              <div
+                key={artist.name}
+                className={`${styles.statusOrbAvatar} ${idx === 0 ? styles.statusOrbLeft : styles.statusOrbRight}`}
+              >
+                {artist.imageUrl ? (
+                  <img src={artist.imageUrl} alt={artist.name} loading="lazy" />
+                ) : (
+                  <span>{artist.name.slice(0, 1).toUpperCase()}</span>
+                )}
+              </div>
+            ))}
+            <span className={styles.statusHeartNode} aria-hidden="true">
+              ✦
+            </span>
+          </div>
+        ) : status.featured[0] ? (
+          <div className={styles.statusSingleVisual}>
+            <span className={styles.statusHaloRing} aria-hidden="true" />
+            <div className={styles.statusOrbAvatar}>
+              {status.featured[0].imageUrl ? (
+                <img
+                  src={status.featured[0].imageUrl}
+                  alt={status.featured[0].name}
+                  loading="lazy"
+                />
+              ) : (
+                <span>{status.featured[0].name.slice(0, 1).toUpperCase()}</span>
+              )}
+            </div>
+          </div>
+        ) : null}
+      </div>
+      <span className={styles.statusPill}>{status.label.toUpperCase()}</span>
+      <h2 className={styles.heroSmall}>{status.headline}</h2>
+      <p className={styles.lede}>{status.description}</p>
+    </div>
+  );
+}
+
+/** Spotify-2026-inspired "Your Year as a Book": interactive 3D hardcover book you can open. */
+export function YearBookSlide({ year }: { year: YearInListening }) {
+  const book = useMemo(() => deriveYearBook(year), [year]);
+  const [opened, setOpened] = useState(false);
+
+  return (
+    <div className={styles.slide}>
+      <p className={styles.kicker}>If your year were a book</p>
+      <div className={styles.bookScene}>
+        <div
+          className={`${styles.book3d}${opened ? ` ${styles.bookOpened}` : ''}`}
+          role="button"
+          tabIndex={0}
+          aria-pressed={opened}
+          aria-label={opened ? 'Close your year book' : 'Open your year book to read the blurb'}
+          onClick={() => setOpened((o) => !o)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setOpened((o) => !o);
+            }
+          }}
+        >
+          {/* Inside Page (revealed when the front hardcover swings open) */}
+          <div className={styles.bookInsidePage}>
+            <span className={styles.bookPageKicker}>{book.edition}</span>
+            <h3 className={styles.bookPageTitle}>{book.title}</h3>
+            <p className={styles.bookPageBlurb}>{book.blurb}</p>
+            <span className={styles.bookPageFoot}>{book.chapters} Chapters · SoulSync Press</span>
+          </div>
+
+          {/* Front Hardcover (swings open in 3D!) */}
+          <div
+            className={styles.bookFrontCover}
+            style={{
+              background: `linear-gradient(150deg, ${book.coverFrom} 0%, ${book.coverTo} 100%)`,
+              ['--foil' as string]: book.foilColor,
+            }}
+          >
+            <span className={styles.bookSpineCrease} aria-hidden="true" />
+            <span className={styles.bookCoverEdition}>{book.edition}</span>
+            <div className={styles.bookCoverCenter}>
+              <span className={styles.bookCoverRule} aria-hidden="true" />
+              <strong className={styles.bookCoverTitle}>{book.title}</strong>
+              <span className={styles.bookCoverSub}>{book.subtitle}</span>
+              <span className={styles.bookCoverRule} aria-hidden="true" />
+            </div>
+            <div className={styles.bookCoverBottom}>
+              <span>{book.genreTag}</span>
+              <span>{opened ? 'Tap to close' : 'Tap to open →'}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p className={styles.footnote}>
+        {opened
+          ? 'Tap the cover again to close it.'
+          : 'Tap the hardcover to crack it open and read your year’s synopsis.'}
+      </p>
     </div>
   );
 }
