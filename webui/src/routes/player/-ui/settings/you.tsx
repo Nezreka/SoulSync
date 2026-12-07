@@ -579,6 +579,7 @@ export function LookSection() {
   const episodes = mine?.show_tv_episode_count ?? true;
   const year = mine?.show_year_on_cards ?? true;
   const epBadges = mine?.show_episode_badges ?? false;
+  const ytTitles = mine?.show_youtube_titles ?? true;
   return (
     <>
       <Card label="Theme">
@@ -662,6 +663,17 @@ export function LookSection() {
             on={epBadges}
             busy={busy}
             onChange={(v) => save.mutate({ show_episode_badges: v })}
+          />
+        </Row>
+        <Row
+          label="Show titles on YouTube cards"
+          help="The channel and the video's title over the bottom of YouTube cards, where the picture alone doesn't say which video it is."
+        >
+          <Switch
+            label="Show titles on YouTube cards"
+            on={ytTitles}
+            busy={busy}
+            onChange={(v) => save.mutate({ show_youtube_titles: v })}
           />
         </Row>
         <SaveError show={save.isError} />

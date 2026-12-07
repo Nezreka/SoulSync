@@ -482,6 +482,8 @@ export interface PlayerSettings {
   show_tv_episode_count: boolean;
   show_year_on_cards: boolean;
   show_episode_badges?: boolean;
+  /** the channel and video title over youtube cards */
+  show_youtube_titles?: boolean;
   accent_color?: PlayerAccentColor;
   commercials_enabled?: boolean;
   commercials_era?: CommercialEra;
