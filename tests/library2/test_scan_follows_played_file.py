@@ -141,3 +141,19 @@ def test_a_removed_file_does_not_come_back(lib):
     before = _files(db)
     _scan(db, _song(music))
     assert _files(db) == before
+
+
+def test_the_file_is_measured_when_it_is_taken(lib, monkeypatch):
+    """By its extension an ALAC .m4a counts as AAC, and a lossless profile
+    asked for the track again."""
+    from core.quality.model import AudioQuality
+    db, music = lib
+    _track(db, MADE_UP)
+    real = _song(music)
+    monkeypatch.setattr("core.imports.file_ops.probe_audio_quality", lambda path: AudioQuality(
+        format="alac", bitrate=905, sample_rate=44100, bit_depth=16))
+    _scan(db, real)
+    with db._get_connection() as conn:
+        row = conn.execute("SELECT format, sample_rate, bit_depth, quality_tier FROM lib2_track_files"
+                           " WHERE path=?", (str(real),)).fetchone()
+    assert tuple(row) == ("alac", 44100, 16, "lossless")

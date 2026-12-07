@@ -677,6 +677,17 @@ def follow_played_file(cursor, server_source: str, server_id: str, path: Optiona
         " WHERE id=?", [(int(row[0]),) for row in rows])
     _upsert_file(cursor, int(track_id), path, size, bitrate,
                  server_source=server_source, source=server_source)
+    # measured now: by its extension alone an ALAC .m4a is no lossless file,
+    # and the track would be wanted again as an upgrade
+    from core.imports.file_ops import probe_audio_quality
+    quality = probe_audio_quality(path)
+    if quality is not None:
+        from core.library2.status import quality_tier
+        cursor.execute(
+            "UPDATE lib2_track_files SET format=?, bitrate=COALESCE(?,bitrate), sample_rate=?,"
+            " bit_depth=?, quality_tier=? WHERE track_id=? AND path=?",
+            (quality.format, quality.bitrate, quality.sample_rate, quality.bit_depth,
+             quality_tier(quality.format, quality.bitrate, quality.bit_depth), int(track_id), path))
     logger.info("%s scan: track %s now has the file the server plays, %s (was %s)",
                 server_source, track_id, path, rows[0][1])
     return True
