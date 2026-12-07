@@ -52,6 +52,58 @@ describe('Wave 4 EQ, quality chip, and share helpers', () => {
     expect(getActiveEqProfile().gains[0]).toBe(4.8);
   });
 
+  it('round-trips per-device EQ profiles through localStorage and clamps preamp bounds', () => {
+    setEqDevice('headphones');
+    applyEqPreset('autoeq_sony_xm5');
+    setEqPreamp(25); // must clamp to +6 dB
+    expect(getActiveEqProfile().preampDb).toBe(6);
+
+    setEqDevice('speakers');
+    setEqBand(1, 3.5);
+    setEqPreamp(-40); // must clamp to -12 dB
+    expect(getActiveEqProfile().preampDb).toBe(-12);
+
+    setEqDevice('car');
+    applyEqPreset('bass');
+
+    // Simulate fresh page reload: clear in-memory cache while preserving localStorage
+    resetEqForTests(false);
+    expect(getActiveEqProfile().presetId).toBe('bass'); // last active device was 'car'
+
+    setEqDevice('headphones');
+    expect(getActiveEqProfile().presetId).toBe('autoeq_sony_xm5');
+    expect(getActiveEqProfile().preampDb).toBe(6);
+
+    setEqDevice('speakers');
+    expect(getActiveEqProfile().gains[1]).toBe(3.5);
+    expect(getActiveEqProfile().preampDb).toBe(-12);
+  });
+
+  it('includes valid AutoEQ headphone preset names and 10-band curves', () => {
+    const autoEq = EQ_PRESETS.filter((p) => p.group === 'AutoEQ Headphones');
+    const names = autoEq.map((p) => p.label);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        'AirPods Pro 2',
+        'Sony WH-1000XM5',
+        'Sennheiser HD 650',
+        'Audio-Technica ATH-M50x',
+        'Bose QuietComfort 45',
+        'Beyerdynamic DT 770 Pro',
+      ]),
+    );
+    expect(new Set(autoEq.map((p) => p.id)).size).toBe(autoEq.length);
+    for (const p of autoEq) {
+      expect(p.gains).toHaveLength(10);
+      for (const g of p.gains) {
+        expect(g).toBeGreaterThanOrEqual(-12);
+        expect(g).toBeLessThanOrEqual(12);
+      }
+      expect(p.preampDb).toBeGreaterThanOrEqual(-12);
+      expect(p.preampDb).toBeLessThanOrEqual(6);
+    }
+  });
+
   it('builds a 10-band Web Audio BiquadFilterNode chain and bypasses when disabled', () => {
     const filters: {
       type: string;

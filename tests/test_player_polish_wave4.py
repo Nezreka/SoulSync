@@ -27,6 +27,60 @@ def test_audio_info_formats_hires_lossless_and_lossy():
     assert mp3["bitrate_kbps"] == 320
     assert mp3["lossless"] is False
 
+    # All-empty metadata degrades cleanly to nulls / lossless=False
+    empty = music_source._audio_info(None, None, None, None, None, None)
+    assert empty == {
+        "format": None,
+        "bitrate_kbps": None,
+        "sample_rate": None,
+        "bit_depth": None,
+        "size_bytes": None,
+        "quality_tier": None,
+        "lossless": False,
+    }
+
+
+def test_music_locate_track_with_no_file_row_and_with_file_row(tmp_path, monkeypatch):
+    import pytest
+    from core.player.playable import Refused
+
+    db = MusicDatabase(str(tmp_path / "wave4_locate.db"))
+    audio_file = tmp_path / "song.flac"
+    audio_file.write_bytes(b"fLaC" + b"\x00" * 64)
+
+    with db._get_connection() as conn:
+        conn.execute("INSERT INTO lib2_artists (id, name, sort_name) VALUES (1, 'Artist', 'Artist')")
+        conn.execute("INSERT INTO lib2_albums (id, title, primary_artist_id) VALUES (10, 'Album', 1)")
+        conn.execute("INSERT INTO lib2_tracks (id, album_id, title, duration) VALUES (501, 10, 'No File Track', 180000)")
+        conn.execute("INSERT INTO lib2_tracks (id, album_id, title, duration) VALUES (502, 10, 'FLAC Track', 240000)")
+        conn.execute(
+            "INSERT INTO lib2_track_files "
+            "(track_id, path, format, bitrate, sample_rate, bit_depth, size, quality_tier, import_status) "
+            "VALUES (502, ?, 'flac', 2800000, 96000, 24, 52000000, 'lossless', 'imported')",
+            (str(audio_file),),
+        )
+        conn.commit()
+
+    monkeypatch.setattr("database.music_database.get_database", lambda: db)
+    monkeypatch.setattr(music_source, "_scope", lambda: None)
+    monkeypatch.setattr(music_source, "hides_explicit", lambda: False)
+    monkeypatch.setattr("core.connect.may_play.may_play_track", lambda *a, **kw: True)
+    monkeypatch.setattr(music_source, "_on_disk", lambda p: p if p == str(audio_file) else None)
+
+    # Track with NO file row raises Refused(404, "no_file") cleanly (no crash)
+    with pytest.raises(Refused) as exc_info:
+        music_source.locate("501")
+    assert exc_info.value.status == 404
+    assert exc_info.value.code == "no_file"
+
+    # Track WITH file row surfaces audio dict in source.public()
+    src = music_source.locate("502")
+    pub = src.public()
+    assert pub["audio"]["format"] == "FLAC"
+    assert pub["audio"]["bit_depth"] == 24
+    assert pub["audio"]["sample_rate"] == 96000
+    assert pub["audio"]["lossless"] is True
+
 
 def test_album_more_playlists_profile_scoped_and_sonic_similar(tmp_path, monkeypatch):
     db = MusicDatabase(str(tmp_path / "wave4_more.db"))

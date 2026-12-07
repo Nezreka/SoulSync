@@ -311,12 +311,14 @@ export function applyEqPreset(presetId: string) {
   });
 }
 
-export function resetEqForTests() {
+export function resetEqForTests(clearStorage = true) {
   current = null;
-  try {
-    localStorage.removeItem(STORAGE_KEY);
-  } catch {
-    /* ignore */
+  if (clearStorage) {
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      /* ignore */
+    }
   }
 }
 
