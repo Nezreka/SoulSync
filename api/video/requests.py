@@ -246,6 +246,20 @@ def _moderation_refusal(db, req):
     return None
 
 
+def _search_now(req, pids):
+    """#2468: an approval is searched now, not at the next wishlist tick
+    (best-effort: what isn't found stays wished for the tick)"""
+    try:
+        from core.video.wishlist_search import search_approved
+        return search_approved(req.get("kind"), req.get("tmdb_id"), pids,
+                               season_number=req.get("season_number"),
+                               episode_number=req.get("episode_number"))
+    except Exception:  # noqa: BLE001 - the approval already landed
+        logger.exception("approved search failed to start for %s %s",
+                         req.get("kind"), req.get("tmdb_id"))
+        return False
+
+
 def _land(db, req, claim_pids, body, held=False):
     """put an approved (or straight-got) title into acquisition for every
     claimant: movie → wishlist, episode → that episode wished, youtube → the
@@ -533,6 +547,7 @@ def file_request(body):
         if not ok:
             return jsonify({"success": False, "error": "Couldn't add it. Try again in a moment."}), 500
         _stamp_quality(db, req, [_me()], quality)
+        _search_now(req, [_me()])
         return jsonify({"success": True, "got": True, "wished": wished, "quality_profile_id": quality})
     # a limited profile's quota (asks per window, any outcome counts)
     # each kind has its own: a movie spends the movie limit, a show, an
@@ -960,6 +975,8 @@ def register_routes(bp):
                     monitor=over_mon)
         if held:
             db.set_video_requests_acquisition([r["id"] for r in claimed], "manual")
+        else:
+            _search_now(req, claim_pids)
         for r in claimed:
             _notify(r["profile_id"], f"{req['title']} was approved, " +
                     ("a release gets picked for it next" if held else "it's on the way"), "success")

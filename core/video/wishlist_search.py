@@ -15,15 +15,24 @@ returns immediately and the download monitor + badge polling surface progress):
     films". Takes the drain's own overlap guard so a manual run and the hourly
     tick can never double-search.
 
+  · search_approved(kind, tmdb_id, profile_ids) — an approved request (#2468):
+    the drain itself, run now over just that title's rows. every gate stays
+    (released only, library search switches, packs, the cutoff) and the
+    outcome lands on the row like a drain search, so what didn't grab stays
+    wished for the next tick.
+
 Everything acquisition-shaped is reused from the drain handler — this module
 adds only dispatch, de-dupe and the in-flight bookkeeping.
 """
 
 from __future__ import annotations
 
+import json
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Dict, List
+from types import SimpleNamespace
+from typing import Any, Dict, Iterable, List, Optional
 
 from core.automation.handlers import video_process_wishlist as vpw
 from utils.logging_config import get_logger
@@ -308,3 +317,109 @@ def stop_all() -> None:
     """Cancel all: halt every running search-all, manual search and drain tick.
     Items already searched-but-not-grabbed simply stay on the wishlist."""
     vpw.request_stop()
+
+
+# an approval that lands while the drain is running waits for it, this long
+_APPROVED_WAIT_SECONDS = 600
+_APPROVED_POLL_SECONDS = 15
+_DRAIN_ACTION = {"movie": "video_process_movie_wishlist", "episode": "video_process_episode_wishlist"}
+
+
+def _drain_config(media_type: str) -> Optional[Dict[str, Any]]:
+    """the wishlist automation's settings, or None when it's off (or missing):
+    with automatic searching off, an approval waits like it always did"""
+    try:
+        from database.music_database import get_database
+        row = get_database().get_system_automation_by_action(_DRAIN_ACTION[media_type]) or {}
+    except Exception:   # noqa: BLE001 - can't tell, so nothing runs on its own
+        logger.debug("approved search: drain automation lookup failed", exc_info=True)
+        return None
+    if not row or not row.get("enabled"):
+        return None
+    try:
+        cfg = json.loads(row.get("action_config") or "{}")
+    except (TypeError, ValueError):
+        cfg = {}
+    return cfg if isinstance(cfg, dict) else {}
+
+
+def _approved_items(media_type: str, tmdb_id: int, profile_ids: List[int],
+                    season_number=None, episode_number=None) -> List[Dict[str, Any]]:
+    """the drain's own rows (released, not held) for this one title, from the
+    claimants' wishlists, one per item"""
+    from api.video import get_video_db
+    db = get_video_db()
+    out: List[Dict[str, Any]] = []
+    seen: set = set()
+    for pid in profile_ids:
+        if media_type == "movie":
+            rows = db.movie_wishlist_to_download(due_only=False, profile_id=pid) or []
+        else:
+            rows = _scene(db.episode_wishlist_to_download(due_only=False, profile_id=pid) or [], db)
+        for it in rows:
+            if str(it.get("tmdb_id") or it.get("show_tmdb_id") or "") != str(tmdb_id):
+                continue
+            if season_number is not None and str(it.get("season_number")) != str(season_number):
+                continue
+            if episode_number is not None and str(it.get("episode_number")) != str(episode_number):
+                continue
+            key = vpw.item_key(it, media_type)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(it)
+    return out
+
+
+def _run_approved(media_type: str, cfg: Dict[str, Any], tmdb_id: int, profile_ids: List[int],
+                  season_number, episode_number) -> Dict[str, Any]:
+    def fetch(mt):
+        return _approved_items(mt, tmdb_id, profile_ids, season_number, episode_number)
+
+    deps = SimpleNamespace(update_progress=lambda *a, **k: None)
+    deadline = time.monotonic() + _APPROVED_WAIT_SECONDS
+    while True:
+        try:
+            res = vpw.auto_video_process_wishlist(
+                dict(cfg), deps, media_type=media_type, fetch_items=fetch,
+                still_wanted=vpw._default_still_wanted) or {}
+        except Exception:   # noqa: BLE001 - the wishlist keeps it for the next tick
+            logger.exception("approved search failed for %s %s", media_type, tmdb_id)
+            return {}
+        if res.get("reason") != "already_running" or time.monotonic() >= deadline:
+            break
+        # the drain is busy: it fetched its rows before this approval, so wait
+        # for it rather than search the same title twice at once
+        time.sleep(_APPROVED_POLL_SECONDS)
+    logger.info("approved search for %s %s: %s searched, %s grabbed", media_type, tmdb_id,
+                res.get("searched", 0), res.get("grabbed", 0))
+    return res
+
+
+def search_approved(kind: str, tmdb_id, profile_ids: Iterable[Any], *, season_number=None,
+                    episode_number=None, wait: bool = False) -> bool:
+    """#2468: an approved movie, show or episode is searched now, not at the
+    next wishlist tick. only while that wishlist automation is on; a request
+    held for a release pick has no rows here to search. returns whether a
+    search was started (``wait`` runs it on this thread, for tests)."""
+    media_type = {"movie": "movie", "show": "episode", "episode": "episode"}.get(str(kind or ""))
+    pids = sorted({int(p) for p in profile_ids or () if p})
+    if media_type is None or not tmdb_id or not pids:
+        return False
+    cfg = _drain_config(media_type)
+    if cfg is None:
+        return False
+    try:
+        if not vpw._default_target_dir(media_type):
+            return False        # no library folder: the drain would skip it too
+    except Exception:   # noqa: BLE001
+        return False
+    args = (media_type, cfg, int(tmdb_id), pids,
+            season_number if kind == "episode" else None,
+            episode_number if kind == "episode" else None)
+    if wait:
+        _run_approved(*args)
+    else:
+        threading.Thread(target=_run_approved, args=args, daemon=True,
+                         name="request-approved-search").start()
+    return True
