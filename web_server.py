@@ -25605,6 +25605,8 @@ from api.download_clients import bp as _bp_download_clients
 app.register_blueprint(_bp_download_clients)
 from api.media_analysis import bp as _bp_media_analysis
 app.register_blueprint(_bp_media_analysis)
+from api.links import bp as _bp_links
+app.register_blueprint(_bp_links)
 # the notification pane's live strip: the background work right now
 from api.background_work import bp as _bp_background_work
 app.register_blueprint(_bp_background_work)
