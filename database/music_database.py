@@ -12593,7 +12593,7 @@ class MusicDatabase:
         """
         from core.library2.media_mappings import resolve_mapping
         from core.library2.media_server_sync import (
-            adopt_scanned_file, recognize_track_artists, resolve_album, resolve_artist,
+            adopt_scanned_file, follow_played_file, recognize_track_artists, resolve_album, resolve_artist,
             server_track_names, upsert_track,
         )
         max_retries = 3
@@ -12677,6 +12677,9 @@ class MusicDatabase:
                     file_path = stored_spelling(cursor, file_path)
                     if is_deleted_quarantine_path(file_path):
                         return False
+                    # a known track whose own files are all gone
+                    follow_played_file(cursor, server_source, server_track_id,
+                                       file_path, file_size, bitrate)
 
                 catalogue_album = resolve_album(cursor, server_source, album_id)
                 catalogue_artist = resolve_artist(cursor, server_source, artist_id)
