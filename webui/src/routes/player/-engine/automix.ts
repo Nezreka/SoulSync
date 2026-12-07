@@ -10,6 +10,8 @@ import { useSyncExternalStore } from 'react';
 
 import type { PlayItem } from './types';
 
+import { getCrossfadeSeconds } from './crossfade';
+
 export type AutoMixMode = 'off' | 'smart_fades' | 'dj';
 
 export const AUTOMIX_MODES: readonly AutoMixMode[] = ['off', 'smart_fades', 'dj'] as const;
@@ -67,9 +69,9 @@ export function getAutoMixMode(): AutoMixMode {
   try {
     const raw = localStorage.getItem(KEY_MODE);
     if (raw === 'off' || raw === 'smart_fades' || raw === 'dj') return raw;
-    return 'smart_fades';
+    return getCrossfadeSeconds() > 0 ? 'smart_fades' : 'off';
   } catch {
-    return 'smart_fades';
+    return 'off';
   }
 }
 
@@ -90,7 +92,7 @@ export function cycleAutoMixMode(): AutoMixMode {
 }
 
 export function useAutoMixMode(): AutoMixMode {
-  return useSyncExternalStore(subscribe, getAutoMixMode, () => 'smart_fades');
+  return useSyncExternalStore(subscribe, getAutoMixMode, () => 'off');
 }
 
 export function autoMixModeLabel(mode: AutoMixMode): string {

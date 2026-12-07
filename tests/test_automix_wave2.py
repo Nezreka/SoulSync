@@ -99,6 +99,60 @@ def test_best_bpm_ratio_direct_half_double_and_six_percent_cap():
     assert matched_far is False
     assert ratio_far == 1.0
 
+    # Exact ±6% boundaries: 127.2/120 = 1.06 and 112.8/120 = 0.94 match and clamp inside [0.94, 1.06]
+    r_hi, m_hi = automix.best_bpm_ratio(127.2, 120.0)
+    assert m_hi is True and 0.94 <= r_hi <= 1.06
+    r_lo, m_lo = automix.best_bpm_ratio(112.8, 120.0)
+    assert m_lo is True and 0.94 <= r_lo <= 1.06
+    # Just outside ±6%: 128/120 = 1.0667 must NOT match
+    r_over, m_over = automix.best_bpm_ratio(128.0, 120.0)
+    assert m_over is False and r_over == 1.0
+
+
+def test_transition_plan_when_one_side_has_no_analysis():
+    analyzed = {
+        "duration_s": 200.0,
+        "bpm": 122.0,
+        "camelot": "8A",
+        "leading_silence_s": 0.5,
+        "trailing_silence_s": 2.0,
+        "mix_in_s": 1.0,
+        "mix_out_s": 192.0,
+    }
+    meta_a = {"album_id": 1, "disc_number": 1, "track_number": 1, "duration_s": 200.0}
+    meta_b = {"album_id": 2, "disc_number": 1, "track_number": 1, "duration_s": 180.0}
+    same_b = {"album_id": 1, "disc_number": 1, "track_number": 2, "duration_s": 180.0}
+
+    # Next track missing analysis -> Smart Fades and DJ both degrade cleanly (no crash, tempo_ratio 1.0)
+    sf_next_missing = automix.compute_transition_plan(
+        analyzed, None, mode="smart_fades", curr_meta=meta_a, next_meta=meta_b
+    )
+    assert sf_next_missing["kind"] == "smart_fade"
+    assert sf_next_missing["fade_s"] >= automix.MIN_FADE_S
+    assert sf_next_missing["mix_in_s"] == 0.0
+
+    dj_next_missing = automix.compute_transition_plan(
+        analyzed, None, mode="dj", curr_meta=meta_a, next_meta=meta_b
+    )
+    assert dj_next_missing["kind"] == "dj_mix"
+    assert dj_next_missing["tempo_matched"] is False
+    assert dj_next_missing["tempo_ratio"] == 1.0
+
+    # Current track missing analysis -> DJ falls back cleanly to smart_fade with duration from meta
+    dj_curr_missing = automix.compute_transition_plan(
+        None, analyzed, mode="dj", curr_meta=meta_a, next_meta=meta_b
+    )
+    assert dj_curr_missing["kind"] == "smart_fade"
+    assert dj_curr_missing["mix_out_s"] > 0
+    assert dj_curr_missing["fade_s"] >= automix.MIN_FADE_S
+
+    # Same-album consecutive tracks stay gapless even when analysis is missing on one side
+    alb_missing = automix.compute_transition_plan(
+        analyzed, None, mode="smart_fades", curr_meta=meta_a, next_meta=same_b
+    )
+    assert alb_missing["kind"] == "gapless_album"
+    assert alb_missing["fade_s"] == 0.0
+
 
 def test_continuous_album_segue_protects_albums_and_concept_segues():
     # Consecutive tracks on the same album -> gapless

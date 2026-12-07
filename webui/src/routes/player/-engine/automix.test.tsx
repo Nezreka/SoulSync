@@ -9,10 +9,12 @@ import {
   bestBpmRatio,
   computeTransitionPlan,
   formatMixLabel,
+  getAutoMixMode,
   isContinuousAlbumSegue,
   scheduleWebAudioBridge,
   type TrackAnalysis,
 } from './automix';
+import { setCrossfadeSeconds } from './crossfade';
 import { PlayerEngine } from './engine';
 
 const makeTrack = (id: string, extra: Partial<PlayItem> = {}): PlayItem => ({
@@ -54,7 +56,24 @@ describe('Wave 2 AutoMix rules', () => {
     expect(tooFar.ratio).toBe(1);
   });
 
-  it('keeps consecutive album tracks and zero-silence segues gapless', () => {
+  it('defaults AutoMix to off and plays gapless when crossfade is 0 and no mode is saved', () => {
+    localStorage.removeItem('ss-player:automix_mode');
+    setCrossfadeSeconds(0);
+    expect(getAutoMixMode()).toBe('off');
+
+    const t1 = makeTrack('1', { parentId: 'alb-1', trackNumber: 1 });
+    const t2 = makeTrack('2', { parentId: 'alb-2', trackNumber: 1 });
+    const plan = computeTransitionPlan(t1, t2, makeAnalysis(1), makeAnalysis(2));
+    expect(plan?.mode).toBe('off');
+    expect(plan?.kind).toBe('gapless');
+    expect(plan?.fadeSec).toBe(0);
+
+    // Restoring crossfade > 0 allows default smart_fades again
+    setCrossfadeSeconds(4);
+    expect(getAutoMixMode()).toBe('smart_fades');
+  });
+
+  it('keeps consecutive album tracks gapless in both Smart Fades and DJ modes', () => {
     const a1 = makeTrack('1', { parentId: 'alb-1', discNumber: 1, trackNumber: 1 });
     const a2 = makeTrack('2', { parentId: 'alb-1', discNumber: 1, trackNumber: 2 });
     const other = makeTrack('3', { parentId: 'alb-2', discNumber: 1, trackNumber: 1 });
@@ -62,9 +81,26 @@ describe('Wave 2 AutoMix rules', () => {
     expect(isContinuousAlbumSegue(a1, a2)).toBe(true);
     expect(isContinuousAlbumSegue(a1, other)).toBe(false);
 
-    const plan = computeTransitionPlan(a1, a2, makeAnalysis(1), makeAnalysis(2), 'dj');
-    expect(plan?.kind).toBe('gapless_album');
-    expect(plan?.fadeSec).toBe(0);
+    for (const mode of ['smart_fades', 'dj'] as const) {
+      const plan = computeTransitionPlan(a1, a2, makeAnalysis(1), makeAnalysis(2), mode);
+      expect(plan?.kind).toBe('gapless_album');
+      expect(plan?.fadeSec).toBe(0);
+    }
+  });
+
+  it('handles missing analysis on either side cleanly without NaN or crashes', () => {
+    const t1 = makeTrack('1', { parentId: 'alb-1', trackNumber: 1, duration: 200 });
+    const t2 = makeTrack('2', { parentId: 'alb-2', trackNumber: 1, duration: 180 });
+
+    const nextMissing = computeTransitionPlan(t1, t2, makeAnalysis(1), null, 'dj');
+    expect(nextMissing?.kind).toBe('dj_mix');
+    expect(nextMissing?.tempoMatched).toBe(false);
+    expect(nextMissing?.tempoRatio).toBe(1);
+
+    const currMissing = computeTransitionPlan(t1, t2, null, makeAnalysis(2), 'smart_fades');
+    expect(currMissing?.kind).toBe('smart_fade');
+    expect(currMissing?.fadeSec).toBeGreaterThanOrEqual(1.5);
+    expect(Number.isFinite(currMissing?.mixOutSec ?? NaN)).toBe(true);
   });
 
   it('computes Smart Fades and DJ 16-beat/8-beat phrase plans', () => {
@@ -214,13 +250,26 @@ describe('Wave 2 AutoMix rules', () => {
     };
 
     const engine = new PlayerEngine(deps);
-    engine.playItems([makeTrack('10'), makeTrack('20'), makeTrack('30'), makeTrack('40')]);
+    const podcast: PlayItem = {
+      type: 'podcast_episode',
+      id: 'pod-1',
+      title: 'Episode 1',
+      duration: 600,
+    };
+    engine.playItems([makeTrack('10'), makeTrack('20'), podcast, makeTrack('30'), makeTrack('40')]);
     await new Promise((r) => setTimeout(r, 0));
 
     const ok = await engine.flowQueue();
     expect(ok).toBe(true);
     expect(flowOrder).toHaveBeenCalledTimes(1);
-    expect(engine.getState().queue.items.map((q) => q.id)).toEqual(['10', '40', '20', '30']);
+    // Current playing track stays pinned first, tracks are reordered, and non-track podcast is preserved
+    expect(engine.getState().queue.items.map((q) => q.id)).toEqual([
+      '10',
+      '40',
+      '20',
+      '30',
+      'pod-1',
+    ]);
     expect(engine.getState().queue.index).toBe(0);
   });
 });
