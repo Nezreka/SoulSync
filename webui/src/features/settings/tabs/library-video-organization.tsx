@@ -24,6 +24,7 @@ import {
   Card,
   Mark,
   More,
+  Note,
   NumberField,
   OrderList,
   Row,
@@ -42,6 +43,7 @@ import {
   EPISODE_EG,
   MISSING_SUBS_JOB,
   MOVIE_EG,
+  RESOLUTION_KEYS,
   SUBCHAIN_NETWORK_IDS,
   YOUTUBE_EG,
   WHISPER_ORDER,
@@ -49,15 +51,21 @@ import {
   etaWords,
   jobLine,
   renderTemplate,
+  resLabelField,
   subchainMeta,
   useVideoOrganization,
   videoOrganization,
   whisperBytes,
+  withResolutionLabel,
   type WhisperStatus,
 } from './video-organization';
 
 /** the text fields that save when left (the browser's change event) */
 const SAVED_WHEN_LEFT: Record<string, true> = {
+  'vo-res-label-2160p': true,
+  'vo-res-label-1080p': true,
+  'vo-res-label-720p': true,
+  'vo-res-label-480p': true,
   'vo-movie-template': true,
   'vo-episode-template': true,
   'vo-anime-episode-template': true,
@@ -208,7 +216,13 @@ function useExamples() {
   const { form, loads } = useVideoOrganization();
   const colons = String(form.colon_replacement || 'delete');
   const example = (field: string, placeholder: string, eg: Record<string, string>, ext: string) =>
-    loads ? renderTemplate(String(form[field] || '') || placeholder, eg, colons) + ext : null;
+    loads
+      ? renderTemplate(
+          String(form[field] || '') || placeholder,
+          withResolutionLabel(eg, form),
+          colons,
+        ) + ext
+      : null;
   return {
     movie: example('movie_template', MOVIE_PH, MOVIE_EG, '.mkv'),
     episode: example('episode_template', EPISODE_PH, EPISODE_EG, '.mkv'),
@@ -219,7 +233,7 @@ function useExamples() {
           String(form.anime_episode_template || '') ||
             String(form.episode_template || '') ||
             EPISODE_PH,
-          ANIME_EG,
+          withResolutionLabel(ANIME_EG, form),
           colons,
         ) + '.mkv'
       : null,
@@ -367,7 +381,69 @@ export function VideoNaming() {
           }
         />
       </Card>
+      <ResolutionLabels />
     </VoBlock>
+  );
+}
+
+/** #2466: what $resolution says, per resolution, with the movie template's
+ *  result for each one as you type */
+function ResolutionLabels() {
+  const { form, loads } = useVideoOrganization();
+  const colons = String(form.colon_replacement || 'delete');
+  const tmpl = String(form.movie_template || '') || MOVIE_PH;
+  const usesIt = /\$\{?resolution\b/.test(tmpl);
+  return (
+    <>
+      <SectionLabel
+        title="Resolution labels"
+        hint="What $resolution says in your templates. Leave one empty to keep it as is"
+      />
+      <Card>
+        {RESOLUTION_KEYS.map((key) => (
+          <ResolutionLabel
+            key={key}
+            res={key}
+            preview={
+              loads && usesIt
+                ? renderTemplate(
+                    tmpl,
+                    withResolutionLabel({ ...MOVIE_EG, resolution: key }, form),
+                    colons,
+                  )
+                    .split('/')
+                    .pop() + '.mkv'
+                : null
+            }
+          />
+        ))}
+        {usesIt ? null : (
+          <Note info>
+            Your movie template doesn&apos;t use $resolution, so these change nothing there yet. Add
+            it like <code>$title ($year) [$resolution]</code>. Mass Rename brings files you have in
+            line.
+          </Note>
+        )}
+      </Card>
+    </>
+  );
+}
+
+function ResolutionLabel({ res, preview }: { res: string; preview: string | null }) {
+  const f = useField(resLabelField(res));
+  return (
+    <Row
+      label={res === '480p' ? 'SD (480p, 576p)' : res}
+      htmlFor={`vo-res-label-${res}`}
+      help={preview ? `Example: ${preview}` : undefined}
+    >
+      <TextField
+        id={`vo-res-label-${res}`}
+        placeholder={res}
+        value={f.value}
+        onChange={(event) => f.onChange(event.target.value)}
+      />
+    </Row>
   );
 }
 

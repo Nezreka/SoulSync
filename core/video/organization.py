@@ -64,6 +64,9 @@ DEFAULTS = {
     # for shows a metadata agent can match, and YouTube channels aren't on TVDB,
     # so those folders never indexed (the "Plex isn't picking it up" report).
     "youtube_template": "$channel/Season $year/$channel - $sxe - $title",
+    # #2466: what $resolution says per resolution ({"2160p": "4K"}). empty
+    # keeps the file's own, so nothing already named reads as misnamed
+    "resolution_labels": {},
     # what a ':' in a title becomes (SeadogsBooty): file systems refuse it, so it
     # was always dropped ("Dexter Resurrection"). delete keeps that, so nothing
     # already named reads as misnamed after an update.
@@ -139,7 +142,38 @@ _LEGACY_YOUTUBE_TEMPLATE = "$channel/Season $year/$channel - $date - $title"
 
 
 def default_settings() -> dict:
-    return dict(DEFAULTS)
+    d = dict(DEFAULTS)
+    d["resolution_labels"] = {}
+    return d
+
+
+# the resolutions a label can be set for, by quality_eval's rank
+RESOLUTION_KEYS = ("2160p", "1080p", "720p", "480p")
+_RANK_KEY = {4: "2160p", 3: "1080p", 2: "720p", 1: "480p"}
+_LABEL_JUNK = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+
+
+def clean_resolution_labels(raw: Any) -> dict:
+    """{key: label} for the keys above; a label can't hold a path separator
+    (it would make a folder) or anything a file name can't, and is kept short"""
+    out = {}
+    if isinstance(raw, dict):
+        for key in RESOLUTION_KEYS:
+            label = _LABEL_JUNK.sub("", str(raw.get(key) or "")).strip()[:24].strip()
+            if label:
+                out[key] = label
+    return out
+
+
+def _with_resolution_label(values: dict, settings: Any) -> dict:
+    """$resolution as the user labels it (#2466), the file's own otherwise"""
+    labels = (settings or {}).get("resolution_labels") if isinstance(settings, dict) else None
+    res = values.get("resolution")
+    if not labels or not res:
+        return values
+    from core.video.quality_eval import resolution_rank
+    label = labels.get(_RANK_KEY.get(resolution_rank(res), ""))
+    return dict(values, resolution=label) if label else values
 
 
 def normalize(raw: Any) -> dict:
@@ -155,6 +189,8 @@ def normalize(raw: Any) -> dict:
     # unlike the others, blank is a real value here: no anime template of its own
     if isinstance(raw.get("anime_episode_template"), str):
         d["anime_episode_template"] = raw["anime_episode_template"].strip()
+    if "resolution_labels" in raw:
+        d["resolution_labels"] = clean_resolution_labels(raw.get("resolution_labels"))
     sb = str(raw.get("youtube_sponsorblock") or "").strip().lower()
     if sb in ("off", "mark", "remove"):
         d["youtube_sponsorblock"] = sb
@@ -523,7 +559,7 @@ def episode_folders_below_series(settings: Any, fields: dict) -> list | None:
     idx = next((i for i, seg in enumerate(folders) if _SERIES_TOKEN.search(seg)), None)
     if idx is None:
         return None
-    values = _episode_values(fields if isinstance(fields, dict) else {})
+    values = _with_resolution_label(_episode_values(fields if isinstance(fields, dict) else {}), settings)
     out = []
     for seg in folders[idx + 1:]:
         part = _tidy_component(render_template(seg, values, settings.get("colon_replacement")))
@@ -543,10 +579,10 @@ def render_path(scope: Any, root: Any, fields: dict, settings: Any, ext: Any) ->
 
     if sc == "movie":
         tmpl = settings.get("movie_template") or DEFAULTS["movie_template"]
-        values = _movie_values(fields)
+        values = _with_resolution_label(_movie_values(fields), settings)
     elif sc == "episode":
         tmpl = settings.get("episode_template") or DEFAULTS["episode_template"]
-        values = _episode_values(fields)
+        values = _with_resolution_label(_episode_values(fields), settings)
     elif sc == "youtube":
         tmpl = settings.get("youtube_template") or DEFAULTS["youtube_template"]
         # Saved settings snapshot the default, so simply changing DEFAULTS would
