@@ -438,6 +438,10 @@ export interface DetailEpisode {
   watched?: boolean | null;
   resolution?: string | null;
   versions?: number | null;
+  /** a missing episode already asked for: its wishlist status ('wanted',
+   *  'downloading', ...) or 'requested' while a request waits for approval.
+   *  the server stamps it (any profile's wish: it's fetched for the house) */
+  wanted?: string | null;
 }
 
 export interface DetailSeason {

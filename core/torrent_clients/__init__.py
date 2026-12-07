@@ -24,6 +24,7 @@ from core.torrent_clients.qbittorrent import QBittorrentAdapter
 from core.torrent_clients.transmission import TransmissionAdapter
 
 __all__ = [
+    "default_client_type",
     "TorrentClientAdapter",
     "TorrentStatus",
     "QBittorrentAdapter",
@@ -42,6 +43,23 @@ __all__ = [
 ]
 
 TORRENT_CLIENT_TYPES = ("qbittorrent", "transmission", "deluge", "aria2")
+
+
+def default_client_type() -> str:
+    """the default client's type, or "" when none is set up.
+
+    the settings dropdown shows qbittorrent when nothing is saved, and a config
+    saved before this key existed never gets the default merged in, so a
+    blank type with a URL means qbittorrent: the test said "pick a torrent client"
+    and nothing was sent to the client (#2453). no URL, no client.
+    """
+    client_type = (config_manager.get("torrent_client.type", "") or "").strip().lower()
+    if client_type:
+        return client_type
+    if (config_manager.get("torrent_client.url", "") or "").strip():
+        return "qbittorrent"
+    return ""
+
 _profile_lock = threading.Lock()
 
 
@@ -77,7 +95,7 @@ def _build_adapter_with_profile(profile: Dict[str, Any]) -> Optional[TorrentClie
 def list_configured_clients(*, include_secrets: bool = False) -> List[Dict[str, Any]]:
     """Return the global default torrent client plus any additional named clients."""
     out: List[Dict[str, Any]] = []
-    default_type = (config_manager.get("torrent_client.type", "") or "").strip().lower()
+    default_type = default_client_type()
     if default_type:
         custom_name = (config_manager.get("torrent_client.name", "") or "").strip()
         completed_path = (
@@ -239,7 +257,7 @@ def adapter_for_type(client_type: str) -> Optional[TorrentClientAdapter]:
 
 def get_active_adapter() -> Optional[TorrentClientAdapter]:
     """Return an adapter for whichever torrent client the user has selected as global default."""
-    client_type = (config_manager.get("torrent_client.type", "") or "").strip().lower()
+    client_type = default_client_type()
     if not client_type:
         return None
     return adapter_for_type(client_type)

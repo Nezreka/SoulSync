@@ -8786,6 +8786,13 @@ class MusicDatabase:
             'days': [],
             'streak': {'days': 0, 'start': None, 'end': None},
             'top_genres': [],
+            'hours': [0] * 24,
+            'weekdays': [0] * 7,
+            'artist_sprint': [],
+            'decades': [],
+            'release_year_avg': None,
+            'intro_track': None,
+            'outro_track': None,
         }
 
         conn = None
@@ -8844,7 +8851,8 @@ class MusicDatabase:
                   AND artist IS NOT NULL AND artist != ''
                 GROUP BY ym, LOWER(artist)
             """, span)
-            month_leader = self._pick_month_leaders(cursor.fetchall())
+            month_artist_rows = cursor.fetchall()
+            month_leader = self._pick_month_leaders(month_artist_rows)
 
             month_rows = []
             for key, label in month_keys:
@@ -8877,6 +8885,49 @@ class MusicDatabase:
             for entry in top_artists:
                 entry['months_on_top'] = crowns.get(str(entry['name']).lower(), 0)
 
+            # Month-by-month cumulative race for the top 5 artists (Top Artist Sprint)
+            top_artist_keys = [str(a['name']).lower() for a in top_artists]
+            top_artist_set = set(top_artist_keys)
+            by_ym_artist = {}
+            for ym, artist_name, a_plays in month_artist_rows:
+                if not ym or not artist_name:
+                    continue
+                low = str(artist_name).lower()
+                if low in top_artist_set:
+                    by_ym_artist[(ym, low)] = by_ym_artist.get((ym, low), 0) + int(a_plays or 0)
+            running_totals = {k: 0 for k in top_artist_keys}
+            artist_sprint = []
+            for key, label in month_keys:
+                entries = []
+                for artist_obj in top_artists:
+                    low = str(artist_obj['name']).lower()
+                    monthly = by_ym_artist.get((key, low), 0)
+                    running_totals[low] += monthly
+                    entries.append({
+                        'name': artist_obj['name'],
+                        'monthly': monthly,
+                        'cumulative': running_totals[low],
+                    })
+                artist_sprint.append({'month': key, 'label': label, 'entries': entries})
+
+            # Each top artist's single most-played song by this listener (for 3D Trading Cards)
+            if top_artist_keys:
+                placeholders = ','.join('?' for _ in top_artist_keys)
+                cursor.execute(f"""
+                    SELECT LOWER(artist) AS ak, title, COUNT(*) AS plays
+                    FROM listening_history {window}
+                      AND LOWER(artist) IN ({placeholders})
+                      AND title IS NOT NULL AND title != ''
+                    GROUP BY ak, LOWER(title)
+                    ORDER BY plays DESC, LOWER(title) ASC
+                """, (*span, *top_artist_keys))
+                best_song_by_artist = {}
+                for ak, title_val, _p in cursor.fetchall():
+                    if ak not in best_song_by_artist:
+                        best_song_by_artist[ak] = title_val
+                for entry in top_artists:
+                    entry['top_track'] = best_song_by_artist.get(str(entry['name']).lower())
+
             top_albums = _top(f"""
                 SELECT album, artist, COUNT(*) AS plays
                 FROM listening_history {window}
@@ -8893,7 +8944,7 @@ class MusicDatabase:
                 GROUP BY LOWER(title), LOWER(artist)
                 ORDER BY plays DESC LIMIT ?
             """, lambda r: {'name': r[0], 'artist': r[1], 'album': r[2],
-                            'plays': r[3], 'first_played': r[4], 'last_played': r[5]})
+                            'plays': r[3], 'first_played': r[4], 'last_played': r[5]}, limit=10)
 
             # Discoveries: artists whose FIRST EVER play falls inside the
             # window. The comparison is against ALL of history, not against the
@@ -8927,9 +8978,25 @@ class MusicDatabase:
                 SELECT CAST(strftime('%H', played_at, 'localtime') AS INTEGER) AS h, COUNT(*) AS plays
                 FROM listening_history {window}
                 GROUP BY h HAVING h IS NOT NULL
-                ORDER BY plays DESC, h ASC LIMIT 1
+                ORDER BY plays DESC, h ASC
             """, span)
-            hour = cursor.fetchone()
+            hour_rows = cursor.fetchall()
+            hours = [0] * 24
+            for h_idx, h_plays in hour_rows:
+                if isinstance(h_idx, int) and 0 <= h_idx < 24:
+                    hours[h_idx] = int(h_plays or 0)
+            hour = hour_rows[0] if hour_rows else None
+
+            # Day-of-week rhythm (Monday = 0 .. Sunday = 6) for the Sound Clock slide
+            cursor.execute(f"""
+                SELECT CAST(strftime('%w', played_at, 'localtime') AS INTEGER) AS wd, COUNT(*) AS plays
+                FROM listening_history {window}
+                GROUP BY wd HAVING wd IS NOT NULL
+            """, span)
+            weekdays = [0] * 7
+            for wd_sun, wd_plays in cursor.fetchall():
+                if isinstance(wd_sun, int) and 0 <= wd_sun < 7:
+                    weekdays[(wd_sun + 6) % 7] = int(wd_plays or 0)
 
             # every day with music, for the calendar and the longest streak
             from core.stats.year_extras import longest_streak, top_genres
@@ -8964,6 +9031,73 @@ class MusicDatabase:
             for genres_str, n in cursor.fetchall():
                 self._accumulate_genres(genre_counts, genres_str, n or 0)
 
+            # Bookends of the year: very first play and latest play in the window
+            intro_track = None
+            outro_track = None
+            cursor.execute(f"""
+                SELECT title, artist, album, date(played_at, 'localtime')
+                FROM listening_history {window}
+                  AND title IS NOT NULL AND title != ''
+                ORDER BY played_at ASC LIMIT 1
+            """, span)
+            first_row = cursor.fetchone()
+            if first_row:
+                intro_track = {
+                    'name': first_row[0], 'artist': first_row[1] or '',
+                    'album': first_row[2] or '', 'date': first_row[3],
+                }
+            cursor.execute(f"""
+                SELECT title, artist, album, date(played_at, 'localtime')
+                FROM listening_history {window}
+                  AND title IS NOT NULL AND title != ''
+                ORDER BY played_at DESC LIMIT 1
+            """, span)
+            last_row = cursor.fetchone()
+            if last_row:
+                outro_track = {
+                    'name': last_row[0], 'artist': last_row[1] or '',
+                    'album': last_row[2] or '', 'date': last_row[3],
+                }
+
+            # Release-year distribution for Listening Age & Musical Time Machine
+            decades = []
+            release_year_avg = None
+            try:
+                cursor.execute(f"""
+                    WITH played AS MATERIALIZED (
+                        SELECT lh.lib2_track_id AS tid, COUNT(*) AS n
+                        FROM listening_history lh
+                        {lh_window} AND +lh.lib2_track_id IS NOT NULL
+                        GROUP BY +lh.lib2_track_id
+                    )
+                    SELECT COALESCE(al.year, CAST(SUBSTR(al.release_date, 1, 4) AS INTEGER)) AS yr,
+                           SUM(played.n) AS plays
+                    FROM played
+                    JOIN lib2_tracks t ON t.id = played.tid
+                    JOIN lib2_albums al ON al.id = t.album_id
+                    WHERE COALESCE(al.year, CAST(SUBSTR(al.release_date, 1, 4) AS INTEGER)) BETWEEN 1940 AND 2030
+                    GROUP BY yr
+                    ORDER BY yr ASC
+                """, span)
+                year_rows = [(int(r[0]), int(r[1] or 0)) for r in cursor.fetchall() if r[0] and r[1]]
+                total_yr_plays = sum(p for _, p in year_rows)
+                if total_yr_plays > 0:
+                    release_year_avg = int(round(sum(y * p for y, p in year_rows) / total_yr_plays))
+                    decade_map = {}
+                    for yr_val, p_val in year_rows:
+                        dec = (yr_val // 10) * 10
+                        decade_map[dec] = decade_map.get(dec, 0) + p_val
+                    for dec in sorted(decade_map.keys()):
+                        dec_plays = decade_map[dec]
+                        decades.append({
+                            'decade': dec,
+                            'label': f'{dec}s',
+                            'plays': dec_plays,
+                            'share': round(dec_plays / total_yr_plays, 3),
+                        })
+            except Exception as yr_err:
+                logger.debug(f"Year release-decade lookup skipped: {yr_err}")
+
             return {
                 'period': period,
                 'has_data': True,
@@ -8979,6 +9113,13 @@ class MusicDatabase:
                 'days': days,
                 'streak': longest_streak(d['date'] for d in days),
                 'top_genres': top_genres(genre_counts),
+                'hours': hours,
+                'weekdays': weekdays,
+                'artist_sprint': artist_sprint,
+                'decades': decades,
+                'release_year_avg': release_year_avg,
+                'intro_track': intro_track,
+                'outro_track': outro_track,
             }
         except Exception as e:
             logger.error(f"Error building year in listening: {e}")

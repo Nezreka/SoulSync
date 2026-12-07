@@ -6958,7 +6958,14 @@ class VideoDatabase:
                 "SELECT e.id, e.show_id, e.season_number, e.episode_number, e.title, "
                 "e.overview, e.air_date, e.runtime_minutes, e.rating, e.has_file, e.monitored, "
                 "e.still_url, (e.still_url IS NOT NULL AND e.still_url<>'') AS has_still, "
-                "s.tmdb_id AS show_tmdb_id, w.status AS wishlist_status, "
+                "s.tmdb_id AS show_tmdb_id, "
+                # any profile's wish: a wished episode is fetched for the house, as
+                # the show page says (Dec 6: the kids' calendar showed an episode
+                # the admin had wished as Missing, with a Request button). this
+                # profile's own row first when there is one
+                "(SELECT w.status FROM video_wishlist w WHERE w.kind='episode' AND w.tmdb_id = s.tmdb_id "
+                "  AND w.season_number = e.season_number AND w.episode_number = e.episode_number "
+                "  ORDER BY (w.profile_id = ?) DESC LIMIT 1) AS wishlist_status, "
                 "s.title AS show_title, s.network, s.airs_time, s.year AS show_year, s.status AS show_status, "
                 "(s.poster_url IS NOT NULL AND s.poster_url<>'') AS show_has_poster, "
                 "(s.backdrop_url IS NOT NULL AND s.backdrop_url<>'') AS show_has_backdrop "
@@ -6967,8 +6974,6 @@ class VideoDatabase:
                 # sqlite_stat1) walked every show's every episode: 6.1s for one
                 # week over 220k episodes, 0.09s this way, same rows.
                 "FROM episodes e CROSS JOIN shows s ON s.id = e.show_id "
-                "LEFT JOIN video_wishlist w ON w.profile_id=? AND w.kind='episode' AND w.tmdb_id = s.tmdb_id "
-                "  AND w.season_number = e.season_number AND w.episode_number = e.episode_number "
                 "WHERE " + srv_where + " "
                 "AND e.air_date IS NOT NULL AND e.air_date >= ? AND e.air_date <= ?" + wl_where + " "
                 "ORDER BY e.air_date, COALESCE(s.sort_title, s.title) COLLATE NOCASE, "
@@ -8649,8 +8654,20 @@ class VideoDatabase:
                 "SELECT id, season_number, title, overview, "
                 "(poster_url IS NOT NULL AND poster_url<>'') AS has_poster "
                 "FROM seasons WHERE show_id=? ORDER BY season_number", (show_id,)).fetchall()
-            eps = conn.execute(
-                "SELECT e.id, e.season_number, e.episode_number, e.title, e.overview, e.air_date, "
+            # the same show split in two by the media server (Plex keeps
+            # "Big Brother (AU)" and "Big.Brother.(AU)" on two drives as two
+            # shows): one tmdb id, two rows. each page counts the other's
+            # episodes as owned and plays them from there (Dec 5: season 16
+            # read as all missing on the copy that held season 17)
+            siblings = []
+            if show["tmdb_id"]:
+                siblings = [r[0] for r in conn.execute(
+                    "SELECT id FROM shows WHERE tmdb_id=? AND id<>?",
+                    (show["tmdb_id"], show_id)).fetchall()]
+            ids = [show_id] + siblings
+            marks = ",".join("?" * len(ids))
+            rows = conn.execute(
+                "SELECT e.id, e.show_id, e.season_number, e.episode_number, e.title, e.overview, e.air_date, "
                 "e.runtime_minutes, e.rating, e.monitored, e.has_file, e.added_at, "
                 f"{pc} AS play_count, {lv} AS last_viewed_at, {vo} AS view_offset_ms, "
                 "(e.still_url IS NOT NULL AND e.still_url<>'') AS has_still, "
@@ -8658,10 +8675,26 @@ class VideoDatabase:
                 "(SELECT COUNT(*) FROM media_files f WHERE f.episode_id=e.id) AS versions, "
                 "(SELECT f.resolution FROM media_files f WHERE f.episode_id=e.id "
                 "  ORDER BY f.size_bytes DESC LIMIT 1) AS resolution "
-                f"FROM episodes e{join} WHERE e.show_id=? "
-                "ORDER BY e.season_number, e.episode_number", (show_id,)).fetchall()
+                f"FROM episodes e{join} WHERE e.show_id IN ({marks}) "  # noqa: S608 - placeholders only
+                "ORDER BY e.season_number, e.episode_number", tuple(ids)).fetchall()
         finally:
             conn.close()
+
+        # one row per (season, episode): this show's own, unless only another
+        # copy has the file
+        picked: dict = {}
+        for r in rows:
+            key = (r["season_number"], r["episode_number"])
+            cur = picked.get(key)
+            if cur is None:
+                picked[key] = r
+                continue
+            mine_first = cur["show_id"] == show_id
+            if r["has_file"] and not cur["has_file"]:
+                picked[key] = r
+            elif not cur["has_file"] and not r["has_file"] and not mine_first and r["show_id"] == show_id:
+                picked[key] = r
+        eps = sorted(picked.values(), key=lambda r: (r["season_number"], r["episode_number"]))
 
         by_season: dict = {}
         for e in eps:

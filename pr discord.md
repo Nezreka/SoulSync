@@ -22,6 +22,6 @@
 
 **Player app 0.7.6.** Radio, Sonic Adventure, an equalizer, smart filters and chapters.
 
-**Fixes.** #2387 to #2451: EPs keep their album (#2451, thanks @mvanhorn), season packs import (#2450), whole Tidal albums (#2443), the lossless check (#2444) and Docker pairing ports. Thanks @fuzzcrash, @Beehtrix and @SeadogsBooty.
+**Fixes.** #2387 to #2453: EPs keep their album (#2451, thanks @mvanhorn), season packs import (#2450), Update yt-dlp on uv installs (#2452), torrent clients with no saved type (#2453), player episode wishes with posters, a Top 10 weighed by votes, app playlist covers, whole Tidal albums (#2443), the lossless check (#2444) and Docker pairing ports. Thanks @fuzzcrash, @Beehtrix and @SeadogsBooty.
 
 Full notes on GitHub.

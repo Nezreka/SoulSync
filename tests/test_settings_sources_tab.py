@@ -237,7 +237,8 @@ def test_the_client_records_a_warning_state(model):
     assert "warned:" in model
     fn = model.split("async function testConnection(", 1)[1].split("\n  }", 1)[0]
     assert "startsWith" in fn
-    assert "warned: { ...s.warned, [service]:" in fn
+    # kept under the tile's id (torrent tests torrent_client, #2453)
+    assert "warned: { ...s.warned, [id]:" in fn
 
 def test_usenet_has_a_tile(js):
     """It is its own link in the chain and shares the Prowlarr panel with

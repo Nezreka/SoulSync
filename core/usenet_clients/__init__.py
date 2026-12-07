@@ -21,6 +21,7 @@ from core.usenet_clients.nzbget import NZBGetAdapter
 from core.usenet_clients.sabnzbd import SABnzbdAdapter
 
 __all__ = [
+    "default_client_type",
     "UsenetClientAdapter",
     "UsenetStatus",
     "SABnzbdAdapter",
@@ -37,6 +38,23 @@ __all__ = [
 ]
 
 USENET_CLIENT_TYPES = ("sabnzbd", "nzbget")
+
+
+def default_client_type() -> str:
+    """the default client's type, or "" when none is set up.
+
+    the settings dropdown shows sabnzbd when nothing is saved, and a config
+    saved before this key existed never gets the default merged in, so a
+    blank type with a URL means sabnzbd: the test said "pick a usenet client"
+    and nothing was sent to the client (#2453). no URL, no client.
+    """
+    client_type = (config_manager.get("usenet_client.type", "") or "").strip().lower()
+    if client_type:
+        return client_type
+    if (config_manager.get("usenet_client.url", "") or "").strip():
+        return "sabnzbd"
+    return ""
+
 _profile_lock = threading.Lock()
 
 
@@ -72,7 +90,7 @@ def _build_adapter_with_profile(profile: Dict[str, Any]) -> Optional[UsenetClien
 def list_configured_clients(*, include_secrets: bool = False) -> List[Dict[str, Any]]:
     """Return the global default usenet client plus any additional named clients."""
     out: List[Dict[str, Any]] = []
-    default_type = (config_manager.get("usenet_client.type", "") or "").strip().lower()
+    default_type = default_client_type()
     if default_type:
         custom_name = (config_manager.get("usenet_client.name", "") or "").strip()
         completed_path = (
@@ -231,7 +249,7 @@ def adapter_for_type(client_type: str) -> Optional[UsenetClientAdapter]:
 
 def get_active_adapter() -> Optional[UsenetClientAdapter]:
     """Return an adapter for whichever usenet client the user has selected as global default."""
-    client_type = (config_manager.get("usenet_client.type", "") or "").strip().lower()
+    client_type = default_client_type()
     if not client_type:
         return None
     return adapter_for_type(client_type)

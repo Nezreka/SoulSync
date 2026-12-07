@@ -335,6 +335,43 @@ def test_the_endpoint_prefers_the_cache_when_the_worker_has_run(db):
     assert out['totals']['plays'] == 999
 
 
+def test_a_cache_from_before_the_overhaul_is_rebuilt_once(db):
+    """a year cached by the old worker has no sprint, decades or clock, so the
+    new story would open half empty for up to 30 minutes after an upgrade.
+    read it live instead"""
+    import json
+
+    from core.stats import queries
+
+    conn = db._get_connection()
+    conn.execute("INSERT OR REPLACE INTO metadata (key, value) VALUES ('stats_cache_year', ?)",
+                 (json.dumps({'has_data': True, 'totals': {'plays': 999}, 'top_artists': []}),))
+    conn.commit(); conn.close()
+    _play(db, datetime(2026, 3, 1, 10, 0), artist='Upgraded')
+
+    out = queries.get_year_in_listening(db, lambda url: url)
+
+    assert out['cached'] is False
+    assert out['top_artists'][0]['name'] == 'Upgraded'
+
+
+def test_a_cache_from_after_the_overhaul_is_used(db):
+    import json
+
+    from core.stats import queries
+
+    conn = db._get_connection()
+    conn.execute("INSERT OR REPLACE INTO metadata (key, value) VALUES ('stats_cache_year', ?)",
+                 (json.dumps({'has_data': True, 'totals': {'plays': 999}, 'top_artists': [],
+                              'artist_sprint': []}),))
+    conn.commit(); conn.close()
+
+    out = queries.get_year_in_listening(db, lambda url: url)
+
+    assert out['cached'] is True
+    assert out['totals']['plays'] == 999
+
+
 def test_a_corrupt_cache_falls_back_instead_of_raising(db):
     """Half-written JSON in the KV must degrade to a live read, not take the
     whole surface down."""

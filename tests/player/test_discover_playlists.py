@@ -379,3 +379,18 @@ def test_a_profile_without_discover_sees_none(client, mdb):
         g.perms = {"music.access": True, "music.discover": False}
     assert client.get("/api/player/discover-playlists").status_code == 403
     assert client.get("/api/player/discover-playlists/flow").status_code == 403
+
+
+def test_a_profile_that_hides_explicit_gets_no_explicit_covers(mdb, lib, monkeypatch):
+    """Dec 6: the kids' mixes showed parental advisory covers. the songs were
+    already hidden; the pictures now come from the songs that aren't"""
+    _no_generators(monkeypatch)
+    _daily(mdb, [{"key": "daily_mix_1", "name": "Daily Mix 1", "tracks": [
+        _owned("Nobody", "Mitski", lib2=lib["Nobody"], cover="http://x/explicit.jpg"),
+        _owned("Geyser", "Mitski", lib2=lib["Geyser"], cover="http://x/clean.jpg"),
+    ]}])
+    def tiles(hide):
+        cards = [p for s in D.list_for(mdb, 1, hide_explicit=hide) for p in s["playlists"]]
+        return next(c["cover_tiles"] for c in cards if c["key"] == "daily-1")
+    assert "http://x/explicit.jpg" in tiles(False)
+    assert tiles(True) == ["http://x/clean.jpg"]

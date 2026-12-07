@@ -38,7 +38,9 @@ _PRUNE_INTERVAL_S = 3600.0
 _MIN_EXTERNAL_QUERY_LEN = 2
 _DEFAULT_SEARCH_TIMEOUT_S = 4.0
 _STREAM_CACHE_TTL_S = 20 * 60.0
+_MISS_CACHE_TTL_S = 5 * 60.0
 _STREAM_CACHE_MAX = 256
+_MAX_AVAILABLE_WAIT_S = 15.0
 
 _PROVIDER_PREFIX = {
     "spotify": "sp",
@@ -73,7 +75,36 @@ _ensured_dbs: Set[str] = set()
 _last_prune_ts = 0.0
 
 _stream_cache_lock = threading.Lock()
-_stream_cache: Dict[int, Tuple[float, "ResolvedOtfStream"]] = {}
+_stream_cache: Dict[int, Tuple[float, Optional["ResolvedOtfStream"]]] = {}
+
+
+def _cache_get(otf_id: int, now: float) -> Tuple[bool, Optional["ResolvedOtfStream"]]:
+    with _stream_cache_lock:
+        hit = _stream_cache.get(otf_id)
+        if not hit:
+            return False, None
+        ts, val = hit
+        ttl = _STREAM_CACHE_TTL_S if val is not None else _MISS_CACHE_TTL_S
+        if now - ts < ttl:
+            return True, val
+        return False, None
+
+
+def _cache_put(otf_id: int, value: Optional["ResolvedOtfStream"], now: float) -> None:
+    with _stream_cache_lock:
+        if len(_stream_cache) >= _STREAM_CACHE_MAX:
+            expired = [
+                k for k, (ts, v) in _stream_cache.items()
+                if now - ts >= (_STREAM_CACHE_TTL_S if v is not None else _MISS_CACHE_TTL_S)
+            ]
+            for k in expired:
+                _stream_cache.pop(k, None)
+            if len(_stream_cache) >= _STREAM_CACHE_MAX:
+                oldest = min(_stream_cache.items(), key=lambda kv: kv[1][0])[0]
+                _stream_cache.pop(oldest, None)
+        _stream_cache[otf_id] = (now, value)
+
+
 _search_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="otf-search")
 
 
@@ -86,6 +117,7 @@ class ResolvedOtfStream:
     file_size: int = 0
     bitrate: int = 128
     video_url: str = ""
+    available_at: float = 0.0
 
 
 def clamp_ttl_days(value: Any) -> int:
@@ -131,6 +163,7 @@ def ensure_table(cursor) -> None:
             play_count INTEGER NOT NULL DEFAULT 0,
             promoted INTEGER NOT NULL DEFAULT 0,
             last_played_at REAL,
+            last_play_source TEXT,
             created_at REAL NOT NULL
         )
     """)
@@ -139,6 +172,8 @@ def ensure_table(cursor) -> None:
         cursor.execute("ALTER TABLE subsonic_otf_tracks ADD COLUMN provider TEXT")
     if "provider_id" not in cols:
         cursor.execute("ALTER TABLE subsonic_otf_tracks ADD COLUMN provider_id TEXT")
+    if "last_play_source" not in cols:
+        cursor.execute("ALTER TABLE subsonic_otf_tracks ADD COLUMN last_play_source TEXT")
     cursor.execute(
         "CREATE INDEX IF NOT EXISTS idx_subsonic_otf_promoted_time "
         "ON subsonic_otf_tracks (promoted, last_played_at, created_at)"
@@ -386,10 +421,13 @@ def default_cache_dir(db) -> str:
 def _video_for(row: Dict[str, Any], ydl_factory) -> Optional[str]:
     """the youtube video for this song: the one the fast start already
     checked and chose, or the same checked search (#2434) when it hasn't run"""
-    with _stream_cache_lock:
-        hit = _stream_cache.get(int(row["id"]))
-    if hit and getattr(hit[1], "video_url", ""):
-        return hit[1].video_url
+    otf_id = int(row["id"])
+    hit, cached = _cache_get(otf_id, time.monotonic())
+    if hit:
+        if cached is None:
+            return None
+        if getattr(cached, "video_url", ""):
+            return cached.video_url
     title, artist = str(row.get("title") or "").strip(), str(row.get("artist") or "").strip()
     query = f"{artist} - {title}".strip(" -")
     if not query:
@@ -401,6 +439,7 @@ def _video_for(row: Dict[str, Any], ydl_factory) -> Optional[str]:
     entries = [e for e in ((found or {}).get("entries") or [found]) if isinstance(e, dict)]
     best = _best_candidate(entries, title, artist, int(row.get("duration_ms") or 0))
     if best is None:
+        _cache_put(otf_id, None, time.monotonic())
         return None
     return best.get("webpage_url") or best.get("url") or (
         f"https://www.youtube.com/watch?v={best['id']}" if best.get("id") else None)
@@ -445,7 +484,10 @@ def _default_downloader(row: Dict[str, Any], cache_dir: str, *, ydl_factory=None
         shutil.rmtree(stage_dir, ignore_errors=True)
 
 
-_ODD_TAKES = ("live", "cover", "karaoke", "remix", "slowed", "sped up", "reverb", "8d", "instrumental", "nightcore")
+_ODD_TAKES = (
+    "live", "cover", "karaoke", "remix", "slowed", "sped up",
+    "reverb", "8d", "instrumental", "nightcore", "english",
+)
 
 
 def _fold(text: Any) -> str:
@@ -458,11 +500,19 @@ def _words(text: str) -> set:
     return set(text.split())
 
 
-def _best_candidate(entries, title: str, artist: str, duration_ms: int) -> Optional[Dict[str, Any]]:
+def _best_candidate(
+    entries,
+    title: str,
+    artist: str,
+    duration_ms: int,
+    *,
+    strict_artist: bool = True,
+) -> Optional[Dict[str, Any]]:
     """the search result that is this song, or None (#2434): its title holds
     the song's, the artist is in its title or channel, its length is within
-    15s or 10% when both are known, and it isn't a live take, cover, remix or
-    sped-up version unless the song itself says so"""
+    15s or 10% when both are known, and it isn't a live take, cover, remix,
+    sped-up or english version unless the song itself says so"""
+    entries = list(entries)
     want_t = _fold(title)
     # a collab's credit ("Daft Punk, Pharrell Williams") matches on any of its
     # names: a Topic upload carries only the first (#2437)
@@ -474,7 +524,10 @@ def _best_candidate(entries, title: str, artist: str, duration_ms: int) -> Optio
         if want_t and want_t not in got_t:
             continue
         if names and not any(n in where for n in names):
-            continue
+            exact_length = bool(duration_ms and e.get("duration")) and \
+                abs(float(e["duration"]) - duration_ms / 1000.0) <= 2.0
+            if strict_artist or not exact_length:
+                continue
         # whole words only: "live" isn't in "oliver", "cover" isn't in "discovery"
         title_words, want_words = _words(got_t), _words(want_t)
         if any(w in title_words and w not in want_words for w in _ODD_TAKES if " " not in w) \
@@ -493,7 +546,27 @@ def _best_candidate(entries, title: str, artist: str, duration_ms: int) -> Optio
             score += 0.5            # youtube music's own upload of the track
         if score > best_score:
             best, best_score = e, score
+    if best is None and strict_artist and names and want_t:
+        # the artist written another way (e.g. 柊マグネタイト / Hiiragi Magnetite):
+        # the title and a length within 2 s still pin the song down
+        return _best_candidate(entries, title, artist, duration_ms, strict_artist=False)
     return best
+
+
+def _parse_available_at(*sources: Dict[str, Any]) -> float:
+    for src in sources:
+        if not isinstance(src, dict):
+            continue
+        raw = src.get("available_at")
+        if raw is None:
+            continue
+        try:
+            val = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if val > 0:
+            return val
+    return 0.0
 
 
 def _pick_audio_stream(info: Dict[str, Any]) -> Optional[ResolvedOtfStream]:
@@ -541,6 +614,7 @@ def _pick_audio_stream(info: Dict[str, Any]) -> Optional[ResolvedOtfStream]:
             file_size=max(0, size),
             bitrate=max(32, abr),
             video_url=str(info.get("webpage_url") or ""),
+            available_at=_parse_available_at(best, info),
         )
 
     direct_url = info.get("url")
@@ -556,6 +630,7 @@ def _pick_audio_stream(info: Dict[str, Any]) -> Optional[ResolvedOtfStream]:
             file_size=int(info.get("filesize") or info.get("filesize_approx") or 0),
             bitrate=max(32, int(round(float(info.get("abr") or 128)))),
             video_url=str(info.get("webpage_url") or ""),
+            available_at=_parse_available_at(info),
         )
     return None
 
@@ -572,11 +647,9 @@ def resolve_stream(
     respond immediately without re-running yt-dlp.
     """
     otf_id = int(row["id"])
-    now = time.monotonic()
-    with _stream_cache_lock:
-        hit = _stream_cache.get(otf_id)
-        if hit and now - hit[0] < _STREAM_CACHE_TTL_S:
-            return hit[1]
+    hit, cached = _cache_get(otf_id, time.monotonic())
+    if hit:
+        return cached
 
     title = str(row.get("title") or "").strip()
     artist = str(row.get("artist") or "").strip()
@@ -596,6 +669,8 @@ def resolve_stream(
         logger.debug("yt_dlp not installed; cannot resolve direct OTF stream")
         return None
 
+    # Let yt-dlp choose working YouTube clients on its own instead of forcing
+    # ios/android/web, which can return storyboards only under SABR (#2457).
     opts: Dict[str, Any] = {
         "quiet": True,
         "no_warnings": True,
@@ -603,14 +678,12 @@ def resolve_stream(
         "skip_download": True,
         "format": "bestaudio[protocol^=http]/bestaudio/best",
         "socket_timeout": 12,
-        "extractor_args": {"youtube": {"player_client": ["ios", "android", "web"]}},
     }
     with _lock_for(otf_id):
         now = time.monotonic()
-        with _stream_cache_lock:
-            hit = _stream_cache.get(otf_id)
-            if hit and now - hit[0] < _STREAM_CACHE_TTL_S:
-                return hit[1]
+        hit, cached = _cache_get(otf_id, now)
+        if hit:
+            return cached
 
         # the first hit used to play unchecked: a music video with an intro, a
         # live take, a cover or another song (#2434). a few results are scored
@@ -623,6 +696,7 @@ def resolve_stream(
             best = _best_candidate(entries, title, artist, int(row.get("duration_ms") or 0))
             if best is None:
                 logger.debug("OTF fast start: no result close enough for otf-%s (%s)", otf_id, query)
+                _cache_put(otf_id, None, now)
                 return None
             info = best
             if not best.get("formats"):
@@ -640,15 +714,20 @@ def resolve_stream(
         if resolved is None:
             return None
 
-        with _stream_cache_lock:
-            if len(_stream_cache) >= _STREAM_CACHE_MAX:
-                expired = [k for k, (ts, _) in _stream_cache.items() if now - ts >= _STREAM_CACHE_TTL_S]
-                for k in expired:
-                    _stream_cache.pop(k, None)
-                if len(_stream_cache) >= _STREAM_CACHE_MAX:
-                    oldest = min(_stream_cache.items(), key=lambda kv: kv[1][0])[0]
-                    _stream_cache.pop(oldest, None)
-            _stream_cache[otf_id] = (now, resolved)
+        # Honor yt-dlp's site-required availability delay (e.g. YouTube n-sig
+        # / client cooldown) before serving the resolved stream URL (#2457).
+        if resolved.available_at > 0:
+            wait = min(max(0.0, float(resolved.available_at) - time.time()), _MAX_AVAILABLE_WAIT_S)
+            if wait > 0:
+                logger.debug(
+                    "OTF fast start waiting %.2fs for site-required availability on otf-%s",
+                    wait,
+                    otf_id,
+                )
+                time.sleep(wait)
+
+        now = time.monotonic()
+        _cache_put(otf_id, resolved, now)
 
         # Update row metadata (suffix, bitrate, size) only if not yet cached on disk
         try:
@@ -744,27 +823,73 @@ def fetch_audio(
         return path
 
 
-def record_play(db, otf_id: int, *, same_listen_ok: bool = False) -> Optional[Dict[str, Any]]:
-    """count a play. ``same_listen_ok``: the scrobble at a listen's end. the
-    stream start already counted that listen when it came within one song
-    length (plus a minute) of it, so it isn't counted twice: two counts are
-    what sends a song to the wishlist (#2433). a replay after it ended counts"""
+def record_play(
+    db,
+    otf_id: int,
+    *,
+    same_listen_ok: bool = False,
+    source: str = "stream",
+    stream_dedup_s: float = 30.0,
+) -> Optional[Dict[str, Any]]:
+    """count a play.
+
+    ``source='stream'``: a stream start. rapid duplicate stream starts for the
+    same song (preloads / player retries within ``stream_dedup_s``) count once
+    so a preloaded track is never wished without being heard (#2460).
+
+    ``source='scrobble'``: a completed listen reported by the app. if this
+    song's previous count came from a stream start, settle that listen to
+    ``scrobble`` without incrementing again so a preloaded track or the app's
+    first scrobble is not double-counted (#2433, #2460). subsequent scrobbles
+    always count as replays.
+
+    ``same_listen_ok``: legacy flag kept for direct callers that pass no
+    ``source``; suppresses a duplicate within one song length plus a minute.
+    """
     now = time.time()
+    src = "scrobble" if source == "scrobble" else "stream"
     with _conn(db) as conn:
         ensure_table(conn.cursor())
-        if same_listen_ok:
-            cur = conn.execute(
-                "SELECT last_played_at, duration_ms FROM subsonic_otf_tracks WHERE id = ?",
-                (int(otf_id),)).fetchone()
-            if cur and cur["last_played_at"]:
+        cur = conn.execute(
+            "SELECT last_played_at, last_play_source, duration_ms "
+            "FROM subsonic_otf_tracks WHERE id = ?",
+            (int(otf_id),),
+        ).fetchone()
+        if not cur:
+            return None
+        last_at = cur["last_played_at"]
+        last_src = cur["last_play_source"]
+        if src == "scrobble":
+            if last_src == "stream":
+                conn.execute(
+                    "UPDATE subsonic_otf_tracks "
+                    "SET last_play_source = 'scrobble', last_played_at = ? WHERE id = ?",
+                    (now, int(otf_id)),
+                )
+                conn.commit()
+                row = conn.execute(
+                    "SELECT * FROM subsonic_otf_tracks WHERE id = ?", (int(otf_id),)
+                ).fetchone()
+                return dict(row) if row else None
+        elif same_listen_ok:
+            if last_at:
                 window = max(int(cur["duration_ms"] or 0) / 1000.0, 120.0) + 60.0
-                if now - float(cur["last_played_at"]) <= window:
-                    row = conn.execute("SELECT * FROM subsonic_otf_tracks WHERE id = ?",
-                                       (int(otf_id),)).fetchone()
+                if now - float(last_at) <= window:
+                    row = conn.execute(
+                        "SELECT * FROM subsonic_otf_tracks WHERE id = ?", (int(otf_id),)
+                    ).fetchone()
                     return dict(row) if row else None
+        elif last_at and last_src == "stream" and (now - float(last_at)) <= float(stream_dedup_s):
+            row = conn.execute(
+                "SELECT * FROM subsonic_otf_tracks WHERE id = ?", (int(otf_id),)
+            ).fetchone()
+            return dict(row) if row else None
+
         conn.execute(
-            "UPDATE subsonic_otf_tracks SET play_count = play_count + 1, last_played_at = ? WHERE id = ?",
-            (now, int(otf_id)),
+            "UPDATE subsonic_otf_tracks "
+            "SET play_count = play_count + 1, last_played_at = ?, last_play_source = ? "
+            "WHERE id = ?",
+            (now, src, int(otf_id)),
         )
         conn.commit()
         row = conn.execute(

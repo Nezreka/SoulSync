@@ -173,6 +173,18 @@ from core.wishlist.state import (
 )
 from core.imports.album_naming import resolve_album_group as _resolve_album_group
 from core.imports.paths import artist_letter as _shared_artist_letter
+from core.imports.paths import (
+    apply_artist_facts,
+    apply_content_rating,
+    colon_replacement_mode,
+    illegal_character_replacement_mode,
+    lidarr_clean_value,
+    replace_lidarr_characters,
+    substitute_lookalikes,
+    title_the,
+    unicode_substitution_enabled,
+)
+from core.text.colons import replace_colons
 from core.imports.collab_artist import collab_primary
 from core.library2.artist_lookup import credit_knowledge
 from core.imports.album import build_album_import_match_payload
@@ -5575,6 +5587,10 @@ def test_connection_endpoint():
         service = active_server # use the actual server name for the test
 
     success, message = run_service_test(service, test_config)
+    if not success:
+        # the reason only reached the browser, so a failed test left nothing
+        # in the log to go on (#2453)
+        logger.warning(f"Connection test for {service} failed: {message}")
 
     # Update status cache immediately when test succeeds to reflect current state
     import time
@@ -5812,6 +5828,10 @@ def test_dashboard_connection_endpoint():
         service = active_server # use the actual server name for the test
 
     success, message = run_service_test(service, test_config)
+    if not success:
+        # the reason only reached the browser, so a failed test left nothing
+        # in the log to go on (#2453)
+        logger.warning(f"Connection test for {service} failed: {message}")
 
     # Update status cache immediately when test succeeds to reflect current state
     import time
@@ -12334,9 +12354,17 @@ def redownload_search_sources(track_id):
         # album bundle off the batch); this one reads it off the library row,
         # because the UI sends only metadata and this path deletes the file it
         # replaces. An explicit choice from the caller still wins.
+        from core.library.redownload import resolve_track_id as _resolve_redownload_track_id
         from core.quality.selection import profile_id_for_library_track
+        from contextlib import closing as _closing
+        resolved_track_id = track_id
+        try:
+            with _closing(get_database()._get_connection()) as _rc:
+                resolved_track_id = _resolve_redownload_track_id(_rc, track_id)
+        except Exception as _resolve_err:  # noqa: BLE001 - unknown track falls back to global default profile
+            logger.debug("redownload: track %s not resolved, default profile: %s", track_id, _resolve_err)
         quality_profile_id = profile_id_for_library_track(
-            get_database(), track_id,
+            get_database(), resolved_track_id,
             explicit=parse_strict_int(data.get('quality_profile_id')),
         )
 
@@ -12735,7 +12763,7 @@ _AUDIO_MIME_TYPES = {
 }
 
 
-def _proxy_stream_url_with_range(stream_url, extra_headers=None):
+def _proxy_stream_url_with_range(stream_url, extra_headers=None, on_error=None):
     """Proxy a stream URL to the client, forwarding Range and optional upstream
     headers (needed for YouTube audio CDNs and bridged media servers) without
     buffering the whole file."""
@@ -12773,13 +12801,33 @@ def _proxy_stream_url_with_range(stream_url, extra_headers=None):
         upstream.close()
         return Response(b'', status=upstream.status_code, headers=passthrough)
 
+    raw_len = str(passthrough.get('Content-Length') or '').strip()
+    expected_len = int(raw_len) if raw_len.isdigit() and int(raw_len) > 0 else 0
+
     def _gen():
+        sent = 0
+        failed = False
+        finished = False
         try:
             for chunk in upstream.iter_content(chunk_size=64 * 1024):
                 if chunk:
+                    sent += len(chunk)
                     yield chunk
+            finished = True
+        except Exception as e:
+            failed = True
+            logger.warning("Stream proxy interrupted after %d bytes: %s", sent, e)
+            raise
         finally:
             upstream.close()
+            if not failed and finished and expected_len and sent < expected_len:
+                failed = True
+                logger.warning("Stream proxy ended early (%d/%d bytes)", sent, expected_len)
+            if failed and callable(on_error):
+                try:
+                    on_error()
+                except Exception:
+                    logger.debug("Stream proxy on_error callback failed", exc_info=True)
 
     return Response(_gen(), status=upstream.status_code, headers=passthrough)
 
@@ -13995,7 +14043,12 @@ def _read_staging_file_metadata(full_path: str, filename: str) -> dict:
 def _sanitize_filename(filename: str) -> str:
     """Sanitize filename for file system compatibility."""
     import re
-    from core.imports.paths import substitute_lookalikes, unicode_substitution_enabled
+    # the opt-in modes go first, same order as core.imports.paths
+    colon = colon_replacement_mode()
+    if colon != 'underscore':
+        filename = replace_colons(filename, colon)
+    if illegal_character_replacement_mode() == 'lidarr':
+        filename = replace_lidarr_characters(filename)
     if unicode_substitution_enabled():
         filename = substitute_lookalikes(re.sub(r'\s+', ' ', filename).strip())
     sanitized = re.sub(r'[<>:"/\\|?*]', '_', filename)
@@ -14024,10 +14077,11 @@ def _sanitize_context_values(context: dict) -> dict:
     Returns:
         New dictionary with sanitized string values
     """
+    clean = lidarr_clean_value if illegal_character_replacement_mode() == 'lidarr' else _sanitize_filename
     sanitized = {}
     for key, value in context.items():
         if isinstance(value, str) and value:
-            sanitized[key] = _sanitize_filename(value)
+            sanitized[key] = clean(value)
         else:
             sanitized[key] = value
     return sanitized
@@ -15161,10 +15215,11 @@ def _apply_path_template(template: str, context: dict) -> str:
     # Sanitize context values BEFORE template substitution
     # This prevents '/' in metadata from creating unintended path components
     clean_context = _sanitize_context_values(context)
+    # a name resolved below is a template value too, cleaned the same way
+    clean_value = lidarr_clean_value if illegal_character_replacement_mode() == 'lidarr' else _sanitize_filename
 
     # #1860: shared with core.imports.paths, so the M3U folder never keeps a
     # literal $explicit
-    from core.imports.paths import apply_content_rating
     result = apply_content_rating(template, context.get('explicit'), context.get('album_explicit'))
     template = result
 
@@ -15175,6 +15230,9 @@ def _apply_path_template(template: str, context: dict) -> str:
     # an empty name is no name, same as core/imports/paths.py (#2023)
     artist_value = clean_context.get('artist') or 'Unknown Artist'
     album_artist_value = clean_context.get('albumartist') or artist_value
+    # the same name unsanitized: the collab match reads it, and
+    # $albumartistthe moves its article first
+    album_artist_raw = str(context.get('albumartist') or context.get('artist') or 'Unknown Artist')
     # Collaborative album artist handling: "first" uses only the primary artist for folder names
     collab_mode = config_manager.get('file_organization.collab_artist_mode', 'first')
     if collab_mode == 'first' and album_artist_value:
@@ -15184,13 +15242,13 @@ def _apply_path_template(template: str, context: dict) -> str:
         artists_list = context.get('_artists_list')
         # same rule as core/imports/paths.py: a lone listed name counts when
         # the album artist is that name plus collaborators
-        _raw_album_artist = str(context.get('albumartist') or context.get('artist') or album_artist_value)
         primary = collab_primary(
-            _raw_album_artist, artists_list, context.get('_track_artists_list'),
+            album_artist_raw, artists_list, context.get('_track_artists_list'),
             known_names=context.get('_collab_known_names') or (), **credit_knowledge())
         if primary:
             # raw list name: sanitize like every other value (#1954)
-            album_artist_value = _sanitize_filename(primary)
+            album_artist_raw = primary
+            album_artist_value = clean_value(album_artist_raw)
         elif artists_list and len(artists_list) == 1:
             # Single artist string — could be a combined name from iTunes
             # Resolve via artistId if available (safe: "Simon & Garfunkel" ID → "Simon & Garfunkel")
@@ -15199,7 +15257,8 @@ def _apply_path_template(template: str, context: dict) -> str:
                 try:
                     resolved = _get_itunes_client().resolve_primary_artist(itunes_artist_id)
                     if resolved and resolved != album_artist_value:
-                        album_artist_value = _sanitize_filename(resolved)
+                        album_artist_raw = resolved
+                        album_artist_value = clean_value(album_artist_raw)
                 except Exception as e:
                     logger.debug("itunes primary artist resolve failed: %s", e)
     # $cdnum — smart CD label for multi-disc filenames. Produces "CD01" /
@@ -15213,6 +15272,13 @@ def _apply_path_template(template: str, context: dict) -> str:
     from core.imports.compilation import is_various_artists_name
 
     album_artist_letter_value = _shared_artist_letter(album_artist_value)
+    # lidarr's order: the article moves on the raw name, then it's cleaned.
+    # only worked out for a template that asks for it
+    uses_the = 'albumartistthe' in template
+    if uses_the:
+        _album_artist_the = title_the(album_artist_raw)
+        album_artist_the_value = clean_value(_album_artist_the)
+        album_artist_the_letter_value = _shared_artist_letter(_album_artist_the, lidarr=True)
     has_albumartist_in_template = bool(re.search(r"\$(?:\{albumartist\}|albumartist(?![a-zA-Z0-9_]))", template))
     has_artist_in_template = bool(re.search(r"\$(?:\{artist\}|artist(?![a-zA-Z0-9_]))", template))
 
@@ -15227,7 +15293,6 @@ def _apply_path_template(template: str, context: dict) -> str:
     artist_letter_value = _shared_artist_letter(letter_artist_name)
 
     # #1859: shared with core.imports.paths, before $albumartist eats the prefix
-    from core.imports.paths import apply_artist_facts
     result = apply_artist_facts(result, album_artist_value, context.get('artist'), context)
 
     # Support ${var} delimited syntax (e.g. ${albumtype}s → Albums)
@@ -15235,6 +15300,8 @@ def _apply_path_template(template: str, context: dict) -> str:
     _bracket_map = {
         'albumartist': album_artist_value,
         'albumartistletter': album_artist_letter_value,
+        **({'albumartistthe': album_artist_the_value,
+            'albumartisttheletter': album_artist_the_letter_value} if uses_the else {}),
         'albumtype': clean_context.get('albumtype', 'Album'),
         'atypes': clean_context.get('atypes', ''),
         'playlist': clean_context.get('playlist_name', ''),
@@ -15256,7 +15323,11 @@ def _apply_path_template(template: str, context: dict) -> str:
         result = result.replace('${' + var_name + '}', val)
 
     result = result.replace('$disambiguation', clean_context.get('disambiguation', ''))
-    # Longest prefix first: $albumartistletter before $albumartist
+    # Longest prefix first: $albumartisttheletter, $albumartistthe and
+    # $albumartistletter before $albumartist
+    if uses_the:
+        result = result.replace('$albumartisttheletter', album_artist_the_letter_value)
+        result = result.replace('$albumartistthe', album_artist_the_value)
     result = result.replace('$albumartistletter', album_artist_letter_value)
     result = result.replace('$albumartist', album_artist_value)
     result = result.replace('$albumtype', clean_context.get('albumtype', 'Album'))
@@ -15818,6 +15889,40 @@ def check_for_update():
     number + severity; the commit-SHA comparison stays as the fallback
     signal when no release info is available."""
     return jsonify(_update_check_payload())
+
+
+# the other soulsync projects the support sheet offers: their newest release
+# and its files, looked up at most once an hour (github's anonymous limit is
+# 60 an hour, shared with the update check)
+_PROJECT_REPOS = {
+    'player': ("Nezreka/soulsync-mobile-app", ('.apk',)),
+    'companion': ("Nezreka/soulsync-extension", ('-chrome.zip', '-firefox.zip')),
+}
+_projects_cache = {'at': 0.0, 'data': None}
+
+
+@app.route('/api/support/projects', methods=['GET'])
+@signed_in
+def support_projects():
+    """newest release of the player app and the browser companion, for the
+    support sheet's download buttons. a project github can't answer for is
+    null: the sheet falls back to its releases page"""
+    import time as _time
+    now = _time.time()
+    cached = _projects_cache['data']
+    if cached is None or now - _projects_cache['at'] >= _UPDATE_CHECK_INTERVAL:
+        from core.update_check import fetch_releases, latest_download
+        data = {}
+        for key, (repo, suffixes) in _PROJECT_REPOS.items():
+            try:
+                data[key] = latest_download(fetch_releases(repo, timeout=8, limit=5), suffixes)
+            except Exception as e:  # noqa: BLE001 - offline or rate limited
+                logger.debug("project release check failed for %s: %s", repo, e)
+                data[key] = (cached or {}).get(key)
+        _projects_cache['data'] = data
+        _projects_cache['at'] = now
+        cached = data
+    return jsonify(cached)
 
 
 def _update_check_payload():

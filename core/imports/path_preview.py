@@ -4,8 +4,9 @@ the settings page sends the templates and toggles as they stand in the form.
 each one renders through the same code a real import, music video or sample
 chop uses, against a made-up release, so the preview can't drift from what
 lands on disk. the release changes with the scenario: a plain album, an
-explicit one, disc 2 of a two-disc set, or an artist that shares its name
-with another one in the library. nothing here reads the library or saves.
+explicit one, disc 2 of a two-disc set, an artist that shares its name
+with another one in the library, or names full of characters a file system
+forbids. nothing here reads the library or saves.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ from utils.logging_config import get_logger
 
 logger = get_logger("imports.path_preview")
 
-SCENARIOS = ("standard", "explicit", "multidisc", "samename")
+SCENARIOS = ("standard", "explicit", "multidisc", "samename", "symbols")
 
 # the toggles in the form that change how a path renders
 _SETTING_KEYS = (
@@ -34,6 +35,8 @@ _SETTING_KEYS = (
     "collab_artist_mode",
     "artistletter_symbol_fallback",
     "unicode_substitution",
+    "colon_replacement",
+    "illegal_character_replacement",
     "disc_label",
 )
 
@@ -68,6 +71,14 @@ _RELEASES: Dict[str, Dict[str, Any]] = {
         "facts": {"disambiguation": "US grunge band", "country": "US",
                   "genre": "Grunge", "clash": True},
         "single": "Love Buzz", "single_year": "1988",
+    },
+    "symbols": {
+        "artist": "AC/DC", "album": "Live: Are You Ready?", "year": "1992",
+        "title": "T.N.T.", "track_number": 7, "label": "Atco",
+        "explicit": False, "disc_number": 1, "total_discs": 1, "disambiguation": "",
+        "facts": {"disambiguation": "Australian hard rock band", "country": "AU",
+                  "genre": "Hard Rock", "clash": False},
+        "single": "Who Made Who?", "single_year": "1986",
     },
 }
 

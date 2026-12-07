@@ -132,7 +132,8 @@ def create_blueprint() -> Blueprint:
     @_json_guard
     def torrent_overview():
         from core.torrent_clients import get_active_adapter
-        client_type = (config_manager.get('torrent_client.type', '') or '').strip().lower()
+        from core.torrent_clients import default_client_type as _torrent_default_type
+        client_type = _torrent_default_type()
         adapter = get_active_adapter()
         if not adapter or not adapter.is_configured():
             return jsonify({"success": True, "configured": False, "type": client_type,
@@ -201,7 +202,8 @@ def create_blueprint() -> Blueprint:
     @_json_guard
     def usenet_overview():
         from core.usenet_clients import get_active_adapter
-        client_type = (config_manager.get('usenet_client.type', '') or '').strip().lower()
+        from core.usenet_clients import default_client_type as _usenet_default_type
+        client_type = _usenet_default_type()
         adapter = get_active_adapter()
         if not adapter or not adapter.is_configured():
             return jsonify({"success": True, "configured": False, "type": client_type,

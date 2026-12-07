@@ -54,6 +54,17 @@ def _accent(v: Any) -> str:
     raise SettingsError(f"expected one of {', '.join(ACCENT_COLORS)}")
 
 
+# the player's canvas, the manager's dark themes (webui/src/platform/theme.ts).
+# no light ones: the player is a dark room by design, every word on it is light
+CANVAS_THEMES = ("dark", "dim", "oled", "nord", "catppuccin", "forest")
+
+
+def _canvas(v: Any) -> str:
+    if isinstance(v, str) and v.strip().lower() in CANVAS_THEMES:
+        return v.strip().lower()
+    raise SettingsError(f"expected one of {', '.join(CANVAS_THEMES)}")
+
+
 def _commercial_era(v: Any) -> str:
     if isinstance(v, str) and v.strip().lower() in COMMERCIAL_ERAS:
         return v.strip().lower()
@@ -151,8 +162,12 @@ SETTINGS: Dict[str, Tuple[Any, Callable[[Any], Any], str]] = {
                            "show the release year beneath movie and TV poster cards"),
     "show_episode_badges": (False, _bool,
                             "show resolution, runtime and rating badges on episode cards"),
+    "show_youtube_titles": (True, _bool,
+                            "show the channel and video title over youtube cards"),
     "accent_color": ("emerald", _accent,
                      "profile accent color for the player across all devices"),
+    "canvas_theme": ("dark", _canvas,
+                     "the player's background: dark, dim, oled, nord, catppuccin or forest"),
     "commercials_enabled": (False, _bool,
                             "play optional retro commercial breaks between Live Guide programs"),
     "commercials_era": ("auto", _commercial_era,

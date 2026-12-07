@@ -482,6 +482,8 @@ export interface PlayerSettings {
   show_tv_episode_count: boolean;
   show_year_on_cards: boolean;
   show_episode_badges?: boolean;
+  /** the channel and video title over youtube cards */
+  show_youtube_titles?: boolean;
   accent_color?: PlayerAccentColor;
   commercials_enabled?: boolean;
   commercials_era?: CommercialEra;
@@ -1535,6 +1537,29 @@ export const requestOptionsQuery = () =>
           .json<{ modes?: { movie?: RequestMode; show?: RequestMode; youtube?: RequestMode } }>()
       ).modes ?? {},
     staleTime: 5 * MINUTE,
+  });
+
+/** where a title you don't own stands for this profile, by the same rule the
+ *  manager's posters and the seerr api use (core/video/title_status.py):
+ *  'available' nothing to ask for, 'mine' you asked, 'on_the_way' it's on the
+ *  wishlist or being fetched, 'others' someone else asked, 'open' ask away */
+export interface TitleStanding {
+  status?: string | null;
+  request?: 'available' | 'mine' | 'on_the_way' | 'others' | 'open';
+}
+
+export const titleStandingQuery = (kind: 'movie' | 'show', tmdbId: number) =>
+  queryOptions({
+    queryKey: ['player', 'title-standing', kind, tmdbId],
+    queryFn: async () => {
+      const res = await apiClient.get(`video/title-status/${kind}/${tmdbId}`, {
+        throwHttpErrors: false,
+      });
+      if (!res.ok) return {} as TitleStanding;
+      return (await res.json()) as TitleStanding;
+    },
+    staleTime: MINUTE,
+    retry: false,
   });
 
 export type RequestResult =

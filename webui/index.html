@@ -3786,83 +3786,126 @@
     </div>
 
     <!-- Support Modal -->
+    <!-- the support sheet: the ask, and everything that goes with soulsync
+         (the player app, metasync, the browser companion), each with what it
+         is, how to get it and where to set it up. versions and download links
+         come from /api/support/projects; the release pages are the fallback -->
     <div class="support-modal-overlay hidden" id="support-modal-overlay" onclick="closeSupportModal()">
-        <div class="support-modal" onclick="event.stopPropagation()">
-            <button class="support-modal-close-btn" onclick="closeSupportModal()">&times;</button>
+        <div class="support-modal" role="dialog" aria-modal="true" aria-labelledby="support-modal-title" onclick="event.stopPropagation()">
+            <button class="support-modal-close-btn" onclick="closeSupportModal()" aria-label="Close">&times;</button>
             <div class="support-modal-logo">
-                <img src="/static/favicon.png" alt="SoulSync" class="support-modal-logo-img">
-                <h2 class="support-modal-title">SoulSync</h2>
+                <img src="/static/favicon.png" alt="" class="support-modal-logo-img">
+                <div class="support-modal-heading">
+                    <h2 class="support-modal-title" id="support-modal-title">SoulSync</h2>
+                    <p class="support-modal-tagline">Free and self-hosted, always. Here's everything that goes with it.</p>
+                </div>
             </div>
-            <p class="support-modal-message">
-                I built this app because I wanted it, not to make money. SoulSync is and always will be free.
-                If it's saved you time or you just want to show some love, any support is genuinely appreciated.
-            </p>
-            <div class="support-modal-links">
-                <a href="https://ko-fi.com/boulderbadgedad" target="_blank" rel="noopener"
-                    class="support-link support-link-kofi">
-                    <svg class="support-link-icon" viewBox="0 0 24 24" fill="currentColor">
-                        <path
-                            d="M23.881 8.948c-.773-4.085-4.859-4.593-4.859-4.593H.723c-.604 0-.679.798-.679.798s-.082 7.324-.022 11.822c.164 2.424 2.586 2.672 2.586 2.672s8.267-.023 11.966-.049c2.438-.426 2.683-2.566 2.658-3.734 4.352.24 7.422-2.831 6.649-6.916zm-11.062 3.511c-1.246 1.453-4.011 3.976-4.011 3.976s-.121.119-.31.023c-.076-.057-.108-.09-.108-.09-.443-.441-3.368-3.049-4.034-3.954-.709-.965-1.041-2.7-.091-3.71.951-1.01 3.005-1.086 4.363.407 0 0 1.565-1.782 3.468-.963 1.904.82 1.832 3.011.723 4.311zm6.173.478c-.928.116-1.682.028-1.682.028V7.284h1.77s1.971.551 1.971 2.638c0 1.913-.985 2.667-2.059 3.015z" />
-                    </svg>
-                    <span>Ko-fi</span>
-                </a>
-                <button class="support-link support-link-btc"
-                    onclick="copyAddress('3JVWrRSkozAQSmw5DXYVxYKsM9bndPTqdS', 'Bitcoin')">
-                    <svg class="support-link-icon" viewBox="0 0 24 24" fill="currentColor">
-                        <path
-                            d="M23.638 14.904c-1.602 6.43-8.113 10.34-14.542 8.736C2.67 22.05-1.244 15.525.362 9.105 1.962 2.67 8.475-1.243 14.9.358c6.43 1.605 10.342 8.115 8.738 14.546zm-6.35-4.613c.24-1.59-.974-2.45-2.64-3.03l.54-2.153-1.315-.33-.525 2.107c-.345-.087-.7-.169-1.053-.25l.53-2.12-1.32-.33-.54 2.16c-.285-.065-.565-.13-.84-.2l-1.815-.45-.35 1.407s.975.225.955.238c.535.136.63.494.615.78l-.617 2.48c.037.01.085.025.138.047l-.14-.036-.865 3.47c-.067.165-.235.413-.615.32.015.02-.96-.24-.96-.24l-.655 1.515 1.71.426c.32.08.63.163.94.24l-.55 2.19 1.32.33.54-2.17c.36.1.705.19 1.05.273l-.535 2.16 1.32.33.55-2.19c2.24.427 3.93.257 4.64-1.774.57-1.637-.03-2.58-1.217-3.196.854-.193 1.5-.753 1.67-1.907zm-3 4.22c-.404 1.64-3.157.75-4.05.53l.72-2.9c.896.225 3.757.67 3.33 2.37zm.41-4.24c-.37 1.49-2.662.735-3.405.548l.654-2.64c.744.186 3.137.537 2.75 2.084z" />
-                    </svg>
-                    <span>Bitcoin</span>
-                </button>
-                <button class="support-link support-link-eth"
-                    onclick="copyAddress('0xAe2343c88a657436941181D7dD07DE83d29D24eD', 'Ethereum')">
-                    <svg class="support-link-icon" viewBox="0 0 24 24" fill="currentColor">
-                        <path
-                            d="M11.944 17.97L4.58 13.62 11.943 24l7.37-10.38-7.372 4.35h.003zM12.056 0L4.69 12.223l7.365 4.354 7.365-4.35L12.056 0z" />
-                    </svg>
-                    <span>Ethereum</span>
-                </button>
+            <div class="support-tabs" role="tablist" aria-label="SoulSync and its projects">
+                <button class="support-tab" role="tab" id="support-tab-support" aria-controls="support-pane-support" aria-selected="true" data-pane="support" onclick="switchSupportPane('support')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20.5s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.6a4.3 4.3 0 0 1 7.5 2.7c0 5.6-7.5 10.2-7.5 10.2z"/></svg><span>Support</span></button>
+                <button class="support-tab" role="tab" id="support-tab-player" aria-controls="support-pane-player" aria-selected="false" tabindex="-1" data-pane="player" onclick="switchSupportPane('player')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="2.5" width="11" height="19" rx="2.2"/><path d="M10.5 18.5h3"/><path d="M10.6 8.4v5.2l4.2-2.6z"/></svg><span>Player app</span></button>
+                <button class="support-tab" role="tab" id="support-tab-metasync" aria-controls="support-pane-metasync" aria-selected="false" tabindex="-1" data-pane="metasync" onclick="switchSupportPane('metasync')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.2"/><circle cx="5" cy="18" r="2.2"/><circle cx="19" cy="18" r="2.2"/><path d="M10.9 6.9 6.1 16.1M13.1 6.9l4.8 9.2M7.2 18h9.6"/></svg><span>MetaSync</span></button>
+                <button class="support-tab" role="tab" id="support-tab-companion" aria-controls="support-pane-companion" aria-selected="false" tabindex="-1" data-pane="companion" onclick="switchSupportPane('companion')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3.5h3.5v2a1.75 1.75 0 1 0 3.5 0v-2h4.5v6h-2a1.75 1.75 0 1 0 0 3.5h2v7.5H3.5V13h2a1.75 1.75 0 1 0 0-3.5h-2V3.5H9z"/></svg><span>Companion</span></button>
             </div>
-            <div class="support-projects">
-                <div class="support-projects-label">My other projects</div>
-                <a href="https://github.com/Nezreka/soulsync-mobile-app" target="_blank" rel="noopener" class="support-project">
-                    <span class="support-project-icon" aria-hidden="true">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                            <rect x="6.5" y="2.5" width="11" height="19" rx="2.2"/><path d="M10.5 18.5h3"/><path d="M10.6 8.4v5.2l4.2-2.6z"/>
+
+            <section class="support-pane" role="tabpanel" id="support-pane-support" aria-labelledby="support-tab-support" data-pane="support">
+                <p class="support-modal-message">
+                    I built this app because I wanted it, not to make money. SoulSync is and always will be free.
+                    If it's saved you time or you just want to show some love, any support is genuinely appreciated.
+                </p>
+                <div class="support-modal-links">
+                    <a href="https://ko-fi.com/boulderbadgedad" target="_blank" rel="noopener"
+                        class="support-link support-link-kofi">
+                        <svg class="support-link-icon" viewBox="0 0 24 24" fill="currentColor">
+                            <path
+                                d="M23.881 8.948c-.773-4.085-4.859-4.593-4.859-4.593H.723c-.604 0-.679.798-.679.798s-.082 7.324-.022 11.822c.164 2.424 2.586 2.672 2.586 2.672s8.267-.023 11.966-.049c2.438-.426 2.683-2.566 2.658-3.734 4.352.24 7.422-2.831 6.649-6.916zm-11.062 3.511c-1.246 1.453-4.011 3.976-4.011 3.976s-.121.119-.31.023c-.076-.057-.108-.09-.108-.09-.443-.441-3.368-3.049-4.034-3.954-.709-.965-1.041-2.7-.091-3.71.951-1.01 3.005-1.086 4.363.407 0 0 1.565-1.782 3.468-.963 1.904.82 1.832 3.011.723 4.311zm6.173.478c-.928.116-1.682.028-1.682.028V7.284h1.77s1.971.551 1.971 2.638c0 1.913-.985 2.667-2.059 3.015z" />
                         </svg>
-                    </span>
-                    <span class="support-project-text">
-                        <span class="support-project-name">SoulSync Player app</span>
-                        <span class="support-project-desc">Your server's movies, TV, music and more on Android phones, tablets and TV.</span>
-                    </span>
-                    <span class="support-project-go" aria-hidden="true">&#8599;</span>
-                </a>
-                <a href="https://github.com/Nezreka/MetaSync" target="_blank" rel="noopener" class="support-project">
-                    <span class="support-project-icon" aria-hidden="true">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                            <circle cx="12" cy="5" r="2.2"/><circle cx="5" cy="18" r="2.2"/><circle cx="19" cy="18" r="2.2"/>
-                            <path d="M10.9 6.9 6.1 16.1M13.1 6.9l4.8 9.2M7.2 18h9.6"/>
+                        <span>Ko-fi</span>
+                    </a>
+                    <button class="support-link support-link-btc"
+                        onclick="copyAddress('3JVWrRSkozAQSmw5DXYVxYKsM9bndPTqdS', 'Bitcoin')">
+                        <svg class="support-link-icon" viewBox="0 0 24 24" fill="currentColor">
+                            <path
+                                d="M23.638 14.904c-1.602 6.43-8.113 10.34-14.542 8.736C2.67 22.05-1.244 15.525.362 9.105 1.962 2.67 8.475-1.243 14.9.358c6.43 1.605 10.342 8.115 8.738 14.546zm-6.35-4.613c.24-1.59-.974-2.45-2.64-3.03l.54-2.153-1.315-.33-.525 2.107c-.345-.087-.7-.169-1.053-.25l.53-2.12-1.32-.33-.54 2.16c-.285-.065-.565-.13-.84-.2l-1.815-.45-.35 1.407s.975.225.955.238c.535.136.63.494.615.78l-.617 2.48c.037.01.085.025.138.047l-.14-.036-.865 3.47c-.067.165-.235.413-.615.32.015.02-.96-.24-.96-.24l-.655 1.515 1.71.426c.32.08.63.163.94.24l-.55 2.19 1.32.33.54-2.17c.36.1.705.19 1.05.273l-.535 2.16 1.32.33.55-2.19c2.24.427 3.93.257 4.64-1.774.57-1.637-.03-2.58-1.217-3.196.854-.193 1.5-.753 1.67-1.907zm-3 4.22c-.404 1.64-3.157.75-4.05.53l.72-2.9c.896.225 3.757.67 3.33 2.37zm.41-4.24c-.37 1.49-2.662.735-3.405.548l.654-2.64c.744.186 3.137.537 2.75 2.084z" />
                         </svg>
-                    </span>
-                    <span class="support-project-text">
-                        <span class="support-project-name">MetaSync</span>
-                        <span class="support-project-desc">Shared charts from SoulSync installs. Anonymous, opt-in.</span>
-                    </span>
-                    <span class="support-project-go" aria-hidden="true">&#8599;</span>
-                </a>
-                <a href="https://github.com/Nezreka/soulsync-extension" target="_blank" rel="noopener" class="support-project">
-                    <span class="support-project-icon" aria-hidden="true">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                            <path d="M9 3.5h3.5v2a1.75 1.75 0 1 0 3.5 0v-2h4.5v6h-2a1.75 1.75 0 1 0 0 3.5h2v7.5H3.5V13h2a1.75 1.75 0 1 0 0-3.5h-2V3.5H9z"/>
+                        <span>Bitcoin</span>
+                    </button>
+                    <button class="support-link support-link-eth"
+                        onclick="copyAddress('0xAe2343c88a657436941181D7dD07DE83d29D24eD', 'Ethereum')">
+                        <svg class="support-link-icon" viewBox="0 0 24 24" fill="currentColor">
+                            <path
+                                d="M11.944 17.97L4.58 13.62 11.943 24l7.37-10.38-7.372 4.35h.003zM12.056 0L4.69 12.223l7.365 4.354 7.365-4.35L12.056 0z" />
                         </svg>
-                    </span>
-                    <span class="support-project-text">
-                        <span class="support-project-name">SoulSync Companion</span>
-                        <span class="support-project-desc">Your library on Spotify, YouTube, Bandcamp and more. Chrome and Firefox.</span>
-                    </span>
-                    <span class="support-project-go" aria-hidden="true">&#8599;</span>
-                </a>
-            </div>
+                        <span>Ethereum</span>
+                    </button>
+                </div>
+            </section>
+
+            <section class="support-pane" role="tabpanel" id="support-pane-player" aria-labelledby="support-tab-player" data-pane="player" hidden>
+                <div class="support-hero">
+                    <span class="support-project-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="2.5" width="11" height="19" rx="2.2"/><path d="M10.5 18.5h3"/><path d="M10.6 8.4v5.2l4.2-2.6z"/></svg></span>
+                    <div class="support-hero-text">
+                        <h3 class="support-hero-name">SoulSync Player</h3>
+                        <p class="support-hero-version" data-support-version="player">Android</p>
+                    </div>
+                </div>
+                <div class="support-chips"><span class="support-chip">Android phones and tablets</span><span class="support-chip">Android TV and Shield</span></div>
+                <p class="support-detail">Everything on this server in one app: movies, shows, music, podcasts, audiobooks and live TV, as your own profile, picking up where you left off on any screen. It can only play: it never touches settings, downloads or other people.</p>
+                <div class="support-actions">
+                    <a class="support-action support-action-primary" data-support-file="player:.apk" href="https://github.com/Nezreka/soulsync-mobile-app/releases/latest" target="_blank" rel="noopener">Download the app</a>
+                    <a class="support-action" data-support-release="player" href="https://github.com/Nezreka/soulsync-mobile-app/releases" target="_blank" rel="noopener">What's new</a>
+                </div>
+                <ol class="support-steps">
+                    <li><strong>Download it on the phone or TV itself.</strong> On a TV, the free Downloader app can open the release page.</li>
+                    <li><strong>Allow the install.</strong> Android asks once whether your browser or file app may install apps. Say yes.</li>
+                    <li><strong>Pair it.</strong> Open the app, pick this server, and type the code from Settings, Devices. <button class="support-inline-link" onclick="openSupportSetting('/settings?tab=devices')">Open Devices</button></li>
+                </ol>
+                <p class="support-note">A new version installs over the old one. Your sign-in, profile and settings stay.</p>
+            </section>
+
+            <section class="support-pane" role="tabpanel" id="support-pane-metasync" aria-labelledby="support-tab-metasync" data-pane="metasync" hidden>
+                <div class="support-hero">
+                    <span class="support-project-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.2"/><circle cx="5" cy="18" r="2.2"/><circle cx="19" cy="18" r="2.2"/><path d="M10.9 6.9 6.1 16.1M13.1 6.9l4.8 9.2M7.2 18h9.6"/></svg></span>
+                    <div class="support-hero-text">
+                        <h3 class="support-hero-name">MetaSync</h3>
+                        <p class="support-hero-version">Public beta</p>
+                    </div>
+                </div>
+                <div class="support-chips"><span class="support-chip">Opt-in</span><span class="support-chip">Anonymous</span><span class="support-chip">Docker or Python</span></div>
+                <p class="support-detail">A small program that runs next to SoulSync and connects it to SIN, the SoulSync Intelligence Network. Installs that join send small, anonymous taste signals once a week and get shared playlists back, like Trending and Most Wanted. Nothing is sold, and a chart only publishes once 15 different installs report the same thing.</p>
+                <div class="support-actions">
+                    <button class="support-action support-action-primary" onclick="openSupportSetting('/settings?tab=connections&amp;view=metasync')">Open MetaSync settings</button>
+                    <a class="support-action" href="https://github.com/Nezreka/MetaSync" target="_blank" rel="noopener">Setup guide</a>
+                    <a class="support-action" href="https://metasync.ssync.net" target="_blank" rel="noopener">metasync.ssync.net</a>
+                </div>
+                <ol class="support-steps">
+                    <li><strong>Get a pool key</strong> by signing in at metasync.ssync.net.</li>
+                    <li><strong>Run MetaSync</strong> on this machine. Docker is the easy way; the setup guide has the command. It answers on port 8790.</li>
+                    <li><strong>Connect.</strong> In Settings, MetaSync, press Connect and approve the code in MetaSync.</li>
+                    <li><strong>Join the pool</strong> by pasting your pool key there and pressing Send.</li>
+                </ol>
+            </section>
+
+            <section class="support-pane" role="tabpanel" id="support-pane-companion" aria-labelledby="support-tab-companion" data-pane="companion" hidden>
+                <div class="support-hero">
+                    <span class="support-project-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3.5h3.5v2a1.75 1.75 0 1 0 3.5 0v-2h4.5v6h-2a1.75 1.75 0 1 0 0 3.5h2v7.5H3.5V13h2a1.75 1.75 0 1 0 0-3.5h-2V3.5H9z"/></svg></span>
+                    <div class="support-hero-text">
+                        <h3 class="support-hero-name">SoulSync Companion</h3>
+                        <p class="support-hero-version" data-support-version="companion">Browser extension</p>
+                    </div>
+                </div>
+                <div class="support-chips"><span class="support-chip">Chrome 109+</span><span class="support-chip">Firefox 121+</span></div>
+                <p class="support-detail">Your library on the pages where you find music: Spotify, YouTube, Bandcamp, Beatport and more. Every track shows whether you already own it, and one click wishlists it, sends a whole release, or saves a playlist. Paste or right-click any "Artist - Title" text to send it over.</p>
+                <div class="support-actions">
+                    <a class="support-action support-action-primary" data-support-file="companion:-chrome.zip" href="https://github.com/Nezreka/soulsync-extension/releases/latest" target="_blank" rel="noopener">For Chrome</a>
+                    <a class="support-action support-action-primary" data-support-file="companion:-firefox.zip" href="https://github.com/Nezreka/soulsync-extension/releases/latest" target="_blank" rel="noopener">For Firefox</a>
+                    <a class="support-action" href="https://github.com/Nezreka/soulsync-extension" target="_blank" rel="noopener">About</a>
+                </div>
+                <ol class="support-steps">
+                    <li><strong>Unzip</strong> the download for your browser.</li>
+                    <li><strong>Chrome:</strong> open chrome://extensions, turn on Developer mode, press Load unpacked and pick the folder. <strong>Firefox:</strong> open about:debugging, This Firefox, Load Temporary Add-on, and pick manifest.json (Firefox removes it when it restarts).</li>
+                    <li><strong>Connect it.</strong> In the extension's settings, enter <span class="support-code" data-support-origin>this server's address</span> and an API key. <button class="support-inline-link" onclick="openSupportSetting('/settings?tab=system&amp;view=api')">Open API keys</button></li>
+                </ol>
+            </section>
         </div>
     </div>
 

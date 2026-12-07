@@ -47,6 +47,7 @@ import os
 import re
 from typing import Any
 
+from core.text.colons import COLON_MODES, replace_colons
 from core.video.library_paths import sanitize, source_label
 
 DEFAULTS = {
@@ -131,7 +132,6 @@ DEFAULTS = {
 }
 
 _TRANSFER_MODES = ("copy", "move")
-COLON_MODES = ("delete", "dash", "space_dash_space", "smart")
 
 # The pre-$sxe default (see youtube_template above) — recognised and upgraded at
 # render time so existing saved settings get the Plex-indexable naming too.
@@ -473,26 +473,6 @@ def _youtube_values(f: dict) -> dict:
         "sxe": ("s%se%s%s" % (y, m, d)) if (has_year and m and d) else "",
         "videoid": _str(f.get("youtube_id")),
     }
-
-
-def replace_colons(text: Any, mode: Any = "delete") -> str:
-    """A title's colons the way the user picked, before the path is sanitised
-    (which drops any colon left). delete: "Dexter Resurrection"; dash:
-    "Dexter- Resurrection"; space_dash_space: "Dexter - Resurrection"; smart:
-    a colon followed by a space reads as " - ", one between characters (a
-    time, "12:30") as "-"."""
-    s = str(text if text is not None else "")
-    if ":" not in s:
-        return s
-    mode = str(mode or "delete").strip().lower()
-    if mode == "dash":
-        return s.replace(":", "-")
-    if mode == "space_dash_space":
-        return re.sub(r"\s*:\s*", " - ", s)
-    if mode == "smart":
-        s = re.sub(r"\s*:(?:\s+|$)", " - ", s)
-        return s.replace(":", "-")
-    return s
 
 
 def render_template(template: Any, values: dict, colon: Any = "delete") -> str:

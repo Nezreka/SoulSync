@@ -193,3 +193,25 @@ def test_without_the_flag_nothing_is_held_to_the_cutoff(client, monkeypatch):
                         lambda pid: pytest.fail('bar consulted outside upgrade mode'))
     by_source = _stream(client)
     assert by_source['tidal']['candidates']
+
+
+def test_the_quality_profile_is_the_resolved_tracks(client, monkeypatch):
+    # #2461: the upgrade modal sends a provider id; the route resolves it to the
+    # library row before it picks that row's quality profile. an unimported
+    # contextlib.closing once made this a NameError the except swallowed, so
+    # every track fell back to the default profile
+    class _Conn:
+        def close(self):
+            pass
+
+    monkeypatch.setattr(web_server.get_database(), '_get_connection', lambda: _Conn(), raising=False)
+    from core.library import redownload
+    from core.quality import selection
+    monkeypatch.setattr(redownload, 'resolve_track_id', lambda conn, tid: 'lib-7')
+    seen = []
+    monkeypatch.setattr(
+        selection, 'profile_id_for_library_track',
+        lambda db, tid, explicit=None: seen.append(tid) or None,
+    )
+    _stream(client)
+    assert seen == ['lib-7']

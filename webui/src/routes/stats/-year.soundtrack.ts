@@ -63,6 +63,7 @@ export class StorySoundtrack {
   state: SoundtrackState = 'idle';
   index = -1;
   muted = false;
+  private duckedForVideo = false;
   private tracks: SoundtrackTrack[] = [];
   private baseVolume = 1;
   private ourSrc = '';
@@ -92,6 +93,52 @@ export class StorySoundtrack {
 
   get current(): SoundtrackTrack | null {
     return this.tracks[this.index] ?? null;
+  }
+
+  get count(): number {
+    return this.tracks.length;
+  }
+
+  /** Jump immediately to the next track in the year soundtrack (wraps around). */
+  async nextTrack(): Promise<boolean> {
+    if (this.tracks.length < 2) return false;
+    this.deps.clearTimer(this.timer);
+    const nextIdx = (this.index + 1) % this.tracks.length;
+    return this.playAt(nextIdx);
+  }
+
+  /** Cue the owned soundtrack song matching a slide's winning artist/title when available. */
+  async playMatching(artist?: string | null, title?: string | null): Promise<boolean> {
+    if (this.state !== 'playing' || this.tracks.length < 2) return false;
+    const wantArtist = (artist ?? '').trim().toLowerCase();
+    const wantTitle = (title ?? '').trim().toLowerCase();
+    if (!wantArtist && !wantTitle) return false;
+
+    let matchIdx = -1;
+    if (wantTitle) {
+      matchIdx = this.tracks.findIndex(
+        (t) =>
+          t.title.toLowerCase() === wantTitle &&
+          (!wantArtist || (t.artist ?? '').toLowerCase().includes(wantArtist)),
+      );
+    }
+    if (matchIdx < 0 && wantArtist) {
+      matchIdx = this.tracks.findIndex((t) => (t.artist ?? '').toLowerCase() === wantArtist);
+    }
+    if (matchIdx < 0 || matchIdx === this.index) return false;
+    this.deps.clearTimer(this.timer);
+    return this.playAt(matchIdx);
+  }
+
+  /** Mute/restore local audio cleanly while a synced official Music Video carries the audio. */
+  setDuckedForVideo(ducked: boolean) {
+    if (this.duckedForVideo === ducked) return;
+    this.duckedForVideo = ducked;
+    const audio = this.deps.audio();
+    if (audio && this.isOurs(audio)) {
+      audio.muted = this.muted || ducked;
+    }
+    this.emit();
   }
 
   /** Begin with the first song. False when there is nothing to play or the
@@ -132,7 +179,7 @@ export class StorySoundtrack {
       return false;
     }
     this.ourSrc = audio.currentSrc || audio.src;
-    audio.muted = this.muted;
+    audio.muted = this.muted || this.duckedForVideo;
     this.seekWhenReady(audio, track);
     this.fade(audio, 0, this.baseVolume);
     this.state = 'playing';
@@ -200,7 +247,7 @@ export class StorySoundtrack {
   setMuted(muted: boolean) {
     this.muted = muted;
     const audio = this.deps.audio();
-    if (audio && this.isOurs(audio)) audio.muted = muted;
+    if (audio && this.isOurs(audio)) audio.muted = muted || this.duckedForVideo;
     this.emit();
   }
 

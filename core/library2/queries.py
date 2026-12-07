@@ -1535,7 +1535,7 @@ def _track_artists(conn, track_id: int) -> List[Dict[str, Any]]:
         FROM lib2_track_artists ta
         JOIN lib2_artists ar ON ar.id = ta.artist_id
         WHERE ta.track_id = ?
-        ORDER BY ta.position
+        ORDER BY CASE ta.role WHEN 'primary' THEN 0 ELSE 1 END, ta.position, ar.id
         """,
         (track_id,),
     ).fetchall()
@@ -1568,7 +1568,7 @@ def _track_artists_many(
               FROM lib2_track_artists ta
               JOIN lib2_artists ar ON ar.id=ta.artist_id
              WHERE ta.track_id IN ({marks})
-             ORDER BY ta.track_id, ta.position""",
+             ORDER BY ta.track_id, CASE ta.role WHEN 'primary' THEN 0 ELSE 1 END, ta.position, ar.id""",
         track_ids,
     ).fetchall()
     projected = project_metadata_many(

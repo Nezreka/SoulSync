@@ -91,3 +91,52 @@ def test_rows_that_landed_bare_are_repaired(vdb):
     # filled only where blank: a second pass changes nothing
     assert not vdb.set_wishlist_episode_details(4545, 3, 22, title="Other", air_date="1999-01-01")
     assert vdb.set_wishlist_show_poster(4545, "/other.jpg") == 0
+
+
+class _OwnedEng(_Eng):
+    """a show in the library: TMDB detail answers with a redirect to it"""
+
+    def __init__(self, redirect):
+        super().__init__()
+        self.redirect = redirect
+
+    def tmdb_detail(self, kind, tmdb_id):
+        return {"redirect": self.redirect}
+
+
+def test_a_show_you_own_part_of_gets_its_library_poster():
+    """Dec 5: missing episodes of Adam Ruins Everything (library show 52),
+    wished from the player, all landed with an initials circle: the redirect
+    to the library title read as 'no poster'. the manager stores this url"""
+    eng = _OwnedEng({"source": "library", "kind": "show", "id": 52})
+    assert EC.show_poster(64537, engine=lambda: eng) == "/api/video/poster/show/52"
+
+
+def test_a_redirect_that_names_no_library_title_is_still_no_poster():
+    assert EC.show_poster(1, engine=lambda: _OwnedEng({"source": "elsewhere", "id": 9})) is None
+    assert EC.show_poster(1, engine=lambda: _OwnedEng({"source": "library"})) is None
+
+
+def test_the_player_get_for_an_owned_show_lands_with_the_library_poster(monkeypatch):
+    import api.video.requests as R
+
+    class _Both(_OwnedEng):
+        def tmdb_season(self, tmdb_id, sn):
+            return SEASON
+
+    monkeypatch.setattr(EC, "_engine", lambda: _Both({"source": "library", "kind": "show", "id": 52}))
+    seen = {}
+
+    class _DB:
+        def add_episodes_to_wishlist(self, tmdb_id, title, eps, poster_url=None, profile_id=1, **kw):
+            seen.update(poster=poster_url, eps=eps)
+            return 1
+
+        def wishlist_has_episode(self, *a, **k):
+            return True
+
+    req = {"kind": "episode", "tmdb_id": 64537, "title": "Adam Ruins Everything S03E22",
+           "poster_url": None, "season_number": 3, "episode_number": 22}
+    ok, _w = R._land(_DB(), req, [1], {})
+    assert ok and seen["poster"] == "/api/video/poster/show/52"
+    assert seen["eps"][0]["still_url"] == "/e22.jpg"

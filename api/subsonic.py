@@ -901,10 +901,11 @@ def scrobble(ctx):
                 raise R.not_found("Song")
             if submission:
                 # this app scrobbles: its plays count here from now on (#2439).
-                # the first time, its stream start may have counted already (#2433)
-                first = _client_key(ctx) not in _known_scrobblers(ctx)
+                # if this song's last count came from a stream start (this listen
+                # or an earlier preload before the app proved it scrobbles),
+                # settle it as the same listen instead of double-counting (#2433, #2460)
                 _mark_scrobbler(ctx)
-                updated = OTF.record_play(ctx.db, tid, same_listen_ok=first) or otf_row
+                updated = OTF.record_play(ctx.db, tid, source="scrobble") or otf_row
                 if int(updated.get("play_count") or 0) >= 2:
                     _promote_otf(ctx, updated, "Replayed on-the-fly track in music app")
             continue
@@ -1874,10 +1875,20 @@ def _is_initial_play_request() -> bool:
     return True
 
 
-def _proxy_with_headers(url: str, headers: Optional[Dict[str, str]] = None) -> Optional[Response]:
+def _proxy_with_headers(
+    url: str,
+    headers: Optional[Dict[str, str]] = None,
+    *,
+    on_error: Optional[Callable[[], None]] = None,
+) -> Optional[Response]:
     proxy = _hooks.get("proxy_url")
     if not proxy:
         return None
+    if on_error is not None:
+        try:
+            return proxy(url, headers, on_error=on_error)
+        except TypeError:
+            pass
     try:
         return proxy(url, headers)
     except TypeError:
@@ -1897,7 +1908,7 @@ def _stream_otf(ctx, otf_id: int) -> tuple[Dict[str, Any], str]:
         raise R.SubsonicError(R.NOT_FOUND, "Could not fetch this song on the fly right now.")
     updated = otf_row
     if _is_initial_play_request() and _counts_at_stream_start(ctx):
-        updated = OTF.record_play(ctx.db, otf_id) or otf_row
+        updated = OTF.record_play(ctx.db, otf_id, source="stream") or otf_row
         if int(updated.get("play_count") or 0) >= 2:
             _promote_otf(ctx, updated, "Replayed on-the-fly track in music app")
     fake_row = {
@@ -1943,14 +1954,18 @@ def _try_direct_otf_stream(ctx, otf_id: int) -> Optional[Response]:
     )
     if not plan.raw:
         return None
-    resp = _proxy_with_headers(resolved.url, resolved.headers)
+    resp = _proxy_with_headers(
+        resolved.url,
+        resolved.headers,
+        on_error=lambda: OTF.clear_stream_cache(otf_id),
+    )
     if not isinstance(resp, Response) or resp.status_code >= 400:
         OTF.clear_stream_cache(otf_id)
         return None
     # Fill the local cache in parallel for replays & wishlist promotion.
     OTF.start_background_cache(ctx.db, otf_row)
     if _is_initial_play_request() and _counts_at_stream_start(ctx):
-        updated = OTF.record_play(ctx.db, otf_id) or otf_row
+        updated = OTF.record_play(ctx.db, otf_id, source="stream") or otf_row
         if int(updated.get("play_count") or 0) >= 2:
             _promote_otf(ctx, updated, "Replayed on-the-fly track in music app")
     return resp

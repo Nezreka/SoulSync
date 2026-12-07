@@ -822,6 +822,7 @@ How the player, and paired apps, play something. Both routes take the signed-in 
 `item_type` is `track` (library v2 id), `movie` or `episode` (library id), `youtube` (a downloaded video's id) or `audiobook` (its library key). `?part=` picks a movie or episode file version (a media file id), or an audiobook's part (0 based).
 
 - `GET /api/player/playable/<item_type>/<item_id>`: `{mode, url, mime, duration, parts, chapters, verdict}`, how to play it, never where the file is. `parts` and `chapters` are an audiobook's timeline, read from its files: each part's `start` and `duration` in seconds on the book's clock, and each chapter's `start` and `title`. `verdict` is a video file's direct-play verdict (`yes`, `maybe` or `no`, with `reasons`).
+- `GET /api/audiobooks/library/<asin>/about`: one library book's page for a player, readable with a paired device's token. `{book, about, series, by_author}`. `book` is the book as the library lists it. `about` is the catalogue's `summary` (plain text, paragraphs split by a blank line), `subtitle`, `publisher`, `release_date`, `language`, `genres` and `rating` (`{average, count}`), or `{}` when the book has no settled match or the catalogue doesn't answer. `series` is every book of its series in your library in reading order, this one included (empty when it has no series). `by_author` is up to 12 more of the author's books in your library, newest first.
 - `GET /api/player/stream/<item_type>/<item_id>`: the bytes, with `Range` support (`206`), so a player can seek. A file SoulSync can't reach is relayed from your media server.
 
 #### Volume levelling
@@ -3877,6 +3878,20 @@ Manage multiple simultaneous torrent/usenet client instances and per-library rou
 - `PUT /api/download-clients/routing/<library_key>` — save per-library overrides (`torrent_client_id`, `usenet_client_id`, `torrent_category`, `usenet_category`, `torrent_save_path`, `completed_path`, `prowlarr_indexer_ids`, `download_source_priority`).
 - `DELETE /api/download-clients/routing/<library_key>` — reset a library back to global defaults.
 
+## The other SoulSync projects (web UI route)
+
+- `GET /api/support/projects`: the newest stable release of the player app and the browser companion, for the Support SoulSync sheet's download buttons. `{player, companion}`, each `{version, published_at, release_url, files}` where `files` maps a file ending (`.apk`, `-chrome.zip`, `-firefox.zip`) to its download URL, or `null` when GitHub can't be reached. Looked up at most once an hour.
+
+## Sidebar weather
+
+Each profile has its own weather (#2163): an admin's is the install's, anyone else's is the town they set for themselves.
+
+- `GET /api/weather`: `{enabled, location, units, snapshot, scene, holidays, own}` for the asking profile, readable with a paired device's token. `scene` is `rain`, `snow`, `wind` or `clear`. An admin's answer also carries `share_household`. A member with no town of their own gets the install's weather with `household: true` when the admin shares it, else no location.
+- `GET /api/weather/here?lat=&lon=`: the weather at a point, for a phone that follows where it is, readable with a paired device's token. The point is rounded to a tenth of a degree and saved nowhere; the profile's own switches (shown, holidays, units) apply. `location` is `{latitude, longitude, here: true, country_code}`, the home country for its holidays.
+- `PUT /api/weather/location` `{location}`: a ZIP or a city for the asking profile; an empty string turns it off.
+- `PUT /api/weather/display`, `PUT /api/weather/holidays` `{enabled}` and `PUT /api/weather/units` `{use_celsius}`: the asking profile's own switches.
+- `PUT /api/weather/household` `{enabled}` (admin): members who haven't set a town see the install's weather. Off by default, for a server with people in other places.
+
 ### Music Tag Preview & Batch Undo (`api/library_v2.py`)
 
 Side-by-side tag diffs, selective field writes, and one-click batch undo for library music files (admin for write/undo):
@@ -3892,5 +3907,6 @@ Side-by-side tag diffs, selective field writes, and one-click batch undo for lib
 - `GET /api/library/v2/albums/<album_id>/tag-health`: per-album Tag Health score, grade, badge (`perfect`, `good`, `needs_attention`, `incomplete`), missing fields, and pending album/track findings.
 - `POST /api/library/v2/make-it-perfect`: paged preview (`dry_run: true`, default, with `limit` default 50 / max 200 and `after_track_id` cursor) or start/resume (`dry_run: false`, optional `run_id`) a background Make it perfect run for `{scope: "track"|"album"|"artist"|"library", entity_id?}`. Returns `409 Conflict` if an overlapping run is active. Background runs respect per-field locks, pause automatically for playback via the background governor and resume when clear, and record a unified undo `batch_id`.
 - `GET /api/library/v2/make-it-perfect/runs/<run_id>`: poll the status and progress of a Make it perfect run (`status`, `total_tracks`, `processed_tracks`, `updated_files`, `skipped_locked`, `batch_id`).
+- `POST /api/library/v2/make-it-perfect/runs/<run_id>/stop`: stop a queued, running, or paused Make it perfect run permanently (`status: "stopped"`, wakes an active worker immediately, and is never resumed on server restart).
 - `GET /api/library/v2/presets/managed-library`: inspect the Managed library onboarding preset checklist with current config values.
 - `POST /api/library/v2/presets/managed-library`: apply the Managed library preset (optional `{exclude_keys?, overrides?}`); every setting is written to its own config key and stays individually switchable.

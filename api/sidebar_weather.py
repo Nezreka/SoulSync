@@ -76,6 +76,8 @@ from pathlib import Path
 import requests
 from flask import Blueprint, jsonify, request
 
+from core.connect.device_access import device_playback
+
 from utils.logging_config import get_logger
 from core.permissions import signed_in
 
@@ -692,13 +694,122 @@ def _weather_payload(cfg=None, shared=True):
 
 @bp.route("/api/weather", methods=["GET"])
 @signed_in
+# the app's sidebar paints the same sky (read only, the profile's own weather)
+@device_playback
 def get_weather():
     # the asking profile's weather (#2163): the install's for an admin, their
     # own for anyone else, off with no profile
     cfg, shared = _viewer_settings()
     if cfg is None:
         return jsonify(_off_payload())
-    return jsonify(_weather_payload(cfg, shared))
+    if not shared and _device_on_an_admin_profile():
+        # a paired tv or phone is never an admin (it can't change settings), so
+        # the admin's own profile read as a member with no town: the app's
+        # sidebar never had a sky. reading the install's weather is safe here,
+        # this route only reads and devices can't call the ones that write
+        cfg, shared = config_manager, True
+    if not shared and _uses_household(cfg):
+        return jsonify({**_weather_payload(config_manager, True), "own": False, "household": True})
+    payload = _weather_payload(cfg, shared)
+    if shared:
+        payload["share_household"] = bool(config_manager.get(SHARE_KEY, False))
+    return jsonify(payload)
+
+
+def _device_on_an_admin_profile():
+    """a paired device signed in to an admin profile (profile 1, or is_admin)"""
+    from flask import g
+    try:
+        if not getattr(g, "device_auth", False):
+            return False
+        pid = getattr(g, "profile_id", None)
+    except RuntimeError:
+        return False
+    if pid is None:
+        return False
+    try:
+        if int(pid) == 1:
+            return True
+        from core.profile_context import is_admin_profile
+        return bool(is_admin_profile(int(pid)))
+    except Exception:  # noqa: BLE001 - unreadable reads as not an admin
+        return False
+
+
+# a household (kids, a guest, a partner) sits under one sky, a server of
+# members around the world doesn't (#2163). off unless the admin turns it on:
+# then a member who never set a town of their own reads the install's.
+SHARE_KEY = "weather.share_household"
+
+
+def _uses_household(member_cfg):
+    """a member with no town of their own, on an install that shares its weather"""
+    if not bool(config_manager.get(SHARE_KEY, False)):
+        return False
+    if _location_payload(config_manager) is None:
+        return False
+    return _location_payload(member_cfg) is None
+
+
+@bp.route("/api/weather/here", methods=["GET"])
+@signed_in
+# a phone's own spot (lat/lon in the query): the sky where you are, not home
+@device_playback
+def get_weather_here():
+    """weather for a point, for a phone that follows where it is. nothing is
+    saved: the profile's town and the web sidebar stay home. the point is
+    rounded to a tenth of a degree (about 11 km), so the server never keeps
+    more than the town you're in, even in its cache. the profile's own
+    switches (shown, holidays, units) still apply."""
+    cfg, shared = _viewer_settings()
+    if cfg is None:
+        return jsonify(_off_payload())
+    if not shared and _device_on_an_admin_profile():
+        cfg, shared = config_manager, True
+    try:
+        lat = round(float(request.args.get("lat", "")), 1)
+        lon = round(float(request.args.get("lon", "")), 1)
+    except (TypeError, ValueError):
+        return jsonify({"success": False, "error": "lat and lon are required"}), 400
+    if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+        return jsonify({"success": False, "error": "lat or lon is out of range"}), 400
+    home = _location_payload(cfg) or (_location_payload(config_manager) if _uses_household(cfg) else None)
+    units = "celsius" if _use_celsius(cfg) else "fahrenheit"
+    enabled = bool(cfg.get("weather.enabled", True))
+    snapshot = scene = None
+    if enabled:
+        snapshot = _get_member_snapshot({"latitude": lat, "longitude": lon}, units)
+        if snapshot:
+            current = snapshot.get("current") or {}
+            scene = scene_for(current.get("weather_code"), current.get("wind_speed"))
+            snapshot = _display_snapshot(snapshot)
+    return jsonify({
+        "success": True,
+        "enabled": enabled,
+        # no town name: only the point, and the home country for its holidays
+        "location": {"latitude": lat, "longitude": lon, "here": True,
+                     "country_code": (home or {}).get("country_code")},
+        "units": units,
+        "snapshot": snapshot,
+        "scene": scene,
+        "holidays": bool(cfg.get("weather.holidays", True)),
+        "own": not shared,
+    })
+
+
+@bp.route("/api/weather/household", methods=["PUT"])
+@signed_in
+def put_weather_household():
+    """the admin's switch: members without a town of their own see the household weather"""
+    from core import profile_context
+    if not profile_context.is_admin_request():
+        return jsonify({"success": False, "error": "Only an admin can share the household weather"}), 403
+    data = request.get_json(silent=True) or {}
+    if "enabled" not in data:
+        return jsonify({"success": False, "error": "enabled is required"}), 400
+    enabled = bool(data["enabled"])
+    config_manager.set(SHARE_KEY, enabled)
+    return jsonify({"success": True, "share_household": enabled})
 
 
 def _no_profile():

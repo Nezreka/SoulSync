@@ -3967,6 +3967,12 @@
   border-color: var(--info);
 }
 
+/* already on the wishlist or asked for: not a gap anymore, on its way */
+.episodeMissingPill[data-state='wanted'] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
 .episodeRuntimeBadge {
   position: absolute;
   right: 7px;
@@ -5410,4 +5416,49 @@ button.railMore {
   font: inherit;
   font-size: calc(var(--u) * 0.88);
   outline: none;
+}
+
+/* a youtube card's words over its picture: the channel above the video, on a
+   fade from the bottom. the channel is the larger, it's what you look for */
+.cardCaption {
+  position: absolute;
+  z-index: 1;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.1);
+  padding: calc(var(--u) * 1.6) calc(var(--u) * 0.6) calc(var(--u) * 0.5);
+  background: linear-gradient(to top, var(--black-a85), var(--black-a60) 45%, transparent);
+  pointer-events: none;
+}
+
+.cardCaption[data-progress] {
+  padding-bottom: calc(var(--u) * 1.05);
+}
+
+.cardCaptionShow {
+  overflow: hidden;
+  color: var(--pl-text);
+  font-size: calc(var(--u) * 0.82);
+  font-weight: 750;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cardCaptionTitle {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.7);
+  line-height: 1.25;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.cardBadge[data-top] {
+  top: calc(var(--u) * 0.45);
+  bottom: auto;
 }
