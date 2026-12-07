@@ -28,7 +28,7 @@ import time
 from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urljoin, urlparse
 
 logger = logging.getLogger(__name__)
 
@@ -428,19 +428,87 @@ def extract_page_hint(html_text: str) -> Dict[str, str]:
     }
 
 
-def _default_http_get(url: str, timeout: float = 8.0) -> Optional[str]:
+MAX_HTTP_BODY_BYTES = 2 * 1024 * 1024  # 2 MB cap on fetched HTML/JSON pages
+MAX_HTTP_REDIRECTS = 3
+
+# Additional JSON API hosts allowed for public metadata lookups (e.g. Deezer public playlist API).
+_ALLOWED_API_HOSTS = frozenset({"api.deezer.com"})
+
+
+def _is_allowed_fetch_url(url: str) -> bool:
+    """True only when ``url`` passes strict scheme/port/userinfo checks AND targets an allowlisted host."""
+    cleaned = _clean_url(url)
+    if not cleaned:
+        return False
+    _, parsed = cleaned
+    host = (parsed.hostname or "").lower().rstrip(".")
+    bare = host[4:] if host.startswith("www.") else host
+    return (
+        host in KNOWN_LINK_HOSTS
+        or bare in KNOWN_LINK_HOSTS
+        or host in _ALLOWED_API_HOSTS
+        or bool(_BANDCAMP_HOST_RE.match(host))
+    )
+
+
+def _default_http_get(
+    url: str,
+    timeout: float = 8.0,
+    *,
+    max_bytes: int = MAX_HTTP_BODY_BYTES,
+    max_redirects: int = MAX_HTTP_REDIRECTS,
+    session: Any = None,
+) -> Optional[str]:
+    """Fetch a page/JSON body safely: re-checks the host allowlist on every redirect
+    hop (``allow_redirects=False``) and caps streamed body size at ``max_bytes`` (2 MB)."""
     import requests
 
+    getter = session.get if session is not None else requests.get
+    cur_url = url
+    headers = {"User-Agent": "Mozilla/5.0 (SoulSync)", "Accept": "text/html,application/json"}
+
     try:
-        resp = requests.get(
-            url,
-            timeout=timeout,
-            headers={"User-Agent": "Mozilla/5.0 (SoulSync)", "Accept": "text/html,application/json"},
-        )
-        if resp.ok:
-            return resp.text
+        for _ in range(max_redirects + 1):
+            if not _is_allowed_fetch_url(cur_url):
+                logger.debug("link_resolver blocked fetch to non-allowlisted url: %s", cur_url)
+                return None
+            resp = getter(
+                cur_url,
+                timeout=timeout,
+                headers=headers,
+                allow_redirects=False,
+                stream=True,
+            )
+            try:
+                status = int(getattr(resp, "status_code", 0) or 0)
+                if status in (301, 302, 303, 307, 308):
+                    loc = (getattr(resp, "headers", None) or {}).get("Location") or (
+                        getattr(resp, "headers", None) or {}
+                    ).get("location")
+                    if not loc:
+                        return None
+                    cur_url = urljoin(cur_url, str(loc).strip())
+                    continue
+                if not getattr(resp, "ok", False):
+                    return None
+                chunks: List[bytes] = []
+                total = 0
+                for chunk in resp.iter_content(chunk_size=16384):
+                    if not chunk:
+                        continue
+                    total += len(chunk)
+                    if total > max_bytes:
+                        logger.debug("link_resolver aborted response > %d bytes for %s", max_bytes, cur_url)
+                        return None
+                    chunks.append(chunk)
+                encoding = getattr(resp, "encoding", None) or "utf-8"
+                return b"".join(chunks).decode(encoding, errors="replace")
+            finally:
+                close_fn = getattr(resp, "close", None)
+                if callable(close_fn):
+                    close_fn()
     except Exception as exc:  # noqa: BLE001
-        logger.debug("link_resolver http_get failed for %s: %s", url, exc)
+        logger.debug("link_resolver http_get failed for %s: %s", cur_url, exc)
     return None
 
 
@@ -482,7 +550,7 @@ def check_library_ownership(db: Any, item: Dict[str, Any]) -> Dict[str, Any]:
                     ).fetchone()
                 if row is None and mbid:
                     row = conn.execute(
-                        "SELECT id, album_id FROM lib2_tracks WHERE LOWER(musicbrainz_recording_id) = ? LIMIT 1",
+                        "SELECT id, album_id FROM lib2_tracks WHERE LOWER(musicbrainz_id) = ? LIMIT 1",
                         (mbid,),
                     ).fetchone()
                 if row is None and title_norm:
@@ -513,7 +581,7 @@ def check_library_ownership(db: Any, item: Dict[str, Any]) -> Dict[str, Any]:
             if kind == "album":
                 row = None
                 if mbid or rg_id:
-                    for col, val in (("musicbrainz_release_id", mbid), ("musicbrainz_release_group_id", rg_id or mbid)):
+                    for col, val in (("musicbrainz_id", mbid), ("musicbrainz_release_group_id", rg_id or mbid)):
                         if not val:
                             continue
                         try:

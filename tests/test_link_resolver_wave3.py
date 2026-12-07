@@ -37,12 +37,146 @@ def test_parse_all_supported_services_and_rejects_unsafe_urls():
         assert parsed.kind == want_kind
         assert parsed.item_id == want_id
 
+    # Additional service URL shapes: on.soundcloud.com, Bandcamp track & artist, MusicBrainz URL, Discogs, album.link, odesli.co
+    extra_cases = [
+        ("https://on.soundcloud.com/AbCdEf123", "soundcloud", "track", "AbCdEf123"),
+        ("https://aphextwin.bandcamp.com/track/xtal", "bandcamp", "track", "aphextwin.bandcamp.com/track/xtal"),
+        ("https://aphextwin.bandcamp.com", "bandcamp", "artist", "aphextwin.bandcamp.com"),
+        ("https://musicbrainz.org/recording/770a1e6b-2d17-4bbe-a0c2-a3c4f77e9bce", "musicbrainz", "track", "770a1e6b-2d17-4bbe-a0c2-a3c4f77e9bce"),
+        ("https://www.discogs.com/master/26647-Daft-Punk-Discovery", "discogs", "album", "26647"),
+        ("https://album.link/i/697194953", "songlink", "album", "i/697194953"),
+        ("https://odesli.co/s/4cOdK2wGLETKBW3PvgPWqT", "songlink", None, "s/4cOdK2wGLETKBW3PvgPWqT"),
+    ]
+    for url, want_svc, want_kind, want_id in extra_cases:
+        parsed = link_resolver.parse_any_music_link(url)
+        assert parsed is not None, f"failed to parse {url}"
+        assert parsed.service == want_svc
+        assert parsed.kind == want_kind
+        assert parsed.item_id == want_id
+
     # Reject unsafe / non-music / lookalike URLs
     assert link_resolver.parse_any_music_link("daft punk around the world") is None
     assert link_resolver.parse_any_music_link("https://user:pass@open.spotify.com/track/123") is None
     assert link_resolver.parse_any_music_link("https://evilbandcamp.com/album/foo") is None
     assert link_resolver.parse_any_music_link("https://tidal.com:8080/browse/track/123") is None
+    assert link_resolver.parse_any_music_link("https://example.com/track/123") is None
     assert link_resolver.parse_any_music_link("ftp://open.spotify.com/track/123") is None
+
+
+def test_default_http_get_rechecks_redirect_host_and_enforces_2mb_cap():
+    class _FakeStreamResp:
+        def __init__(self, status_code, headers=None, chunks=None):
+            self.status_code = status_code
+            self.ok = 200 <= status_code < 300
+            self.headers = headers or {}
+            self._chunks = chunks or []
+            self.encoding = "utf-8"
+            self.closed = False
+
+        def iter_content(self, chunk_size=16384):
+            yield from self._chunks
+
+        def close(self):
+            self.closed = True
+
+    seen = []
+
+    class _FakeSession:
+        def __init__(self, handler):
+            self._handler = handler
+
+        def get(self, url, timeout=None, headers=None, allow_redirects=True, stream=False):
+            assert allow_redirects is False
+            assert stream is True
+            seen.append(url)
+            return self._handler(url)
+
+    # 1. on.soundcloud.com redirect to canonical soundcloud.com is followed safely
+    def _sc_redirect(url):
+        if "on.soundcloud.com" in url:
+            return _FakeStreamResp(302, headers={"Location": "https://soundcloud.com/daft-punk/around-the-world"})
+        return _FakeStreamResp(200, chunks=[b"<title>Around the World</title>"])
+
+    body = link_resolver._default_http_get(
+        "https://on.soundcloud.com/AbCdEf",
+        session=_FakeSession(_sc_redirect),
+    )
+    assert body == "<title>Around the World</title>"
+    assert seen == [
+        "https://on.soundcloud.com/AbCdEf",
+        "https://soundcloud.com/daft-punk/around-the-world",
+    ]
+
+    # 2. Redirect to internal/metadata or non-music host is BLOCKED (never requested)
+    seen.clear()
+
+    def _evil_redirect(url):
+        if "on.soundcloud.com" in url:
+            return _FakeStreamResp(302, headers={"Location": "http://169.254.169.254/latest/meta-data/"})
+        raise AssertionError(f"Should never fetch non-allowlisted redirect target {url}")
+
+    blocked = link_resolver._default_http_get(
+        "https://on.soundcloud.com/EvilHop",
+        session=_FakeSession(_evil_redirect),
+    )
+    assert blocked is None
+    assert seen == ["https://on.soundcloud.com/EvilHop"]
+
+    # 3. Body exceeding 2 MB cap is aborted cleanly and returns None
+    seen.clear()
+    oversized = _FakeStreamResp(200, chunks=[b"A" * 512_000] * 6)  # 3 MB
+    big_res = link_resolver._default_http_get(
+        "https://tidal.com/browse/track/123",
+        session=_FakeSession(lambda _u: oversized),
+    )
+    assert big_res is None
+    assert oversized.closed is True
+
+
+def test_library_ownership_precedence_isrc_then_mbid_then_name(tmp_path):
+    db = MusicDatabase(str(tmp_path / "own_prec.db"))
+    with db._get_connection() as conn:
+        conn.execute("INSERT INTO lib2_artists (id, name, sort_name) VALUES (1, 'Daft Punk', 'Daft Punk')")
+        conn.execute("INSERT INTO lib2_albums (id, title, primary_artist_id) VALUES (10, 'Discovery', 1)")
+        conn.execute(
+            "INSERT INTO lib2_tracks (id, album_id, title, isrc, musicbrainz_id, duration) "
+            "VALUES (101, 10, 'One More Time (ISRC Copy)', 'GBDUW0000059', NULL, 320000)"
+        )
+        conn.execute(
+            "INSERT INTO lib2_tracks (id, album_id, title, isrc, musicbrainz_id, duration) "
+            "VALUES (102, 10, 'Aerodynamic (MBID Copy)', NULL, '11111111-2222-3333-4444-555555555555', 210000)"
+        )
+        conn.execute(
+            "INSERT INTO lib2_tracks (id, album_id, title, isrc, musicbrainz_id, duration) "
+            "VALUES (103, 10, 'Digital Love', NULL, NULL, 298000)"
+        )
+        conn.commit()
+
+    # 1. Exact ISRC match wins even when title does not match
+    by_isrc = link_resolver.check_library_ownership(
+        db,
+        {"kind": "track", "title": "Different Title", "artist": "Other", "isrc": "GBDUW0000059"},
+    )
+    assert by_isrc["in_library"] is True and by_isrc["track_id"] == 101
+
+    # 2. Exact MBID match wins when ISRC absent/unmatched
+    by_mbid = link_resolver.check_library_ownership(
+        db,
+        {
+            "kind": "track",
+            "title": "Unmatched Title",
+            "artist": "Other",
+            "mbid": "11111111-2222-3333-4444-555555555555",
+        },
+    )
+    assert by_mbid["in_library"] is True and by_mbid["track_id"] == 102
+
+    # 3. Title + artist match when neither ISRC nor MBID is present
+    by_name = link_resolver.check_library_ownership(
+        db,
+        {"kind": "track", "title": "Digital Love", "artist": "Daft Punk"},
+    )
+    assert by_name["in_library"] is True and by_name["track_id"] == 103
 
 
 def test_multi_catalog_fallback_and_library_ownership(tmp_path):
