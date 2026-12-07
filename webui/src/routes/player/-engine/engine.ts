@@ -91,6 +91,17 @@ export const QUALITIES: Quality[] = ['auto', 'original', '1080p', '720p', '480p'
 /** the converter's rungs, tallest first: auto steps down them after stalling */
 export const RUNGS = ['1080p', '720p', '480p'] as const;
 
+/** technical audio spec for a music track (/api/player/playable/track/<id>) */
+export interface AudioInfo {
+  format?: string | null;
+  bitrate_kbps?: number | null;
+  sample_rate?: number | null;
+  bit_depth?: number | null;
+  size_bytes?: number | null;
+  quality_tier?: string | null;
+  lossless?: boolean;
+}
+
 export interface Playable {
   url: string;
   /** set when the url is the converted stream: it starts at ?t= and can't seek by range */
@@ -101,6 +112,8 @@ export interface Playable {
   transcode_unavailable?: string;
   /** a song converted for this browser: the url is its converted copy (a real file, it seeks) */
   converted?: ConvertedInfo | null;
+  /** audio quality facts for the quality chip and stats for nerds */
+  audio?: AudioInfo | null;
   /** where the bytes come from: 'disk', or the media server ('plex', 'jellyfin', 'navidrome') */
   via?: string;
   /** how long the server took to find the file (a sleeping drive shows here) */
@@ -289,6 +302,8 @@ export interface SourceInfo {
   mime?: string | null;
   /** a song converted for this browser (alac to flac): what, and whether it was ready */
   converted?: ConvertedInfo | null;
+  /** audio quality metadata for music tracks */
+  audio?: AudioInfo | null;
 }
 
 export interface FileFacts {
@@ -1189,6 +1204,7 @@ export class PlayerEngine {
         file: playable.file ?? null,
         mime: playable.mime ?? null,
         converted: playable.converted ?? null,
+        audio: playable.audio ?? null,
       },
       transcode: playable.transcode ?? null,
     });

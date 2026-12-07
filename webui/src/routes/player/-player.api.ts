@@ -995,6 +995,41 @@ export const topTracksQuery = (artistId: number) =>
     staleTime: 5 * MINUTE,
   });
 
+export interface AlbumMorePlaylist {
+  id: number;
+  name: string;
+  image_url?: string | null;
+  track_count: number;
+  matched_tracks: number;
+}
+
+export interface AlbumMoreSimilar {
+  id: number;
+  title: string;
+  artist_name: string;
+  year?: number | null;
+  image_url?: string | null;
+  remote_image_url?: string | null;
+  score?: number | null;
+  reason?: 'sonic' | 'genre';
+}
+
+export interface AlbumMore {
+  album_id: number;
+  featured_on: AlbumMorePlaylist[];
+  similar_albums: AlbumMoreSimilar[];
+}
+
+export const albumMoreQuery = (albumId: number) =>
+  queryOptions({
+    queryKey: ['player', 'music', 'album-more', albumId],
+    queryFn: async () =>
+      apiClient
+        .get(`player/music/album/${albumId}/more`, { searchParams: { limit: 12 } })
+        .json<AlbumMore>(),
+    staleTime: 5 * MINUTE,
+  });
+
 // ── the guide's made channels and this profile's lineup ───────────────
 
 export const guideChannelsQuery = () =>
