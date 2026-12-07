@@ -74,11 +74,19 @@ _SXXEXX = re.compile(r"\bS(\d{1,3})[\s.]?E(\d{1,3})\b", re.I)        # S02E03 / 
 # rejects a digit run that continues or ends in 'p'.
 _SXXEXX_SPAN = re.compile(
     r"\bS(\d{1,3})[\s.]?E(\d{1,3})((?:[-.\s]?E\d{1,3})+|-\d{1,3}(?![\dp]))\b", re.I)
+# Classic NxNN numbering (1x02, 01x02, 1x02-03, 1x02-1x03). Two-plus episode digits
+# keep aspect ratios (4x3, 16x9) and resolutions (1920x1080) from ever matching.
+_NXNN = re.compile(
+    r"\b(\d{1,2})x(\d{2,3})(?:\s*[-–]\s*(?:\d{1,2}x)?(\d{2,3})(?![\dp]))?\b", re.I)
 _SXX = re.compile(r"\bS(\d{1,3})\b", re.I)                          # S02 (pack)
 # Season 2, and the word in the languages packs are named in: french packs
 # are "Saison 1", german "Staffel 1" (#2368)
 _SEASON_WORD = re.compile(
     r"\b(?:season|saison|staffel|temporada|stagione)[\s._-]?(\d{1,2})\b", re.I)
+# Spelled-out episode wording: 'Episode 1', 'Episodes 1-2', 'Ep 03', 'Ep.04', 'Folge 2'
+_EPISODE_WORD = re.compile(
+    r"\b(?:episodes?|épisodes?|episodio|folge|ep\.?)[\s._-]*(\d{1,3})"
+    r"(?:\s*[-–]\s*(?:(?:episodes?|ep\.?)[\s._-]*)?(\d{1,3})(?![\dp]))?\b", re.I)
 _COMPLETE = re.compile(r"\b(complete|collection|all\s?seasons)\b", re.I)
 # A full disc image: the whole Blu-ray / DVD (an .iso, or a BDMV / VIDEO_TS
 # folder), not a playable file. Nothing in the importer can take one, so a grab
@@ -250,6 +258,7 @@ def parse_release(title: Any) -> dict:
     rng = _RANGE.search(t)
     span = _SXXEXX_SPAN.search(t)
     m = _SXXEXX.search(t)
+    nx = _NXNN.search(t)
     if rng:
         out["season"] = int(rng.group(1))
         out["season_end"] = int(rng.group(2))
@@ -263,12 +272,36 @@ def parse_release(title: Any) -> dict:
     elif m:
         out["season"] = int(m.group(1))
         out["episode"] = int(m.group(2))
+    elif nx:
+        out["season"] = int(nx.group(1))
+        first = int(nx.group(2))
+        out["episode"] = first
+        if nx.group(3):
+            last = int(nx.group(3))
+            if last > first:
+                out["episode_end"] = last
     else:
         sm = _SXX.search(t) or _SEASON_WORD.search(t)
-        if sm:
+        em = _EPISODE_WORD.search(t)
+        if sm and em:
+            out["season"] = int(sm.group(1))
+            first = int(em.group(1))
+            out["episode"] = first
+            if em.group(2):
+                last = int(em.group(2))
+                if last > first:
+                    out["episode_end"] = last
+        elif sm:
             out["season"] = int(sm.group(1))
             out["is_season_pack"] = True
-        if _COMPLETE.search(t):
+        elif em:
+            first = int(em.group(1))
+            out["episode"] = first
+            if em.group(2):
+                last = int(em.group(2))
+                if last > first:
+                    out["episode_end"] = last
+        if _COMPLETE.search(t) and out["episode"] is None:
             out["is_series_pack"] = True
             out["is_season_pack"] = False
     return out
@@ -286,7 +319,8 @@ _META_BOUNDARY = re.compile(
     r"\b(?:2160p|1080[pi]|720[pi]|480[pi]|576[pi]|4k|uhd"
     r"|blu-?ray|bdrip|brrip|web-?dl|web-?rip|web|hdtv|dvdrip|dvd|remux|hdcam|cam|telesync|hdts"
     r"|x264|x265|h\.?264|h\.?265|hevc|avc|av1"
-    r"|s\d{1,3}(?:e\d{1,3})?|season|(?:saison|staffel|temporada|stagione)[ ._-]?\d{1,2}"
+    r"|s\d{1,3}(?:e\d{1,3})?|\d{1,2}x\d{2,3}|season|(?:saison|staffel|temporada|stagione)[ ._-]?\d{1,2}"
+    r"|(?:episodes?|épisodes?|episodio|folge|ep\.?)[ ._-]?\d{1,3}"
     # a complete-series pack's own words end the title too: 'Show.Complete.Series'
     # and 'Show.The.Complete.Series' are Show (#2233). bare COMPLETE only right
     # before a quality or source token, so a title with the word in it stays whole
