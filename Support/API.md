@@ -3878,6 +3878,10 @@ Manage multiple simultaneous torrent/usenet client instances and per-library rou
 - `PUT /api/download-clients/routing/<library_key>` — save per-library overrides (`torrent_client_id`, `usenet_client_id`, `torrent_category`, `usenet_category`, `torrent_save_path`, `completed_path`, `prowlarr_indexer_ids`, `download_source_priority`).
 - `DELETE /api/download-clients/routing/<library_key>` — reset a library back to global defaults.
 
+## The other SoulSync projects (web UI route)
+
+- `GET /api/support/projects`: the newest stable release of the player app and the browser companion, for the Support SoulSync sheet's download buttons. `{player, companion}`, each `{version, published_at, release_url, files}` where `files` maps a file ending (`.apk`, `-chrome.zip`, `-firefox.zip`) to its download URL, or `null` when GitHub can't be reached. Looked up at most once an hour.
+
 ## Sidebar weather
 
 Each profile has its own weather (#2163): an admin's is the install's, anyone else's is the town they set for themselves.
