@@ -17,6 +17,8 @@ new stamp on the row we already had.
 **The server is only an identity/technical observer.** It may stamp its own id
 and refresh track/disc number, duration, size and bitrate.  It does not create
 catalogue or file ownership itself and does not replace provider/import metadata.
+The exception is ``follow_played_file``: a known track whose own files are all
+gone takes the file the server plays.
 
 **A file is a row** (ADR-03). The server's path/size/bitrate land on
 ``lib2_track_files``, not on the track.
@@ -628,6 +630,69 @@ def adopt_scanned_file(cursor, path: Optional[str], server_path: Optional[str],
     return True
 
 
+def follow_played_file(cursor, server_source: str, server_id: str, path: Optional[str],
+                       size=None, bitrate=None) -> bool:
+    """Give a mapped track the file its server plays, when its own are gone.
+
+    The one case where a scan writes a file row on a track it already knows.
+    Navidrome makes up a path from the tags ("Artist/Album/01-02 - Title.m4a")
+    unless "Report Real Path" is on for the player, and a track adopted under
+    that path can never be opened: owned in the list, "could not be verified"
+    to every upgrade. Turning the option on didn't help, because a mapped
+    track's file was never looked at again. The same goes for a file another
+    tool replaced (Lidarr upgrading 01.flac to 01.m4a).
+
+    Only when the played file is on this disk, no other live record holds it,
+    and none of the track's own files can be found. Those are marked missing,
+    not deleted: a rescan that finds one again brings it back.
+    """
+    if not path or not os.path.isabs(path) or not os.path.isfile(path):
+        return False
+    track_id = resolve_mapping(cursor, "track", server_source, server_id)
+    if track_id is None:
+        return False
+    from core.library2.sql_util import owner_clause
+    rows = cursor.execute(
+        "SELECT id, path FROM lib2_track_files f WHERE track_id=?"
+        " AND COALESCE(file_state,'active')<>'deleted' AND TRIM(COALESCE(path,''))<>''"
+        + owner_clause(column="f.owner_profile_id"), (int(track_id),)).fetchall()
+    # no file record at all is a removed file, not one that moved
+    if not rows or any(os.path.isfile(str(row[1])) for row in rows):
+        return False
+    from core.imports.in_flight import is_held
+    if is_held(path):
+        return False
+    from core.library2.track_files import path_spellings
+    forms = tuple(path_spellings(path)) or (path,)
+    if cursor.execute(
+            f"SELECT 1 FROM lib2_track_files WHERE path IN ({','.join('?' * len(forms))})"
+            " AND COALESCE(file_state,'active')<>'deleted' LIMIT 1", forms).fetchone():
+        return False
+    from core.library2.paths import resolve_lib2_path
+    if any(resolve_lib2_path(str(row[1])) for row in rows):
+        return False
+    cursor.executemany(
+        "UPDATE lib2_track_files SET file_state='missing_confirmed', is_primary=0, primary_manual=0,"
+        " missing_since=COALESCE(missing_since, CURRENT_TIMESTAMP), updated_at=CURRENT_TIMESTAMP"
+        " WHERE id=?", [(int(row[0]),) for row in rows])
+    _upsert_file(cursor, int(track_id), path, size, bitrate,
+                 server_source=server_source, source=server_source)
+    # measured now: by its extension alone an ALAC .m4a is no lossless file,
+    # and the track would be wanted again as an upgrade
+    from core.imports.file_ops import probe_audio_quality
+    quality = probe_audio_quality(path)
+    if quality is not None:
+        from core.library2.status import quality_tier
+        cursor.execute(
+            "UPDATE lib2_track_files SET format=?, bitrate=COALESCE(?,bitrate), sample_rate=?,"
+            " bit_depth=?, quality_tier=? WHERE track_id=? AND path=?",
+            (quality.format, quality.bitrate, quality.sample_rate, quality.bit_depth,
+             quality_tier(quality.format, quality.bitrate, quality.bit_depth), int(track_id), path))
+    logger.info("%s scan: track %s now has the file the server plays, %s (was %s)",
+                server_source, track_id, path, rows[0][1])
+    return True
+
+
 def _upsert_file(cursor, track_id: int, path: str, size, bitrate,
                  server_source=None, source=None) -> None:
     """Refresh a file row, then apply ADR-03's shared primary election.
@@ -677,6 +742,6 @@ def _upsert_file(cursor, track_id: int, path: str, size, bitrate,
 
 
 __all__ = [
-    "adopt_scanned_file", "resolve_album", "resolve_artist", "resolve_track", "upsert_album",
+    "adopt_scanned_file", "follow_played_file", "resolve_album", "resolve_artist", "resolve_track", "upsert_album",
     "upsert_artist", "upsert_track", "_genres_json",
 ]
