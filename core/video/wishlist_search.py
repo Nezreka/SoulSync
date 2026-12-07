@@ -27,7 +27,6 @@ adds only dispatch, de-dupe and the in-flight bookkeeping.
 
 from __future__ import annotations
 
-import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -322,25 +321,11 @@ def stop_all() -> None:
 # an approval that lands while the drain is running waits for it, this long
 _APPROVED_WAIT_SECONDS = 600
 _APPROVED_POLL_SECONDS = 15
-_DRAIN_ACTION = {"movie": "video_process_movie_wishlist", "episode": "video_process_episode_wishlist"}
-
 
 def _drain_config(media_type: str) -> Optional[Dict[str, Any]]:
-    """the wishlist automation's settings, or None when it's off (or missing):
-    with automatic searching off, an approval waits like it always did"""
-    try:
-        from database.music_database import get_database
-        row = get_database().get_system_automation_by_action(_DRAIN_ACTION[media_type]) or {}
-    except Exception:   # noqa: BLE001 - can't tell, so nothing runs on its own
-        logger.debug("approved search: drain automation lookup failed", exc_info=True)
-        return None
-    if not row or not row.get("enabled"):
-        return None
-    try:
-        cfg = json.loads(row.get("action_config") or "{}")
-    except (TypeError, ValueError):
-        cfg = {}
-    return cfg if isinstance(cfg, dict) else {}
+    """the wishlist automation's settings, or None when it's off: with
+    automatic searching off, an approval waits like it always did"""
+    return vpw.drain_settings(media_type)
 
 
 def _approved_items(media_type: str, tmdb_id: int, profile_ids: List[int],

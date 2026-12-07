@@ -1362,6 +1362,26 @@ def stop_requested(gen: int) -> bool:
     return stop_generation() != gen
 
 
+def drain_settings(media_type: str) -> Optional[Dict[str, Any]]:
+    """this kind's wishlist automation settings, or None while it's off (or
+    missing). an approved request searches only while it's on (#2468); the
+    automation row lives in the music database, which core/video can't read"""
+    action = 'video_process_movie_wishlist' if media_type == 'movie' else 'video_process_episode_wishlist'
+    try:
+        from database.music_database import get_database
+        row = get_database().get_system_automation_by_action(action) or {}
+    except Exception:   # noqa: BLE001 - can't tell, so nothing runs on its own
+        logger.debug("drain settings lookup failed", exc_info=True)
+        return None
+    if not row or not row.get('enabled'):
+        return None
+    try:
+        cfg = json.loads(row.get('action_config') or '{}')
+    except (TypeError, ValueError):
+        cfg = {}
+    return cfg if isinstance(cfg, dict) else {}
+
+
 def _default_max_downloads(media_type: str) -> int:
     """The drain automation's 'Max downloads per run' for this kind (default 3).
     search-all honours it too, so one click can't hand the clients the whole wishlist."""
