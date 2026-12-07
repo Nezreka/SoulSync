@@ -5733,6 +5733,399 @@
       "asked": false,
       "shows": ["metadata_enhancement.lrclib_cache_player"]
     },
+    "input[data-lyrics-toggle=\"lrclib\"]": {
+      "sel": "input[data-lyrics-toggle=\"lrclib\"]",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": true,
+      "to": false,
+      "saves": {
+        "settings": {
+          "metadata_enhancement": {
+            "lyrics_sources": {
+              "order": [
+                "lrclib",
+                "paxsenix",
+                "lyricsplus",
+                "betterlyrics",
+                "lrcred",
+                "netease",
+                "musixmatch"
+              ],
+              "enabled": {
+                "lrclib": false,
+                "paxsenix": true,
+                "lyricsplus": true,
+                "betterlyrics": true,
+                "lrcred": true,
+                "netease": true,
+                "musixmatch": false
+              },
+              "prefer_word_synced": true
+            }
+          }
+        }
+      },
+      "asked": false,
+      "shows": [
+        "metadata_enhancement.lyrics_sources.enabled.betterlyrics",
+        "metadata_enhancement.lyrics_sources.enabled.lrclib",
+        "metadata_enhancement.lyrics_sources.enabled.lrcred",
+        "metadata_enhancement.lyrics_sources.enabled.lyricsplus",
+        "metadata_enhancement.lyrics_sources.enabled.musixmatch",
+        "metadata_enhancement.lyrics_sources.enabled.netease",
+        "metadata_enhancement.lyrics_sources.enabled.paxsenix",
+        "metadata_enhancement.lyrics_sources.order",
+        "metadata_enhancement.lyrics_sources.prefer_word_synced"
+      ]
+    },
+    "input[data-lyrics-toggle=\"paxsenix\"]": {
+      "sel": "input[data-lyrics-toggle=\"paxsenix\"]",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": true,
+      "to": false,
+      "saves": {
+        "settings": {
+          "metadata_enhancement": {
+            "lyrics_sources": {
+              "order": [
+                "lrclib",
+                "paxsenix",
+                "lyricsplus",
+                "betterlyrics",
+                "lrcred",
+                "netease",
+                "musixmatch"
+              ],
+              "enabled": {
+                "lrclib": true,
+                "paxsenix": false,
+                "lyricsplus": true,
+                "betterlyrics": true,
+                "lrcred": true,
+                "netease": true,
+                "musixmatch": false
+              },
+              "prefer_word_synced": true
+            }
+          }
+        }
+      },
+      "asked": false,
+      "shows": [
+        "metadata_enhancement.lyrics_sources.enabled.betterlyrics",
+        "metadata_enhancement.lyrics_sources.enabled.lrclib",
+        "metadata_enhancement.lyrics_sources.enabled.lrcred",
+        "metadata_enhancement.lyrics_sources.enabled.lyricsplus",
+        "metadata_enhancement.lyrics_sources.enabled.musixmatch",
+        "metadata_enhancement.lyrics_sources.enabled.netease",
+        "metadata_enhancement.lyrics_sources.enabled.paxsenix",
+        "metadata_enhancement.lyrics_sources.order",
+        "metadata_enhancement.lyrics_sources.prefer_word_synced"
+      ]
+    },
+    "input[data-lyrics-toggle=\"lyricsplus\"]": {
+      "sel": "input[data-lyrics-toggle=\"lyricsplus\"]",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": true,
+      "to": false,
+      "saves": {
+        "settings": {
+          "metadata_enhancement": {
+            "lyrics_sources": {
+              "order": [
+                "lrclib",
+                "paxsenix",
+                "lyricsplus",
+                "betterlyrics",
+                "lrcred",
+                "netease",
+                "musixmatch"
+              ],
+              "enabled": {
+                "lrclib": true,
+                "paxsenix": true,
+                "lyricsplus": false,
+                "betterlyrics": true,
+                "lrcred": true,
+                "netease": true,
+                "musixmatch": false
+              },
+              "prefer_word_synced": true
+            }
+          }
+        }
+      },
+      "asked": false,
+      "shows": [
+        "metadata_enhancement.lyrics_sources.enabled.betterlyrics",
+        "metadata_enhancement.lyrics_sources.enabled.lrclib",
+        "metadata_enhancement.lyrics_sources.enabled.lrcred",
+        "metadata_enhancement.lyrics_sources.enabled.lyricsplus",
+        "metadata_enhancement.lyrics_sources.enabled.musixmatch",
+        "metadata_enhancement.lyrics_sources.enabled.netease",
+        "metadata_enhancement.lyrics_sources.enabled.paxsenix",
+        "metadata_enhancement.lyrics_sources.order",
+        "metadata_enhancement.lyrics_sources.prefer_word_synced"
+      ]
+    },
+    "input[data-lyrics-toggle=\"betterlyrics\"]": {
+      "sel": "input[data-lyrics-toggle=\"betterlyrics\"]",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": true,
+      "to": false,
+      "saves": {
+        "settings": {
+          "metadata_enhancement": {
+            "lyrics_sources": {
+              "order": [
+                "lrclib",
+                "paxsenix",
+                "lyricsplus",
+                "betterlyrics",
+                "lrcred",
+                "netease",
+                "musixmatch"
+              ],
+              "enabled": {
+                "lrclib": true,
+                "paxsenix": true,
+                "lyricsplus": true,
+                "betterlyrics": false,
+                "lrcred": true,
+                "netease": true,
+                "musixmatch": false
+              },
+              "prefer_word_synced": true
+            }
+          }
+        }
+      },
+      "asked": false,
+      "shows": [
+        "metadata_enhancement.lyrics_sources.enabled.betterlyrics",
+        "metadata_enhancement.lyrics_sources.enabled.lrclib",
+        "metadata_enhancement.lyrics_sources.enabled.lrcred",
+        "metadata_enhancement.lyrics_sources.enabled.lyricsplus",
+        "metadata_enhancement.lyrics_sources.enabled.musixmatch",
+        "metadata_enhancement.lyrics_sources.enabled.netease",
+        "metadata_enhancement.lyrics_sources.enabled.paxsenix",
+        "metadata_enhancement.lyrics_sources.order",
+        "metadata_enhancement.lyrics_sources.prefer_word_synced"
+      ]
+    },
+    "input[data-lyrics-toggle=\"lrcred\"]": {
+      "sel": "input[data-lyrics-toggle=\"lrcred\"]",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": true,
+      "to": false,
+      "saves": {
+        "settings": {
+          "metadata_enhancement": {
+            "lyrics_sources": {
+              "order": [
+                "lrclib",
+                "paxsenix",
+                "lyricsplus",
+                "betterlyrics",
+                "lrcred",
+                "netease",
+                "musixmatch"
+              ],
+              "enabled": {
+                "lrclib": true,
+                "paxsenix": true,
+                "lyricsplus": true,
+                "betterlyrics": true,
+                "lrcred": false,
+                "netease": true,
+                "musixmatch": false
+              },
+              "prefer_word_synced": true
+            }
+          }
+        }
+      },
+      "asked": false,
+      "shows": [
+        "metadata_enhancement.lyrics_sources.enabled.betterlyrics",
+        "metadata_enhancement.lyrics_sources.enabled.lrclib",
+        "metadata_enhancement.lyrics_sources.enabled.lrcred",
+        "metadata_enhancement.lyrics_sources.enabled.lyricsplus",
+        "metadata_enhancement.lyrics_sources.enabled.musixmatch",
+        "metadata_enhancement.lyrics_sources.enabled.netease",
+        "metadata_enhancement.lyrics_sources.enabled.paxsenix",
+        "metadata_enhancement.lyrics_sources.order",
+        "metadata_enhancement.lyrics_sources.prefer_word_synced"
+      ]
+    },
+    "input[data-lyrics-toggle=\"netease\"]": {
+      "sel": "input[data-lyrics-toggle=\"netease\"]",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": true,
+      "to": false,
+      "saves": {
+        "settings": {
+          "metadata_enhancement": {
+            "lyrics_sources": {
+              "order": [
+                "lrclib",
+                "paxsenix",
+                "lyricsplus",
+                "betterlyrics",
+                "lrcred",
+                "netease",
+                "musixmatch"
+              ],
+              "enabled": {
+                "lrclib": true,
+                "paxsenix": true,
+                "lyricsplus": true,
+                "betterlyrics": true,
+                "lrcred": true,
+                "netease": false,
+                "musixmatch": false
+              },
+              "prefer_word_synced": true
+            }
+          }
+        }
+      },
+      "asked": false,
+      "shows": [
+        "metadata_enhancement.lyrics_sources.enabled.betterlyrics",
+        "metadata_enhancement.lyrics_sources.enabled.lrclib",
+        "metadata_enhancement.lyrics_sources.enabled.lrcred",
+        "metadata_enhancement.lyrics_sources.enabled.lyricsplus",
+        "metadata_enhancement.lyrics_sources.enabled.musixmatch",
+        "metadata_enhancement.lyrics_sources.enabled.netease",
+        "metadata_enhancement.lyrics_sources.enabled.paxsenix",
+        "metadata_enhancement.lyrics_sources.order",
+        "metadata_enhancement.lyrics_sources.prefer_word_synced"
+      ]
+    },
+    "input[data-lyrics-toggle=\"musixmatch\"]": {
+      "sel": "input[data-lyrics-toggle=\"musixmatch\"]",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "settings": {
+          "metadata_enhancement": {
+            "lyrics_sources": {
+              "order": [
+                "lrclib",
+                "paxsenix",
+                "lyricsplus",
+                "betterlyrics",
+                "lrcred",
+                "netease",
+                "musixmatch"
+              ],
+              "enabled": {
+                "lrclib": true,
+                "paxsenix": true,
+                "lyricsplus": true,
+                "betterlyrics": true,
+                "lrcred": true,
+                "netease": true,
+                "musixmatch": true
+              },
+              "prefer_word_synced": true
+            }
+          }
+        }
+      },
+      "asked": true,
+      "shows": [
+        "metadata_enhancement.lyrics_sources.enabled.betterlyrics",
+        "metadata_enhancement.lyrics_sources.enabled.lrclib",
+        "metadata_enhancement.lyrics_sources.enabled.lrcred",
+        "metadata_enhancement.lyrics_sources.enabled.lyricsplus",
+        "metadata_enhancement.lyrics_sources.enabled.musixmatch",
+        "metadata_enhancement.lyrics_sources.enabled.netease",
+        "metadata_enhancement.lyrics_sources.enabled.paxsenix",
+        "metadata_enhancement.lyrics_sources.order",
+        "metadata_enhancement.lyrics_sources.prefer_word_synced"
+      ]
+    },
+    "#lyrics-prefer-word-sync": {
+      "sel": "#lyrics-prefer-word-sync",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": true,
+      "to": false,
+      "saves": {
+        "settings": {
+          "metadata_enhancement": {
+            "lyrics_sources": {
+              "order": [
+                "lrclib",
+                "paxsenix",
+                "lyricsplus",
+                "betterlyrics",
+                "lrcred",
+                "netease",
+                "musixmatch"
+              ],
+              "enabled": {
+                "lrclib": true,
+                "paxsenix": true,
+                "lyricsplus": true,
+                "betterlyrics": true,
+                "lrcred": true,
+                "netease": true,
+                "musixmatch": false
+              },
+              "prefer_word_synced": false
+            }
+          }
+        }
+      },
+      "asked": false,
+      "shows": [
+        "metadata_enhancement.lyrics_sources.enabled.betterlyrics",
+        "metadata_enhancement.lyrics_sources.enabled.lrclib",
+        "metadata_enhancement.lyrics_sources.enabled.lrcred",
+        "metadata_enhancement.lyrics_sources.enabled.lyricsplus",
+        "metadata_enhancement.lyrics_sources.enabled.musixmatch",
+        "metadata_enhancement.lyrics_sources.enabled.netease",
+        "metadata_enhancement.lyrics_sources.enabled.paxsenix",
+        "metadata_enhancement.lyrics_sources.order",
+        "metadata_enhancement.lyrics_sources.prefer_word_synced"
+      ]
+    },
+    "#lyrics-ai-enabled": {
+      "sel": "#lyrics-ai-enabled",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "settings": {
+          "lyrics_ai": {
+            "enabled": true
+          }
+        }
+      },
+      "asked": true,
+      "shows": ["lyrics_ai.enabled"]
+    },
     "#whisper-lyrics-enabled": {
       "sel": "#whisper-lyrics-enabled",
       "kind": "checkbox",
@@ -8128,6 +8521,9 @@
       "to": "0.65",
       "saves": {
         "settings": {
+          "library": {
+            "music_paths": ["guard-probe"]
+          },
           "discover": {
             "adventurousness": 0.65
           }
@@ -15487,7 +15883,7 @@
     "#post-processing-options \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "post-processing-options",
-      "count": 11,
+      "count": 12,
       "sides": ["music", "video"],
       "scenario": "music"
     },
@@ -15543,6 +15939,104 @@
     "#art-source-list \"More for Spotify\"": {
       "label": "More for Spotify",
       "anchor": "art-source-list",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#lyrics-source-list \"Reorder LRCLIB, 1 of 7\"": {
+      "label": "Reorder LRCLIB, 1 of 7",
+      "anchor": "lyrics-source-list",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#lyrics-source-list \"More for LRCLIB\"": {
+      "label": "More for LRCLIB",
+      "anchor": "lyrics-source-list",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#lyrics-source-list \"Reorder Paxsenix (Apple Music / QQ), 2 of 7\"": {
+      "label": "Reorder Paxsenix (Apple Music / QQ), 2 of 7",
+      "anchor": "lyrics-source-list",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#lyrics-source-list \"More for Paxsenix (Apple Music / QQ)\"": {
+      "label": "More for Paxsenix (Apple Music / QQ)",
+      "anchor": "lyrics-source-list",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#lyrics-source-list \"Reorder LyricsPlus, 3 of 7\"": {
+      "label": "Reorder LyricsPlus, 3 of 7",
+      "anchor": "lyrics-source-list",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#lyrics-source-list \"More for LyricsPlus\"": {
+      "label": "More for LyricsPlus",
+      "anchor": "lyrics-source-list",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#lyrics-source-list \"Reorder BetterLyrics, 4 of 7\"": {
+      "label": "Reorder BetterLyrics, 4 of 7",
+      "anchor": "lyrics-source-list",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#lyrics-source-list \"More for BetterLyrics\"": {
+      "label": "More for BetterLyrics",
+      "anchor": "lyrics-source-list",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#lyrics-source-list \"Reorder lrc.red, 5 of 7\"": {
+      "label": "Reorder lrc.red, 5 of 7",
+      "anchor": "lyrics-source-list",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#lyrics-source-list \"More for lrc.red\"": {
+      "label": "More for lrc.red",
+      "anchor": "lyrics-source-list",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#lyrics-source-list \"Reorder NetEase Cloud Music, 6 of 7\"": {
+      "label": "Reorder NetEase Cloud Music, 6 of 7",
+      "anchor": "lyrics-source-list",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#lyrics-source-list \"More for NetEase Cloud Music\"": {
+      "label": "More for NetEase Cloud Music",
+      "anchor": "lyrics-source-list",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#lyrics-source-list \"Reorder Musixmatch, 7 of 7\"": {
+      "label": "Reorder Musixmatch, 7 of 7",
+      "anchor": "lyrics-source-list",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#lyrics-source-list \"More for Musixmatch\"": {
+      "label": "More for Musixmatch",
+      "anchor": "lyrics-source-list",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"

@@ -453,14 +453,70 @@ a.fromName:hover {
   opacity: 0.55;
 }
 
+.lyricsLine[data-state='next'] {
+  color: var(--fg-a70);
+}
+
 .lyricsLine[data-state='now'] {
   color: var(--pl-text);
   text-shadow: 0 0 calc(var(--u) * 1.2) rgba(var(--amb), 0.55);
   transform: scale(1.03);
 }
 
+.lyricsLine[data-agent='v2'] {
+  align-self: flex-end;
+  text-align: right;
+  transform-origin: right center;
+}
+
 .lyricsLine[data-gap='true'] {
   color: var(--fg-a25);
+}
+
+.lyricsWord {
+  display: inline;
+  color: inherit;
+}
+
+.lyricsLine[data-state='now'] .lyricsWord {
+  background: linear-gradient(
+    90deg,
+    var(--pl-text) 0%,
+    var(--pl-text) var(--word-fill, 0%),
+    var(--fg-a40) var(--word-fill, 0%),
+    var(--fg-a40) 100%
+  );
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.lyricsLine[data-state='now'] .lyricsWord[data-word-state='done'] {
+  -webkit-text-fill-color: var(--pl-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lyricsLine[data-state='now'] .lyricsWord {
+    background: none;
+    -webkit-text-fill-color: currentcolor;
+  }
+}
+
+.lyricsBg {
+  display: block;
+  margin-top: calc(var(--u) * 0.15);
+  font-size: 0.68em;
+  font-style: italic;
+  font-weight: 600;
+  opacity: 0.72;
+}
+
+.lyricsRom {
+  display: block;
+  margin-top: calc(var(--u) * 0.16);
+  font-size: 0.58em;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  opacity: 0.7;
 }
 
 /* the translation (or romanisation) on the same stamp, under its line */
@@ -472,8 +528,36 @@ a.fromName:hover {
   opacity: 0.75;
 }
 
+.lyricsControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--u) * 0.5);
+}
+
+.lyricsOffsetBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--u) * 0.4);
+  margin-top: calc(var(--u) * 0.6);
+}
+
+.lyricsOffsetValue {
+  min-width: calc(var(--u) * 3.2);
+  color: var(--pl-text);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  text-align: center;
+}
+
+.lyricsOffsetMsg {
+  margin: calc(var(--u) * 0.4) 0 0;
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.78);
+}
+
 .lyricsSubToggle {
-  margin-left: calc(var(--u) * 0.8);
   padding: calc(var(--u) * 0.3) calc(var(--u) * 0.8);
   border: 1px solid var(--line-a12);
   border-radius: var(--radius-pill);
