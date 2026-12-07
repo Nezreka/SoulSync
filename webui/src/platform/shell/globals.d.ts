@@ -5,7 +5,7 @@ import type {
 import type { IssueDomainBridge } from '@/routes/issues/-issues.types';
 import type { MirroredPipelineState } from '@/routes/sync/-sync.pipeline';
 
-import type { ShellProfileContext, ShellRouteDefinition, ShellPageId } from './bridge';
+import type { ShellProfileContext, ShellRouteDefinition, ShellPageId, VideoPageId } from './bridge';
 
 /** the profile fields the sidebar rule reads (profile-nav.js) */
 interface SoulSyncNavProfile {
@@ -790,6 +790,10 @@ declare global {
       openDetail?: (args: { kind: string; id: number | string; source?: string }) => void;
       /** video-side.js videoPageAllowed: may this profile open a video page */
       pageAllowed?: (pageId: string) => boolean;
+      /** video-side.js: the video page a top-level url (/video-search) opens, or null */
+      pageOfPath?: (pathname: string) => string | null;
+      /** video-side.js: onto the video side, then this page (the landing) */
+      openPage?: (pageId: string, mode?: 'replace' | 'restore') => void;
     };
     /** video-download-view.js: the shared release-picker modal (manual search). */
     VideoDownload?: {
@@ -863,6 +867,9 @@ declare global {
     SoulSyncWebRouter?: {
       routeManifest: ShellRouteDefinition[];
       getCurrentPath: () => string;
+      /** where the React router is, which can differ from the address bar
+       *  while the video side shows one of its own pages */
+      getRouterPath: () => string;
       resolvePageId: (pathname: string) => ShellPageId | null;
       navigateToPage: (
         pageId: ShellPageId,
@@ -892,7 +899,8 @@ declare global {
       getCurrentProfileContext: () => ShellProfileContext | null;
       /** search makes it media-aware: /wishlist?media=tv asks for video-wishlist. */
       isPageAllowed: (pageId: ShellPageId, search?: string) => boolean;
-      getProfileHomePage: () => ShellPageId;
+      /** a music page, help, or a video page when they land on the video side */
+      getProfileHomePage: () => ShellPageId | VideoPageId;
       resolveLegacyPath: (pathname: string) => ShellPageId | null;
       setActivePageChrome: (pageId: ShellPageId) => void;
       activateLegacyPath: (pathname: string) => void;

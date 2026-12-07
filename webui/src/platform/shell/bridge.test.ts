@@ -44,6 +44,17 @@ describe('getProfileHomePath', () => {
     // gate, so one of them is always a truthful landing place.
     expect(['/help', '/issues']).toContain(getProfileHomePath(bridge));
   });
+
+  it('sends a video landing to the video page’s own url', () => {
+    // a profile with the music side off lands on the video side. the shell
+    // has already checked the page; the catch-all route hands the url to
+    // the video side, which knows where each of its pages lives
+    const bridge = createShellBridge({
+      getProfileHomePage: vi.fn(() => 'video-discover' as const),
+    });
+
+    expect(getProfileHomePath(bridge)).toBe('/video-discover');
+  });
 });
 
 describe('waitForShellContext', () => {

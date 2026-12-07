@@ -202,6 +202,27 @@ describe('createAppRouter', () => {
 
     expect(history.location.pathname).toBe('/hydrabase');
   });
+
+  it('redirects the root route to a video landing and hands it to the shell', async () => {
+    // music off for this profile: the video side's landing, through the
+    // catch-all route to the shell, which gives it to the video side
+    window.SoulSyncWebShellBridge = createShellBridge({
+      getProfileHomePage: vi.fn(() => 'video-discover' as const),
+    });
+
+    const queryClient = createTestQueryClient();
+    const history = createMemoryHistory({ initialEntries: ['/'] });
+    const router = createAppRouter({ history, queryClient });
+
+    render(<AppRouterProvider router={router} queryClient={queryClient} />);
+
+    await waitFor(() => {
+      expect(window.SoulSyncWebShellBridge?.activateLegacyPath).toHaveBeenCalledWith(
+        '/video-discover',
+      );
+    });
+    expect(history.location.pathname).toBe('/video-discover');
+  });
 });
 
 /**

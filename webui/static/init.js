@@ -685,33 +685,69 @@ function normalizeProfilePageList(pageIds) {
     return pageIds.map(normalizeProfilePageId);
 }
 
-// always a music page the profile can open: the react router and the denied
-// page bounce both land here, so a home they can't see would loop or render
-// the page they were refused. video homes are handled at boot
-// (profileVideoHomePage), the video side's landing in video-side.js.
+// where the profile lands, for every path in: the bare address, the react
+// router's root and guards, and the denied page bounce. always a page they
+// can open, so a bounce never loops. their own home wins on either side
+// when they can open it; else the music side's landing when any music
+// landing page opens for them; else the video side's; else help. a video
+// answer is a video page id (video-discover), opened by the video side.
 function getProfileHomePage() {
     if (!currentProfile) return 'dashboard';
+    const home = currentProfile.home_page ? normalizeProfilePageId(currentProfile.home_page) : '';
+    if (home.startsWith('video-') && profileVideoLandingPage() === home) return home;
+    return profileMusicHomePage() || profileVideoLandingPage() || 'help';
+}
+
+// the music side's landing: their music home when they can open it, else
+// discover, else the first music page they have and haven't hidden (#2154).
+// '' when the music side has no landing page for them
+function profileMusicHomePage() {
+    if (!currentProfile) return 'dashboard';
+    if (profileAllowedSides() === 'video') return '';
     const home = currentProfile.home_page ? normalizeProfilePageId(currentProfile.home_page) : '';
     const nav = window.SoulSyncProfileNav;
     return nav.landingPage({
         home: home && !home.startsWith('video-') ? home : '',
         isAdmin: !!currentProfile.is_admin,
         adminPage: 'dashboard',
-        // discover first, then the first page they have and haven't hidden
         order: nav.MUSIC_LANDING,
         allowed: isPageAllowed,
         hidden: nav.featureHiddenPages(),
-        fallback: 'help',
+        fallback: '',
     });
 }
 
-// a video page picked as home, when the profile can still reach it
-function profileVideoHomePage() {
-    if (!currentProfile || !currentProfile.home_page) return '';
-    const home = String(currentProfile.home_page);
-    if (!home.startsWith('video-')) return '';
-    if (profileAllowedSides() === 'music') return '';
-    return isPageAllowed(home) ? home : '';
+// the video side's landing, by the video side's own page rule: their video
+// home when they can open it, else video discover first for a member, the
+// video dashboard for an admin. '' when the video side is off for them
+function profileVideoLandingPage() {
+    if (!currentProfile || profileAllowedSides() === 'music') return '';
+    const home = currentProfile.home_page ? String(currentProfile.home_page) : '';
+    const nav = window.SoulSyncProfileNav;
+    const video = window.SoulSyncVideo;
+    const allowed = video && typeof video.pageAllowed === 'function' ? video.pageAllowed : isPageAllowed;
+    return nav.landingPage({
+        home: home.startsWith('video-') ? home : '',
+        isAdmin: !!currentProfile.is_admin || currentProfile.id === 1,
+        adminPage: 'video-dashboard',
+        order: nav.VIDEO_LANDING,
+        allowed,
+        hidden: nav.featureHiddenPages(),
+        fallback: '',
+    });
+}
+
+// open the landing page on its own side: a video page goes to the video
+// side, a music page through navigateToPage
+function openProfileHomePage(home, options = {}) {
+    if (String(home).startsWith('video-')) {
+        const video = window.SoulSyncVideo;
+        if (video && typeof video.openPage === 'function') {
+            video.openPage(home, options.replace === true ? 'replace' : undefined);
+        }
+        return;
+    }
+    navigateToPage(home, options);
 }
 
 function isPageAllowed(pageId) {
@@ -5265,7 +5301,7 @@ function navigateToPage(pageId, options = {}) {
     if (!isPageAllowed(pageId)) {
         const home = getProfileHomePage();
         if (home !== currentPage && isPageAllowed(home)) {
-            navigateToPage(home, options);
+            openProfileHomePage(home, options);
         }
         return;
     }
@@ -5642,6 +5678,16 @@ async function loadInitialData() {
             return;
         }
 
+        // the landing is a video page (their video home, or the video side's
+        // landing when no music page opens for them): the video side opens
+        // it and the music boot picks no page of its own, so the two never
+        // race for the screen. on the bare address only: any other url the
+        // music side doesn't know is the video side's own deep link.
+        if (targetPage.startsWith('video-')) {
+            if (PF_BOOT_PATH === '/') openProfileHomePage(targetPage, { replace: true });
+            return;
+        }
+
         // The pathname changing is NOT the same thing. React's root route
         // redirects "/" to the profile's home path in beforeLoad (see
         // routes/index.tsx), which rewrites location.pathname while this async
@@ -5655,18 +5701,6 @@ async function loadInitialData() {
             const redirectedPage = _getPageFromPath();
             if (redirectedPage && isPageAccessAllowed(redirectedPage, window.location.search)) {
                 targetPage = redirectedPage;
-            }
-        }
-
-        // a video page as home: opening the bare address lands there. the
-        // music boot below still runs underneath, like any side switch.
-        const videoHome = profileVideoHomePage();
-        if (videoHome && PF_BOOT_PATH === '/' && typeof window._switchAppSide === 'function') {
-            const videoNav = document.querySelector(`.video-nav .nav-button[data-video-page="${videoHome}"]`);
-            if (videoNav) {
-                document.querySelectorAll('.video-nav .nav-button.active').forEach(b => b.classList.remove('active'));
-                videoNav.classList.add('active');
-                window._switchAppSide('video');
             }
         }
 

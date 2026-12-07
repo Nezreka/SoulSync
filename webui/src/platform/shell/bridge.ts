@@ -56,7 +56,12 @@ const HOME_FALLBACK_EXCLUDED: ReadonlySet<ShellPageId> = new Set([
 ]);
 
 export function getProfileHomePath(bridge = getShellBridge()): `/${string}` {
-  const pageId = bridge?.getProfileHomePage() ?? 'discover';
+  const home = bridge?.getProfileHomePage() ?? 'discover';
+  // a video landing (no music page opens for them, or their home is a video
+  // page): the page's own url. the catch-all route hands it to the video
+  // side, which knows where each of its pages lives
+  if (isVideoPageId(home)) return `/${home}`;
+  const pageId = home;
   const isAllowed = (id: ShellPageId) => bridge?.isPageAllowed(id) ?? true;
 
   // iss29-B10: every route guard redirects here when it denies access, so a
@@ -76,6 +81,13 @@ export function getProfileHomePath(bridge = getShellBridge()): `/${string}` {
   // `help` needs no permission in the shell's own gate, so it is the one path
   // that stays truthful even for a profile allowed nothing else.
   return reachable?.path ?? '/help';
+}
+
+/** A video side page id (video-discover). The landing can be one. */
+export type VideoPageId = `video-${string}`;
+
+function isVideoPageId(pageId: string): pageId is VideoPageId {
+  return pageId.startsWith('video-');
 }
 
 export async function waitForShellContext(): Promise<ShellContext> {
@@ -115,6 +127,9 @@ export function bindWindowWebRouter(router: AnyRouter) {
     routeManifest: [...shellRouteManifest],
     getCurrentPath() {
       return normalizeShellPath(window.location.pathname);
+    },
+    getRouterPath() {
+      return normalizeShellPath(router.state.location.pathname);
     },
     resolvePageId(pathname: string) {
       return resolveShellPageFromPath(pathname);

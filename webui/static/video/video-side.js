@@ -916,11 +916,8 @@
             // Leaving the games section for music: games pages are React, so
             // route home through the shell router — a bare replaceState would
             // leave the games page mounted under the music chrome.
-            var gamesHome = typeof getProfileHomePage === 'function' ? getProfileHomePage() : 'dashboard';
-            try {
-                var musicRouter = window.SoulSyncWebRouter;
-                if (musicRouter && typeof musicRouter.navigateToPage === 'function') { musicRouter.navigateToPage(gamesHome); return; }
-            } catch (e) { /* fall through to the generic handling below */ }
+            goMusicHome();
+            return;
         }
         if (side === 'video') {
             // Land on the last-active video page and give it a real URL.
@@ -930,16 +927,26 @@
             // a React page on its video view stays mounted when the side flips,
             // so music would show the video page under its own sidebar. take
             // music home instead.
-            var home = typeof getProfileHomePage === 'function' ? getProfileHomePage() : 'dashboard';
-            try {
-                var wsr = window.SoulSyncWebRouter;
-                if (wsr && typeof wsr.navigateToPage === 'function') { wsr.navigateToPage(home); return; }
-            } catch (e) { /* fall through to a real redirect */ }
-            try { window.location.assign('/'); } catch (e2) { window.location.href = '/'; }
+            goMusicHome();
         } else if (parseDetailPath((window.SoulSyncURL?.strip(window.location.pathname) ?? window.location.pathname)) || parsePagePath((window.SoulSyncURL?.strip(window.location.pathname) ?? window.location.pathname))) {
+            // the shell opened straight onto a video page (a video landing, a
+            // reload), so the router holds no music page to go back to: take
+            // music home, as from a React video page
+            var wsr = window.SoulSyncWebRouter;
+            var under = wsr && typeof wsr.getRouterPath === 'function' ? wsr.getRouterPath() : '';
+            if (under === '/' || parseDetailPath(under) || parsePagePath(under)) { goMusicHome(); return; }
             // Back to music from a video URL → drop it so a reload stays on music.
             try { history.replaceState(null, '', '/'); } catch (e) { /* ignore */ }
         }
+    }
+    // the music side's own landing, never a video page (init.js)
+    function goMusicHome() {
+        var home = typeof profileMusicHomePage === 'function' ? profileMusicHomePage() || 'help' : 'dashboard';
+        try {
+            var wsr = window.SoulSyncWebRouter;
+            if (wsr && typeof wsr.navigateToPage === 'function') { wsr.navigateToPage(home); return; }
+        } catch (e) { /* fall through to a real redirect */ }
+        try { window.location.assign('/'); } catch (e2) { window.location.href = '/'; }
     }
     // init.js's profile-apply uses this to land single-side profiles on their side.
     window._switchAppSide = switchSide;
@@ -1136,9 +1143,10 @@
         // genuine page deep link re-asserts its URL against music's boot clobber;
         // the plain last-side-was-video case leaves the URL untouched (as before).
         if (bootSide === 'video' && !bootDetail && !onPlayerPath(BOOT_PATH)) {
-            var activeBtn = document.querySelector('.video-nav .nav-button[data-video-page].active');
-            var initialPage = bootPage || bootShared || (activeBtn && activeBtn.getAttribute('data-video-page')) || DEFAULT_VIDEO_PAGE;
-            setActiveNav(initialPage);
+            // no deep link: their video landing, picked once the profile is
+            // known (#2154), the same page the bare address opens for them
+            var initialPage = bootPage || bootShared || '';
+            if (initialPage) setActiveNav(initialPage);
             var pagePath = buildPagePath(initialPage);
             // A page handed off to a React route (the wishlist) lives at the
             // React url once it lands; re-asserting /video-wishlist over it sent
@@ -1157,6 +1165,11 @@
             // (#2154): navigating first sent them to the dashboard they don't
             // have, and the bounce left the screen blank
             whenProfileKnown(function () {
+                if (!initialPage) {
+                    initialPage = landingPage();
+                    pagePath = buildPagePath(initialPage);
+                    setActiveNav(initialPage);
+                }
                 reassertPage();
                 navigate(initialPage, 'restore');
                 if (bootPage) [120, 350, 700].forEach(function (ms) { setTimeout(reassertPage, ms); });
@@ -1195,6 +1208,22 @@
     // the sidebar's rule, for a react page linking to another video page
     // (the dashboard's Browse library, #2207)
     window.SoulSyncVideo.pageAllowed = videoPageAllowed;
+    // the video page a top-level url (/video-search) opens, or null
+    window.SoulSyncVideo.pageOfPath = parsePagePath;
+    // open a video page from the shell (the landing, a denied page bounce):
+    // onto the video side, then the page the way the sidebar opens it. the
+    // boot and the root route can both ask for the same page: once is enough
+    window.SoulSyncVideo.openPage = function (pageId, mode) {
+        var wasVideo = document.body.getAttribute('data-side') === 'video';
+        if (!wasVideo) { persistSide('video'); applySide('video'); }
+        // a page handed off to a React url is handed off again, so it ends
+        // up at that url whichever asked first
+        if (wasVideo && !HANDED_OFF[pageId] && document.body.getAttribute('data-video-page') === pageId) {
+            setActiveNav(pageId);
+            return;
+        }
+        navigate(pageId, mode);
+    };
     window.SoulSyncVideo.openDetail = function (detail) {
         if (!detail || !detail.kind) return;
         if (document.body.getAttribute('data-side') !== 'video') {
