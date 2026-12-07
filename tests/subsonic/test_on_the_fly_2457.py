@@ -203,7 +203,14 @@ def test_proxy_clears_cache_on_truncated_or_failed_stream_but_not_seek_2457(monk
     assert errors == []
 
 
-def test_direct_otf_stream_drops_cached_url_when_proxy_breaks_2457(tmp_path, monkeypatch):
+@pytest.mark.parametrize('chunks,content_length,raise_after,expected_cached', [
+    ([b'partial'], 1000, None, False),
+    ([b'partial'], 1000, 0, False),
+    ([b'complete'], 8, None, True),
+])
+def test_direct_otf_stream_drops_cached_url_when_proxy_breaks_2457(
+    tmp_path, monkeypatch, chunks, content_length, raise_after, expected_cached,
+):
     import web_server
 
     mdb = MusicDatabase(str(tmp_path / "m.db"))
@@ -213,7 +220,7 @@ def test_direct_otf_stream_drops_cached_url_when_proxy_breaks_2457(tmp_path, mon
     resolved = OTF.ResolvedOtfStream(
         url="https://cdn.example/broken.webm",
         content_type="audio/webm",
-        headers={},
+        headers={'X-Test-Stream': 'present'},
         suffix="webm",
         bitrate=130,
     )
@@ -222,20 +229,29 @@ def test_direct_otf_stream_drops_cached_url_when_proxy_breaks_2457(tmp_path, mon
 
     monkeypatch.setattr(OTF, "resolve_stream", lambda db, r, **kw: resolved)
     monkeypatch.setattr(OTF, "start_background_cache", lambda db, r, **kw: True)
-    monkeypatch.setattr(
-        web_server.requests,
-        "get",
-        lambda *a, **kw: _FakeUpstream([b"partial"], content_length=1000),
-    )
+    seen_headers = []
+
+    def upstream_get(*args, **kwargs):
+        seen_headers.append(kwargs.get('headers', {}))
+        return _FakeUpstream(chunks, content_length=content_length, raise_after=raise_after)
+
+    monkeypatch.setattr(web_server.requests, 'get', upstream_get)
 
     app = _make_app(
         mdb,
         {"music_apps.on_the_fly_enabled": True},
-        proxy_url=web_server._proxy_stream_url_with_range,
+        proxy_url=web_server._subsonic_proxy_url,
     )
     c = app.test_client()
     r = c.get("/rest/stream", query_string={**auth, "id": f"otf-{row['id']}"})
     assert r.status_code == 200
-    assert r.data == b"partial"
+    if raise_after is None:
+        assert r.data == b''.join(chunks)
+    else:
+        with pytest.raises(ConnectionResetError, match='upstream reset'):
+            _ = r.data
+    r.close()
+    assert seen_headers[0]['X-Test-Stream'] == 'present'
     with OTF._stream_cache_lock:
-        assert int(row["id"]) not in OTF._stream_cache
+        assert (int(row['id']) in OTF._stream_cache) is expected_cached
+    OTF.clear_stream_cache()
