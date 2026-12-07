@@ -25977,11 +25977,19 @@ app.register_blueprint(_bp_ra())
 # music apps (api/subsonic.py): the Subsonic / OpenSubsonic api at /rest,
 # on the same paired device tokens
 from api.subsonic import configure as _cfg_subsonic, create_blueprint as _bp_subsonic
+
+
+def _subsonic_proxy_url(url, headers=None, on_error=None):
+    """the subsonic api's stream proxy. takes on_error so a link that breaks off
+    midway is dropped from the stream cache (#2463)"""
+    return _proxy_stream_url_with_range(url, extra_headers=headers, on_error=on_error)
+
+
 from core.subsonic import on_the_fly as _subsonic_otf
 _cfg_subsonic(get_database=get_database, config_manager=config_manager,
               serve_file=lambda path: _serve_audio_file_with_range(path),
               resolve_path=lambda path: _resolve_library_file_path(path),
-              proxy_url=lambda url, headers=None: _proxy_stream_url_with_range(url, extra_headers=headers),
+              proxy_url=_subsonic_proxy_url,
               media_engine=lambda: media_server_engine,
               flush_scrobbles=lambda: listening_stats_worker.request_scrobble_flush()
               if listening_stats_worker is not None else None,

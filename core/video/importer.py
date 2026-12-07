@@ -404,11 +404,15 @@ def plan_import(dl: dict, src_path: str, *, list_dir: Callable, probe: dict | No
             # it spans; a date-named daily file matches on the episode's air date.
             if parsed.get("episode") is not None:
                 span_end = parsed.get("episode_end") or parsed.get("episode")
-                numbering_ok = (parsed.get("season") == ctx.get("season")
+                season_ok = (parsed.get("season") is None
+                             or parsed.get("season") == ctx.get("season"))
+                numbering_ok = (season_ok
                                 and parsed.get("episode") <= ctx.get("episode") <= span_end)
                 from core.video.numbering import ctx_alt
                 alt = ctx_alt(ctx)
-                alt_ok = bool(alt and parsed.get("season") == alt[0]
+                alt_season_ok = bool(alt and (parsed.get("season") is None
+                                              or parsed.get("season") == alt[0]))
+                alt_ok = bool(alt_season_ok
                               and parsed.get("episode") <= alt[1] <= span_end)
                 if alt and len(alt) > 2 and alt[2]:
                     # the wished number is another episode in the scene's
@@ -434,7 +438,8 @@ def plan_import(dl: dict, src_path: str, *, list_dir: Callable, probe: dict | No
                     from core.video.release_parse import title_region_year
                     want_year = _as_int(ctx.get("year"))
                     rel_year = title_region_year(parsed.get("title"))
-                    if tv_year_mismatch(rel_year, want_year):
+                    if tv_year_mismatch(rel_year, want_year,
+                                        want_title=want_titles or ctx.get("title")):
                         return _reject("Release is from %s, not %s (%s)"
                                        % (rel_year, ctx.get("title") or "this show", want_year))
     else:

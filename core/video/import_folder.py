@@ -199,7 +199,7 @@ def guess(entry: Dict[str, Any]) -> Dict[str, Any]:
     main_stem = os.path.splitext(os.path.basename(main or ""))[0]
 
     if is_dir:
-        claimed = map_pack(files, root=entry.get("path"))["claimed"]
+        claimed = map_pack(files, want_season=parsed.get("season"), root=entry.get("path"))["claimed"]
         episodes = sorted(claimed.keys())
     else:
         episodes = episode_keys_for(name)

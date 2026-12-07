@@ -1888,7 +1888,8 @@ def _proxy_with_headers(
         try:
             return proxy(url, headers, on_error=on_error)
         except TypeError:
-            pass
+            # an older hook without on_error: say so, or a broken link stays cached unseen
+            logger.debug("stream proxy hook takes no on_error; a broken link stays cached")
     try:
         return proxy(url, headers)
     except TypeError:
