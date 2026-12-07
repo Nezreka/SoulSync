@@ -151,7 +151,9 @@
   border-radius: var(--radius-pill);
   background: var(--elev-a14);
   backdrop-filter: blur(4px);
-  transition: transform 0.2s ease, background 0.35s var(--ease-emphasized);
+  transition:
+    transform 0.2s ease,
+    background 0.35s var(--ease-emphasized);
   position: relative;
   overflow: hidden;
   cursor: pointer;
@@ -897,28 +899,6 @@
   box-shadow: 0 4px 12px var(--shadow-a40);
 }
 
-/* =========================================================================
-   THE CARD STUDIO — Best-in-Class Keepsake Creator
-   ========================================================================= */
-
-.cardLayout {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 36px;
-  margin-top: 18px;
-}
-
-/* Pedestal stage for card preview */
-.cardStage {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 320px;
-  height: 440px;
-}
-
 .cardPedestal {
   display: flex;
   align-items: center;
@@ -972,21 +952,6 @@
     0 0 45px rgba(var(--accent-light-rgb), 0.25);
 }
 
-/* Studio inspector controls panel */
-.cardControls {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  width: 330px;
-  text-align: left;
-  padding: 22px 24px;
-  border-radius: 22px;
-  background: rgba(var(--d-12161c-rgb), 0.65);
-  border: 1px solid var(--line-a09);
-  backdrop-filter: blur(24px);
-  box-shadow: 0 16px 40px var(--shadow-a40);
-}
-
 .cardGroup {
   margin: 0;
   padding: 0;
@@ -1013,8 +978,7 @@
   letter-spacing: 0;
 }
 
-.chipRow,
-.layoutRow {
+.chipRow {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
@@ -1277,22 +1241,6 @@
     padding-bottom: 32px;
   }
 
-  .cardLayout {
-    flex-direction: column;
-    align-items: center;
-    gap: 18px;
-  }
-
-  .cardStage {
-    width: min(300px, 100%);
-    height: 360px;
-  }
-
-  .cardControls {
-    width: min(340px, 100%);
-    padding: 18px 16px;
-  }
-
   .albumGrid,
   .discoveryGrid {
     grid-template-columns: repeat(2, 1fr);
@@ -1461,10 +1409,6 @@
   .fact {
     min-width: 75px;
     padding: 10px 8px;
-  }
-
-  .cardStage {
-    height: 320px;
   }
 
   .controls {
@@ -1907,7 +1851,9 @@ button.soundtrack:hover {
   padding: 4px 9px;
   font-size: 0.78rem;
   cursor: pointer;
-  transition: background 0.18s ease, color 0.18s ease;
+  transition:
+    background 0.18s ease,
+    color 0.18s ease;
 }
 
 .soundtrackSkip:hover {
@@ -1939,13 +1885,17 @@ button.soundtrack:hover {
   font-weight: 800;
   letter-spacing: -0.01em;
   cursor: pointer;
-  box-shadow: 0 12px 34px color-mix(in srgb, var(--mood-accent, var(--accent-light)) 40%, transparent);
-  transition: transform 0.2s var(--ease-emphasized), box-shadow 0.2s ease;
+  box-shadow: 0 12px 34px
+    color-mix(in srgb, var(--mood-accent, var(--accent-light)) 40%, transparent);
+  transition:
+    transform 0.2s var(--ease-emphasized),
+    box-shadow 0.2s ease;
 }
 
 .openingPlayCta:hover {
   transform: translateY(-2px) scale(1.03);
-  box-shadow: 0 16px 40px color-mix(in srgb, var(--mood-accent, var(--accent-light)) 55%, transparent);
+  box-shadow: 0 16px 40px
+    color-mix(in srgb, var(--mood-accent, var(--accent-light)) 55%, transparent);
 }
 
 /* Interactive months & seasonal eras */
@@ -2112,7 +2062,9 @@ button.soundtrack:hover {
   box-shadow: 0 8px 20px rgb(0 0 0 / 50%);
   transform: translateX(-18%);
   opacity: 0;
-  transition: transform 0.35s var(--ease-emphasized), opacity 0.3s ease;
+  transition:
+    transform 0.35s var(--ease-emphasized),
+    opacity 0.3s ease;
   pointer-events: none;
 }
 
@@ -2150,7 +2102,9 @@ button.soundtrack:hover {
   inset: 14px;
   border-radius: var(--radius-circle);
   border: 1px solid rgb(255 255 255 / 8%);
-  box-shadow: inset 0 0 0 10px rgb(255 255 255 / 3%), inset 0 0 0 22px rgb(255 255 255 / 3%);
+  box-shadow:
+    inset 0 0 0 10px rgb(255 255 255 / 3%),
+    inset 0 0 0 22px rgb(255 255 255 / 3%);
 }
 
 .vinylStage .heroSquare {
@@ -2218,7 +2172,9 @@ button.soundtrack:hover {
   stroke-linecap: round;
   opacity: 0.65;
   cursor: pointer;
-  transition: opacity 0.18s ease, stroke-width 0.18s ease;
+  transition:
+    opacity 0.18s ease,
+    stroke-width 0.18s ease;
 }
 
 .clockRay:hover,
@@ -2391,7 +2347,9 @@ button.soundtrack:hover {
   font-size: 0.88rem;
   font-weight: 700;
   cursor: pointer;
-  transition: transform 0.18s ease, background 0.18s ease;
+  transition:
+    transform 0.18s ease,
+    background 0.18s ease;
 }
 
 .theaterButton:hover {
@@ -2541,182 +2499,66 @@ button.soundtrack:hover {
   margin: 10px auto 0;
 }
 
-.mvFrame {
-  width: min(460px, 100%);
-  max-height: 0;
-  opacity: 0;
-  overflow: hidden;
-  pointer-events: none;
-  transform: translateY(14px) scale(0.96);
-  transition: opacity 0.65s ease, transform 0.65s cubic-bezier(0.22, 1, 0.36, 1), max-height 0.55s ease;
-}
-
-.mvFrameLive {
-  max-height: 320px;
-  opacity: 1;
-  pointer-events: auto;
-  transform: translateY(0) scale(1);
-}
-
-.mvFrameCompact {
-  width: min(420px, 100%);
-  margin: 0 auto;
-}
-
-.mvFrameViewport {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  border-radius: 20px;
-  overflow: hidden;
-  border: 1.5px solid color-mix(in srgb, var(--mood-accent, var(--accent-light)) 52%, rgba(255, 255, 255, 0.16));
-  background: #06090e;
-  box-shadow:
-    0 24px 60px rgba(0, 0, 0, 0.62),
-    0 0 42px color-mix(in srgb, var(--mood-accent, var(--accent-light)) 24%, transparent);
-}
-
-.mvFrameViewport :global(.dsc-backdrop-video) {
+/* the music video behind the story (YearCinemaVideo): full bleed, only on
+   the slides where the video is the point, faded in once youtube reports it
+   playing. the tint pulls it into the chapter's colours and the vignette keeps
+   the words above it readable; brighter on the #1 slides, dimmer behind the
+   trading cards */
+.cinemaMvLayer {
   position: absolute;
   inset: 0;
-  width: 100%;
-  height: 100%;
+  z-index: 0;
   overflow: hidden;
-  opacity: 1;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 1.2s ease;
 }
 
-.mvFrameViewport :global(.dsc-backdrop-video iframe) {
+.cinemaMvLive {
+  opacity: 0.34;
+}
+
+.cinemaMvLive.cinemaMvSpotlight {
+  opacity: 0.58;
+}
+
+/* a 16:9 frame that always covers the screen, centred, a touch over-scaled
+   so youtube's edges never show */
+.cinemaMvHost {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 112%;
-  height: 112%;
+  width: max(100vw, 177.78vh);
+  height: max(56.25vw, 100vh);
+  transform: translate(-50%, -50%) scale(1.04);
+}
+
+.cinemaMvHost iframe {
+  width: 100%;
+  height: 100%;
   border: 0;
-  transform: translate(-50%, -50%) scale(1.06);
   pointer-events: none;
 }
 
-.mvFrameVignette {
+.cinemaMvTint {
   position: absolute;
   inset: 0;
-  pointer-events: none;
-  background: linear-gradient(
-    180deg,
-    rgba(6, 9, 14, 0.55) 0%,
-    rgba(6, 9, 14, 0) 32%,
-    rgba(6, 9, 14, 0) 64%,
-    rgba(6, 9, 14, 0.78) 100%
-  );
+  background: color-mix(in srgb, var(--mood-bg-mid, var(--bg-primary)) 42%, transparent);
+  mix-blend-mode: multiply;
 }
 
-.mvFrameTop {
+.cinemaMvVignette {
   position: absolute;
-  top: 10px;
-  left: 12px;
-  right: 12px;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.mvFrameBadge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: var(--radius-pill);
-  background: rgba(6, 9, 14, 0.74);
-  backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  color: #fff;
-  font-size: 0.64rem;
-  font-weight: 800;
-  letter-spacing: 0.1em;
-}
-
-.mvFrameControls {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.mvSoundBtn {
-  padding: 5px 11px;
-  border-radius: var(--radius-pill);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(6, 9, 14, 0.78);
-  backdrop-filter: blur(10px);
-  color: #fff;
-  font-size: 0.7rem;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.mvSoundBtnOn {
-  background: var(--mood-accent, var(--accent-light));
-  border-color: transparent;
-  color: #06090e;
-}
-
-.mvCloseBtn {
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(6, 9, 14, 0.78);
-  color: #fff;
-  font-size: 0.72rem;
-  cursor: pointer;
-}
-
-.mvFrameCaption {
-  position: absolute;
-  left: 14px;
-  right: 14px;
-  bottom: 11px;
-  z-index: 2;
-  display: flex;
-  flex-direction: column;
-  text-align: left;
-  gap: 1px;
-  pointer-events: none;
-}
-
-.mvFrameCaption strong {
-  font-size: 0.84rem;
-  font-weight: 800;
-  color: #fff;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.mvFrameCaption span {
-  font-size: 0.72rem;
-  color: rgba(255, 255, 255, 0.72);
-}
-
-.cardMvDrawer {
-  margin-top: 18px;
-  width: 100%;
-  display: flex;
-  justify-content: center;
-}
-
-.videoToggleOn {
-  border-color: color-mix(in srgb, var(--mood-accent, var(--accent-light)) 52%, transparent);
-}
-
-.mvLiveDot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #f43f5e;
-  box-shadow: 0 0 10px #f43f5e;
-  flex-shrink: 0;
-  animation: mvPulse 1.4s ease-in-out infinite;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at center, transparent 30%, var(--black-a70) 100%),
+    linear-gradient(
+      180deg,
+      var(--black-a55) 0%,
+      transparent 24%,
+      transparent 68%,
+      var(--black-a85) 100%
+    );
 }
 
 @keyframes mvPulse {
@@ -2755,7 +2597,9 @@ button.soundtrack:hover {
   gap: 12px;
   padding: 6px 8px;
   border-radius: 14px;
-  transition: background 0.35s ease, transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  transition:
+    background 0.35s ease,
+    transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .sprintLeader {
@@ -2850,7 +2694,7 @@ button.soundtrack:hover {
   border: 1px solid var(--line-a18);
   border-radius: var(--radius-pill);
   background: var(--elev-a08);
-  color: var(--fg);
+  color: var(--text-1);
   font-size: 0.82rem;
   font-weight: 700;
   cursor: pointer;
@@ -2956,12 +2800,7 @@ button.soundtrack:hover {
       color-mix(in srgb, var(--card-accent, #facc15) 22%, transparent) 24%,
       transparent 58%
     ),
-    linear-gradient(
-      125deg,
-      transparent 28%,
-      rgba(255, 255, 255, 0.1) 46%,
-      transparent 64%
-    );
+    linear-gradient(125deg, transparent 28%, rgba(255, 255, 255, 0.1) 46%, transparent 64%);
   mix-blend-mode: screen;
 }
 
@@ -3127,10 +2966,13 @@ button.soundtrack:hover {
   border-radius: 16px;
   background: rgba(14, 18, 30, 0.68);
   backdrop-filter: blur(14px);
-  color: var(--fg);
+  color: var(--text-1);
   text-align: left;
   cursor: pointer;
-  transition: transform 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+  transition:
+    transform 0.2s ease,
+    border-color 0.2s ease,
+    background 0.2s ease;
 }
 
 .quizOption:hover:not(:disabled) {
@@ -3249,10 +3091,7 @@ button.soundtrack:hover {
   }
   100% {
     opacity: 0;
-    transform: translate(
-        calc((var(--c-idx, 0) - 9) * 24px),
-        calc(-90px - (var(--c-idx, 0) * 6px))
-      )
+    transform: translate(calc((var(--c-idx, 0) - 9) * 24px), calc(-90px - (var(--c-idx, 0) * 6px)))
       rotate(380deg) scale(0.5);
   }
 }
@@ -3636,25 +3475,14 @@ button.soundtrack:hover {
   font-size: 0.84rem;
   font-weight: 800;
   cursor: pointer;
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease;
 }
 
 .remixButton:hover {
   transform: translateY(-2px);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
-}
-
-.cardStageHint {
-  margin: 10px 0 0;
-  font-size: 0.74rem;
-  color: var(--fg-a55);
-  text-align: center;
-}
-
-.cardSplitRow {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 12px;
 }
 
 .headlineInput {
@@ -3664,7 +3492,7 @@ button.soundtrack:hover {
   border: 1px solid var(--line-a14);
   border-radius: 10px;
   background: rgba(8, 12, 20, 0.65);
-  color: var(--fg);
+  color: var(--text-1);
   font-size: 0.86rem;
   font-weight: 600;
 }
@@ -3741,24 +3569,28 @@ button.soundtrack:hover {
 .tiltGlass {
   position: relative;
   border-radius: 22px;
-  border: 1px solid color-mix(in srgb, var(--mood-accent, var(--accent-light)) 34%, rgba(255, 255, 255, 0.14));
-  background: linear-gradient(
-    155deg,
-    rgba(16, 20, 32, 0.72) 0%,
-    rgba(10, 13, 22, 0.84) 100%
-  );
+  border: 1px solid
+    color-mix(in srgb, var(--mood-accent, var(--accent-light)) 34%, rgba(255, 255, 255, 0.14));
+  background: linear-gradient(155deg, rgba(16, 20, 32, 0.72) 0%, rgba(10, 13, 22, 0.84) 100%);
   backdrop-filter: blur(22px);
   box-shadow:
     0 22px 58px rgba(0, 0, 0, 0.52),
     inset 0 1px 0 rgba(255, 255, 255, 0.14);
   overflow: hidden;
   transform-style: preserve-3d;
-  transition: transform 0.16s ease-out, border-color 0.25s ease, box-shadow 0.25s ease;
+  transition:
+    transform 0.16s ease-out,
+    border-color 0.25s ease,
+    box-shadow 0.25s ease;
   will-change: transform;
 }
 
 .tiltGlass:hover {
-  border-color: color-mix(in srgb, var(--mood-accent, var(--accent-light)) 68%, rgba(255, 255, 255, 0.22));
+  border-color: color-mix(
+    in srgb,
+    var(--mood-accent, var(--accent-light)) 68%,
+    rgba(255, 255, 255, 0.22)
+  );
   box-shadow:
     0 28px 72px rgba(0, 0, 0, 0.62),
     0 0 36px color-mix(in srgb, var(--mood-accent, var(--accent-light)) 24%, transparent);
@@ -3819,12 +3651,6 @@ button.soundtrack:hover {
   text-transform: uppercase;
 }
 
-.heroGlassCard {
-  width: min(500px, 100%);
-  margin: 8px auto 18px;
-  padding: 24px 32px 22px;
-}
-
 .factGlassCard {
   padding: 16px 22px;
   min-width: 158px;
@@ -3871,7 +3697,8 @@ button.soundtrack:hover {
   margin: 14px auto 0;
   padding: 18px 20px;
   border-radius: 22px;
-  border: 1px solid color-mix(in srgb, var(--mood-accent, var(--accent-light)) 28%, rgba(255, 255, 255, 0.1));
+  border: 1px solid
+    color-mix(in srgb, var(--mood-accent, var(--accent-light)) 28%, rgba(255, 255, 255, 0.1));
   background: rgba(10, 14, 24, 0.64);
   backdrop-filter: blur(20px);
   box-shadow: 0 22px 58px rgba(0, 0, 0, 0.5);
@@ -3882,7 +3709,8 @@ button.soundtrack:hover {
   margin: 14px auto 0;
   padding: 22px 20px 14px;
   border-radius: 22px;
-  border: 1px solid color-mix(in srgb, var(--mood-accent, var(--accent-light)) 28%, rgba(255, 255, 255, 0.1));
+  border: 1px solid
+    color-mix(in srgb, var(--mood-accent, var(--accent-light)) 28%, rgba(255, 255, 255, 0.1));
   background: rgba(10, 14, 24, 0.62);
   backdrop-filter: blur(20px);
   box-shadow: 0 22px 58px rgba(0, 0, 0, 0.48);
@@ -4076,7 +3904,8 @@ button.soundtrack:hover {
   letter-spacing: -0.06em;
   line-height: 1;
   color: transparent;
-  -webkit-text-stroke: 1.5px color-mix(in srgb, var(--mood-accent, #22c55e) 22%, rgba(255, 255, 255, 0.08));
+  -webkit-text-stroke: 1.5px
+    color-mix(in srgb, var(--mood-accent, #22c55e) 22%, rgba(255, 255, 255, 0.08));
   pointer-events: none;
   user-select: none;
   z-index: 0;
@@ -4144,6 +3973,24 @@ button.soundtrack:hover {
   background: rgba(255, 255, 255, 0.08);
   overflow: hidden;
   margin-bottom: 6px;
+}
+
+/* the race's lead and where in the year it is, under the progress strip */
+.sprintTelemetryRow {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+  width: 100%;
+  margin: 6px 0 10px;
+  font-size: 0.78rem;
+  color: var(--fg-a65);
+  font-variant-numeric: tabular-nums;
+}
+
+.sprintTelemetryRow b {
+  color: var(--text-1);
+  font-weight: 750;
 }
 
 .sprintProgressStrip span {
@@ -4619,7 +4466,7 @@ button.soundtrack:hover {
   position: fixed;
   right: 24px;
   bottom: 24px;
-  z-index: 12;
+  z-index: 10;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -4632,7 +4479,9 @@ button.soundtrack:hover {
   font-size: 0.76rem;
   font-weight: 700;
   cursor: pointer;
-  transition: transform 0.2s ease, border-color 0.2s ease;
+  transition:
+    transform 0.2s ease,
+    border-color 0.2s ease;
 }
 
 .receiptPeekBtn:hover {
@@ -4962,7 +4811,6 @@ button.soundtrack:hover {
   .vinylSpinning .vinylDisc,
   .vinylSpinning .heroSquare,
   .pipAutoPlaying .pipFill,
-  .mvLiveDot,
   .confettiBit,
   .flamePulseRing,
   .genreOrb,

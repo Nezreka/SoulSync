@@ -61,12 +61,12 @@ import {
   type ReelBeatClock,
 } from '../-year.video';
 import {
-  FramedMusicVideo,
   PersonaSlide,
   ReelTheaterModal,
   SoundClockSlide,
   TiltGlassCard,
   YearAmbientCanvas,
+  YearCinemaVideo,
 } from './year-cinema';
 import {
   ArtistSprintSlide,
@@ -113,6 +113,11 @@ export function YearStory({ onClose }: YearStoryProps) {
   const [direction, setDirection] = useState<'next' | 'prev'>('next');
   const [autoPlay, setAutoPlay] = useState(false);
   const [videoEnabled, setVideoEnabled] = useState(true);
+  // the music video behind the story: the trading card picked, its sound, and
+  // whether youtube is really playing it (the sound button waits for that)
+  const [cardVideo, setCardVideo] = useState<StageVideo | null>(null);
+  const [videoSound, setVideoSound] = useState(false);
+  const [videoLive, setVideoLive] = useState(false);
   const touchStartX = useRef<number | null>(null);
 
   const slides = useMemo(() => buildYearSlides(data), [data]);
@@ -122,10 +127,28 @@ export function YearStory({ onClose }: YearStoryProps) {
   const activeKind = slides[current] ?? 'opening';
   const mood = SLIDE_MOODS[activeKind];
 
-  const pauseSoundtrack = useCallback(() => {
-    const audio = audioElement();
-    if (audio && !audio.paused) audio.pause();
-  }, []);
+  const stageVideo = useMemo(
+    () => (data ? stageVideoFor(activeKind, data, cardVideo) : null),
+    [activeKind, data, cardVideo],
+  );
+  const videoAllowed = videoEnabled && Array.isArray(data?.hours);
+  const stageVideoKey = stageVideo ? `${stageVideo.artist}\u0000${stageVideo.title ?? ''}` : '';
+
+  // a new video starts silent; the soundtrack cues that song if you own it
+  useEffect(() => {
+    setVideoSound(false);
+    if (stageVideo && videoAllowed) {
+      void soundtrack.controller.playMatching(stageVideo.artist, stageVideo.title);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the video, not the object
+  }, [stageVideoKey, videoAllowed]);
+
+  // the video carries the sound only while it plays with its sound on
+  const videoHasSound = videoLive && videoSound && videoAllowed && Boolean(stageVideo);
+  useEffect(() => {
+    soundtrack.controller.setDuckedForVideo(videoHasSound);
+  }, [soundtrack.controller, videoHasSound]);
+  useEffect(() => () => soundtrack.controller.setDuckedForVideo(false), [soundtrack.controller]);
 
   const next = useCallback(() => {
     setDirection('next');
@@ -231,6 +254,15 @@ export function YearStory({ onClose }: YearStoryProps) {
         <div className={styles.auroraOrb3} />
       </div>
 
+      <YearCinemaVideo
+        artist={stageVideo?.artist ?? null}
+        title={stageVideo?.title}
+        enabled={videoAllowed && Boolean(stageVideo)}
+        muted={!videoSound}
+        spotlight={activeKind !== 'trading-cards'}
+        onLiveChange={setVideoLive}
+      />
+
       <YearAmbientCanvas
         mood={mood}
         playing={soundtrackPlaying}
@@ -285,6 +317,18 @@ export function YearStory({ onClose }: YearStoryProps) {
             <span>{videoEnabled ? 'MVs On' : 'MVs Off'}</span>
           </button>
         ) : null}
+        {videoLive && videoAllowed && stageVideo ? (
+          <button
+            type="button"
+            className={`${styles.autoPlayButton} ${videoSound ? styles.videoToggleOn : ''}`}
+            aria-pressed={videoSound}
+            aria-label={videoSound ? 'Mute the music video' : 'Play the music video with sound'}
+            onClick={() => setVideoSound((v) => !v)}
+          >
+            <span aria-hidden="true">{videoSound ? '🔊' : '🔇'}</span>
+            <span>{videoSound ? 'MV sound' : 'MV muted'}</span>
+          </button>
+        ) : null}
         {slides.length > 1 && current < slides.length - 1 ? (
           <button
             type="button"
@@ -326,8 +370,8 @@ export function YearStory({ onClose }: YearStoryProps) {
               year={data}
               onNavigate={onClose}
               soundtrack={soundtrack}
-              videoEnabled={videoEnabled && Array.isArray(data?.hours)}
-              onPauseSoundtrack={pauseSoundtrack}
+              cardVideoArtist={videoAllowed ? (cardVideo?.artist ?? null) : null}
+              onSelectCardVideo={(artist, title) => setCardVideo({ artist, title })}
               onStartAutoPlay={() => {
                 setAutoPlay(true);
                 next();
@@ -385,6 +429,36 @@ export function YearStory({ onClose }: YearStoryProps) {
     </div>,
     document.body,
   );
+}
+
+interface StageVideo {
+  artist: string;
+  title?: string | null;
+}
+
+/**
+ * which music video plays behind a slide: the #1 artist's (with their most
+ * played song when we know it), the #1 song's, or the trading card you
+ * picked. every other slide has none, so text never sits on a video
+ */
+export function stageVideoFor(
+  kind: YearSlideKind,
+  year: YearInListening,
+  cardVideo: StageVideo | null,
+): StageVideo | null {
+  if (kind === 'top-artist') {
+    const top = year.top_artists?.[0];
+    if (!top?.name) return null;
+    const title =
+      top.top_track ?? (year.top_tracks?.[0]?.artist === top.name ? year.top_tracks[0].name : null);
+    return { artist: top.name, title };
+  }
+  if (kind === 'top-track') {
+    const track = year.top_tracks?.[0];
+    return track?.artist ? { artist: track.artist, title: track.name } : null;
+  }
+  if (kind === 'trading-cards') return cardVideo;
+  return null;
 }
 
 /** The soundtrack's state, re-read whenever the controller changes. */
@@ -631,8 +705,8 @@ function YearSlide({
   soundtrack,
   onStartAutoPlay,
   onAdvanceNext,
-  videoEnabled,
-  onPauseSoundtrack,
+  cardVideoArtist,
+  onSelectCardVideo,
 }: {
   kind: YearSlideKind;
   year: YearInListening | undefined;
@@ -640,8 +714,8 @@ function YearSlide({
   soundtrack?: SoundtrackHandle;
   onStartAutoPlay?: () => void;
   onAdvanceNext?: () => void;
-  videoEnabled?: boolean;
-  onPauseSoundtrack?: () => void;
+  cardVideoArtist?: string | null;
+  onSelectCardVideo?: (artist: string, title?: string | null) => void;
 }) {
   if (!year) return null;
 
@@ -772,12 +846,6 @@ function YearSlide({
                 </p>
               ) : null}
             </TiltGlassCard>
-            <FramedMusicVideo
-              artist={top.name}
-              title={topTrackMatch}
-              enabled={Boolean(videoEnabled)}
-              onPauseSoundtrack={onPauseSoundtrack}
-            />
           </div>
         </div>
       );
@@ -915,12 +983,6 @@ function YearSlide({
                 {first && last && first === last ? ` — all on ${first}` : ''}
               </p>
             </TiltGlassCard>
-            <FramedMusicVideo
-              artist={track.artist ?? null}
-              title={track.name}
-              enabled={Boolean(videoEnabled)}
-              onPauseSoundtrack={onPauseSoundtrack}
-            />
           </div>
         </div>
       );
@@ -1186,8 +1248,8 @@ function YearSlide({
       return (
         <TradingCardsSlide
           year={year}
-          videoEnabled={Boolean(videoEnabled)}
-          onPauseSoundtrack={onPauseSoundtrack}
+          activeVideoArtist={cardVideoArtist ?? null}
+          onSelectVideo={(artist, title) => onSelectCardVideo?.(artist, title)}
         />
       );
 

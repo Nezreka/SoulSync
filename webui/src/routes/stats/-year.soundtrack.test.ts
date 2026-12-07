@@ -150,3 +150,54 @@ describe('soundtrack helpers', () => {
     expect(shouldAutostart({ paused: false, src: 'x' })).toBe(false);
   });
 });
+
+describe('the soundtrack beside a music video', () => {
+  it('goes quiet while the video has the sound, and comes back after', async () => {
+    const { audio, ctl } = harness();
+    await ctl.start([track(1), track(2)]);
+    await settle();
+    ctl.setDuckedForVideo(true);
+    expect(audio.muted).toBe(true);
+    ctl.setDuckedForVideo(false);
+    expect(audio.muted).toBe(false);
+  });
+
+  it('stays muted after the video if the reader had muted it', async () => {
+    const { audio, ctl } = harness();
+    await ctl.start([track(1), track(2)]);
+    await settle();
+    ctl.setMuted(true);
+    ctl.setDuckedForVideo(true);
+    ctl.setDuckedForVideo(false);
+    expect(audio.muted).toBe(true);
+  });
+
+  it('a mute toggle while the video plays does not bring the soundtrack back', async () => {
+    const { audio, ctl } = harness();
+    await ctl.start([track(1), track(2)]);
+    await settle();
+    ctl.setDuckedForVideo(true);
+    ctl.setMuted(false);
+    expect(audio.muted).toBe(true);
+  });
+
+  it('cues the slide’s song when it owns it, by title then by artist', async () => {
+    const { play, ctl } = harness();
+    const tracks = [track(1), { ...track(2), artist: 'Bad Bunny', title: 'DtMF' }, track(3)];
+    await ctl.start(tracks);
+    await settle();
+    expect(await ctl.playMatching('Bad Bunny', 'dtmf')).toBe(true);
+    expect(play).toHaveBeenLastCalledWith([expect.objectContaining({ id: 2 })], 'Your Year');
+    // already on it: nothing to do
+    expect(await ctl.playMatching('bad bunny', null)).toBe(false);
+  });
+
+  it('leaves the soundtrack alone for a song it does not own, or a track with no artist', async () => {
+    const { play, ctl } = harness();
+    await ctl.start([track(1), { ...track(2), artist: null }]);
+    await settle();
+    const calls = play.mock.calls.length;
+    expect(await ctl.playMatching('Nobody', 'Nothing')).toBe(false);
+    expect(play.mock.calls.length).toBe(calls);
+  });
+});

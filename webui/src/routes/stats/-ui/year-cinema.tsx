@@ -10,8 +10,13 @@ import {
   type ReactNode,
 } from 'react';
 
+import {
+  isEmbedBlockedError,
+  loadYouTubeIframeApi,
+  YT_STATE,
+  type YouTubePlayer,
+} from '@/routes/artist-detail/-artist-detail.youtube-api';
 import { fetchBackdropVideo } from '@/routes/discover/-discover.backdrop';
-import { BackdropVideo } from '@/routes/discover/-ui/backdrop-video';
 
 import type { YearCardModel } from '../-year.card';
 import type { ListeningPersona, PersonaCrest, SlideMood } from '../-year.persona';
@@ -66,33 +71,48 @@ export function TiltGlassCard({
   );
 }
 
+type CinemaYouTubePlayer = YouTubePlayer & {
+  mute?: () => void;
+  unMute?: () => void;
+  setVolume?: (volume: number) => void;
+  getDuration?: () => number;
+  getCurrentTime?: () => number;
+  seekTo?: (seconds: number, allowSeekAhead?: boolean) => void;
+};
+
 /**
- * Purpose-built 16:9 Framed Official Music Video Cinema Screen.
+ * Full-bleed, color-graded, 25%-seeked Official Music Video layer for Year in Listening.
  *
- * Unlike full-bleed background video (which clashes with typography on
- * unrelated slides), this renders ONLY inside slides where the MV is the star
- * (#1 Artist, #1 Track, or a Trading Card preview), stays completely hidden
- * until YouTube reports PLAYING, and gives a clean 1-click Sound toggle that
- * pauses the SoulSync audio soundtrack automatically when unmuted.
+ * Uses its own isolated CSS classes (never `.dsc-backdrop-video`) so the 16:9
+ * iframe stays mathematically centered edge-to-edge across any viewport with
+ * zero hard edges. Automatically seeks to 25% into the video (right into the
+ * chorus/visual peak) and syncs its own audio when unmuted so the song and
+ * music video stay in lockstep.
  */
-export function FramedMusicVideo({
+export function YearCinemaVideo({
   artist,
   title,
   enabled,
-  onPauseSoundtrack,
-  onClose,
-  compact = false,
+  muted,
+  spotlight,
+  onLiveChange,
 }: {
   artist: string | null;
   title?: string | null;
   enabled: boolean;
-  onPauseSoundtrack?: () => void;
-  onClose?: () => void;
-  compact?: boolean;
+  muted: boolean;
+  spotlight: boolean;
+  onLiveChange: (live: boolean) => void;
 }) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const playerRef = useRef<CinemaYouTubePlayer | null>(null);
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
+  const liveChangeRef = useRef(onLiveChange);
+  liveChangeRef.current = onLiveChange;
+
   const [refused, setRefused] = useState<ReadonlySet<string>>(() => new Set());
   const [live, setLive] = useState(false);
-  const [soundOn, setSoundOn] = useState(false);
   const reduced = prefersReducedMotion();
   const active = enabled && !reduced && Boolean(artist);
 
@@ -119,71 +139,125 @@ export function FramedMusicVideo({
   const artistVid = byArtist.data?.video_id ?? null;
   const videoId = usableSongVid ?? (artistVid && !refused.has(artistVid) ? artistVid : null);
 
-  const handleUnplayable = useCallback(
-    (id: string) => setRefused((prev) => (prev.has(id) ? prev : new Set(prev).add(id))),
-    [],
-  );
+  useEffect(() => {
+    liveChangeRef.current(live);
+  }, [live]);
 
   useEffect(() => {
-    setSoundOn(false);
     setLive(false);
-  }, [artist, title]);
+    if (!active || !videoId || !hostRef.current) return;
+
+    let player: CinemaYouTubePlayer | null = null;
+    let cancelled = false;
+    let seekedToQuarter = false;
+    const mountPoint = document.createElement('div');
+    hostRef.current.appendChild(mountPoint);
+
+    const seekToQuarter = (target: CinemaYouTubePlayer) => {
+      if (seekedToQuarter) return;
+      const dur = target.getDuration?.() ?? 0;
+      if (Number.isFinite(dur) && dur > 30) {
+        seekedToQuarter = true;
+        const targetSec = Math.round(dur * 0.25);
+        const cur = target.getCurrentTime?.() ?? 0;
+        if (Math.abs(cur - targetSec) > 6) {
+          target.seekTo?.(targetSec, true);
+        }
+      }
+    };
+
+    void loadYouTubeIframeApi().then((api) => {
+      if (cancelled || !api) return;
+      player = new api.Player(mountPoint, {
+        videoId,
+        host: 'https://www.youtube-nocookie.com',
+        width: '100%',
+        height: '100%',
+        playerVars: {
+          autoplay: 1,
+          mute: 1,
+          controls: 0,
+          loop: 1,
+          playlist: videoId,
+          playsinline: 1,
+          modestbranding: 1,
+          rel: 0,
+          iv_load_policy: 3,
+          disablekb: 1,
+          fs: 0,
+          start: 45,
+        },
+        events: {
+          onReady: (e) => {
+            if (cancelled) return;
+            const target = e.target as CinemaYouTubePlayer;
+            playerRef.current = target;
+            seekToQuarter(target);
+            target.setVolume?.(80);
+            if (mutedRef.current) target.mute?.();
+            else target.unMute?.();
+            target.playVideo();
+          },
+          onStateChange: (e) => {
+            if (cancelled) return;
+            if (e.data === YT_STATE.PLAYING) {
+              const target = e.target as CinemaYouTubePlayer;
+              seekToQuarter(target);
+              if (mutedRef.current) target.mute?.();
+              else {
+                target.unMute?.();
+                target.setVolume?.(80);
+              }
+              setLive(true);
+            }
+          },
+          onError: (e) => {
+            if (cancelled) return;
+            setLive(false);
+            if (isEmbedBlockedError(e.data) || e.data === 100 || e.data === 2 || e.data === 5) {
+              setRefused((prev) => (prev.has(videoId) ? prev : new Set(prev).add(videoId)));
+            }
+          },
+        },
+      }) as CinemaYouTubePlayer;
+    });
+
+    return () => {
+      cancelled = true;
+      playerRef.current = null;
+      setLive(false);
+      try {
+        player?.destroy();
+      } catch {
+        /* already destroyed */
+      }
+      mountPoint.remove();
+    };
+  }, [active, videoId]);
+
+  // Live mute/unmute sync without tearing down the player
+  useEffect(() => {
+    const p = playerRef.current;
+    if (!p) return;
+    if (muted) p.mute?.();
+    else {
+      p.unMute?.();
+      p.setVolume?.(80);
+    }
+  }, [muted]);
 
   if (!active || !videoId) return null;
 
   return (
     <div
-      className={`${styles.mvFrame}${live ? ` ${styles.mvFrameLive}` : ''}${
-        compact ? ` ${styles.mvFrameCompact}` : ''
+      className={`${styles.cinemaMvLayer}${live ? ` ${styles.cinemaMvLive}` : ''}${
+        spotlight ? ` ${styles.cinemaMvSpotlight}` : ''
       }`}
+      aria-hidden="true"
     >
-      <div className={styles.mvFrameViewport}>
-        <BackdropVideo
-          videoId={videoId}
-          playing={active}
-          muted={!soundOn}
-          onUnplayable={handleUnplayable}
-          onLiveChange={setLive}
-        />
-        <div className={styles.mvFrameVignette} aria-hidden="true" />
-        <div className={styles.mvFrameTop}>
-          <span className={styles.mvFrameBadge}>
-            <span className={styles.mvLiveDot} aria-hidden="true" />
-            OFFICIAL MV
-          </span>
-          <div className={styles.mvFrameControls}>
-            <button
-              type="button"
-              className={`${styles.mvSoundBtn}${soundOn ? ` ${styles.mvSoundBtnOn}` : ''}`}
-              aria-pressed={soundOn}
-              aria-label={soundOn ? 'Mute music video' : 'Unmute music video'}
-              onClick={() => {
-                setSoundOn((prev) => {
-                  const next = !prev;
-                  if (next) onPauseSoundtrack?.();
-                  return next;
-                });
-              }}
-            >
-              {soundOn ? '🔊 Sound On' : '🔇 Tap for Sound'}
-            </button>
-            {onClose ? (
-              <button
-                type="button"
-                className={styles.mvCloseBtn}
-                aria-label="Close music video preview"
-                onClick={onClose}
-              >
-                ✕
-              </button>
-            ) : null}
-          </div>
-        </div>
-        <div className={styles.mvFrameCaption}>
-          <strong>{title ?? artist}</strong>
-          {title && artist ? <span>{artist}</span> : null}
-        </div>
-      </div>
+      <div ref={hostRef} className={styles.cinemaMvHost} />
+      <div className={styles.cinemaMvTint} />
+      <div className={styles.cinemaMvVignette} />
     </div>
   );
 }

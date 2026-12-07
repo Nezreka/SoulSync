@@ -14,8 +14,9 @@ import {
   deriveListeningPlaceDetail,
   deriveSoundStatusDetail,
   deriveYearBook,
+  summarizeSeasons,
 } from '../-year.persona';
-import { FramedMusicVideo, TiltGlassCard } from './year-cinema';
+import { TiltGlassCard } from './year-cinema';
 import styles from './year-story.module.css';
 
 const SPRINT_COLORS = ['#f43f5e', '#38bdf8', '#facc15', '#a855f7', '#34d399'];
@@ -111,6 +112,18 @@ export function ArtistSprintSlide({ year }: { year: YearInListening }) {
         <div className={styles.sprintProgressStrip} aria-hidden="true">
           <span style={{ width: `${racePct}%` }} />
         </div>
+        {leader && sorted[1] && leader.cumulative > 0 ? (
+          <div className={styles.sprintTelemetryRow}>
+            <span>
+              Lead margin:{' '}
+              <b>+{(leader.cumulative - sorted[1].cumulative).toLocaleString()} plays</b> over{' '}
+              {sorted[1].name}
+            </span>
+            <span>
+              Month {frameIdx + 1} of {frames.length}
+            </span>
+          </div>
+        ) : null}
         {sorted.map((entry, idx) => {
           const pct = Math.max(6, Math.round((entry.cumulative / maxCum) * 100));
           const color = colorByArtist.get(entry.name.toLowerCase()) ?? SPRINT_COLORS[0];
@@ -313,18 +326,15 @@ function HoloTradingCard({
 /** Collectible 3D Holographic Artist Trading Cards showcase. */
 export function TradingCardsSlide({
   year,
-  videoEnabled,
-  onPauseSoundtrack,
+  activeVideoArtist,
+  onSelectVideo,
 }: {
   year: YearInListening;
-  videoEnabled: boolean;
-  onPauseSoundtrack?: () => void;
+  activeVideoArtist: string | null;
+  onSelectVideo: (artist: string, title?: string | null) => void;
 }) {
   const cards = useMemo(() => buildTradingCards(year), [year]);
   const [allFlipped, setAllFlipped] = useState(false);
-  const [previewMv, setPreviewMv] = useState<{ artist: string; title?: string | null } | null>(
-    null,
-  );
   return (
     <div className={styles.slide}>
       <p className={styles.kicker}>Collector&apos;s edition</p>
@@ -339,8 +349,8 @@ export function TradingCardsSlide({
         </button>
       </div>
       <p className={styles.lede}>
-        Tilt for holographic foil, tap any card to flip for deep stats, or preview their official
-        music video.
+        Tilt for holographic foil, tap any card to flip for deep stats, or press Play MV to sync
+        their official music video on stage.
       </p>
       <div className={styles.holoDeck}>
         {cards.map((card) => (
@@ -348,23 +358,11 @@ export function TradingCardsSlide({
             key={card.name}
             card={card}
             forceFlipped={allFlipped}
-            activeVideo={previewMv?.artist.toLowerCase() === card.name.toLowerCase()}
-            onSelectVideo={(artist, title) => setPreviewMv({ artist, title })}
+            activeVideo={activeVideoArtist?.toLowerCase() === card.name.toLowerCase()}
+            onSelectVideo={onSelectVideo}
           />
         ))}
       </div>
-      {previewMv && videoEnabled ? (
-        <div className={styles.cardMvDrawer}>
-          <FramedMusicVideo
-            artist={previewMv.artist}
-            title={previewMv.title}
-            enabled={videoEnabled}
-            compact
-            onPauseSoundtrack={onPauseSoundtrack}
-            onClose={() => setPreviewMv(null)}
-          />
-        </div>
-      ) : null}
     </div>
   );
 }
