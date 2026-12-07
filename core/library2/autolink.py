@@ -548,6 +548,22 @@ def _adopt_release_mbid(conn, album_id: int, release_mbid: str) -> None:
     _adopt_external_id(conn, "lib2_albums", int(album_id), "musicbrainz", release_mbid)
 
 
+def _fill_track_length(conn, track_id: int, file_path: str) -> None:
+    """Give a track with no length its file's (milliseconds). Never replaces one."""
+    try:
+        row = conn.execute("SELECT duration FROM lib2_tracks WHERE id=?", (int(track_id),)).fetchone()
+        if not row or (row[0] or 0) > 0:
+            return
+        from core.audio_length import file_length_ms
+        length = file_length_ms(file_path)
+        if length:
+            conn.execute(
+                "UPDATE lib2_tracks SET duration=? WHERE id=? AND (duration IS NULL OR duration <= 0)",
+                (length, int(track_id)))
+    except Exception as exc:  # noqa: BLE001 - a length is never worth failing an import
+        logger.debug("track length fill failed (%s): %s", file_path, exc)
+
+
 def _find_or_create_track(conn, album_id: int, artist_id: int, title: str, *,
                           track_number: Optional[int],
                           spotify_track_id: Optional[str] = None,
@@ -1170,6 +1186,11 @@ def link_download_into_library_v2(context: Dict[str, Any], *,
                 # a simple download): its isrc comes along (#1921)
                 from core.library2.tag_cache import adopt_track_isrc
                 adopt_track_isrc(conn, track_id, fallback["isrc"])
+
+            if track_id:
+                # #2465: the standalone import never stored a length, so every
+                # scanned song had none. only an empty one is filled
+                _fill_track_length(conn, track_id, file_path)
 
             fmt = file_path.rsplit(".", 1)[-1].lower() if "." in file_path else None
             bitrate = sample_rate = bit_depth = None
