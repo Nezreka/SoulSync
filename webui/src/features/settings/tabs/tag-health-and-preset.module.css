@@ -71,6 +71,21 @@
   color: var(--fg-a80);
 }
 
+.progressRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.progressNotice {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--fg-a80);
+}
+
 .errorNotice {
   margin-top: 10px;
   font-size: 12.5px;
@@ -89,7 +104,7 @@
   align-items: flex-start;
   gap: 8px;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   border: 1px solid var(--line-a10);
   background: var(--elev-a03);
   font-size: 12.5px;

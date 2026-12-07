@@ -6983,6 +6983,14 @@ export function AlbumTagHealthBadge({
                   setNotice(`Updated ${run.updated_files} files (undo in Retag)`);
                   void loadHealth();
                 }
+              } else if (run.status === 'stopped') {
+                window.clearInterval(timer);
+                pollTimerRef.current = null;
+                if (aliveRef.current) {
+                  setBusy(false);
+                  setNotice(`Stopped (${run.updated_files} files updated)`);
+                  void loadHealth();
+                }
               } else if (run.status === 'failed') {
                 window.clearInterval(timer);
                 pollTimerRef.current = null;

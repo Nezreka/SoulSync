@@ -3271,6 +3271,17 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             },
         })
 
+    @_route("/api/library/v2/make-it-perfect/runs/<run_id>/stop", methods=["POST"])
+    def lib2_make_it_perfect_stop(run_id):
+        """Stop a Make it perfect run permanently (status='stopped', not resumed on restart)."""
+        from core.metadata.make_perfect import stop_perfect_run
+
+        with closing(_conn()) as conn:
+            res = stop_perfect_run(conn, run_id)
+        if res.get("not_found"):
+            return _fail(res.get("error") or "Run not found", 404)
+        return jsonify(res)
+
     @_route("/api/library/v2/presets/managed-library", methods=["GET", "POST"])
     def lib2_managed_library_preset():
         """Inspect or apply the Managed library onboarding preset (Phase 13)."""

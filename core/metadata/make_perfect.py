@@ -28,8 +28,19 @@ from utils.logging_config import get_logger
 logger = get_logger("metadata.make_perfect")
 
 _ACTIVE_RUNS: Dict[str, Tuple[str, Optional[int]]] = {}
+_RUN_STOP_EVENTS: Dict[str, threading.Event] = {}
 _ACTIVE_RUNS_LOCK = threading.Lock()
 _SHUTDOWN_EVENT = threading.Event()
+
+
+def get_run_stop_event(run_id: str) -> threading.Event:
+    """Return (creating if needed) the per-run user stop event for ``run_id``."""
+    with _ACTIVE_RUNS_LOCK:
+        ev = _RUN_STOP_EVENTS.get(run_id)
+        if ev is None:
+            ev = threading.Event()
+            _RUN_STOP_EVENTS[run_id] = ev
+        return ev
 
 
 def get_shutdown_event() -> threading.Event:
@@ -71,12 +82,14 @@ def acquire_perfect_run_slot(
             if other_id != run_id and scopes_overlap(scope, entity_id, other_scope, other_eid):
                 return other_id
         _ACTIVE_RUNS[run_id] = (scope, entity_id)
+        _RUN_STOP_EVENTS.setdefault(run_id, threading.Event())
         return None
 
 
 def release_perfect_run_slot(run_id: str) -> None:
     with _ACTIVE_RUNS_LOCK:
         _ACTIVE_RUNS.pop(run_id, None)
+        _RUN_STOP_EVENTS.pop(run_id, None)
 
 
 def governor_should_yield() -> bool:
@@ -444,6 +457,7 @@ def run_make_it_perfect(
     yield_poll_seconds: float = 2.0,
     chunk_size: int = 50,
     cancel_event: Optional[threading.Event] = None,
+    stop_event: Optional[threading.Event] = None,
 ) -> Dict[str, Any]:
     """Run (or resume) 'Make it perfect' for a track, album, artist, or the whole library.
 
@@ -537,142 +551,288 @@ def run_make_it_perfect(
     total_tracks = prior_processed + _count_target_tracks(
         conn, scope, entity_id, after_track_id=cursor_track_id
     )
-    cur.execute(
-        """
-        INSERT INTO lib2_perfect_runs
-            (run_id, scope, entity_id, status, total_tracks, processed_tracks,
-             updated_files, skipped_locked, last_track_id)
-        VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?)
-        ON CONFLICT(run_id) DO UPDATE SET
-            status = 'running',
-            total_tracks = excluded.total_tracks,
-            updated_at = CURRENT_TIMESTAMP
-        """,
-        (run_id, scope, entity_id, total_tracks, prior_processed, prior_updated, prior_skipped, cursor_track_id),
-    )
-    conn.commit()
+    registered_local_stop = False
+    if stop_event is not None:
+        user_stop_ev = stop_event
+    else:
+        with _ACTIVE_RUNS_LOCK:
+            existing_ev = _RUN_STOP_EVENTS.get(run_id)
+            if existing_ev is None:
+                existing_ev = threading.Event()
+                _RUN_STOP_EVENTS[run_id] = existing_ev
+                registered_local_stop = True
+            user_stop_ev = existing_ev
 
-    processed = prior_processed
-    updated_files = prior_updated
-    skipped_locked = prior_skipped
-    last_tid = cursor_track_id
-    active_batch_id = prior_batch_id
-    all_errors: List[str] = []
-    paused = False
-    step_limit = max(1, int(chunk_size or 50))
-    poll_s = max(0.005, float(yield_poll_seconds))
-
-    def _checkpoint(status_val: str) -> None:
-        err_text = "; ".join(all_errors) or None
+    try:
+        initial_status = "stopped" if user_stop_ev.is_set() else "running"
         cur.execute(
             """
-            UPDATE lib2_perfect_runs
-            SET status = ?, processed_tracks = ?, updated_files = ?, skipped_locked = ?,
-                last_track_id = ?, batch_id = COALESCE(?, batch_id), error = ?,
+            INSERT INTO lib2_perfect_runs
+                (run_id, scope, entity_id, status, total_tracks, processed_tracks,
+                 updated_files, skipped_locked, last_track_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(run_id) DO UPDATE SET
+                status = excluded.status,
+                total_tracks = excluded.total_tracks,
                 updated_at = CURRENT_TIMESTAMP
-            WHERE run_id = ?
             """,
             (
-                status_val,
-                processed,
-                updated_files,
-                skipped_locked,
-                last_tid,
-                active_batch_id,
-                err_text,
                 run_id,
+                scope,
+                entity_id,
+                initial_status,
+                total_tracks,
+                prior_processed,
+                prior_updated,
+                prior_skipped,
+                cursor_track_id,
             ),
         )
         conn.commit()
 
-    def _flush(specs: List[Dict[str, Any]]) -> None:
-        nonlocal updated_files, skipped_locked, active_batch_id
-        if not specs:
-            return
-        apply_res = TH.apply_batch_tag_changes(
-            conn,
-            specs,
-            label=f"Make it perfect ({scope})",
-            batch_id=active_batch_id,
-        )
-        updated_files += int(apply_res.get("applied_files") or 0)
-        skipped_locked += len(apply_res.get("skipped_locked") or [])
-        if apply_res.get("batch_id"):
-            active_batch_id = apply_res["batch_id"]
-        if apply_res.get("errors"):
-            all_errors.extend(apply_res["errors"])
+        processed = prior_processed
+        updated_files = prior_updated
+        skipped_locked = prior_skipped
+        last_tid = cursor_track_id
+        active_batch_id = prior_batch_id
+        all_errors: List[str] = []
+        paused = False
+        stopped = user_stop_ev.is_set()
+        step_limit = max(1, int(chunk_size or 50))
+        poll_s = max(0.005, float(yield_poll_seconds))
 
-    while True:
-        chunk = _select_target_tracks(
-            conn, scope, entity_id, after_track_id=last_tid, limit=step_limit
-        )
-        if not chunk:
-            break
-        specs_to_apply: List[Dict[str, Any]] = []
-        for row in chunk:
-            if cancel_event is not None and cancel_event.is_set():
-                paused = True
+        def _checkpoint(status_val: str) -> None:
+            effective_status = (
+                "stopped"
+                if (status_val in ("running", "paused") and user_stop_ev.is_set())
+                else status_val
+            )
+            err_text = "; ".join(all_errors) or None
+            cur.execute(
+                """
+                UPDATE lib2_perfect_runs
+                SET status = ?, processed_tracks = ?, updated_files = ?, skipped_locked = ?,
+                    last_track_id = ?, batch_id = COALESCE(?, batch_id), error = ?,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE run_id = ?
+                """,
+                (
+                    effective_status,
+                    processed,
+                    updated_files,
+                    skipped_locked,
+                    last_tid,
+                    active_batch_id,
+                    err_text,
+                    run_id,
+                ),
+            )
+            conn.commit()
+
+        def _flush(specs: List[Dict[str, Any]]) -> None:
+            nonlocal updated_files, skipped_locked, active_batch_id
+            if not specs:
+                return
+            apply_res = TH.apply_batch_tag_changes(
+                conn,
+                specs,
+                label=f"Make it perfect ({scope})",
+                batch_id=active_batch_id,
+            )
+            updated_files += int(apply_res.get("applied_files") or 0)
+            skipped_locked += len(apply_res.get("skipped_locked") or [])
+            if apply_res.get("batch_id"):
+                active_batch_id = apply_res["batch_id"]
+            if apply_res.get("errors"):
+                all_errors.extend(apply_res["errors"])
+
+        while not stopped:
+            chunk = _select_target_tracks(
+                conn, scope, entity_id, after_track_id=last_tid, limit=step_limit
+            )
+            if not chunk:
                 break
-            if should_yield is not None and should_yield():
-                _flush(specs_to_apply)
-                specs_to_apply = []
-                _checkpoint("paused")
-                if not wait_on_yield:
+            specs_to_apply: List[Dict[str, Any]] = []
+            for row in chunk:
+                if user_stop_ev.is_set():
+                    stopped = True
+                    break
+                if cancel_event is not None and cancel_event.is_set():
                     paused = True
                     break
-                while should_yield():
-                    if cancel_event is not None:
-                        if cancel_event.wait(poll_s):
-                            paused = True
+                if should_yield is not None and should_yield():
+                    _flush(specs_to_apply)
+                    specs_to_apply = []
+                    if user_stop_ev.is_set():
+                        stopped = True
+                        break
+                    _checkpoint("paused")
+                    if not wait_on_yield:
+                        paused = True
+                        break
+                    while should_yield():
+                        deadline = time.monotonic() + poll_s
+                        while True:
+                            if user_stop_ev.is_set():
+                                stopped = True
+                                break
+                            if cancel_event is not None and cancel_event.is_set():
+                                paused = True
+                                break
+                            remaining = deadline - time.monotonic()
+                            if remaining <= 0:
+                                break
+                            if user_stop_ev.wait(min(remaining, 0.05)):
+                                stopped = True
+                                break
+                        if stopped or paused:
                             break
-                    else:
-                        time.sleep(poll_s)
-                if paused:
-                    break
-                _checkpoint("running")
+                    if stopped or paused:
+                        break
+                    _checkpoint("running")
 
-            fp = resolve_path(row["file_path"]) if resolve_path else row["file_path"]
-            last_tid = int(row["track_id"])
-            processed += 1
-            if not fp or not os.path.isfile(fp):
-                continue
-            fields = _build_track_desired_fields(conn, row)
-            if lyrics_provider:
-                lrc = lyrics_provider(row)
-                if lrc:
-                    fields["synced_lyrics"] = lrc
-            cov = cover_provider(row) if cover_provider else None
-            specs_to_apply.append({
-                "file_path": fp,
-                "track_id": row["track_id"],
-                "fields": fields,
-                "cover_data": cov,
-            })
+                fp = resolve_path(row["file_path"]) if resolve_path else row["file_path"]
+                last_tid = int(row["track_id"])
+                processed += 1
+                if not fp or not os.path.isfile(fp):
+                    continue
+                fields = _build_track_desired_fields(conn, row)
+                if lyrics_provider:
+                    lrc = lyrics_provider(row)
+                    if lrc:
+                        fields["synced_lyrics"] = lrc
+                cov = cover_provider(row) if cover_provider else None
+                specs_to_apply.append({
+                    "file_path": fp,
+                    "track_id": row["track_id"],
+                    "fields": fields,
+                    "cover_data": cov,
+                })
 
-        _flush(specs_to_apply)
-        if paused:
-            _checkpoint("paused")
-            break
-        _checkpoint("running")
+            _flush(specs_to_apply)
+            if user_stop_ev.is_set():
+                stopped = True
+            if stopped:
+                _checkpoint("stopped")
+                break
+            if paused:
+                _checkpoint("paused")
+                break
+            _checkpoint("running")
 
-    final_status = "paused" if paused else ("completed" if not all_errors else "failed")
-    _checkpoint(final_status)
-    if updated_files > prior_updated:
-        THL.invalidate_tag_health_cache()
+        if user_stop_ev.is_set():
+            stopped = True
+        final_status = (
+            "stopped"
+            if stopped
+            else ("paused" if paused else ("completed" if not all_errors else "failed"))
+        )
+        _checkpoint(final_status)
+        if updated_files > prior_updated:
+            THL.invalidate_tag_health_cache()
+
+        return {
+            "success": len(all_errors) == 0,
+            "run_id": run_id,
+            "scope": scope,
+            "entity_id": entity_id,
+            "status": final_status,
+            "total_tracks": total_tracks,
+            "processed_tracks": processed,
+            "updated_files": updated_files,
+            "skipped_locked": skipped_locked,
+            "last_track_id": last_tid,
+            "batch_id": active_batch_id,
+            "errors": all_errors,
+        }
+    finally:
+        if registered_local_stop:
+            with _ACTIVE_RUNS_LOCK:
+                if run_id not in _ACTIVE_RUNS:
+                    _RUN_STOP_EVENTS.pop(run_id, None)
+
+
+def stop_perfect_run(conn: Any, run_id: str) -> Dict[str, Any]:
+    """Stop a Make it perfect run permanently (status='stopped', not resumed on restart)."""
+    rid = str(run_id or "").strip()
+    if not rid:
+        return {"success": False, "error": "Run not found", "not_found": True}
+
+    with _ACTIVE_RUNS_LOCK:
+        active_slot = _ACTIVE_RUNS.get(rid)
+        ev = _RUN_STOP_EVENTS.get(rid)
+        if ev is not None:
+            ev.set()
+        elif active_slot is not None:
+            ev = threading.Event()
+            ev.set()
+            _RUN_STOP_EVENTS[rid] = ev
+
+    cur = conn.cursor()
+    row = None
+    if _schema_present(cur):
+        row = cur.execute(
+            "SELECT run_id, scope, entity_id, status, total_tracks, processed_tracks, "
+            "updated_files, skipped_locked, last_track_id, batch_id, error, created_at, updated_at "
+            "FROM lib2_perfect_runs WHERE run_id = ?",
+            (rid,),
+        ).fetchone()
+
+    if row is None:
+        if active_slot is not None:
+            slot_scope, slot_eid = active_slot
+            return {
+                "success": True,
+                "run": {
+                    "run_id": rid,
+                    "scope": slot_scope,
+                    "entity_id": slot_eid,
+                    "status": "stopped",
+                    "total_tracks": 0,
+                    "processed_tracks": 0,
+                    "updated_files": 0,
+                    "skipped_locked": 0,
+                    "last_track_id": 0,
+                    "batch_id": None,
+                    "error": None,
+                    "created_at": None,
+                    "updated_at": None,
+                },
+            }
+        return {"success": False, "error": "Run not found", "not_found": True}
+
+    if str(row[3] or "") in ("queued", "running", "paused"):
+        cur.execute(
+            "UPDATE lib2_perfect_runs "
+            "SET status = 'stopped', updated_at = CURRENT_TIMESTAMP "
+            "WHERE run_id = ? AND status IN ('queued', 'running', 'paused')",
+            (rid,),
+        )
+        conn.commit()
+        row = cur.execute(
+            "SELECT run_id, scope, entity_id, status, total_tracks, processed_tracks, "
+            "updated_files, skipped_locked, last_track_id, batch_id, error, created_at, updated_at "
+            "FROM lib2_perfect_runs WHERE run_id = ?",
+            (rid,),
+        ).fetchone()
 
     return {
-        "success": len(all_errors) == 0,
-        "run_id": run_id,
-        "scope": scope,
-        "entity_id": entity_id,
-        "status": final_status,
-        "total_tracks": total_tracks,
-        "processed_tracks": processed,
-        "updated_files": updated_files,
-        "skipped_locked": skipped_locked,
-        "last_track_id": last_tid,
-        "batch_id": active_batch_id,
-        "errors": all_errors,
+        "success": True,
+        "run": {
+            "run_id": str(row[0]),
+            "scope": str(row[1]),
+            "entity_id": row[2],
+            "status": str(row[3]),
+            "total_tracks": int(row[4] or 0),
+            "processed_tracks": int(row[5] or 0),
+            "updated_files": int(row[6] or 0),
+            "skipped_locked": int(row[7] or 0),
+            "last_track_id": int(row[8] or 0),
+            "batch_id": row[9],
+            "error": row[10],
+            "created_at": row[11],
+            "updated_at": row[12],
+        },
     }
 
 
@@ -789,11 +949,17 @@ def resume_interrupted_perfect_runs(
                 )
                 continue
             try:
-                logger.info(
-                    "Resuming interrupted Make it perfect run %s (scope=%s, last_track_id=%s)",
-                    rid, scope, item["last_track_id"],
-                )
                 with closing(open_conn()) as bg_conn:
+                    current_row = bg_conn.execute(
+                        "SELECT status FROM lib2_perfect_runs WHERE run_id = ?",
+                        (rid,),
+                    ).fetchone()
+                    if not current_row or str(current_row[0]) not in ("running", "paused"):
+                        continue
+                    logger.info(
+                        "Resuming interrupted Make it perfect run %s (scope=%s, last_track_id=%s)",
+                        rid, scope, item["last_track_id"],
+                    )
                     run_make_it_perfect(
                         bg_conn,
                         scope,
@@ -829,6 +995,7 @@ __all__ = [
     "acquire_perfect_run_slot",
     "release_perfect_run_slot",
     "get_shutdown_event",
+    "get_run_stop_event",
     "shutdown_perfect_runs",
     "reset_shutdown_event",
     "governor_should_yield",
@@ -836,5 +1003,6 @@ __all__ = [
     "list_interrupted_perfect_runs",
     "get_active_library_run",
     "resume_interrupted_perfect_runs",
+    "stop_perfect_run",
     "run_make_it_perfect",
 ]
