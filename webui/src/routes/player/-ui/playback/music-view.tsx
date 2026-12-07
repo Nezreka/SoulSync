@@ -17,6 +17,12 @@ import { useEffect, useState } from 'react';
 
 import type { PlayerState } from '../../-engine/engine';
 
+import {
+  autoMixModeLabel,
+  cycleAutoMixMode,
+  formatMixLabel,
+  useAutoMixMode,
+} from '../../-engine/automix';
 import { upcoming } from '../../-engine/queue';
 import { chapterAt, clock } from '../../-engine/timeline';
 import { LONG_FORM } from '../../-engine/types';
@@ -52,24 +58,56 @@ type Tab = 'lyrics' | 'queue' | 'chapters';
 function UpNextList({ state }: { state: PlayerState }) {
   const engine = getEngine();
   const ahead = upcoming(state.queue);
+  const [flowing, setFlowing] = useState(false);
+  const [flowNote, setFlowNote] = useState<string | null>(null);
+  const musicAhead = ahead.filter((a) => a.item.type === 'track').length;
+
+  async function onFlow() {
+    setFlowing(true);
+    setFlowNote(null);
+    try {
+      const ok = await engine.flowQueue();
+      setFlowNote(ok ? 'Flow ordered' : 'Not enough analysed tracks yet');
+    } catch {
+      setFlowNote('Could not reorder queue');
+    } finally {
+      setFlowing(false);
+    }
+  }
+
   if (!ahead.length) return <div className={s.lyricsEmpty}>Nothing after this.</div>;
   return (
-    <ol className={s.upNext}>
-      {ahead.slice(0, 200).map(({ item, index }) => {
-        return (
-          <li key={`${item.type}:${item.id}:${index}`}>
-            <button type="button" className={s.upNextRow} onClick={() => engine.jump(index)}>
-              {item.artwork ? <RetryImg src={item.artwork} alt="" loading="lazy" /> : <span />}
-              <span className={s.upNextText}>
-                <span className={s.upNextTitle}>{item.title}</span>
-                {item.subtitle ? <span className={s.upNextSub}>{item.subtitle}</span> : null}
-              </span>
-              <span className={s.upNextTime}>{item.duration ? clock(item.duration) : ''}</span>
-            </button>
-          </li>
-        );
-      })}
-    </ol>
+    <div className={s.upNextWrap}>
+      {state.item?.type === 'track' && musicAhead >= 2 ? (
+        <div className={s.upNextHeader}>
+          <button
+            type="button"
+            className={s.flowBtn}
+            disabled={flowing}
+            onClick={() => void onFlow()}
+          >
+            {flowing ? 'Ordering…' : 'Flow order'}
+          </button>
+          {flowNote ? <span className={s.flowNote}>{flowNote}</span> : null}
+        </div>
+      ) : null}
+      <ol className={s.upNext}>
+        {ahead.slice(0, 200).map(({ item, index }) => {
+          return (
+            <li key={`${item.type}:${item.id}:${index}`}>
+              <button type="button" className={s.upNextRow} onClick={() => engine.jump(index)}>
+                {item.artwork ? <RetryImg src={item.artwork} alt="" loading="lazy" /> : <span />}
+                <span className={s.upNextText}>
+                  <span className={s.upNextTitle}>{item.title}</span>
+                  {item.subtitle ? <span className={s.upNextSub}>{item.subtitle}</span> : null}
+                </span>
+                <span className={s.upNextTime}>{item.duration ? clock(item.duration) : ''}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
   );
 }
 
@@ -167,6 +205,8 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
   const long = LONG_FORM.has(item.type);
   const loading = useLoading(state);
   const marks = useMarks(item);
+  const autoMixMode = useAutoMixMode();
+  const mixLabel = formatMixLabel(state.transitionPlan);
   const [tab, setTab] = useState<Tab>(
     music ? 'lyrics' : state.chapters.length ? 'chapters' : 'queue',
   );
@@ -303,6 +343,14 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
               buffered={state.buffered}
               chapters={state.chapters}
               marks={marks}
+              waveform={music ? state.trackAnalysis?.waveform : null}
+              mixOutAt={
+                music && state.transitionPlan && state.transitionPlan.fadeSec > 0
+                  ? state.transitionPlan.mixOutSec
+                  : null
+              }
+              mixFadeSec={music ? state.transitionPlan?.fadeSec : null}
+              mixLabel={music ? mixLabel : null}
               onSeek={(t) => engine.seek(t)}
             />
           </div>
@@ -381,6 +429,22 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
           </div>
           <div className={s.extras}>
             <ChannelButtons state={state} />
+            {music ? (
+              <button
+                type="button"
+                className={s.autoMixPill}
+                data-mode={autoMixMode}
+                aria-label={`AutoMix: ${autoMixModeLabel(autoMixMode)}`}
+                title={mixLabel ?? `AutoMix: ${autoMixModeLabel(autoMixMode)}`}
+                onClick={() => {
+                  cycleAutoMixMode();
+                  engine.refreshTransitionPlan();
+                }}
+                data-nav
+              >
+                AutoMix: {autoMixModeLabel(autoMixMode)}
+              </button>
+            ) : null}
             <MarkButton item={item} />
             <VolumeControl volume={state.volume} muted={state.muted} />
             {long ? <SpeedMenu rate={state.rate} /> : null}

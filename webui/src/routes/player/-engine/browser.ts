@@ -9,6 +9,7 @@ import { apiClient } from '@/app/api-client';
 import { appURL } from '@/platform/url-base';
 
 import type { FourKQuestion } from '../-ui/playback/fourk-ask';
+import type { TrackAnalysis } from './automix';
 import type { EngineDeps, Playable, Quality, SavedPosition, TrackPick } from './engine';
 import type { Loudness } from './loudness';
 import type { Tracks } from './tracks';
@@ -442,6 +443,34 @@ function ended(item: PlayItem, queue: readonly PlayItem[]) {
   if (item.type === 'track') announceFinished(item, queue);
 }
 
+/** batch-fetch waveform, BPM, Camelot key, and Smart Fade cues for upcoming tracks */
+async function trackAnalysisBatch(ids: readonly string[]): Promise<Record<string, TrackAnalysis>> {
+  const clean = ids.filter((id) => /^\d+$/.test(id)).slice(0, 50);
+  if (!clean.length) return {};
+  const body = await apiClient
+    .get('analysis/tracks', { searchParams: { ids: clean.join(',') }, timeout: 8_000 })
+    .json<{ tracks?: Record<string, TrackAnalysis> }>();
+  return body.tracks ?? {};
+}
+
+/** reorder a music queue for smooth DJ flow (sonic embedding + Camelot + BPM) */
+async function flowOrder(trackIds: readonly string[], seedId: string): Promise<string[] | null> {
+  const nums = trackIds.filter((id) => /^\d+$/.test(id)).map((id) => Number(id));
+  if (nums.length < 3) return null;
+  const body = await apiClient
+    .post('analysis/automix/flow', {
+      json: { track_ids: nums, seed_track_id: /^\d+$/.test(seedId) ? Number(seedId) : nums[0] },
+      timeout: 12_000,
+    })
+    .json<{ success?: boolean; track_ids?: number[] }>();
+  if (!body.success || !Array.isArray(body.track_ids)) return null;
+  return body.track_ids.map((n) => String(n));
+}
+
+function audioContext(): AudioContext | null {
+  return sharedCtx && sharedCtx.state === 'running' ? sharedCtx : null;
+}
+
 export function browserDeps(): EngineDeps {
   return {
     createMedia,
@@ -452,6 +481,9 @@ export function browserDeps(): EngineDeps {
     level,
     levelDetached,
     analyser,
+    audioContext,
+    trackAnalysisBatch,
+    flowOrder,
     tracks,
     subtitle,
     saveSubtitleDelay,

@@ -537,7 +537,53 @@ a.fromName:hover {
 }
 
 /* up next and chapters */
+.upNextWrap {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.upNextHeader {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.6);
+  padding: 0 0 calc(var(--u) * 0.6);
+}
+
+.flowBtn,
+.autoMixPill {
+  padding: calc(var(--u) * 0.28) calc(var(--u) * 0.78);
+  border: 1px solid var(--line-a15);
+  border-radius: var(--radius-pill);
+  background: var(--elev-a06);
+  color: var(--pl-text-2);
+  font: inherit;
+  font-size: calc(var(--u) * 0.76);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.flowBtn:hover,
+.autoMixPill:hover {
+  color: var(--pl-text);
+  border-color: var(--line-a25);
+}
+
+.autoMixPill[data-mode='dj'],
+.autoMixPill[data-mode='smart_fades'] {
+  color: var(--pl-text);
+  border-color: var(--accent);
+}
+
+.flowNote {
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.74);
+}
+
 .upNext {
+  flex: 1 1 auto;
   height: 100%;
   margin: 0;
   padding: 0;
