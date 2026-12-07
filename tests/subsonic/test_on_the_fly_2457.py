@@ -239,3 +239,42 @@ def test_direct_otf_stream_drops_cached_url_when_proxy_breaks_2457(tmp_path, mon
     assert r.data == b"partial"
     with OTF._stream_cache_lock:
         assert int(row["id"]) not in OTF._stream_cache
+
+
+def test_the_registered_hook_passes_on_error_through_2463(tmp_path, monkeypatch):
+    """the hook web_server registers with the subsonic api, not a stand-in: a
+    link that breaks off midway must leave the stream cache"""
+    import web_server
+
+    mdb = MusicDatabase(str(tmp_path / "m.db"))
+    _, auth = _make_auth(mdb)
+    OTF.clear_stream_cache()
+    row = OTF.register_track(mdb, title="Breaking Midway", artist="Someone", duration_ms=120000)
+    resolved = OTF.ResolvedOtfStream(
+        url="https://cdn.example/midway.webm",
+        content_type="audio/webm",
+        headers={},
+        suffix="webm",
+        bitrate=130,
+    )
+    with OTF._stream_cache_lock:
+        OTF._stream_cache[int(row["id"])] = (time.monotonic(), resolved)
+
+    monkeypatch.setattr(OTF, "resolve_stream", lambda db, r, **kw: resolved)
+    monkeypatch.setattr(OTF, "start_background_cache", lambda db, r, **kw: True)
+    monkeypatch.setattr(
+        web_server.requests,
+        "get",
+        lambda *a, **kw: _FakeUpstream([b"partial"], content_length=1000),
+    )
+
+    app = _make_app(
+        mdb,
+        {"music_apps.on_the_fly_enabled": True},
+        proxy_url=web_server._subsonic_proxy_url,
+    )
+    r = app.test_client().get("/rest/stream", query_string={**auth, "id": f"otf-{row['id']}"})
+    assert r.status_code == 200
+    assert r.data == b"partial"
+    with OTF._stream_cache_lock:
+        assert int(row["id"]) not in OTF._stream_cache
