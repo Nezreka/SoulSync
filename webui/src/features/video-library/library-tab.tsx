@@ -454,7 +454,11 @@ function FileCard({
             {extra && !f.best ? <span className={s.extra}>Extra copy</span> : null}
           </div>
           <div className={s.fileSub}>
-            {[formatBytes(f.size_bytes), runtimeLabel(f.runtime_seconds)]
+            {[
+              f.library ? `In ${f.library}` : '',
+              formatBytes(f.size_bytes),
+              runtimeLabel(f.runtime_seconds),
+            ]
               .filter(Boolean)
               .join(' · ')}
           </div>

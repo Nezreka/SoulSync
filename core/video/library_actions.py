@@ -350,12 +350,25 @@ def consolidate_plan(db, show_id: int, target: Optional[str] = None, *,
             season_dirs.setdefault(r.get("season"), os.path.basename(inner))
     if not target_local:
         return {"error": "SoulSync can't reach that folder from here, so it can't move files into it."}
+    # a show in more than one library (#2501): the other library's episodes
+    # stay in it, only that library's own split folders are brought together
+    from core.video.libraries import library_for_path, other_library_files
+    try:
+        target_lib = library_for_path(db, target_local)
+        elsewhere = other_library_files(db, rows, target_lib["id"] if target_lib else None)
+    except Exception:   # noqa: BLE001 - no libraries: everything moves, as before
+        elsewhere = {}
     moves, skipped, size, cross = [], [], 0, 0
     for folder, group in folders.items():
         if folder == target:
             continue
         for r in group:
             name = _name(r)
+            if r["file_id"] in elsewhere:
+                skipped.append({"file_id": r["file_id"], "filename": name,
+                                "reason": "it's in %s, another library this show is in"
+                                % elsewhere[r["file_id"]]})
+                continue
             local = disk.locate(r)
             if not local:
                 skipped.append({"file_id": r["file_id"], "filename": name,

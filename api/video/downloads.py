@@ -1132,8 +1132,10 @@ def register_routes(bp):
         from core.video.download_config import save as save_source
         db = get_video_db()
         body = request.get_json(silent=True) or {}
-        from core.video.library_roots import ADDITIONAL_KEYS, HOME_KEY, home_paths, normalize_paths
+        from core.video.library_roots import ADDITIONAL_KEYS, FOUR_K_KEYS, HOME_KEY, home_paths, normalize_paths
         import json
+        folders_before = {k: db.get_setting(k) for k in
+                          (*_PATH_KEYS, *ADDITIONAL_KEYS, *(x for pair in FOUR_K_KEYS.values() for x in pair))}
         try:
             extras = {key: normalize_paths(body[key]) for key in (*ADDITIONAL_KEYS, HOME_KEY) if key in body}
         except ValueError as exc:
@@ -1158,6 +1160,11 @@ def register_routes(bp):
             from core.settings import config_manager
             config_manager.set(_SHARED_DOWNLOAD_KEY, (str(body.get("download_path") or "")).strip())
         save_source(db, body)         # download_mode + hybrid_order (validated)
+        # a library folder really changed: which library each file sits in
+        # follows (#2501). the page posts every key each save, so compare
+        if any(db.get_setting(k) != was for k, was in folders_before.items()):
+            from core.video.libraries import attribute_files
+            attribute_files(db)
         return jsonify({"status": "saved"})
 
     # ── import lists (arr-parity P6). Nested under /downloads/config so the

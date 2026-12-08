@@ -108,7 +108,12 @@ def enqueue_outcome(result: Any) -> Dict[str, Any]:
     profile rejecting one, and conflating them is what made a stuck item report
     "none met your quality profile" about releases it had actually accepted."""
     if isinstance(result, dict):
-        return {"ok": bool(result.get("ok")), "error": result.get("error")}
+        # unsafe: the release itself was refused for a program or shortcut in
+        # it (#2502), not the client refusing a good one
+        out = {"ok": bool(result.get("ok")), "error": result.get("error")}
+        if result.get("unsafe"):
+            out["unsafe"] = True
+        return out
     return {"ok": bool(result), "error": None}
 
 
@@ -1320,7 +1325,8 @@ def _default_enqueue(item: Dict[str, Any], best: Dict[str, Any], candidates: Lis
             if res.get("unsafe"):
                 # a program or shortcut in the .torrent (#2502): never pick it again
                 _blocklist_unsafe(item, best, media_type, res.get("error"))
-            return {"ok": False, "error": res.get("error") or "the download client refused it"}
+            return {"ok": False, "error": res.get("error") or "the download client refused it",
+                    "unsafe": bool(res.get("unsafe"))}
         best = {**best, "_client_ref": res["ref"], "_client_id": route.get("client_id"),
                 "_routing_key": route.get("routing_key")}
     ctx = search_context(item, media_type)
@@ -1695,7 +1701,10 @@ def auto_video_process_wishlist(
                     if slot:
                         slots_claimed[0] += 1
                 if slot:
-                    for cand in usable[:MAX_GRAB_ATTEMPTS]:
+                    tries = 0
+                    for cand in usable:
+                        if tries >= MAX_GRAB_ATTEMPTS:
+                            break
                         # the FOLDER: anime by route_type (set by hand, an
                         # anime-marked library, or a not-yet-owned show's
                         # hint -- never the genre tag), else 4K by the item's
@@ -1708,8 +1717,14 @@ def auto_video_process_wishlist(
                             clear_source_refusal(it, media_type, cand)
                             ok = True
                             break
-                        note_source_refusal(it, media_type, cand)
                         refusal = out["error"] or refusal
+                        if out.get("unsafe"):
+                            # a fake release (#2502) is blocklisted and skipped:
+                            # it is no strike against the source, nor one of
+                            # the attempts, so the next real release is tried
+                            continue
+                        tries += 1
+                        note_source_refusal(it, media_type, cand)
                     if not ok:
                         # A refused grab is not a download — hand the slot back
                         # so a later item can still use it this run.

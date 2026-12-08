@@ -1812,6 +1812,10 @@ def _wishlist_obtained(db, dl, upd=None) -> None:
         logger.exception("video download %s: wishlist-on-obtain failed", dl.get("id"))
 
 
+# downloads the slow rule has looked at since this process started (#2502)
+_slow_seen: set = set()
+
+
 def _slow_rule(db) -> dict:
     """the slow-download rule's settings (#2502), {} when it's off"""
     try:
@@ -2377,16 +2381,28 @@ def _tick(db) -> bool:
         # too slow for too long (#2502, off unless a floor or an ETA limit is
         # set): a torrent / usenet job that keeps crawling goes to the next
         # release, the way a stalled one does
-        if slow_rule and _st == "downloading" and not upd.get("_client_queued") \
-                and dl.get("source") in ("torrent", "usenet"):
+        evaluating = bool(slow_rule) and _st == "downloading" and dl.get("source") in ("torrent", "usenet") \
+            and not upd.get("_client_queued") and not upd.get("_client_paused")
+        if evaluating:
             from core.video.download_rules import slow_verdict
+            rule = dict(slow_rule)
+            if upd.get("_speed_unknown"):
+                rule["min_kbps"] = 0          # SABnzbd: no per-job speed to judge
+            # the clock only counts time this process watched: after a restart
+            # (or the first look) it starts again, so downtime never adds up
+            known = dl["id"] in _slow_seen
+            _slow_seen.add(dl["id"])
             since, why = slow_verdict(upd.get("speed_bps"), upd.get("eta_seconds"),
-                                      dl.get("slow_since"), time.time(), **slow_rule)
+                                      dl.get("slow_since") if known else None, time.time(), **rule)
             if why:
+                _slow_seen.discard(dl["id"])
                 _fail_or_retry(db, dl, why, client_failure=True)
                 continue
             if since != dl.get("slow_since"):
                 upd["slow_since"] = since
+        elif dl.get("slow_since") is not None:
+            # paused, queued, or the rule is off: no clock runs
+            upd["slow_since"] = None
         if upd.get("_client_queued"):
             # waiting in the torrent client's own queue. hold the clock at now so
             # the half hour starts when it actually begins downloading

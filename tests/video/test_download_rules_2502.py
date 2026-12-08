@@ -124,6 +124,7 @@ def test_the_monitor_gives_a_crawling_torrent_to_the_next_release(monkeypatch, t
                                    "filename": "Heat.1995.1080p", "media_id": "9",
                                    "media_source": "tmdb", "target_dir": str(tmp_path)})
     db.update_video_download(dl_id, slow_since=0.0)
+    dm._slow_seen.add(dl_id)            # watched since before this tick
     failed = []
     monkeypatch.setattr(dm, "_fail_or_retry", lambda db, dl, why, **kw: failed.append((dl["id"], why, kw)))
     import core.video.client_download as cd
@@ -135,3 +136,68 @@ def test_the_monitor_gives_a_crawling_torrent_to_the_next_release(monkeypatch, t
     dm._tick(db)
     assert failed and failed[0][0] == dl_id and "Too slow" in failed[0][1]
     assert failed[0][2].get("client_failure") is True
+
+
+# ── review fixes ─────────────────────────────────────────────────────────────
+
+def test_a_disc_image_is_a_disc_not_malware():
+    names = ["Movie/BDMV/STREAM/00000.m2ts", "Movie/BDMV/JAR/00000/menu.jar",
+             "Movie/CERTIFICATE/id.bdmv"]
+    assert R.unsafe_name(names) is None
+    assert R.judge(names) == R.DISC_REFUSAL
+    assert R.judge(["Movie/Movie.mkv", "Movie/Movie.exe"]).startswith("Refused: the release holds Movie.exe")
+    assert R.judge(["Movie/Movie.mkv"]) is None
+
+
+def _monitor(tmp_path, monkeypatch, patch, *, seen=True, slow_since=0.0):
+    import core.video.client_download as cd
+    import core.video.download_monitor as dm
+    from database.video_database import VideoDatabase
+    db = VideoDatabase(database_path=str(tmp_path / "video_library.db"))
+    db.set_setting("slow_min_kbps", "100")
+    dl_id = db.add_video_download({"kind": "movie", "title": "Heat", "status": "downloading",
+                                   "source": "usenet", "client_ref": "n", "username": "idx",
+                                   "filename": "Heat.1995.1080p", "media_id": "9",
+                                   "media_source": "tmdb", "target_dir": str(tmp_path)})
+    db.update_video_download(dl_id, slow_since=slow_since)
+    dm._slow_seen.discard(dl_id)
+    if seen:
+        dm._slow_seen.add(dl_id)
+    failed = []
+    monkeypatch.setattr(dm, "_fail_or_retry", lambda db, dl, why, **kw: failed.append(why))
+    monkeypatch.setattr(cd, "process_active_client_download", lambda dl, **kw: dict(patch))
+    monkeypatch.setattr(dm, "_make_organizer", lambda db: None)
+    monkeypatch.setattr(dm, "_make_pack_importer", lambda db, org: None)
+    dm._tick(db)
+    row = next(r for r in db.get_active_video_downloads() if r["id"] == dl_id)
+    return failed, row
+
+
+def test_sabnzbd_jobs_are_never_under_a_speed_floor(tmp_path, monkeypatch):
+    # SAB reports no per-job speed: 0 is "unknown", not slow
+    failed, row = _monitor(tmp_path, monkeypatch, {"status": "downloading", "progress": 10.0,
+                                                   "speed_bps": 0, "eta_seconds": 600,
+                                                   "_speed_unknown": True})
+    assert failed == [] and row["slow_since"] is None
+
+
+def test_a_paused_job_is_not_slow_and_its_clock_clears(tmp_path, monkeypatch):
+    failed, row = _monitor(tmp_path, monkeypatch, {"status": "downloading", "progress": 10.0,
+                                                   "speed_bps": 0, "eta_seconds": None,
+                                                   "_client_paused": True})
+    assert failed == [] and row["slow_since"] is None
+
+
+def test_downtime_never_counts(tmp_path, monkeypatch):
+    # a clock from before a restart starts again instead of failing at once
+    failed, row = _monitor(tmp_path, monkeypatch, {"status": "downloading", "progress": 10.0,
+                                                   "speed_bps": 10, "eta_seconds": None},
+                           seen=False, slow_since=0.0)
+    assert failed == [] and row["slow_since"] and row["slow_since"] > 1000
+
+
+def test_an_unsafe_release_is_no_strike_against_the_source():
+    import core.automation.handlers.video_process_wishlist as vpw
+    out = vpw.enqueue_outcome({"ok": False, "error": "Refused", "unsafe": True})
+    assert out == {"ok": False, "error": "Refused", "unsafe": True}
+    assert vpw.enqueue_outcome({"ok": False, "error": "x"}) == {"ok": False, "error": "x"}

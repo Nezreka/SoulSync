@@ -38,12 +38,31 @@ UNSAFE_EXTS = frozenset({
 SLOW_WINDOW_SECONDS = 1800
 
 
+# the folders a whole Blu-ray or DVD disc keeps its menus and players in:
+# their .jar / .exe / .dll are the disc's own, not malware
+_DISC_DIRS = ("bdmv", "certificate", "video_ts", "audio_ts")
+
+
+def _parts(item: Any):
+    name = item[0] if isinstance(item, (tuple, list)) else item
+    return [p for p in str(name or "").replace("\\", "/").split("/") if p]
+
+
+def disc_image(names: Iterable[Any]) -> bool:
+    """a full disc image (a BDMV or VIDEO_TS folder): nothing SoulSync can
+    import, so it isn't worth downloading"""
+    return any(any(p.lower() in ("bdmv", "video_ts") for p in _parts(i)[:-1]) for i in names or ())
+
+
 def unsafe_name(names: Iterable[Any]) -> Optional[str]:
     """the first file in a release that is a program or a shortcut, else None.
-    accepts names or (name, size) pairs"""
+    accepts names or (name, size) pairs. a disc image's own players are not
+    counted (see disc_image)"""
     for item in names or ():
-        name = item[0] if isinstance(item, (tuple, list)) else item
-        base = os.path.basename(str(name or "").replace("\\", "/"))
+        parts = _parts(item)
+        if not parts or any(p.lower() in _DISC_DIRS for p in parts[:-1]):
+            continue
+        base = parts[-1]
         ext = os.path.splitext(base)[1].lower()
         if ext in UNSAFE_EXTS:
             return base
@@ -54,6 +73,21 @@ def refusal(name: str) -> str:
     """what the download and the blocklist say about a refused release"""
     return ("Refused: the release holds %s, a program or shortcut, not a video "
             "(malware dressed as a release)" % name)
+
+
+DISC_REFUSAL = ("Refused: a full disc image (a BDMV or VIDEO_TS folder), which SoulSync can't "
+                "import as a movie or episode")
+
+
+def judge(names: Iterable[Any]) -> Optional[str]:
+    """why a release's file list is refused before it downloads, else None"""
+    names = list(names or ())
+    bad = unsafe_name(names)
+    if bad:
+        return refusal(bad)
+    if disc_image(names):
+        return DISC_REFUSAL
+    return None
 
 
 def _ts(value: Any) -> Optional[float]:
@@ -105,4 +139,5 @@ def _num(v: float) -> str:
     return str(int(v)) if float(v).is_integer() else "%.1f" % v
 
 
-__all__ = ["UNSAFE_EXTS", "SLOW_WINDOW_SECONDS", "unsafe_name", "refusal", "slow_verdict"]
+__all__ = ["UNSAFE_EXTS", "SLOW_WINDOW_SECONDS", "unsafe_name", "refusal", "disc_image", "judge",
+           "DISC_REFUSAL", "slow_verdict"]

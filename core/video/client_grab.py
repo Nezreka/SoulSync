@@ -61,9 +61,9 @@ def grab_torrent(url_or_magnet: str, *, save_path: Optional[str] = None,
     from core.torrent_clients.base import ReleaseRejected
 
     def verify(names):
-        from core.video.download_rules import refusal, unsafe_name
-        bad = unsafe_name(names)
-        return (False, refusal(bad)) if bad else (True, None)
+        from core.video.download_rules import judge
+        why = judge(names)
+        return (False, why) if why else (True, None)
     try:
         from core.torrent_clients.base import add_torrent_smart
         # a video library's own category / label (#2029), else the client's

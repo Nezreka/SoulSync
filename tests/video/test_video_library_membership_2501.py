@@ -169,3 +169,80 @@ def test_the_library_manager_counts_and_filters_by_file(db):
 class _NoDisk:
     def locate(self, row):
         return row.get("relative_path")
+
+
+# ── the title's own wish, with no copies wanted (review of #2501) ────────────
+
+def _set_filed(db, tmdb, lib_id):
+    conn = db._get_connection()
+    try:
+        conn.execute("UPDATE video_wishlist SET filed_library_id=? WHERE tmdb_id=? AND kind='movie' "
+                     "AND video_library_id IS NULL", (lib_id, tmdb))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _own_row(db, tmdb):
+    return next(r for r in db.movie_wishlist_to_download(due_only=False)
+                if r["tmdb_id"] == tmdb and r["video_library_id"] is None)
+
+
+def test_a_4k_file_never_stands_in_for_the_movies_wish(db):
+    main = _lib(db, "main")["id"]
+    _movie(db, "mix", 500, [("/media/movies/mix/mix.720p.mkv", "720p", 5),
+                            ("/media/movies-4k/mix/mix.2160p.mkv", "2160p", 50)])
+    _movie(db, "only4k", 501, [("/media/movies-4k/only4k/only4k.2160p.mkv", "2160p", 50)])
+    libs.attribute_files(db)
+    for tmdb in (500, 501):
+        db.add_movie_to_wishlist(tmdb, f"t{tmdb}")
+        _set_filed(db, tmdb, main)
+    # filed into Movies: the 720p owns it, the 2160p in Movies 4K doesn't count
+    # toward the cutoff; a 4K-only title reads as missing in Movies
+    assert _own_row(db, 500)["owned_resolutions"] == "720p"
+    assert _own_row(db, 501)["owned"] == 0
+
+
+def test_a_wish_whose_library_is_unknown(db):
+    _movie(db, "mix", 500, [("/media/movies/mix/mix.720p.mkv", "720p", 5),
+                            ("/media/movies-4k/mix/mix.2160p.mkv", "2160p", 50)])
+    _movie(db, "only4k", 501, [("/media/movies-4k/only4k/only4k.2160p.mkv", "2160p", 50)])
+    libs.attribute_files(db)
+    db.add_movie_to_wishlist(500, "mix")
+    db.add_movie_to_wishlist(501, "only4k")
+    # in two libraries: the default library's file (Movies)
+    assert _own_row(db, 500)["owned_resolutions"] == "720p"
+    # in one library: any file, as before #2501 (a 4K-profile title files there)
+    assert _own_row(db, 501)["owned"] == 1
+
+
+# ── keeping it current, and the other versions left alone ─────────────────────
+
+def test_a_move_leaves_the_other_librarys_version_alone(db, monkeypatch):
+    from core.video import bulk_ops, file_ops
+    ids = _reporter_library(db)
+    main = _lib(db, "main")["id"]
+    monkeypatch.setattr(file_ops, "_locate", lambda db, row, *a: row["relative_path"])
+    plan = bulk_ops.move_plan(db, "movie", ids["both1"], main)
+    skipped = {s["filename"]: s["reason"] for s in plan.get("skipped", [])}
+    assert "both1.2160p.mkv" in skipped and "Movies 4K" in skipped["both1.2160p.mkv"]
+    assert not any(m["filename"] == "both1.2160p.mkv" for m in plan.get("moves", []))
+
+
+def test_a_landed_file_counts_for_its_library_at_once(db):
+    four_k = _lib(db, "4k")["id"]
+    mid = _movie(db, "hd9", 109, [(HD.format(t="hd9"), "1080p", 5)])
+    libs.attribute_files(db)
+    db.own_landed_movie("plex", owned_id="ss:x", row_id=mid, tmdb_id=109,
+                        file={"relative_path": UHD.format(t="hd9"), "resolution": "2160p", "size_bytes": 50})
+    libs.attribute_title(db, "movie", mid)
+    assert {m["name"] for m in libs.memberships(db, "movie", mid)} == {"Movies", "Movies 4K"}
+    assert _filter_total(db, four_k) == 1
+
+
+def test_no_copy_is_offered_in_a_library_it_is_already_in(db, monkeypatch):
+    import api.player_stream as ps
+    import api.video as videoapi
+    ids = _reporter_library(db)
+    monkeypatch.setattr(videoapi, "get_video_db", lambda: db)
+    assert ps._copy_offer("movie", {"item_id": ids["both1"]}) is None

@@ -747,27 +747,47 @@ def _file_lib_sql(f: str) -> str:
             f"m.video_library_id, 0)")
 
 
-def _file_scope_sql(f: str, lib: str = "w.video_library_id", tmdb: str = "w.tmdb_id") -> str:
-    """does movie file ``f`` own a wishlist row of library ``lib`` (#2501):
-    a copy row (lib set) only a file in that library, the title's own row
-    (lib NULL) any file but one in a library the title has a copy wanted in.
-    file by file, so a title Plex keeps as one movie with a 1080p file in
-    Movies and a 4K one in Movies 4K owns each library's row by that
-    library's file, and a download for one never looks at the other's"""
+# the movie library new titles go to: the one marked default, else the main one
+_DEFAULT_MOVIE_LIB_SQL = ("COALESCE((SELECT l.id FROM video_libraries l WHERE l.kind = 'movie' "
+                          "AND l.is_default = 1 ORDER BY l.id LIMIT 1), "
+                          "(SELECT l.id FROM video_libraries l WHERE l.kind = 'movie' "
+                          "AND l.builtin = 'main'))")
+
+
+def _file_scope_sql(f: str, lib: str = "w.video_library_id", tmdb: str = "w.tmdb_id",
+                    filed: str = "w.filed_library_id") -> str:
+    """does movie file ``f`` own a wishlist row of library ``lib`` (#2501),
+    file by file:
+
+    - a copy row (lib set): only a file in that library
+    - the title's own row (lib NULL): never a file in a library the title has
+      a copy wanted in. and when the row knows the library it files into
+      (``filed``, the wish's filed_library_id) only a file in that library,
+      or in no library folder; when it doesn't and the movie's files sit in
+      more than one library, only the default library's file. so a 4K file
+      in Movies 4K never stands in for the Movies wish (a 720p + 2160p title
+      doesn't read as cutoff met, a 4K-only title doesn't read as owned in
+      Movies). a title in one library, its row's library unknown: any of its
+      files, as before"""
     flib = _file_lib_sql(f)
-    return (f"(CASE WHEN {lib} IS NULL THEN ({flib} = 0 OR {flib} NOT IN ("
-            f" SELECT c.library_id FROM video_title_copies c WHERE c.kind='movie' AND c.tmdb_id={tmdb})) "
+    multi = (f"(SELECT COUNT(DISTINCT vm.library_id) FROM video_title_memberships vm "
+             f"JOIN movies mm ON mm.id = vm.title_id WHERE vm.kind = 'movie' AND mm.tmdb_id = {tmdb}) > 1")
+    own = f"COALESCE({filed}, {_DEFAULT_MOVIE_LIB_SQL})"
+    return (f"(CASE WHEN {lib} IS NULL THEN ({flib} = 0 OR ({flib} NOT IN ("
+            f" SELECT c.library_id FROM video_title_copies c WHERE c.kind='movie' AND c.tmdb_id={tmdb}) "
+            f"AND ({flib} = {own} OR ({filed} IS NULL AND NOT {multi})))) "
             f"ELSE {flib} = {lib} END)")
 
 
-def _movie_scope_sql(lib: str = "w.video_library_id", tmdb: str = "w.tmdb_id") -> str:
+def _movie_scope_sql(lib: str = "w.video_library_id", tmdb: str = "w.tmdb_id",
+                     filed: str = "w.filed_library_id") -> str:
     """does movie row ``m`` own a wishlist row of library ``lib``: by any of
     its files (_file_scope_sql), or by the row's own library when the
     server reported no file rows"""
     old = _COPY_SCOPE_SQL.replace("w.video_library_id", lib).replace("w.tmdb_id", tmdb)
     return (f"(CASE WHEN NOT EXISTS (SELECT 1 FROM media_files f0 WHERE f0.movie_id = m.id) "
             f"THEN {old} ELSE EXISTS (SELECT 1 FROM media_files f1 WHERE f1.movie_id = m.id "
-            f"AND {_file_scope_sql('f1', lib, tmdb)}) END)")
+            f"AND {_file_scope_sql('f1', lib, tmdb, filed)}) END)")
 
 
 def _copy_path_filter(db, conn, rows):
@@ -10342,7 +10362,7 @@ class VideoDatabase:
                     # the same movie row. ints only, so written in
                     v = int(video_library_id) if video_library_id not in (None, "", 0, "0") else None
                     scope = " AND " + _file_scope_sql("f", "NULL" if v is None else str(v),
-                                                      str(int(tmdb_id)))
+                                                      str(int(tmdb_id)), "NULL")
                 r = conn.execute(
                     "SELECT f.relative_path, f.size_bytes FROM media_files f "
                     "JOIN movies m ON m.id = f.movie_id "
@@ -11790,17 +11810,27 @@ class VideoDatabase:
         better copy); owned-at-cutoff and quality-unreadable rows are clutter."""
         conn = self._get_connection()
         try:
-            movies = conn.execute(
+            # each wish against the files of its own library (#2501): a Movies
+            # wish is judged by the Movies file, never the 4K one
+            movies = [r for r in conn.execute(
                 "SELECT w.id AS wishlist_id, 'movie' AS kind, w.tmdb_id, w.title, "
                 "w.poster_url, NULL AS season_number, NULL AS episode_number, "
                 "(SELECT m.id FROM movies m WHERE m.tmdb_id=w.tmdb_id AND m.has_file=1 LIMIT 1) "
                 "AS library_id, "
                 "(SELECT GROUP_CONCAT(f.resolution) FROM movies m "
                 "  JOIN media_files f ON f.movie_id=m.id "
-                "  WHERE m.tmdb_id=w.tmdb_id AND m.has_file=1) AS owned_resolutions "
+                "  WHERE m.tmdb_id=w.tmdb_id AND m.has_file=1 AND " + _file_scope_sql("f") + ") "
+                "AS owned_resolutions, "
+                "EXISTS (SELECT 1 FROM movies m JOIN media_files f ON f.movie_id=m.id "
+                "  WHERE m.tmdb_id=w.tmdb_id AND m.has_file=1 AND " + _file_scope_sql("f") + ") "
+                "AS _in_scope "
                 "FROM video_wishlist w WHERE w.kind='movie' "
                 "AND w.tmdb_id IN (SELECT tmdb_id FROM movies WHERE has_file=1 "
                 "AND tmdb_id IS NOT NULL)").fetchall()
+                if r["_in_scope"] or not conn.execute(
+                    "SELECT 1 FROM media_files f JOIN movies m ON m.id = f.movie_id "
+                    "WHERE m.tmdb_id = ? LIMIT 1", (r["tmdb_id"],)).fetchone()]
+            movies = [{k: r[k] for k in r.keys() if k != "_in_scope"} for r in movies]
             eps = conn.execute(
                 "SELECT w.id AS wishlist_id, 'episode' AS kind, w.tmdb_id, w.title, "
                 "w.poster_url, w.season_number, w.episode_number, w.library_id, "

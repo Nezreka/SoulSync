@@ -477,7 +477,7 @@ export function VideoBehaviour() {
           label="Refuse releases that hold programs or shortcuts"
           htmlFor="video-block-unsafe"
           help="A torrent with an .exe, .lnk, .zipx or another program or shortcut in it is refused before it downloads, blocklisted, and the next release is grabbed."
-          more="That's malware dressed as a release. SoulSync only ever imports video files, so it never reached your library, but it used to download whole first. The file list is read from the .torrent; a magnet has none yet, so it goes through as before."
+          more="That's malware dressed as a release. SoulSync only ever imports video files, so it never reached your library, but it used to download whole first. A full Blu-ray or DVD disc image is refused too, as a disc (its players aren't malware), since it can't be imported. The file list is read from the .torrent; a magnet has none yet, so it goes through as before."
         >
           <Switch
             id="video-block-unsafe"

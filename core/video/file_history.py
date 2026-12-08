@@ -103,6 +103,14 @@ def record(db, action: str, *, file_id=None, owner: Optional[dict] = None, from_
     if action not in ACTIONS:
         return None
     who = owner or owner_of(db, file_id)
+    # the file moved, was renamed or went: which libraries its title is in
+    # follows at once (#2501), not at the next scan
+    if who.get("kind") in ("movie", "show") and who.get("item_id"):
+        try:
+            from core.video.libraries import attribute_title
+            attribute_title(db, who["kind"], who["item_id"])
+        except Exception:   # noqa: BLE001 - the next scan does it
+            logger.debug("attribution after a file change failed", exc_info=True)
     try:
         conn = db._get_connection()
         try:

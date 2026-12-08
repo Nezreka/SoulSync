@@ -250,6 +250,14 @@ def move_root(db, kind: str, library_id: int, folder=None) -> dict:
     return {"library": lib, "root": root}
 
 
+def libraries_other_files(db, rows, library_id) -> dict:
+    from core.video.libraries import other_library_files
+    try:
+        return other_library_files(db, rows, library_id)
+    except Exception:   # noqa: BLE001 - no libraries: everything moves, as before
+        return {}
+
+
 def move_plan(db, kind: str, item_id: int, library_id: int, folder=None) -> dict:
     """where every file of a title lands when it moves to another library,
     or to another drive of the one it is in: the naming template's path
@@ -268,8 +276,17 @@ def move_plan(db, kind: str, item_id: int, library_id: int, folder=None) -> dict
     settings = organization.load(db)
     moves, skipped, size, cross = [], [], 0, 0
     own_roots: dict = {}   # scope -> the library folders a file can sit under now
-    for row in db.library_title_files(kind, item_id):
+    rows = db.library_title_files(kind, item_id)
+    # a title in more than one library (#2501): the version in another
+    # library stays there. moving the movie to Movies never drags its 4K file
+    elsewhere = libraries_other_files(db, rows, lib["id"])
+    for row in rows:
         name = os.path.basename(str(row.get("relative_path") or "").replace("\\", "/"))
+        if row["file_id"] in elsewhere:
+            skipped.append({"file_id": row["file_id"], "filename": name,
+                            "reason": "it's the %s version; it stays there (move it from its own card)"
+                            % elsewhere[row["file_id"]]})
+            continue
         real = file_ops._locate(db, row)
         if not real:
             skipped.append({"file_id": row["file_id"], "filename": name,

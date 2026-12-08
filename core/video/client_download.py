@@ -95,6 +95,12 @@ def process_client_download(dl: dict, *, get_status: Callable[[str, str], Any],
         # keeps its new-job grace open instead of treating this as the first report
         if source == "usenet" and getattr(status, "fetching_nzb", False) is True:
             patch["_client_adding"] = True
+        # for the slow-download rule (#2502): a paused job isn't slow, and a
+        # job whose own speed the client doesn't report is never under a floor
+        if str(getattr(status, "state", "") or "").lower() == "paused":
+            patch["_client_paused"] = True
+        if getattr(status, "speed_known", True) is False:
+            patch["_speed_unknown"] = True
         return patch
     # the client is still moving the finished files out of its incomplete /
     # temp folder (qbittorrent's 'moving'). content_path still names the temp

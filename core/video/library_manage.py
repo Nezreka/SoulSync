@@ -301,6 +301,10 @@ def _with_libraries(db, files: List[dict]) -> List[Dict[str, Any]]:
         f["library"] = names.get(lid) if lid is not None else None
         if lid is not None and not any(x["id"] == lid for x in seen):
             seen.append({"id": lid, "name": names.get(lid) or "Library"})
+    if len(seen) < 2:
+        # in one library: no card needs to say which
+        for f in files:
+            f["library"] = None
     return seen
 
 
