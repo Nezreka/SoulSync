@@ -649,18 +649,20 @@ def _prepare_upgrade_artifact(file_path: str, context: dict, profile: dict):
 
     lossy_enabled = bool(profile.get("lossy_copy_enabled"))
     expects_lossy = lossy_enabled and is_lossless_audio_path(primary)
+    source_quality = probe_audio_quality(primary) if lossy_enabled and not expects_lossy else None
     lossy = create_lossy_copy(primary, settings={
         "enabled": profile.get("lossy_copy_enabled"),
         "codec": profile.get("lossy_copy_codec"),
         "bitrate": profile.get("lossy_copy_bitrate"),
         "delete_original": profile.get("lossy_copy_delete_original"),
+        "from_lossy": profile.get("lossy_copy_from_lossy"),
     })
     if expects_lossy and not lossy:
         raise RuntimeError("Configured upgrade lossy transform failed; previous file kept")
     if lossy:
         context["_quality_fallback_lossy_copy"] = True
         source_retained = os.path.exists(primary)
-        lossy_quality = probe_audio_quality(lossy)
+        lossy_quality = retained_lossy_quality(source_quality, probe_audio_quality(lossy))
         context.setdefault('_retention_transforms', []).append({
             'type': 'lossy_copy',
             'source_replaced': not source_retained,
@@ -674,6 +676,19 @@ def _prepare_upgrade_artifact(file_path: str, context: dict, profile: dict):
             primary = lossy
     context["_audio_quality"] = get_audio_quality_string(primary)
     return primary, companions
+
+
+def retained_lossy_quality(source_quality, output_quality):
+    """the quality a converted lossy file is counted at (#2496): never better
+    than the lossy file it came from, so an mp3 made from a 256 kbps aac can't
+    meet a cutoff the aac didn't and stop its upgrades. a lossless source
+    (None here) counts as its output, as before"""
+    if source_quality is None or output_quality is None:
+        return output_quality
+    from core.quality.lossless import is_lossless_format
+    if is_lossless_format(getattr(source_quality, 'format', None)):
+        return output_quality
+    return min((source_quality, output_quality), key=lambda q: q.tier_score())
 
 
 def _mark_task_quarantined(context: dict, quarantine_path: str | None) -> None:
@@ -1241,17 +1256,20 @@ def _apply_profile_output_transforms(final_path: str, context: dict,
 
     _persist_verification_status(context, final_path)
 
+    source_quality = (probe_audio_quality(final_path)
+                      if profile and profile.get('lossy_copy_from_lossy') else None)
     lossy_path = create_lossy_copy(final_path, settings={
         'enabled': profile.get('lossy_copy_enabled'),
         'codec': profile.get('lossy_copy_codec'),
         'bitrate': profile.get('lossy_copy_bitrate'),
         'delete_original': profile.get('lossy_copy_delete_original'),
+        'from_lossy': profile.get('lossy_copy_from_lossy'),
     } if profile else None)
     if not lossy_path:
         return final_path
 
     source_retained = os.path.isfile(final_path)
-    lossy_quality = probe_audio_quality(lossy_path)
+    lossy_quality = retained_lossy_quality(source_quality, probe_audio_quality(lossy_path))
     context.setdefault('_retention_transforms', []).append({
         'type': 'lossy_copy',
         'source_replaced': not source_retained,

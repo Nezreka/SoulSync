@@ -149,6 +149,7 @@ These live on other tabs, not Downloads:
 
 - **Storefront Country (iTunes)** — on the **Connections** tab, under the iTunes / Apple Music service card: which store region to search, with fallback options if a release isn't available in your region
 - **Lossy copy** — on the **Quality** tab ("Create lossy copy of downloaded FLAC files"): optionally keep a lossy copy of each downloaded FLAC alongside the original
+- **Also convert lossy downloads** (Quality, with the lossy copy on; off by default): an AAC, Opus or Vorbis download is converted to the lossy copy's format too, at no more than its own bitrate, and the quality check judges it by what it becomes, so an AAC 320 passes an MP3-320-only list instead of being quarantined. A converted file is never counted as better than the file it came from, so it never stops a real upgrade, and a file already in that format is left alone
 - **YouTube cookies** — on **Downloads › Sources**, in the YouTube sheet ("Browser cookies" / "Paste cookies.txt"): authenticate with a browser profile or a \`cookies.txt\` file when YouTube rate-limits anonymous downloads
 
 ![Downloads, Sources: the music order as a list, Soulseek tried first, then YouTube, then Qobuz, each row saying its place](settings-downloads.jpg)

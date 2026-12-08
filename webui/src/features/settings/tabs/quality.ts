@@ -65,6 +65,8 @@ export interface Extras {
   lossyCodec: string;
   lossyBitrate: string;
   lossyDeleteOriginal: boolean;
+  /** #2496: the lossy copy also converts a lossy download (off by default) */
+  lossyFromLossy: boolean;
 }
 
 /** a profile as the server sends it (GET /api/quality-profile, /custom/<id>,
@@ -90,6 +92,7 @@ export interface ProfileRow {
   lossy_copy_enabled?: boolean;
   lossy_copy_codec?: string;
   lossy_copy_delete_original?: boolean;
+  lossy_copy_from_lossy?: boolean;
   upgrade_policy?: string;
   upgrade_cutoff_index?: number | string;
 }
@@ -192,6 +195,7 @@ export function extrasFromConfig(settings: SettingsPayload): Extras {
     lossyCodec: codec,
     lossyBitrate: lossyBitrateFor(codec, scalar(settings.lossy_copy?.bitrate) || '320'),
     lossyDeleteOriginal: settings.lossy_copy?.delete_original === true,
+    lossyFromLossy: false,
   };
 }
 
@@ -213,6 +217,7 @@ export function extrasFrom(profile: ServerProfile, previous: Extras): Extras {
     lossyCodec: text('lossy_copy_codec', previous.lossyCodec),
     lossyBitrate: text('lossy_copy_bitrate', previous.lossyBitrate),
     lossyDeleteOriginal: flag('lossy_copy_delete_original', previous.lossyDeleteOriginal),
+    lossyFromLossy: flag('lossy_copy_from_lossy', previous.lossyFromLossy),
   };
 }
 
@@ -254,6 +259,7 @@ export function collectBundle(ladder: Ladder, extras: Extras) {
     lossy_copy_codec: extras.lossyCodec || 'mp3',
     lossy_copy_bitrate: extras.lossyBitrate || '320',
     lossy_copy_delete_original: extras.lossyDeleteOriginal,
+    lossy_copy_from_lossy: extras.lossyFromLossy,
   };
 }
 

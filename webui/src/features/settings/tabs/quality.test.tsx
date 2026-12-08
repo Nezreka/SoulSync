@@ -381,6 +381,7 @@ describe('the values', () => {
       lossy_copy_codec: 'mp3',
       lossy_copy_bitrate: '320',
       lossy_copy_delete_original: false,
+      lossy_copy_from_lossy: false,
     });
   });
 });

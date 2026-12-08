@@ -1229,6 +1229,19 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
               onChange={(event) => editExtras({ lossyDeleteOriginal: event.target.checked })}
             />
           </Row>
+          <Row
+            sub
+            label="Also convert lossy downloads"
+            htmlFor="lossy-copy-from-lossy"
+            help="An AAC, Opus or Vorbis download is converted to the format above too, at no more than its own bitrate, and judged by what it becomes: an AAC 320 passes an MP3-320-only list."
+            more="Off by default: converting one lossy format into another loses a little more each time. A converted file is never counted as better than the file it came from, so it doesn't stop a real upgrade. A file already in the format above is left as it is."
+          >
+            <Switch
+              id="lossy-copy-from-lossy"
+              checked={extras.lossyFromLossy}
+              onChange={(event) => editExtras({ lossyFromLossy: event.target.checked })}
+            />
+          </Row>
         </div>
         <p className={s.cardFoot}>
           <strong>One profile, two decisions:</strong> the quality list says what SoulSync acquires;

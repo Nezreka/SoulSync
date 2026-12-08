@@ -939,6 +939,29 @@ def m4a_codec(path):
         return None
 
 
+# #2496: the lossy copy's codec as the probe names a file's format
+_LOSSY_FAMILY = {"mp3": {"mp3"}, "opus": {"opus"}, "aac": {"aac", "m4a"}}
+
+
+def lossy_conversion_plan(source_quality, codec, bitrate):
+    """(codec, bitrate) to convert a LOSSY file to, or None (#2496): never
+    into its own codec, never above its own bitrate (a 256 kbps aac becomes a
+    256 kbps mp3, not a 320 one that claims more than it holds), never from
+    a file whose bitrate isn't known"""
+    fmt = str(getattr(source_quality, "format", "") or "").lower()
+    src_kbps = getattr(source_quality, "bitrate", None)
+    codec = str(codec or "mp3").lower()
+    if not fmt or fmt in _LOSSY_FAMILY.get(codec, {codec}) or not src_kbps:
+        return None
+    try:
+        target = int(str(bitrate or "320"))
+    except (TypeError, ValueError):
+        target = 320
+    if codec == "opus":
+        target = min(target, 256)
+    return codec, str(min(target, int(src_kbps)))
+
+
 def create_lossy_copy(final_path, settings=None):
     """Convert a lossless file (FLAC / ALAC / WAV / AIFF / DSD) to a lossy copy
     using the configured codec. Non-lossless inputs are skipped (#941).
@@ -961,12 +984,18 @@ def create_lossy_copy(final_path, settings=None):
     if not enabled:
         return None
 
-    # Was FLAC-only; now any lossless source. .m4a is probed (ALAC vs AAC).
-    if not is_lossless_audio_path(final_path, probe_codec=m4a_codec):
-        return None
-
     codec = str(settings.get("codec") or config_manager.get("lossy_copy.codec", "mp3")).lower()
     bitrate = str(settings.get("bitrate") or config_manager.get("lossy_copy.bitrate", "320"))
+
+    # Was FLAC-only; now any lossless source. .m4a is probed (ALAC vs AAC).
+    if not is_lossless_audio_path(final_path, probe_codec=m4a_codec):
+        # #2496: a lossy download too, when the profile asks for it
+        if not settings.get("from_lossy"):
+            return None
+        plan = lossy_conversion_plan(probe_audio_quality(final_path), codec, bitrate)
+        if plan is None:
+            return None
+        codec, bitrate = plan
 
     delete_original = settings.get("delete_original")
     if delete_original is None:
