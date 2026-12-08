@@ -1305,8 +1305,8 @@ def template_uses_disc_variable(template: str) -> bool:
 
 def auto_disc_folder(template: str, total_discs: int, disc_number: int, disc_label: str) -> str:
     """the "Disc 2" folder added under a multi-disc album, or "" when the album
-    has one disc or the template places the disc itself."""
-    if total_discs <= 1 or template_uses_disc_variable(template):
+    has one disc, automatic disc folders are off, or the template places the disc itself."""
+    if disc_label == "none" or total_discs <= 1 or template_uses_disc_variable(template):
         return ""
     return f"{disc_label} {disc_number}"
 
@@ -2225,7 +2225,10 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
         # album that resolved to one disc, so a stray disc 2 keeps the skip.
         _discs_share_one_folder = (
             total_discs > 1 and template_keeps_discs_in_one_folder(album_template))
-        if (filename_base and (not _multi_disc_album or _discs_share_one_folder)
+        # With automatic disc folders off, use the rendered path rather than
+        # sending tracks back into folders from the previous layout.
+        if (filename_base and disc_label != "none"
+                and (not _multi_disc_album or _discs_share_one_folder)
                 and raw_album_type not in ("compilation", "compile", "compilations")
                 and not context.get("_no_album_folder_reuse")):
             try:
@@ -2304,8 +2307,9 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
             artist_name_sanitized = sanitize_filename(template_context["albumartist"])
             album_folder_name = f"{artist_name_sanitized} - {album_name_sanitized}"
             album_relative = os.path.join(artist_name_sanitized, album_folder_name)
-        if total_discs > 1:
-            album_relative = os.path.join(album_relative, f"{disc_label} {disc_number}")
+        fallback_disc = auto_disc_folder("", total_discs, disc_number, disc_label)
+        if fallback_disc:
+            album_relative = os.path.join(album_relative, fallback_disc)
         # #1091, same rule on the no-template path.
         album_dir = resolve_existing_case_dir(transfer_dir, album_relative)
         _ensure_dir(album_dir, exist_ok=True)
