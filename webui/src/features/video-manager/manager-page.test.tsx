@@ -994,3 +994,39 @@ describe('the words', () => {
     });
   });
 });
+
+describe('#2492: the quality badge on posters', () => {
+  const grid = (badge?: 'always' | 'overlay' | 'never') =>
+    render(
+      <PosterGrid
+        rows={[
+          title({ id: 1, resolution: '1080p', overlay: true }),
+          title({ id: 2, title: 'Brazil', resolution: '4K', overlay: false }),
+        ]}
+        side="movies"
+        selected={new Set()}
+        selecting={false}
+        loading={false}
+        onToggle={() => {}}
+        onEdit={() => {}}
+        badge={badge}
+      />,
+    );
+  const badges = () =>
+    [...document.querySelectorAll('article')].map((card) =>
+      card.textContent?.includes('1080p') || card.textContent?.includes('4K') ? 'badge' : 'none',
+    );
+
+  it('shows on every poster by default', () => {
+    grid();
+    expect(badges()).toEqual(['badge', 'badge']);
+  });
+
+  it('leaves a poster with an overlay alone, or every poster', () => {
+    const first = grid('overlay');
+    expect(badges()).toEqual(['none', 'badge']);
+    first.unmount();
+    grid('never');
+    expect(badges()).toEqual(['none', 'none']);
+  });
+});

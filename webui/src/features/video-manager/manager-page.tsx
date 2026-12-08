@@ -37,7 +37,17 @@ import { BulkBar } from './manager-bulk';
 import { HistoryDialog, UndoStrip, ViewsMenu } from './manager-extras';
 import { ActiveFilters, FilterPanel } from './manager-filters';
 import { ChannelsGrid, LegacyPosters } from './manager-legacy';
-import { FilesTable, PosterGrid, TitleTable, type ColumnId, defaultColumns } from './manager-views';
+import {
+  FilesTable,
+  PosterBadgeMenu,
+  PosterGrid,
+  TitleTable,
+  type ColumnId,
+  type PosterBadge,
+  defaultColumns,
+  rememberPosterBadge,
+  rememberedPosterBadge,
+} from './manager-views';
 import { SortMenu, defaultDir, rememberSort, rememberedSort, sortOptions } from './sort-menu';
 import { TitleSheet } from './title-sheet';
 import { EMPTY_FILTERS } from './types';
@@ -153,6 +163,11 @@ export function ManagerPage() {
   const [undoable, setUndoable] = useState<Undoable | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [posterSize, setPosterSize] = useCardSize('vmgr:posterSize', POSTER_SIZES);
+  const [posterBadge, setPosterBadge] = useState<PosterBadge>(rememberedPosterBadge);
+  const pickPosterBadge = (next: PosterBadge) => {
+    setPosterBadge(next);
+    rememberPosterBadge(next);
+  };
   const side: Side = tab === 'shows' ? 'shows' : 'movies';
   const requestRef = useRef(0);
 
@@ -483,6 +498,9 @@ export function ManagerPage() {
                   onChange={setPosterSize}
                 />
               )}
+              {view !== 'posters' ? null : (
+                <PosterBadgeMenu value={posterBadge} onChange={pickPosterBadge} />
+              )}
               {restricted ? null : (
                 <SortMenu
                   options={sortOptions(side, view, shelfThreshold != null)}
@@ -644,6 +662,7 @@ export function ManagerPage() {
               onToggle={toggle}
               onEdit={(row) => setEditing({ kind: row.kind, id: row.id })}
               shelfThreshold={shelfThreshold}
+              badge={posterBadge}
             />
           ) : null}
           {!error && view === 'table' ? (

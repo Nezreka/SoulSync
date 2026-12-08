@@ -459,7 +459,7 @@ registerDocsSection({
             body: `
 The **Library** page shows the same library three ways. Pick one with the switch beside the search box:
 
-- **Posters**: the wall, for browsing.
+- **Posters**: the wall, for browsing. **Quality badge** beside the poster size sets where SoulSync's own resolution badge shows: on every poster, **not over overlays** (posters carrying an Overlay Studio overlay keep their own logos clear), or off. It changes the page only, never the poster, and is kept per browser.
 - **Titles**: a table you sort by any column: year, quality, video and audio format, subtitles, size, drive, added date and more. The column button at the right of the header picks which columns show.
 - **Files**: one row per video file, with its path, size, codecs and languages.
 

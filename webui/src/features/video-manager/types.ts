@@ -64,6 +64,8 @@ export interface TitleRow extends FileFacts {
   studio?: string | null;
   /** the Shelf Life job's last verdict, while the job is on and has scored */
   shelf_life?: ShelfLife;
+  /** #2492: its poster carries an overlay SoulSync applied */
+  overlay?: boolean;
 }
 
 /** a score 0-100 (higher means keep), or the gate protecting the title */
