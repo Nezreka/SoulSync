@@ -27364,6 +27364,17 @@ def start_runtime_services():
                 live_batch_ids=set(download_batches.keys()),
                 enabled=bool(config_manager.get('album_downloads.atomic_recover_orphans', True)),
             )
+            # release copies a stopped import left behind: each original is
+            # still in the client's folder and its track still wanted
+            from core.downloads.atomic_album_publish import sweep_release_copies
+            for _library in _libraries:
+                try:
+                    _copies = sweep_release_copies(_library) if _library else 0
+                    if _copies:
+                        logger.info("[Startup] Removed %d leftover release cop%s from %s",
+                                    _copies, "y" if _copies == 1 else "ies", _library)
+                except Exception as _copy_err:  # noqa: BLE001
+                    logger.debug("[Startup] Release copy sweep failed for %s: %s", _library, _copy_err)
             if _recovery.get('scanned'):
                 logger.warning(
                     "[Startup] Atomic staging reconciliation: %d tree(s) scanned, "

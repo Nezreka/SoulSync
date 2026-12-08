@@ -1096,6 +1096,9 @@ def _upgrade_album(database, album_id, *, profile_id, sources, fetchers, config_
                 attempt_no += 1
                 staging = staging_dir_for(unit, attempt_no)
                 shutil.rmtree(staging, ignore_errors=True)
+                # the staging folder with its media-server ignore files
+                from core.downloads.atomic_album_publish import prepare_staging_parent
+                prepare_staging_parent(os.path.dirname(os.path.dirname(staging)))
                 os.makedirs(staging, exist_ok=True)
                 try:
                     verdict = _try_candidate(database, unit, candidate, staging, read=read,

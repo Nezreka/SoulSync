@@ -521,6 +521,16 @@ def test_youtube_task_uses_get_download_status_to_resolve_path(monkeypatch):
     assert any(c[0] == 'mark_completed' for c in rec.calls)
 
 
+def _release_copies(transfer_dir):
+    """the copies handed to the import: each in its own folder under the
+    library's hidden staging folder, never loose in the library root"""
+    return sorted((transfer_dir / '.soulsync_atomic_staging' / '.release-copies').glob('*/*'))
+
+
+def _root_audio(transfer_dir):
+    return [p for p in transfer_dir.glob('*') if p.is_file() and not p.name.startswith('.')]
+
+
 @pytest.mark.parametrize('source', ['torrent', 'usenet'])
 @pytest.mark.parametrize('include_original', [True, False])
 def test_release_never_imports_another_song_with_requested_title_in_qualifier(tmp_path, source, include_original):
@@ -556,12 +566,14 @@ def test_release_never_imports_another_song_with_requested_title_in_qualifier(tm
     )
     pp.run_post_processing_worker('t1', 'b1', deps)
 
-    assert not (transfer_dir / unrelated.name).exists()
+    assert not _root_audio(transfer_dir) if transfer_dir.exists() else True
+    copies = _release_copies(transfer_dir)
+    assert all(c.name != unrelated.name for c in copies)
     if include_original:
-        assert (transfer_dir / original.name).read_bytes() == b'requested song'
+        assert [c.read_bytes() for c in copies if c.name == original.name] == [b'requested song']
     else:
         assert download_tasks['t1']['status'] == 'failed'
-        assert not list(transfer_dir.glob('*'))
+        assert not copies
 
 
 @pytest.mark.parametrize('filename,expected_title', [
@@ -620,12 +632,16 @@ def test_torrent_release_copies_best_matching_audio_to_transfer(tmp_path):
 
     pp.run_post_processing_worker('t1', 'b1', deps)
 
-    copied = transfer_dir / '02 - Money.flac'
-    # the stand-in import took nothing, so the copy is not left loose in the
-    # library root (it was, for good); the release keeps its original
-    assert not copied.exists()
+    handed = [c[1][2] for c in rec.calls if c[0] == 'post_process']
+    assert len(handed) == 1 and os.path.basename(handed[0]) == '02 - Money.flac'
+    # the copy the import got sat in the library's hidden staging folder,
+    # never the library root (#storm: Navidrome saw it there and kept a ghost)
+    assert '.soulsync_atomic_staging' in handed[0] and '.release-copies' in handed[0]
+    assert not (transfer_dir / '02 - Money.flac').exists()
+    # the stand-in import took nothing, so the copy and its folder are gone;
+    # the release keeps its original
+    assert not os.path.exists(handed[0]) and not os.path.exists(os.path.dirname(handed[0]))
     assert right.exists()
-    assert any(c[0] == 'post_process' and c[1][2] == str(copied) for c in rec.calls)
 
 
 def test_torrent_release_prefers_task_title_over_release_context(tmp_path):
@@ -666,9 +682,11 @@ def test_torrent_release_prefers_task_title_over_release_context(tmp_path):
 
     pp.run_post_processing_worker('t1', 'b1', deps)
 
-    copied = transfer_dir / '10.Harry Styles - American Girls.flac'
-    assert not copied.exists()      # handed to the import (below), not taken, not left behind
-    assert any(c[0] == 'post_process' and c[1][2] == str(copied) for c in rec.calls)
+    handed = [c[1][2] for c in rec.calls if c[0] == 'post_process']
+    assert [os.path.basename(h) for h in handed] == ['10.Harry Styles - American Girls.flac']
+    assert '.release-copies' in handed[0]
+    assert not os.path.exists(handed[0])   # handed to the import, not taken, not left behind
+    assert not _root_audio(transfer_dir)
 
 
 def test_torrent_release_without_matching_file_does_not_fallback_to_generic_search(tmp_path):
@@ -875,7 +893,9 @@ def test_an_imported_usenet_track_hands_its_job_to_remove_completed(tmp_path, mo
     handed = _handed(monkeypatch)
     deps = _release_task(tmp_path, monkeypatch, source)
     pp.run_post_processing_worker('t1', 'b1', deps)
-    assert (tmp_path / 'transfer' / '02 - Money.flac').exists()
+    # the stand-in import leaves the file where it got it: in staging, not the root
+    assert [c.name for c in _release_copies(tmp_path / 'transfer')] == ['02 - Money.flac']
+    assert not (tmp_path / 'transfer' / '02 - Money.flac').exists()
     # one job per usenet track grab; a torrent keeps seeding and is never handed over
     assert handed == (['release-9'] if source == 'usenet' else [])
 
@@ -916,5 +936,54 @@ def test_a_remove_completed_error_never_breaks_the_import(tmp_path, monkeypatch)
     monkeypatch.setattr(usenet, 'remove_imported_usenet_job', boom)
     deps = _release_task(tmp_path, monkeypatch, 'usenet')
     pp.run_post_processing_worker('t1', 'b1', deps)
-    assert (tmp_path / 'transfer' / '02 - Money.flac').exists()
+    # the stand-in import leaves the file where it got it: in staging, not the root
+    assert [c.name for c in _release_copies(tmp_path / 'transfer')] == ['02 - Money.flac']
+    assert not (tmp_path / 'transfer' / '02 - Money.flac').exists()
     assert download_tasks['t1']['status'] == 'completed'
+
+
+@pytest.mark.parametrize('source', ['torrent', 'usenet'])
+def test_a_release_track_is_never_visible_until_it_is_finished(tmp_path, monkeypatch, source):
+    """storm (discord, dec 8): a release's track was copied into the library
+    root under its raw name ("/music/02 Baby I Don't Know Oh Oh.flac"), tagged
+    there and only then filed into Artist/Album. Navidrome scanned the root in
+    between and kept a "missing file" ghost, and the folder watcher recorded
+    the root copy as a library track. The import gets the copy inside the
+    library's hidden staging folder, tags it there, and the only thing a media
+    server ever sees is the finished file at its final path."""
+    from core.imports.file_ops import safe_move_file
+
+    library = tmp_path / 'transfer'
+    final = library / 'Artist' / 'Album' / '02 - Money.flac'
+    seen = []
+
+    def visible():
+        # what a media server scanning right now finds: dot-folders skipped
+        if not library.exists():
+            return []
+        return sorted(str(p.relative_to(library)).replace('\\', '/') for p in library.rglob('*')
+                      if p.is_file() and not any(x.startswith('.') for x in p.relative_to(library).parts))
+
+    def real_import(key, ctx, path, task_id, batch_id):
+        seen.append(('handed', path, visible()))
+        with open(path, 'ab') as handle:          # tag it where it is
+            handle.write(b' tagged')
+        seen.append(('tagged', path, visible()))
+        safe_move_file(path, str(final))           # then file it
+        ctx['_pipeline_import_succeeded'] = True
+        download_tasks[task_id]['status'] = 'completed'
+
+    deps = _release_task(tmp_path, monkeypatch, source)
+    deps.post_process_with_verification = real_import
+    pp.run_post_processing_worker('t1', 'b1', deps)
+
+    assert [step for step, _path, _v in seen] == ['handed', 'tagged']
+    for _step, path, visible_then in seen:
+        assert '.soulsync_atomic_staging' in path and '.release-copies' in path
+        assert visible_then == []                  # nothing loose, nothing half done
+    assert visible() == ['Artist/Album/02 - Money.flac']
+    assert final.read_bytes() == b'right tagged'
+    assert (tmp_path / 'release' / '02 - Money.flac').read_bytes() == b'right'   # still seeding
+    # the copy's own staging folder went with it
+    copies = library / '.soulsync_atomic_staging' / '.release-copies'
+    assert not copies.exists() or not any(copies.iterdir())

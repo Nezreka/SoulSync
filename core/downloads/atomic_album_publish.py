@@ -57,6 +57,83 @@ logger = get_logger("downloads.atomic_album_publish")
 # and a private that three modules import is not private.
 STAGING_DIRNAME = ".soulsync_atomic_staging"
 
+# A torrent/usenet release's wanted track is COPIED out of the client's folder
+# (the original keeps seeding) and handed to the import. The copy used to land
+# loose in the library root under its raw name, so the media server and the
+# folder watcher saw "/music/02 Song.flac" for as long as the import took, and
+# a library row for it stayed behind as a ghost once the import moved it. Each
+# copy now gets its own folder here instead. Dot-prefixed, so orphan recovery
+# never mistakes it for an album batch to publish.
+RELEASE_COPIES_DIRNAME = ".release-copies"
+
+# Media servers mostly skip dot-folders on their own, but not all of them, not
+# always: Jellyfin has no hidden-folder rule (it honours .ignore), Navidrome
+# skips them unless Scanner.IgnoreDotFolders is turned off (an empty .ndignore
+# ignores the folder either way), and Plex's scanner is closed source
+# (.plexignore is its documented way). One of each in the staging folder means
+# nothing staged is ever indexed, whatever the server's settings.
+STAGING_IGNORE_FILES = {
+    ".ignore": "",
+    ".ndignore": "",
+    ".plexignore": "*\n*/*\n*/*/*\n*/*/*/*\n*/*/*/*/*\n",
+}
+
+
+def prepare_staging_parent(transfer_dir: str) -> str:
+    """Create ``<library>/.soulsync_atomic_staging`` with the media servers'
+    ignore files in it, and return its path. Raises OSError when the folder
+    can't be made (the caller decides what that means); a missing ignore file
+    is only logged."""
+    parent = os.path.join(os.path.normpath(transfer_dir), STAGING_DIRNAME)
+    os.makedirs(parent, exist_ok=True)
+    for name, body in STAGING_IGNORE_FILES.items():
+        target = os.path.join(parent, name)
+        if os.path.exists(target):
+            continue
+        try:
+            with open(target, "w", encoding="utf-8") as handle:
+                handle.write(body)
+        except OSError as exc:
+            logger.debug("[Staging] Could not write %s: %s", target, exc)
+    return parent
+
+
+def release_copies_dir(transfer_dir: str) -> str:
+    """Where a release's audio is copied for its import (see RELEASE_COPIES_DIRNAME)."""
+    return os.path.join(prepare_staging_parent(transfer_dir), RELEASE_COPIES_DIRNAME)
+
+
+def drop_release_copy_folder(copy_path: Optional[str]) -> None:
+    """A release copy's own folder, once the import moved the file out or it
+    was removed. Only that one folder, only when empty, and only when it is a
+    release-copy folder."""
+    if not copy_path:
+        return
+    folder = os.path.dirname(os.path.normpath(str(copy_path)))
+    if os.path.basename(os.path.dirname(folder)) != RELEASE_COPIES_DIRNAME:
+        return
+    try:
+        os.rmdir(folder)
+    except OSError:
+        pass
+
+
+def sweep_release_copies(transfer_dir: str) -> int:
+    """Remove the release copies a stopped process left behind; returns how
+    many files went. Only safe while no import runs (startup): every copy's
+    original is still in the client's download folder, and the track is still
+    wanted, so nothing is lost."""
+    import shutil
+
+    folder = os.path.join(os.path.normpath(transfer_dir), STAGING_DIRNAME, RELEASE_COPIES_DIRNAME)
+    if not os.path.isdir(folder):
+        return 0
+    removed = 0
+    for _dirpath, _dirs, files in os.walk(folder):
+        removed += len(files)
+    shutil.rmtree(folder, ignore_errors=True)
+    return removed
+
 _AUDIO_EXTS = {'.flac', '.mp3', '.m4a', '.mp4', '.ogg', '.oga', '.opus',
                '.wav', '.aiff', '.aif', '.wma', '.alac'}
 

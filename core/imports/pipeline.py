@@ -1025,6 +1025,9 @@ def _maybe_stage_album_track(context, final_path):
                         # must degrade to today's direct publish, never take the
                         # download down with it.
                         try:
+                            # the staging folder with its media-server ignore files
+                            from core.downloads.atomic_album_publish import prepare_staging_parent
+                            prepare_staging_parent(transfer_dir)
                             os.makedirs(_staging_root, exist_ok=True)
                             _staging_ok = os.access(_staging_root, os.W_OK)
                         except OSError as _stage_err:
