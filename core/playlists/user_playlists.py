@@ -103,6 +103,16 @@ def is_user_playlist(playlist: Optional[Dict[str, Any]]) -> bool:
     return bool(playlist) and playlist.get('source') == USER_PLAYLIST_SOURCE
 
 
+def is_curated_mirror(playlist: Optional[Dict[str, Any]]) -> bool:
+    """a mirror you arrange yourself (#2506, core/playlists/curated)"""
+    return bool(playlist) and not is_user_playlist(playlist) and bool(playlist.get('curated'))
+
+
+def is_editable(playlist: Optional[Dict[str, Any]]) -> bool:
+    """can its songs be edited here: your own playlist, or a curated mirror"""
+    return is_user_playlist(playlist) or is_curated_mirror(playlist)
+
+
 def is_liked_playlist(playlist: Optional[Dict[str, Any]]) -> bool:
     return is_user_playlist(playlist) and playlist.get('source_playlist_id') == LIKED_SOURCE_ID
 
@@ -204,6 +214,8 @@ def _stored_tracks(db: Any, playlist_id: int) -> List[Dict[str, Any]]:
             'added_at': row.get('added_at'),
             # and who put it there, for a shared playlist's faces
             'added_by_profile_id': row.get('added_by_profile_id'),
+            # a curated mirror's row: from the source, yours, or kept (#2506)
+            'origin': row.get('origin'),
         })
     return out
 
@@ -220,13 +232,15 @@ def _write(
     # not passed, so a cover or description set on the playlist survives every
     # add, remove and reorder. duplicate_playlist passes them for the new row.
     saved = db.mirror_playlist(
-        source=USER_PLAYLIST_SOURCE,
+        # a curated mirror stays its source's mirror (#2506)
+        source=playlist.get('source') or USER_PLAYLIST_SOURCE,
         source_playlist_id=playlist['source_playlist_id'],
         name=playlist['name'],
         tracks=tracks,
         profile_id=int(playlist.get('profile_id') or 1),
         image_url=image_url,
         description=description,
+        edit=True,
     )
     if saved is None:
         raise RuntimeError('could not save the playlist')
@@ -329,17 +343,23 @@ def add_tracks(
     allow_duplicates: bool = False,
     prepend: bool = False,
     actor: Optional[int] = None,
+    at: Optional[int] = None,
 ) -> Dict[str, Any]:
     """append tracks. a song already in the playlist is skipped and reported
     unless allow_duplicates, so the ui can ask "add anyway?". prepend puts
-    them at the top instead (Liked Songs: newest first). actor is the
+    them at the top instead (Liked Songs: newest first). ``at`` puts them in
+    before that 1-based position (past the end appends). actor is the
     profile adding them: each row remembers it, and a shared playlist's
-    activity says so."""
+    activity says so. on a curated mirror the rows are yours (#2506): they
+    stay where you put them through every refresh."""
     incoming = [t for t in (clean_track(r) for r in raw_tracks or []) if t]
     by = _actor_id(actor)
     if by is not None:
         for track in incoming:
             track['added_by_profile_id'] = by
+    if is_curated_mirror(playlist):
+        for track in incoming:
+            track['origin'] = 'manual'
     if not incoming:
         raise UserPlaylistError('No track to add')
     with _edit_lock:
@@ -356,7 +376,14 @@ def add_tracks(
             have.setdefault(key, track)
             added.append(track)
         if added:
-            _write(db, playlist, added + current if prepend else current + added)
+            if prepend:
+                tracks = added + current
+            elif at is not None:
+                cut = max(0, min(len(current), int(at) - 1))
+                tracks = current[:cut] + added + current[cut:]
+            else:
+                tracks = current + added
+            _write(db, playlist, tracks)
     if added and by is not None:
         _log(db, playlist, by, 'added', len(added))
     return {
@@ -435,7 +462,10 @@ def remove_track(db: Any, playlist: Dict[str, Any], position: int, *, actor: Opt
         current = _stored_tracks(db, playlist['id'])
         if not 1 <= int(position) <= len(current):
             raise UserPlaylistError('That track is not in the playlist')
-        del current[int(position) - 1]
+        gone = current.pop(int(position) - 1)
+        if is_curated_mirror(playlist) and (gone.get('origin') or 'source') != 'manual':
+            # a source song you took out stays out, refresh after refresh
+            db.hide_curated_source_track(playlist['id'], gone.get('source_track_id'))
         _write(db, playlist, current)
     if _actor_id(actor) is not None:
         _log(db, playlist, _actor_id(actor), 'removed', 1)
