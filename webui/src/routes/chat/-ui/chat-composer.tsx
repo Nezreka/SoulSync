@@ -11,6 +11,7 @@ import type { ChatMediaApi, ChatUploaded } from '../-chat.api';
 
 import { mentionMatches, mentionQuery } from '../-chat.logic';
 import styles from './chat-page.module.css';
+import { PollComposer } from './chat-poll';
 import {
   AttachPanel,
   EmojiPicker,
@@ -50,6 +51,8 @@ export interface ChatComposerProps {
   /** where a file goes, in words ("#general", "amy") */
   target?: string;
   onSendGif?: (url: string) => void;
+  /** start a room poll (rooms only) */
+  onStartPoll?: (ev: { k: 'poll.start'; [key: string]: unknown }) => void;
   /** a finished upload, to send as a file card with its caption */
   onShareFile?: (up: ChatUploaded, caption: string) => void;
   mediaApi?: ChatMediaApi;
@@ -69,7 +72,7 @@ export const ChatComposer = forwardRef<
   const input = useRef<HTMLTextAreaElement>(null);
   const [value, setValue] = useState(() => drafts.get(p.draftKey) ?? '');
   const [pop, setPop] = useState<{ start: number; names: string[]; at: number } | null>(null);
-  const [panel, setPanel] = useState<'emoji' | 'gif' | 'attach' | null>(null);
+  const [panel, setPanel] = useState<'emoji' | 'gif' | 'attach' | 'poll' | null>(null);
   const [upload, setUpload] = useState<File | null>(null);
 
   /** change the text at the caret and put the caret where it belongs */
@@ -314,6 +317,14 @@ export const ChatComposer = forwardRef<
             }}
           />
         ) : null}
+        {panel === 'poll' && p.onStartPoll ? (
+          <PollComposer
+            onStart={(ev) => {
+              setPanel(null);
+              p.onStartPoll!(ev);
+            }}
+          />
+        ) : null}
         {panel === 'attach' && p.onShareFile ? (
           <AttachPanel
             api={p.mediaApi}
@@ -366,6 +377,18 @@ export const ChatComposer = forwardRef<
               onClick={() => setPanel(panel === 'gif' ? null : 'gif')}
             >
               GIF
+            </button>
+          ) : null}
+          {p.canSend && p.isRoom && p.onStartPoll ? (
+            <button
+              type="button"
+              className="chat-tbtn chat-tbtn--side"
+              title="Start a room poll"
+              aria-label="Start a room poll"
+              aria-expanded={panel === 'poll'}
+              onClick={() => setPanel(panel === 'poll' ? null : 'poll')}
+            >
+              📊
             </button>
           ) : null}
           {canShare ? (

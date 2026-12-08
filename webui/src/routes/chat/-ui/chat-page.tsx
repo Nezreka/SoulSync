@@ -26,6 +26,7 @@ import { store, useChat, type UseChatOptions } from '../-use-chat';
 import { ChatComposer, setDraft, type ChatComposerHandle } from './chat-composer';
 import { ChatMessages, type LineHandlers } from './chat-messages';
 import styles from './chat-page.module.css';
+import { PollCard } from './chat-poll';
 import { uploadedMeta } from './chat-tools';
 import { ChatUserCard } from './chat-user-card';
 
@@ -234,6 +235,10 @@ export function ChatView(props: {
   );
   const topic = useMemo(
     () => (cp && isRoom ? cp.reduceTopic(state.protocol) : null),
+    [cp, isRoom, state.protocol],
+  );
+  const poll = useMemo(
+    () => (cp?.reducePoll && isRoom ? cp.reducePoll(state.protocol) : null),
     [cp, isRoom, state.protocol],
   );
   const [revealed, setRevealed] = useState<ReadonlySet<string>>(() => new Set());
@@ -635,6 +640,17 @@ export function ChatView(props: {
               </button>
             ) : null}
           </div>
+          {poll && isRoom && !state.search ? (
+            <PollCard
+              poll={poll}
+              self={selfName}
+              room={room}
+              canSend={state.canSend}
+              isMod={isMod}
+              onVote={(o) => void actions.sendProtocol({ k: 'poll.vote', o })}
+              onEnd={() => void actions.sendProtocol({ k: 'poll.end' })}
+            />
+          ) : null}
           {pinsOpen && isRoom ? (
             <div className="chat-pinbar" role="region" aria-label="Pinned messages">
               <div className="chat-pins-title">📌 Pinned messages</div>
@@ -752,6 +768,16 @@ export function ChatView(props: {
             }
             mediaApi={props.mediaApi}
             onSendGif={(url) => void actions.sendShared(url)}
+            onStartPoll={(ev) => {
+              void actions
+                .sendProtocol(ev)
+                .then((ok) =>
+                  toast(
+                    ok ? '📊 Poll started' : 'The poll could not start',
+                    ok ? 'success' : 'error',
+                  ),
+                );
+            }}
             onShareFile={(up, caption) => {
               const text = fileMessageText(up.url, caption);
               // a DM gets the link as plain text (PMs never carry the envelope)

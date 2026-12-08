@@ -14,7 +14,27 @@ export interface ChatPin {
   by: string;
 }
 
+/** the room poll as chat-protocol.js folds it (one at a time, latest start wins) */
+export interface ChatPoll {
+  q: string;
+  options: string[];
+  by: string;
+  at?: string;
+  closed: boolean;
+  /** ms epoch the poll closes itself (0: no limit) */
+  endsAt: number;
+  /** show who voted */
+  sv: boolean;
+  tally: {
+    total: number;
+    counts: Record<string, number>;
+    voters?: Record<string, string[]>;
+    winner?: string | null;
+  };
+}
+
 export interface ChatProtocolModule {
+  reducePoll?: (events: ChatProtocolEvent[]) => ChatPoll | null;
   parseProtocol: (env: { p: unknown }) => { k: string; [key: string]: unknown } | null;
   isModerator: (name: string) => boolean;
   reduceHidden: (events: ChatProtocolEvent[]) => Record<string, true>;
