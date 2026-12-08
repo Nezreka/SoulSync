@@ -955,8 +955,12 @@ class QobuzClient(DownloadSourcePlugin):
                     logger.debug(f"Skipping malformed Qobuz playlist track: {exc}")
 
             total = int(track_container.get('total', len(tracks)) or len(tracks))
+            # a short page that was asked for the end of the list: an empty
+            # page after it means the list ends there. a short page mid-list
+            # is qobuz's ~50 cap, and an empty one after it is a failure
+            last_short = (len(items) < self._PLAYLIST_PAGE_SIZE
+                          and offset + self._PLAYLIST_PAGE_SIZE >= total)
             offset += len(items)
-            last_short = len(items) < self._PLAYLIST_PAGE_SIZE
             if offset >= total:
                 break
 
@@ -1022,8 +1026,8 @@ class QobuzClient(DownloadSourcePlugin):
                     logger.debug(f"Skipping malformed Qobuz favorite track: {exc}")
 
             total = int(container.get('total', len(tracks)) or len(tracks))
+            last_short = len(items) < page_size and offset + page_size >= total   # see get_playlist
             offset += len(items)
-            last_short = len(items) < page_size
             if offset >= total:
                 break
             if limit is not None and len(tracks) >= limit:

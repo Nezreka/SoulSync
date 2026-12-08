@@ -137,6 +137,19 @@ def test_a_short_page_then_an_answered_empty_one_is_the_end(authed_client, playl
 
 
 @pytest.mark.parametrize('playlist_id', ['X', 'qobuz-favorites'])
+def test_a_short_page_mid_list_then_an_empty_one_is_still_a_failure(authed_client, playlist_id):
+    """a short page that wasn't asked for the end (qobuz's ~50 cap on a 500
+    track list) followed by an empty one is a broken answer, not the end"""
+    def responder(endpoint, params=None):
+        if params['offset'] == 0:
+            return _refresh_page(_refresh_tracks(50), 500)     # capped, mid-list
+        return _refresh_page([], 500)
+
+    _install_api_responder(authed_client, responder)
+    assert authed_client.get_playlist(playlist_id) is None
+
+
+@pytest.mark.parametrize('playlist_id', ['X', 'qobuz-favorites'])
 def test_get_playlist_accepts_successfully_empty_collection(authed_client, playlist_id):
     _install_api_responder(authed_client, lambda *a, **kw: _refresh_page([], 0))
     playlist = authed_client.get_playlist(playlist_id)
