@@ -620,8 +620,48 @@ def _best_candidate(
     if best is None and strict_artist and names and want_t:
         # the artist written another way (e.g. 柊マグネタイト / Hiiragi Magnetite):
         # the title and a length within 2 s still pin the song down
-        return _best_candidate(entries, title, artist, duration_ms, strict_artist=False)
+        best = _best_candidate(entries, title, artist, duration_ms, strict_artist=False)
+        if best is None:
+            # the title written another way ("*Asterisk" for "＊〜アスタリスク〜", #2515)
+            best = _other_script_title_upload(entries, want_t, names, duration_ms)
     return best
+
+
+def _has_other_script(text: str) -> bool:
+    """letters outside latin (kana, kanji, hangul, cyrillic, ...): the songs
+    whose official upload is often titled in romaji or english"""
+    return any(ch.isalpha() and not unicodedata.name(ch, "").startswith("LATIN")
+               for ch in str(text or ""))
+
+
+def _other_script_title_upload(entries, want_t: str, names, duration_ms: int):
+    """for a title in another script only: the artist's own channel and a
+    length within 2 s of the song pin it down, when its upload carries a
+    romanized or english title. never a live take, cover, remix and so on,
+    and two different uploads that both fit is too close to call"""
+    if not duration_ms or not names or not _has_other_script(want_t):
+        return None
+    want_s = duration_ms / 1000.0
+    fits = []
+    for e in entries:
+        dur = e.get("duration")
+        if not dur or abs(float(dur) - want_s) > 2.0:
+            continue
+        channel = _fold(e.get("channel") or e.get("uploader"))
+        if not any(n == channel or n in channel for n in names):
+            continue            # the artist's own channel, not a fan or label reupload
+        got_t = _fold(e.get("title"))
+        if any(w in _words(got_t) for w in _ODD_TAKES if " " not in w) \
+                or any(w in got_t for w in _ODD_TAKES if " " in w):
+            continue
+        fits.append((abs(float(dur) - want_s), e))
+    if not fits:
+        return None
+    fits.sort(key=lambda f: f[0])
+    titles = {_fold(e.get("title")) for _d, e in fits}
+    if len(titles) > 1 and fits[1][0] - fits[0][0] < 1.0:
+        return None             # two different songs both fit: don't guess
+    return fits[0][1]
 
 
 def _parse_available_at(*sources: Dict[str, Any]) -> float:
