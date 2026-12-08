@@ -16,6 +16,7 @@ import {
   deriveYearBook,
   summarizeSeasons,
 } from '../-year.persona';
+import { ArtOr } from './year-art';
 import { TiltGlassCard } from './year-cinema';
 import styles from './year-story.module.css';
 
@@ -135,11 +136,7 @@ export function ArtistSprintSlide({ year }: { year: YearInListening }) {
             >
               <span className={styles.sprintRank}>{idx === 0 ? '👑' : idx + 1}</span>
               <span className={styles.sprintAvatar}>
-                {art ? (
-                  <img src={art} alt="" loading="lazy" />
-                ) : (
-                  <span>{entry.name.slice(0, 1).toUpperCase()}</span>
-                )}
+                <ArtOr src={art} fallback={<span>{entry.name.slice(0, 1).toUpperCase()}</span>} />
               </span>
               <div className={styles.sprintBarCol}>
                 <div className={styles.sprintLabelRow}>
@@ -267,11 +264,13 @@ function HoloTradingCard({
             <span className={styles.holoPower}>PWR {card.power}</span>
           </div>
           <div className={styles.holoPortrait}>
-            {card.imageUrl ? (
-              <img src={card.imageUrl} alt={card.name} loading="lazy" />
-            ) : (
-              <div className={styles.holoFallback}>{card.name.slice(0, 1).toUpperCase()}</div>
-            )}
+            <ArtOr
+              src={card.imageUrl}
+              alt={card.name}
+              fallback={
+                <div className={styles.holoFallback}>{card.name.slice(0, 1).toUpperCase()}</div>
+              }
+            />
             <span className={styles.holoRankPill}>#{card.rank}</span>
           </div>
           <div className={styles.holoNameBlock}>
@@ -431,7 +430,7 @@ export function SongQuizSlide({
               ) : null}
               <span className={styles.quizLetter}>{letter}</span>
               <span className={styles.quizThumb}>
-                {opt.imageUrl ? <img src={opt.imageUrl} alt="" loading="lazy" /> : <span>♪</span>}
+                <ArtOr src={opt.imageUrl} fallback={<span>♪</span>} />
               </span>
               <span className={styles.quizText}>
                 <strong>{opt.name}</strong>
@@ -854,11 +853,11 @@ export function SoundStatusSlide({ year }: { year: YearInListening }) {
                 key={artist.name}
                 className={`${styles.statusOrbAvatar} ${idx === 0 ? styles.statusOrbLeft : styles.statusOrbRight}`}
               >
-                {artist.imageUrl ? (
-                  <img src={artist.imageUrl} alt={artist.name} loading="lazy" />
-                ) : (
-                  <span>{artist.name.slice(0, 1).toUpperCase()}</span>
-                )}
+                <ArtOr
+                  src={artist.imageUrl}
+                  alt={artist.name}
+                  fallback={<span>{artist.name.slice(0, 1).toUpperCase()}</span>}
+                />
               </div>
             ))}
             <span className={styles.statusHeartNode} aria-hidden="true">
@@ -869,15 +868,11 @@ export function SoundStatusSlide({ year }: { year: YearInListening }) {
           <div className={styles.statusSingleVisual}>
             <span className={styles.statusHaloRing} aria-hidden="true" />
             <div className={styles.statusOrbAvatar}>
-              {status.featured[0].imageUrl ? (
-                <img
-                  src={status.featured[0].imageUrl}
-                  alt={status.featured[0].name}
-                  loading="lazy"
-                />
-              ) : (
-                <span>{status.featured[0].name.slice(0, 1).toUpperCase()}</span>
-              )}
+              <ArtOr
+                src={status.featured[0].imageUrl}
+                alt={status.featured[0].name}
+                fallback={<span>{status.featured[0].name.slice(0, 1).toUpperCase()}</span>}
+              />
             </div>
           </div>
         ) : null}

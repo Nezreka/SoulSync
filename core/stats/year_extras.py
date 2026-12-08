@@ -234,6 +234,11 @@ def soundtrack_rows(database, tracks: List[Dict[str, Any]], image_url_fixer,
             duration = row[9] or track.get('duration_ms') or 0
             out.append({
                 'id': row[0], 'title': row[1], 'artist': row[2], 'album': row[3],
+                # typed ids (#2483): /api/library/play streams a file it can't
+                # open through the media server by the server's own id for
+                # lib2_track_id. a bare id was taken for a server id and every
+                # song of a navidrome or plex library failed to play
+                'lib2_track_id': row[0], 'lib2_album_id': row[7], 'lib2_artist_id': row[6],
                 'file_path': row[4], 'bitrate': row[5], 'artist_id': row[6], 'album_id': row[7],
                 'image_url': image_url_fixer(row[8]) if row[8] else None,
                 'duration_ms': duration, 'plays': track.get('plays', 0),

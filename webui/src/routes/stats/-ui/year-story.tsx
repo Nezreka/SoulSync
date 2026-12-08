@@ -60,6 +60,7 @@ import {
   videoFilename,
   type ReelBeatClock,
 } from '../-year.video';
+import { ArtOr } from './year-art';
 import {
   PersonaSlide,
   ReelTheaterModal,
@@ -1595,7 +1596,7 @@ function OpeningCollage({ year }: { year: YearInListening }) {
   return (
     <div className={styles.collage} aria-hidden="true">
       {art.map((src) => (
-        <img key={src} className={styles.collageArt} src={src} alt="" loading="lazy" />
+        <ArtOr key={src} className={styles.collageArt} src={src} fallback={null} />
       ))}
     </div>
   );
