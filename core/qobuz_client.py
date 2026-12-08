@@ -918,6 +918,7 @@ class QobuzClient(DownloadSourcePlugin):
         tracks: List[Dict[str, Any]] = []
         offset = 0
         playlist_meta: Optional[Dict] = None
+        last_short = False
         while True:
             data = self._api_request('playlist/get', {
                 'playlist_id': playlist_id,
@@ -935,9 +936,16 @@ class QobuzClient(DownloadSourcePlugin):
             track_container = data.get('tracks') or {}
             items = track_container.get('items', []) or []
             if not items:
-                if offset < int(track_container.get('total', offset) or 0):
+                if offset < int(track_container.get('total', offset) or 0) and not last_short:
                     logger.warning(f"Qobuz playlist {playlist_id} ended before its track total at offset {offset}")
                     return None
+                if offset < int(track_container.get('total', offset) or 0):
+                    # a short page, then an answered empty one: the list ends
+                    # here and qobuz's total counts tracks it won't list (gone
+                    # from the catalogue). failing here kept the mirror stale
+                    # forever, without a word (#2484 review)
+                    logger.info(f"Qobuz playlist {playlist_id} lists {offset} of the {track_container.get('total')} "
+                                "tracks its total counts; the rest aren't available")
                 break
 
             for raw in items:
@@ -948,6 +956,7 @@ class QobuzClient(DownloadSourcePlugin):
 
             total = int(track_container.get('total', len(tracks)) or len(tracks))
             offset += len(items)
+            last_short = len(items) < self._PLAYLIST_PAGE_SIZE
             if offset >= total:
                 break
 
@@ -979,6 +988,7 @@ class QobuzClient(DownloadSourcePlugin):
 
         tracks: List[Dict[str, Any]] = []
         offset = 0
+        last_short = False
         while True:
             page_size = self._PLAYLIST_PAGE_SIZE if limit is None else min(self._PLAYLIST_PAGE_SIZE, limit - len(tracks))
             if page_size <= 0:
@@ -996,9 +1006,13 @@ class QobuzClient(DownloadSourcePlugin):
             container = data.get('tracks') or {}
             items = container.get('items', []) or []
             if not items:
-                if offset < int(container.get('total', offset) or 0):
+                if offset < int(container.get('total', offset) or 0) and not last_short:
                     logger.warning(f"Qobuz favorite tracks ended before their track total at offset {offset}")
                     return None
+                if offset < int(container.get('total', offset) or 0):
+                    # a short page, then an answered empty one: the end (see get_playlist)
+                    logger.info(f"Qobuz favorites list {offset} of the {container.get('total')} tracks "
+                                "their total counts; the rest aren't available")
                 break
 
             for raw in items:
@@ -1009,6 +1023,7 @@ class QobuzClient(DownloadSourcePlugin):
 
             total = int(container.get('total', len(tracks)) or len(tracks))
             offset += len(items)
+            last_short = len(items) < page_size
             if offset >= total:
                 break
             if limit is not None and len(tracks) >= limit:

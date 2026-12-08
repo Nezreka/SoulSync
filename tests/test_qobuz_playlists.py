@@ -120,6 +120,23 @@ def test_get_playlist_rejects_failed_or_incomplete_pages(
 
 
 @pytest.mark.parametrize('playlist_id', ['X', 'qobuz-favorites'])
+def test_a_short_page_then_an_answered_empty_one_is_the_end(authed_client, playlist_id):
+    """qobuz's total can count tracks it won't list. after a short page, an
+    answered empty page is the end of the list, not a failure that kept the
+    mirror stale forever (#2484 review)"""
+    def responder(endpoint, params=None):
+        if params['offset'] == 0:
+            return _refresh_page(_refresh_tracks(100), 150)
+        if params['offset'] == 100:
+            return _refresh_page(_refresh_tracks(40), 150)     # short
+        return _refresh_page([], 150)                          # answered, empty
+
+    _install_api_responder(authed_client, responder)
+    playlist = authed_client.get_playlist(playlist_id)
+    assert playlist is not None and len(playlist['tracks']) == 140
+
+
+@pytest.mark.parametrize('playlist_id', ['X', 'qobuz-favorites'])
 def test_get_playlist_accepts_successfully_empty_collection(authed_client, playlist_id):
     _install_api_responder(authed_client, lambda *a, **kw: _refresh_page([], 0))
     playlist = authed_client.get_playlist(playlist_id)
