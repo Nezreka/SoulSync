@@ -1864,10 +1864,16 @@ def _apply_metadata_reference(metadata: dict, reference: dict) -> None:
         metadata['_artists_list'] = list(ref_artists)
     if reference.get('artist_name'):
         metadata['_album_artists_list'] = [reference['artist_name']]
+    disc_number = reference.get('disc_number') or metadata['disc_number']
+    total_discs = reference.get('total_discs') or metadata.get('total_discs')
+    # the library knows a total only once every song of the edition is on it,
+    # which a partly owned album usually isn't at import time (#2474). the
+    # import's own count is the whole album's, so it only stands in on disc 1
+    # of an album with no second disc known
+    total_tracks = reference.get('track_count') or (
+        metadata.get('total_tracks') if (total_discs or 1) == 1 and (disc_number or 1) == 1 else None)
     metadata.update(track_number=reference.get('track_number') or metadata['track_number'],
-                    total_tracks=reference.get('track_count'),
-                    disc_number=reference.get('disc_number') or metadata['disc_number'],
-                    total_discs=reference.get('total_discs') or metadata.get('total_discs'))
+                    total_tracks=total_tracks, disc_number=disc_number, total_discs=total_discs)
 
 
 def _write_embedded_metadata(audio_file, metadata: dict, pp: dict, cfg, symbols):
