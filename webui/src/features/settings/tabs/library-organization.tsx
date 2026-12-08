@@ -375,7 +375,9 @@ export function MusicNaming({ store }: { store: SettingsStore }) {
   const discAnswer = previewOf(preview, 'disc_label');
   const discLine =
     disc === 'none'
-      ? 'SoulSync does not add disc folders automatically.'
+      ? // every disc shares one folder: two discs' same-named tracks would
+        // land on one file name, and the second is kept out as a duplicate
+        'No disc folders: every disc lands in the album folder, so keep $disc or $track in the file name.'
       : on && preview && 'data' in preview
         ? preview.data.disc_label_used
           ? discAnswer.path

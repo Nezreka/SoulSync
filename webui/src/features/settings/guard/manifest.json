@@ -15623,6 +15623,13 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#disc-label \"None\"": {
+      "label": "None",
+      "anchor": "disc-label",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#collab-artist-mode \"First listed artist\"": {
       "label": "First listed artist",
       "anchor": "collab-artist-mode",
