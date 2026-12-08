@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional
 
 from flask import Blueprint, jsonify
 
+from core.background_work.live_counts import CAUGHT_UP
 from core.profile_context import admin_only
 from utils.logging_config import get_logger
 
@@ -50,7 +51,7 @@ def _job_state(st: Dict[str, Any]) -> str:
     if st.get("current"):
         return "working"
     w = st.get("waiting")
-    if w and w != "all caught up":
+    if w and w != CAUGHT_UP:
         return "waiting"
     return "idle"
 

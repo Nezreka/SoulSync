@@ -115,6 +115,38 @@ describe('a new profile in the same tab', () => {
     // its own journal, and the numbers only if it's an admin (_seedNotifSys asks)
     expect(seeded).toEqual(['live restart', 'journal', 'sys']);
   });
+
+  it("takes the admin's background work off an open bell, and an admin gets it fresh", () => {
+    const run = (admin: boolean) => {
+      document.body.innerHTML =
+        '<div id="notif-panel"><div data-notif-live-host><div class="notif-live">admin job</div></div></div>';
+      const calls: string[] = [];
+      lift<() => void>(DOWNLOADS, ['_notifResetForProfile'], '_notifResetForProfile', {
+        _notifState: { panelOpen: true },
+        _notifHealth: null,
+        _notifLiveRestart: () => undefined,
+        _notifViewerIsAdmin: () => admin,
+        _seedNotifLive: () => calls.push('live'),
+        _updateNotifBadge: () => undefined,
+        _updateNotifDlBadge: () => undefined,
+        _notifSysHTML: () => '',
+        _renderNotifFeed: () => undefined,
+        _seedNotifPanelFromJournal: () => undefined,
+        _seedNotifSys: () => undefined,
+      })();
+      return {
+        html: document.querySelector('[data-notif-live-host]')!.innerHTML,
+        calls,
+      };
+    };
+    const member = run(false);
+    expect(member.html).toBe('');
+    expect(member.calls).toEqual([]);
+    const admin = run(true);
+    expect(admin.html).toBe('');
+    expect(admin.calls).toEqual(['live']);
+    document.body.innerHTML = '';
+  });
 });
 
 describe("chat's live push", () => {

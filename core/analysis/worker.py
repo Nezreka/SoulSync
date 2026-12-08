@@ -34,6 +34,7 @@ import threading
 import time
 from typing import Any, Callable, Dict, Optional
 
+from core.background_work.live_counts import CAUGHT_UP
 from utils.logging_config import get_logger
 
 logger = get_logger("analysis.worker")
@@ -364,7 +365,7 @@ class MusicAnalysisWorker:
                 r = conn.execute("SELECT bpm FROM lib2_tracks WHERE id = ?", (int(row["track_id"]),)).fetchone()
                 provider = r[0] if r else None
         if not row:
-            self.waiting = "all caught up"
+            self.waiting = CAUGHT_UP
             return False
         self.waiting = None
         self.current = {"track_id": int(row["track_id"]), "file_id": int(row["id"]), "since": time.time()}

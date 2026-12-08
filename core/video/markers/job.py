@@ -32,6 +32,7 @@ import time
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
+from core.background_work.live_counts import CAUGHT_UP
 from utils.logging_config import get_logger
 
 from . import service, store
@@ -254,7 +255,7 @@ class MarkerJob:
         if fid is None:
             if self.sweep_sidecars():
                 return True
-            self.waiting = "waiting for the night window" if urgent_only else "nothing to do"
+            self.waiting = "waiting for the night window" if urgent_only else CAUGHT_UP
             return False
         self.process(fid, ffmpeg)
         return True

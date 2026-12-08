@@ -118,6 +118,64 @@ def test_a_wedged_count_doesnt_block_the_next_one_forever():
     lc.settle()
 
 
+def test_a_long_count_isnt_stale_the_moment_it_lands():
+    """a count that took a minute is as old as when it landed, so the next
+    ask doesn't start another straight away"""
+    now = [0.0]
+    calls = []
+
+    def compute():
+        calls.append(1)
+        now[0] += 60                           # the count itself took a minute
+        return len(calls)
+    lc = LiveCounts(compute, "t", clock=lambda: now[0])
+    lc.get(max_age=45)
+    lc.settle()
+    now[0] += 1
+    assert lc.get(max_age=45) == 1
+    lc.settle()
+    assert len(calls) == 1
+
+
+def test_a_replaced_wedged_count_doesnt_clear_the_one_after_it():
+    from core.background_work import live_counts as LC
+    now = [0.0]
+    first, second, calls = threading.Event(), threading.Event(), []
+
+    def compute():
+        calls.append(1)
+        (first if len(calls) == 1 else second).wait(5)
+        return len(calls)
+    lc = LiveCounts(compute, "t", clock=lambda: now[0])
+    lc.get(max_age=45)                         # run 1 starts and hangs
+    now[0] += LC.WEDGED_SECONDS + 1
+    lc.get(max_age=45)                         # taken as wedged: run 2 starts
+    time.sleep(0.2)
+    first.set()                                # the wedged one finally ends
+    time.sleep(0.2)
+    lc.get(max_age=45)                         # run 2 still counting: no third
+    time.sleep(0.2)
+    assert len(calls) == 2
+    second.set()
+    lc.settle()
+
+
+def test_settle_is_safe_when_no_count_ever_started(monkeypatch):
+    from core.background_work import live_counts as LC
+
+    class NoThread:
+        def __init__(self, *a, **k):
+            pass
+
+        def start(self):
+            raise RuntimeError("can't start new thread")
+    lc = LiveCounts(lambda: 3, "t")
+    monkeypatch.setattr(LC.threading, "Thread", NoThread)
+    lc.get(max_age=45)
+    monkeypatch.undo()
+    lc.settle()                                # nothing to wait for, no error
+
+
 def test_a_thread_that_wont_start_doesnt_stop_later_counts(monkeypatch):
     from core.background_work import live_counts as LC
 

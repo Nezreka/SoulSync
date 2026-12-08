@@ -28,6 +28,7 @@ import threading
 import time
 from typing import Any, Dict, List, Optional
 
+from core.background_work.live_counts import CAUGHT_UP
 from utils.logging_config import get_logger
 
 from . import preview_thumbs as PT
@@ -346,7 +347,7 @@ class ThumbsJob:
             return False
         row = self.next_item()
         if row is None:
-            self.waiting = "all caught up"
+            self.waiting = CAUGHT_UP
             return False
         self.waiting = None
         name = os.path.basename(str(row["relative_path"]).replace("\\", "/")).lower()

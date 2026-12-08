@@ -167,6 +167,46 @@ describe('the background work strip', () => {
     expect(h.notifState.liveLast).toBe(LIVE);
   });
 
+  it('a frame from before a closed spell is not "not updating" when the bell opens again', () => {
+    const h = harness({ liveLast: LIVE, liveAt: Date.now() - 10 * 60 * 1000 });
+    h.seed();
+    expect(h.renders[0]).toEqual({ data: LIVE, stale: false });
+  });
+
+  it('a pause the server refused flips nothing, and a closed panel is not seeded again', async () => {
+    const run = async (answer: { ok: boolean; body?: unknown }, panelOpen: boolean) => {
+      const lead = { state: 'working' };
+      const notifState = { panelOpen, liveLast: { lanes: [{ key: 'music', lead }] } };
+      const calls: string[] = [];
+      const scope = {
+        _notifState: notifState,
+        _notifLiveRestart: () => calls.push('restart'),
+        _seedNotifLive: () => calls.push('seed'),
+        showToast: () => calls.push('toast'),
+        fetch: () => Promise.resolve({ ok: answer.ok, json: () => Promise.resolve(answer.body) }),
+      };
+      const keys = Object.keys(scope);
+      // eslint-disable-next-line @typescript-eslint/no-implied-eval
+      const control = new Function(
+        ...keys,
+        `${extractFunction('_notifLiveControl', JS)}\nreturn _notifLiveControl;`,
+      )(...keys.map((k) => scope[k as keyof typeof scope])) as (l: string, a: string) => void;
+      control('music', 'pause');
+      for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0));
+      return { state: notifState.liveLast.lanes[0]!.lead.state, calls };
+    };
+    const refused = await run({ ok: false }, true);
+    expect(refused.state).toBe('working');
+    expect(refused.calls).toEqual(['restart', 'seed', 'toast']);
+    const said_no = await run({ ok: true, body: { success: false } }, true);
+    expect(said_no.state).toBe('working');
+    const done = await run({ ok: true, body: { success: true } }, true);
+    expect(done.state).toBe('paused');
+    expect(done.calls).toEqual(['restart', 'seed']);
+    const closed = await run({ ok: true, body: { success: true } }, false);
+    expect(closed.calls).toEqual(['restart']);
+  });
+
   it('asks before the other seeds when the bell opens', () => {
     const open = extractFunction('_openNotifPanel', JS);
     expect(open.indexOf('_seedNotifLive();')).toBeGreaterThan(-1);

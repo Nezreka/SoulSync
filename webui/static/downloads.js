@@ -4943,6 +4943,7 @@ const _notifState = {
     clockTimer: null,
     liveLast: null,      // the background-work strip's last answer: the bell opens on it
     liveAt: 0,           // when that answer came (Date.now())
+    liveOpenedAt: 0,     // when the bell last opened: closed time isn't "not updating"
     liveMisses: 0,       // strip asks in a row that failed or timed out
     liveInFlight: false, // a strip ask is out: the next poll waits for it
     liveAsk: 0,          // which strip ask is the latest
@@ -5037,6 +5038,11 @@ function _notifResetForProfile() {
     _notifLiveRestart();
     _notifState.liveLast = null;
     _notifState.liveMisses = 0;
+    // and the frame on screen goes now: a member switched in on an open bell
+    // never sees the admin's background work (#2170)
+    const liveHost = document.querySelector('#notif-panel [data-notif-live-host]');
+    if (liveHost) liveHost.innerHTML = '';
+    if (_notifState.panelOpen && _notifViewerIsAdmin()) _seedNotifLive();
     try { _notifHealth = null; } catch (e) { /* not set up yet */ }
     _updateNotifBadge();
     _updateNotifDlBadge();
@@ -6304,6 +6310,7 @@ const _NOTIF_LIVE_STALE_MS = 30000;
 
 function _seedNotifLive() {
     if (!_notifViewerIsAdmin()) return;
+    _notifState.liveOpenedAt = Date.now();
     // the bell opens on what the strip last showed (or a "checking" line on
     // the first open), never on nothing, then the fresh answer replaces it
     if (_notifState.liveLast) _renderNotifLive(_notifState.liveLast, _notifLiveIsStale());
@@ -6353,8 +6360,11 @@ function _seedNotifLive() {
 
 function _notifLiveIsStale() {
     if (!_notifState.liveLast) return false;
+    // only time with the bell open counts: a frame from before a closed spell
+    // isn't "not updating" the moment the bell opens again
+    const since = Math.max(_notifState.liveAt || 0, _notifState.liveOpenedAt || 0);
     return _notifState.liveMisses >= _NOTIF_LIVE_STALE_MISSES
-        || Date.now() - (_notifState.liveAt || 0) > _NOTIF_LIVE_STALE_MS;
+        || Date.now() - since > _NOTIF_LIVE_STALE_MS;
 }
 
 // a new start for the strip: answers asked before this are dropped
@@ -6453,19 +6463,22 @@ function _notifLiveControl(lane, action) {
     // an ask out from before the click would answer with the old state and
     // flip the button back: drop it, start over once the server has it
     _notifLiveRestart();
+    const reseed = () => { if (_notifState.panelOpen) _seedNotifLive(); };
+    const refused = () => {
+        reseed();
+        if (typeof showToast === 'function') showToast("Couldn't change it", 'error');
+    };
     fetch(`/api/background-work/${lane}/${action}`, { method: 'POST' })
-        .then(r => r.json())
-        .then(() => {
+        .then(r => (r.ok ? r.json() : null))
+        .then(body => {
+            if (!body || !body.success) { refused(); return; }
             // the last frame shows the lane as it is now, until the server's next word
             const last = _notifState.liveLast;
             const l = last && (last.lanes || []).find(x => x.key === lane);
             if (l && l.lead) l.lead = { ...l.lead, state: action === 'pause' ? 'paused' : 'working' };
-            _seedNotifLive();
+            reseed();
         })
-        .catch(() => {
-            _seedNotifLive();
-            if (typeof showToast === 'function') showToast("Couldn't change it", 'error');
-        });
+        .catch(refused);
 }
 
 function _toggleNotifJobs() {
