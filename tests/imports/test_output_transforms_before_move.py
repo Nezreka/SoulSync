@@ -15,17 +15,33 @@ import core.imports.pipeline as import_pipeline
 from core.imports.file_integrity import IntegrityResult
 
 
-def _run(tmp_path, monkeypatch, source_path, *, lossy=True, delete_original=True):
+def _run(tmp_path, monkeypatch, source_path, *, lossy=True, delete_original=True,
+         config=None, existing=None, existing_tagged=False):
     library = tmp_path / "music" / "Artist" / "Album"
     moves = []
     seen_post = []
-
+    retired = []
+    if existing:
+        library.mkdir(parents=True, exist_ok=True)
+        (library / existing).write_bytes(b"the library's copy")
+    settings = {
+        "post_processing.replaygain_enabled": False,
+        "import.replace_lower_quality": False,
+        "soulseek.download_path": str(tmp_path / "downloads"),
+    }
+    settings.update(config or {})
     monkeypatch.setattr(import_pipeline, "config_manager", types.SimpleNamespace(
-        get=lambda key, default=None: {
-            "post_processing.replaygain_enabled": False,
-            "import.replace_lower_quality": False,
-            "soulseek.download_path": str(tmp_path / "downloads"),
-        }.get(key, default)))
+        get=lambda key, default=None: settings.get(key, default)))
+    monkeypatch.setattr(import_pipeline, "_replacement_length_is_safe", lambda *a, **k: True)
+
+    def retire(path, reason, context):
+        retired.append((os.path.basename(path), reason))
+        os.remove(path)
+
+    monkeypatch.setattr(import_pipeline, "_retire_replaced_library_file", retire)
+    import mutagen
+    monkeypatch.setattr(mutagen, "File", lambda path: types.SimpleNamespace(
+        tags={"a": 1, "b": 2, "c": 3, "d": 4}) if existing_tagged else None)
     monkeypatch.setattr(import_pipeline, "_resolve_context_quality_profile", lambda context: {
         "lossy_copy_enabled": lossy, "lossy_copy_codec": "mp3", "lossy_copy_bitrate": "320",
         "lossy_copy_delete_original": delete_original, "downsample_enabled": False})
@@ -79,6 +95,7 @@ def _run(tmp_path, monkeypatch, source_path, *, lossy=True, delete_original=True
     context = {"track_info": {}, "original_search_result": {"title": "Track", "album": "Album"},
                "is_album_download": False}
     import_pipeline.post_process_matched_download("ctx-1", context, str(source_path), runtime)
+    context["_retired"] = retired
     return library, moves, seen_post, context
 
 
@@ -117,3 +134,68 @@ def test_a_users_own_file_is_never_converted_before_its_import_is_certain(tmp_pa
 
     assert [(src, dst) for src, dst, _v in moves][0] == ("01 Track.flac", "01 - Track.flac")
     assert not context.get("_output_transforms_done")
+
+
+def _download(tmp_path, name="01 Track.flac", folder=("downloads", "user")):
+    source = tmp_path.joinpath(*folder) / name
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_bytes(b"lossless")
+    return source
+
+
+def test_lossy_only_never_files_an_mp3_beside_the_librarys_flac(tmp_path, monkeypatch):
+    """the library has Song.flac (tagged) and the import, made lossy-only
+    before the move, is now Song.mp3: protection judges against the flac and
+    keeps it. both used to be filed"""
+    source = _download(tmp_path)
+    library, moves, _seen, context = _run(tmp_path, monkeypatch, source,
+                                          existing="01 - Track.flac", existing_tagged=True)
+    assert moves == []
+    assert sorted(os.listdir(library)) == ["01 - Track.flac"]
+    assert context.get("_kept_existing_library_file") is True
+
+
+def test_lossy_only_replacing_the_librarys_flac_retires_it(tmp_path, monkeypatch):
+    """the library's Song.flac has no tags, so it may be replaced: the mp3
+    lands and the flac is retired (restorable), never left beside it"""
+    source = _download(tmp_path)
+    library, moves, _seen, context = _run(tmp_path, monkeypatch, source,
+                                          existing="01 - Track.flac", existing_tagged=False)
+    assert [(src, dst) for src, dst, _v in moves] == [("01 Track.mp3", "01 - Track.mp3")]
+    assert sorted(os.listdir(library)) == ["01 - Track.mp3"]
+    assert context["_retired"] == [("01 - Track.flac", "no_metadata_overwrite")]
+
+
+def test_an_import_folder_inside_downloads_is_still_the_users(tmp_path, monkeypatch):
+    """#976's unraid layout: /downloads/import. a file there is the user's,
+    so it is never converted before its import is certain"""
+    source = _download(tmp_path, folder=("downloads", "import"))
+    _library, moves, _seen, context = _run(
+        tmp_path, monkeypatch, source, config={"import.staging_path": str(tmp_path / "downloads" / "import")})
+    assert moves[0][:2] == ("01 Track.flac", "01 - Track.flac")
+    assert not context.get("_output_transforms_done")
+
+
+def test_an_import_that_keeps_the_librarys_file_leaves_no_lossy_copy_behind(tmp_path, monkeypatch):
+    """kept-lossless with a lossy copy beside it, and the library keeps its
+    own file: the lossy copy made in downloads goes too"""
+    source = _download(tmp_path)
+    library, moves, _seen, context = _run(tmp_path, monkeypatch, source, delete_original=False,
+                                          existing="01 - Track.flac", existing_tagged=True)
+    assert moves == []
+    assert context.get("_kept_existing_library_file") is True
+    assert not (source.parent / "01 Track.mp3").exists()
+
+
+def test_the_lossy_copy_gets_the_replaygain_tags_too(tmp_path, monkeypatch):
+    import core.replaygain as rg
+    written = []
+    monkeypatch.setattr(rg, "is_ffmpeg_available", lambda: True)
+    monkeypatch.setattr(rg, "analyze_track", lambda path: (-12.0, -1.0))
+    monkeypatch.setattr(rg, "get_target_lufs", lambda cm=None: -18.0)
+    monkeypatch.setattr(rg, "write_replaygain_tags", lambda path, gain, peak: written.append(
+        (os.path.basename(path), gain)))
+    source = _download(tmp_path)
+    _run(tmp_path, monkeypatch, source, delete_original=False,
+         config={"post_processing.replaygain_enabled": True})
+    assert written == [("01 - Track.flac", -6.0), ("01 - Track.mp3", -6.0)]

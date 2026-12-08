@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 from typing import Callable, Dict, List, Optional, Tuple
 
 from utils.logging_config import get_logger
@@ -140,22 +141,36 @@ def _shared_root() -> Optional[str]:
         return None
 
 
+_ROOTS_LOCK = threading.Lock()
+
+
 def _remember_root(transfer_dir: str) -> None:
     import json
+    import tempfile
     shared = _shared_root()
     if not shared:
         return
     registry = os.path.join(os.path.normpath(shared), STAGING_DIRNAME, ROOTS_NAME)
     root = os.path.normpath(transfer_dir)
-    try:
-        known = remembered_roots()
-        if root in known:
-            return
-        os.makedirs(os.path.dirname(registry), exist_ok=True)
-        with open(registry, "w", encoding="utf-8") as handle:
-            json.dump(sorted(set(known) | {root}), handle)
-    except OSError as exc:
-        logger.debug("[Staging] could not remember %s: %s", root, exc)
+    with _ROOTS_LOCK:
+        try:
+            known = remembered_roots()
+            if root in known:
+                return
+            os.makedirs(os.path.dirname(registry), exist_ok=True)
+            # written whole and renamed into place: two imports at once, or a
+            # crash mid-write, never leave a half file that forgets every root
+            fd, tmp = tempfile.mkstemp(prefix=".copy-roots.", suffix=".tmp",
+                                       dir=os.path.dirname(registry))
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    json.dump(sorted(set(known) | {root}), handle)
+                os.replace(tmp, registry)
+            finally:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+        except OSError as exc:
+            logger.debug("[Staging] could not remember %s: %s", root, exc)
 
 
 def remembered_roots() -> list:
