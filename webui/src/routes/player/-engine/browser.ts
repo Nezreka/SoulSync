@@ -19,6 +19,13 @@ import { progressPayload } from '../-lib/progress';
 import { askFourK } from '../-ui/playback/fourk-ask';
 import { deviceCaps, measuredKbps, rememberedFourK } from './auto-caps';
 import { getCachedTrackBlobUrl, getCachedTrackLoudness } from './crossfade';
+import {
+  applyEqToChain,
+  buildEqChain,
+  getActiveEqProfile,
+  subscribeEq,
+  type EqAudioChain,
+} from './eq';
 
 const STORE_PREFIX = 'ss-player:';
 const PLAYABLE_TIMEOUT_MS = 90_000;
@@ -282,11 +289,29 @@ const store = {
 interface Graph {
   ctx: AudioContext;
   level: GainNode;
+  eq: EqAudioChain;
   gain: GainNode;
   analyser: AnalyserNode;
 }
 const graphs = new WeakMap<HTMLMediaElement, Graph>();
+const activeGraphs = new Set<Graph>();
+let eqSubscribed = false;
 let sharedCtx: AudioContext | null = null;
+
+function ensureEqSubscription() {
+  if (eqSubscribed) return;
+  eqSubscribed = true;
+  subscribeEq(() => {
+    const profile = getActiveEqProfile();
+    for (const g of activeGraphs) {
+      try {
+        applyEqToChain(g.eq, g.ctx, profile, false);
+      } catch {
+        /* context closed */
+      }
+    }
+  });
+}
 
 /** levelling ramps: a change while playing glides over this time constant (s) */
 const LEVEL_RAMP = 0.12;
@@ -324,14 +349,19 @@ function graph(el: HTMLMediaElement): Graph | null {
   if (!ctx || !mayWire(ctx)) return null;
   try {
     const level = ctx.createGain();
+    const eq = buildEqChain(ctx);
+    applyEqToChain(eq, ctx, getActiveEqProfile(), true);
     const gain = ctx.createGain();
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 2048;
     analyser.smoothingTimeConstant = 0.6;
-    ctx.createMediaElementSource(el).connect(level).connect(gain).connect(ctx.destination);
+    ctx.createMediaElementSource(el).connect(level).connect(eq.input);
+    eq.output.connect(gain).connect(ctx.destination);
     gain.connect(analyser);
-    const made = { ctx, level, gain, analyser };
+    const made = { ctx, level, eq, gain, analyser };
     graphs.set(el, made);
+    activeGraphs.add(made);
+    ensureEqSubscription();
     if (ctx.state === 'suspended') void ctx.resume();
     // a context the browser held back plays nothing: start it on the next play
     el.addEventListener('play', () => {

@@ -23,9 +23,11 @@ import {
   formatMixLabel,
   useAutoMixMode,
 } from '../../-engine/automix';
+import { useEqState } from '../../-engine/eq';
 import { upcoming } from '../../-engine/queue';
 import { chapterAt, clock } from '../../-engine/timeline';
 import { LONG_FORM } from '../../-engine/types';
+import { formatAudioQualityChip } from '../../-lib/audio-quality';
 import { fullArt } from '../../-lib/images';
 import { NextIcon, PauseIcon, PlayIcon, PrevIcon, ShuffleIcon } from '../icons';
 import { PlayerLink } from '../kit';
@@ -33,6 +35,7 @@ import { SongActions } from '../music/song-actions';
 import { RetryImg } from '../retry-img';
 import { inPlayer } from '../trailer';
 import { SleepMenu, SpeedMenu, VolumeControl } from './controls';
+import { EqPanel } from './eq-panel';
 import {
   BackSecondsIcon,
   ChaptersIcon,
@@ -47,7 +50,9 @@ import {
 import { LyricsPanel } from './lyrics-panel';
 import { MarkButton, useMarks } from './marks';
 import s from './music-view.module.css';
+import { PlayOnMenu } from './play-on-menu';
 import { SeekBar } from './seek-bar';
+import { StatsOverlay } from './stats';
 import { ChannelButtons } from './tuner';
 import { useLoading } from './use-loading';
 import { getEngine, usePlayer, useVideoOpen } from './use-player';
@@ -210,6 +215,20 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
   const [tab, setTab] = useState<Tab>(
     music ? 'lyrics' : state.chapters.length ? 'chapters' : 'queue',
   );
+  const [statsOpen, setStatsOpen] = useState(false);
+  const [eqOpen, setEqOpen] = useState(false);
+  const eqState = useEqState();
+  const eqEnabled = eqState.profiles[eqState.device].enabled;
+  const qualityChip = music
+    ? formatAudioQualityChip(
+        state.source?.audio,
+        state.source?.converted,
+        state.level,
+        state.source?.mime,
+      )
+    : null;
+  const reducedMotion =
+    typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const playing = state.status === 'playing' || state.status === 'buffering';
   const resting = useScreenSaver(music && playing);
   useWakeLock(playing);
@@ -294,6 +313,7 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
           )}
         </div>
         <div className={s.topEnd}>
+          <PlayOnMenu state={state} />
           {music ? <VisualsMenu /> : null}
           <button
             type="button"
@@ -307,10 +327,29 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
         </div>
       </header>
 
+      {statsOpen ? (
+        <StatsOverlay state={state} video={null} onClose={() => setStatsOpen(false)} />
+      ) : null}
+      {eqOpen ? <EqPanel onClose={() => setEqOpen(false)} /> : null}
+
       <main className={s.stage}>
         <section className={s.now}>
           <div className={s.art} data-playing={playing ? 'true' : undefined}>
-            {art ? <RetryImg src={art} alt="" /> : <span className={s.artBlank} />}
+            {item.animatedArtwork && !reducedMotion ? (
+              <video
+                className={s.artVideo}
+                src={item.animatedArtwork}
+                poster={art ?? undefined}
+                autoPlay
+                loop
+                muted
+                playsInline
+              />
+            ) : art ? (
+              <RetryImg src={art} alt="" />
+            ) : (
+              <span className={s.artBlank} />
+            )}
           </div>
           <div className={s.meta}>
             <div className={s.titles}>
@@ -330,6 +369,19 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
                   </>
                 ) : null}
               </div>
+              {qualityChip ? (
+                <button
+                  type="button"
+                  className={s.qualityChip}
+                  data-tone={qualityChip.tone}
+                  data-quality-chip="true"
+                  title="Tap for stats for nerds"
+                  onClick={() => setStatsOpen((v) => !v)}
+                  data-nav
+                >
+                  {qualityChip.label}
+                </button>
+              ) : null}
               {loading ? <div className={s.loading}>{loading.title}</div> : null}
               {state.status === 'error' ? <div className={s.error}>{state.error}</div> : null}
             </div>
@@ -447,6 +499,19 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
             ) : null}
             <MarkButton item={item} />
             <VolumeControl volume={state.volume} muted={state.muted} />
+            {music ? (
+              <button
+                type="button"
+                className={s.eqBtn}
+                aria-pressed={eqEnabled}
+                data-active={eqEnabled ? 'true' : undefined}
+                onClick={() => setEqOpen((v) => !v)}
+                title="10-band equalizer"
+                data-nav
+              >
+                {eqEnabled ? `EQ · ${eqState.device}` : 'EQ'}
+              </button>
+            ) : null}
             {long ? <SpeedMenu rate={state.rate} /> : null}
             <SleepMenu state={state} />
           </div>

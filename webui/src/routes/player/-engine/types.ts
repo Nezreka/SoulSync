@@ -24,6 +24,8 @@ export interface PlayItem {
   subtitle?: string;
   /** square or poster art for the transport bar and lock screen */
   artwork?: string | null;
+  /** optional motion artwork video URL (Wave 4b) */
+  animatedArtwork?: string | null;
   /** a wide still for video and the full screen view */
   backdrop?: string | null;
   /** its page in the player */

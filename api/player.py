@@ -1564,6 +1564,21 @@ def music_sonic_adventure():
     return jsonify({"success": True, **out})
 
 
+@bp.route("/api/player/music/album/<int:album_id>/more", methods=["GET"])
+@device_playback
+@requires("music.access")
+def music_album_more(album_id):
+    """'More under an album': playlists featuring this album + sonically similar library albums."""
+    from core.player.album_more import album_more
+    from core.profile_context import get_current_profile_id
+    try:
+        limit = request.args.get("limit", 12, type=int) or 12
+        out = album_more(get_database(), album_id, get_current_profile_id(), limit=limit)
+    except Exception:  # noqa: BLE001
+        return _failed("album_more", "Couldn't load related albums and playlists.")
+    return jsonify({"success": True, **out})
+
+
 @bp.route("/api/player/music/request-track", methods=["POST"])
 @device_playback
 @requires("music.access")
