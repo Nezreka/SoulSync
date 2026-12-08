@@ -6607,15 +6607,34 @@ class VideoDatabase:
         finally:
             conn.close()
 
-    def prune_missing(self, table: str, server_source: str, seen_ids) -> int:
+    def prune_missing(self, table: str, server_source: str, seen_ids, *, trusted: bool = False) -> int:
+        """Delete top-level rows for a server that the scan no longer saw; the
+        count removed. See prune_missing_report."""
+        return self.prune_missing_report(table, server_source, seen_ids, trusted=trusted)["removed"]
+
+    # a removal this big is held unless the scan is trusted (#2488)
+    PRUNE_HOLD_SHARE = 0.5
+    PRUNE_HOLD_MIN_ROWS = 100
+    _HELD_KEY = "video_prune_held"
+
+    def prune_missing_report(self, table: str, server_source: str, seen_ids, *,
+                             trusted: bool = False) -> dict:
         """Delete top-level rows for a server that the scan no longer saw.
         ``table`` is internal ('movies'|'shows'); cascades clean children.
 
-        Safety (mirrors music's deep scan): if removal would wipe >50% of a
-        >100-row library, assume a partial server failure and skip it."""
+        Safety (mirrors music's deep scan): removing more than half of a
+        library over 100 rows reads as a partial server answer, unless the
+        scan is ``trusted`` (the server's own count matched what was read, no
+        title failed, not stopped: the library really did shrink, #2488).
+        A removal held back is kept for an admin to look at and confirm
+        (held_prunes / confirm_held_prune) instead of retrying forever.
+
+        Returns {table, existing, stale, removed, kept, reason}. Database
+        rows only: no file is ever touched."""
         if table not in ("movies", "shows"):
             raise ValueError(f"prune_missing: unexpected table {table!r}")
         seen = {str(s) for s in seen_ids}
+        out = {"table": table, "existing": 0, "stale": 0, "removed": 0, "kept": 0, "reason": None}
         conn = self._get_connection()
         try:
             existing = [r["server_id"] for r in conn.execute(
@@ -6630,18 +6649,130 @@ class VideoDatabase:
                      "WHERE s.server_source=? AND s.server_id=?)")
             stale = [sid for sid in stale if not (
                 str(sid).startswith("ss:") and self._owned_files_there(conn, owner, (server_source, sid)))]
-            if len(stale) > len(existing) * 0.5 and len(existing) > 100:
-                logger.warning(
-                    "Video deep scan: %d/%d %s stale (>50%%) — skipping removal (likely a "
-                    "partial server response)", len(stale), len(existing), table)
-                return 0
+            out.update(existing=len(existing), stale=len(stale))
+            big = (len(stale) > len(existing) * self.PRUNE_HOLD_SHARE
+                   and len(existing) > self.PRUNE_HOLD_MIN_ROWS)
+            if big and not trusted:
+                reason = ("%d of %d %s weren't in the server's answer, and the scan couldn't confirm "
+                          "it read the whole library" % (len(stale), len(existing), table))
+                logger.warning("Video scan: %s; keeping them until an admin confirms", reason)
+                self._hold_prune(conn, table, server_source, stale, len(existing), reason)
+                conn.commit()
+                out.update(kept=len(stale), reason=reason)
+                return out
+            if big:
+                logger.info("Video scan: removing %d/%d %s, allowed because the scan is trusted "
+                            "(the server's count matched what was read)", len(stale), len(existing), table)
             for sid in stale:
                 conn.execute(f"DELETE FROM {table} WHERE server_source=? AND server_id=?",
                              (server_source, sid))
+            if stale:
+                self._sweep_overlay_ledger(conn)
+            # a scan that settled this library leaves nothing waiting on it
+            self._hold_prune(conn, table, server_source, [], len(existing), None)
             conn.commit()
-            return len(stale)
+            out["removed"] = len(stale)
+            return out
         finally:
             conn.close()
+
+    def _held(self, conn) -> dict:
+        row = conn.execute("SELECT value FROM video_settings WHERE key=?", (self._HELD_KEY,)).fetchone()
+        try:
+            held = json.loads(row[0]) if row and row[0] else {}
+        except (TypeError, ValueError):
+            held = {}
+        return held if isinstance(held, dict) else {}
+
+    def _hold_prune(self, conn, table, server_source, stale, existing, reason) -> None:
+        held = self._held(conn)
+        key = "%s:%s" % (table, server_source)
+        if stale:
+            held[key] = {"table": table, "server_source": server_source, "ids": [str(s) for s in stale],
+                         "existing": int(existing), "reason": reason,
+                         "at": datetime.now(timezone.utc).isoformat()}
+        elif key in held:
+            held.pop(key)
+        else:
+            return
+        conn.execute("INSERT INTO video_settings(key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) "
+                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP",
+                     (self._HELD_KEY, json.dumps(held)))
+
+    def held_prunes(self, preview: int = 25) -> list:
+        """Removals a scan held back (#2488): per library, how many, why, when,
+        and the first titles, for an admin to look over before confirming."""
+        conn = self._get_connection()
+        try:
+            out = []
+            for key, hold in sorted(self._held(conn).items()):
+                table, server = hold.get("table"), hold.get("server_source")
+                if table not in ("movies", "shows"):
+                    continue
+                ids = list(hold.get("ids") or [])
+                present = []
+                for i in range(0, len(ids), 500):
+                    chunk = ids[i:i + 500]
+                    present += [dict(r) for r in conn.execute(
+                        f"SELECT id, title, year, server_id FROM {table} WHERE server_source=? "
+                        f"AND server_id IN ({','.join('?' * len(chunk))})", (server, *chunk))]
+                present.sort(key=lambda r: str(r.get("title") or "").lower())
+                out.append({"key": key, "table": table, "server_source": server, "count": len(present),
+                            "existing": hold.get("existing"), "reason": hold.get("reason"),
+                            "at": hold.get("at"),
+                            "titles": [{"title": r["title"], "year": r["year"]} for r in present[:preview]]})
+            return [h for h in out if h["count"]]
+        finally:
+            conn.close()
+
+    def confirm_held_prune(self, table: str, server_source: str) -> int:
+        """An admin's go-ahead for a held removal: the titles it held that are
+        still there go (a title soulsync placed with its file still on disk
+        stays, as in a scan). Database rows only; the files are never touched."""
+        if table not in ("movies", "shows"):
+            raise ValueError("unknown library")
+        conn = self._get_connection()
+        try:
+            held = self._held(conn)
+            hold = held.get("%s:%s" % (table, server_source)) or {}
+            owner = ("movie_id IN (SELECT id FROM movies WHERE server_source=? AND server_id=?)"
+                     if table == "movies" else
+                     "episode_id IN (SELECT e.id FROM episodes e JOIN shows s ON s.id=e.show_id "
+                     "WHERE s.server_source=? AND s.server_id=?)")
+            removed = 0
+            for sid in hold.get("ids") or []:
+                if str(sid).startswith("ss:") and self._owned_files_there(conn, owner, (server_source, sid)):
+                    continue
+                removed += conn.execute(f"DELETE FROM {table} WHERE server_source=? AND server_id=?",
+                                        (server_source, sid)).rowcount
+            if removed:
+                self._sweep_overlay_ledger(conn)
+            self._hold_prune(conn, table, server_source, [], 0, None)
+            conn.commit()
+            logger.info("Video library: an admin confirmed removing %d %s no longer on %s",
+                        removed, table, server_source)
+            return removed
+        finally:
+            conn.close()
+
+    def dismiss_held_prune(self, table: str, server_source: str) -> None:
+        """Keep the titles a scan held back, and stop asking (until a scan
+        finds them missing again)."""
+        conn = self._get_connection()
+        try:
+            self._hold_prune(conn, table, server_source, [], 0, None)
+            conn.commit()
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _sweep_overlay_ledger(conn) -> None:
+        """the overlay ledger keeps no foreign key: rows for titles, seasons or
+        episodes that are gone are dropped with them (#2488)"""
+        for kind, table in (("movie", "movies"), ("show", "shows"),
+                            ("season", "seasons"), ("episode", "episodes")):
+            conn.execute(f"DELETE FROM overlay_apply WHERE kind=? AND item_id NOT IN (SELECT id FROM {table})",
+                         (kind,))
 
     # ── what soulsync itself put in the library (core/video/owned_ids.py) ────
     @staticmethod

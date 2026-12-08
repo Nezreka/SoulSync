@@ -19,6 +19,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { DownloadGlyph } from '@/components/primitives';
 
 import type {
+  HeldRemoval,
   RenamePreview,
   VideoBackupList,
   VideoLibraryStats,
@@ -32,13 +33,16 @@ import {
   applyRenames,
   backupSizeLabel,
   cancelVideoRestore,
+  confirmHeldRemoval,
   createVideoBackup,
+  fetchHeldRemovals,
   fetchRenamePreviewStatus,
   fetchServerScanStatus,
   fetchVideoBackups,
   fetchVideoLibraryStats,
   fetchVideoScanStatus,
   formatLibrarySize,
+  keepHeldRemoval,
   mediaTargetLabel,
   requestServerScan,
   scanCountsLabel,
@@ -48,6 +52,7 @@ import {
   stopVideoScan,
   videoBackupDownloadUrl,
 } from '../-video-tools.api';
+import heldCss from './held-removals.module.css';
 import { ToolCard, ToolProgress } from './tool-card';
 
 function toast(message: string, type = 'info') {
@@ -103,9 +108,98 @@ export function videoScanProgressText(status: VideoScanStatus | null): {
   }
   return {
     phase: 'Complete',
-    details: scanCountsLabel(status) + (status.removed ? `, ${status.removed} removed` : ''),
+    details:
+      scanCountsLabel(status) +
+      (status.removed ? `, ${status.removed} removed` : '') +
+      (status.kept ? `, ${status.kept} kept for you to review` : ''),
     percent: 100,
   };
+}
+
+/** "246 movies are gone from Plex", said the way a title count reads */
+export function heldRemovalText(hold: HeldRemoval): string {
+  const noun =
+    hold.table === 'shows'
+      ? hold.count === 1
+        ? 'show'
+        : 'shows'
+      : hold.count === 1
+        ? 'movie'
+        : 'movies';
+  const server = hold.server_source.charAt(0).toUpperCase() + hold.server_source.slice(1);
+  return `${hold.count.toLocaleString()} ${noun} weren't in ${server}'s answer and were kept`;
+}
+
+/**
+ * #2488: a deep scan that couldn't confirm it read the whole library keeps
+ * the titles that look removed instead of deleting most of a library on a
+ * partial answer. Here an admin sees them and says remove or keep. Only the
+ * SoulSync library rows go; no file is touched.
+ */
+export function HeldRemovals({ refreshToken }: { refreshToken: number }) {
+  const [held, setHeld] = useState<HeldRemoval[]>([]);
+  const [busy, setBusy] = useState('');
+  const load = useCallback(() => {
+    void fetchHeldRemovals()
+      .then(setHeld)
+      .catch(() => setHeld([]));
+  }, []);
+  useEffect(load, [load, refreshToken]);
+  if (!held.length) return null;
+
+  const remove = async (hold: HeldRemoval) => {
+    const shown = hold.titles.map((t) => (t.year ? `${t.title} (${t.year})` : t.title));
+    const more = hold.count - shown.length;
+    const confirmed = await window.showConfirmDialog?.({
+      title: `Remove ${hold.count.toLocaleString()} ${hold.table === 'shows' ? 'shows' : 'movies'}?`,
+      message:
+        `They're no longer on ${hold.server_source}: ${shown.join(', ')}` +
+        (more > 0 ? ` and ${more.toLocaleString()} more` : '') +
+        '. Only the SoulSync library rows go; no file is deleted.',
+      confirmText: 'Remove from SoulSync',
+      destructive: true,
+    });
+    if (!confirmed) return;
+    setBusy(hold.key);
+    try {
+      const got = await confirmHeldRemoval(hold);
+      toast(`Removed ${(got.removed ?? 0).toLocaleString()} from the library`, 'success');
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not remove them', 'error');
+    } finally {
+      setBusy('');
+      load();
+    }
+  };
+  const keep = async (hold: HeldRemoval) => {
+    setBusy(hold.key);
+    try {
+      await keepHeldRemoval(hold);
+    } finally {
+      setBusy('');
+      load();
+    }
+  };
+
+  return (
+    <div className={heldCss.list} role="status">
+      {held.map((hold) => (
+        <div key={hold.key} className={heldCss.hold}>
+          <p>
+            <strong>{heldRemovalText(hold)}.</strong> {hold.reason ? `${hold.reason}.` : ''}
+          </p>
+          <div className={heldCss.actions}>
+            <button type="button" disabled={busy === hold.key} onClick={() => void remove(hold)}>
+              Review and remove
+            </button>
+            <button type="button" disabled={busy === hold.key} onClick={() => void keep(hold)}>
+              Keep them
+            </button>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 export function VideoLibraryScanCard() {
@@ -222,14 +316,17 @@ export function VideoLibraryScanCard() {
         </>
       }
       progress={
-        <ToolProgress
-          phase={cancelling ? 'Cancelling…' : progress.phase}
-          details={progress.details}
-          percent={progress.percent}
-          phaseId="video-scan-phase"
-          barId="video-scan-bar"
-          detailsId="video-scan-detail"
-        />
+        <>
+          <ToolProgress
+            phase={cancelling ? 'Cancelling…' : progress.phase}
+            details={progress.details}
+            percent={progress.percent}
+            phaseId="video-scan-phase"
+            barId="video-scan-bar"
+            detailsId="video-scan-detail"
+          />
+          <HeldRemovals refreshToken={statsToken} />
+        </>
       }
     />
   );

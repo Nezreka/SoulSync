@@ -1,0 +1,31 @@
+/* #2488: titles a video scan kept instead of removing, waiting for an admin */
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.hold {
+  padding: 12px 14px;
+  border: 1px solid var(--line-a12);
+  border-radius: var(--radius-md);
+  background: var(--elev-a04);
+}
+
+.hold p {
+  margin: 0 0 10px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+.hold strong {
+  color: var(--text-1);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
