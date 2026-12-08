@@ -308,6 +308,12 @@ def kids_fixture(tmp_path):
         "tvma_ep": f"KGRD_TVMA_EP_{tok}",
     }
 
+    # the analysis tables first, on their own connection: created inside the
+    # seeding transaction below, a fresh db's CREATE waited on that transaction's
+    # own write lock (database is locked on CI, where the tables don't exist yet)
+    from core.analysis.music_analysis import ensure_tables
+    ensure_tables(db)
+
     with db._get_connection() as conn:
         t_start = seed_track(conn, f"KGRD_CLN_A1_{tok}", f"KGRD_CLN_ALB1_{tok}",
                              f"KGRD_CLN_START_{tok}", path=str(f_start), explicit=0)
@@ -339,8 +345,6 @@ def kids_fixture(tmp_path):
 
         # Seed sonic embeddings: place t_exp closest to t_start AND right at the
         # midpoint between t_start and t_end so unfiltered similar/adventure MUST pick it.
-        from core.analysis.music_analysis import ensure_tables
-        ensure_tables(db)
         vecs = {
             t_start: _make_vec([1.0, 0.0, 0.0, 0.0]),
             t_exp: _make_vec([0.75, 0.66, 0.0, 0.0]),       # closest to t_start and exact midpoint
