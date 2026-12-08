@@ -46,18 +46,22 @@ def start_download(username: str, filename: str, size_bytes: int = 0) -> dict:
         return {"ok": False, "error": str(e)}
 
 
-def list_downloads() -> list:
-    """Current slskd downloads, flattened to one dict per file."""
+def list_downloads():
+    """Current slskd downloads, flattened to one dict per file. None when
+    slskd couldn't be read (a timeout, an error answer), [] only when it
+    really has none: with lots of transfers slskd answers slowly, and reading
+    a failed read as "nothing is downloading" left every row on Connecting
+    and then failed it as disappeared (#2500)."""
     base, headers = _conn()
     if not base:
         return []
     try:
-        r = requests.get(base + "/api/v0/transfers/downloads", headers=headers, timeout=15)
+        r = requests.get(base + "/api/v0/transfers/downloads", headers=headers, timeout=30)
         if not r.ok:
-            return []
+            return None
         data = r.json()
-    except Exception:   # noqa: BLE001, S110 - transient slskd error → no downloads this tick
-        return []
+    except Exception:   # noqa: BLE001 - unreadable this tick, not empty
+        return None
     return flatten_downloads(data)
 
 
@@ -106,7 +110,7 @@ def cancel_download(username: str, filename: str) -> dict:
     if not base:
         return {"ok": False, "error": "slskd isn't configured"}
     tid = None
-    for t in list_downloads():
+    for t in list_downloads() or []:
         if t.get("username") == username and t.get("filename") == filename:
             tid = t.get("id")
             break
