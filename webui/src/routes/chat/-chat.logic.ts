@@ -359,6 +359,17 @@ export function mentionQuery(
   return { query: m[2]!, start: caret - m[2]!.length - 1 };
 }
 
+/** the :shortcode being typed at the caret (chat.js: a word that starts with a colon), or null */
+export function shortcodeQuery(
+  value: string,
+  caret: number,
+): { query: string; start: number } | null {
+  const before = value.slice(0, caret);
+  const m = /(^|\s):([a-z0-9_+-]{1,25})$/i.exec(before);
+  if (!m) return null;
+  return { query: m[2]!, start: caret - m[2]!.length - 1 };
+}
+
 export function mentionMatches(
   users: readonly string[],
   query: string,

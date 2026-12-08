@@ -216,6 +216,27 @@ describe('composer tools', () => {
     expect(b.value).toContain(':a_fire: ');
   });
 
+  it(':shortcode suggests emoji; Enter puts in the glyph, an animated one goes in as its code', async () => {
+    renderChat();
+    const b = await box();
+    fireEvent.change(b, { target: { value: 'so :fi', selectionStart: 6 } });
+    const list = await screen.findByRole('listbox', { name: 'Emoji' });
+    const opts = within(list).getAllByRole('option');
+    expect(opts.map((o) => o.textContent?.trim())).toEqual(['🔥 :fire:', ':a_fire:']);
+    // the animated one shows its picture
+    expect(opts[1]!.querySelector('img')?.getAttribute('alt')).toBe('🔥');
+    fireEvent.keyDown(b, { key: 'Enter' });
+    expect(b.value).toBe('so 🔥 ');
+    fireEvent.change(b, { target: { value: ':fi', selectionStart: 3 } });
+    await screen.findByRole('listbox', { name: 'Emoji' });
+    fireEvent.keyDown(b, { key: 'ArrowDown' });
+    fireEvent.keyDown(b, { key: 'Tab' });
+    expect(b.value).toBe(':a_fire: ');
+    // a time is not a shortcode
+    fireEvent.change(b, { target: { value: 'at 10:30', selectionStart: 8 } });
+    expect(screen.queryByRole('listbox', { name: 'Emoji' })).toBeNull();
+  });
+
   it('a GIF goes out as its link, without the reply being written', async () => {
     // SoulSync format: plain text would drop a reply anyway and prove nothing
     localStorage.setItem('chat_ss_only', '1');

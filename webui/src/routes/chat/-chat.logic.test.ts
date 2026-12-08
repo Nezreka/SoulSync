@@ -13,6 +13,7 @@ import {
   groupMessages,
   mentionMatches,
   mentionQuery,
+  shortcodeQuery,
   mentionsMe,
   mergeMessages,
   msgChannel,
@@ -308,6 +309,15 @@ describe('mentions and text', () => {
 
   it('does not link javascript: or other schemes', () => {
     expect(splitText('javascript:alert(1)', '').every((p) => p.kind === 'text')).toBe(true);
+  });
+
+  it('finds the :shortcode being typed, only at a word start', () => {
+    expect(shortcodeQuery('so :fi', 6)).toEqual({ query: 'fi', start: 3 });
+    expect(shortcodeQuery(':party', 6)).toEqual({ query: 'party', start: 0 });
+    // a time or a url isn't a shortcode
+    expect(shortcodeQuery('at 10:30', 8)).toBeNull();
+    expect(shortcodeQuery('https://x', 9)).toBeNull();
+    expect(shortcodeQuery('so :', 4)).toBeNull();
   });
 
   it('finds the @name being typed at the caret', () => {

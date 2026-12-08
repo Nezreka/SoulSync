@@ -9,11 +9,13 @@ import {
 
 import type { ChatMediaApi, ChatUploaded } from '../-chat.api';
 
-import { mentionMatches, mentionQuery } from '../-chat.logic';
+import { mentionMatches, mentionQuery, shortcodeQuery } from '../-chat.logic';
 import styles from './chat-page.module.css';
 import { PollComposer } from './chat-poll';
 import {
   AttachPanel,
+  emojiData,
+  emojiInsert,
   EmojiPicker,
   FormatToolbar,
   GifPicker,
@@ -58,6 +60,28 @@ export interface ChatComposerProps {
   mediaApi?: ChatMediaApi;
 }
 
+/** one emoji suggestion: its look, then its :shortcode: */
+function EmojiSuggestion({ name }: { name: string }) {
+  const data = emojiData();
+  const anim = data?.animated[name];
+  return (
+    <>
+      {anim ? (
+        <img
+          className="chat-anim-preview"
+          src={data!.staticUrl(name)}
+          alt={anim.u}
+          width={20}
+          height={20}
+        />
+      ) : (
+        <span aria-hidden="true">{data?.map[name] ?? '✨'}</span>
+      )}{' '}
+      :{name}:
+    </>
+  );
+}
+
 /** a draft per view, so switching channels or DMs never loses half a message */
 const drafts = new Map<string, string>();
 /** put words in a view's draft before opening it (a ready-made reply) */
@@ -71,7 +95,13 @@ export const ChatComposer = forwardRef<
 >(function ChatComposer(p, ref) {
   const input = useRef<HTMLTextAreaElement>(null);
   const [value, setValue] = useState(() => drafts.get(p.draftKey) ?? '');
-  const [pop, setPop] = useState<{ start: number; names: string[]; at: number } | null>(null);
+  // one suggestion list: @names, or :shortcode: emoji (same keys, same look)
+  const [pop, setPop] = useState<{
+    kind: 'mention' | 'emoji';
+    start: number;
+    names: string[];
+    at: number;
+  } | null>(null);
   const [panel, setPanel] = useState<'emoji' | 'gif' | 'attach' | 'poll' | null>(null);
   const [upload, setUpload] = useState<File | null>(null);
 
@@ -130,20 +160,34 @@ export const ChatComposer = forwardRef<
 
   const updatePop = (v: string, caret: number) => {
     const mq = mentionQuery(v, caret);
-    if (!mq) {
-      setPop(null);
+    if (mq) {
+      const names = mentionMatches(p.users, mq.query, p.selfName);
+      setPop(names.length ? { kind: 'mention', start: mq.start, names, at: 0 } : null);
       return;
     }
-    const names = mentionMatches(p.users, mq.query, p.selfName);
-    setPop(names.length ? { start: mq.start, names, at: 0 } : null);
+    const sq = shortcodeQuery(v, caret);
+    const data = sq ? emojiData() : null;
+    if (sq && data) {
+      const names = data.search(sq.query).slice(0, 8);
+      setPop(names.length ? { kind: 'emoji', start: sq.start, names, at: 0 } : null);
+      return;
+    }
+    setPop(null);
   };
 
   const pick = (name: string) => {
     const el = input.current;
     if (!el || !pop) return;
     const caret = el.selectionStart ?? value.length;
-    const next = `${value.slice(0, pop.start)}@${name} ${value.slice(caret)}`;
-    const pos = pop.start + name.length + 2;
+    let insert = `@${name} `;
+    if (pop.kind === 'emoji') {
+      const data = emojiData();
+      const text = data ? emojiInsert(data, name) : `:${name}: `;
+      insert = text.endsWith(' ') ? text : `${text} `;
+      data?.pushRecent(text);
+    }
+    const next = `${value.slice(0, pop.start)}${insert}${value.slice(caret)}`;
+    const pos = pop.start + insert.length;
     setValue(next);
     setPop(null);
     requestAnimationFrame(() => {
@@ -281,7 +325,11 @@ export const ChatComposer = forwardRef<
       ) : null}
       <div className={`chat-composer-panel ${styles.composerWrap}`}>
         {pop ? (
-          <div className={styles.mentionPop} role="listbox" aria-label="Mention someone">
+          <div
+            className={styles.mentionPop}
+            role="listbox"
+            aria-label={pop.kind === 'emoji' ? 'Emoji' : 'Mention someone'}
+          >
             {pop.names.map((n, i) => (
               <button
                 key={n}
@@ -294,7 +342,7 @@ export const ChatComposer = forwardRef<
                   pick(n);
                 }}
               >
-                @{n}
+                {pop.kind === 'emoji' ? <EmojiSuggestion name={n} /> : `@${n}`}
               </button>
             ))}
           </div>
