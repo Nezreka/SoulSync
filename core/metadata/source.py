@@ -150,9 +150,14 @@ SOURCE_TAG_CONFIG = {
     "MUSICBRAINZ_RELEASEGROUPID": "musicbrainz.tags.release_group_id",
     "MUSICBRAINZ_ALBUMARTISTID": "musicbrainz.tags.album_artist_id",
     "MUSICBRAINZ_RELEASETRACKID": "musicbrainz.tags.release_track_id",
+    "MUSICBRAINZ_WORKID": "musicbrainz.tags.work_id",
+    "MUSICBRAINZ_LABELID": "musicbrainz.tags.label_id",
+    "ACOUSTID_ID": "acoustid.tags.id",
     "RELEASETYPE": "musicbrainz.tags.release_type",
     "ORIGINALDATE": "musicbrainz.tags.original_date",
     "ORIGINALYEAR": "musicbrainz.tags.original_date",
+    "ORIGINALALBUM": "musicbrainz.tags.original_album",
+    "DISCSUBTITLE": "musicbrainz.tags.disc_subtitle",
     "DATE": "musicbrainz.tags.release_date",
     "LABEL": "musicbrainz.tags.label",
     "ARTISTSORT": "musicbrainz.tags.artist_sort",
@@ -168,6 +173,7 @@ SOURCE_TAG_CONFIG = {
     "ASIN": "musicbrainz.tags.asin",
     "DEEZER_TRACK_ID": "deezer.tags.track_id",
     "DEEZER_ARTIST_ID": "deezer.tags.artist_id",
+    "DEEZER_ALBUM_ID": "deezer.tags.album_id",
     "JIOSAAVN_TRACK_ID": "jiosaavn.tags.track_id",
     "JIOSAAVN_ARTIST_ID": "jiosaavn.tags.artist_id",
     "JIOSAAVN_ALBUM_ID": "jiosaavn.tags.album_id",
@@ -193,10 +199,15 @@ ID3_TAG_MAP = {
     "MUSICBRAINZ_RELEASEGROUPID": ("TXXX", "MusicBrainz Release Group Id"),
     "MUSICBRAINZ_ALBUMARTISTID": ("TXXX", "MusicBrainz Album Artist Id"),
     "MUSICBRAINZ_RELEASETRACKID": ("TXXX", "MusicBrainz Release Track Id"),
+    "MUSICBRAINZ_WORKID": ("TXXX", "MusicBrainz Work Id"),
+    "MUSICBRAINZ_LABELID": ("TXXX", "MusicBrainz Label Id"),
+    "ACOUSTID_ID": ("TXXX", "Acoustid Id"),
     "RELEASETYPE": ("TXXX", "MusicBrainz Album Type"),
     "RELEASESTATUS": ("TXXX", "MusicBrainz Album Status"),
     "RELEASECOUNTRY": ("TXXX", "MusicBrainz Album Release Country"),
     "ORIGINALDATE": ("TDOR", None),
+    "ORIGINALALBUM": ("TOAL", None),
+    "DISCSUBTITLE": ("TSST", None),
     "MEDIA": ("TMED", None),
     "ARTISTS": ("TXXX", "Artists"),
     "ORIGINALYEAR": ("TXXX", "originalyear"),
@@ -220,6 +231,9 @@ MP4_TAG_MAP = {
     "MUSICBRAINZ_RELEASEGROUPID": "MusicBrainz Release Group Id",
     "MUSICBRAINZ_ALBUMARTISTID": "MusicBrainz Album Artist Id",
     "MUSICBRAINZ_RELEASETRACKID": "MusicBrainz Release Track Id",
+    "MUSICBRAINZ_WORKID": "MusicBrainz Work Id",
+    "MUSICBRAINZ_LABELID": "MusicBrainz Label Id",
+    "ACOUSTID_ID": "Acoustid Id",
     "RELEASETYPE": "MusicBrainz Album Type",
     "RELEASESTATUS": "MusicBrainz Album Status",
     "RELEASECOUNTRY": "MusicBrainz Album Release Country",
@@ -512,6 +526,44 @@ def _process_musicbrainz_source(pp: dict, metadata: dict, cfg, runtime, track_ti
     if artist_result and artist_result.get("mbid"):
         pp["artist_mbid"] = artist_result["mbid"]
         pp["id_tags"]["MUSICBRAINZ_ARTIST_ID"] = pp["artist_mbid"]
+    # Phase 10: when preferred_script is english or romanised, resolve MusicBrainz
+    # artist aliases (with locale + primary) and apply the preferred script name
+    # before on_resolved writes core tags.
+    if pp.get("artist_mbid") and hasattr(mb_service, "resolve_artist_aliases_detailed"):
+        try:
+            from core.metadata.script_preference import (
+                get_preferred_script,
+                normalize_script_preference,
+                select_preferred_name,
+            )
+            raw_pref = cfg.get("metadata_enhancement.preferred_script", None) if cfg else None
+            pref_script = (
+                normalize_script_preference(raw_pref)
+                if raw_pref is not None
+                else get_preferred_script()
+            )
+            if pref_script in ("english", "romanised"):
+                detailed_aliases = mb_service.resolve_artist_aliases_detailed(pp["artist_mbid"])
+                if detailed_aliases:
+                    cur_artist = metadata.get("artist") or track_artist_name
+                    chosen = select_preferred_name(
+                        cur_artist, aliases=detailed_aliases, preference=pref_script
+                    )
+                    if chosen and chosen != cur_artist:
+                        metadata["artist"] = chosen
+                        if metadata.get("_artists_list"):
+                            metadata["_artists_list"] = [
+                                chosen if a == cur_artist else a for a in metadata["_artists_list"]
+                            ]
+                        if metadata.get("album_artist") == cur_artist:
+                            metadata["album_artist"] = chosen
+                        if metadata.get("_album_artists_list"):
+                            metadata["_album_artists_list"] = [
+                                chosen if a == cur_artist else a
+                                for a in metadata["_album_artists_list"]
+                            ]
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Preferred script alias resolution skipped: %s", exc)
     # §2.4 gating: when MusicBrainz's own artist lookup came back
     # empty, pp["artist_mbid"] can only have been seeded by the
     # depot consult (a promoted artist MBID) — and it GATES the

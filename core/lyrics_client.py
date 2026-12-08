@@ -558,17 +558,22 @@ class LyricsClient:
                 logger.debug(f"No usable lyrics content for: {artist_name} - {track_name}")
                 return False, None
 
+            from core.metadata.common import get_config_manager
+            from core.metadata.lyrics_tags import write_lrc_sidecar
+            write_sidecar = get_config_manager().get("metadata_enhancement.lyrics_write_sidecar", True) is not False
+
             if synced:
-                # Synced lyrics have timestamps → valid .lrc format
-                with open(lrc_path, 'w', encoding='utf-8') as f:
-                    f.write(synced)
-                # Embed synced lyrics in audio tags
-                self._embed_lyrics(audio_file_path, synced)
+                # Synced lyrics have timestamps -> atomic .lrc sidecar when enabled
+                if write_sidecar:
+                    write_lrc_sidecar(audio_file_path, synced)
+                # Embed both plain (if given) and synced lyrics in audio tags
+                self._embed_lyrics(audio_file_path, synced, plain_text=plain)
                 logger.info(f"Created synced LRC + embedded: {os.path.basename(lrc_path)}")
             else:
-                # Plain lyrics only → write as .txt (not .lrc, which requires timestamps)
-                with open(txt_path, 'w', encoding='utf-8') as f:
-                    f.write(plain)
+                # Plain lyrics only -> write as .txt (not .lrc, which requires timestamps)
+                if write_sidecar:
+                    with open(txt_path, 'w', encoding='utf-8') as f:
+                        f.write(plain)
                 # Still embed plain lyrics in audio tags (players can display unsynced lyrics)
                 self._embed_lyrics(audio_file_path, plain)
                 logger.info(f"Created plain lyrics .txt + embedded: {os.path.basename(txt_path)}")
@@ -582,40 +587,33 @@ class LyricsClient:
             return False, 'Lyrics fetch/write failed — see app log for details'
 
 
-    def _embed_lyrics(self, audio_file_path: str, lyrics_text: str):
-        """Embed lyrics directly into audio file tags."""
+    def _embed_lyrics(self, audio_file_path: str, lyrics_text: str, *, plain_text: str = None):
+        """Embed lyrics directly into audio file tags using the shared atomic codec."""
         try:
-            from mutagen import File as MutagenFile
-            from mutagen.flac import FLAC
-            from mutagen.oggvorbis import OggVorbis
-            from mutagen.mp4 import MP4
-            from mutagen.id3 import ID3, USLT
-
-            audio = MutagenFile(audio_file_path)
-            if audio is None:
-                return False
-
-            if audio.tags is None:
-                return False  # Don't create tags just for lyrics
-
-            if isinstance(audio.tags, ID3):
-                audio.tags.delall('USLT')
-                audio.tags.add(USLT(encoding=3, lang='eng', desc='', text=lyrics_text))
-                audio.save(v1=0, v2_version=4)
-            elif isinstance(audio, (FLAC, OggVorbis)) or type(audio).__name__ == 'OggOpus':
-                audio['lyrics'] = [lyrics_text]
-                if isinstance(audio, FLAC):
-                    audio.save(deleteid3=True)
-                else:
-                    audio.save()
-            elif isinstance(audio, MP4):
-                audio['\xa9lyr'] = [lyrics_text]
-                audio.save()
+            from core.metadata.common import get_config_manager
+            from core.metadata.lyrics_tags import is_synced_lrc, write_lyrics_to_file
+            synced_in_mp4 = bool(get_config_manager().get("metadata_enhancement.lyrics_synced_in_mp4", False))
+            if is_synced_lrc(lyrics_text):
+                res = write_lyrics_to_file(
+                    audio_file_path,
+                    plain=plain_text,
+                    synced=lyrics_text,
+                    embed=True,
+                    write_sidecar=False,
+                    synced_in_mp4=synced_in_mp4,
+                )
             else:
-                return False
-
-            logger.debug(f"Embedded lyrics in: {os.path.basename(audio_file_path)}")
-            return True
+                res = write_lyrics_to_file(
+                    audio_file_path,
+                    plain=lyrics_text,
+                    embed=True,
+                    write_sidecar=False,
+                    synced_in_mp4=synced_in_mp4,
+                )
+            if res.get("success"):
+                logger.debug(f"Embedded lyrics in: {os.path.basename(audio_file_path)}")
+                return True
+            return False
         except Exception as e:
             logger.warning(f"Could not embed lyrics in {os.path.basename(audio_file_path)}: {e}")
             return False

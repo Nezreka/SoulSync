@@ -1015,10 +1015,21 @@ class ConfigManager:
                 # more words over a band, about the song's length on a cpu (#2448)
                 "whisper_lyrics_separate": False,
                 "post_process_order": ["musicbrainz", "deezer", "audiodb", "tidal", "qobuz", "lastfm", "genius"],
-                # Ordered preferred cover-art sources (empty = use the
-                # download's own art, i.e. today's behavior). Resolved + walked
-                # with fallback by core/metadata/art_sources.py.
-                "album_art_order": [],
+                # Ordered preferred cover-art sources (fresh-install default uses
+                # free high-res sources: Apple/iTunes, Deezer, CAA, TheAudioDB).
+                # Resolved + walked with fallback by core/metadata/art_sources.py.
+                "album_art_order": ["itunes", "deezer", "caa", "audiodb"],
+                # Maximum pixel dimension for embedded cover art (folder cover.jpg
+                # keeps full resolution). 0 disables downscaling.
+                "embed_art_max_size": 1400,
+                # Preferred script/language for artist, album, and track names:
+                # "original", "english", or "romanised".
+                "preferred_script": "original",
+                # Composer-first sort tags for classical releases.
+                "classical_composer_first_sort": True,
+                # Retention for music tag undo history (batches and cover blobs).
+                "tag_history_max_batches": 20,
+                "tag_history_max_age_days": 30,
                 # Minimum cover-art resolution (shortest side, px). A preferred
                 # source whose art is smaller is skipped so the next source is
                 # tried — stops a low-res Cover Art Archive upload from winning.

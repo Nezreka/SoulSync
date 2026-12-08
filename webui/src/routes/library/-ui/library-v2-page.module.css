@@ -9129,3 +9129,38 @@ textarea.searchInput {
     opacity: 1;
   }
 }
+
+.fileTagChipInline {
+  margin-left: 6px;
+}
+
+.fileTagLockBtn {
+  margin-left: 6px;
+  padding: 1px 6px;
+  font-size: 0.75em;
+}
+
+.overrideWriteOptions {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line-a10);
+  background: var(--elev-a03, rgba(255, 255, 255, 0.03));
+  font-size: 12.5px;
+}
+
+.overrideWriteCheck {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.overrideWriteHint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--fg-a60, rgba(255, 255, 255, 0.6));
+}

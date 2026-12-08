@@ -641,6 +641,13 @@ export interface LibraryV2ManualSkip {
 /** Live embedded tags read straight from the file via mutagen (§18.1),
  *  backing the Track Detail modal's Tags + Lyrics tabs. `tags` is a flat
  *  lowercase-key → string map (matches `core.library.file_tags`). */
+export interface LibraryV2TagProvenance {
+  value: string;
+  sources: string[];
+  confidence: number;
+  summary?: string;
+}
+
 export interface LibraryV2FileTags {
   available: boolean;
   reason?: string;
@@ -649,6 +656,8 @@ export interface LibraryV2FileTags {
   duration?: number;
   has_picture?: boolean;
   tags?: Record<string, string>;
+  provenance?: Record<string, LibraryV2TagProvenance>;
+  locked_fields?: string[];
 }
 
 export interface LibraryV2Track {

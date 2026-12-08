@@ -3556,6 +3556,11 @@ def _shutdown_runtime_components():
         _governor_shutdown()
     except Exception as e:
         logger.error(f"Error stopping background work: {e}")
+    try:
+        from core.metadata.make_perfect import shutdown_perfect_runs as _shutdown_perfect_runs
+        _shutdown_perfect_runs()
+    except Exception as e:
+        logger.debug(f"Error signaling Make it perfect shutdown: {e}")
     # and the song analysis process: never left behind
     try:
         from core.analysis import isolated as _song_analysis
@@ -27242,6 +27247,19 @@ def start_runtime_services():
             _defer_news(lambda: _news.start_worker(get_database), get_database(), "music news")
         except Exception as _news_err:
             logger.debug(f"could not start music news: {_news_err}")
+
+        # resume any Make it perfect runs interrupted by a server restart,
+        # waiting out any library upgrade and yielding through the governor
+        try:
+            from core.library2.migration_gate import defer_or_call as _defer_perfect
+            from core.metadata.make_perfect import resume_interrupted_perfect_runs as _resume_perfect
+            _defer_perfect(
+                lambda: _resume_perfect(lambda: get_database()._get_connection()),
+                get_database(),
+                "make it perfect resume",
+            )
+        except Exception as _perf_err:
+            logger.debug(f"could not resume interrupted Make it perfect runs: {_perf_err}")
 
         # #2205: fold the wal back in every few minutes, so a busy install
         # can't sit on a multi-GB wal file (SOULSYNC_DB_CHECKPOINT_MINUTES=0

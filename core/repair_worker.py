@@ -161,6 +161,7 @@ FINDING_TYPE_META = {
     'orphan_file':              {'label': 'Orphan Files', 'verb': 'Review & Move'},
     'track_number_mismatch':    {'label': 'Track Number Mismatch', 'verb': 'Apply'},
     'missing_cover_art':        {'label': 'Missing Cover Art', 'verb': 'Apply Art'},
+    'missing_artist_art':       {'label': 'Missing Artist Photo', 'verb': 'Apply Photo'},
     'missing_lyrics':           {'label': 'Missing Lyrics', 'verb': 'Apply Lyrics'},
     'missing_replaygain':       {'label': 'Missing ReplayGain', 'verb': 'Apply RG'},
     'replaygain_retag':         {'label': 'ReplayGain Retag', 'verb': 'Apply RG'},
@@ -4129,6 +4130,7 @@ class RepairWorker:
             'orphan_file': self._fix_orphan_file,
             'track_number_mismatch': self._fix_track_number,
             'missing_cover_art': self._fix_missing_cover_art,
+            'missing_artist_art': self._fix_missing_artist_art,
             'missing_lyrics': self._fix_missing_lyrics,
             # iss32-S01: restored with the job. Without these two the findings
             # would be visible and unfixable.
@@ -6026,6 +6028,8 @@ class RepairWorker:
                 )
             if cursor.rowcount != 1:
                 raise RuntimeError("lossy replacement did not resolve exactly one file row")
+            from core.library2.track_files import notify_file_moved
+            notify_file_moved(conn, resolved or file_path, new_db_path, track_id=native_track_id)
             conn.commit()
         finally:
             conn.close()
@@ -6077,6 +6081,51 @@ class RepairWorker:
                 conn.close()
         return {'success': True, 'action': 'applied_artist_art',
                 'message': 'Applied artist image'}
+
+    def _fix_missing_artist_art(self, entity_type, entity_id, file_path, details):
+        """Apply a found photo directly to a lib2_artists row (Phase 12)."""
+        artist_url = (details or {}).get('found_artist_url')
+        if not artist_url:
+            return {'success': False, 'error': 'No artist image found in finding details'}
+        raw_id = (details or {}).get('artist_id') or entity_id
+        native_artist_id = _lib2_id(raw_id) if not isinstance(raw_id, int) else int(raw_id)
+        if native_artist_id is None:
+            try:
+                native_artist_id = int(str(raw_id).replace('lib2:', ''))
+            except (TypeError, ValueError):
+                return {'success': False, 'error': 'No artist ID associated with this finding'}
+        conn = None
+        try:
+            conn = self.db._get_connection()
+            cursor = conn.cursor()
+            has_lock = self._art_lock_column(cursor, 'lib2_artists')
+            cursor.execute(
+                "UPDATE lib2_artists SET image_url = ?, updated_at = CURRENT_TIMESTAMP "
+                "WHERE id = ?" + (" AND COALESCE(art_locked, 0) = 0" if has_lock else ""),
+                (artist_url, native_artist_id),
+            )
+            conn.commit()
+            if cursor.rowcount == 0:
+                if has_lock:
+                    row = cursor.execute(
+                        "SELECT COALESCE(art_locked, 0) FROM lib2_artists WHERE id = ?",
+                        (native_artist_id,),
+                    ).fetchone()
+                    if row is not None and row[0]:
+                        return {
+                            'success': True,
+                            'action': 'kept_chosen_artist_art',
+                            'message': 'Kept your chosen artist photo',
+                        }
+                return {'success': False, 'error': 'Artist not found in database'}
+        finally:
+            if conn:
+                conn.close()
+        return {
+            'success': True,
+            'action': 'applied_artist_art',
+            'message': 'Applied artist image',
+        }
 
     def _finding_details(self, finding_id: int, finding_type: str) -> Optional[dict]:
         conn = None
@@ -7265,7 +7314,7 @@ class RepairWorker:
                         selected[field] = canonical
                         file_changes.append(f'{field}: "{current or "(missing)"}" → "{canonical}" in {os.path.basename(resolved)}')
                 if selected:
-                    saved = write_tag_fields(resolved, selected)
+                    saved = write_tag_fields(resolved, selected, track_id=track_id)
                     if not saved.get('success'):
                         raise ValueError(saved.get('error') or 'Tag save failed')
                     fixed_files += 1
@@ -7872,6 +7921,9 @@ class RepairWorker:
                             "WHERE path LIKE ? ESCAPE '^'", (dst, '%/' + escaped))
                     except Exception as e:
                         logger.debug("Suffix-match DB path update failed: %s", e)
+                if cursor.rowcount > 0:
+                    from core.library2.track_files import notify_file_moved
+                    notify_file_moved(conn, src, dst, track_id=lib2_track_id)
                 conn.commit()
             except Exception as e:
                 # dd28-19/dd28-28: the file is already at `dst`. Swallowing this

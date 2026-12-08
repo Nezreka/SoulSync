@@ -323,3 +323,15 @@ describe('Whisper lyrics (#2448)', () => {
     expect(whisperLyricsLanguageOptions('it').filter((o) => o.value === 'it')).toHaveLength(1);
   });
 });
+
+describe('Preferred script (Phase 10)', () => {
+  it('defaults to original and saves metadata_enhancement.preferred_script', async () => {
+    act(() => store.hydrate({ metadata_enhancement: {} }));
+    cards();
+    const sel = document.getElementById('preferred-script') as HTMLSelectElement;
+    expect(sel.value).toBe('original');
+    fireEvent.change(sel, { target: { value: 'romanised' } });
+    await act(() => store.flush());
+    expect(saved().metadata_enhancement).toEqual({ preferred_script: 'romanised' });
+  });
+});

@@ -1,0 +1,29 @@
+{
+  "SYLT::eng": {
+    "desc": "",
+    "format": 2,
+    "frame": "SYLT",
+    "lang": "eng",
+    "text": [
+      [
+        "First line of the song",
+        1200
+      ],
+      [
+        "Second line with é ü 日本",
+        4500
+      ]
+    ],
+    "type": 1
+  },
+  "USLT::eng": {
+    "desc": "",
+    "frame": "USLT",
+    "lang": "eng",
+    "text": "First line of the song\nSecond line with é ü 日本"
+  },
+  "__id3_version__": [
+    2,
+    4
+  ]
+}

@@ -126,7 +126,8 @@ def set_tag_fields(audio, fields: Dict[str, Any]) -> List[str]:
         audio.add_tags()
     if not isinstance(audio.tags, ID3) and not isinstance(audio, (FLAC, OggVorbis, OggOpus, MP4)):
         raise ValueError('Unsupported audio tag format')
-    values = {_FIELD_ALIASES.get(k, k): v for k, v in fields.items() if v is not None}
+    from core.metadata.tag_guards import normalize_unicode_nfc
+    values = {_FIELD_ALIASES.get(k, k): normalize_unicode_nfc(v) for k, v in fields.items() if v is not None}
     written = []
     from core.metadata import tagfields
     from core.metadata.common import get_mutagen_symbols
@@ -188,16 +189,42 @@ def set_tag_fields(audio, fields: Dict[str, Any]) -> List[str]:
 
 
 def write_tag_fields(file_path: str, fields: Dict[str, Any], *, cover_data=None,
-                     clear=()) -> Dict[str, Any]:
+                     clear=(), force_locked: bool = False, track_id: Optional[int] = None,
+                     return_before: bool = False) -> Dict[str, Any]:
     """Atomically save selected fields, propagating integrity-check failures.
 
     ``clear`` names fields to take out in the same save: an edition switch
     drops the old release's barcode or label when the new one has none. Only
-    a field this writer knows how to remove goes; the rest stay."""
+    a field this writer knows how to remove goes; the rest stay.
+    When ``return_before=True``, captures exact raw multi-value ``tagfields.read``
+    lists on the already-open ``audio`` object before mutating (zero extra opens)."""
     try:
         if os.path.splitext(file_path)[1].lower() not in SUPPORTED_EXTENSIONS:
             return {'success': False, 'error': 'Unsupported format'}
+        skipped_locked: List[str] = []
+        if not force_locked:
+            from core.metadata.field_locks import (
+                canonical_field_name, filter_unlocked_fields, locked_fields_for_file,
+            )
+            held = locked_fields_for_file(file_path, track_id=track_id)
+            if held:
+                fields, skipped_locked = filter_unlocked_fields(file_path, fields, locked=held)
+                clear = tuple(k for k in (clear or ()) if canonical_field_name(k) not in held)
+                if 'cover_art' in held:
+                    cover_data = None
+                    skipped_locked.append('cover_art')
         audio = MutagenFile(file_path)
+        before_values: Dict[str, List[str]] = {}
+        if return_before and audio is not None:
+            from core.metadata import tagfields as _TF
+            from core.metadata.common import get_mutagen_symbols as _get_sym
+            from core.metadata.field_locks import canonical_field_name as _canon
+            _sym = _get_sym()
+            if _sym is not None:
+                for _k in list(fields.keys()) + list(clear or ()):
+                    _c = _canon(_k)
+                    if _c in _TF.FIELDS and _c not in before_values:
+                        before_values[_c] = _TF.read(audio, _sym, _c)
         written = set_tag_fields(audio, fields)
         for key in clear or ():
             if key not in fields and _clear_tag_field(audio, _FIELD_ALIASES.get(key, key)):
@@ -207,11 +234,21 @@ def write_tag_fields(file_path: str, fields: Dict[str, Any], *, cover_data=None,
                 return {'success': False, 'error': 'Cover art could not be embedded'}
             written.append('cover_art')
         if not written:
-            return {'success': True, 'written_fields': []}
+            res = {'success': True, 'written_fields': []}
+            if skipped_locked:
+                res['skipped_locked'] = skipped_locked
+            if return_before:
+                res['before_values'] = before_values
+            return res
         from core.metadata.common import save_audio_file, get_mutagen_symbols
         if not save_audio_file(audio, get_mutagen_symbols()):
             return {'success': False, 'error': 'Atomic save aborted by the audio integrity check — tags not written'}
-        return {'success': True, 'written_fields': written}
+        res = {'success': True, 'written_fields': written}
+        if skipped_locked:
+            res['skipped_locked'] = skipped_locked
+        if return_before:
+            res['before_values'] = before_values
+        return res
     except Exception as exc:
         return {'success': False, 'error': str(exc)}
 
@@ -737,9 +774,21 @@ def build_tag_diff(file_tags: Dict[str, Any], db_data: Dict[str, Any]) -> List[D
         ('track_number', 'track_number', 'Track #'),
         ('disc_number', 'disc_number', 'Disc #'),
         ('bpm', 'bpm', 'BPM'),
-        *[(key, key, label) for key, label in [('style', 'Style'), ('mood', 'Mood'),
-            ('copyright', 'Copyright'), ('isrc', 'ISRC'), ('lyrics', 'Lyrics'),
-            ('original_date', 'Original Date')]
+        *[(key, key, label) for key, label in [
+            ('style', 'Style'), ('mood', 'Mood'), ('copyright', 'Copyright'),
+            ('isrc', 'ISRC'), ('lyrics', 'Lyrics'), ('synced_lyrics', 'Synced Lyrics'),
+            ('original_date', 'Original Date'), ('originalalbum', 'Original Album'),
+            ('label', 'Label'), ('catalognumber', 'Catalog #'), ('barcode', 'Barcode'),
+            ('releasecountry', 'Release Country'), ('media', 'Media'),
+            ('releasestatus', 'Release Status'), ('releasetype', 'Release Type'),
+            ('discsubtitle', 'Disc Subtitle'), ('script', 'Script'), ('asin', 'ASIN'),
+            ('explicit', 'Explicit'), ('key', 'Key'), ('composer', 'Composer'),
+            ('lyricist', 'Lyricist'), ('conductor', 'Conductor'), ('remixer', 'Remixer'),
+            ('producer', 'Producer'), ('engineer', 'Engineer'), ('mixer', 'Mixer'),
+            ('arranger', 'Arranger'), ('performer', 'Performer'),
+            ('grouping', 'Grouping'), ('work', 'Work'), ('movement', 'Movement'),
+            ('language', 'Language'), ('acoustid_id', 'AcoustID'),
+        ]
           if db_data.get(key) not in (None, '')],
     ]
 
@@ -940,7 +989,8 @@ def download_cover_art(cover_url: str) -> Optional[Tuple[bytes, str]]:
 def write_tags_to_file(file_path: str, db_data: Dict[str, Any],
                        embed_cover: bool = True,
                        cover_url: Optional[str] = None,
-                       cover_data: Optional[Tuple[bytes, str]] = None) -> Dict[str, Any]:
+                       cover_data: Optional[Tuple[bytes, str]] = None,
+                       force_locked: bool = False) -> Dict[str, Any]:
     """
     Write DB metadata into audio file tags. Only writes fields that have DB values.
     Returns { success, written_fields, error }
@@ -964,6 +1014,18 @@ def write_tags_to_file(file_path: str, db_data: Dict[str, Any],
         # Ensure tags exist
         if audio.tags is None:
             audio.add_tags()
+
+        _locked_snapshot = {}
+        if not force_locked:
+            from core.metadata.common import get_mutagen_symbols as _get_sym
+            from core.metadata.field_locks import locked_fields_for_file, snapshot_locked_fields
+            _held_locks = locked_fields_for_file(file_path, track_id=db_data.get('track_id'))
+            if _held_locks:
+                _sym = _get_sym()
+                if _sym:
+                    _locked_snapshot = snapshot_locked_fields(audio, _sym, _held_locks)
+                if 'cover_art' in _held_locks:
+                    embed_cover = False
 
         written = []
 
@@ -991,10 +1053,24 @@ def write_tags_to_file(file_path: str, db_data: Dict[str, Any],
             if keeps_various_album_artist(_current.get('album_artist'), album_artist, artist):
                 album_artist = None
 
+        # Phase 9 (#2420, #2426): never write placeholder identity strings even into
+        # empty tags, and never write invalid/invented release dates.
+        from core.metadata.tag_guards import (
+            is_placeholder_value,
+            is_valid_release_date,
+            normalize_unicode_nfc,
+        )
+        title = None if (title is not None and is_placeholder_value('title', title)) else normalize_unicode_nfc(title)
+        artist = None if (artist is not None and is_placeholder_value('artist', artist)) else normalize_unicode_nfc(artist)
+        album = None if (album is not None and is_placeholder_value('album', album)) else normalize_unicode_nfc(album)
+        album_artist = None if (album_artist is not None and is_placeholder_value('album_artist', album_artist)) else normalize_unicode_nfc(album_artist)
+
         # Prefer the full release_date (e.g. 2023-09-01) when the DB has one;
         # fall back to the year-only int. _date_to_write() then writes the full
         # date and still preserves an equally-specific existing file date (#824).
         year = db_data.get('release_date') or db_data.get('year')
+        if year is not None and not is_valid_release_date(year):
+            year = None
         genres = db_data.get('genres')
         track_num = db_data.get('track_number')
         total_tracks = db_data.get('track_count')
@@ -1112,6 +1188,13 @@ def write_tags_to_file(file_path: str, db_data: Dict[str, Any],
                 art_ok = _embed_cover_art(audio, cover_url)
             if art_ok:
                 written.append('cover_art')
+
+        if _locked_snapshot:
+            from core.metadata.common import get_mutagen_symbols as _get_sym
+            from core.metadata.field_locks import restore_locked_fields
+            _sym = _get_sym()
+            if _sym:
+                restore_locked_fields(audio, _sym, _locked_snapshot)
 
         # Save — atomically (#819): write into a temp copy + atomic replace so an
         # interrupted/OOM-killed save can never truncate the user's file. Same
@@ -1303,12 +1386,19 @@ def _embed_cover_art_data(audio, image_data: bytes, mime_type: str) -> bool:
         # went into an M4A marked PNG), a JPEG in place of a WebP, and its real
         # size in a FLAC block instead of a made-up 640x640: the same helpers
         # the download tagger uses (core/metadata/cover_art.py)
-        from core.metadata.common import get_mutagen_symbols
+        from core.metadata.common import get_config_manager, get_mutagen_symbols
         from core.metadata.cover_art import (
-            flac_picture, mp4_cover, normalize_cover_art, ogg_picture_comment,
+            flac_picture, mp4_cover, ogg_picture_comment, prepare_embedded_cover,
         )
         symbols = get_mutagen_symbols()
-        image_data, mime_type = normalize_cover_art(image_data, mime_type)
+        # Code default is 0 (preserve original size for existing installs); fresh
+        # installs get 1400 from core/settings.py defaults.
+        raw_max = get_config_manager().get("metadata_enhancement.embed_art_max_size", 0)
+        try:
+            max_px = 0 if raw_max is None else int(raw_max)
+        except (TypeError, ValueError):
+            max_px = 0
+        image_data, mime_type = prepare_embedded_cover(image_data, mime_type, max_px=max_px)
 
         if isinstance(audio.tags, ID3):
             audio.tags.delall('APIC')
