@@ -173,6 +173,72 @@ export function sortTracks(
     .map((x) => x.t);
 }
 
+const SORTS: readonly TrackSort[] = [
+  'custom',
+  'title',
+  'artist',
+  'album',
+  'added',
+  'duration',
+  'shuffle',
+];
+const sortKey = (playlistId: number | string) => `soulsync.mirrored.sort.${playlistId}`;
+const filterKey = (playlistId: number | string) => `soulsync.mirrored.filter.${playlistId}`;
+
+/** the sort this playlist was last shown in, kept per playlist in this
+ *  browser, so working through a list doesn't snap it back to the playlist's
+ *  own order every time it reopens or refreshes (#2511). a shuffle keeps its
+ *  seed, so the rows hold still too. */
+export function loadTrackSort(
+  playlistId: number | string,
+  fallback: TrackSort,
+): { sort: TrackSort; seed: number | null } {
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(sortKey(playlistId)) || 'null') as {
+      sort?: unknown;
+      seed?: unknown;
+    } | null;
+    const sort = SORTS.find((s) => s === raw?.sort);
+    if (sort) {
+      const seed = typeof raw?.seed === 'number' && raw.seed > 0 ? raw.seed : null;
+      return { sort, seed };
+    }
+  } catch {
+    // a broken entry is the default
+  }
+  return { sort: fallback, seed: null };
+}
+
+export function saveTrackSort(playlistId: number | string, sort: TrackSort, seed: number): void {
+  try {
+    window.localStorage.setItem(
+      sortKey(playlistId),
+      JSON.stringify(sort === 'shuffle' ? { sort, seed } : { sort }),
+    );
+  } catch {
+    // private mode or full storage: the sort just isn't remembered
+  }
+}
+
+/** the status filter (needs attention, missing...) is kept for this tab, so a
+ *  refresh after fixing a track keeps you on the same rows (#2511) */
+export function loadStatusFilter<T extends string>(playlistId: number | string): T | null {
+  try {
+    return (window.sessionStorage.getItem(filterKey(playlistId)) as T | null) || null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveStatusFilter(playlistId: number | string, value: string | null): void {
+  try {
+    if (value) window.sessionStorage.setItem(filterKey(playlistId), value);
+    else window.sessionStorage.removeItem(filterKey(playlistId));
+  } catch {
+    // nothing to keep it in
+  }
+}
+
 /** a sorted view as the playlist's own order: every current 1-based
  *  position once, in the order the view shows them (#2374) */
 export function sortedOrder(tracks: readonly MirroredTrack[], sort: TrackSort, seed = 1): number[] {
@@ -564,8 +630,15 @@ export function MirroredDetailModal({
       window.showToast?.(err instanceof Error ? err.message : 'Could not leave', 'error');
     }
   };
-  const [sort, setSort] = useState<TrackSort>(liked ? 'added' : 'custom');
-  const [seed, setSeed] = useState(() => Math.floor(Math.random() * 2 ** 31) + 1);
+  // the last sort this playlist was shown in, kept per playlist (#2511)
+  const [initialSort] = useState(() => loadTrackSort(playlistId, liked ? 'added' : 'custom'));
+  const [sort, setSort] = useState<TrackSort>(initialSort.sort);
+  const [seed, setSeed] = useState(
+    () => initialSort.seed ?? Math.floor(Math.random() * 2 ** 31) + 1,
+  );
+  useEffect(() => {
+    saveTrackSort(playlistId, sort, seed);
+  }, [playlistId, sort, seed]);
   // an empty playlist of yours opens straight onto finding songs for it
   const [addOpen, setAddOpen] = useState(own && role !== 'viewer' && tracks.length === 0);
   const [playing, setPlaying] = useState<PlaylistPlayMode | null>(null);
@@ -595,7 +668,10 @@ export function MirroredDetailModal({
   // or to the in-library tracks the server playlist doesn't hold (#2235)
   const [statusFilter, setStatusFilter] = useState<
     MirroredTrackStatus | 'not_on_server' | 'duplicate' | null
-  >(null);
+  >(() => loadStatusFilter(playlistId));
+  useEffect(() => {
+    saveStatusFilter(playlistId, statusFilter);
+  }, [playlistId, statusFilter]);
   // tracks nothing has checked against the library yet get checked now, so
   // the line says what's owned instead of "not checked yet" (#1910)
   const checkingLibrary = useLibraryCheck(

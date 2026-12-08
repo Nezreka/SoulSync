@@ -3,13 +3,20 @@
  * songs, copy a mirror to My Playlists, and the Liked Songs cover.
  */
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { MirroredTrack } from '../-sync.mirrored';
 
 import { MirroredDetailModal, sortedOrder, sortTracks, TRACK_SORTS } from './mirrored-detail-modal';
 import { LikedArt } from './playlist-art';
+
+// each test opens a fresh playlist: the sort and filter memory (#2511) must
+// not carry from one test into the next
+beforeEach(() => {
+  window.localStorage.clear();
+  window.sessionStorage.clear();
+});
 
 const playPlaylist = vi.hoisted(() => vi.fn(async () => true));
 vi.mock('../../../features/playlists/play-playlist', () => ({ playPlaylist }));
@@ -122,6 +129,15 @@ describe('sort', () => {
     expect(titles()).toEqual(['Bravo', 'Charlie', 'alpha']);
     expect(document.querySelector('.mm-row')).not.toHaveAttribute('draggable');
     expect(screen.getByText('Back to custom order to drag tracks around')).toBeInTheDocument();
+  });
+
+  it('#2511: reopening the playlist keeps the last sort', () => {
+    renderModal(MINE, EDITS);
+    fireEvent.change(screen.getByLabelText('Sort tracks'), { target: { value: 'artist' } });
+    cleanup();
+    renderModal(MINE, EDITS);
+    expect(screen.getByLabelText('Sort tracks')).toHaveValue('artist');
+    expect(titles()).toEqual(['Bravo', 'Charlie', 'alpha']);
   });
 
   it('remove still takes the right track out of a sorted view', () => {
