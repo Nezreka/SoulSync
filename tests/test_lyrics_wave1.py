@@ -285,6 +285,72 @@ def test_transient_429_is_not_cached_and_triggers_provider_cooldown(tmp_path):
     conn.close()
 
 
+def test_default_enabled_providers_only_lrclib_and_decoupled_from_download_flag():
+    cfg_default = LP.get_lyrics_source_config(None)
+    assert cfg_default["enabled"]["lrclib"] is True
+    for pid in ("paxsenix", "lyricsplus", "betterlyrics", "lrcred", "netease", "musixmatch"):
+        assert cfg_default["enabled"][pid] is False
+
+    # Turning off post-download .lrc file generation must NOT disable LRCLIB in the player chain.
+    cfg = _MemCfg({"metadata_enhancement": {"lrclib_enabled": False}})
+    parsed = LP.get_lyrics_source_config(cfg)
+    assert parsed["enabled"]["lrclib"] is True
+
+
+def test_overall_deadline_caps_slow_provider_chain_and_returns_retryable_unknown(tmp_path, monkeypatch):
+    import time as _time
+
+    LP.reset_provider_state()
+    conn = _make_db(tmp_path / "deadline.db")
+    called: list[str] = []
+
+    def _make_slow(name: str):
+        def _fn(title, artist, album, duration_seconds, isrc, session, max_wait_seconds):
+            called.append(name)
+            _time.sleep(0.22)
+            return LP.ProviderOutcome("absent", error_kind="not_found")
+        return _fn
+
+    monkeypatch.setitem(LP._PROVIDER_DISPATCH, "paxsenix", _make_slow("paxsenix"))
+    monkeypatch.setitem(LP._PROVIDER_DISPATCH, "lyricsplus", _make_slow("lyricsplus"))
+    monkeypatch.setitem(LP._PROVIDER_DISPATCH, "betterlyrics", _make_slow("betterlyrics"))
+    monkeypatch.setitem(LP._PROVIDER_DISPATCH, "lrcred", _make_slow("lrcred"))
+
+    cfg = _MemCfg({
+        "metadata_enhancement": {
+            "lyrics_sources": {
+                "order": ["paxsenix", "lyricsplus", "betterlyrics", "lrcred"],
+                "enabled": {
+                    "lrclib": False,
+                    "paxsenix": True,
+                    "lyricsplus": True,
+                    "betterlyrics": True,
+                    "lrcred": True,
+                    "netease": False,
+                    "musixmatch": False,
+                },
+            }
+        }
+    })
+
+    t0 = _time.monotonic()
+    res = LP.fetch_lyrics_multi_source(
+        "Slow Song",
+        "Slow Artist",
+        config_manager=cfg,
+        db_conn=conn,
+        max_wait_seconds=0.35,
+    )
+    elapsed = _time.monotonic() - t0
+    assert elapsed < 0.75
+    assert len(called) <= 2  # stopped once overall deadline was spent
+    assert res.status == "unknown"
+    assert res.retryable is True
+    # Overall timeout must NOT poison the in-memory cache with a miss.
+    assert len(LP._MEM_CACHE) == 0
+    conn.close()
+
+
 def test_whisper_stays_last_resort_after_online_sources(tmp_path, monkeypatch):
     """When LRCLIB misses, enabled online fallback runs BEFORE Whisper."""
     from core.lyrics_client import STATUS_ABSENT, LyricsClient, LyricsFetchResult

@@ -87,7 +87,7 @@ describe('the rules', () => {
         'netease',
         'musixmatch',
       ],
-      enabled: { paxsenix: true, musixmatch: true },
+      enabled: { lrclib: true, paxsenix: false, musixmatch: true },
       prefer_word_synced: false,
     });
   });

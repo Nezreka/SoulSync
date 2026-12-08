@@ -195,11 +195,11 @@ export const LYRICS_SOURCES = [
 
 const DEFAULT_LYRICS_ENABLED: Record<string, boolean> = {
   lrclib: true,
-  paxsenix: true,
-  lyricsplus: true,
-  betterlyrics: true,
-  lrcred: true,
-  netease: true,
+  paxsenix: false,
+  lyricsplus: false,
+  betterlyrics: false,
+  lrcred: false,
+  netease: false,
   musixmatch: false,
 };
 
@@ -778,7 +778,7 @@ export function MusicTags({ store }: { store: SettingsStore }) {
           <Row
             stack
             label="Online lyrics sources"
-            help="Local .elrc/.lrc files and embedded tags always come first. Online sources are tried in this order, cached and rate-limited, matched by ISRC first then duration (±2s). Whisper stays the last resort."
+            help="Local .elrc/.lrc files and embedded tags always come first. Only LRCLIB is on by default; extra word-sync services are opt-in. Each enabled source receives song title, artist, album, duration, and ISRC when a song has no local lyrics. Whisper stays the last resort."
           >
             <LyricsSources store={store} />
           </Row>

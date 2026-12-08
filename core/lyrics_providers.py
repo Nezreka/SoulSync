@@ -56,11 +56,11 @@ PROVIDER_LABELS: Dict[str, str] = {
 DEFAULT_PROVIDER_ORDER: List[str] = list(PROVIDER_IDS)
 DEFAULT_PROVIDER_ENABLED: Dict[str, bool] = {
     "lrclib": True,
-    "paxsenix": True,
-    "lyricsplus": True,
-    "betterlyrics": True,
-    "lrcred": True,
-    "netease": True,
+    "paxsenix": False,
+    "lyricsplus": False,
+    "betterlyrics": False,
+    "lrcred": False,
+    "netease": False,
     "musixmatch": False,
 }
 
@@ -219,20 +219,21 @@ def duration_matches(
 
 
 def get_lyrics_source_config(config_manager: Any = None) -> Dict[str, Any]:
-    """Read normalized provider order, enabled flags, and ``prefer_word_synced``."""
+    """Read normalized provider order, enabled flags, and ``prefer_word_synced``.
+
+    Kept independent of ``metadata_enhancement.lrclib_enabled`` (which controls
+    writing .lrc files after downloads) so turning off post-download .lrc
+    generation does not disable LRCLIB in the player's online chain.
+    """
     raw = None
-    lrclib_enabled_flag = True
     if config_manager is not None:
         try:
             raw = config_manager.get("metadata_enhancement.lyrics_sources", None)
-            lrclib_enabled_flag = config_manager.get("metadata_enhancement.lrclib_enabled", True) is not False
         except Exception:  # noqa: BLE001
             raw = None
 
     order: List[str] = []
     enabled: Dict[str, bool] = dict(DEFAULT_PROVIDER_ENABLED)
-    if not lrclib_enabled_flag:
-        enabled["lrclib"] = False
     prefer_word_synced = True
 
     if isinstance(raw, dict):
@@ -465,7 +466,10 @@ def _http_get(
     params: Optional[Dict[str, Any]] = None,
     headers: Optional[Dict[str, str]] = None,
     session: Optional[requests.Session] = None,
+    max_wait_seconds: Optional[float] = None,
 ) -> Tuple[Optional[requests.Response], Optional[ProviderOutcome]]:
+    if max_wait_seconds is not None and max_wait_seconds <= 0.05:
+        return None, ProviderOutcome("unknown", error_kind="timeout", reason=f"{source} deadline exceeded")
     lim = _LIMITERS.get(source)
     if lim is not None:
         ok, wait_s = lim.allow()
@@ -479,9 +483,13 @@ def _http_get(
     hdrs = {"User-Agent": USER_AGENT, "Accept": "application/json, text/plain, application/xml"}
     if headers:
         hdrs.update(headers)
+    timeout: Tuple[float, float] = PROVIDER_TIMEOUT
+    if max_wait_seconds is not None:
+        rem = max(0.1, float(max_wait_seconds))
+        timeout = (min(PROVIDER_TIMEOUT[0], rem), min(PROVIDER_TIMEOUT[1], rem))
     getter = session.get if session is not None else requests.get
     try:
-        resp = getter(url, params=params, headers=hdrs, timeout=PROVIDER_TIMEOUT)
+        resp = getter(url, params=params, headers=hdrs, timeout=timeout)
     except requests.exceptions.Timeout:
         return None, ProviderOutcome("unknown", error_kind="timeout", reason=f"{source} timed out")
     except requests.exceptions.RequestException:
@@ -611,7 +619,7 @@ def _fetch_paxsenix(
     session: Optional[requests.Session],
     max_wait_seconds: Optional[float],
 ) -> ProviderOutcome:
-    del max_wait_seconds
+    deadline = (time.monotonic() + float(max_wait_seconds)) if max_wait_seconds is not None else None
     norm_isrc = normalize_isrc(isrc)
     query = norm_isrc if norm_isrc else f"{artist} {title}".strip()
     resp, err = _http_get(
@@ -619,6 +627,7 @@ def _fetch_paxsenix(
         "https://lyrics.paxsenix.org/apple-music/search",
         params={"q": query},
         session=session,
+        max_wait_seconds=max_wait_seconds,
     )
     if err is not None:
         return err
@@ -658,6 +667,7 @@ def _fetch_paxsenix(
         "https://lyrics.paxsenix.org/apple-music/lyrics",
         params={"id": str(chosen["id"])},
         session=session,
+        max_wait_seconds=(deadline - time.monotonic()) if deadline is not None else None,
     )
     if lerr is not None:
         return lerr
@@ -682,7 +692,6 @@ def _fetch_lyricsplus(
     session: Optional[requests.Session],
     max_wait_seconds: Optional[float],
 ) -> ProviderOutcome:
-    del max_wait_seconds
     norm_isrc = normalize_isrc(isrc)
     params: Dict[str, Any] = {"title": title, "artist": artist}
     if album:
@@ -697,6 +706,7 @@ def _fetch_lyricsplus(
         "https://lyricsplus.prjktla.workers.dev/v2/lyrics/get",
         params=params,
         session=session,
+        max_wait_seconds=max_wait_seconds,
     )
     if err is not None:
         return err
@@ -755,7 +765,6 @@ def _fetch_betterlyrics(
     session: Optional[requests.Session],
     max_wait_seconds: Optional[float],
 ) -> ProviderOutcome:
-    del max_wait_seconds
     norm_isrc = normalize_isrc(isrc)
     params: Dict[str, Any] = {"s": title, "a": artist}
     if album:
@@ -770,6 +779,7 @@ def _fetch_betterlyrics(
         "https://lyrics-api.boidu.dev/getLyrics",
         params=params,
         session=session,
+        max_wait_seconds=max_wait_seconds,
     )
     if err is not None:
         return err
@@ -812,7 +822,6 @@ def _fetch_lrcred(
     session: Optional[requests.Session],
     max_wait_seconds: Optional[float],
 ) -> ProviderOutcome:
-    del max_wait_seconds
     norm_isrc = normalize_isrc(isrc)
     params: Dict[str, Any] = {"title": title, "artist": artist}
     if album:
@@ -827,6 +836,7 @@ def _fetch_lrcred(
         "https://lrc.red/api/lyrics",
         params=params,
         session=session,
+        max_wait_seconds=max_wait_seconds,
     )
     if err is not None:
         return err
@@ -881,13 +891,15 @@ def _fetch_netease(
     session: Optional[requests.Session],
     max_wait_seconds: Optional[float],
 ) -> ProviderOutcome:
-    del album, isrc, max_wait_seconds
+    del album, isrc
+    deadline = (time.monotonic() + float(max_wait_seconds)) if max_wait_seconds is not None else None
     resp, err = _http_get(
         "netease",
         "https://music.163.com/api/search/get/web",
         params={"s": f"{artist} {title}".strip(), "type": 1, "limit": 8},
         headers={"Referer": "https://music.163.com/"},
         session=session,
+        max_wait_seconds=max_wait_seconds,
     )
     if err is not None:
         return err
@@ -917,6 +929,7 @@ def _fetch_netease(
         params={"id": chosen["id"], "lv": 1, "tv": 1, "yv": 1},
         headers={"Referer": "https://music.163.com/"},
         session=session,
+        max_wait_seconds=(deadline - time.monotonic()) if deadline is not None else None,
     )
     if lerr is not None:
         return lerr
@@ -951,7 +964,10 @@ def _fetch_netease(
     return ProviderOutcome("found", candidate=cand)
 
 
-def _get_musixmatch_token(session: Optional[requests.Session]) -> Optional[str]:
+def _get_musixmatch_token(
+    session: Optional[requests.Session],
+    max_wait_seconds: Optional[float] = None,
+) -> Optional[str]:
     global _MM_TOKEN, _MM_TOKEN_EXPIRES
     now = time.monotonic()
     with _MM_TOKEN_LOCK:
@@ -964,6 +980,7 @@ def _get_musixmatch_token(session: Optional[requests.Session]) -> Optional[str]:
         params={"app_id": "web-desktop-app-v1.0"},
         headers={"Cookie": "x-mxm-token-guid="},
         session=session,
+        max_wait_seconds=max_wait_seconds,
     )
     if err is not None or resp is None:
         return None
@@ -989,8 +1006,8 @@ def _fetch_musixmatch(
     session: Optional[requests.Session],
     max_wait_seconds: Optional[float],
 ) -> ProviderOutcome:
-    del max_wait_seconds
-    token = _get_musixmatch_token(session)
+    deadline = (time.monotonic() + float(max_wait_seconds)) if max_wait_seconds is not None else None
+    token = _get_musixmatch_token(session, max_wait_seconds=max_wait_seconds)
     if not token:
         return ProviderOutcome("unknown", error_kind="unavailable", reason="Musixmatch token unavailable")
 
@@ -1016,6 +1033,7 @@ def _fetch_musixmatch(
         "https://apic-desktop.musixmatch.com/ws/1.1/matcher.subtitle.get",
         params=params,
         session=session,
+        max_wait_seconds=(deadline - time.monotonic()) if deadline is not None else None,
     )
     if err is not None:
         return err
@@ -1123,8 +1141,24 @@ def fetch_lyrics_multi_source(
     transient_reason = ""
     had_transient = False
     line_found_at: Optional[float] = None
+    overall_deadline: Optional[float] = (
+        time.monotonic() + float(max_wait_seconds)
+        if max_wait_seconds is not None and float(max_wait_seconds) > 0
+        else None
+    )
 
     for pid in chain:
+        # Enforce overall deadline across the entire provider chain so a song
+        # missing from every source cannot stall the player for ~54s.
+        remaining: Optional[float] = None
+        if overall_deadline is not None:
+            remaining = overall_deadline - time.monotonic()
+            if remaining <= 0.05:
+                had_transient = True
+                if not transient_reason:
+                    transient_reason = "Lyrics lookup timed out"
+                break
+
         # Once we already have a line-synced hit, only query word-sync-capable providers
         # and respect the upgrade wall-clock budget so interactive playback stays snappy.
         if best is not None and best.sync_type == "line":
@@ -1142,7 +1176,7 @@ def fetch_lyrics_multi_source(
         if outcome is None:
             fn = _PROVIDER_DISPATCH[pid]
             try:
-                outcome = fn(title, artist, album, duration_seconds, isrc, session, max_wait_seconds)
+                outcome = fn(title, artist, album, duration_seconds, isrc, session, remaining)
             except Exception as exc:  # noqa: BLE001
                 logger.debug("lyrics provider %s raised: %s", pid, exc)
                 outcome = ProviderOutcome("unknown", error_kind="permanent", reason=f"{pid} error")
