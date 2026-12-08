@@ -360,10 +360,10 @@ class MarkerJob:
                 "SELECT COUNT(DISTINCT media_file_id) FROM video_segments").fetchone()[0])
         return counts, total, with_markers
 
-    def status(self, max_age: float = 0) -> Dict[str, Any]:
+    def status(self, max_age: float = 0, counts: bool = True) -> Dict[str, Any]:
         """``max_age``: counts this many seconds old will do (the live strip
         asks every few seconds)"""
-        got = self._counts.get(max_age)
+        got = self._counts.get(max_age) if counts else None
         if got is None:
             # still being counted (the live strip's first ask): no numbers yet
             total = done = failed = queued = with_markers = None

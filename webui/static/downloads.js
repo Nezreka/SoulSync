@@ -4942,7 +4942,11 @@ const _notifState = {
     openFamilies: {},    // runs of like notes the user opened up
     clockTimer: null,
     liveLast: null,      // the background-work strip's last answer: the bell opens on it
+    liveAt: 0,           // when that answer came (Date.now())
+    liveMisses: 0,       // strip asks in a row that failed or timed out
     liveInFlight: false, // a strip ask is out: the next poll waits for it
+    liveAsk: 0,          // which strip ask is the latest
+    liveGen: 0,          // bumped by a pause/resume or a profile switch: older answers are dropped
 };
 
 // ── who is looking ───────────────────────────────────────────────────────────
@@ -5028,7 +5032,11 @@ function _notifResetForProfile() {
     _notifState.sysStats = null;
     _notifState.seeded = false;
     _notifState.openFamilies = {};
+    // the strip is the admins': another profile's never sees the last one's,
+    // and an ask out from before the switch is dropped
+    _notifLiveRestart();
     _notifState.liveLast = null;
+    _notifState.liveMisses = 0;
     try { _notifHealth = null; } catch (e) { /* not set up yet */ }
     _updateNotifBadge();
     _updateNotifDlBadge();
@@ -6287,33 +6295,73 @@ function _renderActiveHost() {
 // the live strip: music, video and enrichment, each with what it is on right
 // now, how far along, and why it waits when it does (api/background_work.py).
 // the work steps aside for streams by itself; this only shows it.
+// an ask that hasn't answered in this long is dropped, so a hung one never
+// freezes the strip; after this many misses in a row (or a frame this old)
+// the strip says it isn't updating instead of passing old numbers off as live
+const _NOTIF_LIVE_TIMEOUT_MS = 9000;
+const _NOTIF_LIVE_STALE_MISSES = 3;
+const _NOTIF_LIVE_STALE_MS = 30000;
+
 function _seedNotifLive() {
     if (!_notifViewerIsAdmin()) return;
     // the bell opens on what the strip last showed (or a "checking" line on
     // the first open), never on nothing, then the fresh answer replaces it
-    if (_notifState.liveLast) _renderNotifLive(_notifState.liveLast);
+    if (_notifState.liveLast) _renderNotifLive(_notifState.liveLast, _notifLiveIsStale());
     else _renderNotifLiveChecking();
+    const gen = _notifState.liveGen;
     const load = () => {
         if (!document.querySelector('#notif-panel [data-notif-live-host]')) return;
+        // a profile switch while open: a member never asks
+        if (!_notifViewerIsAdmin() || gen !== _notifState.liveGen) return;
         // one ask at a time: a slow answer never stacks more behind it
         if (_notifState.liveInFlight) return;
         _notifState.liveInFlight = true;
-        fetch('/api/background-work/live')
+        const ask = ++_notifState.liveAsk;
+        const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), _NOTIF_LIVE_TIMEOUT_MS) : null;
+        const missed = () => {
+            if (gen !== _notifState.liveGen) return;
+            _notifState.liveMisses += 1;
+            if (_notifState.liveLast) _renderNotifLive(_notifState.liveLast, _notifLiveIsStale());
+            else _renderNotifLive({ lanes: [] });
+        };
+        fetch('/api/background-work/live', ctrl ? { signal: ctrl.signal } : undefined)
             .then(r => (r.ok ? r.json() : null))
             .then(data => {
+                // a pause or resume, or a profile switch, since this was asked:
+                // its answer is from before, the next one is the truth
+                if (gen !== _notifState.liveGen) return;
                 if (data && data.success) {
                     _notifState.liveLast = data;
-                    _renderNotifLive(data);
-                } else if (!_notifState.liveLast) {
-                    _renderNotifLive({ lanes: [] });
+                    _notifState.liveAt = Date.now();
+                    _notifState.liveMisses = 0;
+                    _renderNotifLive(data, false);
+                } else {
+                    missed();
                 }
             })
-            .catch(() => { if (!_notifState.liveLast) _renderNotifLive({ lanes: [] }); })
-            .finally(() => { _notifState.liveInFlight = false; });
+            .catch(missed)
+            .finally(() => {
+                if (timer !== null) clearTimeout(timer);
+                if (ask === _notifState.liveAsk) _notifState.liveInFlight = false;
+            });
     };
     load();
     if (_notifState.liveTimer) clearInterval(_notifState.liveTimer);
     _notifState.liveTimer = setInterval(load, 3000);
+}
+
+function _notifLiveIsStale() {
+    if (!_notifState.liveLast) return false;
+    return _notifState.liveMisses >= _NOTIF_LIVE_STALE_MISSES
+        || Date.now() - (_notifState.liveAt || 0) > _NOTIF_LIVE_STALE_MS;
+}
+
+// a new start for the strip: answers asked before this are dropped
+function _notifLiveRestart() {
+    _notifState.liveGen += 1;
+    _notifState.liveInFlight = false;
+    if (_notifState.liveTimer) { clearInterval(_notifState.liveTimer); _notifState.liveTimer = null; }
 }
 
 function _renderNotifLiveChecking() {
@@ -6385,24 +6433,39 @@ function _notifLiveLaneHTML(lane) {
     </div>`;
 }
 
-function _renderNotifLive(data) {
+function _renderNotifLive(data, stale = false) {
     const host = document.querySelector('#notif-panel [data-notif-live-host]');
     if (!host) return;
     // at most the three lanes, and only the ones with something going on
     const lanes = (data.lanes || []).filter(l => l.active).slice(0, 3);
     if (!lanes.length) { host.innerHTML = ''; return; }
     const p = data.pressure || {};
-    const machine = typeof p.foreground_cpu === 'number'
-        ? `<b title="What the server is using for everything but this work">CPU ${Math.round(p.foreground_cpu)}%</b>` : '';
+    // the server hasn't answered for a while: say so, quietly, where the cpu goes
+    const machine = stale
+        ? '<b title="The server hasn\'t answered for a while: this is the last it said">not updating</b>'
+        : typeof p.foreground_cpu === 'number'
+            ? `<b title="What the server is using for everything but this work">CPU ${Math.round(p.foreground_cpu)}%</b>` : '';
     host.innerHTML = `<div class="notif-section"><span>Working in the background</span>${machine}</div>`
         + lanes.map(_notifLiveLaneHTML).join('');
 }
 
 function _notifLiveControl(lane, action) {
+    // an ask out from before the click would answer with the old state and
+    // flip the button back: drop it, start over once the server has it
+    _notifLiveRestart();
     fetch(`/api/background-work/${lane}/${action}`, { method: 'POST' })
         .then(r => r.json())
-        .then(() => _seedNotifLive())
-        .catch(() => { if (typeof showToast === 'function') showToast("Couldn't change it", 'error'); });
+        .then(() => {
+            // the last frame shows the lane as it is now, until the server's next word
+            const last = _notifState.liveLast;
+            const l = last && (last.lanes || []).find(x => x.key === lane);
+            if (l && l.lead) l.lead = { ...l.lead, state: action === 'pause' ? 'paused' : 'working' };
+            _seedNotifLive();
+        })
+        .catch(() => {
+            _seedNotifLive();
+            if (typeof showToast === 'function') showToast("Couldn't change it", 'error');
+        });
 }
 
 function _toggleNotifJobs() {

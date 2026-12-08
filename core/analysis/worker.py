@@ -499,16 +499,17 @@ class MusicAnalysisWorker:
                                  ).fetchone()[0]
         return int(done), int(failed), int(total)
 
-    def status(self, max_age: float = 0) -> Dict[str, Any]:
-        """``max_age``: counts this many seconds old will do"""
-        counts = self._count(max_age)
+    def status(self, max_age: float = 0, counts: bool = True) -> Dict[str, Any]:
+        """``max_age``: counts this many seconds old will do. ``counts=False``: the
+        job's state alone, no counting (the live strip asks that first)"""
+        got = self._count(max_age) if counts else None
         elapsed = max(1.0, time.time() - self.stats["started"])
         rate = self.stats["analyzed"] / elapsed * 3600  # songs an hour this session
-        if counts is None:
+        if got is None:
             # still being counted (the live strip's first ask): no numbers yet
             done = failed = total = left = None
         else:
-            done, failed, total = (int(x) for x in counts)
+            done, failed, total = (int(x) for x in got)
             left = max(0, total - done - failed)
         return {"enabled": self.enabled(), "running": self.running, "paused": self.paused,
                 "waiting": self.waiting, "current": self.current, "done": done,

@@ -20,6 +20,13 @@ from utils.logging_config import get_logger
 
 logger = get_logger("background_work.live_counts")
 
+# counts older than this many max_ages aren't shown at all (the bell opened
+# after a long quiet spell): no numbers beats hours-old numbers and an eta
+TOO_OLD_FACTOR = 10
+# a background count running longer than this is taken as wedged, and the
+# next ask may start another
+WEDGED_SECONDS = 600.0
+
 
 class LiveCounts:
     """one job's counts: ``get(max_age)`` never blocks when max_age > 0"""
@@ -31,27 +38,40 @@ class LiveCounts:
         self._clock = clock
         self._lock = threading.Lock()
         self._value: Optional[Any] = None
-        self._at: Optional[float] = None
-        self._refreshing = False
+        self._at: Optional[float] = None          # when the shown counts were started
+        self._refreshing_since: Optional[float] = None
         self._thread: Optional[threading.Thread] = None
+        self._warned = False
 
     def get(self, max_age: float = 0) -> Optional[Any]:
         """the counts. max_age <= 0: worked out now. otherwise the last ones
-        (None before the first are in), refreshed in the background when
-        older than max_age"""
+        (None before the first are in, or when they're far too old),
+        refreshed in the background when older than max_age"""
         if max_age <= 0:
-            return self._store(self._compute())
+            started = self._clock()
+            return self._store(self._compute(), started, force=True)
+        now = self._clock()
         with self._lock:
             value, at = self._value, self._at
-            stale = at is None or self._clock() - at >= max_age
-            start = stale and not self._refreshing
+            age = None if at is None else now - at
+            stale = age is None or age >= max_age
+            busy = (self._refreshing_since is not None
+                    and now - self._refreshing_since < WEDGED_SECONDS)
+            start = stale and not busy
             if start:
-                self._refreshing = True
+                self._refreshing_since = now
         if start:
-            t = threading.Thread(target=self._refresh, daemon=True,
-                                 name=f"live-counts-{self._name}")
-            self._thread = t
-            t.start()
+            try:
+                t = threading.Thread(target=self._refresh, daemon=True,
+                                     name=f"live-counts-{self._name}")
+                self._thread = t
+                t.start()
+            except Exception:  # noqa: BLE001 - no thread: the next ask tries again
+                logger.warning("%s counts: couldn't start a count", self._name, exc_info=True)
+                with self._lock:
+                    self._refreshing_since = None
+        if age is not None and age >= max_age * TOO_OLD_FACTOR:
+            return None
         return value
 
     def settle(self, timeout: float = 10.0) -> None:
@@ -60,16 +80,25 @@ class LiveCounts:
         if t is not None:
             t.join(timeout)
 
-    def _store(self, value: Any) -> Any:
+    def _store(self, value: Any, started: float, force: bool = False) -> Any:
         with self._lock:
-            self._value, self._at = value, self._clock()
+            # an older count finishing late never covers a newer one
+            if force or self._at is None or started >= self._at:
+                self._value, self._at = value, started
         return value
 
     def _refresh(self) -> None:
+        started = self._clock()
         try:
-            self._store(self._compute())
+            self._store(self._compute(), started)
+            self._warned = False
         except Exception:  # noqa: BLE001 - the strip keeps the last counts
-            logger.debug("%s counts failed", self._name, exc_info=True)
+            if not self._warned:
+                self._warned = True
+                logger.warning("%s counts failed (the strip keeps the last ones)",
+                               self._name, exc_info=True)
+            else:
+                logger.debug("%s counts failed again", self._name, exc_info=True)
         finally:
             with self._lock:
-                self._refreshing = False
+                self._refreshing_since = None

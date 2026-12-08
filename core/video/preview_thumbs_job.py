@@ -425,10 +425,10 @@ class ThumbsJob:
                 "SELECT status, COUNT(*), SUM(bytes) FROM video_preview_thumbs GROUP BY status")}
         return counts, self.fallback_used()
 
-    def status(self, max_age: float = 0) -> Dict[str, Any]:
+    def status(self, max_age: float = 0, counts: bool = True) -> Dict[str, Any]:
         """``max_age``: counts this many seconds old will do (the live strip
         asks every few seconds)"""
-        got = self._counts.get(max_age)
+        got = self._counts.get(max_age) if counts else None
         elapsed = max(1.0, time.time() - self.stats["started"])
         if got is None:
             # still being counted (the live strip's first ask): no numbers yet

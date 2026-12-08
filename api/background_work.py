@@ -32,6 +32,16 @@ def _eta(left: Optional[int], per_hour: Optional[float]) -> Optional[int]:
     return int(left / per_hour * 3600)
 
 
+def _live_status(job: Any) -> Dict[str, Any]:
+    """a job's status for the strip: its state first, and its counts (which
+    walk whole tables, in the background) only when it's doing something.
+    a job that's off or caught up never counts while the bell is open"""
+    st = job.status(counts=False)
+    if _job_state(st) in ("working", "waiting", "paused"):
+        st = job.status(max_age=LIVE_COUNTS_MAX_AGE)
+    return st
+
+
 def _job_state(st: Dict[str, Any]) -> str:
     if st.get("paused"):
         return "paused"
@@ -72,7 +82,7 @@ def music_lane() -> Dict[str, Any]:
         from core.analysis.worker import get_worker
         w = get_worker()
         if w is not None:
-            st = w.status(max_age=LIVE_COUNTS_MAX_AGE)
+            st = _live_status(w)
             cur = st.get("current") or {}
             jobs.append({"key": "music-analysis", "label": "Song analysis", "state": _job_state(st),
                          "why": st.get("waiting"), "done": st.get("done"), "total": st.get("total"),
@@ -128,7 +138,7 @@ def video_lane() -> Dict[str, Any]:
         from core.video.markers.job import peek_job
         mj = peek_job()
         if mj is not None:
-            st = mj.status(max_age=LIVE_COUNTS_MAX_AGE)
+            st = _live_status(mj)
             cur = st.get("current") or {}
             item = {}
             if cur:
@@ -144,7 +154,7 @@ def video_lane() -> Dict[str, Any]:
         from core.video import preview_thumbs_job
         tj = preview_thumbs_job._job
         if tj is not None:
-            st = tj.status(max_age=LIVE_COUNTS_MAX_AGE)
+            st = _live_status(tj)
             jobs.append({"key": "video-thumbnails", "label": "Preview thumbnails", "state": _job_state(st),
                          "why": st.get("waiting"), "done": st.get("done"), "total": None,
                          "bytes": st.get("bytes"), "verb": "Making previews",

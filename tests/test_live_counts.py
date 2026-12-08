@@ -68,6 +68,74 @@ def test_exact_counts_are_still_counted_on_the_spot():
     assert lc.get(0) == 1 and lc.get(0) == 2
 
 
+def test_counts_far_too_old_are_not_shown():
+    """the bell opened after a long quiet spell: no numbers (and no eta made
+    from them) until the fresh ones are in"""
+    now = [0.0]
+    gate = threading.Event()
+    gate.set()
+    lc = LiveCounts(lambda: (gate.wait(5), 5)[1], "t", clock=lambda: now[0])
+    lc.get(max_age=45)
+    lc.settle()
+    now[0] += 45 * 11
+    gate.clear()
+    assert lc.get(max_age=45) is None
+    gate.set()
+    lc.settle()
+    assert lc.get(max_age=45) == 5
+
+
+def test_a_late_background_count_never_covers_newer_exact_counts():
+    now = [0.0]
+    gate = threading.Event()
+    vals = iter(["old", "exact"])
+    lc = LiveCounts(lambda: (gate.wait(5), next(vals))[1], "t", clock=lambda: now[0])
+    lc.get(max_age=45)                         # background count starts at 0
+    now[0] = 1.0
+    gate.set()
+    # an exact ask started after it, so it wins even if the old one lands last
+    lc._compute = lambda: "exact"
+    assert lc.get(0) == "exact"
+    lc._store("old", 0.0)                      # the old count landing late
+    assert lc.get(max_age=45) == "exact"
+    lc.settle()
+
+
+def test_a_wedged_count_doesnt_block_the_next_one_forever():
+    from core.background_work import live_counts as LC
+    now = [0.0]
+    hang, calls = threading.Event(), []
+    lc = LiveCounts(lambda: (calls.append(1), hang.wait(5), 1)[2], "t", clock=lambda: now[0])
+    lc.get(max_age=45)
+    now[0] += 60
+    lc.get(max_age=45)
+    assert len(calls) == 1                     # still counting: not twice
+    now[0] += LC.WEDGED_SECONDS + 1
+    lc.get(max_age=45)
+    time.sleep(0.2)
+    assert len(calls) == 2                     # taken as wedged: a new one
+    hang.set()
+    lc.settle()
+
+
+def test_a_thread_that_wont_start_doesnt_stop_later_counts(monkeypatch):
+    from core.background_work import live_counts as LC
+
+    class NoThread:
+        def __init__(self, *a, **k):
+            pass
+
+        def start(self):
+            raise RuntimeError("can't start new thread")
+    lc = LiveCounts(lambda: 3, "t")
+    monkeypatch.setattr(LC.threading, "Thread", NoThread)
+    assert lc.get(max_age=45) is None
+    monkeypatch.undo()
+    lc.get(max_age=45)
+    lc.settle()
+    assert lc.get(max_age=45) == 3
+
+
 def test_a_failed_count_keeps_the_last_ones():
     state = {"fail": False}
 
@@ -96,7 +164,8 @@ def test_the_live_route_answers_at_once_while_a_job_is_still_counting(monkeypatc
     gate = threading.Event()
 
     class Worker:
-        running, paused, waiting, current = True, False, None, None
+        running, paused, waiting = True, False, None
+        current = {"track_id": 0}   # working (no song to look up)
         stats = {"started": time.time(), "analyzed": 0}
 
         def __init__(self):

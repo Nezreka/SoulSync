@@ -97,6 +97,7 @@ describe('a new profile in the same tab', () => {
     const seeded: string[] = [];
     lift<() => void>(DOWNLOADS, ['_notifResetForProfile'], '_notifResetForProfile', {
       _notifState: state,
+      _notifLiveRestart: () => seeded.push('live restart'),
       _notifHealth: { slskd: 'down' },
       _updateNotifBadge: () => undefined,
       _updateNotifDlBadge: () => undefined,
@@ -110,8 +111,9 @@ describe('a new profile in the same tab', () => {
     expect(state.pending).toEqual([]);
     expect(state.sysStats).toBeNull();
     expect(state.seeded).toBe(false);
+    // the background strip starts over (an ask from before is dropped), then
     // its own journal, and the numbers only if it's an admin (_seedNotifSys asks)
-    expect(seeded).toEqual(['journal', 'sys']);
+    expect(seeded).toEqual(['live restart', 'journal', 'sys']);
   });
 });
 
