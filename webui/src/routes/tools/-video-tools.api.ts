@@ -77,8 +77,43 @@ export interface VideoScanStatus {
   episodes?: number;
   percent?: number | null;
   removed?: number;
+  /** #2488: titles that look removed but were kept, waiting for an admin */
+  kept?: number;
   error?: string | null;
   last_scan_at?: string | null;
+}
+
+/** a removal a scan held back (#2488) */
+export interface HeldRemoval {
+  key: string;
+  table: 'movies' | 'shows';
+  server_source: string;
+  count: number;
+  existing: number | null;
+  reason: string | null;
+  at: string | null;
+  titles: Array<{ title: string; year: number | null }>;
+}
+
+export async function fetchHeldRemovals(): Promise<HeldRemoval[]> {
+  const got = await getJson<{ held?: HeldRemoval[] }>('/api/video/scan/held');
+  return got?.held ?? [];
+}
+
+export function confirmHeldRemoval(
+  hold: HeldRemoval,
+): Promise<{ removed?: number; error?: string }> {
+  return sendJson('/api/video/scan/held/confirm', 'POST', {
+    table: hold.table,
+    server_source: hold.server_source,
+  });
+}
+
+export function keepHeldRemoval(hold: HeldRemoval): Promise<{ success?: boolean }> {
+  return sendJson('/api/video/scan/held/dismiss', 'POST', {
+    table: hold.table,
+    server_source: hold.server_source,
+  });
 }
 
 export function fetchVideoScanStatus(): Promise<VideoScanStatus | null> {

@@ -80,6 +80,38 @@ def _genres_json(obj: Any) -> Optional[str]:
     return json.dumps(genres) if genres else None
 
 
+def _genre_owner(server_source: str) -> Optional[str]:
+    """who the genres are recorded as written by (#2487). an import comes
+    through here as "soulsync", but its genres are a provider's (spotify,
+    deezer...), so it isn't stamped as a media server: left unowned, the way
+    rows were before the order existed"""
+    src = str(server_source or "").lower()
+    return None if src in ("", "soulsync") else src
+
+
+def _server_genres(cursor, table: str, entity_id: int, server_source: str,
+                   genres_json: Optional[str]) -> Optional[str]:
+    """#2487: the server's genres as this row would take them. with a genre
+    source order set they don't replace genres a ranked provider wrote (a
+    server ranks after every provider), and unified names apply here too"""
+    if genres_json is None:
+        return None
+    from core.library2.genre_source import genres_for_write
+    return genres_for_write(cursor, table, entity_id, _genre_owner(server_source), genres_json)
+
+
+def _unified(genres_json: Optional[str]) -> Optional[str]:
+    if genres_json is None:
+        return None
+    from core.library2.genre_source import unify, unify_on
+    return json.dumps(unify(json.loads(genres_json))) if unify_on() else genres_json
+
+
+def _has_genres_source(cursor, table: str) -> bool:
+    return any(r[1] == "genres_source"
+               for r in cursor.execute(f"PRAGMA table_info({table})").fetchall())
+
+
 def _held(cursor, entity_type: str, entity_id: int) -> bool:
     """#2046: a reviewed and locked row keeps its name, year, art and genres
     when an import lands on it. It is still mapped to the server, like any
@@ -122,6 +154,7 @@ def upsert_artist(cursor, *, server_source: str, server_id: str, name: str,
     if row is None:
         if not allow_create:
             return None
+        genres_json = _unified(genres_json)
         artist_id = int(cursor.execute(
             "INSERT INTO lib2_artists(name, name_key, sort_name, image_url, genres,"
             "                         server_source, server_id, monitored)"
@@ -129,6 +162,9 @@ def upsert_artist(cursor, *, server_source: str, server_id: str, name: str,
             (name, _name_key(name), name, image_url, genres_json,
              server_source, str(server_id)),
         ).lastrowid)
+        if genres_json is not None and _has_genres_source(cursor, "lib2_artists"):
+            cursor.execute("UPDATE lib2_artists SET genres_source=? WHERE id=?",
+                           (_genre_owner(server_source), artist_id))
         if is_media_server_source(server_source):
             upsert_mapping(cursor, "artist", artist_id, server_source, server_id)
         return artist_id
@@ -145,12 +181,15 @@ def upsert_artist(cursor, *, server_source: str, server_id: str, name: str,
         "ELSE COALESCE(NULLIF(?, ''), image_url) END"
     )
     # genres_locked: SoulSync's genre jobs settled these (upstream 8f97aafbb)
-    genres_set = ("genres=CASE WHEN COALESCE(genres_locked,0)=1 THEN genres "
-                  "WHEN genres IS NULL OR genres IN ('', '[]') "
-                  "THEN COALESCE(?, genres) ELSE genres END"
-                  if not overwrite else
-                  "genres=CASE WHEN COALESCE(genres_locked,0)=1 THEN genres "
-                  "ELSE COALESCE(?, genres) END")
+    genres_json = _server_genres(cursor, "lib2_artists", artist_id, server_source, genres_json)
+    takes = ("COALESCE(genres_locked,0)=0 AND ? IS NOT NULL"
+             + ("" if overwrite else " AND (genres IS NULL OR genres IN ('', '[]'))"))
+    genres_set = f"genres=CASE WHEN {takes} THEN ? ELSE genres END"
+    params = [genres_json, genres_json]
+    if _has_genres_source(cursor, "lib2_artists"):
+        # who wrote them, so the order can tell next time (#2487)
+        genres_set += f", genres_source=CASE WHEN {takes} THEN ? ELSE genres_source END"
+        params += [genres_json, _genre_owner(server_source)]
     cursor.execute(
         "UPDATE lib2_artists"
         "   SET name=?, name_key=?,"
@@ -158,7 +197,7 @@ def upsert_artist(cursor, *, server_source: str, server_id: str, name: str,
         f"       {genres_set},"
         "       server_source=?, server_id=?, updated_at=CURRENT_TIMESTAMP"
         " WHERE id=?",
-        (name, _name_key(name), image_url, genres_json, server_source,
+        (name, _name_key(name), image_url, *params, server_source,
          str(server_id), artist_id),
     )
     if is_media_server_source(server_source):
@@ -261,6 +300,7 @@ def upsert_album(cursor, *, server_source: str, server_id: str, artist_id: int,
     if row is None:
         if not allow_create:
             return None
+        genres_json = _unified(genres_json)
         album_id = int(cursor.execute(
             "INSERT INTO lib2_albums(primary_artist_id, title, year, image_url,"
             "                        genres, track_count, duration, origin,"
@@ -269,6 +309,9 @@ def upsert_album(cursor, *, server_source: str, server_id: str, artist_id: int,
             (artist_id, title, year, image_url, genres_json, track_count, duration,
              server_source, str(server_id)),
         ).lastrowid)
+        if genres_json is not None and _has_genres_source(cursor, "lib2_albums"):
+            cursor.execute("UPDATE lib2_albums SET genres_source=? WHERE id=?",
+                           (_genre_owner(server_source), album_id))
     else:
         album_id = int(row[0])
         if not allow_create or _held(cursor, "album", album_id):
@@ -279,19 +322,25 @@ def upsert_album(cursor, *, server_source: str, server_id: str, artist_id: int,
                 (track_count, duration, album_id))
             upsert_mapping(cursor, "album", album_id, server_source, server_id)
             return album_id
+        genres_json = _server_genres(cursor, "lib2_albums", album_id, server_source, genres_json)
+        takes = "COALESCE(genres_locked,0)=0 AND ? IS NOT NULL"
+        genres_set = f"genres=CASE WHEN {takes} THEN ? ELSE genres END"
+        params = [genres_json, genres_json]
+        if _has_genres_source(cursor, "lib2_albums"):
+            genres_set += f", genres_source=CASE WHEN {takes} THEN ? ELSE genres_source END"
+            params += [genres_json, _genre_owner(server_source)]
         cursor.execute(
             "UPDATE lib2_albums"
             "   SET primary_artist_id=?, title=?, year=COALESCE(?, year),"
             "       image_url=CASE WHEN COALESCE(art_locked,0)=1 THEN image_url "
             "                      ELSE COALESCE(NULLIF(?, ''), image_url) END,"
-            "       genres=CASE WHEN COALESCE(genres_locked,0)=1 THEN genres "
-            "                   ELSE COALESCE(?, genres) END,"
+            f"       {genres_set},"
             "       track_count=COALESCE(?, track_count),"
             "       duration=COALESCE(?, duration),"
             "       origin='library', server_source=?, server_id=?,"
             "       updated_at=CURRENT_TIMESTAMP"
             " WHERE id=?",
-            (artist_id, title, year, image_url, genres_json, track_count, duration,
+            (artist_id, title, year, image_url, *params, track_count, duration,
              server_source, str(server_id), album_id),
         )
     if is_media_server_source(server_source):

@@ -60,6 +60,7 @@ import {
   videoFilename,
   type ReelBeatClock,
 } from '../-year.video';
+import { ArtOr } from './year-art';
 import {
   PersonaSlide,
   ReelTheaterModal,
@@ -522,7 +523,10 @@ function SoundtrackPill({ controller: handle }: { controller: SoundtrackHandle }
       <button
         type="button"
         className={styles.soundtrack}
-        onClick={() => void controller.start(tracks)}
+        onClick={() => {
+          // a held song plays inside the click (iOS); otherwise start over
+          if (!controller.resumeFromClick()) void controller.start(tracks);
+        }}
         aria-label={`Play your soundtrack: ${track.title}`}
       >
         <span className={styles.soundtrackIcon} aria-hidden="true">
@@ -1595,7 +1599,7 @@ function OpeningCollage({ year }: { year: YearInListening }) {
   return (
     <div className={styles.collage} aria-hidden="true">
       {art.map((src) => (
-        <img key={src} className={styles.collageArt} src={src} alt="" loading="lazy" />
+        <ArtOr key={src} className={styles.collageArt} src={src} fallback={null} />
       ))}
     </div>
   );

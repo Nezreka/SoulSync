@@ -459,7 +459,7 @@ registerDocsSection({
             body: `
 The **Library** page shows the same library three ways. Pick one with the switch beside the search box:
 
-- **Posters**: the wall, for browsing.
+- **Posters**: the wall, for browsing. **Quality badge** beside the poster size sets where SoulSync's own resolution badge shows: on every poster, **not over overlays** (posters carrying an Overlay Studio overlay keep their own logos clear), or off. It changes the page only, never the poster, and is kept per browser.
 - **Titles**: a table you sort by any column: year, quality, video and audio format, subtitles, size, drive, added date and more. The column button at the right of the header picks which columns show.
 - **Files**: one row per video file, with its path, size, codecs and languages.
 
@@ -564,6 +564,8 @@ Every title has a rich **detail page**:
 ![A movie detail page: art, ratings, format badges and the copies you own](vdet-movie.jpg)
 
 ![A show detail page with season cards and episode counts](vdet-show.jpg)
+
+**Customize page** (top right) sets how this profile's movie pages, or show pages, are laid out: **Standard** is the cinematic page, **Expanded** gives the backdrop the whole screen and the full story, and **Compact** is a slim header straight to the seasons, episodes and files. Or set each part yourself: the backdrop's height, the title or logo's size, the story (whole, a few lines or hidden) and the ratings, awards, crew and links (shown or hidden). Movies and shows keep their own, each profile keeps its own, and every pick saves at once.
 
 - Hero art, overview, cast & crew
 - Ratings, awards, and a post-credits / stinger flag
@@ -1479,7 +1481,11 @@ registerDocsSection({
 
 ![Overlay Studio: badge templates with per-type settings for movies, shows, seasons and episodes](vtool-overlays.jpg)
 
-When you want the originals back, the **cleanup** tool removes overlays again.
+**Status** reads one word whatever the provider calls it: **Airing** (a season is mid-run: an episode came out in the last 14 days and the next one is due within 14), **Returning** (renewed or continuing, between seasons), **Upcoming** (planned, in production or nothing out yet), **Ended**, **Canceled**, and **Released** for movies. TMDB's "Returning Series" and TVDB's "continuing" both read as Returning, so a layer shown only when Status is Returning appears on every such show. Airing is worked out from the episodes' air dates each time overlays are applied, so with Auto-Update Overlays on a banner moves from Airing to Returning on its own when a season ends. It needs the next episode on record in the show's episode list (the one the calendar uses); until it is, the show reads as Returning. A template with no rule on Airing treats an airing show as Returning, so templates made before Airing existed keep their banners. A status logo can be named for either word (returning.png or returning_series.png). The stored status is never changed.
+
+**Rendered** (over the canvas) shows the poster as it gets written: a layer whose rule doesn't match the sample or the real title you picked, and a badge with nothing to show (no Rotten Tomatoes score, say), are hidden instead of faded. They stay in the Layers panel and nothing about the template changes. **On real titles** draws your template on a few library posters with each title's own data, the way it's applied; switch it to **Sample values** to fill what a title doesn't have and see the whole design. Gallery cards use sample values.
+
+When you want the originals back, the **cleanup** tool removes overlays again. Applying, removing or resetting an overlay also updates the poster on SoulSync's own pages, no scan needed.
 
 > [!WARNING]
 > The Overlay Studio is a management surface — **admin-only** for both reads and writes.

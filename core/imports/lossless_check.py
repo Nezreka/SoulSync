@@ -61,8 +61,10 @@ SLICES = (0.2, 0.5, 0.8)
 # a lossless file from these came from the label through the store: a dark
 # master there is the real release, not a rip, and swapping it for the next
 # candidate (often a soulseek mp3) only made the library worse (#2444). such
-# a file is kept and the doubt logged, never quarantined
-OFFICIAL_STORES = frozenset(("tidal", "qobuz", "hifi", "deezer", "deezer_dl", "amazon"))
+# a file is kept and the doubt logged, never quarantined. the names are the
+# download sources' own (core/downloads/source_policy): a deezer download is
+# 'deezer_dl', so a bare 'deezer' only ever matched a soulseek user (#2482)
+OFFICIAL_STORES = frozenset(("tidal", "qobuz", "hifi", "deezer_dl", "amazon"))
 _MEAN = re.compile(r"mean_volume:\s*(-?\d+(?:\.\d+)?)\s*dB")
 
 
@@ -140,14 +142,20 @@ def detect_lossy_transcode(file_path: str) -> Optional[str]:
     if sample_rate < 44100 or length < 8:
         return None
     starts = sorted({round(max(0.0, min(length * share, length - SAMPLE_SECONDS)), 1) for share in SLICES})
+    # a file above 48 kHz is measured at 44.1 kHz (#2482): the same filters at
+    # 96/192 kHz let the music below the cut leak into the top band, so a
+    # 128 kbps mp3 saved as a 192 kHz flac read -64 dB up there and passed.
+    # 44.1/48 kHz files are measured exactly as before
+    at_44k = "aresample=44100," if sample_rate > 48000 else ""
     levels = []
     for start in starts:
-        mid = _band_level(file_path, start, _steep("highpass", MID_BAND[0]) + "," + _steep("lowpass", MID_BAND[1]))
+        mid = _band_level(file_path, start,
+                          at_44k + _steep("highpass", MID_BAND[0]) + "," + _steep("lowpass", MID_BAND[1]))
         if mid is None or mid < MID_FLOOR_DB:
             # nothing in the mid band here (a quiet stretch) says nothing
             levels.append((None, None))
             continue
-        top = _band_level(file_path, start, _steep("highpass", TOP_FROM))
+        top = _band_level(file_path, start, at_44k + _steep("highpass", TOP_FROM))
         levels.append((mid, top))
         if judge(mid, top) is None:
             return None               # real top end in this slice: not a transcode

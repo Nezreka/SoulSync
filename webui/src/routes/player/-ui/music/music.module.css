@@ -462,6 +462,15 @@
   height: calc(var(--u) * 1.1);
 }
 
+.pickArt {
+  flex: none;
+  width: calc(var(--u) * 3);
+  aspect-ratio: 1;
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+  background: var(--elev-a10);
+}
+
 .pickText {
   display: flex;
   flex: 1;

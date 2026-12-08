@@ -385,7 +385,7 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
               {loading ? <div className={s.loading}>{loading.title}</div> : null}
               {state.status === 'error' ? <div className={s.error}>{state.error}</div> : null}
             </div>
-            {music ? <SongActions item={item} /> : null}
+            {music ? <SongActions item={item} journeys /> : null}
           </div>
           <div className={s.seek}>
             <SeekBar

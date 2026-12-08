@@ -1,0 +1,125 @@
+/**
+ * a song's radio and a sonic adventure: from the song playing the radio
+ * keeps it playing and replaces what came after it; from any other song the
+ * song plays first with its radio behind it. a journey to a song the
+ * analysis hasn't reached says so instead of playing, and one with a path
+ * plays from where you started.
+ */
+
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { PlayItem } from '../../-engine/types';
+
+const api = vi.hoisted(() => ({
+  radio: { kind: 'sonic', tracks: [] as unknown[] } as Record<string, unknown>,
+  adventure: { kind: 'adventure', reason: null, tracks: [] as unknown[] } as Record<
+    string,
+    unknown
+  >,
+  playing: null as { type: string; id: string } | null,
+  played: [] as PlayItem[][],
+  replaced: [] as PlayItem[][],
+  notes: [] as string[],
+}));
+
+vi.mock('@/app/api-client', () => {
+  const ok = (v: unknown) => ({ json: async () => v });
+  return {
+    apiClient: {
+      get: (url: string) => {
+        if (url.startsWith('player/music/radio/')) return ok(api.radio);
+        if (url === 'player/music/adventure') return ok(api.adventure);
+        if (url === 'library/v2/songs')
+          return ok({
+            songs: [{ id: 42, title: 'Angel', artist_name: 'Massive Attack', album_id: 9 }],
+          });
+        return ok({});
+      },
+    },
+  };
+});
+
+vi.mock('../playback/use-player', () => ({
+  getEngine: () => ({
+    getState: () => ({ item: api.playing }),
+    replaceUpcoming: (items: PlayItem[]) => api.replaced.push(items),
+  }),
+  playItems: (items: PlayItem[]) => api.played.push(items),
+}));
+
+vi.mock('../notice', () => ({ notify: (text: string) => api.notes.push(text) }));
+
+const row = (id: number) => ({ track_id: id, title: `song ${id}`, artist: 'A', album_id: 9 });
+const seed: PlayItem = { type: 'track', id: '5', title: 'Teardrop' };
+
+beforeEach(() => {
+  api.radio = { kind: 'sonic', tracks: [row(5), row(6), row(7)] };
+  api.adventure = { kind: 'adventure', reason: null, tracks: [row(5), row(8), row(42)] };
+  api.playing = null;
+  api.played = [];
+  api.replaced = [];
+  api.notes = [];
+});
+
+describe('song radio', () => {
+  it('from the song playing, keeps it and replaces what came after', async () => {
+    api.playing = { type: 'track', id: '5' };
+    const { startRadio } = await import('./sonic-adventure');
+    await startRadio(seed);
+    expect(api.played).toEqual([]);
+    expect(api.replaced[0].map((x) => x.id)).toEqual(['6', '7']);
+    expect(api.notes).toEqual(['Sonic radio from Teardrop']);
+  });
+
+  it('from another song, plays it first with its radio behind', async () => {
+    api.playing = { type: 'track', id: '99' };
+    const { startRadio } = await import('./sonic-adventure');
+    await startRadio(seed);
+    expect(api.replaced).toEqual([]);
+    expect(api.played[0].map((x) => x.id)).toEqual(['5', '6', '7']);
+  });
+
+  it('with no songs, says so and leaves the queue alone', async () => {
+    api.radio = { kind: 'none', tracks: [] };
+    const { startRadio } = await import('./sonic-adventure');
+    await startRadio(seed);
+    expect(api.played).toEqual([]);
+    expect(api.replaced).toEqual([]);
+    expect(api.notes).toEqual(['No radio from Teardrop yet']);
+  });
+});
+
+describe('sonic adventure', () => {
+  async function pickAngel() {
+    const { AdventureHost, openAdventure } = await import('./sonic-adventure');
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <AdventureHost />
+      </QueryClientProvider>,
+    );
+    act(() => openAdventure(seed));
+    fireEvent.change(screen.getByLabelText('Find the song to end on'), {
+      target: { value: 'angel' },
+    });
+    fireEvent.click(await screen.findByText('Angel'));
+  }
+
+  it('plays the journey from where you started', async () => {
+    await pickAngel();
+    await waitFor(() => expect(api.played.length).toBe(1));
+    expect(api.played[0].map((x) => x.id)).toEqual(['5', '8', '42']);
+    expect(api.played[0][0]).toBe(seed);
+    expect(api.notes).toEqual(['Sonic adventure to Angel: 3 songs']);
+    expect(screen.queryByLabelText('Find the song to end on')).toBeNull();
+  });
+
+  it("says the analysis hasn't reached a song instead of playing", async () => {
+    api.adventure = { kind: 'none', reason: 'not_analysed', tracks: [] };
+    await pickAngel();
+    expect(await screen.findByRole('status')).toHaveTextContent(/analysis hasn't reached/);
+    expect(api.played).toEqual([]);
+  });
+});

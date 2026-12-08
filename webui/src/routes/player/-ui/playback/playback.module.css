@@ -147,6 +147,61 @@
 
 .seekPlayed {
   background: var(--pl-text);
+  transition: opacity 0.25s ease;
+}
+
+/* the app's wavy timeline: while a video plays the watched part ripples,
+   one masked layer over the rail (a scrolling mask, no layout per frame).
+   pause, hover or a drag lays it flat so the exact spot reads */
+.seekWave {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  height: calc(var(--u) * 0.8);
+  background: var(--pl-text);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-50%) scaleY(0.3);
+  transition:
+    opacity 0.25s ease,
+    transform 0.25s ease;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 10' preserveAspectRatio='none'%3E%3Cpath d='M-10 5Q-5 9 0 5T10 5T20 5T30 5' fill='none' stroke='black' stroke-width='2.4'/%3E%3C/svg%3E")
+    0 50% / calc(var(--u) * 1.6) 100% repeat-x;
+  animation: seekWave 1.4s linear infinite;
+  animation-play-state: paused;
+}
+
+.seekWave[data-on='true'] {
+  opacity: 1;
+  transform: translateY(-50%) scaleY(1);
+  animation-play-state: running;
+}
+
+.seekTrack:has(.seekWave[data-on='true']) .seekPlayed {
+  opacity: 0;
+}
+
+.seekTrack:hover .seekWave,
+.seekTrack:focus-visible .seekWave {
+  opacity: 0;
+  transform: translateY(-50%) scaleY(0.3);
+}
+
+.seekTrack:hover:has(.seekWave) .seekPlayed,
+.seekTrack:focus-visible:has(.seekWave) .seekPlayed {
+  opacity: 1;
+}
+
+@keyframes seekWave {
+  to {
+    mask-position-x: calc(var(--u) * 1.6);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .seekWave {
+    animation: none;
+  }
 }
 
 .seekTrack:hover .seekPlayed,

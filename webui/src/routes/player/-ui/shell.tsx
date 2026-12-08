@@ -38,6 +38,7 @@ import { ContextMenuHost } from './context-menu';
 import { BackIcon, CamcorderIcon, ChevronIcon, ExitIcon, GearIcon, MoreIcon } from './icons';
 import { ItemInfoHost } from './item-info';
 import { AddToPlaylistHost } from './music/add-to-playlist';
+import { AdventureHost } from './music/sonic-adventure';
 import { NoticeHost } from './notice';
 import { NotificationBell } from './notifications';
 import { useNowPlaying } from './now-playing';
@@ -575,6 +576,7 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
       <FourKAskHost />
       <ReminderBell />
       <AddToPlaylistHost />
+      <AdventureHost />
       <AddToVideoPlaylistHost />
       <SendSheetHost />
       <RatePromptHost />

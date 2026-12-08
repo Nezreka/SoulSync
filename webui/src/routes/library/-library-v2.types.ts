@@ -758,6 +758,8 @@ export interface LibraryV2RankedTarget {
   format?: string;
   bit_depth?: number;
   min_sample_rate?: number;
+  /** #2481: a highest sample rate ('up to 48 kHz'); absent = no cap */
+  max_sample_rate?: number;
   min_bitrate?: number;
 }
 

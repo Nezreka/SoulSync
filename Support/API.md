@@ -3862,6 +3862,14 @@ Public playlists by name, from the services that can be searched without anyone'
 
 `GET /api/playlists/public-preview?source=deezer|spotify&id=<id>` returns the first 50 songs of one of those playlists as `{songs: [{title, artist}], total}`, so you can look before adding it.
 
+#### Library scan: removals held back
+
+A Deep Scan that would remove more than half of a library over 100 titles does it only when the scan is trusted: the server's own count of the library matched what was read and no title failed. Otherwise the titles stay and the removal is held. `GET /api/video/scan/status` reports each library's `prune` (`stale`, `removed`, `kept`, `reason`) and a total `kept` after a scan.
+
+- `GET /api/video/scan/held` (admin): each held removal, `{key, table, server_source, count, existing, reason, at, titles}` with the first 25 titles.
+- `POST /api/video/scan/held/confirm` (admin), body `{table, server_source}`: removes the held titles still there, and their overlay records. Database rows only; no file is touched. Answers `{removed}`.
+- `POST /api/video/scan/held/dismiss` (admin), same body: keeps them for good (later scans don't hold them again; one the server lists again leaves that list). Any scan that sees a held title on the server takes it off the hold first.
+
 ### Video chapters
 
 `GET /api/player/tracks/<type>/<id>` also returns `chapters`: the file's own chapter marks as `[{start, end, title}]` in seconds (empty when the file has fewer than two). The web player lists them in its chapter menu.

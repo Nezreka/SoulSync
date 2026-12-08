@@ -79,6 +79,8 @@ def _status(v):
     if not v:
         return None
     s = str(v).lower()
+    if "airing" in s:
+        return "Airing"
     if "cancel" in s:
         return "Canceled"
     if "end" in s:
@@ -87,9 +89,52 @@ def _status(v):
         return "Returning"
     if "releas" in s:
         return "Released"
-    if "upcom" in s or "announc" in s or "production" in s:
+    if any(w in s for w in ("upcom", "announc", "production", "planned", "pilot", "rumor")):
         return "Upcoming"
     return _up(v)
+
+
+# a show counts as airing while a season is mid-run: an episode aired in the
+# last AIRING_WINDOW_DAYS and the next one airs within as many days (#2493)
+AIRING_WINDOW_DAYS = 14
+
+
+def canonical_status(raw, *, kind="show", last_aired=None, next_airing=None, today=None):
+    """the one status word a title's overlay conditions and badges see (#2490,
+    #2493), from the provider's raw status and, for a show, its episode dates:
+
+      Canceled / Ended   the provider says so (trusted over any dates)
+      Upcoming           planned, in production, a pilot, or nothing aired yet
+      Airing             a season is mid-run: an episode aired in the last 14
+                         days and the next one airs in the next 14
+      Returning          renewed or continuing, between seasons
+      Released           a movie that's out
+
+    dates are ISO strings (episodes.air_date). a show with no dates on record
+    keeps what the provider says. None when there's nothing to go on."""
+    from datetime import date, timedelta
+    word = _status(raw)
+    if kind != "show":
+        return word
+    if word in ("Canceled", "Ended"):
+        return word
+    today = today or date.today()
+
+    def day(v):
+        try:
+            return date.fromisoformat(str(v)[:10]) if v else None
+        except ValueError:
+            return None
+
+    last, nxt = day(last_aired), day(next_airing)
+    if last is None and nxt is not None:
+        return "Upcoming"            # scheduled, nothing out yet
+    window = timedelta(days=AIRING_WINDOW_DAYS)
+    if last is not None and nxt is not None and today - last <= window and nxt - today <= window:
+        return "Airing"
+    if word == "Upcoming" and last is not None:
+        return "Returning"           # the provider's word is stale: episodes are out
+    return word
 
 
 def _runtime(v):

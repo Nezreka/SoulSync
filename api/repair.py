@@ -208,7 +208,22 @@ def repair_job_run(job_id):
     enforce that path scope; metadata-only jobs use the accompanying name.
     Other jobs ignore the scope and run library-wide."""
     try:
-        if _repair_worker() is None:
+        worker = _repair_worker()
+        from core.repair_jobs.cache_evictor import worker_cannot_take_it
+        if job_id == 'cache_evictor' and worker_cannot_take_it(worker):
+            # #2478: during a library upgrade the worker isn't started yet or
+            # is held for it, and a queued run would wait for the whole
+            # upgrade. the cache cleanup never touches the catalogue, so it
+            # runs now (the cache only, see run_cleanup_now)
+            from core.repair_jobs.cache_evictor import run_cleanup_now
+            database = getattr(worker, 'db', None)
+            if database is None:
+                from database.music_database import get_database
+                database = get_database()
+            started = run_cleanup_now(database)
+            return jsonify({'success': True, 'job_id': job_id, 'direct': True,
+                            'already_running': not started}), 200
+        if worker is None:
             return jsonify({'error': 'Repair worker not initialized'}), 400
 
         body = request.get_json(silent=True) or {}

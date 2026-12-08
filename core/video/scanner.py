@@ -239,13 +239,26 @@ class VideoLibraryScanner:
             # Totals up front so the progress bar shows a REAL percentage
             # (movies + shows are the unit; episodes ride along under each show).
             total = 0
+            # the server's own count of each library, on a read of the whole of
+            # it: what a scan has to match before it may remove a lot (#2488)
+            server_totals: dict = {}
             try:
                 c = source.counts(incremental=incremental) or {}
                 total = (int(c.get("movies", 0) or 0) if do_movies else 0) + \
                         (int(c.get("shows", 0) or 0) if do_shows else 0)
+                if not incremental and not disk:
+                    server_totals = {k: int(c[k]) for k in ("movies", "shows") if c.get(k) is not None}
             except Exception:
                 logger.debug("video scan: counts() unavailable; progress will be indeterminate")
             processed = 0
+            prune_report: dict = {}
+            failed = {"movies": 0, "shows": 0}
+
+            def trusted(kind: str, read: int) -> bool:
+                """a big removal is real when the server's own count of the
+                library matches what this scan read, and none of it failed"""
+                want = server_totals.get(kind)
+                return want is not None and failed[kind] == 0 and read >= want and not self._cancel
 
             def pct():
                 return round(processed / total * 100) if total else None
@@ -275,6 +288,8 @@ class VideoLibraryScanner:
                     # the recent-window fallback (no baseline) we keep the count-based
                     # early-stop. Either way a re-upsert isn't tallied as a NEW movie.
                     if quick and sid in known_movies:
+                        # on the server: what release_held needs (an incremental never prunes)
+                        seen_movies.add(sid)
                         try:
                             self.db.upsert_movie(server, item, preserve_enrichment=preserve)
                         except Exception:
@@ -289,6 +304,7 @@ class VideoLibraryScanner:
                         self.db.upsert_movie(server, item, preserve_enrichment=preserve)
                     except Exception:
                         logger.exception("video scan: skipping movie %s", sid)
+                        failed["movies"] += 1
                         continue
                     seen_movies.add(sid)
                     movies += 1
@@ -298,6 +314,8 @@ class VideoLibraryScanner:
                 self._set(movies=movies, percent=pct())
                 # the disk walk passed every title, read or not: none of them is gone
                 seen_movies |= {str(i) for i in getattr(source, "walked", lambda _t: set())("movies")}
+                # a title a held removal waits on that the server has again stays (#2488)
+                self.db.release_held("movies", server, seen_movies)
                 # Prune ONLY on a deep scan, and only when we actually saw items —
                 # so a transient empty response can never wipe the library. The prune
                 # runs AFTER the bar fills, and a big cleanup (many orphaned rows +
@@ -305,8 +323,10 @@ class VideoLibraryScanner:
                 # "cleaning up", not a stuck 100%.
                 if do_prune and seen_movies:
                     self._set(phase="cleaning up removed movies", percent=pct())
-                removed_m = (self.db.prune_missing("movies", server, seen_movies)
-                             if do_prune and seen_movies else 0)
+                if do_prune and seen_movies:
+                    prune_report["movies"] = self.db.prune_missing_report(
+                        "movies", server, seen_movies, trusted=trusted("movies", movies))
+                    removed_m = prune_report["movies"]["removed"]
 
             # ── Shows ── (skipped entirely on a movie-only scan)
             seen_shows: set[str] = set()
@@ -331,6 +351,7 @@ class VideoLibraryScanner:
                                   for e in s.get("episodes", []) if e.get("server_id")]
                         complete = sid in known_shows and all(eid in known_eps for eid in ep_ids)
                         if complete:
+                            seen_shows.add(sid)
                             consec += 1
                             if consec >= INCREMENTAL_STOP_AFTER:
                                 break
@@ -340,6 +361,7 @@ class VideoLibraryScanner:
                         self.db.upsert_show_tree(server, show, preserve_enrichment=preserve)
                     except Exception:
                         logger.exception("video scan: skipping show %s", sid)
+                        failed["shows"] += 1
                         continue
                     seen_shows.add(sid)
                     shows += 1
@@ -347,11 +369,14 @@ class VideoLibraryScanner:
                     processed += 1
                     self._set(shows=shows, episodes=episodes, percent=pct())
                 seen_shows |= {str(i) for i in getattr(source, "walked", lambda _t: set())("shows")}
+                self.db.release_held("shows", server, seen_shows)
                 # Final prune (the one that delays "done" on a deep scan) — show it.
                 if do_prune and seen_shows:
                     self._set(phase="cleaning up removed shows", percent=100)
-                removed_s = (self.db.prune_missing("shows", server, seen_shows)
-                             if do_prune and seen_shows else 0)
+                if do_prune and seen_shows:
+                    prune_report["shows"] = self.db.prune_missing_report(
+                        "shows", server, seen_shows, trusted=trusted("shows", shows))
+                    removed_s = prune_report["shows"]["removed"]
 
             # Profiles linked to their own Plex account get their own watch state
             # (#1941): the scan above read the server account's. Same libraries,
@@ -404,9 +429,12 @@ class VideoLibraryScanner:
             except Exception:   # noqa: BLE001 - never fails the scan itself
                 logger.debug("video scan: server link pass not started", exc_info=True)
 
+            # what reconciling found, removed and kept, and why it kept any (#2488)
             self._set(state="done", phase="complete", finished_at=time.time(),
                       movies=movies, shows=shows, episodes=episodes, percent=100,
-                      removed=removed_m + removed_s)
+                      removed=removed_m + removed_s,
+                      kept=sum(r.get("kept", 0) for r in prune_report.values()),
+                      prune=prune_report)
             logger.info("Video scan (%s) complete: %d movies, %d shows, %d episodes (%d pruned)",
                         mode, movies, shows, episodes, removed_m + removed_s)
         except Exception as e:  # noqa: BLE001 - report any failure to the UI

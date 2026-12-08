@@ -78,6 +78,18 @@ export function playNext(q: Queue, items: PlayItem[]): Queue {
   };
 }
 
+/** a radio from the song playing: it keeps playing, and these replace
+ * everything that was coming after it (shuffle ends: the radio is an order) */
+export function replaceUpcoming(q: Queue, items: PlayItem[]): Queue {
+  if (!q.items.length || q.index < 0) return play(q, items);
+  return {
+    ...q,
+    items: [...q.items.slice(0, q.index + 1), ...items],
+    shuffle: false,
+    unshuffled: null,
+  };
+}
+
 export function append(q: Queue, items: PlayItem[]): Queue {
   if (!q.items.length) return play(q, items);
   return {

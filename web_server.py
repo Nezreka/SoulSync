@@ -454,10 +454,11 @@ def _hold_catalogue_jobs_during_upgrade():
     # Every unsafe HTTP verb can mutate the catalogue.  The old POST-only
     # check left PATCH/PUT/DELETE live during the snapshot import, allowing a
     # user edit or delete to race with (and then be resurrected by) migration.
-    from core.library2.migration_gate import endpoint_is_blocked, request_can_mutate
+    from core.library2.migration_gate import endpoint_is_blocked, request_can_mutate, run_is_catalogue_free
     if (not request_can_mutate(request.method)
             or (not endpoint_is_blocked(request.endpoint, _MIGRATION_BLOCKED_ENDPOINTS)
-                and not lib2_write)):
+                and not lib2_write)
+            or run_is_catalogue_free(request.endpoint, request.view_args)):
         return None
     try:
         from core.library2.migration_gate import migration_required

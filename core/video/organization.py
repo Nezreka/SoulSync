@@ -304,12 +304,93 @@ def normalize(raw: Any) -> dict:
 
 def load(db) -> dict:
     raw = db.get_setting("organization")
+    settings = default_settings()
     if raw:
         try:
-            return normalize(json.loads(raw))
+            settings = normalize(json.loads(raw))
         except (ValueError, TypeError):
             pass
-    return default_settings()
+    naming = _library_naming(db)
+    if naming:
+        settings[LIBRARY_NAMING_KEY] = naming
+    return settings
+
+
+# #2466: libraries with templates of their own, read with the settings so
+# every renderer gets them without being told. a file's library is the one
+# whose folder it's filed under (render_path's root), the same answer for
+# the importer, mass rename and the naming check, so they can't disagree
+LIBRARY_NAMING_KEY = "_library_naming"
+
+
+def _library_naming(db) -> list:
+    try:
+        from core.video.libraries import list_libraries
+        libs = list_libraries(db)
+    except Exception:   # noqa: BLE001 - no libraries: the templates in Settings
+        return []
+    out = []
+    for lib in libs or []:
+        own = (lib.get("options") or {}).get("naming") or {}
+        path = str(lib.get("path") or "").strip()
+        if own and path:
+            out.append({"path": path, "kind": lib.get("kind"), "templates": dict(own)})
+    return out
+
+
+def _path_key(path: Any) -> str:
+    text = os.path.normpath(str(path or "").strip()).replace("\\", "/").rstrip("/")
+    return text.lower() if os.name == "nt" else text
+
+
+def library_of(settings: Any, root: Any) -> dict | None:
+    """the library with templates of its own that ``root`` is filed under
+    (its folder, or a folder inside it), the deepest one; None for the rest"""
+    libs = (settings or {}).get(LIBRARY_NAMING_KEY) if isinstance(settings, dict) else None
+    key = _path_key(root) if root else ""
+    if not libs or not key:
+        return None
+    best = None
+    for lib in libs:
+        base = _path_key(lib.get("path"))
+        if base and (key == base or key.startswith(base + "/")):
+            if best is None or len(base) > len(_path_key(best.get("path"))):
+                best = lib
+    return best
+
+
+def for_root(settings: Any, root: Any) -> dict:
+    """the settings a file filed under ``root`` is named by: its library's
+    own templates over the ones in Settings. an anime show keeps the anime
+    template (for_series_type), its library's anime one when it has one"""
+    if not isinstance(settings, dict):
+        return settings
+    lib = library_of(settings, root)
+    if lib is None:
+        return settings
+    own = lib.get("templates") or {}
+    out = dict(settings)
+    if own.get("movie_template"):
+        out["movie_template"] = own["movie_template"]
+    if settings.get(_ANIME_KEY):
+        if own.get("anime_episode_template"):
+            out["episode_template"] = own["anime_episode_template"]
+    elif own.get("episode_template"):
+        out["episode_template"] = own["episode_template"]
+    return out
+
+
+def templates_in_use(settings: Any, kind: Any) -> list:
+    """every template a ``kind`` ('movie' or anything else for episodes) may
+    be named by: Settings' and each library's own. for the questions asked
+    before naming (does any template need the imdb id, the absolute number)"""
+    settings = settings if isinstance(settings, dict) else {}
+    movie = str(kind or "").lower() == "movie"
+    keys = ("movie_template",) if movie else ("episode_template", "anime_episode_template")
+    out = [str(settings.get(k) or "") for k in keys]
+    for lib in settings.get(LIBRARY_NAMING_KEY) or []:
+        out += [str((lib.get("templates") or {}).get(k) or "") for k in keys]
+    return [t for t in out if t]
 
 
 def save(db, raw: Any) -> dict:
@@ -375,11 +456,18 @@ def for_series_type(settings: Any, series_type: Any) -> dict:
     Everything that renders or reads the episode template takes these, so
     one swap covers the importer, mass rename and the naming check. Any
     other show's settings come back as they were given, not copied."""
-    anime = str((settings or {}).get("anime_episode_template") or "").strip() \
-        if isinstance(settings, dict) else ""
-    if not anime or str(series_type or "").strip().lower() != "anime":
+    if not isinstance(settings, dict) or str(series_type or "").strip().lower() != "anime":
         return settings
-    return dict(settings, episode_template=anime)
+    anime = str(settings.get("anime_episode_template") or "").strip()
+    own_anime = any((lib.get("templates") or {}).get("anime_episode_template")
+                    for lib in settings.get(LIBRARY_NAMING_KEY) or [])
+    if not anime and not own_anime:
+        return settings
+    # marked, so a library's own anime template can take over by root (#2466)
+    out = dict(settings, **{_ANIME_KEY: True})
+    if anime:
+        out["episode_template"] = anime
+    return out
 
 
 def languages_unknown(scope: Any, fields: dict, settings: Any) -> bool:
@@ -546,12 +634,15 @@ def _tidy_component(part: str) -> str:
 _SERIES_TOKEN = re.compile(r"\$(?:\{series\}|series(?![A-Za-z0-9_]))")
 
 
-def episode_folders_below_series(settings: Any, fields: dict) -> list | None:
+_ANIME_KEY = "_anime"
+
+
+def episode_folders_below_series(settings: Any, fields: dict, root: Any = None) -> list | None:
     """The episode template's folders BELOW the series folder, rendered and tidied
     for ``fields`` (the default template gives ['Season 03']). None when no
     folder segment of the template carries $series, i.e. there is no series
     folder to place a new episode under. The file name is never included."""
-    settings = settings if isinstance(settings, dict) else {}
+    settings = for_root(settings if isinstance(settings, dict) else {}, root)
     tmpl = settings.get("episode_template") or DEFAULTS["episode_template"]
     folders = str(tmpl).split("/")[:-1]
     # the FIRST folder naming the series is the series folder: a season folder
@@ -572,9 +663,9 @@ def render_path(scope: Any, root: Any, fields: dict, settings: Any, ext: Any) ->
     """Render the destination for a finished download from the user's templates.
     Returns ``{"dir", "filename", "path"}`` (same shape as ``library_paths.plan_path``).
     An unsupported scope falls back to a flat drop so a file is never lost."""
-    settings = settings if isinstance(settings, dict) else {}
-    fields = fields if isinstance(fields, dict) else {}
     root = str(root or "")
+    settings = for_root(settings if isinstance(settings, dict) else {}, root)
+    fields = fields if isinstance(fields, dict) else {}
     sc = str(scope or "").lower()
 
     if sc == "movie":
@@ -608,5 +699,6 @@ def render_path(scope: Any, root: Any, fields: dict, settings: Any, ext: Any) ->
 __all__ = [
     "DEFAULTS", "default_settings", "normalize", "load", "save",
     "render_template", "render_path", "episode_folders_below_series", "for_series_type",
+    "for_root", "library_of", "templates_in_use", "LIBRARY_NAMING_KEY",
     "COLON_MODES", "replace_colons",
 ]

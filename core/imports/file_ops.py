@@ -939,6 +939,42 @@ def m4a_codec(path):
         return None
 
 
+# #2496: the lossy copy's codec as the probe names a file's format
+_LOSSY_FAMILY = {"mp3": {"mp3"}, "opus": {"opus"}, "aac": {"aac", "m4a"}}
+# the rates the encoders write (lame's mp3 table; aac and opus take the same)
+_STANDARD_KBPS = (32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320)
+
+
+def _snap_kbps(kbps: int) -> int:
+    """a probed bitrate as the standard rate it was encoded at: an "aac 320"
+    probes at 317-319 and is a 320, not a 317 that misses a 320 target: the
+    nearest standard rate within 5%, else the highest one at or below it"""
+    near = [rate for rate in _STANDARD_KBPS if abs(rate - kbps) <= rate * 0.05]
+    if near:
+        return min(near, key=lambda rate: abs(rate - kbps))
+    below = [rate for rate in _STANDARD_KBPS if rate <= kbps]
+    return below[-1] if below else int(kbps)
+
+
+def lossy_conversion_plan(source_quality, codec, bitrate):
+    """(codec, bitrate) to convert a LOSSY file to, or None (#2496): never
+    into its own codec, never above its own bitrate (a 256 kbps aac becomes a
+    256 kbps mp3, not a 320 one that claims more than it holds), never from
+    a file whose bitrate isn't known"""
+    fmt = str(getattr(source_quality, "format", "") or "").lower()
+    src_kbps = getattr(source_quality, "bitrate", None)
+    codec = str(codec or "mp3").lower()
+    if not fmt or fmt in _LOSSY_FAMILY.get(codec, {codec}) or not src_kbps:
+        return None
+    try:
+        target = int(str(bitrate or "320"))
+    except (TypeError, ValueError):
+        target = 320
+    if codec == "opus":
+        target = min(target, 256)
+    return codec, str(min(target, _snap_kbps(int(src_kbps))))
+
+
 def create_lossy_copy(final_path, settings=None):
     """Convert a lossless file (FLAC / ALAC / WAV / AIFF / DSD) to a lossy copy
     using the configured codec. Non-lossless inputs are skipped (#941).
@@ -961,12 +997,18 @@ def create_lossy_copy(final_path, settings=None):
     if not enabled:
         return None
 
-    # Was FLAC-only; now any lossless source. .m4a is probed (ALAC vs AAC).
-    if not is_lossless_audio_path(final_path, probe_codec=m4a_codec):
-        return None
-
     codec = str(settings.get("codec") or config_manager.get("lossy_copy.codec", "mp3")).lower()
     bitrate = str(settings.get("bitrate") or config_manager.get("lossy_copy.bitrate", "320"))
+
+    # Was FLAC-only; now any lossless source. .m4a is probed (ALAC vs AAC).
+    if not is_lossless_audio_path(final_path, probe_codec=m4a_codec):
+        # #2496: a lossy download too, when the profile asks for it
+        if not settings.get("from_lossy"):
+            return None
+        plan = lossy_conversion_plan(probe_audio_quality(final_path), codec, bitrate)
+        if plan is None:
+            return None
+        codec, bitrate = plan
 
     delete_original = settings.get("delete_original")
     if delete_original is None:
@@ -1036,7 +1078,16 @@ def create_lossy_copy(final_path, settings=None):
             # FLAC was always kept alongside the converted MP3/OPUS/AAC even
             # when the user explicitly opted into a lossy-only library
             # (Discord-reported by CAL).
-            if delete_original:
+            # the original goes only when the copy is really there (#2496)
+            copy_written = os.path.isfile(out_path) and os.path.getsize(out_path) > 0
+            # and still reads as audio after its tags were rewritten in place
+            # (a tag save that died halfway leaves a non-empty, broken file)
+            if delete_original and copy_written and probe_audio_quality(out_path) is None:
+                copy_written = False
+            if delete_original and not copy_written:
+                logger.error(f"[Lossy Copy] the copy is missing or doesn't read as audio; "
+                             f"kept the original: {os.path.basename(final_path)}")
+            if delete_original and copy_written:
                 if os.path.normpath(out_path) != os.path.normpath(final_path):
                     try:
                         os.remove(final_path)

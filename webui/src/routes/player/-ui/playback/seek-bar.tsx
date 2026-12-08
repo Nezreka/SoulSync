@@ -103,6 +103,7 @@ export function SeekBar({
   mixOutAt,
   mixFadeSec,
   mixLabel,
+  wavy,
 }: {
   position: number;
   duration: number;
@@ -125,6 +126,10 @@ export function SeekBar({
   mixFadeSec?: number | null;
   /** human label shown when hovering the mix point (e.g. "DJ mix · 8 beats · 124 BPM") */
   mixLabel?: string | null;
+  /** the watched part ripples while this is true (the app's wavy timeline);
+   * false lays it flat (pause), as do hover and drag so the exact spot reads.
+   * left out: no wave at all */
+  wavy?: boolean;
 }) {
   const track = useRef<HTMLDivElement>(null);
   // an id fit for url(#...): react's own has characters a url can't hold
@@ -316,6 +321,14 @@ export function SeekBar({
                 ))
             : null}
         </span>
+        {wavy !== undefined && known ? (
+          <span
+            className={s.seekWave}
+            data-on={wavy && drag === null ? 'true' : undefined}
+            style={{ width: pct(shown) }}
+            aria-hidden
+          />
+        ) : null}
         {known
           ? marks.map((m) => (
               <span

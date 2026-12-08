@@ -7573,6 +7573,9 @@
     // standing in wins over the filter.
     function _plainOn() {
         if (state.view !== 'room' || state.ssOnly) return false;
+        // an edit only exists inside the envelope: in plain mode the key was
+        // stripped and the new words went out as a second message
+        if (state.editing && state.editing.key) return false;
         if (_chanRoom() && (state.thread ||
                 (state.channel || CHAT_DEFAULT_CHANNEL) !== CHAT_DEFAULT_CHANNEL)) return false;
         return true;

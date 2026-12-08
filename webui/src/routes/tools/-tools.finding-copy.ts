@@ -474,13 +474,22 @@ const WRITERS: Record<string, Writer> = {
   fake_lossless: (finding, d, s, verb) => {
     const cutoff = Number(d.cutoff_khz ?? d.detected_cutoff_khz ?? d.cutoff);
     const format = str(d.format).toUpperCase() || 'lossless file';
+    // #2482: what the check measured: music up to one point and nothing from
+    // another up, in every part of the song it could read
+    const musicTo = Number(d.music_to_khz);
+    const silentFrom = Number(d.silent_from_khz);
+    const measured =
+      Number.isFinite(musicTo) && Number.isFinite(silentFrom) && silentFrom > 0
+        ? `: it has music up to ${musicTo} kHz and nothing above ${silentFrom} kHz, where an MP3 or AAC encoder cuts off.`
+        : null;
     return {
       title: s.track || s.file || withoutPrefix(finding.title),
       sub: joinSub(s.artist, s.album),
       problem: `This ${format} looks like it was made from a lossy file${
-        Number.isFinite(cutoff) && cutoff > 0
+        measured ??
+        (Number.isFinite(cutoff) && cutoff > 0
           ? `: its audio stops at ${cutoff} kHz.`
-          : ', going by where its audio stops.'
+          : ', going by where its audio stops.')
       }`,
       fix: redownload(verb),
     };

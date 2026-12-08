@@ -5504,6 +5504,9 @@ const TOOL_HELP_CONTENT = {
 
             <h4>Good to know</h4>
             <p>Movies and TV are separate libraries, so you can scan one or both. Nothing on disk or on the server is changed by a scan. If you just downloaded something, run a <strong>Server Scan</strong> first so the server knows about the file.</p>
+
+            <h4>When a lot is gone</h4>
+            <p>A Deep Scan that finds more than half of a big library missing removes it only when it can vouch for the read: the server's own count of the library matches what was read, and no title failed. Otherwise it keeps them, so a server that answered halfway can't empty your library, and this card says how many and why. <strong>Review and remove</strong> lists them and removes them after you confirm, apart from any a later scan saw on the server again. <strong>Keep them</strong> keeps them for good: later scans don't ask about them again. Either way only SoulSync's own records change, never a media file. Removed titles take their overlay records and stored overlay posters with them.</p>
         `
     },
     'video-server-scan': {

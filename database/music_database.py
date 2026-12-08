@@ -16571,6 +16571,7 @@ class MusicDatabase:
             "lossy_copy_codec": row["lossy_copy_codec"] or "mp3",
             "lossy_copy_bitrate": row["lossy_copy_bitrate"] or "320",
             "lossy_copy_delete_original": bool(row["lossy_copy_delete_original"]),
+            "lossy_copy_from_lossy": bool(_row_value(row, "lossy_copy_from_lossy")),
             "upgrade_policy": row["upgrade_policy"] or "acceptable",
             "upgrade_cutoff_index": int(row["upgrade_cutoff_index"] or 0),
         }
@@ -16607,6 +16608,7 @@ class MusicDatabase:
             "lossy_copy_codec": str(profile.get("lossy_copy_codec") or "mp3"),
             "lossy_copy_bitrate": str(profile.get("lossy_copy_bitrate") or "320"),
             "lossy_copy_delete_original": 1 if profile.get("lossy_copy_delete_original") else 0,
+            "lossy_copy_from_lossy": 1 if profile.get("lossy_copy_from_lossy") else 0,
             "release_import_mode": normalize_release_import_mode(profile.get("release_import_mode")),
             # None when the caller never named it: an update keeps what the row has
             "upgrade_whole_albums": ((1 if profile.get("upgrade_whole_albums") else 0)
@@ -16624,7 +16626,7 @@ class MusicDatabase:
         "is_default", "fallback_enabled", "rank_candidates_by_quality",
         "acoustid_required", "downsample_enabled", "deep_audio_verify",
         "replace_lower_quality", "lossy_copy_enabled", "lossy_copy_delete_original",
-        "upgrade_whole_albums",
+        "lossy_copy_from_lossy", "upgrade_whole_albums",
     )
 
     def list_quality_profiles(self) -> list:
@@ -16666,14 +16668,14 @@ class MusicDatabase:
                         search_mode, rank_candidates_by_quality, upgrade_policy,
                         upgrade_cutoff_index, acoustid_required, downsample_enabled, deep_audio_verify,
                         lossless_verify, replace_lower_quality, lossy_copy_enabled, lossy_copy_codec,
-                        lossy_copy_bitrate, lossy_copy_delete_original, release_import_mode,
-                        upgrade_whole_albums, is_default)
+                        lossy_copy_bitrate, lossy_copy_delete_original, lossy_copy_from_lossy,
+                        release_import_mode, upgrade_whole_albums, is_default)
                    VALUES (:name, :description, :ranked_targets, :fallback_enabled,
                            :search_mode, :rank_candidates_by_quality, :upgrade_policy,
                            :upgrade_cutoff_index, :acoustid_required, :downsample_enabled, :deep_audio_verify,
                            :lossless_verify, :replace_lower_quality, :lossy_copy_enabled, :lossy_copy_codec,
-                           :lossy_copy_bitrate, :lossy_copy_delete_original, :release_import_mode,
-                           COALESCE(:upgrade_whole_albums, 0), 0)""",
+                           :lossy_copy_bitrate, :lossy_copy_delete_original, :lossy_copy_from_lossy,
+                           :release_import_mode, COALESCE(:upgrade_whole_albums, 0), 0)""",
                 {"name": name, "description": "Custom profile", **params},
             )
             conn.commit()
@@ -16701,6 +16703,7 @@ class MusicDatabase:
                           replace_lower_quality=:replace_lower_quality, lossy_copy_enabled=:lossy_copy_enabled,
                           lossy_copy_codec=:lossy_copy_codec, lossy_copy_bitrate=:lossy_copy_bitrate,
                           lossy_copy_delete_original=:lossy_copy_delete_original,
+                          lossy_copy_from_lossy=:lossy_copy_from_lossy,
                           release_import_mode=:release_import_mode,
                           upgrade_whole_albums=COALESCE(:upgrade_whole_albums, upgrade_whole_albums),
                           updated_at=CURRENT_TIMESTAMP

@@ -994,3 +994,57 @@ describe('the words', () => {
     });
   });
 });
+
+describe('#2492: the quality badge on posters', () => {
+  const grid = (badge?: 'always' | 'overlay' | 'never') =>
+    render(
+      <PosterGrid
+        rows={[
+          title({ id: 1, resolution: '1080p', overlay: true }),
+          title({ id: 2, title: 'Brazil', resolution: '4K', overlay: false }),
+        ]}
+        side="movies"
+        selected={new Set()}
+        selecting={false}
+        loading={false}
+        onToggle={() => {}}
+        onEdit={() => {}}
+        badge={badge}
+      />,
+    );
+  const badges = () =>
+    [...document.querySelectorAll('article')].map((card) =>
+      card.textContent?.includes('1080p') || card.textContent?.includes('4K') ? 'badge' : 'none',
+    );
+
+  it('#2491: a poster with an overlay asks for its new art by the overlay time', () => {
+    render(
+      <PosterGrid
+        rows={[
+          title({ id: 1, has_poster: true, overlay: true, overlay_at: '2026-12-08 03:00:00' }),
+        ]}
+        side="movies"
+        selected={new Set()}
+        selecting={false}
+        loading={false}
+        onToggle={() => {}}
+        onEdit={() => {}}
+      />,
+    );
+    const img = document.querySelector('article img') as HTMLImageElement;
+    expect(img.getAttribute('src')).toContain('&v=2026-12-08%2003%3A00%3A00');
+  });
+
+  it('shows on every poster by default', () => {
+    grid();
+    expect(badges()).toEqual(['badge', 'badge']);
+  });
+
+  it('leaves a poster with an overlay alone, or every poster', () => {
+    const first = grid('overlay');
+    expect(badges()).toEqual(['none', 'badge']);
+    first.unmount();
+    grid('never');
+    expect(badges()).toEqual(['none', 'none']);
+  });
+});

@@ -6607,15 +6607,34 @@ class VideoDatabase:
         finally:
             conn.close()
 
-    def prune_missing(self, table: str, server_source: str, seen_ids) -> int:
+    def prune_missing(self, table: str, server_source: str, seen_ids, *, trusted: bool = False) -> int:
+        """Delete top-level rows for a server that the scan no longer saw; the
+        count removed. See prune_missing_report."""
+        return self.prune_missing_report(table, server_source, seen_ids, trusted=trusted)["removed"]
+
+    # a removal this big is held unless the scan is trusted (#2488)
+    PRUNE_HOLD_SHARE = 0.5
+    PRUNE_HOLD_MIN_ROWS = 100
+    _HELD_KEY = "video_prune_held"
+
+    def prune_missing_report(self, table: str, server_source: str, seen_ids, *,
+                             trusted: bool = False) -> dict:
         """Delete top-level rows for a server that the scan no longer saw.
         ``table`` is internal ('movies'|'shows'); cascades clean children.
 
-        Safety (mirrors music's deep scan): if removal would wipe >50% of a
-        >100-row library, assume a partial server failure and skip it."""
+        Safety (mirrors music's deep scan): removing more than half of a
+        library over 100 rows reads as a partial server answer, unless the
+        scan is ``trusted`` (the server's own count matched what was read, no
+        title failed, not stopped: the library really did shrink, #2488).
+        A removal held back is kept for an admin to look at and confirm
+        (held_prunes / confirm_held_prune) instead of retrying forever.
+
+        Returns {table, existing, stale, removed, kept, reason}. Database
+        rows only: no file is ever touched."""
         if table not in ("movies", "shows"):
             raise ValueError(f"prune_missing: unexpected table {table!r}")
         seen = {str(s) for s in seen_ids}
+        out = {"table": table, "existing": 0, "stale": 0, "removed": 0, "kept": 0, "reason": None}
         conn = self._get_connection()
         try:
             existing = [r["server_id"] for r in conn.execute(
@@ -6630,18 +6649,206 @@ class VideoDatabase:
                      "WHERE s.server_source=? AND s.server_id=?)")
             stale = [sid for sid in stale if not (
                 str(sid).startswith("ss:") and self._owned_files_there(conn, owner, (server_source, sid)))]
-            if len(stale) > len(existing) * 0.5 and len(existing) > 100:
-                logger.warning(
-                    "Video deep scan: %d/%d %s stale (>50%%) — skipping removal (likely a "
-                    "partial server response)", len(stale), len(existing), table)
-                return 0
+            # titles an admin chose to keep stay, whatever this scan's size or
+            # trust, until the server lists them again (release_held) (#2488)
+            kept_ids = set(self._kept(conn).get("%s:%s" % (table, server_source)) or ())
+            stale = [sid for sid in stale if str(sid) not in kept_ids]
+            out.update(existing=len(existing), stale=len(stale))
+            big = (len(stale) > len(existing) * self.PRUNE_HOLD_SHARE
+                   and len(existing) > self.PRUNE_HOLD_MIN_ROWS)
+            if big and not trusted:
+                reason = ("%d of %d %s weren't in the server's answer, and the scan couldn't confirm "
+                          "it read the whole library" % (len(stale), len(existing), table))
+                logger.warning("Video scan: %s; keeping them until an admin confirms", reason)
+                self._hold_prune(conn, table, server_source, stale, len(existing), reason)
+                conn.commit()
+                out.update(kept=len(stale), reason=reason)
+                return out
+            if big:
+                logger.info("Video scan: removing %d/%d %s, allowed because the scan is trusted "
+                            "(the server's count matched what was read)", len(stale), len(existing), table)
             for sid in stale:
                 conn.execute(f"DELETE FROM {table} WHERE server_source=? AND server_id=?",
                              (server_source, sid))
+            if stale:
+                self._sweep_overlay_ledger(conn)
+            # a scan that settled this library leaves nothing waiting on it
+            self._hold_prune(conn, table, server_source, [], len(existing), None)
             conn.commit()
-            return len(stale)
+            out["removed"] = len(stale)
         finally:
             conn.close()
+        if out["removed"]:
+            self._sweep_overlay_assets()
+        return out
+
+    def _held(self, conn) -> dict:
+        row = conn.execute("SELECT value FROM video_settings WHERE key=?", (self._HELD_KEY,)).fetchone()
+        try:
+            held = json.loads(row[0]) if row and row[0] else {}
+        except (TypeError, ValueError):
+            held = {}
+        return held if isinstance(held, dict) else {}
+
+    _KEPT_KEY = "video_prune_kept"
+
+    def _kept(self, conn) -> dict:
+        row = conn.execute("SELECT value FROM video_settings WHERE key=?", (self._KEPT_KEY,)).fetchone()
+        try:
+            kept = json.loads(row[0]) if row and row[0] else {}
+        except (TypeError, ValueError):
+            kept = {}
+        return kept if isinstance(kept, dict) else {}
+
+    def _save_setting(self, conn, key, value) -> None:
+        conn.execute("INSERT INTO video_settings(key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) "
+                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP",
+                     (key, json.dumps(value)))
+
+    def _hold_prune(self, conn, table, server_source, stale, existing, reason) -> None:
+        held = self._held(conn)
+        key = "%s:%s" % (table, server_source)
+        # titles an admin chose to keep aren't asked about again (#2488)
+        kept = set(self._kept(conn).get(key) or ())
+        stale = [s for s in stale if str(s) not in kept]
+        if stale:
+            held[key] = {"table": table, "server_source": server_source, "ids": [str(s) for s in stale],
+                         "existing": int(existing), "reason": reason,
+                         "at": datetime.now(timezone.utc).isoformat()}
+        elif key in held:
+            held.pop(key)
+        else:
+            return
+        conn.execute("INSERT INTO video_settings(key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) "
+                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP",
+                     (self._HELD_KEY, json.dumps(held)))
+
+    def held_prunes(self, preview: int = 25) -> list:
+        """Removals a scan held back (#2488): per library, how many, why, when,
+        and the first titles, for an admin to look over before confirming."""
+        conn = self._get_connection()
+        try:
+            out = []
+            for key, hold in sorted(self._held(conn).items()):
+                table, server = hold.get("table"), hold.get("server_source")
+                if table not in ("movies", "shows"):
+                    continue
+                ids = list(hold.get("ids") or [])
+                present = []
+                for i in range(0, len(ids), 500):
+                    chunk = ids[i:i + 500]
+                    present += [dict(r) for r in conn.execute(
+                        f"SELECT id, title, year, server_id FROM {table} WHERE server_source=? "
+                        f"AND server_id IN ({','.join('?' * len(chunk))})", (server, *chunk))]
+                present.sort(key=lambda r: str(r.get("title") or "").lower())
+                out.append({"key": key, "table": table, "server_source": server, "count": len(present),
+                            "existing": hold.get("existing"), "reason": hold.get("reason"),
+                            "at": hold.get("at"),
+                            "titles": [{"title": r["title"], "year": r["year"]} for r in present[:preview]]})
+            return [h for h in out if h["count"]]
+        finally:
+            conn.close()
+
+    def confirm_held_prune(self, table: str, server_source: str) -> int:
+        """An admin's go-ahead for a held removal: the titles it held that are
+        still there go (a title soulsync placed with its file still on disk
+        stays, as in a scan). Database rows only; the files are never touched."""
+        if table not in ("movies", "shows"):
+            raise ValueError("unknown library")
+        conn = self._get_connection()
+        try:
+            held = self._held(conn)
+            hold = held.get("%s:%s" % (table, server_source)) or {}
+            owner = ("movie_id IN (SELECT id FROM movies WHERE server_source=? AND server_id=?)"
+                     if table == "movies" else
+                     "episode_id IN (SELECT e.id FROM episodes e JOIN shows s ON s.id=e.show_id "
+                     "WHERE s.server_source=? AND s.server_id=?)")
+            removed = 0
+            for sid in hold.get("ids") or []:
+                if str(sid).startswith("ss:") and self._owned_files_there(conn, owner, (server_source, sid)):
+                    continue
+                removed += conn.execute(f"DELETE FROM {table} WHERE server_source=? AND server_id=?",
+                                        (server_source, sid)).rowcount
+            if removed:
+                self._sweep_overlay_ledger(conn)
+            self._hold_prune(conn, table, server_source, [], 0, None)
+            conn.commit()
+            logger.info("Video library: an admin confirmed removing %d %s no longer on %s",
+                        removed, table, server_source)
+        finally:
+            conn.close()
+        if removed:
+            self._sweep_overlay_assets()
+        return removed
+
+    def dismiss_held_prune(self, table: str, server_source: str) -> None:
+        """Keep the titles a scan held back for good: later scans keep them
+        without asking again. (a scan that sees one on the server again drops
+        it from this list, release_held)"""
+        conn = self._get_connection()
+        try:
+            key = "%s:%s" % (table, server_source)
+            hold = self._held(conn).get(key) or {}
+            kept = self._kept(conn)
+            kept[key] = sorted(set(kept.get(key) or ()) | {str(i) for i in hold.get("ids") or ()})
+            self._save_setting(conn, self._KEPT_KEY, kept)
+            self._hold_prune(conn, table, server_source, [], 0, None)
+            conn.commit()
+        finally:
+            conn.close()
+
+    def release_held(self, table: str, server_source: str, seen_ids) -> None:
+        """A scan saw these on the server: they aren't gone, so a held removal
+        (or a keep) never applies to them. any scan, incremental too (#2488)"""
+        seen = {str(s) for s in seen_ids or ()}
+        if not seen:
+            return
+        key = "%s:%s" % (table, server_source)
+        conn = self._get_connection()
+        try:
+            held, kept = self._held(conn), self._kept(conn)
+            changed = False
+            hold = held.get(key)
+            if hold and seen & set(hold.get("ids") or ()):
+                hold["ids"] = [i for i in hold["ids"] if i not in seen]
+                if hold["ids"]:
+                    held[key] = hold
+                else:
+                    held.pop(key)
+                self._save_setting(conn, self._HELD_KEY, held)
+                changed = True
+            if seen & set(kept.get(key) or ()):
+                kept[key] = [i for i in kept[key] if i not in seen]
+                self._save_setting(conn, self._KEPT_KEY, kept)
+                changed = True
+            if changed:
+                conn.commit()
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _sweep_overlay_ledger(conn) -> None:
+        """the overlay ledger keeps no foreign key: rows for titles, seasons or
+        episodes that are gone are dropped with them (#2488)"""
+        for kind, table in (("movie", "movies"), ("show", "shows"),
+                            ("season", "seasons"), ("episode", "episodes")):
+            conn.execute(f"DELETE FROM overlay_apply WHERE kind=? AND item_id NOT IN (SELECT id FROM {table})",
+                         (kind,))
+
+    def _sweep_overlay_assets(self) -> None:
+        """the stored base and backup posters of titles that are gone, which a
+        new title reusing the id would otherwise pick up. after the removal is
+        committed, on a connection of its own: a failed commit never costs a
+        poster, and the folder listing never runs under the write lock"""
+        try:
+            from core.video.overlays.assets import sweep_orphan_assets
+            conn = self._get_connection()
+            try:
+                sweep_orphan_assets(conn)
+            finally:
+                conn.close()
+        except Exception:   # noqa: BLE001 - the rows went; the files go on the next sweep
+            logger.debug("overlay asset sweep failed", exc_info=True)
 
     # ── what soulsync itself put in the library (core/video/owned_ids.py) ────
     @staticmethod
@@ -7511,6 +7718,30 @@ class VideoDatabase:
         finally:
             conn.close()
 
+    def set_server_poster_path(self, kind: str, item_id: int, path: str) -> bool:
+        """Point a title's poster at the media server's new art (#2491): after
+        an overlay upload Plex serves it under a new thumb path. Only replaces
+        a server path (one starting with '/'): a local poster or a TMDB one the
+        library chose is left as it is."""
+        if not path or not str(path).startswith("/"):
+            return False
+        table, col = {"movie": ("movies", "poster_url"), "show": ("shows", "poster_url"),
+                      "season": ("seasons", "poster_url"),
+                      "episode": ("episodes", "still_url")}.get(str(kind).lower(), (None, None))
+        if not table:
+            return False
+        conn = self._get_connection()
+        try:
+            cur = conn.execute(f"UPDATE {table} SET {col}=? WHERE id=? AND {col} LIKE '/%'",
+                               (str(path), int(item_id)))
+            conn.commit()
+            return cur.rowcount > 0
+        except sqlite3.Error:
+            logger.exception("set_server_poster_path failed for %s %s", kind, item_id)
+            return False
+        finally:
+            conn.close()
+
     def poster_set_target(self, kind: str, item_id: int) -> dict | None:
         """Server id + on-disk folder for a movie/show, so a new poster can be pushed
         to the media server and (best-effort) written into the item's folder.
@@ -8305,7 +8536,9 @@ class VideoDatabase:
             d = dict(row)
             out = {
                 "title": d.get("title"), "year": d.get("year"),
-                "runtime": d.get("runtime_minutes"), "status": d.get("status"),
+                "runtime": d.get("runtime_minutes"),
+                "status": self._overlay_status(conn, kind, int(item_id), d.get("status")),
+                "status_raw": d.get("status"),
                 "content_rating": d.get("content_rating"),
                 "tmdb": d.get("rating"), "imdb": d.get("imdb_rating"),
                 "rt": d.get("rt_rating"), "metacritic": d.get("metacritic"),
@@ -8373,12 +8606,45 @@ class VideoDatabase:
             conn.close()
 
     @staticmethod
+    def _overlay_status(conn, kind: str, item_id, raw):
+        """the status word overlay conditions see (core/video/overlays/fields.
+        canonical_status, #2490 #2493): the provider's raw status in one
+        vocabulary, and for a show whether a season is airing right now, from
+        its episodes' air dates. the stored status is never changed"""
+        from datetime import date
+
+        from core.video.overlays.fields import canonical_status
+        if kind != "show" or not item_id:
+            return canonical_status(raw, kind=kind)
+        last = nxt = None
+        try:
+            today = date.today().isoformat()
+            # the episode list first; the show's own last-aired date from the
+            # provider covers a show whose list is thin. the next episode can
+            # only come from the list (the airing calendar keeps it filled)
+            row = conn.execute(
+                "SELECT (SELECT MAX(air_date) FROM episodes WHERE show_id=? AND air_date <> '' "
+                "        AND substr(air_date,1,10) <= ?) AS last_aired, "
+                "       (SELECT MIN(air_date) FROM episodes WHERE show_id=? AND air_date <> '' "
+                "        AND substr(air_date,1,10) > ?) AS next_airing, "
+                "       (SELECT last_air_date FROM shows WHERE id=?) AS show_last",
+                (int(item_id), today, int(item_id), today, int(item_id))).fetchone()
+            if row:
+                last, nxt = row[0], row[1]
+                show_last = str(row[2] or "")[:10]
+                if show_last and show_last <= today and (not last or show_last > str(last)[:10]):
+                    last = show_last
+        except sqlite3.Error:
+            logger.debug("overlay status dates failed for show %s", item_id, exc_info=True)
+        return canonical_status(raw, kind="show", last_aired=last, next_airing=nxt)
+
+    @staticmethod
     def _empty_overlay_values() -> dict:
         """Full badge-value key set (all None) so a season/episode payload has the
         same shape as movie/show — the editor + compositor use .get(), but keeping
         parity avoids surprises."""
         return {k: None for k in (
-            "title", "year", "runtime", "status", "content_rating",
+            "title", "year", "runtime", "status", "status_raw", "content_rating",
             "tmdb", "imdb", "rt", "metacritic", "trakt", "tvmaze", "anilist",
             "streaming", "collection", "tagline", "mediastinger", "awards",
             "studio", "network", "logo_url", "subtitles",
@@ -8396,7 +8662,7 @@ class VideoDatabase:
             if kind == "season":
                 row = conn.execute(
                     "SELECT se.title, se.season_number, sh.title AS show_title, "
-                    "sh.content_rating, sh.network, sh.year, "
+                    "sh.content_rating, sh.network, sh.year, sh.id AS show_id, sh.status AS show_status, "
                     "(SELECT COUNT(*) FROM episodes e WHERE e.season_id = se.id) AS episode_count, "
                     "(se.poster_url IS NOT NULL AND se.poster_url <> '') AS has_poster "
                     "FROM seasons se JOIN shows sh ON sh.id = se.show_id WHERE se.id=?",
@@ -8412,6 +8678,9 @@ class VideoDatabase:
                     "content_rating": d.get("content_rating"),
                     "network": d.get("network"), "year": d.get("year"),
                     "has_poster": bool(d.get("has_poster")),
+                    # a season shows its show's status (the editor offers it)
+                    "status": self._overlay_status(conn, "show", d.get("show_id"), d.get("show_status")),
+                    "status_raw": d.get("show_status"),
                 })
                 return out
             # episode
@@ -8554,7 +8823,9 @@ class VideoDatabase:
         conn = self._get_connection()
         try:
             if scope == "season":
-                where = ["seasons.server_id IS NOT NULL", "seasons.server_id <> ''"]
+                # not on a server yet (an ss: id): nowhere to push a poster
+                where = ["seasons.server_id IS NOT NULL", "seasons.server_id <> ''",
+                         "seasons.server_id NOT LIKE 'ss:%'", "COALESCE(shows.server_id,'') NOT LIKE 'ss:%'"]
                 params = []
                 if server_source:
                     where.append("shows.server_source = ?")
@@ -8572,7 +8843,8 @@ class VideoDatabase:
                     params).fetchall()
                 return [dict(r) for r in rows]
             if scope == "episode":
-                where = ["episodes.server_id IS NOT NULL", "episodes.server_id <> ''"]
+                where = ["episodes.server_id IS NOT NULL", "episodes.server_id <> ''",
+                         "episodes.server_id NOT LIKE 'ss:%'", "COALESCE(shows.server_id,'') NOT LIKE 'ss:%'"]
                 params = []
                 if server_source:
                     where.append("episodes.server_source = ?")
@@ -8592,7 +8864,10 @@ class VideoDatabase:
             table = {"movie": "movies", "show": "shows"}.get(scope)
             if not table:
                 return []
-            where = [f"{table}.server_id IS NOT NULL", f"{table}.server_id <> ''"]
+            # a title soulsync placed that no server has scanned yet (ss:, every
+            # title of a disk-only library) has nowhere to push a poster
+            where = [f"{table}.server_id IS NOT NULL", f"{table}.server_id <> ''",
+                     f"{table}.server_id NOT LIKE 'ss:%'"]
             params = []
             if server_source:
                 where.append(f"{table}.server_source = ?")
