@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
+import type { ChatLinkPreview } from '../-chat.api';
 import type { ChatMessage } from '../-chat.types';
 
 import {
@@ -16,6 +17,7 @@ import {
 } from '../-chat.logic';
 import { hideKey } from '../-chat.protocol';
 import { fileCardHtml, handleCardClick, isFileMessage } from './chat-cards';
+import { LinkPreviews } from './chat-link-preview';
 import { ChatText } from './chat-text';
 
 /** a shared file draws as chat.js's card; anything else as text */
@@ -60,6 +62,8 @@ export interface LineCaps {
   hidden?: Readonly<Record<string, true>>;
   /** hidden messages this reader chose to see anyway */
   revealed?: ReadonlySet<string>;
+  /** how link previews are fetched (tests pass a fake) */
+  previewFetcher?: (url: string) => Promise<ChatLinkPreview | null>;
 }
 
 export interface LineHandlers {
@@ -193,6 +197,9 @@ const Line = memo(function Line({
         </span>
       ) : null}
       <Body m={m} text={text} selfName={caps.selfName} />
+      {live && !isFileMessage(m) ? (
+        <LinkPreviews text={text} fetcher={caps.previewFetcher} />
+      ) : null}
       {versions && versions.length ? (
         <span
           className="chat-line-edited"

@@ -199,5 +199,31 @@ export const chatMediaApi = {
     ),
 };
 
+export interface ChatLinkPreview {
+  url: string;
+  title?: string;
+  description?: string;
+  image?: string;
+  site_name?: string;
+  domain?: string;
+  theme_color?: string;
+  frameable?: boolean;
+}
+
+/** a link's title, blurb and picture, fetched by the server (it guards private addresses) */
+export async function fetchLinkPreview(url: string): Promise<ChatLinkPreview | null> {
+  try {
+    const body = await call<{ ok?: boolean; preview?: ChatLinkPreview } & ChatLinkPreview>(
+      apiClient.get('chat/link-preview', { searchParams: q({ url }) }),
+      'Preview unavailable',
+    );
+    if (body.ok === false) return null;
+    const p = body.preview ?? body;
+    return p && p.url && (p.title || p.description) ? p : null;
+  } catch {
+    return null;
+  }
+}
+
 export type ChatApi = typeof chatApi;
 export type ChatMediaApi = typeof chatMediaApi;

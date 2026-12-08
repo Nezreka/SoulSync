@@ -2,7 +2,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { useReactPageShell } from '@/platform/shell/route-controllers';
 
-import type { ChatMediaApi } from '../-chat.api';
+import type { ChatLinkPreview, ChatMediaApi } from '../-chat.api';
 import type { ChatMessage } from '../-chat.types';
 
 import {
@@ -56,7 +56,11 @@ export function ChatPage() {
 }
 
 /** the page body, without the shell hookup (tests render this with a fake api) */
-export function ChatView(props: { options?: UseChatOptions; mediaApi?: ChatMediaApi }) {
+export function ChatView(props: {
+  options?: UseChatOptions;
+  mediaApi?: ChatMediaApi;
+  previewFetcher?: (url: string) => Promise<ChatLinkPreview | null>;
+}) {
   const { state, actions, selfName, isRoom, room, channelled, ssOnly } = useChat(props.options);
   const composer = useRef<ChatComposerHandle>(null);
   const [userFilter, setUserFilter] = useState('');
@@ -232,8 +236,19 @@ export function ChatView(props: { options?: UseChatOptions; mediaApi?: ChatMedia
       isMod,
       hidden,
       revealed,
+      previewFetcher: props.previewFetcher,
     }),
-    [isRoom, state.canSend, selfName, channelled, state.thread, isMod, hidden, revealed],
+    [
+      isRoom,
+      state.canSend,
+      selfName,
+      channelled,
+      state.thread,
+      isMod,
+      hidden,
+      revealed,
+      props.previewFetcher,
+    ],
   );
 
   // what a send goes out as, said where you type (the head button flips it)
