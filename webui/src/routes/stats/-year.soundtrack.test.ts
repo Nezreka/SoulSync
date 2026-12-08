@@ -229,4 +229,24 @@ describe('a soundtrack the browser held (#2483)', () => {
     const { ctl } = harness();
     expect(ctl.resumeFromClick()).toBe(false);
   });
+
+  it('a song that failed to load is not resumed: whatever is loaded is not ours', async () => {
+    const { audio, ctl } = harness({ status: 'error' });
+    await ctl.start([track(1)]);
+    expect(ctl.state).toBe('blocked');
+    const direct = vi.fn(() => Promise.resolve());
+    Object.assign(audio, { play: direct });
+    expect(ctl.resumeFromClick()).toBe(false);
+    expect(direct).not.toHaveBeenCalled();
+  });
+
+  it('another song played since is not resumed', async () => {
+    const { audio, ctl } = harness({ status: 'blocked' });
+    await ctl.start([track(1)]);
+    audio.src = audio.currentSrc = '/stream/someone-elses';
+    const direct = vi.fn(() => Promise.resolve());
+    Object.assign(audio, { play: direct });
+    expect(ctl.resumeFromClick()).toBe(false);
+    expect(direct).not.toHaveBeenCalled();
+  });
 });
