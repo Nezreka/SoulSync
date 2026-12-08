@@ -54,6 +54,36 @@ def test_housekeeping_waits_while_upgrade_work_runs(monkeypatch, tmp_path):
     assert calls == ["prune", "optimize", "checkpoint"]
 
 
+def test_who_takes_the_run():
+    """not started (startup with an upgrade pending) or held for upgrade work:
+    the click runs it. held by a scan or a sync: the worker takes it after"""
+    from core.repair_jobs.cache_evictor import worker_cannot_take_it
+
+    assert worker_cannot_take_it(None)
+    assert worker_cannot_take_it(SimpleNamespace(running=False, _held=False, db=None))
+    assert not worker_cannot_take_it(SimpleNamespace(running=True, _held=False, db=None))
+    assert not worker_cannot_take_it(SimpleNamespace(running=True, _held=True, db=None))   # a scan
+    with migration_gate.migration_activity():
+        assert worker_cannot_take_it(SimpleNamespace(running=True, _held=True, db=None))
+
+
+def test_a_direct_run_is_the_cache_only_and_never_overlaps(monkeypatch, tmp_path):
+    from core import db_housekeeping
+    from core.repair_jobs import cache_evictor
+    from core.repair_jobs.cache_evictor import CacheEvictorJob
+
+    calls = []
+    monkeypatch.setattr(db_housekeeping, "prune", lambda *a, **k: calls.append("prune") or {})
+    monkeypatch.setattr(db_housekeeping, "checkpoint", lambda *a, **k: calls.append("checkpoint"))
+    db = SimpleNamespace(database_path=str(tmp_path / "x.db"),
+                         _get_connection=lambda: SimpleNamespace(close=lambda: None))
+    ctx = SimpleNamespace(db=db, manual=True, check_stop=lambda: False, scope={"cache_only": True})
+    CacheEvictorJob()._housekeeping(ctx, SimpleNamespace(auto_fixed=0, scanned=0))
+    assert calls == []
+    with cache_evictor._scan_lock:                       # the worker's run is going
+        assert cache_evictor.run_cleanup_now(db, metadata_cache=object()) is False
+
+
 def test_clean_up_now_really_clears_the_cache_while_the_worker_is_held(tmp_path, monkeypatch):
     """the bypass alone only removed the 409: the run was queued on a worker
     held for the upgrade (or not started), so nothing was cleared. the click

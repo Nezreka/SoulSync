@@ -35,6 +35,17 @@ class CacheEvictorJob(RepairJob):
     auto_fix = True
 
     def scan(self, context: JobContext) -> JobResult:
+        # one cleanup at a time: a Clean up now run outside the worker and the
+        # worker's own run never overlap (#2478)
+        if not _scan_lock.acquire(blocking=False):
+            logger.info("Cache cleanup already running: this run is skipped")
+            return JobResult()
+        try:
+            return self._scan(context)
+        finally:
+            _scan_lock.release()
+
+    def _scan(self, context: JobContext) -> JobResult:
         result = JobResult()
 
         cache = context.metadata_cache
@@ -144,6 +155,10 @@ class CacheEvictorJob(RepairJob):
             return False
 
     def _housekeeping(self, context: JobContext, result: JobResult) -> None:
+        if (getattr(context, 'scope', None) or {}).get('cache_only'):
+            # a Clean up now run outside the worker (#2478): the cache only.
+            # the prune, index rewrite and checkpoint wait for a worker run
+            return
         from core import db_housekeeping
         db = context.db
         db_path = str(getattr(db, 'database_path', '') or '')
@@ -183,19 +198,38 @@ import threading as _threading
 
 _direct_lock = _threading.Lock()
 _direct_thread = None
+_scan_lock = _threading.Lock()
+
+
+def worker_cannot_take_it(worker) -> bool:
+    """Clean up now runs outside the repair worker only when the worker can't
+    take it soon: none yet, not started (it waits for a pending upgrade at
+    startup), or held while upgrade work actually runs. a worker held by a
+    scan or a playlist sync takes the queued run when that ends"""
+    if worker is None or not getattr(worker, 'running', False):
+        return True
+    if not getattr(worker, '_held', False):
+        return False
+    try:
+        from core.library2.bootstrap import bootstrap_is_active
+        from core.library2.migration_gate import local_migration_active
+        return bool(local_migration_active() or bootstrap_is_active(getattr(worker, 'db', None)))
+    except Exception:  # noqa: BLE001 - can't tell: queue it as before
+        return False
 
 
 def run_cleanup_now(db, *, metadata_cache=None, config_manager=None) -> bool:
     """start the cleanup in a background thread; False when one is running"""
     global _direct_thread
     with _direct_lock:
-        if _direct_thread is not None and _direct_thread.is_alive():
+        if (_direct_thread is not None and _direct_thread.is_alive()) or _scan_lock.locked():
             return False
         if metadata_cache is None:
             from core.metadata.cache import get_metadata_cache
             metadata_cache = get_metadata_cache()
         context = JobContext(db=db, transfer_folder='', config_manager=config_manager,
-                             metadata_cache=metadata_cache, manual=True)
+                             metadata_cache=metadata_cache, manual=True,
+                             scope={'cache_only': True})
 
         def _run():
             try:

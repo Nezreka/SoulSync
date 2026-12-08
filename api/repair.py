@@ -209,10 +209,12 @@ def repair_job_run(job_id):
     Other jobs ignore the scope and run library-wide."""
     try:
         worker = _repair_worker()
-        if job_id == 'cache_evictor' and (worker is None or getattr(worker, '_held', False)):
+        from core.repair_jobs.cache_evictor import worker_cannot_take_it
+        if job_id == 'cache_evictor' and worker_cannot_take_it(worker):
             # #2478: during a library upgrade the worker isn't started yet or
-            # is held, and a queued run would wait for the whole upgrade. the
-            # cache cleanup never touches the catalogue, so it runs now
+            # is held for it, and a queued run would wait for the whole
+            # upgrade. the cache cleanup never touches the catalogue, so it
+            # runs now (the cache only, see run_cleanup_now)
             from core.repair_jobs.cache_evictor import run_cleanup_now
             database = getattr(worker, 'db', None)
             if database is None:
