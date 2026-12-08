@@ -62,7 +62,10 @@ class MarkerJob:
         self.waiting: Optional[str] = None
         self.stats = {"done": 0, "failed": 0, "markers_changed": 0}
         self.last_error: Optional[str] = None
-        self._counts: Optional[tuple] = None  # (when, counts, total, with_markers)
+        # (counts by status, files, files with markers): the live strip reads
+        # the last ones and never waits on the count
+        from core.background_work.live_counts import LiveCounts
+        self._counts = LiveCounts(self._count_now, "video-markers")
 
     # ── tools ────────────────────────────────────────────────────────────
     def ffmpeg(self) -> Optional[str]:
@@ -348,27 +351,31 @@ class MarkerJob:
         return bool(ids)
 
     # ── what the UI shows ────────────────────────────────────────────────
+    def _count_now(self) -> tuple:
+        with store.connect(self.db) as conn:
+            counts = {r[0]: int(r[1]) for r in conn.execute(
+                "SELECT status, COUNT(*) FROM video_analysis_state WHERE task = 'markers' GROUP BY status")}
+            total = int(conn.execute("SELECT COUNT(*) FROM media_files WHERE video_id IS NULL").fetchone()[0])
+            with_markers = int(conn.execute(
+                "SELECT COUNT(DISTINCT media_file_id) FROM video_segments").fetchone()[0])
+        return counts, total, with_markers
+
     def status(self, max_age: float = 0) -> Dict[str, Any]:
         """``max_age``: counts this many seconds old will do (the live strip
         asks every few seconds)"""
-        import time
-        c = self._counts
-        if c is not None and max_age > 0 and time.monotonic() - c[0] < max_age:
-            counts, total, with_markers = c[1], c[2], c[3]
+        got = self._counts.get(max_age)
+        if got is None:
+            # still being counted (the live strip's first ask): no numbers yet
+            total = done = failed = queued = with_markers = None
         else:
-            with store.connect(self.db) as conn:
-                counts = {r[0]: int(r[1]) for r in conn.execute(
-                    "SELECT status, COUNT(*) FROM video_analysis_state WHERE task = 'markers' GROUP BY status")}
-                total = int(conn.execute("SELECT COUNT(*) FROM media_files WHERE video_id IS NULL").fetchone()[0])
-                with_markers = int(conn.execute(
-                    "SELECT COUNT(DISTINCT media_file_id) FROM video_segments").fetchone()[0])
-            self._counts = (time.monotonic(), counts, total, with_markers)
-        done = counts.get("done", 0)
+            counts, total, with_markers = got
+            done, failed = counts.get("done", 0), counts.get("failed", 0)
+            queued = max(0, total - done - failed)
         return {"enabled": self.enabled(), "when": self.when(), "paused": self.paused,
                 "running": bool(self._thread and self._thread.is_alive()),
                 "current": self.current, "waiting": self.waiting,
-                "files": total, "done": done, "failed": counts.get("failed", 0),
-                "queued": max(0, total - done - counts.get("failed", 0)),
+                "files": total, "done": done, "failed": failed,
+                "queued": queued,
                 "with_markers": with_markers, "fpcalc": bool(self.fpcalc()),
                 "last_error": self.last_error, "session": dict(self.stats)}
 

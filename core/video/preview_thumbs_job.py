@@ -93,7 +93,10 @@ class ThumbsJob:
         self._offset = 0
         self._top = 0
         self.stats = {"made": 0, "failed": 0, "skipped": 0, "bytes": 0, "started": time.time()}
-        self._counts: Optional[tuple] = None  # (when, counts, fallback bytes)
+        # (counts by status, fallback bytes): the live strip reads the last
+        # ones and never waits on the count
+        from core.background_work.live_counts import LiveCounts
+        self._counts = LiveCounts(self._count_now, "video-thumbnails")
         self._unreachable: Dict[tuple, float] = {}  # (name, size) -> when it couldn't be reached
         self._miss_streak = 0
         self._fail_streak = 0
@@ -416,23 +419,28 @@ class ThumbsJob:
                 self._sleep(60)
         self.running = False
 
+    def _count_now(self) -> tuple:
+        with self.db._get_connection() as conn:
+            counts = {r[0]: (int(r[1]), int(r[2] or 0)) for r in conn.execute(
+                "SELECT status, COUNT(*), SUM(bytes) FROM video_preview_thumbs GROUP BY status")}
+        return counts, self.fallback_used()
+
     def status(self, max_age: float = 0) -> Dict[str, Any]:
         """``max_age``: counts this many seconds old will do (the live strip
         asks every few seconds)"""
-        c = self._counts
-        if c is not None and max_age > 0 and time.monotonic() - c[0] < max_age:
-            counts, fallback = c[1], c[2]
-        else:
-            with self.db._get_connection() as conn:
-                counts = {r[0]: (int(r[1]), int(r[2] or 0)) for r in conn.execute(
-                    "SELECT status, COUNT(*), SUM(bytes) FROM video_preview_thumbs GROUP BY status")}
-            fallback = self.fallback_used()
-            self._counts = (time.monotonic(), counts, fallback)
+        got = self._counts.get(max_age)
         elapsed = max(1.0, time.time() - self.stats["started"])
+        if got is None:
+            # still being counted (the live strip's first ask): no numbers yet
+            done = done_bytes = failed = skipped = fallback = None
+        else:
+            counts, fallback = got
+            done, done_bytes = counts.get("done", (0, 0))
+            failed, skipped = counts.get("failed", (0, 0))[0], counts.get("skipped", (0, 0))[0]
         return {"enabled": self.enabled(), "running": self.running, "paused": self.paused,
                 "waiting": self.waiting, "current": self.current,
-                "done": counts.get("done", (0, 0))[0], "bytes": counts.get("done", (0, 0))[1],
-                "failed": counts.get("failed", (0, 0))[0], "skipped": counts.get("skipped", (0, 0))[0],
+                "done": done, "bytes": done_bytes,
+                "failed": failed, "skipped": skipped,
                 "fallback_bytes": fallback, "location": PT.location(),
                 "per_hour": round(self.stats["made"] / elapsed * 3600, 1), "session": dict(self.stats)}
 

@@ -4941,6 +4941,8 @@ const _notifState = {
     jobsOpen: false,     // Running now shows every job, not the first three
     openFamilies: {},    // runs of like notes the user opened up
     clockTimer: null,
+    liveLast: null,      // the background-work strip's last answer: the bell opens on it
+    liveInFlight: false, // a strip ask is out: the next poll waits for it
 };
 
 // ── who is looking ───────────────────────────────────────────────────────────
@@ -5026,6 +5028,7 @@ function _notifResetForProfile() {
     _notifState.sysStats = null;
     _notifState.seeded = false;
     _notifState.openFamilies = {};
+    _notifState.liveLast = null;
     try { _notifHealth = null; } catch (e) { /* not set up yet */ }
     _updateNotifBadge();
     _updateNotifDlBadge();
@@ -6286,16 +6289,39 @@ function _renderActiveHost() {
 // the work steps aside for streams by itself; this only shows it.
 function _seedNotifLive() {
     if (!_notifViewerIsAdmin()) return;
+    // the bell opens on what the strip last showed (or a "checking" line on
+    // the first open), never on nothing, then the fresh answer replaces it
+    if (_notifState.liveLast) _renderNotifLive(_notifState.liveLast);
+    else _renderNotifLiveChecking();
     const load = () => {
         if (!document.querySelector('#notif-panel [data-notif-live-host]')) return;
+        // one ask at a time: a slow answer never stacks more behind it
+        if (_notifState.liveInFlight) return;
+        _notifState.liveInFlight = true;
         fetch('/api/background-work/live')
             .then(r => (r.ok ? r.json() : null))
-            .then(data => { if (data && data.success) _renderNotifLive(data); })
-            .catch(() => { /* the strip just stays as it was */ });
+            .then(data => {
+                if (data && data.success) {
+                    _notifState.liveLast = data;
+                    _renderNotifLive(data);
+                } else if (!_notifState.liveLast) {
+                    _renderNotifLive({ lanes: [] });
+                }
+            })
+            .catch(() => { if (!_notifState.liveLast) _renderNotifLive({ lanes: [] }); })
+            .finally(() => { _notifState.liveInFlight = false; });
     };
     load();
     if (_notifState.liveTimer) clearInterval(_notifState.liveTimer);
     _notifState.liveTimer = setInterval(load, 3000);
+}
+
+function _renderNotifLiveChecking() {
+    const host = document.querySelector('#notif-panel [data-notif-live-host]');
+    if (!host) return;
+    host.innerHTML = '<div class="notif-section"><span>Working in the background</span></div>'
+        + '<div class="notif-live" aria-busy="true"><div class="notif-live-main">'
+        + '<div class="notif-live-sub">Checking what\'s running…</div></div></div>';
 }
 
 function _notifLiveCount(n) {
@@ -6420,10 +6446,12 @@ function _openNotifPanel() {
     document.body.appendChild(panel);
     _renderActiveHost();
     _renderNotifFeed();
+    // the background work first: the browser holds ~6 asks per server at
+    // once, and this one sat at the back of the queue behind every seed
+    _seedNotifLive();     // the background work right now (admins), every few seconds while open
+    _seedNotifTasks();    // refresh the Active cards from the server on open (socket keeps them live after)
     _seedNotifHealth();   // system health symbols (see _notifHealthHTML)
     _seedNotifSys();      // fresh system numbers even when the socket is down
-    _seedNotifTasks();    // refresh the Active cards from the server on open (socket keeps them live after)
-    _seedNotifLive();     // the background work right now (admins), every few seconds while open
 
     // Position above the bell button
     if (btn) {
