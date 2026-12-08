@@ -1,0 +1,523 @@
+import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
+
+import type { ChatMessage, ChatProtocolEvent } from './-chat.types';
+
+import { ChatFailure, chatApi, type ChatApi } from './-chat.api';
+import { buildRoomPayload, DEFAULT_CHANNEL, msgKey, newestIn, plainMode } from './-chat.logic';
+import { chatReducer, initialChatState, reactionKey } from './-chat.store';
+
+/** the vanilla page's cadence: 4s, and only while the page is on screen */
+export const POLL_MS = 4000;
+/** our own "typing" is announced at most this often */
+export const TYPING_SEND_GAP_MS = 20_000;
+
+// the same browser storage chat.js reads, so a reader moving between the two
+// pages keeps their read markers, filter and blocks
+export const store = {
+  get(key: string): string | null {
+    try {
+      return globalThis.localStorage?.getItem(key) ?? null;
+    } catch {
+      return null;
+    }
+  },
+  set(key: string, value: string) {
+    try {
+      globalThis.localStorage?.setItem(key, value);
+    } catch {
+      /* private mode */
+    }
+  },
+  list(key: string): string[] {
+    try {
+      const v = JSON.parse(store.get(key) ?? '[]') as unknown;
+      return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  },
+};
+
+function loadChanSeen(room: string): Record<string, string> {
+  try {
+    const map = JSON.parse(store.get(`chat_chan_seen_${room}`) ?? '{}') as Record<string, unknown>;
+    const clean: Record<string, string> = {};
+    for (const [k, v] of Object.entries(map ?? {})) {
+      if (typeof v === 'string' && v) clean[k.slice(0, 48)] = v.slice(0, 40);
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+function pageVisible(): boolean {
+  return typeof document === 'undefined' || document.visibilityState !== 'hidden';
+}
+
+function avatarId(): number {
+  const n = Number.parseInt(store.get('chat_avatar') ?? '', 10);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+let cidSeq = 0;
+function newCid(): string {
+  cidSeq += 1;
+  return `c${Date.now().toString(36)}${cidSeq}`;
+}
+
+export interface UseChatOptions {
+  api?: ChatApi;
+  /** the room or DM to open first (?room= / ?pm=), else the home room */
+  initial?: { room?: string; pm?: string };
+  /** for tests: a fixed poll cadence (0 = no timer) */
+  pollMs?: number;
+}
+
+export function useChat(opts: UseChatOptions = {}) {
+  const api = opts.api ?? chatApi;
+  const pollMs = opts.pollMs ?? POLL_MS;
+  const [state, dispatch] = useReducer(chatReducer, initialChatState);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const atBottomRef = useRef(true);
+  const lastTypingSent = useRef(0);
+  const seenProtocol = useRef(new Set<string>());
+  const typingArmedAt = useRef(0);
+  const ssOnlyRef = useRef(store.get('chat_ss_only') === '1');
+
+  const selfName = state.status?.username ?? '';
+  const view = state.view;
+  const viewKey = view ? `${view.kind}:${view.kind === 'room' ? view.room : view.user}` : '';
+  const isRoom = view?.kind === 'room';
+  const room = view?.kind === 'room' ? view.room : '';
+  const channelled = isRoom && (!state.home || room === state.home);
+
+  const openRoom = useCallback((name: string) => {
+    if (!name) return;
+    typingArmedAt.current = Date.now() + 1500; // archive replays aren't live typing
+    seenProtocol.current = new Set();
+    dispatch({
+      type: 'openRoom',
+      room: name,
+      newMarker: store.get(`chat_seen_${name}`),
+      chanSeen: loadChanSeen(name),
+    });
+  }, []);
+
+  const openPm = useCallback((user: string) => {
+    if (user) dispatch({ type: 'openPm', user });
+  }, []);
+
+  // boot: who we are, which rooms, then the first view
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const status = await api.status();
+        if (!alive) return;
+        dispatch({ type: 'status', status });
+        try {
+          const rooms = await api.rooms();
+          if (alive) {
+            dispatch({
+              type: 'rooms',
+              home: rooms.home ?? status.room,
+              rooms: rooms.rooms ?? [],
+              canManage: !!rooms.can_manage,
+            });
+          }
+        } catch {
+          /* the rail falls back to the home room */
+        }
+        if (!alive) return;
+        if (opts.initial?.pm) openPm(opts.initial.pm);
+        else openRoom(opts.initial?.room || status.room);
+      } catch (e) {
+        if (alive)
+          dispatch({
+            type: 'statusFailed',
+            error: e instanceof Error ? e.message : 'Chat is unavailable right now.',
+          });
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+    // boot once; later navigation goes through openRoom/openPm
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api]);
+
+  const ingestProtocol = useCallback(
+    (roomName: string, events: ChatProtocolEvent[] | undefined) => {
+      for (const ev of events ?? []) {
+        if (!ev?.p || typeof ev.p.k !== 'string') continue;
+        const key = `${roomName}|${ev.username}|${ev.timestamp}|${ev.p.k}`;
+        if (seenProtocol.current.has(key)) continue;
+        seenProtocol.current.add(key);
+        if (ev.p.k === 'typ' && Date.now() > typingArmedAt.current) {
+          dispatch({ type: 'typing', user: String(ev.username ?? ''), at: Date.now() });
+        }
+      }
+    },
+    [],
+  );
+
+  const refresh = useCallback(async () => {
+    const s = stateRef.current;
+    const v = s.view;
+    if (!v || !pageVisible()) return;
+    const convos = api
+      .conversations()
+      .then((r) => dispatch({ type: 'convos', convos: r.conversations ?? [] }))
+      .catch(() => undefined);
+    try {
+      if (v.kind === 'room') {
+        const body = await api.room(v.room);
+        dispatch({
+          type: 'roomLoaded',
+          room: v.room,
+          body,
+          now: Date.now(),
+          atBottom: atBottomRef.current,
+        });
+        ingestProtocol(v.room, body.protocol);
+      } else {
+        const body = await api.conversation(v.user);
+        dispatch({
+          type: 'pmLoaded',
+          user: v.user,
+          messages: body.messages ?? [],
+          canSend: !!body.can_send,
+          now: Date.now(),
+        });
+      }
+    } catch (e) {
+      dispatch({
+        type: 'pollFailed',
+        error: e instanceof Error ? e.message : 'Chat is unavailable right now.',
+      });
+    }
+    await convos;
+  }, [api, ingestProtocol]);
+
+  // poll the open view: at once on open, then every 4s while visible
+  useEffect(() => {
+    if (!viewKey) return;
+    void refresh();
+    if (!pollMs) return;
+    let timer: ReturnType<typeof setInterval> | null = setInterval(() => void refresh(), pollMs);
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') {
+        if (timer) clearInterval(timer);
+        timer = null;
+      } else if (!timer) {
+        void refresh();
+        timer = setInterval(() => void refresh(), pollMs);
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      if (timer) clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [viewKey, pollMs, refresh]);
+
+  // live pushes from the socket (core.js re-dispatches them as ss:chat-*)
+  useEffect(() => {
+    const onMsgs = (e: Event) => {
+      const d = (e as CustomEvent<{ room?: string; messages?: ChatMessage[] }>).detail;
+      const v = stateRef.current.view;
+      if (!d || v?.kind !== 'room' || (d.room && d.room !== v.room)) return;
+      if (d.messages?.length)
+        dispatch({ type: 'pushed', room: v.room, messages: d.messages, now: Date.now() });
+      else void refresh();
+    };
+    const onProto = (e: Event) => {
+      const d = (e as CustomEvent<{ room?: string; events?: ChatProtocolEvent[] }>).detail;
+      const v = stateRef.current.view;
+      if (d && v?.kind === 'room' && d.room === v.room) ingestProtocol(v.room, d.events);
+    };
+    const onUnread = () => void refresh();
+    window.addEventListener('ss:chat-room-message', onMsgs);
+    window.addEventListener('ss:chat-room-protocol', onProto);
+    window.addEventListener('ss:chat-unread', onUnread);
+    return () => {
+      window.removeEventListener('ss:chat-room-message', onMsgs);
+      window.removeEventListener('ss:chat-room-protocol', onProto);
+      window.removeEventListener('ss:chat-unread', onUnread);
+    };
+  }, [ingestProtocol, refresh]);
+
+  // typing marks fade on their own
+  useEffect(() => {
+    if (!Object.keys(state.typing).length) return;
+    const t = setTimeout(() => dispatch({ type: 'typingExpire', now: Date.now() }), 5000);
+    return () => clearTimeout(t);
+  }, [state.typing]);
+
+  // reading at the bottom moves the read markers forward (room + channel)
+  const markRead = useCallback(() => {
+    const s = stateRef.current;
+    if (s.view?.kind !== 'room' || !pageVisible() || !s.msgs.length) return;
+    const confirmed = s.msgs.filter((m) => !m._pending && !m._failed);
+    const newest = confirmed.length ? String(confirmed[confirmed.length - 1]!.timestamp ?? '') : '';
+    if (newest) store.set(`chat_seen_${s.view.room}`, newest);
+    const ch = newestIn(s.msgs, s.channel);
+    if (ch && (s.chanSeen[s.channel] ?? '') < ch) {
+      dispatch({ type: 'seen', channel: s.channel, ts: ch });
+      store.set(
+        `chat_chan_seen_${s.view.room}`,
+        JSON.stringify({ ...s.chanSeen, [s.channel]: ch }),
+      );
+    }
+  }, []);
+
+  const setAtBottom = useCallback(
+    (v: boolean) => {
+      atBottomRef.current = v;
+      if (v) markRead();
+    },
+    [markRead],
+  );
+
+  useEffect(() => {
+    if (atBottomRef.current) markRead();
+  }, [state.msgs, state.channel, markRead]);
+
+  const loadOlder = useCallback(async () => {
+    const s = stateRef.current;
+    if (s.view?.kind !== 'room' || s.loadingOlder || s.historyDone || !s.msgs.length) return;
+    const oldest = s.msgs.find((m) => !m._pending && !m._failed);
+    if (!oldest) return;
+    const r = s.view.room;
+    dispatch({ type: 'olderLoading' });
+    try {
+      const page = await api.history(r, String(oldest.timestamp ?? ''));
+      dispatch({ type: 'olderLoaded', room: r, messages: page.messages ?? [], done: !!page.done });
+    } catch {
+      dispatch({ type: 'olderFailed' });
+    }
+  }, [api]);
+
+  const deliver = useCallback(
+    async (cid: string, text: string, payload: () => Promise<unknown>) => {
+      try {
+        await payload();
+        void refresh();
+      } catch (e) {
+        dispatch({
+          type: 'sendFailed',
+          cid,
+          error: e instanceof ChatFailure ? e.message : 'Message not sent',
+        });
+        void text;
+      }
+    },
+    [refresh],
+  );
+
+  /** send what's in the composer: shown at once, confirmed by the next poll */
+  const send = useCallback(
+    (raw: string): boolean => {
+      const s = stateRef.current;
+      const text = raw.trim();
+      const v = s.view;
+      if (!text || !v || !s.canSend) return false;
+      lastTypingSent.current = 0;
+      const cid = newCid();
+      const me = s.status?.username || 'you';
+      const now = new Date().toISOString();
+      if (v.kind === 'pm') {
+        dispatch({
+          type: 'sendPending',
+          msg: {
+            username: me,
+            message: text,
+            timestamp: now,
+            self: true,
+            direction: 'Out',
+            _pending: true,
+            _cid: cid,
+          },
+        });
+        void deliver(cid, text, () => api.sendPm(v.user, text));
+        return true;
+      }
+      const chan = channelled ? s.channel : DEFAULT_CHANNEL;
+      // an edit only means something to SoulSync clients, so it always rides
+      // the envelope (chat.js stripped the edit key in plain mode and posted
+      // the new words as a second message)
+      const plain =
+        !s.editing &&
+        plainMode({
+          isRoom: true,
+          ssOnly: ssOnlyRef.current,
+          channelled,
+          channel: chan,
+          thread: s.thread?.id ?? null,
+        });
+      const payload = buildRoomPayload({
+        text,
+        room: v.room,
+        plain,
+        channelled,
+        channel: chan,
+        thread: s.thread,
+        replyTo: s.replyTo,
+        editKey: s.editing?.key ?? null,
+        avatar: avatarId(),
+        badge: (store.get('chat_badge') ?? '').trim().slice(0, 24),
+      });
+      // an edit changes a line already shown (the poll folds it in); anything
+      // else shows straight away as ours, pending
+      if (!s.editing) {
+        dispatch({
+          type: 'sendPending',
+          msg: {
+            username: me,
+            message: text,
+            timestamp: now,
+            self: true,
+            rich: !plain,
+            chan: channelled ? chan : undefined,
+            th: s.thread?.id,
+            reply: plain ? undefined : (s.replyTo ?? undefined),
+            _pending: true,
+            _cid: cid,
+          },
+        });
+      }
+      dispatch({ type: 'reply', to: null });
+      dispatch({ type: 'edit', editing: null });
+      atBottomRef.current = true;
+      void deliver(cid, text, () => api.send(payload));
+      return true;
+    },
+    [api, channelled, deliver],
+  );
+
+  const retry = useCallback(
+    (m: ChatMessage) => {
+      if (!m._cid) return;
+      dispatch({ type: 'dropMessage', cid: m._cid });
+      send(String(m.message ?? ''));
+    },
+    [send],
+  );
+
+  const discard = useCallback((m: ChatMessage) => {
+    if (m._cid) dispatch({ type: 'dropMessage', cid: m._cid });
+  }, []);
+
+  const react = useCallback(
+    async (m: ChatMessage, emoji: string) => {
+      const s = stateRef.current;
+      if (s.view?.kind !== 'room' || !emoji) return;
+      const key = reactionKey(m, emoji);
+      dispatch({ type: 'reactPending', key });
+      try {
+        await api.react(
+          s.view.room,
+          { user: String(m.username ?? ''), text: String(m.message ?? '') },
+          emoji,
+        );
+        void refresh();
+      } catch {
+        dispatch({ type: 'reactFailed', key });
+      }
+    },
+    [api, refresh],
+  );
+
+  /** "typing…" for the room, at most every 20s, never for commands or plain mode */
+  const noteTyping = useCallback(
+    (value: string) => {
+      const s = stateRef.current;
+      if (s.view?.kind !== 'room' || !s.canSend || !value.trim() || value.startsWith('/')) return;
+      const plain = plainMode({
+        isRoom: true,
+        ssOnly: ssOnlyRef.current,
+        channelled,
+        channel: s.channel,
+        thread: s.thread?.id ?? null,
+      });
+      if (plain || Date.now() - lastTypingSent.current < TYPING_SEND_GAP_MS) return;
+      lastTypingSent.current = Date.now();
+      void api.protocol(s.view.room, { k: 'typ' }).catch(() => undefined);
+    },
+    [api, channelled],
+  );
+
+  const runSearch = useCallback(
+    async (text: string) => {
+      const s = stateRef.current;
+      const q = text.trim();
+      if (s.view?.kind !== 'room') return;
+      if (!q) {
+        dispatch({ type: 'search', q: null });
+        return;
+      }
+      dispatch({ type: 'search', q });
+      try {
+        const r = await api.search(s.view.room, q);
+        dispatch({ type: 'searchResults', q, results: r.messages ?? [] });
+      } catch (e) {
+        dispatch({
+          type: 'searchResults',
+          q,
+          results: [],
+          error: e instanceof Error ? e.message : 'Search failed.',
+        });
+      }
+    },
+    [api],
+  );
+
+  const [ssOnly, setSsOnlyState] = useReducer((_: boolean, v: boolean) => v, ssOnlyRef.current);
+  const setSsOnly = useCallback((v: boolean) => {
+    ssOnlyRef.current = v;
+    store.set('chat_ss_only', v ? '1' : '0');
+    setSsOnlyState(v);
+  }, []);
+
+  const actions = useMemo(
+    () => ({
+      openRoom,
+      openPm,
+      refresh,
+      loadOlder,
+      send,
+      retry,
+      discard,
+      react,
+      noteTyping,
+      runSearch,
+      setAtBottom,
+      setSsOnly,
+      setChannel: (slug: string) => dispatch({ type: 'channel', slug }),
+      openThread: (t: { id: string; name: string } | null) =>
+        dispatch({ type: 'thread', thread: t }),
+      reply: (to: { u: string; x: string } | null) => dispatch({ type: 'reply', to }),
+      edit: (e: { key: string; text: string } | null) => dispatch({ type: 'edit', editing: e }),
+    }),
+    [
+      openRoom,
+      openPm,
+      refresh,
+      loadOlder,
+      send,
+      retry,
+      discard,
+      react,
+      noteTyping,
+      runSearch,
+      setAtBottom,
+      setSsOnly,
+    ],
+  );
+
+  return { state, actions, selfName, isRoom, room, channelled, ssOnly };
+}
+
+export { msgKey };

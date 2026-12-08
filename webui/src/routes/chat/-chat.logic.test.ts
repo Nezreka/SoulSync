@@ -28,7 +28,12 @@ import {
   withPendingReactions,
 } from './-chat.logic';
 
-const m = (username: string, timestamp: string, message: string, extra: Partial<ChatMessage> = {}): ChatMessage => ({
+const m = (
+  username: string,
+  timestamp: string,
+  message: string,
+  extra: Partial<ChatMessage> = {},
+): ChatMessage => ({
   username,
   timestamp,
   message,
@@ -73,21 +78,44 @@ describe('mergeMessages', () => {
 
   it("doesn't take someone else's identical words as our echo", () => {
     const now = Date.parse('2026-12-08T10:00:10Z');
-    const pending: ChatMessage = { username: 'me', timestamp: '2026-12-08T10:00:05Z', message: 'lol', self: true, _pending: true };
+    const pending: ChatMessage = {
+      username: 'me',
+      timestamp: '2026-12-08T10:00:05Z',
+      message: 'lol',
+      self: true,
+      _pending: true,
+    };
     const r = mergeMessages([pending], [m('amy', '2026-12-08T10:00:06', 'lol')], 'me', now);
     expect(r.msgs).toHaveLength(2);
     expect(r.msgs.some((x) => x._pending)).toBe(true);
   });
 
   it('keeps pending sends at the bottom whatever their clock says', () => {
-    const pending: ChatMessage = { username: 'me', timestamp: '2026-12-08T09:00:00Z', message: 'p', self: true, _pending: true };
-    const r = mergeMessages([pending], [m('amy', '2026-12-08T10:00:00', 'new')], 'me', Date.parse('2026-12-08T09:00:01Z'));
+    const pending: ChatMessage = {
+      username: 'me',
+      timestamp: '2026-12-08T09:00:00Z',
+      message: 'p',
+      self: true,
+      _pending: true,
+    };
+    const r = mergeMessages(
+      [pending],
+      [m('amy', '2026-12-08T10:00:00', 'new')],
+      'me',
+      Date.parse('2026-12-08T09:00:01Z'),
+    );
     expect(r.msgs.map((x) => x.message)).toEqual(['new', 'p']);
   });
 
   it('marks a send that never echoed as failed, never drops it', () => {
     const sentAt = Date.parse('2026-12-08T10:00:00Z');
-    const pending: ChatMessage = { username: 'me', timestamp: new Date(sentAt).toISOString(), message: 'lost', self: true, _pending: true };
+    const pending: ChatMessage = {
+      username: 'me',
+      timestamp: new Date(sentAt).toISOString(),
+      message: 'lost',
+      self: true,
+      _pending: true,
+    };
     const r = mergeMessages([pending], [], 'me', sentAt + PENDING_TTL_MS + 1);
     expect(r.msgs).toHaveLength(1);
     expect(r.msgs[0]!._failed).toBeTruthy();
@@ -97,15 +125,27 @@ describe('mergeMessages', () => {
   it('updates reactions on a message already shown', () => {
     const a = m('amy', '2026-12-08T10:00:00', 'hi');
     const r1 = mergeMessages([], [a], 'me');
-    const r2 = mergeMessages(r1.msgs, [{ ...a, reactions: [{ e: '🔥', n: 1, users: ['bob'] }] }], 'me');
+    const r2 = mergeMessages(
+      r1.msgs,
+      [{ ...a, reactions: [{ e: '🔥', n: 1, users: ['bob'] }] }],
+      'me',
+    );
     expect(r2.changed).toBe(true);
     expect(r2.msgs[0]!.reactions).toEqual([{ e: '🔥', n: 1, users: ['bob'] }]);
-    const r3 = mergeMessages(r2.msgs, [{ ...a, reactions: [{ e: '🔥', n: 1, users: ['bob'] }] }], 'me');
+    const r3 = mergeMessages(
+      r2.msgs,
+      [{ ...a, reactions: [{ e: '🔥', n: 1, users: ['bob'] }] }],
+      'me',
+    );
     expect(r3.changed).toBe(false);
   });
 
   it('ignores junk entries in a hostile payload', () => {
-    const r = mergeMessages([], [null as unknown as ChatMessage, m('amy', '2026-12-08T10:00:00', 'ok')], 'me');
+    const r = mergeMessages(
+      [],
+      [null as unknown as ChatMessage, m('amy', '2026-12-08T10:00:00', 'ok')],
+      'me',
+    );
     expect(r.msgs).toHaveLength(1);
   });
 });
@@ -161,7 +201,9 @@ describe('channels, threads and unread', () => {
 
   it('counts unread per channel, never ours or the open one', () => {
     expect(channelUnread(msgs, {}, 'general', 'me')).toEqual({ help: 2 });
-    expect(channelUnread(msgs, { help: '2026-12-08T10:01:00' }, 'general', 'me')).toEqual({ help: 1 });
+    expect(channelUnread(msgs, { help: '2026-12-08T10:01:00' }, 'general', 'me')).toEqual({
+      help: 1,
+    });
     expect(channelUnread(msgs, {}, 'help', 'me')).toEqual({ general: 2 });
   });
 
@@ -173,18 +215,35 @@ describe('channels, threads and unread', () => {
     const base = { channelled: true, ssOnly: false, blocked: [], ignored: [], isRoom: true };
     const chan = filterView(msgs, { ...base, channel: 'general', thread: null }).shown;
     expect(chan.map((x) => x.message)).toEqual(['g1']);
-    const thread = filterView(msgs, { ...base, channel: 'general', thread: 'amy|2026-12-08T10:00:00|g1' }).shown;
+    const thread = filterView(msgs, {
+      ...base,
+      channel: 'general',
+      thread: 'amy|2026-12-08T10:00:00|g1',
+    }).shown;
     expect(thread.map((x) => x.message)).toEqual(['g1', 'reply']);
   });
 
   it('lists threads newest first with their carried name', () => {
     expect(threadsFor(msgs, 'general')).toEqual([
-      { id: 'amy|2026-12-08T10:00:00|g1', name: 'g1 thread', count: 1, last: '2026-12-08T10:04:00' },
+      {
+        id: 'amy|2026-12-08T10:00:00|g1',
+        name: 'g1 thread',
+        count: 1,
+        last: '2026-12-08T10:04:00',
+      },
     ]);
   });
 
   it('other rooms are shown flat (no channel fold)', () => {
-    const r = filterView(msgs, { channelled: false, channel: 'general', thread: null, ssOnly: false, blocked: [], ignored: [], isRoom: true });
+    const r = filterView(msgs, {
+      channelled: false,
+      channel: 'general',
+      thread: null,
+      ssOnly: false,
+      blocked: [],
+      ignored: [],
+      isRoom: true,
+    });
     expect(r.shown).toHaveLength(msgs.length);
   });
 });
@@ -211,7 +270,13 @@ describe('filters', () => {
   });
 
   it('ignore is a room rule; in a DM only block applies', () => {
-    const r = filterView(list, { ...base, isRoom: false, ssOnly: true, blocked: [], ignored: ['amy'] });
+    const r = filterView(list, {
+      ...base,
+      isRoom: false,
+      ssOnly: true,
+      blocked: [],
+      ignored: ['amy'],
+    });
     expect(r.shown).toHaveLength(4);
   });
 });
@@ -247,11 +312,18 @@ describe('mentions and text', () => {
   });
 
   it('suggests prefix matches first, never ourselves', () => {
-    expect(mentionMatches(['Bob', 'abby', 'me', 'bobby'], 'b', 'me')).toEqual(['Bob', 'bobby', 'abby']);
+    expect(mentionMatches(['Bob', 'abby', 'me', 'bobby'], 'b', 'me')).toEqual([
+      'Bob',
+      'bobby',
+      'abby',
+    ]);
   });
 
   it('dedupes the room user list case-insensitively', () => {
-    expect(roomUserNames([{ username: 'Amy' }, 'amy', { username: '' }, 'bob', 42])).toEqual(['Amy', 'bob']);
+    expect(roomUserNames([{ username: 'Amy' }, 'amy', { username: '' }, 'bob', 42])).toEqual([
+      'Amy',
+      'bob',
+    ]);
   });
 });
 
@@ -287,28 +359,39 @@ describe('groupMessages', () => {
       ],
       { isRoom: true, selfName: 'me', newMarker: null },
     );
-    expect(items.map((i) => (i.kind === 'group' ? i.msgs.map((x) => x.message).join('') : i.kind))).toEqual([
-      'day',
-      '12',
-      'day',
-      '3',
-      '4',
-      '5',
-    ]);
+    expect(
+      items.map((i) => (i.kind === 'group' ? i.msgs.map((x) => x.message).join('') : i.kind)),
+    ).toEqual(['day', '12', 'day', '3', '4', '5']);
   });
 
   it('draws the NEW line at the marker, only with something above it', () => {
     const list = [m('amy', '2026-12-08T10:00:00', 'old'), m('amy', '2026-12-08T10:01:00', 'new')];
-    const items = groupMessages(list, { isRoom: true, selfName: 'me', newMarker: '2026-12-08T10:00:00' });
+    const items = groupMessages(list, {
+      isRoom: true,
+      selfName: 'me',
+      newMarker: '2026-12-08T10:00:00',
+    });
     expect(items.map((i) => i.kind)).toEqual(['day', 'group', 'new', 'group']);
-    const allNew = groupMessages(list, { isRoom: true, selfName: 'me', newMarker: '2026-12-08T09:00:00' });
+    const allNew = groupMessages(list, {
+      isRoom: true,
+      selfName: 'me',
+      newMarker: '2026-12-08T09:00:00',
+    });
     expect(allNew.map((i) => i.kind)).not.toContain('new');
   });
 
   it('marks plain room lines as another client, and our DM lines with our name', () => {
-    const room = groupMessages([m('v', '2026-12-08T10:00:00', 'x', { rich: false })], { isRoom: true, selfName: 'me', newMarker: null });
+    const room = groupMessages([m('v', '2026-12-08T10:00:00', 'x', { rich: false })], {
+      isRoom: true,
+      selfName: 'me',
+      newMarker: null,
+    });
     expect(room[1]).toMatchObject({ ext: true, user: 'v' });
-    const dm = groupMessages([m('partner', '2026-12-08T10:00:00', 'x', { direction: 'Out' })], { isRoom: false, selfName: 'me', newMarker: null });
+    const dm = groupMessages([m('partner', '2026-12-08T10:00:00', 'x', { direction: 'Out' })], {
+      isRoom: false,
+      selfName: 'me',
+      newMarker: null,
+    });
     expect(dm[1]).toMatchObject({ self: true, user: 'me', ext: false });
   });
 });
@@ -325,27 +408,58 @@ describe('send format', () => {
 
   it('plain carries nothing the envelope would', () => {
     const p = buildRoomPayload({
-      text: 'hi', room: 'SoulSync', plain: true, channelled: true, channel: 'general',
-      thread: null, replyTo: { u: 'a', x: 'b' }, editKey: 'k', avatar: 3, badge: 'dj',
+      text: 'hi',
+      room: 'SoulSync',
+      plain: true,
+      channelled: true,
+      channel: 'general',
+      thread: null,
+      replyTo: { u: 'a', x: 'b' },
+      editKey: 'k',
+      avatar: 3,
+      badge: 'dj',
     });
     expect(p).toEqual({ message: 'hi', room: 'SoulSync', plain: true });
   });
 
   it('the envelope carries channel, thread, reply, edit, avatar and badge', () => {
     const p = buildRoomPayload({
-      text: 'hi', room: 'SoulSync', plain: false, channelled: true, channel: 'help',
-      thread: { id: 't', name: 'T' }, replyTo: { u: 'a', x: 'b' }, editKey: 'k', avatar: 3, badge: 'dj',
+      text: 'hi',
+      room: 'SoulSync',
+      plain: false,
+      channelled: true,
+      channel: 'help',
+      thread: { id: 't', name: 'T' },
+      replyTo: { u: 'a', x: 'b' },
+      editKey: 'k',
+      avatar: 3,
+      badge: 'dj',
     });
     expect(p).toEqual({
-      message: 'hi', room: 'SoulSync', chan: 'help', thread: 't', thread_name: 'T',
-      reply: { u: 'a', x: 'b' }, edit: 'k', avatar: 3, badge: 'dj',
+      message: 'hi',
+      room: 'SoulSync',
+      chan: 'help',
+      thread: 't',
+      thread_name: 'T',
+      reply: { u: 'a', x: 'b' },
+      edit: 'k',
+      avatar: 3,
+      badge: 'dj',
     });
   });
 
   it('other rooms carry no channel tag', () => {
     const p = buildRoomPayload({
-      text: 'hi', room: 'other', plain: false, channelled: false, channel: 'help',
-      thread: null, replyTo: null, editKey: null, avatar: 0, badge: '',
+      text: 'hi',
+      room: 'other',
+      plain: false,
+      channelled: false,
+      channel: 'help',
+      thread: null,
+      replyTo: null,
+      editKey: null,
+      avatar: 0,
+      badge: '',
     });
     expect(p).toEqual({ message: 'hi', room: 'other' });
   });

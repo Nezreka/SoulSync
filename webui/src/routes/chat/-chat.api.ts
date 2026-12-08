@@ -2,6 +2,7 @@ import { HTTPError } from 'ky';
 
 import { apiClient } from '@/app/api-client';
 
+import type { RoomSendPayload } from './-chat.logic';
 import type {
   ChatConversationResponse,
   ChatConversationsResponse,
@@ -11,8 +12,6 @@ import type {
   ChatRoomsResponse,
   ChatStatus,
 } from './-chat.types';
-
-import type { RoomSendPayload } from './-chat.logic';
 
 // api/chat.py. a failure answers {error, code?}; every caller here turns it
 // into a ChatFailure so the page can say what went wrong in the server's
@@ -62,7 +61,9 @@ export const chatApi = {
     ),
   history: (room: string, before: string, limit = 100) =>
     call<ChatHistoryResponse>(
-      apiClient.get('chat/room/history', { searchParams: q({ room, before, limit: String(limit) }) }),
+      apiClient.get('chat/room/history', {
+        searchParams: q({ room, before, limit: String(limit) }),
+      }),
       'Could not load older messages.',
     ),
   search: (room: string, text: string) =>
@@ -71,7 +72,10 @@ export const chatApi = {
       'Search failed.',
     ),
   send: (payload: RoomSendPayload) =>
-    call<{ ok: boolean }>(apiClient.post('chat/room/message', { json: payload }), 'Message not sent'),
+    call<{ ok: boolean }>(
+      apiClient.post('chat/room/message', { json: payload }),
+      'Message not sent',
+    ),
   react: (room: string, target: { user: string; text: string }, emoji: string) =>
     call<{ ok: boolean }>(
       apiClient.post('chat/room/react', {
@@ -82,7 +86,10 @@ export const chatApi = {
   protocol: (room: string, p: { k: string; [key: string]: unknown }) =>
     call<{ ok: boolean }>(apiClient.post('chat/room/protocol', { json: { room, p } }), 'not sent'),
   conversations: () =>
-    call<ChatConversationsResponse>(apiClient.get('chat/conversations'), 'Could not load messages.'),
+    call<ChatConversationsResponse>(
+      apiClient.get('chat/conversations'),
+      'Could not load messages.',
+    ),
   conversation: (user: string) =>
     call<ChatConversationResponse>(
       apiClient.get(`chat/conversations/${encodeURIComponent(user)}`),

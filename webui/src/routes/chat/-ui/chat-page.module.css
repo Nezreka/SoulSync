@@ -1,0 +1,132 @@
+/* the React chat page wears chat.js's classes (style.css, chat-overhaul.css)
+   so it looks the same; this sheet holds only what the port adds: send state,
+   the reaction picker, scrollback notes and the mention/search popovers. */
+
+.page {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+
+/* a long room stays cheap: groups off screen skip layout and paint */
+.page :global(.chat-group) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 72px;
+}
+
+.page :global(.chat-line--pending) {
+  opacity: 0.6;
+}
+
+.page :global(.chat-line--failed) {
+  box-shadow: inset 2px 0 0 var(--danger-light);
+  padding-left: 6px;
+}
+
+.page :global(.chat-line-state) {
+  margin-left: 8px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.page :global(.chat-line-state--failed) {
+  color: var(--danger-light);
+}
+
+.page :global(.chat-react-chip--mine) {
+  outline: 1px solid var(--accent-light);
+}
+
+.page :global(.chat-history-loading),
+.page :global(.chat-history-start) {
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-3);
+  padding: 10px 0;
+}
+
+.page :global(.chat-scroll-inner) {
+  min-height: 100%;
+}
+
+.page :global(.chat-react-pick) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 4px;
+  margin-top: 4px;
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+  box-shadow: 0 6px 24px var(--shadow-a50);
+  width: max-content;
+  max-width: 100%;
+}
+
+.mentionPop {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: calc(100% + 6px);
+  max-height: 260px;
+  overflow-y: auto;
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+  box-shadow: 0 8px 28px var(--shadow-a50);
+  padding: 4px;
+  z-index: 5;
+}
+
+.mentionItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-1);
+  text-align: left;
+  cursor: pointer;
+}
+
+.mentionItem[aria-selected='true'],
+.mentionItem:hover {
+  background: var(--elev-a10);
+}
+
+.composerWrap {
+  position: relative;
+}
+
+.searchBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.problem {
+  margin: auto;
+  max-width: 460px;
+  text-align: center;
+  color: var(--text-2);
+  padding: 32px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+}
+
+.reconnect {
+  align-self: center;
+  margin: 6px auto 0;
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  color: var(--warning);
+  background: rgba(var(--warning-rgb), 0.12);
+}

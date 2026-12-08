@@ -961,14 +961,22 @@ function initializeWebSocket() {
 
     // Soulseek chat push (badges + PM toasts live in chat.js; guard: the
     // module owns all chat state, core.js only routes the events)
+    // the React chat page (webui/src/routes/chat) listens for the same pushes
+    // as window events, the way the other ported pages do
+    function _chatToReact(name, d) {
+        try { window.dispatchEvent(new CustomEvent(name, { detail: d })); } catch (e) { /* old browser */ }
+    }
     socket.on('chat:room_message', function (d) {
         if (window.ChatPage && ChatPage.onRoomMessages) ChatPage.onRoomMessages(d);
+        _chatToReact('ss:chat-room-message', d);
     });
     socket.on('chat:unread', function (d) {
         if (window.ChatPage && ChatPage.onUnread) ChatPage.onUnread(d);
+        _chatToReact('ss:chat-unread', d);
     });
     socket.on('chat:room_protocol', function (d) {
         if (window.ChatPage && ChatPage.onRoomProtocol) ChatPage.onRoomProtocol(d);
+        _chatToReact('ss:chat-room-protocol', d);
     });
 
     // Phase 2 event listeners (dashboard pollers)

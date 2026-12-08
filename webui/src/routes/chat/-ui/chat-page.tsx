@@ -1,0 +1,622 @@
+import { useCallback, useMemo, useRef, useState } from 'react';
+
+import { useReactPageShell } from '@/platform/shell/route-controllers';
+
+import type { ChatMessage } from '../-chat.types';
+
+import {
+  applyEdits,
+  CHAT_CHANNELS,
+  channelUnread,
+  editsLeft,
+  filterView,
+  groupMessages,
+  isSelf,
+  msgKey,
+  plainMode,
+  shortKey,
+  threadsFor,
+  typingLine,
+} from '../-chat.logic';
+import { problemShown, reconnecting } from '../-chat.store';
+import { store, useChat, type UseChatOptions } from '../-use-chat';
+import { ChatComposer, type ChatComposerHandle } from './chat-composer';
+import { ChatMessages, type LineHandlers } from './chat-messages';
+import styles from './chat-page.module.css';
+
+function initials(name: string): string {
+  return (
+    name
+      .replace(/[^A-Za-z0-9]/g, '')
+      .slice(0, 2)
+      .toUpperCase() || '#'
+  );
+}
+
+function unreadPms(
+  convos: readonly { hasUnAcknowledgedMessages?: boolean; unAcknowledgedMessageCount?: number }[],
+) {
+  return convos.filter(
+    (c) => c.hasUnAcknowledgedMessages || (c.unAcknowledgedMessageCount ?? 0) > 0,
+  ).length;
+}
+
+export function ChatPage() {
+  useReactPageShell('chat');
+  return <ChatView />;
+}
+
+/** the page body, without the shell hookup (tests render this with a fake api) */
+export function ChatView(props: { options?: UseChatOptions }) {
+  const { state, actions, selfName, isRoom, room, channelled, ssOnly } = useChat(props.options);
+  const composer = useRef<ChatComposerHandle>(null);
+  const [userFilter, setUserFilter] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchText, setSearchText] = useState('');
+  const [closedCats, setClosedCats] = useState<Record<string, boolean>>({});
+
+  const list = isRoom ? state.msgs : state.pmMsgs;
+  const blocked = useMemo(() => store.list('chat_blocked'), [state.msgs, state.pmMsgs]);
+  const ignored = useMemo(() => store.list('chat_ignored'), [state.msgs]);
+  const friends = useMemo(() => new Set(store.list('chat_friends')), [state.users]);
+
+  const fold = useMemo(() => applyEdits(list), [list]);
+  const view = useMemo(
+    () =>
+      filterView(fold.list, {
+        channelled,
+        channel: state.channel,
+        thread: state.thread?.id ?? null,
+        ssOnly,
+        blocked,
+        ignored,
+        isRoom,
+      }),
+    [fold, channelled, state.channel, state.thread, ssOnly, blocked, ignored, isRoom],
+  );
+  const shownSource = state.search?.results ?? view.shown;
+  const items = useMemo(
+    () =>
+      groupMessages(shownSource, {
+        isRoom,
+        selfName,
+        newMarker: isRoom && !state.search ? state.newMarker : null,
+      }),
+    [shownSource, isRoom, selfName, state.newMarker, state.search],
+  );
+  const unread = useMemo(
+    () => (channelled ? channelUnread(state.msgs, state.chanSeen, state.channel, selfName) : {}),
+    [channelled, state.msgs, state.chanSeen, state.channel, selfName],
+  );
+  const threads = useMemo(
+    () => (channelled ? threadsFor(state.msgs, state.channel) : []),
+    [channelled, state.msgs, state.channel],
+  );
+  const pendingReactions = useMemo(() => new Set(state.pendingReactions), [state.pendingReactions]);
+
+  // presence: SoulSync until they speak plain (chat-protocol.js classifyUser)
+  const vanillaUsers = useMemo(() => {
+    const cls = new Map<string, boolean>();
+    for (const m of state.msgs) {
+      const u = String(m.username ?? '');
+      if (!u) continue;
+      if (m.rich) cls.set(u, true);
+      else if (!cls.get(u)) cls.set(u, false);
+    }
+    return new Set([...cls].filter(([, rich]) => !rich).map(([u]) => u));
+  }, [state.msgs]);
+
+  const viewKey = state.view
+    ? `${state.view.kind}:${state.view.kind === 'room' ? `${state.view.room}#${state.channel}/${state.thread?.id ?? ''}` : state.view.user}${state.search ? `?${state.search.q}` : ''}`
+    : '';
+
+  const lastEditable = useCallback((): ChatMessage | null => {
+    if (!isRoom) return null;
+    for (let i = view.shown.length - 1; i >= 0; i--) {
+      const m = view.shown[i]!;
+      if (m._pending || m._failed) continue;
+      if (
+        (isSelf(m) || m.username === selfName) &&
+        m.rich &&
+        !m.ed &&
+        !m._editOrphan &&
+        !(m.file && m.file.n)
+      ) {
+        return editsLeft(m, fold.edits) > 0 ? m : null;
+      }
+    }
+    return null;
+  }, [isRoom, view.shown, selfName, fold.edits]);
+
+  const handlers: LineHandlers = useMemo(
+    () => ({
+      onReply: (m, text) => {
+        actions.reply({ u: String(m.username ?? ''), x: text.slice(0, 100) });
+        composer.current?.focus();
+      },
+      onEdit: (m, text) => {
+        actions.edit({ key: shortKey(m), text });
+        composer.current?.fill(text);
+      },
+      onReact: (m, e) => void actions.react(m, e),
+      onThread: (m) =>
+        actions.openThread({ id: msgKey(m), name: String(m.message ?? '').slice(0, 60) }),
+      onRetry: (m) => actions.retry(m),
+      onDiscard: (m) => actions.discard(m),
+      onUser: (name) => actions.openPm(name),
+      onJumpReply: (u, x) => {
+        const el = [...document.querySelectorAll<HTMLElement>('.chat-scroll .chat-line')].find(
+          (n) => {
+            const k = n.dataset.key ?? '';
+            return k.startsWith(`${u}|`) && (!x || n.textContent?.includes(x.slice(0, 40)));
+          },
+        );
+        if (!el) return;
+        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        el.classList.add('chat-line--flash');
+        setTimeout(() => el.classList.remove('chat-line--flash'), 1600);
+      },
+    }),
+    [actions],
+  );
+
+  const caps = useMemo(
+    () => ({ isRoom, canSend: state.canSend, selfName, canThread: channelled && !state.thread }),
+    [isRoom, state.canSend, selfName, channelled, state.thread],
+  );
+
+  const plain = plainMode({
+    isRoom,
+    ssOnly,
+    channelled,
+    channel: state.channel,
+    thread: state.thread?.id ?? null,
+  });
+  const placeholder = !state.view
+    ? 'Message…'
+    : state.view.kind === 'pm'
+      ? `Message ${state.view.user}`
+      : state.thread
+        ? `Reply in ${state.thread.name || 'thread'}`
+        : channelled
+          ? `Message #${state.channel}${plain ? ' (plain text, every Soulseek client can read it)' : ''}`
+          : `Message ${room}`;
+  const disabledReason = state.problem
+    ? 'Chat is offline right now'
+    : state.status && !state.status.can_send
+      ? 'Sending is admin-only on this server'
+      : 'You can read here but not send';
+
+  const rooms = state.rooms.length
+    ? state.rooms
+    : [{ name: state.home || state.status?.room || 'SoulSync', home: true }];
+  const pmCount = unreadPms(state.convos);
+  const usersShown = useMemo(() => {
+    const f = userFilter.toLowerCase();
+    const names = [...state.users]
+      .sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))
+      .filter((n) => !f || n.toLowerCase().includes(f));
+    const you = names.filter((n) => n === selfName);
+    const fr = names.filter((n) => n !== selfName && friends.has(n));
+    const apps = names.filter((n) => n !== selfName && !friends.has(n) && !vanillaUsers.has(n));
+    const rest = names.filter((n) => n !== selfName && !friends.has(n) && vanillaUsers.has(n));
+    return { you, fr, apps, rest, none: !names.length };
+  }, [state.users, userFilter, selfName, friends, vanillaUsers]);
+
+  if (state.statusError && !state.status) {
+    return (
+      <div className={`page-shell chat-page-container ${styles.page}`}>
+        <div className={styles.problem} role="alert">
+          <b>Chat isn't available</b>
+          <span>{state.statusError}</span>
+        </div>
+      </div>
+    );
+  }
+  if (state.status && !state.status.configured) {
+    return (
+      <div className={`page-shell chat-page-container ${styles.page}`}>
+        <div className={styles.problem}>
+          <b>Chat needs Soulseek</b>
+          <span>Set up slskd in Settings to chat in Soulseek rooms and send private messages.</span>
+        </div>
+      </div>
+    );
+  }
+
+  const userRow = (n: string, extra = '') => (
+    <button
+      key={n}
+      type="button"
+      className={`chat-user${extra}${friends.has(n) ? ' chat-user--friend' : ''}`}
+      title={n}
+      onClick={() => n !== selfName && actions.openPm(n)}
+    >
+      <span className="chat-user-main">
+        <span className="chat-user-name">{n}</span>
+      </span>
+    </button>
+  );
+
+  return (
+    <div className={`page-shell chat-page-container ${styles.page}`}>
+      <div className="chat-shell">
+        <nav className="chat-guilds" aria-label="Rooms">
+          {rooms.map((r) => {
+            const on = state.view?.kind === 'room' && state.view.room === r.name;
+            return (
+              <span className="chat-guild-wrap" key={r.name}>
+                <button
+                  type="button"
+                  className={`chat-guild${on ? ' chat-guild--on' : ''}`}
+                  title={r.name}
+                  aria-label={r.name}
+                  aria-current={on ? 'page' : undefined}
+                  onClick={() => actions.openRoom(r.name)}
+                >
+                  {r.home ? (
+                    <img
+                      className="chat-guild-logo"
+                      src="/static/trans2.png"
+                      alt=""
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    initials(r.name)
+                  )}
+                </button>
+              </span>
+            );
+          })}
+          <div className="chat-guild-sep" />
+          <button
+            type="button"
+            className={`chat-guild${state.view?.kind === 'pm' ? ' chat-guild--on' : ''}`}
+            title="Direct messages"
+            aria-label={pmCount ? `Direct messages, ${pmCount} unread` : 'Direct messages'}
+            onClick={() => {
+              const first = state.convos.find((c) => c.username);
+              if (first) actions.openPm(first.username);
+            }}
+          >
+            ✉
+            {pmCount ? (
+              <span className="chat-guild-badge">{pmCount > 99 ? '99+' : pmCount}</span>
+            ) : null}
+          </button>
+        </nav>
+
+        <aside className="chat-side">
+          <div className="chat-side-head">
+            <span className="chat-side-head-name">
+              {state.view?.kind === 'pm' ? 'Direct Messages' : room || state.home || 'SoulSync'}
+            </span>
+          </div>
+          <div className="chat-side-scroll">
+            {channelled ? (
+              <div className="chat-side-list chat-chanlist">
+                {CHAT_CHANNELS.map((group) => {
+                  const closed = !!closedCats[group.cat];
+                  return (
+                    <div key={group.cat}>
+                      <button
+                        type="button"
+                        className={`chat-cat${closed ? ' chat-cat--closed' : ''}`}
+                        aria-expanded={!closed}
+                        onClick={() => setClosedCats((c) => ({ ...c, [group.cat]: !closed }))}
+                      >
+                        <span className="chat-cat-caret">⌄</span>
+                        {group.cat}
+                      </button>
+                      {closed
+                        ? null
+                        : group.items.map((ch) => {
+                            const on = state.channel === ch.slug;
+                            const n = unread[ch.slug] ?? 0;
+                            return (
+                              <div key={ch.slug}>
+                                <button
+                                  type="button"
+                                  className={`chat-chan${on ? ' chat-chan--on' : ''}${n ? ' chat-chan--unread' : ''}`}
+                                  aria-current={on && !state.thread ? 'page' : undefined}
+                                  onClick={() => actions.setChannel(ch.slug)}
+                                >
+                                  <span className="chat-chan-hash">#</span>
+                                  <span className="chat-chan-name">{ch.name}</span>
+                                  {n ? (
+                                    <span className="chat-chan-unread" aria-label={`${n} unread`}>
+                                      {n > 99 ? '99+' : n}
+                                    </span>
+                                  ) : null}
+                                </button>
+                                {on
+                                  ? threads.map((t) => {
+                                      const tOn = state.thread?.id === t.id;
+                                      return (
+                                        <button
+                                          key={t.id}
+                                          type="button"
+                                          className={`chat-thread${tOn ? ' chat-thread--on' : ''}`}
+                                          title={t.name}
+                                          onClick={() =>
+                                            actions.openThread({ id: t.id, name: t.name })
+                                          }
+                                        >
+                                          <span className="chat-thread-branch" />
+                                          <span className="chat-thread-name">{t.name}</span>
+                                        </button>
+                                      );
+                                    })
+                                  : null}
+                              </div>
+                            );
+                          })}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
+            <div className="chat-side-label-row">
+              <div className="chat-side-label">Direct Messages</div>
+            </div>
+            <div className="chat-side-list">
+              {state.convos.filter((c) => c.username).length ? (
+                state.convos
+                  .filter((c) => c.username)
+                  .map((c) => {
+                    const on = state.view?.kind === 'pm' && state.view.user === c.username;
+                    const dot =
+                      c.hasUnAcknowledgedMessages || (c.unAcknowledgedMessageCount ?? 0) > 0;
+                    return (
+                      <div
+                        key={c.username}
+                        className={`chat-side-convo${on ? ' chat-side-item--on' : ''}`}
+                      >
+                        <button
+                          type="button"
+                          className={`chat-side-item${on ? ' chat-side-item--on' : ''}`}
+                          onClick={() => actions.openPm(c.username)}
+                        >
+                          {c.username}
+                          {dot ? <span className="chat-side-dot" aria-label="unread" /> : null}
+                        </button>
+                      </div>
+                    );
+                  })
+              ) : (
+                <div className="chat-side-none">No conversations</div>
+              )}
+            </div>
+          </div>
+        </aside>
+
+        <main className="chat-main">
+          <div className="chat-head">
+            {state.view?.kind === 'pm' ? (
+              <>
+                <span className="chat-head-title">{state.view.user}</span>
+                <span className="chat-head-sub">private message</span>
+              </>
+            ) : state.thread && channelled ? (
+              <>
+                <button
+                  type="button"
+                  className="chat-thread-back"
+                  title={`Back to #${state.channel}`}
+                  aria-label={`Back to #${state.channel}`}
+                  onClick={() => actions.openThread(null)}
+                >
+                  ←
+                </button>
+                <span className="chat-head-title">🧵 {state.thread.name || 'Thread'}</span>
+              </>
+            ) : (
+              <>
+                <span className="chat-head-title">#{channelled ? state.channel : room}</span>
+                <span className="chat-head-sub">
+                  {!state.home || room === state.home
+                    ? 'the SoulSync community room on Soulseek'
+                    : 'a public Soulseek room'}
+                </span>
+              </>
+            )}
+            {isRoom ? (
+              <span className={`chat-head-search${searchOpen ? ' chat-head-search--on' : ''}`}>
+                <button
+                  type="button"
+                  className="chat-filter-btn"
+                  title="Search this room's history"
+                  aria-label="Search this room's history"
+                  aria-expanded={searchOpen}
+                  onClick={() => {
+                    if (searchOpen) {
+                      setSearchText('');
+                      void actions.runSearch('');
+                    }
+                    setSearchOpen((v) => !v);
+                  }}
+                >
+                  🔍
+                </button>
+                {searchOpen ? (
+                  <input
+                    className="chat-head-search-in"
+                    type="search"
+                    placeholder="Search history…"
+                    aria-label="Search history"
+                    autoFocus
+                    value={searchText}
+                    onChange={(e) => setSearchText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void actions.runSearch(searchText);
+                      if (e.key === 'Escape') {
+                        setSearchText('');
+                        setSearchOpen(false);
+                        void actions.runSearch('');
+                      }
+                    }}
+                  />
+                ) : null}
+              </span>
+            ) : null}
+            {isRoom ? (
+              <button
+                type="button"
+                className={`chat-filter-btn${ssOnly ? ' chat-filter-btn--on' : ''}`}
+                aria-pressed={ssOnly}
+                title={
+                  ssOnly
+                    ? 'SoulSync only: hiding other Soulseek clients, and sending in SoulSync format'
+                    : 'All messages: showing every Soulseek client, and sending in plain text they can read'
+                }
+                onClick={() => actions.setSsOnly(!ssOnly)}
+              >
+                {ssOnly ? 'SoulSync only' : 'All messages'}
+              </button>
+            ) : null}
+          </div>
+          {state.search ? (
+            <div className={styles.searchBar} role="status">
+              {state.search.results === null
+                ? `Searching for “${state.search.q}”…`
+                : state.search.error
+                  ? state.search.error
+                  : `${state.search.results.length} result${state.search.results.length === 1 ? '' : 's'} for “${state.search.q}”`}
+              <button
+                type="button"
+                className="chat-filter-btn"
+                onClick={() => {
+                  setSearchText('');
+                  setSearchOpen(false);
+                  void actions.runSearch('');
+                }}
+              >
+                Back to the room
+              </button>
+            </div>
+          ) : null}
+          {reconnecting(state) ? (
+            <div className={styles.reconnect} role="status">
+              Reconnecting…
+            </div>
+          ) : null}
+          {problemShown(state) ? (
+            <div className={styles.problem} role="alert">
+              <b>Chat is unavailable right now</b>
+              <span>{state.problem}</span>
+              <button
+                type="button"
+                className="chat-filter-btn"
+                onClick={() => void actions.refresh()}
+              >
+                Try again
+              </button>
+            </div>
+          ) : state.joined === false ? (
+            <div className={styles.problem}>
+              <b>You're not in {room}</b>
+              <span>
+                Auto-join is off for this room. Turn it back on in the chat settings to join.
+              </span>
+            </div>
+          ) : (
+            <ChatMessages
+              items={items}
+              edits={fold.edits}
+              pendingReactions={pendingReactions}
+              caps={caps}
+              handlers={handlers}
+              viewKey={viewKey}
+              loadingOlder={state.loadingOlder}
+              historyDone={state.historyDone || !!state.search || !isRoom}
+              hiddenExt={state.search ? 0 : view.hiddenExt}
+              muted={state.search ? 0 : view.muted}
+              onShowAll={() => actions.setSsOnly(false)}
+              onLoadOlder={() => {
+                if (!state.search) void actions.loadOlder();
+              }}
+              onAtBottom={actions.setAtBottom}
+              empty={
+                !state.loaded
+                  ? 'Loading…'
+                  : state.search
+                    ? 'Nothing matches that.'
+                    : 'No messages yet, say hi 👋'
+              }
+            />
+          )}
+          <ChatComposer
+            ref={composer}
+            draftKey={viewKey.split('?')[0]!}
+            canSend={state.canSend && !state.search && state.joined !== false}
+            disabledReason={disabledReason}
+            placeholder={placeholder}
+            users={state.users}
+            selfName={selfName}
+            replyTo={state.replyTo}
+            editing={state.editing}
+            typing={isRoom ? typingLine(Object.keys(state.typing)) : ''}
+            onSend={actions.send}
+            onTyping={actions.noteTyping}
+            onCancelReply={() => actions.reply(null)}
+            onCancelEdit={() => actions.edit(null)}
+            onEditLast={() => {
+              const m = lastEditable();
+              if (!m) return false;
+              handlers.onEdit(m, fold.edits.get(shortKey(m))?.at(-1) ?? String(m.message ?? ''));
+              return true;
+            }}
+          />
+        </main>
+
+        {isRoom && state.users.length ? (
+          <div className="chat-rail">
+            <aside className="chat-users" aria-label="People in the room">
+              <input
+                className="chat-user-search"
+                type="search"
+                placeholder="Find a user…"
+                aria-label="Find a user"
+                value={userFilter}
+                onChange={(e) => setUserFilter(e.target.value)}
+              />
+              <div>
+                {usersShown.you.length ? (
+                  <>
+                    <div className="chat-users-label chat-users-label--sub">You</div>
+                    {usersShown.you.map((n) => userRow(n, ' chat-user--self'))}
+                  </>
+                ) : null}
+                {usersShown.fr.length ? (
+                  <>
+                    <div className="chat-users-label chat-users-label--sub">
+                      ⭐ Friends · {usersShown.fr.length}
+                    </div>
+                    {usersShown.fr.map((n) => userRow(n))}
+                  </>
+                ) : null}
+                {usersShown.apps.length ? (
+                  <>
+                    <div className="chat-users-label chat-users-label--sub">
+                      SoulSync · {usersShown.apps.length}
+                    </div>
+                    {usersShown.apps.map((n) => userRow(n))}
+                  </>
+                ) : null}
+                {usersShown.rest.length ? (
+                  <>
+                    <div className="chat-users-label chat-users-label--sub">
+                      Other clients · {usersShown.rest.length}
+                    </div>
+                    {usersShown.rest.map((n) => userRow(n))}
+                  </>
+                ) : null}
+                {usersShown.none ? <div className="chat-side-none">No users match</div> : null}
+              </div>
+            </aside>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}

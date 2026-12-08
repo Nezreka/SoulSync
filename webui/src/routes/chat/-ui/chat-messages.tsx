@@ -1,0 +1,501 @@
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+
+import type { ChatMessage } from '../-chat.types';
+
+import {
+  displayText,
+  editsLeft,
+  fmtTime,
+  isSelf,
+  mentionsMe,
+  msgKey,
+  nameHue,
+  shortKey,
+  withPendingReactions,
+  type ListItem,
+} from '../-chat.logic';
+import { ChatText } from './chat-text';
+
+/** how close to the bottom still counts as "reading the newest" */
+export const BOTTOM_SLACK_PX = 48;
+/** how close to the top starts loading older messages */
+export const TOP_LOAD_PX = 80;
+export const QUICK_REACTS = ['❤️', '🔥', '😂'] as const;
+export const MORE_REACTS = [
+  '👍',
+  '👎',
+  '😮',
+  '😢',
+  '🎉',
+  '👀',
+  '💯',
+  '🙏',
+  '🤘',
+  '🎵',
+  '✅',
+  '❓',
+] as const;
+
+export interface LineCaps {
+  isRoom: boolean;
+  canSend: boolean;
+  selfName: string;
+  /** threads can start here (the SoulSync room, not inside a thread) */
+  canThread: boolean;
+}
+
+export interface LineHandlers {
+  onReply: (m: ChatMessage, text: string) => void;
+  onEdit: (m: ChatMessage, text: string) => void;
+  onReact: (m: ChatMessage, emoji: string) => void;
+  onThread: (m: ChatMessage) => void;
+  onRetry: (m: ChatMessage) => void;
+  onDiscard: (m: ChatMessage) => void;
+  onUser: (name: string) => void;
+  onJumpReply: (u: string, x: string) => void;
+}
+
+function Avatar({ user, av }: { user: string; av?: number }) {
+  if (av && av > 0) {
+    return (
+      <span className="chat-avatar chat-avatar--img" aria-hidden="true">
+        <img src={`/static/avatar/${av}.png`} alt="" loading="lazy" />
+      </span>
+    );
+  }
+  return (
+    <span
+      className="chat-avatar"
+      style={{ background: `hsl(${nameHue(user)},52%,40%)` }}
+      aria-hidden="true"
+    >
+      {(user || '?').charAt(0).toUpperCase()}
+    </span>
+  );
+}
+
+const Line = memo(function Line({
+  m,
+  edits,
+  pending,
+  caps,
+  h,
+}: {
+  m: ChatMessage;
+  edits: Map<string, string[]>;
+  pending: ReadonlySet<string>;
+  caps: LineCaps;
+  h: LineHandlers;
+}) {
+  const [picker, setPicker] = useState(false);
+  const self = isSelf(m) || (!!caps.selfName && m.username === caps.selfName);
+  const text = displayText(m, edits);
+  const versions = m._editOrphan ? null : edits.get(shortKey(m));
+  const mentioned = !self && caps.isRoom && mentionsMe(text, caps.selfName);
+  const reactions = withPendingReactions(m, pending, caps.selfName);
+  const live = !m._pending && !m._failed;
+  const canAct = caps.isRoom && caps.canSend && live;
+  const canEdit =
+    canAct &&
+    self &&
+    !!m.rich &&
+    !m.ed &&
+    !m._editOrphan &&
+    !(m.file && m.file.n) &&
+    editsLeft(m, edits) > 0;
+
+  return (
+    <div
+      className={`chat-line${mentioned ? ' chat-line--me' : ''}${m._pending ? ' chat-line--pending' : ''}${m._failed ? ' chat-line--failed' : ''}`}
+      title={
+        m.timestamp ? new Date(String(m.timestamp).replace(' ', 'T')).toLocaleString() : undefined
+      }
+      data-key={m._cid ?? msgKey(m)}
+    >
+      {m.reply?.u ? (
+        <button
+          type="button"
+          className="chat-reply-ref"
+          title="Jump to the message"
+          onClick={() => h.onJumpReply(m.reply!.u, m.reply!.x ?? '')}
+        >
+          ↩ <b>{m.reply.u}</b> <span>{m.reply.x ?? ''}</span>
+        </button>
+      ) : null}
+      {m._editOrphan ? (
+        <span
+          className="chat-line-editnote"
+          title="An edit of an earlier message that isn't loaded here"
+        >
+          ✏{' '}
+        </span>
+      ) : null}
+      <ChatText text={text} rich={!!m.rich} selfName={caps.selfName} />
+      {versions && versions.length ? (
+        <span
+          className="chat-line-edited"
+          title={[String(m.message ?? ''), ...versions.slice(0, -1)]
+            .map((v, i) => (i === 0 ? `original: ${v}` : `edit ${i}: ${v}`))
+            .join('\n')}
+        >
+          (edited)
+        </span>
+      ) : null}
+      {m._pending ? <span className="chat-line-state">sending…</span> : null}
+      {m._failed ? (
+        <span className="chat-line-state chat-line-state--failed" role="alert">
+          not sent ({m._failed}){' '}
+          <button type="button" className="chat-line-reply" onClick={() => h.onRetry(m)}>
+            send again
+          </button>
+          <button type="button" className="chat-line-reply" onClick={() => h.onDiscard(m)}>
+            discard
+          </button>
+        </span>
+      ) : null}
+      {live ? (
+        <span className="chat-line-acts chat-msg-hover-bar">
+          {canEdit ? (
+            <button
+              type="button"
+              className="chat-line-reply"
+              title={editsLeft(m, edits) === 1 ? 'Edit (1 edit left)' : 'Edit'}
+              aria-label="Edit"
+              onClick={() => h.onEdit(m, text)}
+            >
+              ✏
+            </button>
+          ) : null}
+          {canAct && !self
+            ? QUICK_REACTS.map((e) => (
+                <button
+                  key={e}
+                  type="button"
+                  className="chat-line-reply chat-quick-react-btn"
+                  title={`React with ${e}`}
+                  aria-label={`React with ${e}`}
+                  onClick={() => h.onReact(m, e)}
+                >
+                  {e}
+                </button>
+              ))
+            : null}
+          {canAct && !self ? (
+            <button
+              type="button"
+              className="chat-line-reply"
+              title="Add reaction"
+              aria-label="Add reaction"
+              aria-expanded={picker}
+              onClick={() => setPicker((v) => !v)}
+            >
+              🙂+
+            </button>
+          ) : null}
+          {canAct && !self ? (
+            <button
+              type="button"
+              className="chat-line-reply"
+              title="Reply"
+              aria-label="Reply"
+              onClick={() => h.onReply(m, text)}
+            >
+              ↩
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="chat-line-reply"
+            title="Copy text"
+            aria-label="Copy text"
+            onClick={() => void navigator.clipboard?.writeText(text).catch(() => undefined)}
+          >
+            ⧉
+          </button>
+          {canAct && caps.canThread ? (
+            <button
+              type="button"
+              className="chat-line-reply"
+              title="Start a thread on this message"
+              aria-label="Start a thread"
+              onClick={() => h.onThread(m)}
+            >
+              🧵
+            </button>
+          ) : null}
+        </span>
+      ) : null}
+      {picker ? (
+        <div className="chat-react-pick" role="menu" aria-label="Pick a reaction">
+          {[...QUICK_REACTS, ...MORE_REACTS].map((e) => (
+            <button
+              key={e}
+              type="button"
+              role="menuitem"
+              className="chat-line-reply"
+              onClick={() => {
+                setPicker(false);
+                h.onReact(m, e);
+              }}
+            >
+              {e}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {reactions.length ? (
+        <div className="chat-react-row">
+          {reactions.map((r) => {
+            const mine = !!caps.selfName && (r.users ?? []).includes(caps.selfName);
+            return (
+              <button
+                key={r.e}
+                type="button"
+                className={`chat-react-chip${mine ? ' chat-react-chip--mine' : ''}`}
+                title={(r.users ?? []).join(', ')}
+                disabled={!canAct || mine || self}
+                onClick={() => h.onReact(m, r.e)}
+              >
+                {r.e}
+                {r.n > 1 ? (
+                  <>
+                    {' '}
+                    <b>{r.n}</b>
+                  </>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+});
+
+export interface ChatMessagesProps {
+  items: ListItem[];
+  edits: Map<string, string[]>;
+  pendingReactions: ReadonlySet<string>;
+  caps: LineCaps;
+  handlers: LineHandlers;
+  /** a stable id for the open view: switching views jumps to the bottom */
+  viewKey: string;
+  loadingOlder: boolean;
+  historyDone: boolean;
+  hiddenExt: number;
+  muted: number;
+  onShowAll?: () => void;
+  onLoadOlder: () => void;
+  onAtBottom: (atBottom: boolean) => void;
+  empty: string;
+}
+
+function lastKey(items: ListItem[]): string {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i]!;
+    if (it.kind === 'group') {
+      const m = it.msgs[it.msgs.length - 1]!;
+      return m._cid ?? msgKey(m);
+    }
+  }
+  return '';
+}
+
+function firstKey(items: ListItem[]): string {
+  for (const it of items) if (it.kind === 'group') return it.msgs[0]!._cid ?? msgKey(it.msgs[0]!);
+  return '';
+}
+
+function countLines(items: ListItem[]): number {
+  let n = 0;
+  for (const it of items) if (it.kind === 'group') n += it.msgs.length;
+  return n;
+}
+
+/**
+ * the message column. it stays put while you read: new messages only move
+ * the view when you're already at the bottom (else a pill counts them), and
+ * older pages load in above without shifting what you're looking at.
+ */
+export function ChatMessages(p: ChatMessagesProps) {
+  const host = useRef<HTMLDivElement>(null);
+  const atBottom = useRef(true);
+  const prev = useRef({ view: '', last: '', first: '', lines: 0, height: 0, top: 0 });
+  const [newCount, setNewCount] = useState(0);
+
+  const toBottom = useCallback(
+    (smooth = false) => {
+      const el = host.current;
+      if (!el) return;
+      el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+      atBottom.current = true;
+      setNewCount(0);
+      p.onAtBottom(true);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    },
+    [p.onAtBottom],
+  );
+
+  useLayoutEffect(() => {
+    const el = host.current;
+    if (!el) return;
+    const was = prev.current;
+    const last = lastKey(p.items);
+    const first = firstKey(p.items);
+    const lines = countLines(p.items);
+    if (was.view !== p.viewKey) {
+      el.scrollTop = el.scrollHeight;
+      atBottom.current = true;
+      setNewCount(0);
+    } else if (first !== was.first && last === was.last && was.height) {
+      // older messages came in above: keep the reader's line where it was
+      el.scrollTop = el.scrollHeight - was.height + el.scrollTop;
+    } else if (atBottom.current) {
+      el.scrollTop = el.scrollHeight;
+    } else if (last !== was.last && lines > was.lines) {
+      setNewCount((n) => n + (lines - was.lines));
+    }
+    prev.current = {
+      view: p.viewKey,
+      last,
+      first,
+      lines,
+      height: el.scrollHeight,
+      top: el.scrollTop,
+    };
+  }, [p.items, p.viewKey]);
+
+  // images and embeds grow after paint: stay pinned if we were at the bottom
+  useEffect(() => {
+    const el = host.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const inner = el.firstElementChild;
+    if (!inner) return;
+    const ro = new ResizeObserver(() => {
+      if (atBottom.current) el.scrollTop = el.scrollHeight;
+      prev.current.height = el.scrollHeight;
+    });
+    ro.observe(inner);
+    return () => ro.disconnect();
+  }, []);
+
+  const onScroll = () => {
+    const el = host.current;
+    if (!el) return;
+    const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < BOTTOM_SLACK_PX;
+    if (bottom !== atBottom.current) {
+      atBottom.current = bottom;
+      p.onAtBottom(bottom);
+    }
+    if (bottom && newCount) setNewCount(0);
+    if (el.scrollTop < TOP_LOAD_PX && !p.loadingOlder && !p.historyDone) {
+      prev.current.height = el.scrollHeight;
+      p.onLoadOlder();
+    }
+  };
+
+  const hasLines = p.items.some((i) => i.kind === 'group');
+
+  return (
+    <>
+      <div
+        ref={host}
+        className="chat-scroll"
+        onScroll={onScroll}
+        onClick={(e) => {
+          // spoilers in the shared renderer's html reveal on click, as on chat.js
+          const t = (e.target as HTMLElement).closest?.('[data-chat-spoiler]');
+          if (t) t.classList.add('chat-spoiler--shown');
+        }}
+        role="log"
+        aria-live="polite"
+        aria-relevant="additions"
+        aria-label="Messages"
+        tabIndex={0}
+      >
+        <div className="chat-scroll-inner">
+          {p.loadingOlder ? (
+            <div className="chat-history-loading">Loading older messages…</div>
+          ) : null}
+          {hasLines && p.historyDone ? (
+            <div className="chat-history-start">The start of what this server kept</div>
+          ) : null}
+          {!hasLines ? <div className="chat-empty">{p.empty}</div> : null}
+          {p.items.map((it) => {
+            if (it.kind === 'day') {
+              return (
+                <div key={it.key} className="chat-day-sep">
+                  <span>{it.label}</span>
+                </div>
+              );
+            }
+            if (it.kind === 'new') {
+              return (
+                <div key={it.key} className="chat-new-sep">
+                  <span>NEW</span>
+                </div>
+              );
+            }
+            return (
+              <div
+                key={it.key}
+                className={`chat-group${it.self ? ' chat-group--self' : ''}${it.ext ? ' chat-group--ext' : ''}`}
+              >
+                <Avatar user={it.user} av={it.msgs[0]!.av} />
+                <div className="chat-group-body">
+                  <div className="chat-group-head">
+                    <button
+                      className="chat-msg-user"
+                      type="button"
+                      style={{ color: `hsl(${nameHue(it.user)},65%,68%)` }}
+                      title={it.self ? it.user : `Message ${it.user}`}
+                      onClick={() => !it.self && p.handlers.onUser(it.user)}
+                    >
+                      {it.user}
+                    </button>
+                    {it.badge ? <span className="chat-user-badge">{it.badge}</span> : null}
+                    {it.ext ? (
+                      <span
+                        className="chat-peer-badge chat-ext-tag"
+                        title="Sent from another Soulseek client, not SoulSync"
+                      >
+                        via Soulseek
+                      </span>
+                    ) : null}
+                    <span className="chat-msg-time">{fmtTime(it.msgs[0]!.timestamp)}</span>
+                  </div>
+                  {it.msgs.map((m) => (
+                    <Line
+                      key={m._cid ?? msgKey(m)}
+                      m={m}
+                      edits={p.edits}
+                      pending={p.pendingReactions}
+                      caps={p.caps}
+                      h={p.handlers}
+                    />
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+          {p.hiddenExt ? (
+            <button type="button" className="chat-hidden-note" onClick={p.onShowAll}>
+              {p.hiddenExt} message{p.hiddenExt === 1 ? '' : 's'} from other Soulseek clients
+              hidden, show
+            </button>
+          ) : null}
+          {p.muted ? (
+            <div className="chat-hidden-note">
+              {p.muted} message{p.muted === 1 ? '' : 's'} from muted users hidden
+            </div>
+          ) : null}
+        </div>
+      </div>
+      {newCount > 0 ? (
+        <button className="chat-jump-pill" type="button" onClick={() => toBottom(true)}>
+          {newCount > 1 ? `${newCount} new messages` : 'New messages'} ↓
+        </button>
+      ) : null}
+    </>
+  );
+}

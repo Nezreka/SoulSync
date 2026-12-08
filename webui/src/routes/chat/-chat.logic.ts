@@ -3,12 +3,7 @@
 // the grouping the list draws. no DOM, no fetch: every rule here is the same
 // one webui/static/chat.js uses, so the two pages agree while both exist.
 
-import type {
-  ChatChannelCategory,
-  ChatMessage,
-  ChatReaction,
-  ChatThread,
-} from './-chat.types';
+import type { ChatChannelCategory, ChatMessage, ChatReaction, ChatThread } from './-chat.types';
 
 /** channels are tags inside the SoulSync room, not separate rooms */
 export const CHAT_CHANNELS: readonly ChatChannelCategory[] = [
@@ -164,7 +159,11 @@ function sameReactions(a: ChatReaction[] | undefined, b: ChatReaction[] | undefi
   if (x.length !== y.length) return false;
   return x.every((r, i) => {
     const o = y[i]!;
-    return r.e === o.e && r.n === o.n && (r.users ?? []).join('\u0000') === (o.users ?? []).join('\u0000');
+    return (
+      r.e === o.e &&
+      r.n === o.n &&
+      (r.users ?? []).join('\u0000') === (o.users ?? []).join('\u0000')
+    );
   });
 }
 
@@ -349,14 +348,22 @@ export function splitText(text: string, selfName: string): TextPart[] {
 }
 
 /** the name being typed after an @ at the caret, or null */
-export function mentionQuery(value: string, caret: number): { query: string; start: number } | null {
+export function mentionQuery(
+  value: string,
+  caret: number,
+): { query: string; start: number } | null {
   const before = value.slice(0, caret);
   const m = /(^|\s)@([A-Za-z0-9_.-]{0,32})$/.exec(before);
   if (!m) return null;
   return { query: m[2]!, start: caret - m[2]!.length - 1 };
 }
 
-export function mentionMatches(users: readonly string[], query: string, selfName: string, limit = 8): string[] {
+export function mentionMatches(
+  users: readonly string[],
+  query: string,
+  selfName: string,
+  limit = 8,
+): string[] {
   const q = query.toLowerCase();
   const self = selfName.toLowerCase();
   const starts: string[] = [];

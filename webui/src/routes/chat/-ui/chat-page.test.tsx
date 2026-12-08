@@ -1,0 +1,365 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { ChatApi } from '../-chat.api';
+import type { ChatMessage, ChatRoomResponse } from '../-chat.types';
+
+import { ChatFailure } from '../-chat.api';
+import { ChatView } from './chat-page';
+
+const status = {
+  configured: true,
+  room: 'SoulSync',
+  can_send: true,
+  is_admin: true,
+  username: 'me',
+  connected: true,
+};
+
+function msg(u: string, ts: string, text: string, extra: Partial<ChatMessage> = {}): ChatMessage {
+  return { username: u, timestamp: ts, message: text, rich: true, ...extra };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- a fake's methods take any shape
+type FakeFn = ReturnType<typeof vi.fn<(...args: any[]) => Promise<any>>>;
+
+function fakeApi(over: Partial<Record<keyof ChatApi, FakeFn>> = {}) {
+  let roomBody: ChatRoomResponse = {
+    room: 'SoulSync',
+    joined: true,
+    messages: [
+      msg('amy', '2026-12-08T10:00:00', 'hello @me'),
+      msg('bob', '2026-12-08T10:01:00', 'in help', { chan: 'help' }),
+      msg('me', '2026-12-08T10:02:00', 'my own words'),
+    ],
+    users: [{ username: 'amy' }, { username: 'bob' }, { username: 'me' }],
+    can_send: true,
+    protocol: [],
+  };
+  const api: Record<keyof ChatApi, FakeFn> = {
+    status: vi.fn(async () => status),
+    rooms: vi.fn(async () => ({
+      home: 'SoulSync',
+      rooms: [{ name: 'SoulSync', home: true }],
+      can_manage: false,
+    })),
+    room: vi.fn(async () => roomBody),
+    history: vi.fn(async () => ({ messages: [], done: true })),
+    search: vi.fn(async () => ({ messages: [msg('amy', '2026-12-01T10:00:00', 'found it')] })),
+    send: vi.fn(async () => ({ ok: true })),
+    react: vi.fn(async () => ({ ok: true })),
+    protocol: vi.fn(async () => ({ ok: true })),
+    conversations: vi.fn(async () => ({
+      conversations: [{ username: 'amy', hasUnAcknowledgedMessages: true }],
+    })),
+    conversation: vi.fn(async () => ({
+      username: 'amy',
+      messages: [msg('amy', '2026-12-08T09:00:00', 'psst')],
+      can_send: true,
+    })),
+    sendPm: vi.fn(async () => ({ ok: true })),
+    ...over,
+  };
+  return {
+    api: api as unknown as ChatApi,
+    raw: api,
+    setRoom: (b: Partial<ChatRoomResponse>) => {
+      roomBody = { ...roomBody, ...b };
+    },
+  };
+}
+
+function renderChat(f = fakeApi()) {
+  render(<ChatView options={{ api: f.api, pollMs: 0 }} />);
+  return f;
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  // jsdom has no layout: give the list a size so scroll maths runs
+  Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value() {} });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('ChatView', () => {
+  it('opens the home room on #general and hides other channels and thread replies', async () => {
+    renderChat();
+    expect(await screen.findByText('hello')).toBeTruthy();
+    expect(screen.getByText('my own words')).toBeTruthy();
+    expect(screen.queryByText('in help')).toBeNull();
+    // the mention of us is marked
+    expect(document.querySelector('.chat-line--me')).toBeTruthy();
+  });
+
+  it('shows an unread count on the channel with news, and clears it on opening', async () => {
+    renderChat();
+    await screen.findByText('hello');
+    const help = screen.getByRole('button', { name: /help/ });
+    expect(within(help).getByLabelText('1 unread')).toBeTruthy();
+    fireEvent.click(help);
+    expect(await screen.findByText('in help')).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: /general/ }).querySelector('.chat-chan-unread'),
+    ).toBeNull();
+  });
+
+  it('sends on Enter, shows the line at once, keeps Shift+Enter as a newline', async () => {
+    const f = renderChat();
+    await screen.findByText('hello');
+    const box = screen.getByRole('textbox', { name: /Message #general/ }) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: 'line one' } });
+    fireEvent.keyDown(box, { key: 'Enter', shiftKey: true });
+    expect(f.raw.send).not.toHaveBeenCalled();
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(await screen.findByText('line one')).toBeTruthy();
+    expect(screen.getByText('sending…')).toBeTruthy();
+    expect(box.value).toBe('');
+    await waitFor(() => expect(f.raw.send).toHaveBeenCalledTimes(1));
+    // #general without "SoulSync only" goes out as plain text
+    expect(f.raw.send.mock.calls[0]![0]).toEqual({
+      message: 'line one',
+      room: 'SoulSync',
+      plain: true,
+    });
+  });
+
+  it('a failed send stays on screen with send again', async () => {
+    const f = fakeApi({
+      send: vi.fn(async () => {
+        throw new ChatFailure('slskd rejected the message', 502);
+      }),
+    });
+    renderChat(f);
+    await screen.findByText('hello');
+    const box = screen.getByRole('textbox', { name: /Message #general/ });
+    fireEvent.change(box, { target: { value: 'oops' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByText(/slskd rejected the message/)).toBeTruthy();
+    f.raw.send = vi.fn(async () => ({ ok: true }));
+    (f.api as unknown as { send: unknown }).send = f.raw.send;
+    fireEvent.click(screen.getByRole('button', { name: 'send again' }));
+    await waitFor(() => expect(f.raw.send).toHaveBeenCalledTimes(1));
+    expect(screen.getAllByText('oops')).toHaveLength(1);
+  });
+
+  it('in a channel the envelope carries the channel tag, and replies carry the quote', async () => {
+    const f = renderChat();
+    await screen.findByText('hello');
+    fireEvent.click(screen.getByRole('button', { name: /help/ }));
+    await screen.findByText('in help');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Reply' })[0]!);
+    expect(screen.getByText(/Replying to/)).toBeTruthy();
+    const box = screen.getByRole('textbox', { name: /Message #help/ });
+    fireEvent.change(box, { target: { value: 'sure' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(f.raw.send).toHaveBeenCalled());
+    expect(f.raw.send.mock.calls[0]![0]).toMatchObject({
+      message: 'sure',
+      chan: 'help',
+      reply: { u: 'bob', x: 'in help' },
+    });
+    expect(screen.queryByText(/Replying to/)).toBeNull();
+  });
+
+  it('Esc cancels a reply', async () => {
+    renderChat();
+    await screen.findByText('hello');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Reply' })[0]!);
+    const box = screen.getByRole('textbox', { name: /Message #general/ });
+    fireEvent.keyDown(box, { key: 'Escape' });
+    expect(screen.queryByText(/Replying to/)).toBeNull();
+  });
+
+  it('Up in an empty box edits your last SoulSync message, and the save carries the edit key', async () => {
+    const f = renderChat();
+    await screen.findByText('my own words');
+    const box = screen.getByRole('textbox', { name: /Message #general/ }) as HTMLTextAreaElement;
+    fireEvent.keyDown(box, { key: 'ArrowUp' });
+    await waitFor(() => expect(box.value).toBe('my own words'));
+    expect(screen.getByText(/Editing your message/)).toBeTruthy();
+    // #general sends plain text by default, but an edit always rides the envelope
+    fireEvent.change(box, { target: { value: 'my better words' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(f.raw.send).toHaveBeenCalled());
+    expect(f.raw.send.mock.calls[0]![0]).toMatchObject({
+      message: 'my better words',
+      edit: 'me|2026-12-08T10:02:00|my own words',
+    });
+    // an edit doesn't add a second line; the poll folds it in
+    expect(screen.queryByText('sending…')).toBeNull();
+  });
+
+  it('suggests @names while typing and fills the pick', async () => {
+    renderChat();
+    await screen.findByText('hello');
+    const box = screen.getByRole('textbox', { name: /Message #general/ }) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: 'hi @a', selectionStart: 5 } });
+    const pop = await screen.findByRole('listbox', { name: 'Mention someone' });
+    expect(
+      within(pop)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['@amy']);
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(box.value).toBe('hi @amy ');
+  });
+
+  it('a reaction shows at once and is sent with the full text', async () => {
+    const f = renderChat();
+    await screen.findByText('hello');
+    fireEvent.click(screen.getAllByRole('button', { name: 'React with 🔥' })[0]!);
+    await waitFor(() =>
+      expect(f.raw.react).toHaveBeenCalledWith(
+        'SoulSync',
+        { user: 'amy', text: 'hello @me' },
+        '🔥',
+      ),
+    );
+    expect(document.querySelector('.chat-react-chip--mine')?.textContent).toContain('🔥');
+  });
+
+  it('opens a DM from the sidebar and sends there without the room envelope', async () => {
+    const f = renderChat();
+    await screen.findByText('hello');
+    fireEvent.click(
+      within(document.querySelector('.chat-side') as HTMLElement).getByRole('button', {
+        name: /^amy/,
+      }),
+    );
+    expect(await screen.findByText('psst')).toBeTruthy();
+    const box = screen.getByRole('textbox', { name: 'Message amy' });
+    fireEvent.change(box, { target: { value: 'hey you' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(f.raw.sendPm).toHaveBeenCalledWith('amy', 'hey you'));
+    expect(f.raw.send).not.toHaveBeenCalled();
+  });
+
+  it('keeps showing the room through a hiccup, and says so after three failures', async () => {
+    const f = fakeApi();
+    let fail = false;
+    f.raw.room.mockImplementation(async () => {
+      if (fail) throw new ChatFailure('slskd is down', 502);
+      return {
+        room: 'SoulSync',
+        joined: true,
+        messages: [msg('amy', '2026-12-08T10:00:00', 'hello')],
+        users: [],
+        can_send: true,
+      };
+    });
+    render(<ChatView options={{ api: f.api, pollMs: 0 }} />);
+    await screen.findByText('hello');
+    fail = true;
+    const refresh = async () => {
+      await act(async () => {
+        window.dispatchEvent(
+          new CustomEvent('ss:chat-room-message', { detail: { room: 'SoulSync', messages: [] } }),
+        );
+        await Promise.resolve();
+      });
+    };
+    await refresh();
+    expect(await screen.findByText('Reconnecting…')).toBeTruthy();
+    expect(screen.getByText('hello')).toBeTruthy();
+    await refresh();
+    await refresh();
+    expect(await screen.findByText('slskd is down')).toBeTruthy();
+  });
+
+  it('a socket push adds the message without waiting for the poll', async () => {
+    renderChat();
+    await screen.findByText('hello');
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent('ss:chat-room-message', {
+          detail: { room: 'SoulSync', messages: [msg('amy', '2026-12-08T10:05:00', 'live one')] },
+        }),
+      );
+    });
+    expect(await screen.findByText('live one')).toBeTruthy();
+  });
+
+  it('a push for another room is ignored', async () => {
+    renderChat();
+    await screen.findByText('hello');
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent('ss:chat-room-message', {
+          detail: { room: 'Elsewhere', messages: [msg('x', '2026-12-08T10:05:00', 'not here')] },
+        }),
+      );
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByText('not here')).toBeNull();
+  });
+
+  it('searches the history and goes back to the room', async () => {
+    const f = renderChat();
+    await screen.findByText('hello');
+    fireEvent.click(screen.getByRole('button', { name: "Search this room's history" }));
+    const input = screen.getByRole('searchbox', { name: 'Search history' });
+    fireEvent.change(input, { target: { value: 'found' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(await screen.findByText('found it')).toBeTruthy();
+    expect(f.raw.search).toHaveBeenCalledWith('SoulSync', 'found');
+    expect(screen.getByRole('textbox', { name: /Message/ })).toHaveProperty('disabled', true);
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the room' }));
+    expect(await screen.findByText('hello')).toBeTruthy();
+  });
+
+  it('shows the join gate when auto-join is off', async () => {
+    const f = fakeApi();
+    f.setRoom({ joined: false, messages: [] });
+    renderChat(f);
+    expect(await screen.findByText(/You're not in SoulSync/)).toBeTruthy();
+  });
+
+  it('says plainly when chat has no Soulseek', async () => {
+    const f = fakeApi({ status: vi.fn(async () => ({ ...status, configured: false })) });
+    renderChat(f);
+    expect(await screen.findByText('Chat needs Soulseek')).toBeTruthy();
+  });
+
+  it('renders remote text as text, never html (without the chat.js renderer)', async () => {
+    const f = fakeApi();
+    f.setRoom({ messages: [msg('evil', '2026-12-08T10:00:00', '<img src=x onerror=alert(1)>')] });
+    renderChat(f);
+    expect(await screen.findByText('<img src=x onerror=alert(1)>')).toBeTruthy();
+    expect(document.querySelector('.chat-scroll img[src="x"]')).toBeNull();
+  });
+
+  it('hides blocked people, and counts them', async () => {
+    localStorage.setItem('chat_blocked', JSON.stringify(['amy']));
+    renderChat();
+    await screen.findByText('my own words');
+    expect(screen.queryByText('hello')).toBeNull();
+    expect(screen.getByText(/1 message from muted users hidden/)).toBeTruthy();
+  });
+
+  it('typing: shows who, and announces ours at most every 20s', async () => {
+    const f = renderChat();
+    await screen.findByText('hello');
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent('ss:chat-room-protocol', {
+          detail: {
+            room: 'SoulSync',
+            events: [{ username: 'amy', timestamp: 'x', p: { k: 'typ' } }],
+          },
+        }),
+      );
+    });
+    // archive replays in the first moment after opening don't count as typing
+    expect(screen.queryByText(/is typing/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /help/ }));
+    const box = screen.getByRole('textbox', { name: /Message #help/ });
+    fireEvent.change(box, { target: { value: 'a' } });
+    fireEvent.change(box, { target: { value: 'ab' } });
+    await waitFor(() => expect(f.raw.protocol).toHaveBeenCalledTimes(1));
+    expect(f.raw.protocol).toHaveBeenCalledWith('SoulSync', { k: 'typ' });
+  });
+});

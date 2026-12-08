@@ -189,7 +189,14 @@ export function chatReducer(s: ChatState, a: ChatAction): ChatState {
     case 'roomLoaded': {
       if (!isRoomView(s, a.room)) return s; // a late answer for a room we left
       if (a.body.joined === false) {
-        return { ...s, joined: false, canSend: !!a.body.can_send, loaded: true, failStreak: 0, problem: null };
+        return {
+          ...s,
+          joined: false,
+          canSend: !!a.body.can_send,
+          loaded: true,
+          failStreak: 0,
+          problem: null,
+        };
       }
       const merged = mergeMessages(s.msgs, a.body.messages, selfOf(s), a.now);
       let msgs = merged.msgs;
@@ -210,7 +217,9 @@ export function chatReducer(s: ChatState, a: ChatAction): ChatState {
         loaded: true,
         failStreak: 0,
         problem: null,
-        pendingReactions: done.size ? s.pendingReactions.filter((k) => !done.has(k)) : s.pendingReactions,
+        pendingReactions: done.size
+          ? s.pendingReactions.filter((k) => !done.has(k))
+          : s.pendingReactions,
         typing: clearTypersWhoSpoke(s.typing, merged.added),
       };
     }
@@ -226,7 +235,9 @@ export function chatReducer(s: ChatState, a: ChatAction): ChatState {
       const keep = s.pmMsgs.filter(
         (p) =>
           (p._pending || p._failed) &&
-          !a.messages.some((im) => (isSelf(im) || im.username === selfOf(s)) && im.message === p.message),
+          !a.messages.some(
+            (im) => (isSelf(im) || im.username === selfOf(s)) && im.message === p.message,
+          ),
       );
       const expired = keep.map((p) =>
         p._pending && a.now - (Date.parse(p.timestamp ?? '') || 0) >= 45_000
@@ -243,13 +254,24 @@ export function chatReducer(s: ChatState, a: ChatAction): ChatState {
       };
     }
     case 'pollFailed':
-      return { ...s, failStreak: s.failStreak + 1, problem: a.error, canSend: false, loaded: s.loaded };
+      return {
+        ...s,
+        failStreak: s.failStreak + 1,
+        problem: a.error,
+        canSend: false,
+        loaded: s.loaded,
+      };
     case 'olderLoading':
       return { ...s, loadingOlder: true };
     case 'olderLoaded': {
       if (!isRoomView(s, a.room)) return { ...s, loadingOlder: false };
       const merged = mergeMessages(s.msgs, a.messages, selfOf(s));
-      return { ...s, msgs: merged.msgs, loadingOlder: false, historyDone: a.done || !a.messages.length };
+      return {
+        ...s,
+        msgs: merged.msgs,
+        loadingOlder: false,
+        historyDone: a.done || !a.messages.length,
+      };
     }
     case 'olderFailed':
       return { ...s, loadingOlder: false };
@@ -264,7 +286,9 @@ export function chatReducer(s: ChatState, a: ChatAction): ChatState {
     case 'retrying': {
       const mark = (list: ChatMessage[]) =>
         list.map((m) =>
-          m._cid === a.cid ? { ...m, _pending: true, _failed: undefined, timestamp: a.timestamp } : m,
+          m._cid === a.cid
+            ? { ...m, _pending: true, _failed: undefined, timestamp: a.timestamp }
+            : m,
         );
       return { ...s, msgs: mark(s.msgs), pmMsgs: mark(s.pmMsgs) };
     }
@@ -300,7 +324,9 @@ export function chatReducer(s: ChatState, a: ChatAction): ChatState {
     case 'typingExpire': {
       const cut = a.now - TYPING_TTL_MS;
       const live = Object.entries(s.typing).filter(([, at]) => at >= cut);
-      return live.length === Object.keys(s.typing).length ? s : { ...s, typing: Object.fromEntries(live) };
+      return live.length === Object.keys(s.typing).length
+        ? s
+        : { ...s, typing: Object.fromEntries(live) };
     }
     case 'search':
       return { ...s, search: a.q === null ? null : { q: a.q, results: null } };
