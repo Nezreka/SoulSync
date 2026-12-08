@@ -977,6 +977,11 @@ class DiscogsClient:
         albums = []
         seen_titles = set()
         allowed_types = set(album_type.split(','))
+        # an EP answers a request for singles, the way spotify's 'single' type
+        # and every other source's discography do (#2489): every caller asks
+        # for 'album,single', and each EP was dropped
+        if 'single' in allowed_types:
+            allowed_types.add('ep')
 
         for item in ordered:
             try:
