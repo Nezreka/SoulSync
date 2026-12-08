@@ -188,6 +188,42 @@ export class StorySoundtrack {
     return true;
   }
 
+  /**
+   * A click on a soundtrack the browser held for one (#2483): play the song
+   * that's already loaded, inside the click itself. iOS forgets the click
+   * across an await, so going back through the player (a fetch, then play)
+   * was refused again. False when there's nothing loaded to resume, and the
+   * caller starts over instead.
+   */
+  resumeFromClick(): boolean {
+    if (this.state !== 'blocked') return false;
+    const audio = this.deps.audio();
+    const track = this.tracks[this.index];
+    if (!audio || !track || !(audio.currentSrc || audio.src)) return false;
+    let started: Promise<void> | undefined;
+    try {
+      started = audio.play();
+    } catch {
+      return false;
+    }
+    this.ourSrc = audio.currentSrc || audio.src;
+    audio.muted = this.muted || this.duckedForVideo;
+    this.seekWhenReady(audio, track);
+    this.fade(audio, 0, this.baseVolume);
+    this.state = 'playing';
+    this.emit();
+    this.schedule();
+    void started?.catch(() => {
+      // still refused: back to the pill
+      if (this.state === 'playing' && (audio.currentSrc || audio.src) === this.ourSrc) {
+        this.deps.clearTimer(this.timer);
+        this.state = 'blocked';
+        this.emit();
+      }
+    });
+    return true;
+  }
+
   /** read through a call: TypeScript would otherwise keep the state it saw
    *  before the await, and a stop() can land during it */
   private stopped(): boolean {

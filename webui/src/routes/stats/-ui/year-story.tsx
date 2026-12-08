@@ -523,7 +523,10 @@ function SoundtrackPill({ controller: handle }: { controller: SoundtrackHandle }
       <button
         type="button"
         className={styles.soundtrack}
-        onClick={() => void controller.start(tracks)}
+        onClick={() => {
+          // a held song plays inside the click (iOS); otherwise start over
+          if (!controller.resumeFromClick()) void controller.start(tracks);
+        }}
         aria-label={`Play your soundtrack: ${track.title}`}
       >
         <span className={styles.soundtrackIcon} aria-hidden="true">
