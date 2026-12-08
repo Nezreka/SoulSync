@@ -470,7 +470,14 @@ def repoint_file_path(conn, old_path: str, new_path: str,
         params)
     updated = int(cursor.rowcount or 0)
     if updated > 0:
-        notify_file_moved(conn, old_path, new_path, track_id=track_id)
+        # the file has moved and its row with it: the locks and tag history
+        # following it are bookkeeping, and a failure there must not fail the
+        # move (an album publish reported "not published" for a file it had
+        # already put in place)
+        try:
+            notify_file_moved(conn, old_path, new_path, track_id=track_id)
+        except Exception:  # noqa: BLE001
+            logger.warning("tag locks didn't follow %s -> %s", old_path, new_path, exc_info=True)
     return updated
 
 
