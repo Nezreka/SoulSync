@@ -161,6 +161,10 @@
       "click": ["#experimental-enable-ack-checkbox", "#experimental-enable-confirm-btn"]
     },
     {
+      "match": "^#video-library-\\d+-naming-",
+      "click": ["Save"]
+    },
+    {
       "match": "data-library-id=",
       "click": ["Save"]
     },

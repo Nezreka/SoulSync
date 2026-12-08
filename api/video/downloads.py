@@ -1778,7 +1778,9 @@ def register_routes(bp):
         """The library-organisation settings: naming templates + post-process toggles."""
         from . import get_video_db
         from core.video.organization import load
-        return jsonify(load(get_video_db()))
+        # the libraries' own templates ride along for the renderers (#2466);
+        # the Naming page edits only its own, so they don't come back on save
+        return jsonify({k: v for k, v in load(get_video_db()).items() if not k.startswith("_")})
 
     @bp.route("/organization", methods=["POST"])
     def video_organization_save():

@@ -3444,6 +3444,13 @@ button.chip:hover:not(:disabled) {
   min-width: 0;
 }
 
+.libNamingEg {
+  color: var(--fg-a60);
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 .libField > span:first-child {
   color: var(--fg-a60);
   font-size: 12.5px;

@@ -4163,7 +4163,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/1",
-            "body": "{\"name\":\"Movies-guard\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[]}"
+            "body": "{\"name\":\"Movies-guard\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4184,7 +4184,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/1",
-            "body": "{\"name\":\"Movies\",\"rules\":{\"genres\":[\"guard-probe\"],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[]}"
+            "body": "{\"name\":\"Movies\",\"rules\":{\"genres\":[\"guard-probe\"],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4205,7 +4205,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/1",
-            "body": "{\"name\":\"Movies\",\"rules\":{\"genres\":[],\"keywords\":[\"guard-probe\"]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[]}"
+            "body": "{\"name\":\"Movies\",\"rules\":{\"genres\":[],\"keywords\":[\"guard-probe\"]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4226,7 +4226,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/1",
-            "body": "{\"name\":\"Movies\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":3,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[]}"
+            "body": "{\"name\":\"Movies\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":3,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4247,7 +4247,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/1",
-            "body": "{\"name\":\"Movies\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"guard-probe\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[]}"
+            "body": "{\"name\":\"Movies\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"guard-probe\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4268,7 +4268,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/1",
-            "body": "{\"name\":\"Movies\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"guard-probe\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[]}"
+            "body": "{\"name\":\"Movies\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"guard-probe\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4289,7 +4289,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/1",
-            "body": "{\"name\":\"Movies\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":false,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[]}"
+            "body": "{\"name\":\"Movies\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":false,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4310,7 +4310,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/1",
-            "body": "{\"name\":\"Movies\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":false,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[]}"
+            "body": "{\"name\":\"Movies\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":false,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4331,7 +4331,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/1",
-            "body": "{\"name\":\"Movies\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":false,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[]}"
+            "body": "{\"name\":\"Movies\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":false,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4352,7 +4352,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/1",
-            "body": "{\"name\":\"Movies\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":false,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[]}"
+            "body": "{\"name\":\"Movies\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":false,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4373,7 +4373,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/1",
-            "body": "{\"name\":\"Movies\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":true,\"markers_write\":false,\"indexer_ids\":[]}"
+            "body": "{\"name\":\"Movies\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":true,\"markers_write\":false,\"indexer_ids\":[],\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4394,11 +4394,31 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/1",
-            "body": "{\"name\":\"Movies\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":true,\"indexer_ids\":[]}"
+            "body": "{\"name\":\"Movies\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":true,\"indexer_ids\":[],\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
       "asked": true,
+      "click": ["Save"],
+      "showsEndpoint": "/api/video/libraries/folders"
+    },
+    "#video-library-1-naming-movie": {
+      "sel": "#video-library-1-naming-movie",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": "guard-probe",
+      "saves": {
+        "requests": [
+          {
+            "method": "PUT",
+            "url": "/api/video/libraries/folders/1",
+            "body": "{\"name\":\"Movies\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"naming\":{\"movie_template\":\"guard-probe\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
+          }
+        ]
+      },
+      "asked": "guard-probe",
       "click": ["Save"],
       "showsEndpoint": "/api/video/libraries/folders"
     },
@@ -4415,7 +4435,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/2",
-            "body": "{\"name\":\"Movies 4K-guard\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[]}"
+            "body": "{\"name\":\"Movies 4K-guard\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4436,7 +4456,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/2",
-            "body": "{\"name\":\"Movies 4K\",\"rules\":{\"genres\":[\"guard-probe\"],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[]}"
+            "body": "{\"name\":\"Movies 4K\",\"rules\":{\"genres\":[\"guard-probe\"],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4457,7 +4477,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/2",
-            "body": "{\"name\":\"Movies 4K\",\"rules\":{\"genres\":[],\"keywords\":[\"guard-probe\"]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[]}"
+            "body": "{\"name\":\"Movies 4K\",\"rules\":{\"genres\":[],\"keywords\":[\"guard-probe\"]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4478,7 +4498,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/2",
-            "body": "{\"name\":\"Movies 4K\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":3,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[]}"
+            "body": "{\"name\":\"Movies 4K\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":3,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4499,7 +4519,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/2",
-            "body": "{\"name\":\"Movies 4K\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"guard-probe\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[]}"
+            "body": "{\"name\":\"Movies 4K\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"guard-probe\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4520,7 +4540,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/2",
-            "body": "{\"name\":\"Movies 4K\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"guard-probe\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[]}"
+            "body": "{\"name\":\"Movies 4K\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"guard-probe\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4541,7 +4561,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/2",
-            "body": "{\"name\":\"Movies 4K\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":false,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[]}"
+            "body": "{\"name\":\"Movies 4K\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":false,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4562,7 +4582,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/2",
-            "body": "{\"name\":\"Movies 4K\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":false,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[]}"
+            "body": "{\"name\":\"Movies 4K\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":false,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4583,7 +4603,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/2",
-            "body": "{\"name\":\"Movies 4K\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":false,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[]}"
+            "body": "{\"name\":\"Movies 4K\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":false,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4604,7 +4624,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/2",
-            "body": "{\"name\":\"Movies 4K\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":false,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[]}"
+            "body": "{\"name\":\"Movies 4K\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":false,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4625,7 +4645,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/2",
-            "body": "{\"name\":\"Movies 4K\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":true,\"markers_write\":false,\"indexer_ids\":[]}"
+            "body": "{\"name\":\"Movies 4K\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":true,\"markers_write\":false,\"indexer_ids\":[],\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4646,11 +4666,31 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/2",
-            "body": "{\"name\":\"Movies 4K\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":true,\"indexer_ids\":[]}"
+            "body": "{\"name\":\"Movies 4K\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":true,\"indexer_ids\":[],\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
       "asked": true,
+      "click": ["Save"],
+      "showsEndpoint": "/api/video/libraries/folders"
+    },
+    "#video-library-2-naming-movie": {
+      "sel": "#video-library-2-naming-movie",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": "guard-probe",
+      "saves": {
+        "requests": [
+          {
+            "method": "PUT",
+            "url": "/api/video/libraries/folders/2",
+            "body": "{\"name\":\"Movies 4K\",\"rules\":{\"genres\":[],\"keywords\":[]},\"quality_profile_id\":0,\"sources\":[],\"torrent_category\":\"\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"naming\":{\"movie_template\":\"guard-probe\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
+          }
+        ]
+      },
+      "asked": "guard-probe",
       "click": ["Save"],
       "showsEndpoint": "/api/video/libraries/folders"
     },
@@ -4667,7 +4707,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/5",
-            "body": "{\"name\":\"Stand-Up-guard\",\"rules\":{\"genres\":[\"Comedy\"],\"keywords\":[\"stand-up\"]},\"quality_profile_id\":3,\"sources\":[\"usenet\"],\"torrent_category\":\"su\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"path\":\"/media/standup\",\"enabled\":true}"
+            "body": "{\"name\":\"Stand-Up-guard\",\"rules\":{\"genres\":[\"Comedy\"],\"keywords\":[\"stand-up\"]},\"quality_profile_id\":3,\"sources\":[\"usenet\"],\"torrent_category\":\"su\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"path\":\"/media/standup\",\"enabled\":true,\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4687,7 +4727,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/5",
-            "body": "{\"name\":\"Stand-Up\",\"rules\":{\"genres\":[\"Comedy\"],\"keywords\":[\"stand-up\"]},\"quality_profile_id\":3,\"sources\":[\"usenet\"],\"torrent_category\":\"su\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"path\":\"/media/standup-guard\",\"enabled\":true}"
+            "body": "{\"name\":\"Stand-Up\",\"rules\":{\"genres\":[\"Comedy\"],\"keywords\":[\"stand-up\"]},\"quality_profile_id\":3,\"sources\":[\"usenet\"],\"torrent_category\":\"su\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"path\":\"/media/standup-guard\",\"enabled\":true,\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4708,7 +4748,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/5",
-            "body": "{\"name\":\"Stand-Up\",\"rules\":{\"genres\":[\"Comedy-guard\"],\"keywords\":[\"stand-up\"]},\"quality_profile_id\":3,\"sources\":[\"usenet\"],\"torrent_category\":\"su\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"path\":\"/media/standup\",\"enabled\":true}"
+            "body": "{\"name\":\"Stand-Up\",\"rules\":{\"genres\":[\"Comedy-guard\"],\"keywords\":[\"stand-up\"]},\"quality_profile_id\":3,\"sources\":[\"usenet\"],\"torrent_category\":\"su\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"path\":\"/media/standup\",\"enabled\":true,\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4729,7 +4769,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/5",
-            "body": "{\"name\":\"Stand-Up\",\"rules\":{\"genres\":[\"Comedy\"],\"keywords\":[\"stand-up-guard\"]},\"quality_profile_id\":3,\"sources\":[\"usenet\"],\"torrent_category\":\"su\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"path\":\"/media/standup\",\"enabled\":true}"
+            "body": "{\"name\":\"Stand-Up\",\"rules\":{\"genres\":[\"Comedy\"],\"keywords\":[\"stand-up-guard\"]},\"quality_profile_id\":3,\"sources\":[\"usenet\"],\"torrent_category\":\"su\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"path\":\"/media/standup\",\"enabled\":true,\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4750,7 +4790,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/5",
-            "body": "{\"name\":\"Stand-Up\",\"rules\":{\"genres\":[\"Comedy\"],\"keywords\":[\"stand-up\"]},\"quality_profile_id\":0,\"sources\":[\"usenet\"],\"torrent_category\":\"su\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"path\":\"/media/standup\",\"enabled\":true}"
+            "body": "{\"name\":\"Stand-Up\",\"rules\":{\"genres\":[\"Comedy\"],\"keywords\":[\"stand-up\"]},\"quality_profile_id\":0,\"sources\":[\"usenet\"],\"torrent_category\":\"su\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"path\":\"/media/standup\",\"enabled\":true,\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4771,7 +4811,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/5",
-            "body": "{\"name\":\"Stand-Up\",\"rules\":{\"genres\":[\"Comedy\"],\"keywords\":[\"stand-up\"]},\"quality_profile_id\":3,\"sources\":[\"usenet\"],\"torrent_category\":\"su-guard\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"path\":\"/media/standup\",\"enabled\":true}"
+            "body": "{\"name\":\"Stand-Up\",\"rules\":{\"genres\":[\"Comedy\"],\"keywords\":[\"stand-up\"]},\"quality_profile_id\":3,\"sources\":[\"usenet\"],\"torrent_category\":\"su-guard\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"path\":\"/media/standup\",\"enabled\":true,\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4792,7 +4832,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/5",
-            "body": "{\"name\":\"Stand-Up\",\"rules\":{\"genres\":[\"Comedy\"],\"keywords\":[\"stand-up\"]},\"quality_profile_id\":3,\"sources\":[\"usenet\"],\"torrent_category\":\"su\",\"usenet_category\":\"guard-probe\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"path\":\"/media/standup\",\"enabled\":true}"
+            "body": "{\"name\":\"Stand-Up\",\"rules\":{\"genres\":[\"Comedy\"],\"keywords\":[\"stand-up\"]},\"quality_profile_id\":3,\"sources\":[\"usenet\"],\"torrent_category\":\"su\",\"usenet_category\":\"guard-probe\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"path\":\"/media/standup\",\"enabled\":true,\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4813,7 +4853,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/5",
-            "body": "{\"name\":\"Stand-Up\",\"rules\":{\"genres\":[\"Comedy\"],\"keywords\":[\"stand-up\"]},\"quality_profile_id\":3,\"sources\":[\"usenet\"],\"torrent_category\":\"su\",\"usenet_category\":\"\",\"auto_search\":false,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"path\":\"/media/standup\",\"enabled\":true}"
+            "body": "{\"name\":\"Stand-Up\",\"rules\":{\"genres\":[\"Comedy\"],\"keywords\":[\"stand-up\"]},\"quality_profile_id\":3,\"sources\":[\"usenet\"],\"torrent_category\":\"su\",\"usenet_category\":\"\",\"auto_search\":false,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"path\":\"/media/standup\",\"enabled\":true,\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4834,7 +4874,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/5",
-            "body": "{\"name\":\"Stand-Up\",\"rules\":{\"genres\":[\"Comedy\"],\"keywords\":[\"stand-up\"]},\"quality_profile_id\":3,\"sources\":[\"usenet\"],\"torrent_category\":\"su\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":false,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"path\":\"/media/standup\",\"enabled\":true}"
+            "body": "{\"name\":\"Stand-Up\",\"rules\":{\"genres\":[\"Comedy\"],\"keywords\":[\"stand-up\"]},\"quality_profile_id\":3,\"sources\":[\"usenet\"],\"torrent_category\":\"su\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":false,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"path\":\"/media/standup\",\"enabled\":true,\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4855,7 +4895,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/5",
-            "body": "{\"name\":\"Stand-Up\",\"rules\":{\"genres\":[\"Comedy\"],\"keywords\":[\"stand-up\"]},\"quality_profile_id\":3,\"sources\":[\"usenet\"],\"torrent_category\":\"su\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":false,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"path\":\"/media/standup\",\"enabled\":true}"
+            "body": "{\"name\":\"Stand-Up\",\"rules\":{\"genres\":[\"Comedy\"],\"keywords\":[\"stand-up\"]},\"quality_profile_id\":3,\"sources\":[\"usenet\"],\"torrent_category\":\"su\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":false,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"path\":\"/media/standup\",\"enabled\":true,\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4876,7 +4916,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/5",
-            "body": "{\"name\":\"Stand-Up\",\"rules\":{\"genres\":[\"Comedy\"],\"keywords\":[\"stand-up\"]},\"quality_profile_id\":3,\"sources\":[\"usenet\"],\"torrent_category\":\"su\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":false,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"path\":\"/media/standup\",\"enabled\":true}"
+            "body": "{\"name\":\"Stand-Up\",\"rules\":{\"genres\":[\"Comedy\"],\"keywords\":[\"stand-up\"]},\"quality_profile_id\":3,\"sources\":[\"usenet\"],\"torrent_category\":\"su\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":false,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"path\":\"/media/standup\",\"enabled\":true,\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4897,7 +4937,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/5",
-            "body": "{\"name\":\"Stand-Up\",\"rules\":{\"genres\":[\"Comedy\"],\"keywords\":[\"stand-up\"]},\"quality_profile_id\":3,\"sources\":[\"usenet\"],\"torrent_category\":\"su\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":true,\"markers_write\":false,\"indexer_ids\":[],\"path\":\"/media/standup\",\"enabled\":true}"
+            "body": "{\"name\":\"Stand-Up\",\"rules\":{\"genres\":[\"Comedy\"],\"keywords\":[\"stand-up\"]},\"quality_profile_id\":3,\"sources\":[\"usenet\"],\"torrent_category\":\"su\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":true,\"markers_write\":false,\"indexer_ids\":[],\"path\":\"/media/standup\",\"enabled\":true,\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4918,7 +4958,7 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/5",
-            "body": "{\"name\":\"Stand-Up\",\"rules\":{\"genres\":[\"Comedy\"],\"keywords\":[\"stand-up\"]},\"quality_profile_id\":3,\"sources\":[\"usenet\"],\"torrent_category\":\"su\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":true,\"indexer_ids\":[],\"path\":\"/media/standup\",\"enabled\":true}"
+            "body": "{\"name\":\"Stand-Up\",\"rules\":{\"genres\":[\"Comedy\"],\"keywords\":[\"stand-up\"]},\"quality_profile_id\":3,\"sources\":[\"usenet\"],\"torrent_category\":\"su\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":true,\"indexer_ids\":[],\"path\":\"/media/standup\",\"enabled\":true,\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
@@ -4939,11 +4979,31 @@
           {
             "method": "PUT",
             "url": "/api/video/libraries/folders/5",
-            "body": "{\"name\":\"Stand-Up\",\"rules\":{\"genres\":[\"Comedy\"],\"keywords\":[\"stand-up\"]},\"quality_profile_id\":3,\"sources\":[\"usenet\"],\"torrent_category\":\"su\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"path\":\"/media/standup\",\"enabled\":false}"
+            "body": "{\"name\":\"Stand-Up\",\"rules\":{\"genres\":[\"Comedy\"],\"keywords\":[\"stand-up\"]},\"quality_profile_id\":3,\"sources\":[\"usenet\"],\"torrent_category\":\"su\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"path\":\"/media/standup\",\"enabled\":false,\"naming\":{\"movie_template\":\"\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
           }
         ]
       },
       "asked": false,
+      "click": ["Save"],
+      "showsEndpoint": "/api/video/libraries/folders"
+    },
+    "#video-library-5-naming-movie": {
+      "sel": "#video-library-5-naming-movie",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": "guard-probe",
+      "saves": {
+        "requests": [
+          {
+            "method": "PUT",
+            "url": "/api/video/libraries/folders/5",
+            "body": "{\"name\":\"Stand-Up\",\"rules\":{\"genres\":[\"Comedy\"],\"keywords\":[\"stand-up\"]},\"quality_profile_id\":3,\"sources\":[\"usenet\"],\"torrent_category\":\"su\",\"usenet_category\":\"\",\"auto_search\":true,\"upgrades\":true,\"chapter_thumbs\":true,\"markers\":true,\"markers_recaps\":false,\"markers_write\":false,\"indexer_ids\":[],\"path\":\"/media/standup\",\"enabled\":true,\"naming\":{\"movie_template\":\"guard-probe\",\"episode_template\":\"\",\"anime_episode_template\":\"\"}}"
+          }
+        ]
+      },
+      "asked": "guard-probe",
       "click": ["Save"],
       "showsEndpoint": "/api/video/libraries/folders"
     },
