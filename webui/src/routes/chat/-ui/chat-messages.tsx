@@ -16,13 +16,13 @@ import {
   type ListItem,
 } from '../-chat.logic';
 import { hideKey } from '../-chat.protocol';
-import { fileCardHtml, handleCardClick, isFileMessage } from './chat-cards';
+import { handleCardClick, isFileMessage, messageCardHtml } from './chat-cards';
 import { LinkPreviews } from './chat-link-preview';
 import { ChatText } from './chat-text';
 
 /** a shared file draws as chat.js's card; anything else as text */
 function Body({ m, text, selfName }: { m: ChatMessage; text: string; selfName: string }) {
-  const card = isFileMessage(m) ? fileCardHtml(m) : null;
+  const card = messageCardHtml(m);
   if (card !== null) {
     // eslint-disable-next-line react/no-danger -- chat.js's escaped card builder
     return <div dangerouslySetInnerHTML={{ __html: card }} />;
@@ -79,6 +79,8 @@ export interface LineHandlers {
   onHide?: (m: ChatMessage) => void;
   onUnhide?: (m: ChatMessage) => void;
   onReveal?: (key: string) => void;
+  /** "I have it" on someone's wanted card */
+  onHaveWanted?: (user: string, title: string, artist: string) => void;
 }
 
 function Avatar({ user, av }: { user: string; av?: number }) {
@@ -197,7 +199,7 @@ const Line = memo(function Line({
         </span>
       ) : null}
       <Body m={m} text={text} selfName={caps.selfName} />
-      {live && !isFileMessage(m) ? (
+      {live && !isFileMessage(m) && !m.np && !m.want && !m.overlay ? (
         <LinkPreviews text={text} fetcher={caps.previewFetcher} />
       ) : null}
       {versions && versions.length ? (
@@ -506,7 +508,16 @@ export function ChatMessages(p: ChatMessagesProps) {
         className="chat-scroll"
         onScroll={onScroll}
         onClick={(e) => {
-          if (handleCardClick(e.target, (url, title) => setLightbox({ url, title }))) return;
+          if (
+            handleCardClick(
+              e.target,
+              (url, title) => setLightbox({ url, title }),
+              undefined,
+              p.handlers.onHaveWanted,
+            )
+          ) {
+            return;
+          }
           // an @mention in the text opens that person's card
           const who = (e.target as HTMLElement).closest?.('[data-chat-user]');
           const name = who?.getAttribute('data-chat-user');

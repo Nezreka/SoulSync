@@ -23,7 +23,7 @@ import {
 import { chatProtocol } from '../-chat.protocol';
 import { problemShown, reconnecting } from '../-chat.store';
 import { store, useChat, type UseChatOptions } from '../-use-chat';
-import { ChatComposer, type ChatComposerHandle } from './chat-composer';
+import { ChatComposer, setDraft, type ChatComposerHandle } from './chat-composer';
 import { ChatMessages, type LineHandlers } from './chat-messages';
 import styles from './chat-page.module.css';
 import { uploadedMeta } from './chat-tools';
@@ -190,6 +190,19 @@ export function ChatView(props: {
           ts: String(m.timestamp ?? ''),
         }),
       onReveal: (key) => setRevealed((r) => new Set(r).add(key)),
+      onHaveWanted: (user, title, artist) => {
+        if (!user || user === 'you' || user === selfName) {
+          toast('This is your own wanted card!');
+          return;
+        }
+        // the DM opens with the reply ready to send, as on chat.js
+        setDraft(
+          `pm:${user}`,
+          `Hey @${user}! I saw your request for "${title}" by ${artist}, I have this in my library! Feel free to browse my shares or let me know if you want me to send it over.`,
+        );
+        actions.openPm(user);
+        toast(`Switched to a DM with @${user}, message ready to send`);
+      },
       onJumpReply: (u, x) => {
         const el = [...document.querySelectorAll<HTMLElement>('.chat-scroll .chat-line')].find(
           (n) => {
@@ -205,7 +218,7 @@ export function ChatView(props: {
         setTimeout(() => el.classList.remove('chat-line--highlighted'), 1800);
       },
     }),
-    [actions],
+    [actions, selfName],
   );
 
   // the bus folds, with chat-protocol.js's own reducers (moderator events only)

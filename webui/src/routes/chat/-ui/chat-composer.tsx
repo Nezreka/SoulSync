@@ -57,6 +57,10 @@ export interface ChatComposerProps {
 
 /** a draft per view, so switching channels or DMs never loses half a message */
 const drafts = new Map<string, string>();
+/** put words in a view's draft before opening it (a ready-made reply) */
+export function setDraft(key: string, text: string) {
+  drafts.set(key, text);
+}
 
 export const ChatComposer = forwardRef<
   ChatComposerHandle,

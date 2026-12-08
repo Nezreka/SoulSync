@@ -7,11 +7,42 @@ import type { ChatMessage } from '../-chat.types';
 
 import { chatMediaApi, type ChatMediaApi } from '../-chat.api';
 
-type CardBuilder = (m: ChatMessage) => string;
+type CardBuilder = (m: ChatMessage) => string | null;
+
+interface CardPage {
+  npCardHtml?: CardBuilder;
+  wantCardHtml?: CardBuilder;
+  overlayCardHtml?: CardBuilder;
+  fileCardHtml?: CardBuilder;
+  musicCardAction?: (target: Element) => boolean;
+}
+
+function page(): CardPage | null {
+  return (globalThis as { ChatPage?: CardPage }).ChatPage ?? null;
+}
 
 function builder(): CardBuilder | null {
-  const page = (globalThis as { ChatPage?: { fileCardHtml?: CardBuilder } }).ChatPage;
-  return typeof page?.fileCardHtml === 'function' ? page.fileCardHtml : null;
+  const fn = page()?.fileCardHtml;
+  return typeof fn === 'function' ? fn : null;
+}
+
+/**
+ * the card a message draws as, by chat.js's precedence: now playing, then
+ * wanted, then an overlay template, then a shared file. null: plain text.
+ */
+export function messageCardHtml(m: ChatMessage): string | null {
+  const p = page();
+  if (!p) return null;
+  for (const build of [p.npCardHtml, p.wantCardHtml, p.overlayCardHtml]) {
+    if (typeof build !== 'function') continue;
+    try {
+      const html = build(m);
+      if (html) return html;
+    } catch {
+      /* a bad card falls through to the next, then to text */
+    }
+  }
+  return isFileMessage(m) ? fileCardHtml(m) : null;
 }
 
 /** a message that should draw as a file card */
@@ -109,9 +140,33 @@ export function handleCardClick(
   target: EventTarget | null,
   openImage: (url: string, title: string) => void,
   api: ChatMediaApi = chatMediaApi,
+  onHaveWanted?: (user: string, title: string, artist: string) => void,
 ): boolean {
   const el = target instanceof Element ? target : null;
-  if (!el || !el.closest('.chat-file-card')) return false;
+  if (!el) return false;
+  // now playing / wanted cards: their buttons run chat.js's own code
+  // (stream, download, artist page, search, wishlist)
+  if (el.closest('.chat-np-card, .chat-wanted-card')) {
+    const have = el.closest('[data-chat-wanted-have]');
+    if (have) {
+      onHaveWanted?.(
+        have.getAttribute('data-wanted-user') ?? '',
+        have.getAttribute('data-wanted-title') ?? '',
+        have.getAttribute('data-wanted-artist') ?? '',
+      );
+      return true;
+    }
+    if (el.closest('[data-chat-wanted-share]')) {
+      toast('Direct sharing is still on the classic chat page for now', 'info');
+      return true;
+    }
+    return !!page()?.musicCardAction?.(el);
+  }
+  if (el.closest('[data-chat-overlay-add]')) {
+    toast('Adding a shared template is still on the classic chat page for now', 'info');
+    return true;
+  }
+  if (!el.closest('.chat-file-card')) return false;
   let t = el.closest<HTMLElement>('[data-chat-file-audio]');
   if (t) {
     const url = httpsUrl(t.getAttribute('data-chat-file-audio'));

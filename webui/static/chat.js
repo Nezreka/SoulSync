@@ -2142,6 +2142,87 @@
         });
     }
 
+    // the music cards' buttons (now playing + wanted): stream, download,
+    // artist, search, wishlist. one place for both pages: chat.js's click
+    // handler and the React chat page (ChatPage.musicCardAction) call it.
+    // the wanted share/have offers stay in the handler (they use this page's modals).
+    function _musicCardAction(target) {
+        if (!target || !target.closest) return false;
+        var t;
+        t = target.closest('[data-chat-card-stream]');
+        if (t) {
+            var c1 = t.closest('.chat-np-card');
+            if (c1) {
+                _streamFromCard(
+                    c1.getAttribute('data-np-title') || '',
+                    c1.getAttribute('data-np-artist') || '',
+                    c1.getAttribute('data-np-album') || ''
+                );
+            }
+            return true;
+        }
+        t = target.closest('[data-chat-card-dl]');
+        if (t) {
+            var c2 = t.closest('.chat-np-card') || t.closest('.chat-wanted-card');
+            if (c2) {
+                _openDownloadForCard(
+                    c2.getAttribute('data-np-artist') || c2.getAttribute('data-wanted-artist') || '',
+                    c2.getAttribute('data-np-title') || c2.getAttribute('data-wanted-title') || '',
+                    c2.getAttribute('data-np-album') || c2.getAttribute('data-wanted-album') || '',
+                    c2.getAttribute('data-np-id') || c2.getAttribute('data-wanted-id') || '',
+                    c2.getAttribute('data-np-src') || c2.getAttribute('data-wanted-src') || '',
+                    parseInt(c2.getAttribute('data-np-dur') || c2.getAttribute('data-wanted-dur') || '0', 10),
+                    c2.getAttribute('data-np-img') || c2.getAttribute('data-wanted-img') || '',
+                    c2.getAttribute('data-wanted-type') || (c2.classList.contains('chat-wanted-card') ? 'album' : 'single')
+                );
+            }
+            return true;
+        }
+        t = target.closest('[data-chat-card-artist]');
+        if (t) {
+            var c3 = t.closest('.chat-np-card') || t.closest('.chat-wanted-card');
+            if (c3) {
+                _openArtistPage(
+                    c3.getAttribute('data-np-artist') || c3.getAttribute('data-wanted-artist') || '',
+                    c3.getAttribute('data-np-id') || c3.getAttribute('data-wanted-id') || '',
+                    c3.getAttribute('data-np-src') || c3.getAttribute('data-wanted-src') || ''
+                );
+            }
+            return true;
+        }
+        t = target.closest('[data-chat-card-search]');
+        if (t) {
+            var c4 = t.closest('.chat-np-card') || t.closest('.chat-wanted-card');
+            if (c4) {
+                _searchFromCard(
+                    c4.getAttribute('data-np-artist') || c4.getAttribute('data-wanted-artist') || '',
+                    c4.getAttribute('data-np-title') || c4.getAttribute('data-wanted-title') || ''
+                );
+            }
+            return true;
+        }
+        t = target.closest('[data-chat-wanted-wishlist]') || target.closest('[data-chat-card-wishlist]');
+        if (t) {
+            var c5 = t.closest('.chat-wanted-card') || t.closest('.chat-np-card');
+            if (c5) {
+                var isWanted = c5.classList.contains('chat-wanted-card');
+                _addWantedToWishlist({
+                    t: c5.getAttribute(isWanted ? 'data-wanted-title' : 'data-np-title') || '',
+                    a: c5.getAttribute(isWanted ? 'data-wanted-artist' : 'data-np-artist') || '',
+                    al: c5.getAttribute(isWanted ? 'data-wanted-album' : 'data-np-album') || '',
+                    id: c5.getAttribute(isWanted ? 'data-wanted-id' : 'data-np-id') || '',
+                    src: c5.getAttribute(isWanted ? 'data-wanted-src' : 'data-np-src') || '',
+                    img: c5.getAttribute(isWanted ? 'data-wanted-img' : 'data-np-img') || '',
+                    ty: isWanted ? (c5.getAttribute('data-wanted-type') || 'album') : 'track',
+                    dur: c5.getAttribute(isWanted ? 'data-wanted-dur' : 'data-np-dur') || 0,
+                    y: c5.getAttribute(isWanted ? 'data-wanted-year' : 'data-np-year') || ''
+                });
+            }
+            return true;
+        }
+        return false;
+    }
+
     async function _openDownloadForCard(artist, title, album, id, src, durationMs, imageUrl, cardType) {
         if (typeof window.openDownloadMissingModalForArtistAlbum !== 'function') {
             if (typeof showToast === 'function') showToast('Download missing modal unavailable', 'error');
@@ -10471,58 +10552,7 @@
                 }
                 return;
             }
-            t = e.target.closest('[data-chat-card-stream]');
-            if (t) {
-                var c1 = t.closest('.chat-np-card');
-                if (c1) {
-                    _streamFromCard(
-                        c1.getAttribute('data-np-title') || '',
-                        c1.getAttribute('data-np-artist') || '',
-                        c1.getAttribute('data-np-album') || ''
-                    );
-                }
-                return;
-            }
-            t = e.target.closest('[data-chat-card-dl]');
-            if (t) {
-                var c2 = t.closest('.chat-np-card') || t.closest('.chat-wanted-card');
-                if (c2) {
-                    _openDownloadForCard(
-                        c2.getAttribute('data-np-artist') || c2.getAttribute('data-wanted-artist') || '',
-                        c2.getAttribute('data-np-title') || c2.getAttribute('data-wanted-title') || '',
-                        c2.getAttribute('data-np-album') || c2.getAttribute('data-wanted-album') || '',
-                        c2.getAttribute('data-np-id') || c2.getAttribute('data-wanted-id') || '',
-                        c2.getAttribute('data-np-src') || c2.getAttribute('data-wanted-src') || '',
-                        parseInt(c2.getAttribute('data-np-dur') || c2.getAttribute('data-wanted-dur') || '0', 10),
-                        c2.getAttribute('data-np-img') || c2.getAttribute('data-wanted-img') || '',
-                        c2.getAttribute('data-wanted-type') || (c2.classList.contains('chat-wanted-card') ? 'album' : 'single')
-                    );
-                }
-                return;
-            }
-            t = e.target.closest('[data-chat-card-artist]');
-            if (t) {
-                var c3 = t.closest('.chat-np-card') || t.closest('.chat-wanted-card');
-                if (c3) {
-                    _openArtistPage(
-                        c3.getAttribute('data-np-artist') || c3.getAttribute('data-wanted-artist') || '',
-                        c3.getAttribute('data-np-id') || c3.getAttribute('data-wanted-id') || '',
-                        c3.getAttribute('data-np-src') || c3.getAttribute('data-wanted-src') || ''
-                    );
-                }
-                return;
-            }
-            t = e.target.closest('[data-chat-card-search]');
-            if (t) {
-                var c4 = t.closest('.chat-np-card') || t.closest('.chat-wanted-card');
-                if (c4) {
-                    _searchFromCard(
-                        c4.getAttribute('data-np-artist') || c4.getAttribute('data-wanted-artist') || '',
-                        c4.getAttribute('data-np-title') || c4.getAttribute('data-wanted-title') || ''
-                    );
-                }
-                return;
-            }
+            if (_musicCardAction(e.target)) return;
             t = e.target.closest('[data-chat-wanted-share]');
             if (t) {
                 var cShare = t.closest('.chat-wanted-card');
@@ -10561,25 +10591,6 @@
                     t.getAttribute('data-wanted-title') || '',
                     t.getAttribute('data-wanted-artist') || ''
                 );
-                return;
-            }
-            t = e.target.closest('[data-chat-wanted-wishlist]') || e.target.closest('[data-chat-card-wishlist]');
-            if (t) {
-                var c5 = t.closest('.chat-wanted-card') || t.closest('.chat-np-card');
-                if (c5) {
-                    var isWanted = c5.classList.contains('chat-wanted-card');
-                    _addWantedToWishlist({
-                        t: c5.getAttribute(isWanted ? 'data-wanted-title' : 'data-np-title') || '',
-                        a: c5.getAttribute(isWanted ? 'data-wanted-artist' : 'data-np-artist') || '',
-                        al: c5.getAttribute(isWanted ? 'data-wanted-album' : 'data-np-album') || '',
-                        id: c5.getAttribute(isWanted ? 'data-wanted-id' : 'data-np-id') || '',
-                        src: c5.getAttribute(isWanted ? 'data-wanted-src' : 'data-np-src') || '',
-                        img: c5.getAttribute(isWanted ? 'data-wanted-img' : 'data-np-img') || '',
-                        ty: isWanted ? (c5.getAttribute('data-wanted-type') || 'album') : 'track',
-                        dur: c5.getAttribute(isWanted ? 'data-wanted-dur' : 'data-np-dur') || 0,
-                        y: c5.getAttribute(isWanted ? 'data-wanted-year' : 'data-np-year') || ''
-                    });
-                }
                 return;
             }
             // ── watch together ──
@@ -13187,6 +13198,20 @@
                         // the same cards and picker from these, so the two
                         // pages agree while both exist
                         fileCardHtml: function (m) { return _fileCardHtml(m); },
+                        // now playing / wanted / overlay cards, and the music
+                        // cards' buttons (see _musicCardAction)
+                        npCardHtml: function (m) {
+                            var np = m.np || _extractNpFromText(m.message);
+                            return np && np.t ? _nowPlayingCardHtml(m, np) : null;
+                        },
+                        wantCardHtml: function (m) {
+                            var w = m.want || _extractWantFromText(m.message);
+                            return w && w.t ? _wantedCardHtml(m, w) : null;
+                        },
+                        overlayCardHtml: function (m) {
+                            return m.overlay && m.overlay.n ? _overlayCardHtml(m) : null;
+                        },
+                        musicCardAction: _musicCardAction,
                         extractFileFromText: _extractFileFromText,
                         emoji: {
                             map: EMOJI, cats: EMOJI_CATS, animated: ANIMATED_EMOJI,
