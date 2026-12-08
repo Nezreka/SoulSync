@@ -615,8 +615,13 @@ def _upgrade_snapshot_still_current(snapshot: _UpgradeSnapshot) -> bool:
     )
 
 
-def _prepare_upgrade_artifact(file_path: str, context: dict, profile: dict):
-    """Apply profile transforms in staging and return (primary, companions)."""
+def _prepare_upgrade_artifact(file_path: str, context: dict, profile: dict, *,
+                              strict: bool = True):
+    """Apply profile transforms in staging and return (primary, companions).
+
+    ``strict`` (an upgrade): a configured transform that fails raises, the
+    previous file is kept. Not strict (an ordinary import): a failed transform
+    is logged and the file imports as it is, as it always did."""
     from core.imports.file_ops import probe_audio_quality
     from core.quality.lossless import is_lossless_audio_path
 
@@ -633,7 +638,7 @@ def _prepare_upgrade_artifact(file_path: str, context: dict, profile: dict):
     )
     downsampled = downsample_hires_flac(
         primary, context, enabled=profile.get("downsample_enabled"))
-    if expects_downsample and not downsampled:
+    if expects_downsample and not downsampled and strict:
         raise RuntimeError("Configured upgrade downsample failed; previous file kept")
     if downsampled:
         primary = downsampled
@@ -659,7 +664,7 @@ def _prepare_upgrade_artifact(file_path: str, context: dict, profile: dict):
         "delete_original": profile.get("lossy_copy_delete_original"),
         "from_lossy": profile.get("lossy_copy_from_lossy"),
     })
-    if expects_lossy and not lossy:
+    if expects_lossy and not lossy and strict:
         raise RuntimeError("Configured upgrade lossy transform failed; previous file kept")
     if lossy:
         context["_quality_fallback_lossy_copy"] = True
@@ -851,6 +856,29 @@ def _discard_redundant_download(file_path: str, config_manager) -> bool:
     except (OSError, ValueError) as exc:
         logger.debug("[Protection] redundant download not removed (%s): %s", file_path, exc)
         return False
+
+
+def _is_soulsync_work_copy(file_path: str, config_manager) -> bool:
+    """Whether ``file_path`` is a copy SoulSync owns and may transform before
+    the move: in the downloads folder, or in a library's hidden staging folder
+    (release copies, import-folder matches, acquisitions, album staging). A
+    user's own file (the import folder, a manual import) is never converted
+    or deleted before its import is sure to happen."""
+    from core.downloads.atomic_album_publish import contains_staging_segment
+    if contains_staging_segment(file_path):
+        return True
+    try:
+        downloads = os.path.realpath(docker_resolve_path(
+            config_manager.get('soulseek.download_path', './downloads')))
+        target = os.path.realpath(file_path)
+        return bool(downloads) and target != downloads and \
+            os.path.commonpath([downloads, target]) == downloads
+    except (OSError, ValueError):
+        return False
+
+
+def _wants_output_transforms(profile) -> bool:
+    return bool(profile) and bool(profile.get('downsample_enabled') or profile.get('lossy_copy_enabled'))
 
 
 def kept_existing_library_file(context: dict) -> bool:
@@ -2520,6 +2548,34 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                 # else stays exactly as the #804 protection requires.
                 strip_musicbrainz_identity_tags(file_path)
 
+        if _upgrade_snapshot is None:
+            # storm (discord): a 16-bit downsample or a lossy copy used to run
+            # on the file AFTER it took its final name, so a media server saw
+            # the hi-res file first, then the lossy one, and with "keep lossy
+            # only" a lossless file that vanished again. on a copy SoulSync
+            # owns the transforms run here, before the move, and the final
+            # name only ever gets the finished file (the lossy copy beside it
+            # goes the same way, as a companion). a user's own file keeps the
+            # old order: it is never converted before its import is certain.
+            _qp_pre = _resolve_context_quality_profile(context)
+            if _wants_output_transforms(_qp_pre) and _is_soulsync_work_copy(file_path, config_manager):
+                file_path, _upgrade_companions = _prepare_upgrade_artifact(
+                    file_path, context, _qp_pre, strict=False)
+                context['_output_transforms_done'] = True
+                _new_ext = os.path.splitext(file_path)[1]
+                _rebuilt, _rebuilt_is_replace = build_final_path_for_track(
+                    context, artist_context, album_info, _new_ext)
+                if not is_quality_upgrade:
+                    _rebuilt = _maybe_stage_album_track(context, _rebuilt)
+                if _rebuilt != final_path:
+                    logger.info(f"Resolved path after output transforms: '{_rebuilt}'")
+                    final_path, _final_is_replace = _rebuilt, _rebuilt_is_replace
+                    context['_final_processed_path'] = final_path
+                    _in_flight.hold(final_path)
+                    if _held_final:
+                        _in_flight.release(_held_final)
+                    _held_final = final_path
+
         if _upgrade_snapshot is not None:
             file_path, _upgrade_companions = _prepare_upgrade_artifact(
                 file_path, context, _upgrade_snapshot.profile)
@@ -2871,7 +2927,7 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                 pp_logger.debug(f"ReplayGain analysis skipped: {rg_err}")
 
         _qp_post = _resolve_context_quality_profile(context)
-        if _upgrade_snapshot is None:
+        if _upgrade_snapshot is None and not context.get('_output_transforms_done'):
             final_path = _apply_profile_output_transforms(
                 final_path, context, _qp_post)
         else:
