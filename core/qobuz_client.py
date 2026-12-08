@@ -890,6 +890,9 @@ class QobuzClient(DownloadSourcePlugin):
         ``get_user_favorite_tracks`` so the Sync page can treat
         favorites as just another playlist card (same pattern as
         Tidal's ``tidal-favorites``).
+
+        Return None if any page fails or ends before its reported total;
+        a partial response must not replace an existing mirrored playlist.
         """
         if not self.is_authenticated():
             logger.warning("Qobuz not authenticated — cannot fetch playlist")
@@ -897,6 +900,8 @@ class QobuzClient(DownloadSourcePlugin):
 
         if str(playlist_id) == self.QOBUZ_FAVORITES_ID:
             tracks = self.get_user_favorite_tracks()
+            if tracks is None:
+                return None
             return {
                 'id': self.QOBUZ_FAVORITES_ID,
                 'name': self.QOBUZ_FAVORITES_NAME,
@@ -921,7 +926,8 @@ class QobuzClient(DownloadSourcePlugin):
                 'offset': offset,
             })
             if not data:
-                break
+                logger.warning(f"Qobuz playlist {playlist_id} fetch failed at offset {offset}")
+                return None
 
             if playlist_meta is None:
                 playlist_meta = data
@@ -929,6 +935,9 @@ class QobuzClient(DownloadSourcePlugin):
             track_container = data.get('tracks') or {}
             items = track_container.get('items', []) or []
             if not items:
+                if offset < int(track_container.get('total', offset) or 0):
+                    logger.warning(f"Qobuz playlist {playlist_id} ended before its track total at offset {offset}")
+                    return None
                 break
 
             for raw in items:
@@ -939,7 +948,7 @@ class QobuzClient(DownloadSourcePlugin):
 
             total = int(track_container.get('total', len(tracks)) or len(tracks))
             offset += len(items)
-            if offset >= total or len(items) < self._PLAYLIST_PAGE_SIZE:
+            if offset >= total:
                 break
 
         if playlist_meta is None:
@@ -952,7 +961,7 @@ class QobuzClient(DownloadSourcePlugin):
         logger.info(f"Retrieved Qobuz playlist '{normalized['name']}' with {len(tracks)} tracks")
         return normalized
 
-    def get_user_favorite_tracks(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+    def get_user_favorite_tracks(self, limit: Optional[int] = None) -> Optional[List[Dict[str, Any]]]:
         """Fetch the authenticated user's favorited tracks.
 
         Mirrors ``TidalClient.get_collection_tracks`` — the Sync page's
@@ -960,10 +969,13 @@ class QobuzClient(DownloadSourcePlugin):
         fetches the full favorites collection so the card count and the
         discovered track list cannot silently diverge. Pass ``limit`` for
         explicit capped callers.
+
+        Return None when unauthenticated or when any requested page fails;
+        an empty list represents a successfully fetched empty collection.
         """
         if not self.is_authenticated():
             logger.warning("Qobuz not authenticated — cannot list favorite tracks")
-            return []
+            return None
 
         tracks: List[Dict[str, Any]] = []
         offset = 0
@@ -978,11 +990,15 @@ class QobuzClient(DownloadSourcePlugin):
                 'offset': offset,
             })
             if not data:
-                break
+                logger.warning(f"Qobuz favorite tracks fetch failed at offset {offset}")
+                return None
 
             container = data.get('tracks') or {}
             items = container.get('items', []) or []
             if not items:
+                if offset < int(container.get('total', offset) or 0):
+                    logger.warning(f"Qobuz favorite tracks ended before their track total at offset {offset}")
+                    return None
                 break
 
             for raw in items:
@@ -993,7 +1009,7 @@ class QobuzClient(DownloadSourcePlugin):
 
             total = int(container.get('total', len(tracks)) or len(tracks))
             offset += len(items)
-            if offset >= total or len(items) < page_size:
+            if offset >= total:
                 break
             if limit is not None and len(tracks) >= limit:
                 break
