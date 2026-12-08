@@ -49,10 +49,26 @@ def test_a_slow_slskd_is_unknown_and_a_stopped_one_is_empty(monkeypatch):
         def f(*a, **k):
             raise exc
         return f
+    from http.client import RemoteDisconnected
+
+    from urllib3.exceptions import MaxRetryError, NewConnectionError, ProtocolError
+    refused = sd.requests.ConnectionError(MaxRetryError(
+        None, "/api/v0/transfers/downloads",
+        NewConnectionError(None, "Failed to establish a new connection: [Errno 111] Connection refused")))
+    aborted = sd.requests.ConnectionError(ProtocolError(
+        "Connection aborted.", RemoteDisconnected("Remote end closed connection without response")))
+
+    # slow or busy: unknown, the rows wait
     assert answers(raise_(sd.requests.Timeout("slow"))) is None
     assert answers(lambda *a, **k: _Resp(503)) is None
-    assert answers(raise_(sd.requests.ConnectionError("refused"))) == []
+    assert answers(lambda *a, **k: _Resp(429)) is None
+    assert answers(raise_(aborted)) is None
+    assert answers(raise_(sd.requests.ConnectionError(ConnectionResetError(104, "reset")))) is None
+    # not running, or refusing us: gone, they fail over
+    assert answers(raise_(refused)) == []
+    assert answers(raise_(sd.requests.ConnectionError(ConnectionRefusedError(111, "refused")))) == []
     assert answers(lambda *a, **k: _Resp(401)) == []
+    assert answers(lambda *a, **k: _Resp(403)) == []
 
 
 def test_rows_keep_their_state_while_slskd_cant_be_read(monkeypatch):
