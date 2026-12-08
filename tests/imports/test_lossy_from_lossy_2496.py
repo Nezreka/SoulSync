@@ -92,6 +92,25 @@ def test_a_real_aac_file_becomes_an_mp3_at_no_more_than_its_bitrate(tmp_path):
     assert got.format == "mp3" and got.bitrate <= 200, "never converted up to 320"
 
 
+def test_the_original_stays_when_ffmpeg_wrote_no_copy(tmp_path, monkeypatch):
+    """keep lossy output only deletes the original once the copy is on disk,
+    not on ffmpeg's word alone"""
+    from types import SimpleNamespace
+
+    import core.metadata.lossy_tags as LT
+    from core.imports import file_ops
+
+    src = tmp_path / "Song.flac"
+    src.write_bytes(b"fLaC" + b"\0" * 64)
+    monkeypatch.setattr(file_ops.shutil, "which", lambda name: "ffmpeg")
+    monkeypatch.setattr(file_ops.subprocess, "run",
+                        lambda *a, **k: SimpleNamespace(returncode=0, stderr="", stdout=""))
+    monkeypatch.setattr(LT, "carry_tags_to_lossy_copy", lambda *a, **k: None)
+    file_ops.create_lossy_copy(str(src), settings={"enabled": True, "codec": "mp3", "bitrate": "320",
+                                                   "delete_original": True})
+    assert src.exists()
+
+
 def test_the_setting_is_kept_on_the_profile(tmp_path):
     from database.music_database import MusicDatabase
     db = MusicDatabase(str(tmp_path / "m.db"))

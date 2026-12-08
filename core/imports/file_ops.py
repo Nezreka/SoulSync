@@ -1078,7 +1078,12 @@ def create_lossy_copy(final_path, settings=None):
             # FLAC was always kept alongside the converted MP3/OPUS/AAC even
             # when the user explicitly opted into a lossy-only library
             # (Discord-reported by CAL).
-            if delete_original:
+            # the original goes only when the copy is really there (#2496)
+            copy_written = os.path.isfile(out_path) and os.path.getsize(out_path) > 0
+            if delete_original and not copy_written:
+                logger.error(f"[Lossy Copy] ffmpeg reported success but wrote no copy; "
+                             f"kept the original: {os.path.basename(final_path)}")
+            if delete_original and copy_written:
                 if os.path.normpath(out_path) != os.path.normpath(final_path):
                     try:
                         os.remove(final_path)
