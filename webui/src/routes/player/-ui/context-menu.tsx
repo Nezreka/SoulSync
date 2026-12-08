@@ -42,11 +42,13 @@ import {
   PlusIcon,
   SendIcon,
   ShuffleIcon,
+  SparkIcon,
   WatchlistIcon,
   XIcon,
 } from './icons';
 import { openItemInfo } from './item-info';
 import { openAddToPlaylist } from './music/add-to-playlist';
+import { openAdventure, startRadio } from './music/sonic-adventure';
 import { StartOverIcon } from './playback/icons';
 import { getEngine, playFromStart, playItems } from './playback/use-player';
 import { openRateSheet, RATEABLE } from './ratings/rate-sheet';
@@ -669,6 +671,30 @@ export function ContextMenuHost() {
   if (isOwned && target.onPlayNext) {
     const fn = target.onPlayNext;
     items.push({ key: 'next', label: 'Play next', icon: <QueueIcon />, run: fn });
+  }
+  // a song's radio and a journey from it (the app's, plexamp's): the songs
+  // that sound like it, or the way from it to another song
+  if (isOwned && target.kind === 'track' && target.id) {
+    const seed = {
+      type: 'track' as const,
+      id: target.id,
+      title: target.title,
+      subtitle: target.subtitle ?? undefined,
+      artwork: target.artwork ?? null,
+      href: target.href ?? undefined,
+    };
+    items.push({
+      key: 'radio',
+      label: 'Start radio',
+      icon: <SparkIcon />,
+      run: () => void startRadio(seed),
+    });
+    items.push({
+      key: 'adventure',
+      label: 'Sonic adventure',
+      icon: <SendIcon />,
+      run: () => openAdventure(seed),
+    });
   }
   if (canQueue) {
     items.push({

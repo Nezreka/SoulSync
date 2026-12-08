@@ -442,6 +442,13 @@ export class PlayerEngine {
     if (empty) void this.load();
   }
 
+  /** the playing item stays; these replace what was queued after it */
+  replaceUpcoming(items: PlayItem[]) {
+    const empty = !this.state.item;
+    this.set({ queue: Q.replaceUpcoming(this.state.queue, items) });
+    if (empty) void this.load();
+  }
+
   append(items: PlayItem[]) {
     const empty = !this.state.item;
     this.set({ queue: Q.append(this.state.queue, items) });
