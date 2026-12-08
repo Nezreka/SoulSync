@@ -244,7 +244,7 @@ export function SeekBar({
         <span className={s.seekRail} data-waveform={waveBars ? 'true' : undefined}>
           {waveBars ? (
             <svg
-              className={s.seekWave}
+              className={s.seekWaveform}
               viewBox={`0 0 ${waveBars.length * 4} 32`}
               preserveAspectRatio="none"
               aria-hidden="true"
