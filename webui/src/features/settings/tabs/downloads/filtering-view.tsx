@@ -280,7 +280,7 @@ function GenreSource({ store }: { store: SettingsStore }) {
         label="Preferred genre source"
         htmlFor="genre-source-preferred"
         changed={orderChanged}
-        help="Whose genres an album or artist keeps when several sources have them."
+        help="Whose genres an album or artist keeps when several sources have them. Its genres come in where the album or artist is matched on it, when its enrichment or Refresh metadata runs; until then the best ranked source's stay. A media server's genres rank after every source."
         more="Off, the last source that has genres wins, as before. With a source picked, another source only replaces genres from one it ranks above: the one you pick first, then Discogs, Spotify, Deezer, Last.fm, iTunes and TheAudioDB. Genres from before this was set can be replaced once."
       >
         <Select
@@ -297,7 +297,7 @@ function GenreSource({ store }: { store: SettingsStore }) {
         label="One spelling per genre"
         htmlFor="genre-unify-names"
         changed={unifyChanged}
-        help="Writes the same genre one way whichever source named it: Electro as Electronic, Film Scores and Game Scores as Soundtrack."
+        help="Writes the same genre one way whichever source named it: Electro as Electronic, Film Scores and Game Scores as Soundtrack, Hip Hop and Rap/Hip Hop as Hip-Hop, R&B/Soul and RnB as R&B."
       >
         <Switch
           id="genre-unify-names"

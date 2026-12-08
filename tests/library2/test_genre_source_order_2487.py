@@ -98,3 +98,48 @@ def test_unified_names_are_opt_in():
         ["Electronic", "Soundtrack"]
     assert genre_source.rank("deezer", ["itunes"]) > genre_source.rank("itunes", ["itunes"])
     assert genre_source.may_replace(None, "audiodb", ["itunes"])
+
+
+@pytest.mark.parametrize("fetch_order", [("deezer", "itunes"), ("itunes", "deezer")])
+def test_a_refresh_keeps_the_preferred_sources_genres(lib, monkeypatch, fetch_order):
+    """a refresh asks every source the album is matched on; with deezer
+    preferred its genres stay, whichever answers last"""
+    from core.library2 import native_enrich, provider_adapters
+    from core.library2.provider_adapters import DescriptiveMetadataProviderResult as R
+
+    db, album_id, cfg = lib
+    cfg[genre_source.PREFERRED_KEY] = "deezer"
+    answers = {"deezer": ("Electro",), "itunes": ("Electronic",)}
+    monkeypatch.setattr(provider_adapters, "fetch_descriptive_metadata",
+                        lambda kind, ids, source_order=None: R(
+                            provider=next(iter(ids)), provider_entity_id=next(iter(ids.values())),
+                            genres=answers[next(iter(ids))]))
+    for source in fetch_order:
+        with closing(db._get_connection()) as conn, conn:
+            native_enrich.refresh_native_entity_metadata(conn, "album", album_id, {source: "1"})
+    assert _genres(db, album_id) == (["Electro"], "deezer")
+
+
+def test_a_media_server_sync_records_its_genres_and_follows_the_order(lib):
+    from core.library2.media_server_sync import upsert_album
+
+    db, album_id, cfg = lib
+    with closing(db._get_connection()) as conn, conn:
+        artist_id = conn.execute("SELECT primary_artist_id FROM lib2_albums WHERE id=?",
+                                 (album_id,)).fetchone()[0]
+
+    def sync(genres):
+        with closing(db._get_connection()) as conn, conn:
+            return upsert_album(conn.cursor(), server_source="plex", server_id="p1",
+                                artist_id=artist_id, title="Thunder's Legacy",
+                                genres_json=json.dumps(genres), allow_create=True)
+
+    synced = sync(["Rock"])
+    assert _genres(db, synced) == (["Rock"], "plex")
+    cfg[genre_source.PREFERRED_KEY] = "deezer"
+    _write(db, synced, "deezer", ["Electro"])
+    assert sync(["Rock"]) == synced                     # the server ranks last
+    assert _genres(db, synced) == (["Electro"], "deezer")
+    cfg[genre_source.PREFERRED_KEY] = ""                # no order: the server's, as before
+    sync(["Rock"])
+    assert _genres(db, synced) == (["Rock"], "plex")
