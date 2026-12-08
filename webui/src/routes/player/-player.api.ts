@@ -42,6 +42,7 @@ import type {
 } from './-player.types';
 
 import { decodeCatalog, type CatalogWire } from './-lib/catalog';
+import { albumName } from './-lib/music';
 import { setGuideClock } from './-lib/schedule';
 
 const MINUTE = 60_000;
@@ -197,7 +198,11 @@ export const albumsQuery = (opts: {
             ...(opts.label ? { label: opts.label } : {}),
           },
         })
-        .json<{ albums?: LibAlbum[]; pagination?: Pagination }>(),
+        .json<{ albums?: LibAlbum[]; pagination?: Pagination }>()
+        .then((res) => ({
+          ...res,
+          albums: res.albums?.map((a) => ({ ...a, title: albumName(a.title) })),
+        })),
     staleTime: 2 * MINUTE,
   });
 
@@ -250,9 +255,12 @@ export const albumQuery = (id: number) =>
     // resolve=1: the server fetches the release's real tracklist in the
     // background (the manager's album page does the same), so missing songs
     // get their names; the page asks again until it lands
-    queryFn: async () =>
-      (await apiClient.get(`library/v2/albums/${id}?resolve=1`).json<{ album?: LibAlbumDetail }>())
-        .album ?? null,
+    queryFn: async () => {
+      const album = (
+        await apiClient.get(`library/v2/albums/${id}?resolve=1`).json<{ album?: LibAlbumDetail }>()
+      ).album;
+      return album ? { ...album, title: albumName(album.title) } : null;
+    },
     staleTime: 2 * MINUTE,
     refetchInterval: (query) =>
       query.state.data?.tracklist_sync?.status === 'pending' ? 2000 : false,
