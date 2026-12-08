@@ -363,7 +363,15 @@ def stored_source_artists(row: Dict[str, Any]) -> List[str]:
         if isinstance(data, list):
             names = artist_names(data)
         elif isinstance(data, dict):
-            names = artist_names(data.get("artists"))
+            # a mirrored row keeps the match it was given under matched_data
+            # (core/playlists/sources/base.py, api/mirrored_playlists.py) or
+            # the public embed's spotify_hint; a pool row the track itself
+            names = []
+            for holder in (data.get("matched_data"), data.get("spotify_hint"), data):
+                if isinstance(holder, dict):
+                    names = artist_names(holder.get("artists"))
+                    if names:
+                        break
         else:
             names = []
         if names:
@@ -1374,7 +1382,7 @@ def similar_unowned(
                 """
                 SELECT track_name, artist_name, album_name, album_cover_url,
                        duration_ms, release_date, source, artist_genres,
-                       spotify_track_id, deezer_track_id, itunes_track_id
+                       spotify_track_id, deezer_track_id, itunes_track_id, track_data_json
                 FROM discovery_pool
                 WHERE profile_id = ?
                   AND artist_genres IS NOT NULL

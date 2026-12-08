@@ -54,10 +54,19 @@ def test_an_older_row_keeps_a_name_with_a_comma_whole(monkeypatch):
 def test_playlist_and_pool_rows_hand_on_their_stored_artists():
     """a mirrored playlist row keeps its source data in extra_data, a pool row
     in track_data_json: both carry the song's artist list"""
-    playlist_row = {"artist_name": "A, B",
-                    "extra_data": json.dumps({"artists": [{"name": "A"}, {"name": "B"}]})}
-    pool_row = {"artist_name": "A, B", "track_data_json": json.dumps({"artists": ["A", "B"]})}
-    assert OTF.stored_source_artists(playlist_row) == ["A", "B"]
+    # the shapes core/playlists/sources/base.py and api/mirrored_playlists.py write
+    discovered = {"artist_name": "A, B", "extra_data": json.dumps({
+        "discovered": True, "provider": "spotify", "confidence": 1.0,
+        "matched_data": {"id": "x", "name": "Song", "artists": [{"name": "A"}, {"name": "B"}],
+                         "album": {"name": "Al"}, "source": "spotify"}})}
+    hinted = {"artist_name": "A, B", "extra_data": json.dumps({
+        "discovered": False, "spotify_hint": {"id": "x", "name": "Song", "artists": ["A", "B"]}})}
+    # a discovery pool row keeps the source's track as it came
+    pool_row = {"artist_name": "A, B", "track_data_json": json.dumps({
+        "id": "x", "name": "Song", "artists": [{"name": "A", "id": "1"}, {"name": "B", "id": "2"}],
+        "album": {"name": "Al", "artists": [{"name": "A"}]}})}
+    assert OTF.stored_source_artists(discovered) == ["A", "B"]
+    assert OTF.stored_source_artists(hinted) == ["A", "B"]
     assert OTF.stored_source_artists(pool_row) == ["A", "B"]
     assert OTF.stored_source_artists({"artist_name": "Solo", "extra_data": "not json"}) == []
 
