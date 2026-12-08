@@ -41,13 +41,14 @@ class FakeLosslessDetectorJob(RepairJob):
         result = JobResult()
 
         # Check if ffprobe is available
-        retire_unmeasured_findings(context.db)
-
         if not _is_ffprobe_available():
             if not _ffprobe_warned:
                 logger.warning("ffprobe not found — Fake Lossless Detector requires ffmpeg/ffprobe to be installed")
                 _ffprobe_warned = True
             return result
+
+        # old findings close only on a scan that can measure their files again
+        retire_unmeasured_findings(context.db)
 
 
         # Indexed subjects carry stable catalogue identity. Filesystem-only

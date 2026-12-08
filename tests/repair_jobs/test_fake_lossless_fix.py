@@ -212,6 +212,25 @@ def test_findings_from_the_old_cutoff_test_are_closed(tmp_path):
     assert got == {"old": "resolved", "new": "pending", "dismissed": "dismissed"}
 
 
+def test_old_findings_stay_open_when_ffprobe_is_missing(monkeypatch):
+    """with no ffprobe nothing can be measured again, so nothing is closed"""
+    from types import SimpleNamespace
+    import core.repair_jobs.fake_lossless_detector as fld
+
+    retired = []
+    monkeypatch.setattr(fld, "_is_ffprobe_available", lambda: False)
+    monkeypatch.setattr(fld, "retire_unmeasured_findings", lambda db: retired.append(db) or 0)
+    fld.FakeLosslessDetectorJob().scan(SimpleNamespace(db=object()))
+    assert retired == []
+    monkeypatch.setattr(fld, "_is_ffprobe_available", lambda: True)
+    try:
+        fld.FakeLosslessDetectorJob().scan(SimpleNamespace(db=object(), check_stop=lambda: True,
+                                                           report_progress=None, config_manager=None))
+    except Exception:  # noqa: BLE001 - only the retire matters here
+        pass
+    assert len(retired) == 1
+
+
 def test_the_detector_asks_the_imports_own_check(monkeypatch):
     """#2482: the job had its own test (the first 30 s through one gentle
     filter at 0.35 of the sample rate), which flagged quiet intros and could
