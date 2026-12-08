@@ -115,6 +115,7 @@ def ensure_table(cursor) -> None:
             track_key TEXT NOT NULL UNIQUE,
             title TEXT NOT NULL,
             artist TEXT NOT NULL,
+            artists TEXT,
             album TEXT DEFAULT '',
             duration_ms INTEGER DEFAULT 0,
             spotify_id TEXT,
@@ -139,6 +140,8 @@ def ensure_table(cursor) -> None:
         cursor.execute("ALTER TABLE subsonic_otf_tracks ADD COLUMN provider TEXT")
     if "provider_id" not in cols:
         cursor.execute("ALTER TABLE subsonic_otf_tracks ADD COLUMN provider_id TEXT")
+    if "artists" not in cols:
+        cursor.execute("ALTER TABLE subsonic_otf_tracks ADD COLUMN artists TEXT")
     cursor.execute(
         "CREATE INDEX IF NOT EXISTS idx_subsonic_otf_promoted_time "
         "ON subsonic_otf_tracks (promoted, last_played_at, created_at)"
@@ -195,6 +198,7 @@ def _parse_year(value: Any) -> Optional[int]:
 def _make_key(
     title: str,
     artist: str,
+    artists: Optional[Iterable[str]] = None,
     album: str = "",
     spotify_id: Optional[str] = None,
     provider: Optional[str] = None,
@@ -215,6 +219,7 @@ def register_track(
     *,
     title: str,
     artist: str,
+    artists: Optional[Iterable[str]] = None,
     album: str = "",
     duration_ms: int = 0,
     spotify_id: Optional[str] = None,
@@ -228,6 +233,13 @@ def register_track(
     """return the existing or newly created virtual track row."""
     clean_title = str(title or "").strip() or "Unknown Title"
     clean_artist = str(artist or "").strip() or "Unknown Artist"
+    clean_artists_list: List[str] = []
+    if artists is not None:
+        for a in artists:
+            name = str(a.get("name") if isinstance(a, dict) else a).strip()
+            if name and name not in clean_artists_list:
+                clean_artists_list.append(name)
+    clean_artists_json = json.dumps(clean_artists_list) if clean_artists_list else None
     clean_album = str(album or "").strip()
     clean_prov = str(provider or "").strip().lower() or None
     clean_pid = str(provider_id).strip() if provider_id else None
@@ -253,14 +265,15 @@ def register_track(
         conn.execute(
             """
             INSERT INTO subsonic_otf_tracks
-                (track_key, title, artist, album, duration_ms, spotify_id,
+                (track_key, title, artist, artists, album, duration_ms, spotify_id,
                  provider, provider_id, track_number, disc_number, release_year,
                  cover_url, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(track_key) DO UPDATE SET
                 -- listed again (a playlist, a mix, search, radio): it's still in
                 -- use, so the stale-row prune counts from now (#2432)
                 created_at = MAX(subsonic_otf_tracks.created_at, excluded.created_at),
+                artists = COALESCE(NULLIF(subsonic_otf_tracks.artists, ''), excluded.artists),
                 cover_url = COALESCE(NULLIF(subsonic_otf_tracks.cover_url, ''), excluded.cover_url),
                 release_year = COALESCE(subsonic_otf_tracks.release_year, excluded.release_year),
                 provider = COALESCE(subsonic_otf_tracks.provider, excluded.provider),
@@ -270,6 +283,7 @@ def register_track(
                 key,
                 clean_title,
                 clean_artist,
+                clean_artists_json,
                 clean_album,
                 int(duration_ms or 0),
                 clean_sp,
@@ -888,12 +902,16 @@ def default_otf_search(
                 title = str(item.get("name") or item.get("title") or "").strip()
                 if not title:
                     continue
+                raw_artists = item.get("artists") or []
+                artist_list: List[str] = []
+                if isinstance(raw_artists, list):
+                    for a in raw_artists:
+                        name = str(a.get("name") if isinstance(a, dict) else a).strip()
+                        if name and name not in artist_list:
+                            artist_list.append(name)
                 artist = str(item.get("artist") or "").strip()
-                if not artist:
-                    artists = item.get("artists") or []
-                    if isinstance(artists, list) and artists:
-                        first = artists[0]
-                        artist = str(first.get("name") if isinstance(first, dict) else first).strip()
+                if not artist and artist_list:
+                    artist = ", ".join(artist_list)
                 item_src = str(item.get("source") or src).strip().lower()
                 item_id = str(item.get("id") or "").strip() or None
                 album_val = item.get("album")
@@ -911,6 +929,7 @@ def default_otf_search(
                     {
                         "title": title,
                         "artist": artist,
+                        "artists": artist_list or ([artist] if artist else []),
                         "album": album,
                         "duration_ms": int(item.get("duration_ms") or 0),
                         "provider": item_src,
@@ -1052,6 +1071,7 @@ def search_unowned(
                 db,
                 title=title,
                 artist=artist,
+                artists=item.get("artists"),
                 album=album,
                 duration_ms=int(item.get("duration_ms") or 0),
                 spotify_id=sp_id,

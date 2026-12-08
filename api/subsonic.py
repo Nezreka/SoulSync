@@ -748,6 +748,20 @@ def _promote_otf(ctx, row: Dict[str, Any], reason: str) -> str:
     if mode == "none":
         return "none"
     artist = row.get("artist") or ""
+    artist_names = []
+    raw_artists = row.get("artists")
+    if raw_artists:
+        try:
+            parsed = json.loads(raw_artists) if isinstance(raw_artists, str) else raw_artists
+            if isinstance(parsed, list):
+                artist_names = [str(a).strip() for a in parsed if str(a).strip()]
+        except (ValueError, TypeError):
+            artist_names = []
+    if not artist_names and artist:
+        artist_names = [artist]
+    artist_entries = [{"name": name} for name in artist_names] if artist_names else [{"name": ""}]
+    cover_url = str(row.get("cover_url") or "").strip()
+    album_images = [{"url": cover_url}] if cover_url else []
     # the song's real id and where it's from, so a deezer / itunes song isn't
     # wished for as a spotify id or as otf:<n> (#2435)
     provider = "spotify" if row.get("spotify_id") else (row.get("provider") or None)
@@ -756,15 +770,14 @@ def _promote_otf(ctx, row: Dict[str, Any], reason: str) -> str:
         "id": real_id or f"otf:{row['id']}",
         **({"provider": provider, "source": provider} if provider and real_id else {}),
         "name": row.get("title") or "",
-        "artists": [{"name": artist}],
+        "artists": artist_entries,
         "duration_ms": int(row.get("duration_ms") or 0),
         "track_number": row.get("track_number"),
         "disc_number": row.get("disc_number"),
         "album": {
-            "id": f"otf-album:{row['id']}",
             "name": row.get("album") or "",
-            "artists": [{"name": artist}],
-            "images": [],
+            "artists": artist_entries,
+            "images": album_images,
             "release_date": str(row.get("release_year") or ""),
         },
     }
