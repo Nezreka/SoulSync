@@ -121,3 +121,36 @@ def test_the_setting_is_kept_on_the_profile(tmp_path):
     assert db.update_quality_profile(pid, {"ranked_targets": [], "lossy_copy_from_lossy": False})
     got = next(p for p in db.list_quality_profiles() if p["id"] == pid)
     assert got["lossy_copy_from_lossy"] is False
+
+
+def _convert_writing(tmp_path, monkeypatch, copy_bytes, reads_as_audio):
+    from types import SimpleNamespace
+
+    import core.metadata.lossy_tags as LT
+    from core.imports import file_ops
+
+    src = tmp_path / "Song.flac"
+    src.write_bytes(b"fLaC" + b"\0" * 64)
+
+    def fake_ffmpeg(cmd, *a, **k):
+        open(cmd[-1], "wb").write(copy_bytes)
+        return SimpleNamespace(returncode=0, stderr="", stdout="")
+
+    monkeypatch.setattr(file_ops.shutil, "which", lambda name: "ffmpeg")
+    monkeypatch.setattr(file_ops.subprocess, "run", fake_ffmpeg)
+    monkeypatch.setattr(LT, "carry_tags_to_lossy_copy", lambda *a, **k: None)
+    monkeypatch.setattr(file_ops, "probe_audio_quality",
+                        lambda p: SimpleNamespace() if reads_as_audio else None)
+    file_ops.create_lossy_copy(str(src), settings={"enabled": True, "codec": "mp3", "bitrate": "320",
+                                                   "delete_original": True})
+    return src
+
+
+def test_the_original_stays_when_the_copy_does_not_read_as_audio(tmp_path, monkeypatch):
+    """a tag save that died halfway leaves a non-empty, broken copy: the
+    original is the only good file then, so it stays"""
+    assert _convert_writing(tmp_path, monkeypatch, b"junk" * 64, reads_as_audio=False).exists()
+
+
+def test_the_original_goes_once_the_copy_reads_as_audio(tmp_path, monkeypatch):
+    assert not _convert_writing(tmp_path, monkeypatch, b"ID3" + b"\0" * 64, reads_as_audio=True).exists()

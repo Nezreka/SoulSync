@@ -1080,8 +1080,12 @@ def create_lossy_copy(final_path, settings=None):
             # (Discord-reported by CAL).
             # the original goes only when the copy is really there (#2496)
             copy_written = os.path.isfile(out_path) and os.path.getsize(out_path) > 0
+            # and still reads as audio after its tags were rewritten in place
+            # (a tag save that died halfway leaves a non-empty, broken file)
+            if delete_original and copy_written and probe_audio_quality(out_path) is None:
+                copy_written = False
             if delete_original and not copy_written:
-                logger.error(f"[Lossy Copy] ffmpeg reported success but wrote no copy; "
+                logger.error(f"[Lossy Copy] the copy is missing or doesn't read as audio; "
                              f"kept the original: {os.path.basename(final_path)}")
             if delete_original and copy_written:
                 if os.path.normpath(out_path) != os.path.normpath(final_path):

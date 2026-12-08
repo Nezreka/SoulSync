@@ -143,3 +143,22 @@ def test_a_media_server_sync_records_its_genres_and_follows_the_order(lib):
     cfg[genre_source.PREFERRED_KEY] = ""                # no order: the server's, as before
     sync(["Rock"])
     assert _genres(db, synced) == (["Rock"], "plex")
+
+
+def test_an_import_is_not_recorded_as_a_media_server(lib):
+    """imports reach upsert_album as "soulsync", but their genres are a
+    provider's: they stay unowned (as before the order), never "soulsync",
+    and a ranked provider's genres aren't blocked or replaced by the label"""
+    from core.library2.media_server_sync import upsert_album
+
+    db, album_id, cfg = lib
+    with closing(db._get_connection()) as conn, conn:
+        artist_id = conn.execute("SELECT primary_artist_id FROM lib2_albums WHERE id=?",
+                                 (album_id,)).fetchone()[0]
+        new_id = upsert_album(conn.cursor(), server_source="soulsync", server_id="s1",
+                              artist_id=artist_id, title="Another One",
+                              genres_json=json.dumps(["Rock"]), allow_create=True)
+    assert _genres(db, new_id) == (["Rock"], None)
+    cfg[genre_source.PREFERRED_KEY] = "deezer"
+    _write(db, new_id, "itunes", ["Electronic"])          # unowned genres can be replaced
+    assert _genres(db, new_id) == (["Electronic"], "itunes")
