@@ -82,6 +82,7 @@ CREATE TABLE IF NOT EXISTS quality_profiles (
     lossy_copy_codec TEXT NOT NULL DEFAULT 'mp3',
     lossy_copy_bitrate TEXT NOT NULL DEFAULT '320',
     lossy_copy_delete_original INTEGER NOT NULL DEFAULT 0,
+    lossy_copy_from_lossy INTEGER NOT NULL DEFAULT 0,
     repair_job_id TEXT NOT NULL DEFAULT 'quality_upgrade',
     repair_settings TEXT NOT NULL DEFAULT '{}',
     is_default INTEGER NOT NULL DEFAULT 0,
@@ -123,6 +124,9 @@ _ADDED_COLUMNS = (
      "ALTER TABLE quality_profiles ADD COLUMN lossy_copy_bitrate TEXT NOT NULL DEFAULT '320'"),
     ("quality_profiles", "lossy_copy_delete_original",
      "ALTER TABLE quality_profiles ADD COLUMN lossy_copy_delete_original INTEGER NOT NULL DEFAULT 0"),
+    # #2496: the lossy copy also converts a lossy download (opt-in)
+    ("quality_profiles", "lossy_copy_from_lossy",
+     "ALTER TABLE quality_profiles ADD COLUMN lossy_copy_from_lossy INTEGER NOT NULL DEFAULT 0"),
     ("quality_profiles", "repair_job_id",
      "ALTER TABLE quality_profiles ADD COLUMN repair_job_id TEXT NOT NULL DEFAULT 'quality_upgrade'"),
     ("quality_profiles", "repair_settings",

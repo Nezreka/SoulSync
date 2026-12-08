@@ -67,6 +67,9 @@ export class StorySoundtrack {
   private tracks: SoundtrackTrack[] = [];
   private baseVolume = 1;
   private ourSrc = '';
+  /** the song the player loaded and the browser refused to start; only that
+   *  one may be resumed from a click */
+  private heldSrc = '';
   private timer: unknown = null;
   private fadeHandle: unknown = null;
   private listeners = new Set<() => void>();
@@ -167,7 +170,9 @@ export class StorySoundtrack {
     const audio = this.deps.audio();
     // the player answers 'played' once the song is going
     if ((status && status !== 'played') || !audio) {
-      // a refused autoplay, or the player could not load it
+      // a refused autoplay, or the player could not load it. only a refusal
+      // leaves our song loaded for a click to resume
+      this.heldSrc = status === 'blocked' && audio ? audio.currentSrc || audio.src || '' : '';
       if (!this.stopped()) this.state = 'blocked';
       this.emit();
       return false;
@@ -185,6 +190,46 @@ export class StorySoundtrack {
     this.state = 'playing';
     this.emit();
     this.schedule();
+    return true;
+  }
+
+  /**
+   * A click on a soundtrack the browser held for one (#2483): play the song
+   * that's already loaded, inside the click itself. iOS forgets the click
+   * across an await, so going back through the player (a fetch, then play)
+   * was refused again. False when there's nothing loaded to resume, and the
+   * caller starts over instead.
+   */
+  resumeFromClick(): boolean {
+    if (this.state !== 'blocked') return false;
+    const audio = this.deps.audio();
+    const track = this.tracks[this.index];
+    if (!audio || !track || !this.heldSrc) return false;
+    // something else was played since: start over instead of resuming it
+    if ((audio.currentSrc || audio.src) !== this.heldSrc) return false;
+    this.heldSrc = '';
+    let started: Promise<void> | undefined;
+    try {
+      started = audio.play();
+    } catch {
+      return false;
+    }
+    this.ourSrc = audio.currentSrc || audio.src;
+    audio.muted = this.muted || this.duckedForVideo;
+    this.seekWhenReady(audio, track);
+    this.fade(audio, 0, this.baseVolume);
+    this.state = 'playing';
+    this.emit();
+    this.schedule();
+    void started?.catch(() => {
+      // still refused: back to the pill
+      if (this.state === 'playing' && (audio.currentSrc || audio.src) === this.ourSrc) {
+        this.deps.clearTimer(this.timer);
+        this.heldSrc = this.ourSrc;
+        this.state = 'blocked';
+        this.emit();
+      }
+    });
     return true;
   }
 

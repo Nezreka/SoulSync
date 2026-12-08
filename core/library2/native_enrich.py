@@ -598,7 +598,7 @@ _IDENTITY_COLUMNS = {"title": "COALESCE(title,'')=''", "duration": "COALESCE(dur
 
 def _apply_descriptive_metadata(
     conn: Any, entity_type: str, entity_id: int, metadata: Any,
-    *, fill_identity_only: bool = False,
+    *, fill_identity_only: bool = False, provider: Optional[str] = None,
 ) -> Optional[str]:
     """Persist only normalized, non-null provider fields onto one native row.
 
@@ -632,12 +632,21 @@ def _apply_descriptive_metadata(
     }[entity_type]
     assignments = []
     values: List[Any] = []
+    wrote_genres = False
     for attribute, column in columns.items():
         value = getattr(metadata, attribute, None)
         if value is None:
             continue
         if attribute == "genres":
-            value = json.dumps(list(value))
+            if entity_type in ("artist", "album"):
+                # #2487: the genre source order, and one spelling per genre
+                from core.library2.genre_source import genres_for_write
+                value = genres_for_write(conn, f"lib2_{entity_type}s", entity_id, provider, value)
+                if value is None:
+                    continue
+                wrote_genres = bool(provider)
+            else:
+                value = json.dumps(list(value))
         if column == "image_url" and entity_type in {"artist", "album"}:
             assignments.append(
                 "image_url=CASE WHEN COALESCE(art_locked,0)=1 THEN image_url ELSE ? END"
@@ -661,6 +670,9 @@ def _apply_descriptive_metadata(
             "updated_at=CURRENT_TIMESTAMP WHERE id=?",
             values,
         )
+        if wrote_genres:
+            from core.library2.genre_source import record_source
+            record_source(conn, f"lib2_{entity_type}s", entity_id, provider)
     return getattr(metadata, "image_url", None)
 
 
@@ -2418,7 +2430,8 @@ def refresh_native_entity_metadata(conn, entity_type, entity_id, source_ids,
         from core.metadata.source import _more_precise_date
         metadata = replace(metadata, release_date=_more_precise_date(old, metadata.release_date))
     _apply_descriptive_metadata(conn, entity_type, entity_id, metadata,
-                                fill_identity_only=fill_identity_only)
+                                fill_identity_only=fill_identity_only,
+                                provider=metadata.provider)
     if entity_type == 'track' and metadata.isrc:
         conn.execute("UPDATE lib2_tracks SET isrc=COALESCE(NULLIF(isrc,''), ?) WHERE id=?", (metadata.isrc, entity_id))
     if entity_type == 'album':

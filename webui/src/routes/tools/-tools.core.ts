@@ -782,8 +782,10 @@ export function fakeLosslessSpectrum(
   details: Details | null | undefined,
 ): { cutoff: number; expectedMin: number; cutoffPct: number; expectedPct: number } | null {
   const d = details || {};
-  const cutoff = num(d.detected_cutoff_khz);
-  const expectedMin = num(d.expected_min_khz);
+  // #2482: a new finding carries what the check measured: music up to
+  // music_to_khz and nothing from silent_from_khz up
+  const cutoff = num(d.detected_cutoff_khz) || num(d.music_to_khz);
+  const expectedMin = num(d.expected_min_khz) || num(d.silent_from_khz);
   if (!cutoff || !expectedMin) return null;
   const nyquist = num(d.nyquist_khz) || (d.sample_rate ? num(d.sample_rate) / 2000 : 22.05);
   return {

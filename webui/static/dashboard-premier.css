@@ -1563,7 +1563,7 @@ body.max-performance #dashboard-page.dash-room .room-backdrop {
 }
 
 /* everything on the page shares the hero's left and right edge */
-#dashboard-page.dash-room .room-top > .dash-card,
+#dashboard-page.dash-room .room-top > .dash-card:not([data-card='active-downloads']),
 #dashboard-page.dash-room .room-shelves > .dash-card {
     padding-left: 0;
     padding-right: 0;

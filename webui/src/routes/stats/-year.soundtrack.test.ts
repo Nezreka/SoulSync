@@ -201,3 +201,52 @@ describe('the soundtrack beside a music video', () => {
     expect(play.mock.calls.length).toBe(calls);
   });
 });
+
+describe('a soundtrack the browser held (#2483)', () => {
+  it('plays the loaded song inside the click, without going back through the player', async () => {
+    const { audio, play, ctl } = harness({ status: 'blocked' });
+    expect(await ctl.start([track(1), track(2)])).toBe(false);
+    expect(ctl.state).toBe('blocked');
+    const calls = play.mock.calls.length;
+    const direct = vi.fn(() => Promise.resolve());
+    Object.assign(audio, { play: direct });
+    expect(ctl.resumeFromClick()).toBe(true);
+    expect(direct).toHaveBeenCalledOnce();
+    expect(play.mock.calls.length).toBe(calls);
+    expect(ctl.state).toBe('playing');
+  });
+
+  it('goes back to the pill when the browser still refuses', async () => {
+    const { audio, ctl } = harness({ status: 'blocked' });
+    await ctl.start([track(1)]);
+    Object.assign(audio, { play: vi.fn(() => Promise.reject(new Error('NotAllowedError'))) });
+    expect(ctl.resumeFromClick()).toBe(true);
+    await settle();
+    expect(ctl.state).toBe('blocked');
+  });
+
+  it('with nothing held there is nothing to resume', () => {
+    const { ctl } = harness();
+    expect(ctl.resumeFromClick()).toBe(false);
+  });
+
+  it('a song that failed to load is not resumed: whatever is loaded is not ours', async () => {
+    const { audio, ctl } = harness({ status: 'error' });
+    await ctl.start([track(1)]);
+    expect(ctl.state).toBe('blocked');
+    const direct = vi.fn(() => Promise.resolve());
+    Object.assign(audio, { play: direct });
+    expect(ctl.resumeFromClick()).toBe(false);
+    expect(direct).not.toHaveBeenCalled();
+  });
+
+  it('another song played since is not resumed', async () => {
+    const { audio, ctl } = harness({ status: 'blocked' });
+    await ctl.start([track(1)]);
+    audio.src = audio.currentSrc = '/stream/someone-elses';
+    const direct = vi.fn(() => Promise.resolve());
+    Object.assign(audio, { play: direct });
+    expect(ctl.resumeFromClick()).toBe(false);
+    expect(direct).not.toHaveBeenCalled();
+  });
+});

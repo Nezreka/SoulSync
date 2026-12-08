@@ -2805,6 +2805,21 @@ def extract_source_metadata(context: dict, artist: dict, album_info: dict) -> di
                                 len(all_artists), len(upgraded), upgraded,
                             )
                             all_artists = upgraded
+                            # #2486: the full list, with deezer's ids, for the
+                            # library's credits (autolink adds the guests the
+                            # library is missing; the tags alone had them)
+                            from core.deezer_client import contributor_names
+                            raw = (full.get("raw_data") or {}).get("contributors") or []
+                            credits, seen = [], set()
+                            for c in raw if isinstance(raw, list) else []:
+                                if isinstance(c, dict) and c.get("id") and c.get("name") \
+                                        and str(c["id"]) not in seen:
+                                    seen.add(str(c["id"]))
+                                    credits.append({"id": str(c["id"]), "name": str(c["name"])})
+                            if len(credits) > 1 and contributor_names(raw, "") == [c["name"] for c in credits]:
+                                context["_source_track_credits"] = {
+                                    "source": "deezer", "track_id": str(source_ids["track_id"]),
+                                    "artists": credits}
             except Exception as e:
                 logger.debug("Deezer contributors upgrade failed: %s", e)
 
