@@ -7335,6 +7335,40 @@
       "asked": "guard-probe",
       "noSave": "a filter box over a list on the page: saves nothing (Enter in the genre box adds a genre, pinned by the genreWhitelist composite)"
     },
+    "#genre-source-preferred": {
+      "sel": "#genre-source-preferred",
+      "kind": "select",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": "discogs",
+      "saves": {
+        "settings": {
+          "genre_whitelist": {
+            "preferred_source": "discogs"
+          }
+        }
+      },
+      "asked": "discogs",
+      "shows": ["genre_whitelist.preferred_source"]
+    },
+    "#genre-unify-names": {
+      "sel": "#genre-unify-names",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "settings": {
+          "genre_whitelist": {
+            "unify_names": true
+          }
+        }
+      },
+      "asked": true,
+      "shows": ["genre_whitelist.unify_names"]
+    },
     "#genre-roll-up": {
       "sel": "#genre-roll-up",
       "kind": "checkbox",

@@ -450,6 +450,10 @@ _ADDED_COLUMNS = (
      "ALTER TABLE lib2_artists ADD COLUMN genres_locked INTEGER NOT NULL DEFAULT 0"),
     ("lib2_albums", "genres_locked",
      "ALTER TABLE lib2_albums ADD COLUMN genres_locked INTEGER NOT NULL DEFAULT 0"),
+    # #2487: which provider wrote the genres, so a genre source order can keep
+    # one vocabulary (core/library2/genre_source.py). NULL: from before
+    ("lib2_artists", "genres_source", "ALTER TABLE lib2_artists ADD COLUMN genres_source TEXT"),
+    ("lib2_albums", "genres_source", "ALTER TABLE lib2_albums ADD COLUMN genres_source TEXT"),
     # The media-server link. lib2 had no way to say "this row is the server's
     # <id>", which is the only handle a play-count sync or an incremental scan
     # has — see §50.4.4.25. Both halves are needed: the id is only unique

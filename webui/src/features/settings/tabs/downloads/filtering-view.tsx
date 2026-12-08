@@ -251,7 +251,61 @@ export function GenresCard({ store }: { store: SettingsStore }) {
       </Row>
       <Genres store={store} enabled={values.genreWhitelist} genres={values.genres} />
       <GenreRollUp store={store} />
+      <GenreSource store={store} />
     </Card>
+  );
+}
+
+/** #2487: the providers in the order their genres win, the rest after them
+ *  by how much SoulSync trusts each one's genres */
+export const GENRE_SOURCES = [
+  { value: 'discogs', label: 'Discogs' },
+  { value: 'spotify', label: 'Spotify' },
+  { value: 'deezer', label: 'Deezer' },
+  { value: 'lastfm', label: 'Last.fm' },
+  { value: 'itunes', label: 'iTunes / Apple Music' },
+  { value: 'audiodb', label: 'TheAudioDB' },
+] as const;
+
+/** #2487: one genre vocabulary: whose genres an album keeps, one spelling */
+function GenreSource({ store }: { store: SettingsStore }) {
+  const { state } = useValues(store);
+  const gw = (state.settings.genre_whitelist || {}) as Record<string, unknown>;
+  const preferred = typeof gw.preferred_source === 'string' ? gw.preferred_source : '';
+  const orderChanged = useChanged(store, 'genre_whitelist', 'preferred_source');
+  const unifyChanged = useChanged(store, 'genre_whitelist', 'unify_names');
+  return (
+    <>
+      <Row
+        label="Preferred genre source"
+        htmlFor="genre-source-preferred"
+        changed={orderChanged}
+        help="Whose genres an album or artist keeps when several sources have them."
+        more="Off, the last source that has genres wins, as before. With a source picked, another source only replaces genres from one it ranks above: the one you pick first, then Discogs, Spotify, Deezer, Last.fm, iTunes and TheAudioDB. Genres from before this was set can be replaced once."
+      >
+        <Select
+          id="genre-source-preferred"
+          value={preferred}
+          onChange={(event) => store.set('genre_whitelist', 'preferred_source', event.target.value)}
+          options={[
+            { value: '', label: 'Whichever runs last (as before)' },
+            ...GENRE_SOURCES.map((o) => ({ value: o.value, label: o.label })),
+          ]}
+        />
+      </Row>
+      <Row
+        label="One spelling per genre"
+        htmlFor="genre-unify-names"
+        changed={unifyChanged}
+        help="Writes the same genre one way whichever source named it: Electro as Electronic, Film Scores and Game Scores as Soundtrack."
+      >
+        <Switch
+          id="genre-unify-names"
+          checked={gw.unify_names === true}
+          onChange={(event) => store.set('genre_whitelist', 'unify_names', event.target.checked)}
+        />
+      </Row>
+    </>
   );
 }
 
