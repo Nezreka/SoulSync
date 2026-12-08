@@ -297,6 +297,8 @@ export function addTargets(list: RankedTarget[], fields: AddFields): RankedTarge
   const out = [...list];
   for (const format of RT_GROUPS[value] || [value]) {
     const target: RankedTarget = { format, ...constraints };
+    // DSD runs at MHz rates: a kHz cap would make a DSF target match nothing
+    if (format === 'dsf') delete target.max_sample_rate;
     if (existing.has(sig(target))) continue;
     target.label = rtLabel(target);
     out.push(target);

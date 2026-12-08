@@ -411,7 +411,9 @@ def _within_max_rate(aq, target) -> bool:
         return sample_rate <= cap
     bitrate = getattr(aq, 'bitrate', None)
     if str(getattr(aq, 'format', '') or '').lower() == 'flac' and bitrate:
-        depth = getattr(target, 'bit_depth', None) or getattr(aq, 'bit_depth', None) or 24
+        # the file's own depth when it's known; a target's bit_depth is a
+        # minimum, so it can't bound the ceiling below 24-bit
+        depth = getattr(aq, 'bit_depth', None) or max(getattr(target, 'bit_depth', None) or 0, 24)
         return bitrate <= cap * 2 * depth / 1000
     return True
 
