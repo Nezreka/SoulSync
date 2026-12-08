@@ -192,6 +192,27 @@ def resolve_album_track_positions(session, base_url, album_ids, cache=None, prog
 
 # ==================== Dataclasses (match iTunesClient / SpotifyClient format) ====================
 
+def contributor_names(contributors: Any, fallback: str) -> List[str]:
+    """the song's artists from Deezer's contributors, each once, in Deezer's
+    order (#2486): Deezer can list the same artist as Main and again as
+    Featured, and the tags got 'glichery; Staarz; Bibi Babydoll; Staarz; ...'.
+    by id, else by name. ``[fallback]`` when there is no list of two or more"""
+    if not isinstance(contributors, list) or len(contributors) < 2:
+        return [fallback]
+    names: List[str] = []
+    seen = set()
+    for c in contributors:
+        if not isinstance(c, dict) or not c.get('name'):
+            continue
+        name = str(c['name'])
+        key = ('id', str(c['id'])) if c.get('id') else ('name', name.casefold())
+        if key in seen or ('name', name.casefold()) in seen:
+            continue
+        seen.update({key, ('name', name.casefold())})
+        names.append(name)
+    return names or [fallback]
+
+
 @dataclass
 class Track:
     id: str
@@ -224,18 +245,7 @@ class Track:
         # Get artist name(s) — use contributors for multi-artist tracks (feat. collabs)
         artist_data = track_data.get('artist', {})
         artist_name = artist_data.get('name', 'Unknown Artist') if isinstance(artist_data, dict) else 'Unknown Artist'
-        contributors = track_data.get('contributors', [])
-        if isinstance(contributors, list) and len(contributors) > 1:
-            artist_names = []
-            for c in contributors:
-                if isinstance(c, dict) and c.get('name'):
-                    artist_names.append(c['name'])
-            if artist_names:
-                all_artists = artist_names
-            else:
-                all_artists = [artist_name]
-        else:
-            all_artists = [artist_name]
+        all_artists = contributor_names(track_data.get('contributors', []), artist_name)
 
         # Get album name
         album_name = ''
@@ -946,14 +956,13 @@ class DeezerClient:
         album_name = album_data.get('title', '') if isinstance(album_data, dict) else str(album_data) if album_data else ''
         album_id = str(album_data.get('id', '')) if isinstance(album_data, dict) else ''
 
-        # Use contributors for multi-artist tracks
-        contributors = track_data.get('contributors', [])
-        if isinstance(contributors, list) and len(contributors) > 1:
-            all_artists = [c['name'] for c in contributors if isinstance(c, dict) and c.get('name')]
-            if not all_artists:
-                all_artists = [artist_name]
-        else:
-            all_artists = [artist_name]
+        # Use contributors for multi-artist tracks, each artist once (#2486)
+        all_artists = contributor_names(track_data.get('contributors', []), artist_name)
+        # the album's own artist (#2486): /track/<id> gives the album no artist,
+        # and the song's singer stood in for it, so one album split in two
+        # and a soundtrack took the singer's name. the album's response is
+        # cached and shared with every song of it (#1605 did this for downloads)
+        album_artist = DeezerClient._album_artist_name(self, album_id) or artist_name
 
         return {
             'id': str(track_data.get('id', '')),
@@ -970,7 +979,7 @@ class DeezerClient:
                 'total_tracks': album_data.get('nb_tracks', 0) if isinstance(album_data, dict) else 0,
                 'release_date': track_data.get('release_date', '') or (album_data.get('release_date', '') if isinstance(album_data, dict) else ''),
                 'album_type': 'album',
-                'artists': [artist_name]
+                'artists': [album_artist]
             },
             'is_album_track': (album_data.get('nb_tracks', 0) if isinstance(album_data, dict) else 0) > 1,
             # the download tagger and the bpm backfill read these off the top
@@ -980,6 +989,22 @@ class DeezerClient:
             'isrc': track_data.get('isrc') or '',
             'raw_data': track_data
         }
+
+    def _album_artist_name(self, album_id: str) -> Optional[str]:
+        """an album's own artist name, from its (cached) /album/<id>; None when
+        it can't be read, so the caller keeps what it had"""
+        if not album_id:
+            return None
+        fetch = getattr(self, 'get_album_raw', None)
+        if not callable(fetch):
+            return None
+        try:
+            raw = fetch(album_id) or {}
+        except Exception:  # noqa: BLE001 - a name is never a reason to fail
+            return None
+        artist = raw.get('artist') if isinstance(raw, dict) else None
+        name = artist.get('name') if isinstance(artist, dict) else None
+        return str(name).strip() or None if name else None
 
     def get_track_features(self, track_id: str) -> Optional[Dict[str, Any]]:
         """Deezer does not provide audio features like Spotify"""
