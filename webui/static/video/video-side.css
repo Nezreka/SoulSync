@@ -2499,6 +2499,10 @@ body[data-side="video"] .settings-group[data-svc-side="music"].svc-side-active #
 .vreq-status-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 /* #2467: how often it was searched, when, and why the best find was turned down */
 .vreq-search-line { margin-top: 6px; font-size: 12px; line-height: 1.4; color: var(--text-3); overflow-wrap: anywhere; }
+/* #2467: manual search, the asker's wishlist row, downloads */
+.vreq-shortcuts { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 6px; }
+.vreq-shortcut { padding: 0; border: 0; background: none; font: inherit; font-size: 12px; font-weight: 600; color: var(--accent-ink); text-decoration: none; cursor: pointer; }
+.vreq-shortcut:hover, .vreq-shortcut:focus-visible { text-decoration: underline; }
 .vreq-status-pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px;
     border-radius: var(--radius-pill); font-size: 12px; font-weight: 600;
     background: var(--elev-a06); border: 1px solid var(--line-a08); }

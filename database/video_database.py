@@ -12838,11 +12838,63 @@ class VideoDatabase:
                     "last_refusal_quality=?, "
                     "search_snapshot=COALESCE(?, search_snapshot) WHERE " + where,
                     [refusal, refusal_quality, snap] + args)
+            self._log_search_on_requests(conn, kind, tmdb_id, grabbed, where, args,
+                                         season_number=season_number, episode_number=episode_number,
+                                         refusal=refusal)
             conn.commit()
         except sqlite3.Error:
             logger.exception("record_wishlist_search_outcome failed")
         finally:
             conn.close()
+
+    def _log_search_on_requests(self, conn, kind, tmdb_id, grabbed, where, args, *,
+                                season_number=None, episode_number=None, refusal=None) -> None:
+        """a search's outcome in the history of the approved requests it was
+        for (#2467). fruitless searches in a row are one entry that keeps
+        count, so an hourly search doesn't bury the timeline; a grab is its
+        own entry. best-effort: the wishlist update stands either way"""
+        try:
+            if str(kind) == "movie":
+                found = conn.execute(
+                    "SELECT id FROM video_requests WHERE kind='movie' AND tmdb_id=? AND status='approved' "
+                    "AND available_at IS NULL", (tmdb_id,)).fetchall()
+            else:
+                found = conn.execute(
+                    "SELECT id FROM video_requests WHERE tmdb_id=? AND status='approved' AND available_at IS NULL "
+                    "AND (kind='show' OR (kind='episode' AND season_number IS ? AND episode_number IS ?))",
+                    (tmdb_id, season_number, episode_number)).fetchall()
+            ids = [int(r[0]) for r in found]
+            if not ids:
+                return
+            label = ""
+            if str(kind) != "movie" and season_number is not None and episode_number is not None:
+                label = "S%02dE%02d: " % (int(season_number), int(episode_number))
+            def said(text):
+                return label + text if label else text[:1].upper() + text[1:]
+            if grabbed:
+                for rid in ids:
+                    conn.execute(
+                        "INSERT INTO video_request_events (request_id, event_type, actor_name, source, details) "
+                        "VALUES (?, 'found', 'System', 'system', ?)", (rid, said("found a release, downloading")))
+                return
+            row = conn.execute("SELECT MAX(COALESCE(search_attempts,0)) FROM video_wishlist WHERE " + where,
+                               args).fetchone()
+            n = int((row and row[0]) or 1)
+            text = said(("searched once" if n == 1 else "searched %d times" % n) + (
+                ", turned down: %s" % refusal if refusal else ", nothing found"))
+            for rid in ids:
+                last = conn.execute(
+                    "SELECT id, event_type FROM video_request_events WHERE request_id=? ORDER BY id DESC LIMIT 1",
+                    (rid,)).fetchone()
+                if last and last[1] == "searched":
+                    conn.execute("UPDATE video_request_events SET details=?, created_at=datetime('now') WHERE id=?",
+                                 (text, int(last[0])))
+                else:
+                    conn.execute(
+                        "INSERT INTO video_request_events (request_id, event_type, actor_name, source, details) "
+                        "VALUES (?, 'searched', 'System', 'system', ?)", (rid, text))
+        except sqlite3.Error:
+            logger.debug("request history: search outcome not logged", exc_info=True)
 
     def record_wishlist_search_note(self, kind: str, tmdb_id, note,
                                     season_number=None, episode_number=None,

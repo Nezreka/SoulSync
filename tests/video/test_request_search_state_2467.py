@@ -163,3 +163,26 @@ def test_only_a_row_still_being_looked_for_gets_a_next_search(monkeypatch):
     vp.annotate(Db(), rows)
     assert rows[0]["search"]["next_search_at"] == "2026-12-07 11:00:00"
     assert rows[1]["search"]["stage"] == "not_released" and rows[1]["search"]["next_search_at"] is None
+
+
+def test_searches_land_in_the_request_history_as_one_entry(env):  # noqa: F811
+    """a run of fruitless searches is one history entry that keeps count; a
+    grab is its own entry"""
+    client, db, *_ = env
+    _ask(db)
+    _approve(db)
+    db.add_movie_to_wishlist(603, "The Matrix", profile_id=5)
+
+    def history():
+        rows = db.list_video_requests()
+        db.annotate_request_enrichment(rows, profiles_by_id={})
+        return [(e["event_type"], e.get("details")) for e in rows[0]["history"]
+                if e["event_type"] in ("searched", "found")]
+
+    db.record_wishlist_search_outcome("movie", 603, False)
+    assert history() == [("searched", "Searched once, nothing found")]
+    db.record_wishlist_search_outcome("movie", 603, False, refusal="2160p WEB, over the size limit")
+    assert history() == [("searched", "Searched 2 times, turned down: 2160p WEB, over the size limit")]
+    db.record_wishlist_search_outcome("movie", 603, True)
+    assert history() == [("searched", "Searched 2 times, turned down: 2160p WEB, over the size limit"),
+                         ("found", "Found a release, downloading")]

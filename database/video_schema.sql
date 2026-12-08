@@ -1049,7 +1049,7 @@ CREATE INDEX IF NOT EXISTS idx_vreq_title   ON video_requests(kind, tmdb_id);
 CREATE TABLE IF NOT EXISTS video_request_events (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     request_id  INTEGER NOT NULL,
-    event_type  TEXT NOT NULL,                     -- submitted | approved | declined | modified | download_started | available
+    event_type  TEXT NOT NULL,                     -- submitted | approved | declined | modified | download_started | available | searched | found (#2467)
     actor_id    INTEGER,
     actor_name  TEXT,
     source      TEXT,                              -- soulsync | seerr | system

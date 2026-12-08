@@ -527,3 +527,56 @@ describe('the request flow', () => {
     expect(document.querySelector('.vsr-ribbon')!.textContent).toBe('Preview');
   });
 });
+
+describe('#2467: the ways in from a request on its way', () => {
+  const JS2 = readFileSync(resolve(process.cwd(), 'static/video/video-requests.js'), 'utf8');
+  const shortcuts = new Function(`${extractFunction('shortcuts', JS2)};return shortcuts;`)() as (
+    g: unknown,
+    viewer: { decides: boolean; mine: boolean },
+  ) => Array<{ id: string; href?: string }>;
+  const group = (
+    kind: string,
+    search: Record<string, unknown>,
+    extra: Record<string, unknown> = {},
+  ) => ({
+    kind,
+    title: kind === 'episode' ? 'Severance S02E03' : 'The Matrix',
+    held: false,
+    lead: { status: 'approved', state: 'on_the_way', search },
+    ...extra,
+  });
+  const ids = (list: Array<{ id: string }>) => list.map((c) => c.id);
+
+  it('offers the release picker to whoever answers requests, for a movie or an episode', () => {
+    expect(
+      ids(shortcuts(group('movie', { stage: 'not_found' }), { decides: true, mine: false })),
+    ).toEqual(['manual']);
+    expect(
+      ids(shortcuts(group('show', { stage: 'not_found' }), { decides: true, mine: false })),
+    ).toEqual([]);
+    expect(
+      ids(
+        shortcuts(group('movie', { stage: 'not_found' }, { held: true }), {
+          decides: true,
+          mine: false,
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it('links the asker to their own wishlist row, and downloads while it downloads', () => {
+    const got = shortcuts(group('episode', { stage: 'downloading' }), {
+      decides: false,
+      mine: true,
+    });
+    expect(got).toEqual([
+      { id: 'wishlist', label: 'Wishlist', href: '/wishlist?media=tv&q=Severance' },
+      { id: 'downloads', label: 'Downloads', href: '/active-downloads?media=video' },
+    ]);
+  });
+
+  it('says nothing once it has arrived', () => {
+    const done = { ...group('movie', {}), lead: { status: 'approved', state: 'available' } };
+    expect(shortcuts(done, { decides: true, mine: true })).toEqual([]);
+  });
+});

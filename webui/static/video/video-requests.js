@@ -750,7 +750,7 @@
                     merged.push(ev);
                 });
             });
-            var evRank = { submitted: 0, approved: 1, declined: 1, modified: 2, download_started: 3, available: 4 };
+            var evRank = { submitted: 0, approved: 1, declined: 1, modified: 2, searched: 2, found: 3, download_started: 3, available: 4 };
             merged.sort(function (a, b) {
                 var ta = parseServerTime(a.created_at) || 0;
                 var tb = parseServerTime(b.created_at) || 0;
@@ -808,6 +808,38 @@
             year: g.year || null, poster: g.poster_url || null,
             mediaId: g.tmdb_id, mediaSource: 'tmdb', tmdbId: g.tmdb_id
         });
+    }
+    // #2467: the ways in from an approved request still on its way: the
+    // release picker (who answers requests, a movie or an episode), the
+    // asker's own wishlist row (wishlists are per profile, so only theirs),
+    // and Downloads while it's downloading or importing
+    function shortcuts(g, viewer) {
+        var r = g && g.lead;
+        if (!r || r.status !== 'approved' || g.kind === 'youtube') return [];
+        if (r.state !== 'on_the_way' && r.state !== 'partial') return [];
+        var out = [];
+        if (viewer.decides && !g.held && (g.kind === 'movie' || g.kind === 'episode')) {
+            out.push({ id: 'manual', label: 'Manual search' });
+        }
+        if (viewer.mine) {
+            var title = g.kind === 'episode' ? String(g.title || '').replace(/ S\d+E\d+$/, '') : String(g.title || '');
+            out.push({ id: 'wishlist', label: 'Wishlist',
+                href: '/wishlist?media=' + (g.kind === 'movie' ? 'movies' : 'tv') + '&q=' + encodeURIComponent(title) });
+        }
+        var st = r.search && r.search.stage;
+        if (st === 'downloading' || st === 'importing') {
+            out.push({ id: 'downloads', label: 'Downloads', href: '/active-downloads?media=video' });
+        }
+        return out;
+    }
+    function shortcutsHtml(g) {
+        var list = shortcuts(g, { decides: decider(), mine: mineIn(g) });
+        if (!list.length) return '';
+        return '<div class="vreq-shortcuts">' + list.map(function (c) {
+            return c.href
+                ? '<a class="vreq-shortcut" href="' + esc(c.href) + '">' + esc(c.label) + '</a>'
+                : '<button class="vreq-shortcut" type="button" data-vreq-manual="' + esc(g.key) + '">' + esc(c.label) + '</button>';
+        }).join('') + '</div>';
     }
     function releaseToAuto(g) {
         act('/api/video/requests/' + g.rows[0].id + '/auto', 'POST', {}, 'It downloads automatically now');
@@ -971,7 +1003,10 @@
         declined: 'Request declined',
         modified: 'Request updated',
         download_started: 'Download initiated',
-        available: 'Available in library'
+        available: 'Available in library',
+        // #2467: what the searches found, one entry for a run of fruitless ones
+        searched: 'Searched',
+        found: 'Found a release'
     };
 
     function historyPanelHtml(g, open) {
@@ -984,7 +1019,8 @@
             evs.map(function (ev) {
                 var type = String(ev.event_type || 'modified');
                 var label = EVENT_LABELS[type] || 'Event';
-                var actor = ev.actor_name || (type === 'available' || type === 'download_started' ? 'System' : '');
+                var actor = ev.actor_name || (type === 'available' || type === 'download_started' ||
+                    type === 'searched' || type === 'found' ? 'System' : '');
                 var isSys = !ev.actor_id && (actor === 'System' || ev.source === 'system');
                 var srcBadge = (type === 'submitted' && ev.source && ev.source !== 'soulsync')
                     ? ' <span class="vreq-tl-src">via ' + esc(sourceLabelOf(ev.source)) + '</span>' : '';
@@ -1097,6 +1133,7 @@
                     seasonsHtml(g) +
                     '<div class="vreq-status-row"><span class="vreq-status vreq-status-pill vreq-status--' + st.tone + '">' + esc(st.text) + '</span></div>' +
                     (searchLine(g.lead) ? '<div class="vreq-search-line">' + esc(searchLine(g.lead)) + '</div>' : '') +
+                    shortcutsHtml(g) +
                     bar +
                 '</div>' +
                 '<div class="vreq-actions">' +
@@ -1582,6 +1619,12 @@
             if (sn) {
                 var sg = findGroup(sn.getAttribute('data-vreq-search'));
                 if (sg) searchAgain(sg);
+                return;
+            }
+            var mn = e.target.closest('[data-vreq-manual]');
+            if (mn) {
+                var manualGroup = findGroup(mn.getAttribute('data-vreq-manual'));
+                if (manualGroup) pickRelease(manualGroup);
                 return;
             }
             var pk = e.target.closest('[data-vreq-pick]');
