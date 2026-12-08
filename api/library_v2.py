@@ -1752,10 +1752,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
 
     def _hidden_out(conn, rows: List[Dict[str, Any]], kind: str) -> List[Dict[str, Any]]:
         """a profile that hides explicit music doesn't see it listed either
-        (core/player/playlists.shown_rows): the stream refuses it"""
-        from core.player.playlists import shown_rows
-        from core.player.sources.music import hides_explicit
-        return shown_rows(conn, rows, kind, hide_explicit=hides_explicit())
+        (core/profile_visibility.filter_rows): the stream refuses it"""
+        from core.profile_visibility import filter_rows
+        return filter_rows(kind, rows, id_key="id", music_conn=conn)
 
     def _song_payload(songs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Covers through the artwork endpoint, and the profile's Liked Songs
@@ -1860,6 +1859,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         with closing(_conn()) as conn:
             result = quick_search(conn, q, artists=_n("artists", 12), albums=_n("albums", 12),
                                   songs=_n("songs", 20))
+            result["artists"] = _hidden_out(conn, result["artists"], "artist")
             result["songs"] = _hidden_out(conn, result["songs"], "song")
             result["albums"] = _hidden_out(conn, result["albums"], "album")
         for a in result["artists"]:
@@ -1887,6 +1887,11 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 quality=quality if quality in ("lossless", "upgradable") else "",
                 profile_id=_intent_profile(),
             )
+            from core.profile_visibility import filter_ids
+            filtered = filter_ids("track", result.get("ids") or [], music_conn=conn)
+            result["ids"] = filtered
+            if "total" in result:
+                result["total"] = len(filtered)
         return jsonify({"success": True, **result})
 
     @_route("/api/library/v2/songs/bulk-delete", methods=["POST"])
@@ -2090,7 +2095,10 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         """Every copy of one song, best file first (the "N copies" comparison)."""
         from core.library2 import queries as Q
         with closing(_conn()) as conn:
-            copies = Q.song_copies(conn, track_id)
+            from core.profile_visibility import can_see_item
+            if not can_see_item("track", track_id, music_conn=conn):
+                return jsonify({"success": False, "error": "restricted", "restricted": True}), 403
+            copies = _hidden_out(conn, Q.song_copies(conn, track_id), "song")
         return jsonify({"success": True, "copies": _song_payload(copies)})
 
     @_route("/api/library/v2/artists")
@@ -2147,6 +2155,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                                             direction=request.args.get("dir", ""),
                                             completeness=completeness,
                                             credit=request.args.get("credit", ""))
+            artists = _hidden_out(conn, artists, "artist")
         for a in artists:
             _apply_artwork_urls(a, "artist")
         total_pages = (total + limit - 1) // limit if limit else 0
@@ -2186,7 +2195,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                     pct_max=request.args.get("pct_max")),
                 credit=request.args.get("credit", ""),
                 ids_only=True)
-        return jsonify({"success": True, "ids": [r["id"] for r in rows], "total": total})
+            from core.profile_visibility import filter_ids
+            ids = filter_ids("artist", [r["id"] for r in rows], music_conn=conn)
+        return jsonify({"success": True, "ids": ids, "total": len(ids)})
 
     @_route("/api/library/v2/artists/overview")
     def lib2_artist_overview():

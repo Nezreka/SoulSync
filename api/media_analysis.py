@@ -50,13 +50,50 @@ def _video_file_path(kind: str, item_id: int) -> Optional[str]:
         return None
 
 
+def _allowed_sonic_ids(db):
+    """Profile-scoped track IDs from the live sonic index, or None when unrestricted."""
+    from core.profile_visibility import current_rules, visible_ids
+    rules = current_rules()
+    if not rules.is_music_restricted:
+        return None
+    if not rules.music_allowed:
+        return set()
+    idx = sonic.get_index(db)
+    with db._get_connection() as conn:
+        return visible_ids(
+            "track",
+            idx.ids.tolist(),
+            rules=rules,
+            music_conn=conn,
+            require_owned=(rules.music_scope is not None),
+        )
+
+
+def _track_visible(db, track_id: int) -> bool:
+    from core.profile_visibility import can_see_item, current_rules
+    rules = current_rules()
+    if not rules.is_music_restricted:
+        return True
+    with db._get_connection() as conn:
+        return can_see_item(
+            "track",
+            track_id,
+            rules=rules,
+            music_conn=conn,
+            require_owned=(rules.music_scope is not None),
+        )
+
+
 # ── music analysis (waveform, transitions, BPM, key) ─────────────────────
 
 @bp.route("/api/analysis/track/<int:track_id>", methods=["GET"])
 @device_playback
 @requires_any(*VIEWER_SECTIONS)
 def get_track_analysis(track_id: int):
-    data = music_analysis.get_track_analysis(_music_db(), track_id)
+    db = _music_db()
+    if not _track_visible(db, track_id):
+        return jsonify({"success": False, "error": "restricted", "restricted": True}), 403
+    data = music_analysis.get_track_analysis(db, track_id)
     if not data:
         return jsonify({"success": True, "analyzed": False, "analysis": None})
     return jsonify({"success": True, "analyzed": True, "analysis": data})
@@ -85,11 +122,15 @@ def run_track_analysis(track_id: int):
 @device_playback
 @requires_any(*VIEWER_SECTIONS)
 def get_similar_tracks(track_id: int):
+    db = _music_db()
+    if not _track_visible(db, track_id):
+        return jsonify({"success": False, "error": "restricted", "restricted": True}), 403
     try:
         limit = int(request.args.get("limit", 20))
     except (TypeError, ValueError):
         limit = 20
-    items = sonic.similar_tracks(_music_db(), track_id, limit=limit)
+    allowed = _allowed_sonic_ids(db)
+    items = sonic.similar_tracks(db, track_id, limit=limit, allowed_ids=allowed)
     return jsonify({"success": True, "track_id": track_id, "similar": items})
 
 
@@ -105,7 +146,11 @@ def get_sonic_adventure():
         return jsonify({"success": False, "error": "Invalid track ids."}), 400
     if not start_id or not end_id:
         return jsonify({"success": False, "error": "from and to track ids are required."}), 400
-    path = sonic.sonic_adventure(_music_db(), start_id, end_id, steps=steps)
+    db = _music_db()
+    if not _track_visible(db, start_id) or not _track_visible(db, end_id):
+        return jsonify({"success": False, "error": "restricted", "restricted": True}), 403
+    allowed = _allowed_sonic_ids(db)
+    path = sonic.sonic_adventure(db, start_id, end_id, steps=steps, allowed_ids=allowed)
     return jsonify({"success": True, "path": path})
 
 
