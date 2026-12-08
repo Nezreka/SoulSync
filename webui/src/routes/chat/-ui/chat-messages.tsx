@@ -113,14 +113,23 @@ const Line = memo(function Line({
       data-key={m._cid ?? msgKey(m)}
     >
       {m.reply?.u ? (
-        <button
-          type="button"
+        // a block like chat.js's (its stylesheet expects a div), still a
+        // keyboard-reachable button
+        <div
+          role="button"
+          tabIndex={0}
           className="chat-reply-ref"
           title="Jump to the message"
           onClick={() => h.onJumpReply(m.reply!.u, m.reply!.x ?? '')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              h.onJumpReply(m.reply!.u, m.reply!.x ?? '');
+            }
+          }}
         >
           ↩ <b>{m.reply.u}</b> <span>{m.reply.x ?? ''}</span>
-        </button>
+        </div>
       ) : null}
       {m._editOrphan ? (
         <span
@@ -376,13 +385,24 @@ export function ChatMessages(p: ChatMessagesProps) {
       prev.current.height = el.scrollHeight;
     });
     ro.observe(inner);
+    // the column itself shrinks too (a composer growing to two lines, the
+    // phone keyboard): stay pinned through that as well
+    ro.observe(el);
     return () => ro.disconnect();
   }, []);
 
+  const lastTop = useRef(0);
   const onScroll = () => {
     const el = host.current;
     if (!el) return;
-    const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < BOTTOM_SLACK_PX;
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < BOTTOM_SLACK_PX;
+    // only the reader scrolling UP leaves the bottom. content growing under a
+    // pinned view (images, embeds, off-screen groups getting their real
+    // height) fires scroll events too, and must never unpin it
+    const movedUp = el.scrollTop < lastTop.current - 1;
+    lastTop.current = el.scrollTop;
+    const bottom = near || (atBottom.current && !movedUp);
+    if (bottom && !near) el.scrollTop = el.scrollHeight;
     if (bottom !== atBottom.current) {
       atBottom.current = bottom;
       p.onAtBottom(bottom);

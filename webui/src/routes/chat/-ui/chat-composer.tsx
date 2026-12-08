@@ -21,6 +21,8 @@ export interface ChatComposerProps {
   /** why sending is off, in words, when it is */
   disabledReason: string;
   placeholder: string;
+  /** what a send goes out as (plain text or SoulSync format), on hover */
+  sendHint?: string;
   users: readonly string[];
   selfName: string;
   replyTo: { u: string; x: string } | null;
@@ -225,8 +227,9 @@ export const ChatComposer = forwardRef<
             className="chat-input chat-input--area chat-input--bare"
             maxLength={1000}
             rows={1}
-            placeholder={p.canSend ? p.placeholder : p.disabledReason}
+            placeholder={p.canSend ? `${p.placeholder}…` : p.disabledReason}
             aria-label={p.placeholder}
+            title={p.sendHint}
             disabled={!p.canSend}
             value={value}
             autoComplete="off"

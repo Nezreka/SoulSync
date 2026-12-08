@@ -46,8 +46,17 @@
   padding: 10px 0;
 }
 
+/* .chat-scroll is a flex column: without flex-shrink 0 this wrapper is
+   squeezed to the column's height and the messages overflow it, so its size
+   never changes and the list can't tell it grew (it stopped pinning to the
+   newest message, measured 28px short on a phone). */
 .page :global(.chat-scroll-inner) {
   min-height: 100%;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  /* the spacing chat-overhaul.css gives the column's own children */
+  gap: 2px;
 }
 
 .page :global(.chat-react-pick) {

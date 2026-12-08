@@ -153,8 +153,10 @@ export function ChatView(props: { options?: UseChatOptions }) {
         );
         if (!el) return;
         el.scrollIntoView({ block: 'center', behavior: 'smooth' });
-        el.classList.add('chat-line--flash');
-        setTimeout(() => el.classList.remove('chat-line--flash'), 1600);
+        el.classList.remove('chat-line--highlighted');
+        void el.offsetWidth; // restart the flash on a second click
+        el.classList.add('chat-line--highlighted');
+        setTimeout(() => el.classList.remove('chat-line--highlighted'), 1800);
       },
     }),
     [actions],
@@ -165,6 +167,7 @@ export function ChatView(props: { options?: UseChatOptions }) {
     [isRoom, state.canSend, selfName, channelled, state.thread],
   );
 
+  // what a send goes out as, said where you type (the head button flips it)
   const plain = plainMode({
     isRoom,
     ssOnly,
@@ -173,19 +176,15 @@ export function ChatView(props: { options?: UseChatOptions }) {
     thread: state.thread?.id ?? null,
   });
   const placeholder = !state.view
-    ? 'Message…'
+    ? 'Message'
     : state.view.kind === 'pm'
       ? `Message ${state.view.user}`
       : state.thread
         ? `Reply in ${state.thread.name || 'thread'}`
-        : channelled
-          ? `Message #${state.channel}${plain ? ' (plain text, every Soulseek client can read it)' : ''}`
-          : `Message ${room}`;
+        : `Message #${channelled ? state.channel : room}`;
   const disabledReason = state.problem
-    ? 'Chat is offline right now'
-    : state.status && !state.status.can_send
-      ? 'Sending is admin-only on this server'
-      : 'You can read here but not send';
+    ? state.problem
+    : 'Read-only, chat sending is admin-only on this server';
 
   const rooms = state.rooms.length
     ? state.rooms
@@ -551,6 +550,13 @@ export function ChatView(props: { options?: UseChatOptions }) {
             canSend={state.canSend && !state.search && state.joined !== false}
             disabledReason={disabledReason}
             placeholder={placeholder}
+            sendHint={
+              !isRoom
+                ? undefined
+                : plain
+                  ? 'Sends as plain text, so every Soulseek client can read it'
+                  : 'Sends in SoulSync format'
+            }
             users={state.users}
             selfName={selfName}
             replyTo={state.replyTo}
