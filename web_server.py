@@ -10157,12 +10157,13 @@ def get_library_album_tracks(album_id):
         } for t in tracks if t.file_path]
         # hardening #1: an album the profile's rules hide isn't there, and its
         # hidden songs aren't listed
-        from core.profile_visibility import can_see_item, current_rules, filter_rows
-        if current_rules().is_music_restricted:
+        from core.profile_visibility import current_rules, explicit_hidden
+        if current_rules().hide_explicit:
             with contextlib.closing(get_database()._get_connection()) as conn:
-                if not can_see_item("album", album_id, music_conn=conn):
-                    return jsonify({"success": False, "error": "Album not found", "tracks": []}), 404
-                rows = filter_rows("track", rows, id_key="id", music_conn=conn)
+                if explicit_hidden("album", [album_id], music_conn=conn):
+                    return jsonify({"success": False, "error": "restricted", "restricted": True, "tracks": []}), 403
+                gone = explicit_hidden("track", [r['id'] for r in rows], music_conn=conn)
+                rows = [r for r in rows if r['id'] not in gone]
         return jsonify({"success": True, "tracks": rows})
 
     except Exception as e:
@@ -10576,15 +10577,21 @@ def get_artist_enhanced_detail(artist_id):
             return jsonify(result), 404
         # hardening #1: an artist the profile's rules hide isn't there; a shown
         # one lists only the albums and songs the profile may see
-        from core.profile_visibility import can_see_item, current_rules, filter_rows
-        if current_rules().is_music_restricted:
+        from core.profile_visibility import current_rules, explicit_hidden
+        if current_rules().hide_explicit:
             with contextlib.closing(database._get_connection()) as conn:
-                if not can_see_item("artist", artist_id, music_conn=conn):
-                    return jsonify({"success": False, "error": "Artist not found"}), 404
-                albums = filter_rows("album", result.get('albums') or [], id_key="id", music_conn=conn)
+                artist_row_id = (result.get('artist') or {}).get('id', artist_id)
+                if explicit_hidden("artist", [artist_row_id], music_conn=conn):
+                    return jsonify({"success": False, "error": "restricted", "restricted": True}), 403
+                albums = result.get('albums') or []
+                gone_albums = explicit_hidden("album", [a.get('id') for a in albums], music_conn=conn)
+                albums = [a for a in albums if a.get('id') not in gone_albums]
+                track_ids = [t.get('id') for a in albums for t in (a.get('tracks') or [])
+                             if isinstance(a.get('tracks'), list)]
+                gone_tracks = explicit_hidden("track", track_ids, music_conn=conn)
                 for album in albums:
                     if isinstance(album.get('tracks'), list):
-                        album['tracks'] = filter_rows("track", album['tracks'], id_key="id", music_conn=conn)
+                        album['tracks'] = [t for t in album['tracks'] if t.get('id') not in gone_tracks]
                 result['albums'] = albums
 
         # Fix image URLs for artist and all albums (resolve Plex/Jellyfin relative paths)

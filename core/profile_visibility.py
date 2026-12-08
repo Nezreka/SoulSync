@@ -375,6 +375,35 @@ def can_see_item(
     )
 
 
+_LIB2_TABLES = {"artist": "lib2_artists", "album": "lib2_albums", "track": "lib2_tracks"}
+
+
+def explicit_hidden(kind: str, ids: Iterable[Any], *, music_conn: Any,
+                    rules: Optional[ProfileRules] = None) -> Set[int]:
+    """hardening #1: the ids among ``ids`` that the profile's explicit rule
+    hides, for routes that name rows by id. only rows that are really there
+    (a missing id or a source id like an MBID is the route's own not found),
+    and only the explicit rule: the library scope has its own checks, and a
+    member may open catalogue rows it doesn't own"""
+    import dataclasses
+    rules = rules or current_rules()
+    table = _LIB2_TABLES.get(kind)
+    if not rules.hide_explicit or table is None:
+        return set()
+    wanted = _as_ints(ids)
+    existing: Set[int] = set()
+    for i in range(0, len(wanted), 900):
+        chunk = wanted[i:i + 900]
+        marks = ",".join("?" * len(chunk))
+        existing.update(int(r[0]) for r in music_conn.execute(
+            f"SELECT id FROM {table} WHERE id IN ({marks})", chunk).fetchall())
+    if not existing:
+        return set()
+    keep = visible_ids(kind, sorted(existing), rules=dataclasses.replace(rules, music_scope=None),
+                       music_conn=music_conn)
+    return existing - set(keep)
+
+
 def filter_ids(
     kind: str,
     ids: Iterable[Any],

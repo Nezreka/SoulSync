@@ -420,9 +420,28 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             return None
         with closing(_conn()) as conn:
             hidden = _hidden_from_caller(conn, entity, int(entity_id))
+            restricted = False
+            if hidden:
+                try:
+                    restricted = _rules_hide(conn, entity, int(entity_id))
+                except Exception:  # noqa: BLE001
+                    restricted = False
+        if restricted:
+            # the kids guard's own answer (api/content_guard._restricted), so
+            # the apps show "not on this profile", not a missing page
+            return jsonify({"success": False, "error": "restricted", "restricted": True}), 403
         if hidden:
             return _fail(f"{entity.capitalize()} not found", 404)
         return None
+
+    def _rules_hide(conn, entity: str, entity_id: int) -> bool:
+        """hardening #1: does the profile's explicit rule hide this row? on
+        every route that names the row (its page, versions, files alike).
+        only the explicit rule: the library scope is entity_visible's, and a
+        member may open catalogue rows it doesn't own. a row that isn't there
+        isn't hidden: the route answers not found itself"""
+        from core.profile_visibility import explicit_hidden
+        return bool(explicit_hidden(entity, [entity_id], music_conn=conn))
 
     def _hidden_from_caller(conn, entity: str, entity_id: int) -> bool:
         """Is this row outside every library the caller may look at? (E-06)
@@ -437,18 +456,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             from core.library2.sql_util import entity_visible
             if not entity_visible(conn, entity, entity_id):
                 return True
-            # hardening #1: what the profile's rules hide (explicit on a kids
-            # profile) doesn't exist for it either, on every route that names
-            # the row -- its page, its versions, its files alike
-            # only the explicit rule here: the library scope is entity_visible's
-            # above, and a member may open catalogue rows it doesn't own
-            from core.profile_visibility import can_see_item, current_rules
-            rules = current_rules()
-            if not rules.hide_explicit:
-                return False
-            import dataclasses
-            return not can_see_item(entity, entity_id, music_conn=conn,
-                                    rules=dataclasses.replace(rules, music_scope=None))
+            return _rules_hide(conn, entity, entity_id)
         except Exception as exc:  # noqa: BLE001
             # third #1062 review G03-7: fail closed. answering "visible" opened
             # every own library's pages to every profile on any bug here
