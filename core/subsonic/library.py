@@ -206,6 +206,10 @@ class Snapshot:
     by_id_order: List[Album] = field(default_factory=list)
     cumulative: List[int] = field(default_factory=list)   # songs before each album in by_id_order
     lock: threading.Lock = field(default_factory=threading.Lock)
+    # artists credited on songs of these albums who aren't an album's own
+    # artist (a guest, a collab partner): id -> {name, sort_name, albums,
+    # folded}. worked out the first time something asks (#2512)
+    guests: Optional[Dict[int, Dict[str, Any]]] = None
 
     def ordered(self, how: str) -> List[Album]:
         with self.lock:
@@ -594,13 +598,67 @@ class Library:
         return [a.id for a in sorted((a for a in snap.albums if a.id in found),
                                      key=lambda a: (a.year or 0, sort_key(a.title)))]
 
+    def guest_artists(self) -> Dict[int, Dict[str, Any]]:
+        """artists credited on songs this profile can see who aren't the main
+        artist of any of those albums (a guest, a collab partner), the way
+        jellyfin lists them (#2512). one pass over the song credits per
+        library snapshot, kept on the snapshot."""
+        snap = self.snap()
+        if snap.guests is not None:
+            return snap.guests
+        from core.library2.song_search import fold
+        album_ids = json.dumps([a.id for a in snap.albums])
+        pairs = self.conn.execute(
+            """SELECT COALESCE(ar.canonical_artist_id, ar.id) AS aid, t.album_id
+                 FROM lib2_tracks t
+                 JOIN lib2_track_artists ta ON ta.track_id = t.id
+                 JOIN lib2_artists ar ON ar.id = ta.artist_id
+                WHERE t.album_id IN (SELECT value FROM json_each(?))
+                GROUP BY aid, t.album_id""", (album_ids,)).fetchall()
+        counts: Dict[int, int] = {}
+        for aid, _album in pairs:
+            if aid is not None and int(aid) not in snap.artists:
+                counts[int(aid)] = counts.get(int(aid), 0) + 1
+        guests: Dict[int, Dict[str, Any]] = {}
+        if counts:
+            for r in self.conn.execute(
+                    "SELECT id, name, sort_name FROM lib2_artists WHERE id IN (SELECT value FROM json_each(?))",
+                    (json.dumps(sorted(counts)),)):
+                name = r[1] or ""
+                if name.strip():
+                    guests[int(r[0])] = {"name": name, "sort_name": r[2], "albums": counts[int(r[0])],
+                                         "folded": fold(name)}
+        with snap.lock:
+            if snap.guests is None:
+                snap.guests = guests
+        return snap.guests
+
+    def is_artist(self, artist_id: int) -> bool:
+        """an album's own artist, or one credited only on songs (#2512)"""
+        return int(artist_id) in self.snap().artists or int(artist_id) in self.guest_artists()
+
+    def artist_page_album_ids(self, artist_id: int) -> List[int]:
+        """getArtist's albums: the artist's own first, then the albums they're
+        credited on under another album artist, so a collab never leaves their
+        page once they have an album of their own (#2512)"""
+        own = self.artist_album_ids(artist_id)
+        if int(artist_id) not in self.snap().artists:
+            return own                  # a guest: artist_album_ids is already appears-on
+        seen = set(own)
+        return own + [a for a in self.appears_on(artist_id) if a not in seen]
+
     def artist_id3(self, artist_id: int, info: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         snap = self.snap()
-        meta = snap.artists.get(int(artist_id)) or {}
-        name = (info or {}).get("name") or meta.get("name") or ""
         own = int(artist_id) in snap.artists
+        guest = None if own else (snap.guests or {}).get(int(artist_id))
+        meta = snap.artists.get(int(artist_id)) or guest or {}
+        name = (info or {}).get("name") or meta.get("name") or ""
+        if own or guest:
+            album_count = int(meta.get("albums") or 0)
+        else:
+            album_count = len(self.appears_on(artist_id))
         return {"id": sid(ARTIST, artist_id), "name": name, "coverArt": sid(ARTIST, artist_id),
-                "albumCount": int(meta.get("albums") or 0) if own else len(self.appears_on(artist_id)), "starred": self.starred.get((ARTIST, int(artist_id))),
+                "albumCount": album_count, "starred": self.starred.get((ARTIST, int(artist_id))),
                 "userRating": self.ratings.get((ARTIST, int(artist_id))),
                 "musicBrainzId": (info or {}).get("musicbrainz_id") or None,
                 "sortName": sort_key(meta.get("sort_name") or name),
@@ -610,7 +668,8 @@ class Library:
         """[{name: letter, artist: [ArtistID3]}] for getArtists."""
         snap = self.snap()
         groups: Dict[str, List[Tuple[str, int, Dict[str, Any]]]] = {}
-        for aid, meta in snap.artists.items():
+        # album artists and the artists credited only on songs (#2512)
+        for aid, meta in list(snap.artists.items()) + list(self.guest_artists().items()):
             name = meta.get("name") or ""
             key = sort_key(meta.get("sort_name") or name)
             groups.setdefault(index_letter(meta.get("sort_name") or name), []).append((key, aid, meta))
@@ -748,18 +807,21 @@ class Library:
         """(artist ids, album ids, track ids). an empty query is the whole
         library, paged, the way apps sync it."""
         snap = self.snap()
+        # album artists and the artists credited only on songs (#2512)
+        everyone = {**self.guest_artists(), **snap.artists}
         q = (query or "").strip().strip('"').strip()
         if q in ("", "*"):
-            artists = sorted(snap.artists, key=lambda a: (sort_key(snap.artists[a].get("sort_name")
-                                                                    or snap.artists[a]["name"]), a))
+            artists = sorted(everyone, key=lambda a: (sort_key(everyone[a].get("sort_name")
+                                                               or everyone[a]["name"]), a))
             return (artists[artist_offset:artist_offset + artist_count],
                     [a.id for a in snap.by_id_order[album_offset:album_offset + album_count]],
                     self.all_songs_page(song_offset, song_count))
         from core.library2.song_search import fold
         fq = fold(q.rstrip("*"))
-        artists = [aid for aid, meta in snap.artists.items() if fq in meta["folded"]]
-        artists.sort(key=lambda a: (not snap.artists[a]["folded"].startswith(fq),
-                                    sort_key(snap.artists[a]["name"]), a))
+        artists = [aid for aid, meta in everyone.items() if fq in meta["folded"]]
+        # an album artist before a guest of the same name, then name order
+        artists.sort(key=lambda a: (not everyone[a]["folded"].startswith(fq), a not in snap.artists,
+                                    sort_key(everyone[a]["name"]), a))
         albums = [a for a in snap.albums if fq in a.ft or fq in a.fa]
         albums.sort(key=lambda a: (fq not in a.ft, not a.ft.startswith(fq), sort_key(a.title), a.id))
         songs = self.search_songs(fq, song_count, song_offset) if song_count > 0 else []

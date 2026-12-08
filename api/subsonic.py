@@ -395,9 +395,12 @@ def get_indexes(ctx):
 def get_artist(ctx):
     _, aid = L.parse_id(_required("id"), L.ARTIST)
     info = ctx.lib.artist_row(aid)
-    album_ids = ctx.lib.artist_album_ids(aid)
+    # their own albums, then the ones they're credited on (apps show those
+    # under "appears on"), so a collab stays on their page (#2512)
+    album_ids = ctx.lib.artist_page_album_ids(aid)
     artist = ctx.lib.artist_id3(aid, info)
     artist["album"] = ctx.lib.albums(album_ids)
+    artist["albumCount"] = len(artist["album"])
     return {"artist": artist}
 
 
@@ -914,6 +917,23 @@ def scrobble(ctx):
                 updated = OTF.record_play(ctx.db, tid, source="scrobble") or otf_row
                 if int(updated.get("play_count") or 0) >= 2:
                     _promote_otf(ctx, updated, "Replayed on-the-fly track in music app")
+                # the listen itself, like an owned song's: listening history,
+                # stats and scrobbling (#2514). no library row yet, so no
+                # lib2_track_id; a finished listen only, never a stream start
+                record_play(ctx.db, ctx.profile_id, _otf_play_track(otf_row),
+                            played_at=_played_at(times[i] if i < len(times) else None),
+                            duration_ms=int(otf_row.get("duration_ms") or 0), eligible=True,
+                            flush=_hooks.get("flush_scrobbles"))
+            else:
+                # now playing for the scrobble accounts too. not getNowPlaying:
+                # that lists library songs by id
+                try:
+                    track = _otf_play_track(otf_row)
+                    now_playing(ctx.db, config_manager, ctx.profile_id, {
+                        "title": track["title"], "artist": track["artist"], "album": track["album"],
+                        "duration_seconds": int(otf_row.get("duration_ms") or 0) / 1000.0})
+                except Exception:  # noqa: BLE001 - a scrobble account being down isn't the app's problem
+                    logger.debug("now playing send failed", exc_info=True)
             continue
         if not may_play_track(ctx.conn, tid, scope=ctx.scope, hide_explicit=ctx.hide_explicit):
             raise R.not_found("Song")
@@ -935,6 +955,13 @@ def scrobble(ctx):
                     "duration_seconds": int(row.get("duration") or 0) / 1000.0})
             except Exception:  # noqa: BLE001 - a scrobble account being down isn't the app's problem
                 logger.debug("now playing send failed", exc_info=True)
+
+
+def _otf_play_track(otf_row: dict) -> dict:
+    """an unowned song as a listen: what history, stats and the scrobble
+    accounts read (#2514)"""
+    return {"title": otf_row.get("title") or "", "artist": otf_row.get("artist") or "",
+            "album": otf_row.get("album") or ""}
 
 
 @method("getNowPlaying")
@@ -1477,7 +1504,8 @@ def get_cover_art(ctx):
     elif kind == L.ALBUM:
         if n not in ctx.lib.snap().by_id:
             raise R.not_found("Cover art")
-    elif n not in ctx.lib.snap().artists:
+    elif not ctx.lib.is_artist(n):
+        # an artist credited only on songs has a picture too (#2512)
         raise R.not_found("Cover art")
     path = M.artwork_path(ctx.db, ctx.conn, config_manager, "album" if kind == L.ALBUM else "artist", n)
     if not path or not os.path.exists(path):
@@ -1590,7 +1618,7 @@ def _similar_artist_ids(ctx, info, count: int) -> List[int]:
 def _artist_info(ctx, id3: bool):
     from core.library2.artist_about import resolve_artist_about
     _, aid = L.parse_id(_required("id"), L.ARTIST)
-    if aid not in ctx.lib.snap().artists:
+    if not ctx.lib.is_artist(aid):          # a guest opens like getArtist does (#2512)
         raise R.not_found("Artist")
     info = ctx.lib.artist_row(aid)
     about = resolve_artist_about(_json(info.get("enrichment")))
@@ -1784,23 +1812,35 @@ def get_top_songs(ctx):
     count = _int("count", 50, 1, MAX_LIST)
     snap = ctx.lib.snap()
     by_id = _one("id", "")
+    guests = ctx.lib.guest_artists()
     if by_id:
         _, aid = L.parse_id(by_id, L.ARTIST)
-        if aid not in snap.artists:
+        if aid not in snap.artists and aid not in guests:
             raise R.not_found("Artist")
-        name = snap.artists[aid].get("name") or ""
+        name = (snap.artists.get(aid) or guests.get(aid) or {}).get("name") or ""
     else:
         name = _required("artist")
-        aid = next((a for a, meta in snap.artists.items() if fold(meta.get("name") or "") == fold(name)), None)
+        # an album artist first, then one credited only on songs (#2512)
+        aid = next((a for a, meta in list(snap.artists.items()) + list(guests.items())
+                    if fold(meta.get("name") or "") == fold(name)), None)
     if aid is None:
         return {"topSongs": {}}
-    album_ids = ctx.lib.artist_album_ids(aid)
+    # the artist's own albums, plus the songs credited to them on anyone
+    # else's (a guest has only those): never a whole collab album (#2512)
+    own_albums = ctx.lib.artist_album_ids(aid) if aid in snap.artists else []
+    visible = [a.id for a in snap.albums]
     owner = listening_owner(ctx.db, ctx.profile_id)
     rows = ctx.conn.execute(
         "SELECT t.id, t.title, (SELECT COUNT(*) FROM listening_history lh WHERE lh.lib2_track_id = t.id "
         f"AND {stats_owner_clause(owner, 'lh')}) AS mine "
-        "FROM lib2_tracks t WHERE t.album_id IN (SELECT value FROM json_each(?)) "
-        "ORDER BY COALESCE(t.play_count, 0) DESC, t.id", (json.dumps(album_ids),)).fetchall()
+        "FROM lib2_tracks t WHERE t.id IN ("
+        " SELECT o.id FROM lib2_tracks o WHERE o.album_id IN (SELECT value FROM json_each(?))"
+        " UNION SELECT ta.track_id FROM lib2_track_artists ta JOIN lib2_tracks c ON c.id = ta.track_id"
+        "  WHERE ta.artist_id IN (SELECT value FROM json_each(?))"
+        "    AND c.album_id IN (SELECT value FROM json_each(?))) "
+        "ORDER BY COALESCE(t.play_count, 0) DESC, t.id",
+        (json.dumps(own_albums), json.dumps(ctx.lib.artist_alias_ids(aid)),
+         json.dumps(visible))).fetchall()
     by_title: Dict[str, int] = {}
     local = []
     played = []
