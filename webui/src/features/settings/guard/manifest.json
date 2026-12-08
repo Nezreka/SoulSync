@@ -6304,6 +6304,23 @@
       "asked": false,
       "shows": ["metadata_enhancement.tags.feat_in_title"]
     },
+    "#preferred-script": {
+      "sel": "#preferred-script",
+      "kind": "select",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "original",
+      "to": "english",
+      "saves": {
+        "settings": {
+          "metadata_enhancement": {
+            "preferred_script": "english"
+          }
+        }
+      },
+      "asked": "english",
+      "shows": ["metadata_enhancement.preferred_script"]
+    },
     "#embed-spotify": {
       "sel": "#embed-spotify",
       "kind": "checkbox",
@@ -7759,6 +7776,19 @@
       "asked": "6",
       "shows": ["genre_whitelist.max_genres"]
     },
+    "[data-stg-new=\"library\"] #stg-view-library-tags #stg-library-tags-music input[type=\"checkbox\"] |106": {
+      "sel": "[data-stg-new=\"library\"] #stg-view-library-tags #stg-library-tags-music input[type=\"checkbox\"]",
+      "nth": 106,
+      "weak": "position",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": true,
+      "to": false,
+      "saves": null,
+      "asked": false,
+      "noSave": "Managed library preset: these pick which recommended settings the preset applies, and are only read when Apply is pressed (which saves each picked setting)"
+    },
     "#audiobook-embed-metadata": {
       "sel": "#audiobook-embed-metadata",
       "kind": "checkbox",
@@ -8597,9 +8627,6 @@
       "to": "0.65",
       "saves": {
         "settings": {
-          "library": {
-            "music_paths": ["guard-probe"]
-          },
           "discover": {
             "adventurousness": 0.65
           }
@@ -15959,7 +15986,7 @@
     "#post-processing-options \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "post-processing-options",
-      "count": 12,
+      "count": 13,
       "sides": ["music", "video"],
       "scenario": "music"
     },
@@ -16225,6 +16252,27 @@
     "#genre-whitelist-chips \"Remove shoegaze\"": {
       "label": "Remove shoegaze",
       "anchor": "genre-whitelist-chips",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-library-tags-music \"Preview Make it perfect\"": {
+      "label": "Preview Make it perfect",
+      "anchor": "stg-library-tags-music",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-library-tags-music \"Refresh\"": {
+      "label": "Refresh",
+      "anchor": "stg-library-tags-music",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-library-tags-music \"Re-apply Managed library preset\"": {
+      "label": "Re-apply Managed library preset",
+      "anchor": "stg-library-tags-music",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
