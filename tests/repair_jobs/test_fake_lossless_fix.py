@@ -189,28 +189,26 @@ def test_an_uncatalogued_file_is_only_removed_when_asked(tmp_path: Path):
     assert [e["source"] for e in list_entries(str(transfer))["entries"]] == ["fake_lossless"]
 
 
-def test_the_detector_reads_the_volumedetect_report(monkeypatch):
-    """review 5 R5-I-6: volumedetect logs at info level. run with '-v quiet'
-    its report never reached stderr, so no file could ever be flagged. the
-    fake ffmpeg here behaves like the real one: quiet means silent."""
+def test_the_detector_asks_the_imports_own_check(monkeypatch):
+    """#2482: the job had its own test (the first 30 s through one gentle
+    filter at 0.35 of the sample rate), which flagged quiet intros and could
+    never flag a 48 kHz+ file. it files the import check's verdict now"""
     import json
     import subprocess
     from types import SimpleNamespace
     import core.repair_jobs.fake_lossless_detector as fld
 
     def run(cmd, **_kw):
-        if cmd[0] == 'ffprobe':
-            return SimpleNamespace(returncode=0, stderr='', stdout=json.dumps(
-                {'streams': [{'sample_rate': '44100', 'bits_per_raw_sample': '16'}]}))
-        level = cmd[cmd.index('-v') + 1]
-        report = ('[Parsed_volumedetect_1 @ 0x1] n_samples: 2646000\n'
-                  '[Parsed_volumedetect_1 @ 0x1] mean_volume: -79.5 dB\n'
-                  '[Parsed_volumedetect_1 @ 0x1] max_volume: -60.1 dB\n')
-        return SimpleNamespace(returncode=0, stdout='',
-                               stderr=report if level in ('info', 'verbose', 'debug') else '')
+        assert cmd[0] == 'ffprobe', "the measuring is the import check's"
+        return SimpleNamespace(returncode=0, stderr='', stdout=json.dumps(
+            {'streams': [{'sample_rate': '96000', 'bits_per_raw_sample': '24'}]}))
     monkeypatch.setattr(subprocess, 'run', run)
+    asked = []
+    monkeypatch.setattr('core.imports.lossless_check.detect_lossy_transcode',
+                        lambda path: asked.append(path) or 'lossless file made from a lossy source')
 
-    analysis = fld._analyze_file('/music/lowpassed.flac')
+    analysis = fld._analyze_file('/music/fake96.flac')
 
-    assert analysis['detected_cutoff_khz'] == 44100 * 0.35 / 1000
-    assert analysis['detected_cutoff_khz'] < fld.FakeLosslessDetectorJob.default_settings['spectral_cutoff_khz']
+    assert asked == ['/music/fake96.flac']
+    assert analysis['lossy_reason'] == 'lossless file made from a lossy source'
+    assert analysis['sample_rate'] == 96000 and 'detected_cutoff_khz' not in analysis
