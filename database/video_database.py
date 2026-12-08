@@ -13142,6 +13142,23 @@ class VideoDatabase:
         finally:
             conn.close()
 
+    def _inherited_quality_id(self, kind: str, req: dict):
+        """the quality profile a request without one of its own is searched
+        with (#2467): the title's, else its video library's default. None
+        leaves the kind's default"""
+        title_kind = "movie" if kind == "movie" else "show"
+        try:
+            tmdb_id = int(req.get("tmdb_id") or 0) or None
+            own = self.quality_profile_id_for(title_kind, tmdb_id=tmdb_id)
+            if own:
+                return own
+            from core.video.libraries import default_profile_for
+            return default_profile_for(self, title_kind, tmdb_id=tmdb_id,
+                                       explicit_id=req.get("target_library_id"), title=req.get("title"))
+        except Exception:  # noqa: BLE001 - the kind's default, as before
+            logger.debug("inherited quality profile lookup failed", exc_info=True)
+            return None
+
     def quality_profile_id_for(self, kind: str, *, tmdb_id=None, library_id=None):
         """The per-title quality-profile id for a movie/show (P2), or None for
         the Default. Library row wins; a wishlist row's assignment covers
@@ -14400,11 +14417,14 @@ class VideoDatabase:
         # 1. Quality profiles map + kind defaults
         qp_by_id: dict[int, dict] = {}
         try:
-            for qp in self.list_named_quality_profiles() or []:
+            # named_quality_profiles: the call named a method that never
+            # existed, the error was swallowed, and every request said
+            # Default, its own profile included (#2467)
+            for qp in self.named_quality_profiles() or []:
                 if qp.get("id") is not None:
                     qp_by_id[int(qp["id"])] = qp
         except Exception as exc:  # noqa: BLE001
-            logger.debug("video requests: list_named_quality_profiles failed: %s", exc)
+            logger.debug("video requests: named_quality_profiles failed: %s", exc)
 
         kind_default_qp: dict[str, dict | None] = {}
         try:
@@ -14555,7 +14575,12 @@ class VideoDatabase:
             elif kind == "youtube":
                 r["quality_profile_name"] = None
             else:
-                def_qp = kind_default_qp.get("movie" if kind == "movie" else "show")
+                # #2467: no profile of its own, so the one it really gets: the
+                # title's, then its library's default, then the kind's
+                inherited = None
+                if not (r.get("available_at") or r.get("state") == "available"):
+                    inherited = qp_by_id.get(int(self._inherited_quality_id(kind, r) or 0))
+                def_qp = inherited or kind_default_qp.get("movie" if kind == "movie" else "show")
                 r["quality_profile_name"] = (def_qp.get("name") if def_qp else None) or "Default"
 
             # Target library

@@ -32,13 +32,15 @@ def _listed(client, tmdb=603):
     return next(r for r in rows if r["tmdb_id"] == tmdb)
 
 
-def test_a_fresh_approval_waits_for_its_first_search(env):  # noqa: F811
+def test_a_fresh_approval_waits_for_its_first_search(env, monkeypatch):  # noqa: F811
     client, db, *_ = env
+    monkeypatch.setattr("core.automation.handlers.video_process_wishlist.drain_next_run",
+                        lambda media: "2026-12-07 11:00:00")
     _ask(db)
     _approve(db)
     db.add_movie_to_wishlist(603, "The Matrix", profile_id=5)
-    assert _listed(client)["search"] == {"stage": "waiting", "searches": 0,
-                                         "last_search_at": None, "refusal": None}
+    assert _listed(client)["search"] == {"stage": "waiting", "searches": 0, "last_search_at": None,
+                                         "refusal": None, "next_search_at": "2026-12-07 11:00:00"}
 
 
 def test_searched_and_nothing_found_then_turned_down(env):  # noqa: F811
@@ -127,3 +129,37 @@ def test_search_now_is_for_deciders_and_approved_titles(env, monkeypatch):  # no
     _approve(db)
     as_member()
     assert client.post(f"/api/video/requests/{rid}/search").status_code == 403
+
+
+def test_next_search_is_the_later_of_the_drain_and_the_backoff():
+    from core.requests.video_progress import next_search_at
+
+    # the first few searches wait for nothing but the drain's next run
+    assert next_search_at(1, "2026-12-07 10:00:00", "2026-12-07 11:00:00") == "2026-12-07 11:00:00"
+    # five fruitless searches wait 4 hours from the last one, past the drain's run
+    assert next_search_at(5, "2026-12-07 10:00:00", "2026-12-07 11:00:00") == "2026-12-07 14:00:00"
+    # a backoff already over: the drain's run
+    assert next_search_at(5, "2026-12-06 10:00:00", "2026-12-07 11:00:00") == "2026-12-07 11:00:00"
+    # the wishlist automation off: nothing will search it on its own
+    assert next_search_at(1, "2026-12-07 10:00:00", None) is None
+    assert next_search_at(0, None, "2026-12-07 11:00:00") == "2026-12-07 11:00:00"
+
+
+def test_only_a_row_still_being_looked_for_gets_a_next_search(monkeypatch):
+    from core.requests import video_progress as vp
+
+    monkeypatch.setattr("core.automation.handlers.video_process_wishlist.drain_next_run",
+                        lambda media: "2026-12-07 11:00:00")
+
+    class Db:
+        def get_active_video_downloads(self):
+            return []
+
+        def request_search_state(self, kind, tmdb_id, **kw):
+            return {"wanted": 1, "unreleased": 1 if tmdb_id == 2 else 0, "searches": 1,
+                    "last_search_at": "2026-12-07 10:00:00"}
+
+    rows = [{"status": "approved", "state": "on_the_way", "kind": "movie", "tmdb_id": t} for t in (1, 2)]
+    vp.annotate(Db(), rows)
+    assert rows[0]["search"]["next_search_at"] == "2026-12-07 11:00:00"
+    assert rows[1]["search"]["stage"] == "not_released" and rows[1]["search"]["next_search_at"] is None

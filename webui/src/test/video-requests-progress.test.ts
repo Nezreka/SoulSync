@@ -37,6 +37,7 @@ function helpers(): Helpers {
     'searchLine',
     'parseServerTime',
     'relativeTime',
+    'untilTime',
     'progressPct',
     'canSearchAgain',
     'qualityName',
@@ -155,6 +156,25 @@ describe('#2467: what an approved request is doing', () => {
     );
     expect(h.searchLine(onWay({ stage: 'downloading', searches: 2 }))).toBe('');
     expect(h.searchLine(approved('movie', 'on_the_way', {}))).toBe('');
+  });
+
+  it('says when the next search is, while the wishlist automation is on', () => {
+    expect(
+      h.searchLine(
+        onWay({
+          stage: 'not_found',
+          searches: 5,
+          last_search_at: '2026-12-07 10:00:00',
+          next_search_at: '2026-12-07 15:00:00',
+        }),
+        now,
+      ),
+    ).toBe('Searched 5 times, nothing found yet · last 2 hours ago · next search in 3 hours');
+    expect(
+      h.searchLine(onWay({ stage: 'waiting', next_search_at: '2026-12-07 12:20:00' }), now),
+    ).toBe('First search in 20 min');
+    // the automation off: no promise of a search
+    expect(h.searchLine(onWay({ stage: 'waiting' }), now)).toBe('');
   });
 });
 

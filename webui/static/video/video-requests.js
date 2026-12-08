@@ -393,7 +393,7 @@
     }
 
     // #2467: what an approved request is doing right now, from the backend's
-    // r.search {stage, searches, last_search_at, refusal}
+    // r.search {stage, searches, last_search_at, refusal, next_search_at}
     function stageWord(r) {
         var st = r && r.search && r.search.stage;
         if (st === 'importing') return 'Importing';
@@ -404,12 +404,15 @@
         return '';
     }
 
-    // the line under the status: how often it was searched, when, and why the
-    // best release found was turned down. '' when there is nothing to add
+    // the line under the status: how often it was searched, when, why the
+    // best release found was turned down, and when the next search is. ''
+    // when there is nothing to add
     function searchLine(r, now) {
         var s = r && r.search;
         if (!s || !s.stage) return '';
         if (s.stage === 'not_released') return 'It gets searched for once it’s released';
+        var next = untilTime(s.next_search_at, now);
+        if (s.stage === 'waiting') return next ? 'First search ' + next : '';
         if (s.stage !== 'not_found' && s.stage !== 'refused' && s.stage !== 'gave_up') return '';
         var n = Number(s.searches) || 0;
         var parts = [];
@@ -417,6 +420,7 @@
         var when = relativeTime(s.last_search_at, now);
         if (when) parts.push('last ' + when);
         if (s.refusal) parts.push('turned down: ' + s.refusal);
+        if (next) parts.push('next search ' + next);
         return parts.join(' · ');
     }
 
@@ -508,6 +512,20 @@
         if (months < 12) return months + ' month' + (months === 1 ? '' : 's') + ' ago';
         var years = Math.round(months / 12);
         return years + ' year' + (years === 1 ? '' : 's') + ' ago';
+    }
+
+    // a time still to come, the way relativeTime says one gone: 'in 3 hours'
+    function untilTime(value, now) {
+        var ms = parseServerTime(value);
+        if (ms === null) return '';
+        var secs = Math.round((ms - (now || Date.now())) / 1000);
+        if (secs < 60) return 'any minute now';
+        var mins = Math.round(secs / 60);
+        if (mins < 60) return 'in ' + mins + ' min';
+        var hours = Math.round(mins / 60);
+        if (hours < 24) return 'in ' + hours + ' hour' + (hours === 1 ? '' : 's');
+        var days = Math.round(hours / 24);
+        return 'in ' + days + ' day' + (days === 1 ? '' : 's');
     }
 
     function exactTime(value) {

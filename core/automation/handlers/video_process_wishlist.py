@@ -1362,18 +1362,30 @@ def stop_requested(gen: int) -> bool:
     return stop_generation() != gen
 
 
-def drain_settings(media_type: str) -> Optional[Dict[str, Any]]:
-    """this kind's wishlist automation settings, or None while it's off (or
-    missing). an approved request searches only while it's on (#2468); the
-    automation row lives in the music database, which core/video can't read"""
+def _drain_row(media_type: str) -> Dict[str, Any]:
+    """this kind's wishlist automation row while it's on, else {}. the row
+    lives in the music database, which core/video can't read"""
     action = 'video_process_movie_wishlist' if media_type == 'movie' else 'video_process_episode_wishlist'
     try:
         from database.music_database import get_database
         row = get_database().get_system_automation_by_action(action) or {}
     except Exception:   # noqa: BLE001 - can't tell, so nothing runs on its own
         logger.debug("drain settings lookup failed", exc_info=True)
-        return None
-    if not row or not row.get('enabled'):
+        return {}
+    return row if row and row.get('enabled') else {}
+
+
+def drain_next_run(media_type: str) -> Optional[str]:
+    """when this kind's wishlist automation runs next (naive utc, as stored),
+    or None while it's off: the Requests page's "next search" (#2467)"""
+    return _drain_row(media_type).get('next_run') or None
+
+
+def drain_settings(media_type: str) -> Optional[Dict[str, Any]]:
+    """this kind's wishlist automation settings, or None while it's off (or
+    missing). an approved request searches only while it's on (#2468)"""
+    row = _drain_row(media_type)
+    if not row:
         return None
     try:
         cfg = json.loads(row.get('action_config') or '{}')

@@ -218,3 +218,29 @@ def test_music_quality_label_reads_active_default_profile():
             return [{"id": 1, "name": "FLAC 24-bit Lossless", "is_default": 1}]
 
     assert _music_quality_label(_FakeDb()) == "FLAC 24-bit Lossless"
+
+
+def test_2467_a_request_without_a_profile_names_the_one_it_inherits(vdb):
+    """no profile on the request: the card named the kind's default, though
+    the title's own pick is what it's searched with"""
+    pid = vdb.upsert_named_quality_profile(None, "4K Remux", "{}", None)
+    pid = pid if isinstance(pid, int) else vdb.named_quality_profiles()[-1]["id"]
+    vdb.add_video_request(profile_id=2, requester_name="Member", kind="movie",
+                          tmdb_id=603, title="The Matrix", year=1999)
+    rows = vdb.list_video_requests()
+    vdb.annotate_request_enrichment(rows, profiles_by_id={})
+    before = rows[0]["quality_profile_name"]
+    assert before != "4K Remux"
+    vdb.set_title_profile_choice("movie", 603, pid)
+    rows = vdb.list_video_requests()
+    vdb.annotate_request_enrichment(rows, profiles_by_id={})
+    assert rows[0]["quality_profile_name"] == "4K Remux"
+
+
+def test_2467_a_request_with_its_own_profile_names_it(vdb):
+    pid = vdb.upsert_named_quality_profile(None, "1080p WEB", "{}", None)
+    vdb.add_video_request(profile_id=2, requester_name="Member", kind="movie",
+                          tmdb_id=604, title="The Matrix Reloaded", year=2003, quality_profile_id=pid)
+    rows = vdb.list_video_requests()
+    vdb.annotate_request_enrichment(rows, profiles_by_id={})
+    assert rows[0]["quality_profile_name"] == "1080p WEB"
