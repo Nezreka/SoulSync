@@ -19,6 +19,28 @@ from core.runtime_state import (
 # Fixtures + fakes
 # ---------------------------------------------------------------------------
 
+def _claimed(root):
+    """names of the files a staging match handed to the import: each copy in
+    its own folder under the library's hidden staging folder, none loose in
+    the library root (storm: navidrome kept ghosts of root copies)"""
+    from pathlib import Path
+    root = Path(root)
+    assert not [p.name for p in root.glob('*') if p.is_file() and not p.name.startswith('.')
+                and p.name.endswith(('.flac', '.mp3', '.m4a', '.ogg', '.opus', '.wav'))
+                and p.name not in _ROOT_BEFORE.get(str(root), ())], 'loose in the library root'
+    return sorted(p.name for p in (root / '.soulsync_atomic_staging' / '.release-copies').glob('*/*'))
+
+
+def _claimed_path(root, name):
+    from pathlib import Path
+    hits = list((Path(root) / '.soulsync_atomic_staging' / '.release-copies').glob(f'*/{name}'))
+    assert len(hits) == 1, hits
+    return hits[0]
+
+
+_ROOT_BEFORE = {}
+
+
 @pytest.fixture(autouse=True)
 def reset_state():
     download_tasks.clear()
@@ -153,12 +175,12 @@ def test_exact_match_copies_to_transfer_and_marks_post_processing(tmp_path):
 
     assert result is True
     # File copied
-    assert (transfer_dir / 'Hello.flac').exists()
+    assert _claimed(transfer_dir) == ['Hello.flac']
     # held for the pipeline: the folder watcher leaves it alone until
     # post-processing lets go (core/imports/in_flight.py)
     from core.imports import in_flight
-    assert in_flight.is_held(str(transfer_dir / 'Hello.flac'))
-    in_flight.release(str(transfer_dir / 'Hello.flac'))
+    assert in_flight.is_held(str(_claimed_path(transfer_dir, 'Hello.flac')))
+    in_flight.release(str(_claimed_path(transfer_dir, 'Hello.flac')))
     # Task transitioned to post_processing
     assert download_tasks['t4']['status'] == 'post_processing'
     assert download_tasks['t4']['username'] == 'staging'
@@ -196,7 +218,7 @@ def test_private_album_bundle_staging_source_is_removed_after_claim(tmp_path):
     result = ds.try_staging_match('t_private', 'b_private', _Track(), deps)
 
     assert result is True
-    assert (transfer_dir / 'Hello.flac').exists()
+    assert _claimed(transfer_dir) == ['Hello.flac']
     assert not src_file.exists()
     assert download_tasks['t_private']['username'] == 'torrent'
 
@@ -245,8 +267,10 @@ def test_existing_file_in_transfer_gets_staging_suffix(tmp_path):
     # Original file untouched
     assert (transfer_dir / 'Hello.flac').read_bytes() == b'old audio'
     # New file has _staging suffix
-    assert (transfer_dir / 'Hello_staging.flac').exists()
-    assert (transfer_dir / 'Hello_staging.flac').read_bytes() == b'new audio'
+    # the new copy waits in its own staging folder under its own name: no
+    # "_staging" twin beside the library's file
+    assert not (transfer_dir / 'Hello_staging.flac').exists()
+    assert _claimed_path(transfer_dir, 'Hello.flac').read_bytes() == b'new audio'
 
 
 # ---------------------------------------------------------------------------
@@ -743,4 +767,4 @@ def test_a_lidarr_bundle_is_claimed_into_the_lidarr_imports_folder(tmp_path, mon
     _seed_task('t_lidarr')
 
     assert ds.try_staging_match('t_lidarr', 'b_lidarr', _Track(), deps) is True
-    assert (tmp_path / lands_in / 'Hello.flac').exists()
+    assert _claimed(tmp_path / lands_in) == ['Hello.flac']

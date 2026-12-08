@@ -25,6 +25,28 @@ from tests.downloads.test_downloads_staging import (  # noqa: F401 - reset_state
 TITLE = 'Der mysteriöse neue Schüler'
 
 
+def _claimed(root):
+    """names of the files a staging match handed to the import: each copy in
+    its own folder under the library's hidden staging folder, none loose in
+    the library root (storm: navidrome kept ghosts of root copies)"""
+    from pathlib import Path
+    root = Path(root)
+    assert not [p.name for p in root.glob('*') if p.is_file() and not p.name.startswith('.')
+                and p.name.endswith(('.flac', '.mp3', '.m4a', '.ogg', '.opus', '.wav'))
+                and p.name not in _ROOT_BEFORE.get(str(root), ())], 'loose in the library root'
+    return sorted(p.name for p in (root / '.soulsync_atomic_staging' / '.release-copies').glob('*/*'))
+
+
+def _claimed_path(root, name):
+    from pathlib import Path
+    hits = list((Path(root) / '.soulsync_atomic_staging' / '.release-copies').glob(f'*/{name}'))
+    assert len(hits) == 1, hits
+    return hits[0]
+
+
+_ROOT_BEFORE = {}
+
+
 @dataclass
 class _Numbered:
     name: str = TITLE
@@ -54,7 +76,7 @@ def _claim(tmp_path, files, track, task_info=None):
     deps = _build_deps(transfer_path=str(tmp_path / 'transfer'), staging_files=files)
     _seed_task('t1', track_info=task_info)
     ok = ds.try_staging_match('t1', 'b1', track, deps)
-    return ok, (os.listdir(tmp_path / 'transfer') if ok else [])
+    return ok, (_claimed(tmp_path / 'transfer') if ok else [])
 
 
 def test_each_task_claims_the_file_with_its_own_track_number(tmp_path):
@@ -127,7 +149,7 @@ def _claim_private(tmp_path, files, track, private=True):
     )
     _seed_task('t1')
     ok = ds.try_staging_match('t1', 'b1', track, deps)
-    return ok, (os.listdir(tmp_path / 'transfer') if ok else [])
+    return ok, (_claimed(tmp_path / 'transfer') if ok else [])
 
 
 def _parts(tmp_path):

@@ -26,6 +26,28 @@ from tests.downloads.test_downloads_staging import (  # noqa: F401 - reset_state
 )
 
 
+def _claimed(root):
+    """names of the files a staging match handed to the import: each copy in
+    its own folder under the library's hidden staging folder, none loose in
+    the library root (storm: navidrome kept ghosts of root copies)"""
+    from pathlib import Path
+    root = Path(root)
+    assert not [p.name for p in root.glob('*') if p.is_file() and not p.name.startswith('.')
+                and p.name.endswith(('.flac', '.mp3', '.m4a', '.ogg', '.opus', '.wav'))
+                and p.name not in _ROOT_BEFORE.get(str(root), ())], 'loose in the library root'
+    return sorted(p.name for p in (root / '.soulsync_atomic_staging' / '.release-copies').glob('*/*'))
+
+
+def _claimed_path(root, name):
+    from pathlib import Path
+    hits = list((Path(root) / '.soulsync_atomic_staging' / '.release-copies').glob(f'*/{name}'))
+    assert len(hits) == 1, hits
+    return hits[0]
+
+
+_ROOT_BEFORE = {}
+
+
 def _staged(tmp_path, stem, **extra):
     path = tmp_path / 'staging' / f'{stem}.flac'
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -37,7 +59,7 @@ def _claims(tmp_path, files, name, artist):
     deps = _build_deps(transfer_path=str(tmp_path / 'transfer'), staging_files=files)
     _seed_task('t1')
     ok = ds.try_staging_match('t1', 'b1', _Track(name=name, artists=[artist]), deps)
-    return ok, os.listdir(tmp_path / 'transfer') if ok else []
+    return ok, _claimed(tmp_path / 'transfer') if ok else []
 
 
 class TestUntaggedReleaseFilenames:
