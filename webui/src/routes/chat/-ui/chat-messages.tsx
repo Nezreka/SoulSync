@@ -18,6 +18,7 @@ import {
 import { hideKey } from '../-chat.protocol';
 import { handleCardClick, isFileMessage, messageCardHtml } from './chat-cards';
 import { LinkPreviews } from './chat-link-preview';
+import styles from './chat-page.module.css';
 import { ChatText } from './chat-text';
 
 /** a shared file draws as chat.js's card; anything else as text */
@@ -165,7 +166,7 @@ const Line = memo(function Line({
 
   return (
     <div
-      className={`chat-line${mentioned ? ' chat-line--me' : ''}${m._pending ? ' chat-line--pending' : ''}${m._failed ? ' chat-line--failed' : ''}`}
+      className={`chat-line${mentioned ? ' chat-line--me' : ''}${m._pending ? ` ${styles.pending}` : ''}${m._failed ? ` ${styles.failed}` : ''}`}
       title={
         m.timestamp ? new Date(String(m.timestamp).replace(' ', 'T')).toLocaleString() : undefined
       }
@@ -212,9 +213,9 @@ const Line = memo(function Line({
           (edited)
         </span>
       ) : null}
-      {m._pending ? <span className="chat-line-state">sending…</span> : null}
+      {m._pending ? <span className={styles.lineState}>sending…</span> : null}
       {m._failed ? (
-        <span className="chat-line-state chat-line-state--failed" role="alert">
+        <span className={`${styles.lineState} ${styles.lineStateFailed}`} role="alert">
           not sent ({m._failed}){' '}
           <button type="button" className="chat-line-reply" onClick={() => h.onRetry(m)}>
             send again
@@ -319,7 +320,11 @@ const Line = memo(function Line({
         </span>
       ) : null}
       {picker ? (
-        <div className="chat-react-pick" role="menu" aria-label="Pick a reaction">
+        <div
+          className={`chat-react-pick ${styles.reactPick}`}
+          role="menu"
+          aria-label="Pick a reaction"
+        >
           {[...QUICK_REACTS, ...MORE_REACTS].map((e) => (
             <button
               key={e}
@@ -344,7 +349,7 @@ const Line = memo(function Line({
               <button
                 key={r.e}
                 type="button"
-                className={`chat-react-chip${mine ? ' chat-react-chip--mine' : ''}`}
+                className={`chat-react-chip${mine ? ` ${styles.chipMine}` : ''}`}
                 title={(r.users ?? []).join(', ')}
                 disabled={!canAct || mine || self}
                 onClick={() => h.onReact(m, r.e)}
@@ -535,12 +540,12 @@ export function ChatMessages(p: ChatMessagesProps) {
         aria-label="Messages"
         tabIndex={0}
       >
-        <div className="chat-scroll-inner">
+        <div className={styles.scrollInner}>
           {p.loadingOlder ? (
-            <div className="chat-history-loading">Loading older messages…</div>
+            <div className={styles.historyNote}>Loading older messages…</div>
           ) : null}
           {hasLines && p.historyDone ? (
-            <div className="chat-history-start">The start of what this server kept</div>
+            <div className={styles.historyNote}>The start of what this server kept</div>
           ) : null}
           {!hasLines ? <div className="chat-empty">{p.empty}</div> : null}
           {p.items.map((it) => {
@@ -561,7 +566,7 @@ export function ChatMessages(p: ChatMessagesProps) {
             return (
               <div
                 key={it.key}
-                className={`chat-group${it.self ? ' chat-group--self' : ''}${it.ext ? ' chat-group--ext' : ''}`}
+                className={`chat-group ${styles.group}${it.self ? ' chat-group--self' : ''}${it.ext ? ' chat-group--ext' : ''}`}
               >
                 <Avatar user={it.user} av={it.msgs[0]!.av} />
                 <div className="chat-group-body">

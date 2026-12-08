@@ -15,11 +15,11 @@ describe('chat page css', () => {
   it("the list's inner wrapper grows with its messages (else the list stops pinning to the newest)", () => {
     // .chat-scroll is a flex column; a shrinkable child is squeezed to the
     // column height, never changes size, and the resize observer goes quiet
-    expect(rule('.page :global(.chat-scroll-inner)')).toMatch(/flex-shrink:\s*0/);
+    expect(rule('.scrollInner')).toMatch(/flex-shrink:\s*0/);
   });
 
   it('off-screen groups skip layout, with a remembered size so scrolling stays steady', () => {
-    const r = rule('.page :global(.chat-group)');
+    const r = rule('.group');
     expect(r).toMatch(/content-visibility:\s*auto/);
     expect(r).toMatch(/contain-intrinsic-size:\s*auto\s+\d+px/);
   });

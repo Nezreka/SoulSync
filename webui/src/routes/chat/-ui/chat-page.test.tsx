@@ -221,7 +221,11 @@ describe('ChatView', () => {
         '🔥',
       ),
     );
-    expect(document.querySelector('.chat-react-chip--mine')?.textContent).toContain('🔥');
+    // our own chip shows at once, and can't be added twice
+    const chip = [...document.querySelectorAll<HTMLButtonElement>('.chat-react-chip')].find((c) =>
+      c.textContent?.includes('🔥'),
+    );
+    expect(chip?.disabled).toBe(true);
   });
 
   it('opens a DM from the sidebar and sends there without the room envelope', async () => {

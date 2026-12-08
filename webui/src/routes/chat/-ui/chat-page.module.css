@@ -10,36 +10,35 @@
 }
 
 /* a long room stays cheap: groups off screen skip layout and paint */
-.page :global(.chat-group) {
+.group {
   content-visibility: auto;
   contain-intrinsic-size: auto 72px;
 }
 
-.page :global(.chat-line--pending) {
+.pending {
   opacity: 0.6;
 }
 
-.page :global(.chat-line--failed) {
+.failed {
   box-shadow: inset 2px 0 0 var(--danger-light);
   padding-left: 6px;
 }
 
-.page :global(.chat-line-state) {
+.lineState {
   margin-left: 8px;
   font-size: 11px;
   color: var(--text-3);
 }
 
-.page :global(.chat-line-state--failed) {
+.lineStateFailed {
   color: var(--danger-light);
 }
 
-.page :global(.chat-react-chip--mine) {
+.chipMine {
   outline: 1px solid var(--accent-light);
 }
 
-.page :global(.chat-history-loading),
-.page :global(.chat-history-start) {
+.historyNote {
   text-align: center;
   font-size: 12px;
   color: var(--text-3);
@@ -50,7 +49,7 @@
    squeezed to the column's height and the messages overflow it, so its size
    never changes and the list can't tell it grew (it stopped pinning to the
    newest message, measured 28px short on a phone). */
-.page :global(.chat-scroll-inner) {
+.scrollInner {
   min-height: 100%;
   flex-shrink: 0;
   display: flex;
@@ -59,7 +58,7 @@
   gap: 2px;
 }
 
-.page :global(.chat-react-pick) {
+.reactPick {
   display: flex;
   flex-wrap: wrap;
   gap: 2px;
