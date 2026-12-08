@@ -34,7 +34,7 @@ import {
 import { ServerFoldersSection } from './library-coverage';
 import { FolderWatchSection } from './library-folder-watch';
 import { LidarrImport } from './library-lidarr-import';
-import { SecondaryLibrary } from './library-secondary';
+import { SecondaryLibrary, withSecondaryFolder } from './library-secondary';
 import { text } from './source-panels';
 
 export { isDocker };
@@ -446,16 +446,18 @@ export function MusicFolders({ store }: { store: SettingsStore }) {
 
       <SecondaryLibrary
         store={store}
-        onFolder={(path) => {
+        onFolder={(path, replaces) => {
           // the saved list, not this page's rows: on a load the card can ask
           // before the rows are filled in, and saving those would drop folders
           const saved =
             (store.getState().settings.library?.music_paths as string[] | undefined) || [];
           const rows = saved.map((r) => String(r).trim()).filter(Boolean);
-          if (rows.includes(path)) return;
-          const next = [...rows, path];
-          setMusic(next);
-          saveList('music_paths', next);
+          const { next, added } = withSecondaryFolder(rows, path, replaces);
+          if (next.length !== rows.length || next.some((r, i) => r !== rows[i])) {
+            setMusic(next);
+            saveList('music_paths', next);
+          }
+          return added;
         }}
       />
 
