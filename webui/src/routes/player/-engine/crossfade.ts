@@ -129,6 +129,7 @@ const MAX_CACHED_BLOBS = 12;
 const MAX_CACHED_BYTES = 200 * 1024 * 1024;
 const MAX_TRACK_BYTES = 80 * 1024 * 1024;
 const blobCache = new Map<string, string>();
+const blobObjects = new Map<string, Blob>();
 const blobBytes = new Map<string, number>();
 /** each cached song's loudness, from its response headers */
 const blobLoudness = new Map<string, Loudness>();
@@ -145,6 +146,7 @@ function evictOldest() {
   if (oldestKey === undefined) return false;
   const oldestUrl = blobCache.get(oldestKey);
   blobCache.delete(oldestKey);
+  blobObjects.delete(oldestKey);
   blobBytes.delete(oldestKey);
   blobLoudness.delete(oldestKey);
   if (oldestUrl) URL.revokeObjectURL(oldestUrl);
@@ -164,6 +166,11 @@ export function getCachedTrackBlobUrl(trackId: string): string | null {
   blobCache.delete(trackId);
   blobCache.set(trackId, hit);
   return hit;
+}
+
+/** Pre-cached Blob object for Web Audio gapless decoding (same LRU budget as blobCache). */
+export function getCachedTrackBlob(trackId: string): Blob | null {
+  return blobObjects.get(trackId) ?? null;
 }
 
 /** a pre-cached song's loudness, when its bytes brought it */
@@ -223,6 +230,7 @@ export function prefetchUpcomingTracks(items: readonly PlayItem[], currentIndex:
         if (!blob || blob.size > MAX_TRACK_BYTES) return;
         const objectUrl = URL.createObjectURL(blob);
         blobCache.set(track.id, objectUrl);
+        blobObjects.set(track.id, blob);
         blobBytes.set(track.id, blob.size);
         if (loud) blobLoudness.set(track.id, loud);
         while (
@@ -249,6 +257,8 @@ export interface CrossfadeLevels {
   levelOut?: (el: HTMLMediaElement, linear: number) => (() => void) | null;
   /** the incoming element's full volume, read as it fades in (it may change mid-fade) */
   inVolume?: () => number;
+  /** DJ mode tempo ease: starts incoming deck at this playbackRate (0.94..1.06) and eases to 1.0 */
+  tempoRatio?: number;
 }
 
 export function startEqualPowerCrossfade(
@@ -273,6 +283,13 @@ export function startEqualPowerCrossfade(
   const inVolume = () => Math.max(0, Math.min(1, levels.inVolume?.() ?? clampedVol));
 
   primaryEl.volume = 0;
+  const startTempo =
+    levels.tempoRatio && Math.abs(levels.tempoRatio - 1) > 0.001
+      ? Math.max(0.94, Math.min(1.06, levels.tempoRatio))
+      : 1;
+  if (startTempo !== 1) {
+    primaryEl.playbackRate = startTempo;
+  }
   const startedAt = Date.now();
   const totalMs = Math.max(400, durationSec * 1000);
   const release = () => {
@@ -280,6 +297,7 @@ export function startEqualPowerCrossfade(
     outEl.removeAttribute('src');
     outEl.load();
     unwire?.();
+    if (startTempo !== 1) primaryEl.playbackRate = 1;
   };
   const timer = window.setInterval(() => {
     const t = Math.min(1, (Date.now() - startedAt) / totalMs);
@@ -287,6 +305,9 @@ export function startEqualPowerCrossfade(
     const inGain = Math.sin((t * Math.PI) / 2);
     outEl.volume = Math.max(0, Math.min(1, outGain * outVol));
     primaryEl.volume = Math.max(0, Math.min(1, inGain * inVolume()));
+    if (startTempo !== 1) {
+      primaryEl.playbackRate = startTempo + (1 - startTempo) * t;
+    }
     if (t >= 1) {
       window.clearInterval(timer);
       release();

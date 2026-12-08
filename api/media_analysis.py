@@ -10,7 +10,7 @@ from typing import Optional
 
 from flask import Blueprint, jsonify, request, send_file
 
-from core.analysis import music_analysis, sonic
+from core.analysis import automix, music_analysis, sonic
 from core.connect.device_access import device_playback
 from core.permissions import requires_any
 from core.profile_context import admin_only
@@ -77,6 +77,80 @@ def run_track_analysis(track_id: int):
     except Exception as exc:  # noqa: BLE001
         return jsonify({"success": False, "error": str(exc)}), 500
     return jsonify({"success": True, "analysis": res})
+
+
+@bp.route("/api/analysis/tracks", methods=["GET"])
+@device_playback
+@requires_any(*VIEWER_SECTIONS)
+def get_tracks_analysis_batch_route():
+    """Batch-fetch waveform, BPM, Camelot key, and Smart Fade cue points (?ids=1,2,3)."""
+    raw = (request.args.get("ids") or "").split(",")
+    ids = [int(p.strip()) for p in raw if p.strip().isdigit()]
+    if not ids:
+        return jsonify({"success": True, "tracks": {}})
+    data = automix.get_tracks_analysis_batch(_music_db(), ids[:200])
+    return jsonify({"success": True, "tracks": {str(k): v for k, v in data.items()}})
+
+
+@bp.route("/api/analysis/automix/plan", methods=["POST"])
+@device_playback
+@requires_any(*VIEWER_SECTIONS)
+def automix_plan_route():
+    """Compute a transition plan (Off / Smart Fades / DJ / album gapless) between two tracks."""
+    body = request.get_json(silent=True) or {}
+    try:
+        curr_id = int(body.get("current_track_id") or 0)
+        next_id = int(body.get("next_track_id") or 0)
+    except (TypeError, ValueError):
+        return jsonify({"success": False, "error": "Invalid track ids."}), 400
+    if not curr_id or not next_id:
+        return jsonify({"success": False, "error": "current_track_id and next_track_id are required."}), 400
+    mode = str(body.get("mode") or "smart_fades").strip().lower()
+    if mode not in automix.AUTOMIX_MODES:
+        return jsonify({"success": False, "error": f"Invalid AutoMix mode: {mode!r}"}), 400
+    try:
+        max_fade = float(body.get("max_fade_s") or automix.MAX_FADE_S)
+    except (TypeError, ValueError):
+        max_fade = automix.MAX_FADE_S
+
+    db = _music_db()
+    analyses = automix.get_tracks_analysis_batch(db, [curr_id, next_id])
+    metas = automix.get_track_album_meta(db, [curr_id, next_id])
+    plan = automix.compute_transition_plan(
+        analyses.get(curr_id),
+        analyses.get(next_id),
+        mode=mode,
+        curr_meta=metas.get(curr_id),
+        next_meta=metas.get(next_id),
+        max_fade_s=max_fade,
+    )
+    return jsonify({
+        "success": True,
+        "transition": plan,
+        "current_analysis": analyses.get(curr_id),
+        "next_analysis": analyses.get(next_id),
+    })
+
+
+@bp.route("/api/analysis/automix/flow", methods=["POST"])
+@device_playback
+@requires_any(*VIEWER_SECTIONS)
+def automix_flow_route():
+    """Reorder a queue of track IDs for smooth DJ flow (sonic embedding + Camelot + BPM)."""
+    body = request.get_json(silent=True) or {}
+    raw_ids = body.get("track_ids")
+    if not isinstance(raw_ids, list) or not raw_ids:
+        return jsonify({"success": False, "error": "track_ids list is required."}), 400
+    seed_raw = body.get("seed_track_id")
+    seed_id = None
+    if seed_raw is not None:
+        try:
+            seed_id = int(seed_raw)
+        except (TypeError, ValueError):
+            return jsonify({"success": False, "error": "Invalid seed_track_id."}), 400
+
+    res = automix.order_tracks_for_flow(_music_db(), raw_ids[:200], seed_track_id=seed_id)
+    return jsonify({"success": True, **res})
 
 
 # ── sonic similarity & sonic adventure ───────────────────────────────────
