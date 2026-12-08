@@ -906,7 +906,15 @@ def downsample_hires_flac(final_path, context, enabled=None):
         except Exception as tag_err:
             logger.error(f"[Downsample] Could not update QUALITY tag: {tag_err}")
 
-        os.replace(temp_path, final_path)
+        try:
+            os.replace(temp_path, final_path)
+        except OSError as replace_err:
+            # windows refuses to replace a file another program holds open:
+            # the hi-res file stays, the work file goes
+            logger.warning(f"[Downsample] Could not put the 16-bit file in place: {replace_err}")
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+            return None
         logger.info(f"[Downsample] Converted to 16-bit/44.1kHz: {os.path.basename(final_path)}")
 
         old_quality = context.get("_audio_quality", "")
@@ -1087,9 +1095,11 @@ def create_lossy_copy(final_path, settings=None):
             # on the work file, so the copy only appears under its real name
             # finished and tagged (it used to be written straight to it)
             from core.metadata.lossy_tags import carry_tags_to_lossy_copy
+            replaced = False
             if os.path.isfile(tmp_out) and os.path.getsize(tmp_out) > 0:
                 carry_tags_to_lossy_copy(final_path, tmp_out, quality_label)
                 os.replace(tmp_out, out_path)
+                replaced = True
             logger.info(f"[Lossy Copy] Created {quality_label} copy: {os.path.basename(out_path)}")
 
             # Honor the delete-original setting — without this the original
@@ -1097,7 +1107,9 @@ def create_lossy_copy(final_path, settings=None):
             # when the user explicitly opted into a lossy-only library
             # (Discord-reported by CAL).
             # the original goes only when the copy is really there (#2496)
-            copy_written = os.path.isfile(out_path) and os.path.getsize(out_path) > 0
+            # written by THIS run: a copy an earlier run left at that name is
+            # never proof enough to delete the original
+            copy_written = replaced and os.path.isfile(out_path) and os.path.getsize(out_path) > 0
             # and still reads as audio after its tags were rewritten in place
             # (a tag save that died halfway leaves a non-empty, broken file)
             if delete_original and copy_written and probe_audio_quality(out_path) is None:

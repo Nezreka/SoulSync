@@ -650,6 +650,8 @@ def try_staging_match(task_id, batch_id, track, deps: StagingDeps):
         from core.imports import in_flight
         in_flight.hold(dest_path)
         shutil.copy2(best_match['full_path'], dest_path)
+        from core.downloads.atomic_album_publish import note_copy
+        note_copy(dest_path, best_match['full_path'])
         logger.info(f"[Staging] Copied into the library's staging folder: {dest_path}")
 
         # Mark task as completed with staging context.

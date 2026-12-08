@@ -147,6 +147,8 @@ def _copy_release_audio_to_transfer(source_path: str, transfer_dir: str) -> Opti
                 dest = dest_dir / f"{src.stem}_release_{counter}{src.suffix}"
                 counter += 1
         shutil.copy2(src, dest)
+        from core.downloads.atomic_album_publish import note_copy
+        note_copy(str(dest), str(src))
         return str(dest)
     except Exception as exc:
         logger.warning("[Post-Processing] Could not copy release audio into the library's staging folder: %s", exc)

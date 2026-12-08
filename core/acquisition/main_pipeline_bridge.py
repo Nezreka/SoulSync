@@ -234,6 +234,20 @@ def _write_provenance(destination: Path, *, import_id: str, track_id: int) -> No
                        redact_sensitive_text(exc))
 
 
+def _clear_published_working_copy(staged: Path, transfer_dir: str) -> None:
+    """The import published: the working copy moved into the library, so its
+    marker (and an old one an earlier version left beside a root copy) is
+    only clutter now. A copy still there (kept for some reason) keeps its
+    marker, so a later run still knows it as ours."""
+    for copy in (staged, Path(transfer_dir) / staged.name):
+        marker = _provenance_path(copy)
+        try:
+            if marker.is_file() and not copy.exists():
+                marker.unlink()
+        except OSError as exc:  # noqa: BLE001 - clutter, never an error
+            logger.debug("acquisition marker not removed (%s): %s", marker.name, exc)
+
+
 def _discard_working_copy(destination: Path) -> None:
     for path in (destination, _provenance_path(destination)):
         try:
@@ -476,6 +490,7 @@ def dispatch_import_to_main_pipeline(
             if _pipeline_published(context, connection_factory):
                 notify_pipeline_import_success(
                     context, connection_factory=connection_factory)
+                _clear_published_working_copy(Path(staged_path), transfer_dir)
             with tasks_lock:
                 status = str(download_tasks.get(task_id, {}).get("status") or "unknown")
                 if status == "completed":

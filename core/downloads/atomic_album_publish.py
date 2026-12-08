@@ -120,27 +120,98 @@ def _owner_of(path: str) -> str:
         return f"uid {uid}"
 
 
+#: staging folders soulsync couldn't write, told to the dashboard once each
+_FALLBACK_NOTICED: set = set()
+#: copies made straight into a library root because staging was unusable:
+#: ours to remove when the import didn't take them (the watcher would adopt them)
+_FALLBACK_COPIES: set = set()
+#: the file in each copy folder naming where the copy came from
+ORIGIN_NAME = ".origin"
+#: in the shared library's staging folder: every root that ever held copies,
+#: so the sweep still visits a root whose rule or routing was switched off
+ROOTS_NAME = ".copy-roots.json"
+
+
+def _shared_root() -> Optional[str]:
+    try:
+        from core.imports.paths import shared_transfer_root
+        return shared_transfer_root() or None
+    except Exception:  # noqa: BLE001 - config unavailable
+        return None
+
+
+def _remember_root(transfer_dir: str) -> None:
+    import json
+    shared = _shared_root()
+    if not shared:
+        return
+    registry = os.path.join(os.path.normpath(shared), STAGING_DIRNAME, ROOTS_NAME)
+    root = os.path.normpath(transfer_dir)
+    try:
+        known = remembered_roots()
+        if root in known:
+            return
+        os.makedirs(os.path.dirname(registry), exist_ok=True)
+        with open(registry, "w", encoding="utf-8") as handle:
+            json.dump(sorted(set(known) | {root}), handle)
+    except OSError as exc:
+        logger.debug("[Staging] could not remember %s: %s", root, exc)
+
+
+def remembered_roots() -> list:
+    import json
+    shared = _shared_root()
+    if not shared:
+        return []
+    registry = os.path.join(os.path.normpath(shared), STAGING_DIRNAME, ROOTS_NAME)
+    try:
+        with open(registry, encoding="utf-8") as handle:
+            data = json.load(handle)
+        return [str(r) for r in data if isinstance(r, str)]
+    except (OSError, ValueError):
+        return []
+
+
+def _notice_fallback(folder: str, owner: str) -> None:
+    if folder in _FALLBACK_NOTICED:
+        return
+    _FALLBACK_NOTICED.add(folder)
+    try:
+        from core.runtime_state import add_activity_item
+        add_activity_item(
+            "⚠️", "SoulSync can't write its staging folder",
+            f"{folder} (owned by {owner}): downloads land in the library folder before "
+            "they're finished until SoulSync's user can write there", show_toast=True)
+    except Exception as exc:  # noqa: BLE001 - the log line already says it
+        logger.debug("[Staging] dashboard notice failed: %s", exc)
+
+
 def staging_subdir(transfer_dir: str, name: str) -> Optional[str]:
     """``<library>/.soulsync_atomic_staging/<name>``, created and writable, or
     None. None is never fatal: the caller goes back to the old direct path
     (visible to the media server for a moment) rather than fail the download.
     The usual cause is a staging folder left owned by another user after a
-    PUID change, so the warning names the folder and its owner."""
+    PUID change, so the warning (log and dashboard) names the folder and its
+    owner."""
     folder = os.path.join(os.path.normpath(transfer_dir), STAGING_DIRNAME, name)
     try:
         prepare_staging_parent(transfer_dir)
         os.makedirs(folder, exist_ok=True)
         if os.access(folder, os.W_OK):
+            if name == RELEASE_COPIES_DIRNAME:
+                _remember_root(transfer_dir)
             return folder
         raise PermissionError("not writable")
     except OSError as exc:
         blocker = folder if os.path.exists(folder) else os.path.join(
             os.path.normpath(transfer_dir), STAGING_DIRNAME)
+        owner = _owner_of(blocker)
         logger.warning(
             "[Staging] Can't use %s (%s, owned by %s). Importing straight into the "
             "library folder instead: your media server may see the file before it is "
             "finished. Give SoulSync's user write access to that folder (or remove it) "
-            "to fix this.", folder, exc, _owner_of(blocker))
+            "to fix this.", folder, exc, owner)
+        _notice_fallback(blocker, owner)
         return None
 
 
@@ -150,32 +221,58 @@ def release_copies_dir(transfer_dir: str) -> Optional[str]:
     return staging_subdir(transfer_dir, RELEASE_COPIES_DIRNAME)
 
 
+def note_copy(copy_path: str, origin: Optional[str]) -> None:
+    """Remember where a copy came from (its restore target if a stopped import
+    leaves it), and a copy made straight into a library root as ours."""
+    if not copy_path:
+        return
+    folder = os.path.dirname(os.path.normpath(str(copy_path)))
+    if os.path.basename(os.path.dirname(folder)) == RELEASE_COPIES_DIRNAME:
+        if origin:
+            try:
+                with open(os.path.join(folder, ORIGIN_NAME), "w", encoding="utf-8") as handle:
+                    handle.write(str(origin))
+            except OSError as exc:
+                logger.debug("[Staging] could not record where %s came from: %s", copy_path, exc)
+    else:
+        _FALLBACK_COPIES.add(os.path.normcase(os.path.normpath(str(copy_path))))
+
+
 def drop_release_copy_folder(copy_path: Optional[str]) -> None:
     """A release copy's own folder, once the import moved the file out or it
-    was removed. Only that one folder, only when empty, and only when it is a
-    release-copy folder."""
+    was removed. Only that one folder, only when nothing but its origin note
+    is left, and only when it is a release-copy folder."""
     if not copy_path:
         return
     folder = os.path.dirname(os.path.normpath(str(copy_path)))
     if os.path.basename(os.path.dirname(folder)) != RELEASE_COPIES_DIRNAME:
         return
     try:
-        os.rmdir(folder)
+        if set(os.listdir(folder)) <= {ORIGIN_NAME}:
+            origin = os.path.join(folder, ORIGIN_NAME)
+            if os.path.exists(origin):
+                os.remove(origin)
+            os.rmdir(folder)
     except OSError:
         pass
 
 
 def discard_unused_copy(copy_path: Optional[str], *, original: Optional[str] = None) -> bool:
-    """Remove a release copy the import didn't take (it kept the library's own
-    file, or failed) and its folder. Only a file in a release-copy folder, and
-    when ``original`` is given only while the original is still there: a copy
-    that became the only one (a private album bundle removes its original once
-    claimed) is left for the sweep's recycle bin. True when it went."""
+    """Remove a copy the import didn't take (it kept the library's own file,
+    or failed) and its folder. Only a copy soulsync made: one in a
+    release-copy folder, or one made straight into a library root while
+    staging was unusable. With ``original`` given only while the original is
+    still there: a copy that became the only one (a private album bundle
+    removes its original once claimed) is left for the sweep's recycle bin.
+    True when it went."""
     if not copy_path or not os.path.isfile(copy_path):
         drop_release_copy_folder(copy_path)
         return False
+    key = os.path.normcase(os.path.normpath(str(copy_path)))
     folder = os.path.dirname(os.path.normpath(str(copy_path)))
-    if os.path.basename(os.path.dirname(folder)) != RELEASE_COPIES_DIRNAME:
+    ours = (os.path.basename(os.path.dirname(folder)) == RELEASE_COPIES_DIRNAME
+            or key in _FALLBACK_COPIES)
+    if not ours:
         return False
     if original is not None and not os.path.isfile(original):
         return False
@@ -184,6 +281,7 @@ def discard_unused_copy(copy_path: Optional[str], *, original: Optional[str] = N
     except OSError as exc:
         logger.warning("[Staging] Could not remove the unused copy %s: %s", copy_path, exc)
         return False
+    _FALLBACK_COPIES.discard(key)
     drop_release_copy_folder(copy_path)
     return True
 
@@ -199,22 +297,64 @@ def _newest_mtime(folder: str) -> float:
     return newest
 
 
+def _restore_target(copy_folder: str, file_name: str) -> str:
+    """Where a leftover goes back to from the recycle bin: the import folder,
+    where the Import page picks it up, else where the copy came from. Never
+    the hidden staging folder, where nothing imports it and the next sweep
+    would only recycle it again."""
+    try:
+        from core.imports.paths import config_root_path
+        from core.settings import config_manager
+        import_folder = config_root_path(config_manager.get('import.staging_path', '') or '')
+        if import_folder:
+            return os.path.join(import_folder, file_name)
+    except Exception as exc:  # noqa: BLE001 - fall back to the recorded origin
+        logger.debug("[Staging] import folder unavailable: %s", exc)
+    try:
+        with open(os.path.join(copy_folder, ORIGIN_NAME), encoding="utf-8") as handle:
+            origin = handle.read().strip()
+        if origin:
+            return origin
+    except OSError:
+        pass
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(copy_folder))), file_name)
+
+
+def _recycle(path: str, original: str, recycle_root: str) -> None:
+    import shutil
+    from core.library.deleted_quarantine import deleted_quarantine_root, record_deleted_entry
+    from core.library import own_writes
+    deleted_root = deleted_quarantine_root(recycle_root)
+    dest = os.path.join(deleted_root, "leftover copies", os.path.basename(original) or os.path.basename(path))
+    base, ext = os.path.splitext(dest)
+    n = 1
+    while os.path.exists(dest):
+        dest = f"{base}_{n}{ext}"
+        n += 1
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    own_writes.note(path, dest)
+    shutil.move(path, dest)
+    record_deleted_entry(deleted_root, dest, original, "release_copy_leftover")
+
+
 def sweep_release_copies(transfer_dir: str, *, min_age_s: float = SWEEP_MIN_AGE_S,
-                         now: Optional[float] = None) -> int:
-    """Move the release copies a stopped import left behind into the deleted
-    files folder (restorable from the recycle bin, never deleted here), and
-    return how many files went. A copy can be the only one left: a private
-    album bundle removes its original once a task claims it, and a rejected
-    file set aside as ``.rejected`` is kept on purpose. A copy folder touched
-    in the last ``min_age_s`` seconds is left alone, so a second process on
-    the same library never takes a live import's file."""
+                         now: Optional[float] = None, recycle_root: Optional[str] = None,
+                         stats: Optional[dict] = None) -> int:
+    """Move the copies a stopped import left behind into the recycle bin (the
+    shared library's deleted files folder, which the Recycle Bin lists and
+    purges, whichever library they were in), restorable to the import folder,
+    never deleted here; returns how many files went. A copy can be the only
+    one left: a private album bundle removes its original once a task claims
+    it, and a rejected file set aside as ``.rejected`` is kept on purpose. A
+    copy folder touched in the last ``min_age_s`` seconds is left alone (and
+    counted in ``stats['skipped']``), so a second process on the same library
+    never takes a live import's file."""
     import time
 
     folder = os.path.join(os.path.normpath(transfer_dir), STAGING_DIRNAME, RELEASE_COPIES_DIRNAME)
     if not os.path.isdir(folder):
         return 0
-    from core.library.deleted_quarantine import quarantine_mover
-    move = quarantine_mover(transfer_dir, "release_copy_leftover")
+    recycle_root = recycle_root or _shared_root() or transfer_dir
     now = time.time() if now is None else now
     moved = 0
     try:
@@ -226,25 +366,61 @@ def sweep_release_copies(transfer_dir: str, *, min_age_s: float = SWEEP_MIN_AGE_
         if not os.path.isdir(copy_folder):
             continue
         if now - _newest_mtime(copy_folder) < min_age_s:
+            if stats is not None:
+                stats['skipped'] = stats.get('skipped', 0) + 1
             continue
         for dirpath, _dirs, files in os.walk(copy_folder):
             for file_name in files:
+                if file_name == ORIGIN_NAME:
+                    continue
+                path = os.path.join(dirpath, file_name)
                 try:
-                    move(os.path.join(dirpath, file_name))
+                    _recycle(path, _restore_target(copy_folder, file_name), recycle_root)
                     moved += 1
                 except Exception as exc:  # noqa: BLE001 - leave it, never delete it
-                    logger.warning("[Staging] Leftover copy %s stays where it is: %s",
-                                   os.path.join(dirpath, file_name), exc)
-        for dirpath, _dirs, _files in sorted(os.walk(copy_folder), key=lambda w: len(w[0]), reverse=True):
-            try:
-                os.rmdir(dirpath)
-            except OSError:
-                pass
+                    logger.warning("[Staging] Leftover copy %s stays where it is: %s", path, exc)
+        drop_release_copy_folder(os.path.join(copy_folder, "x"))
     if moved:
-        logger.warning("[Staging] %d file(s) a stopped import left in %s moved to the deleted "
-                       "files folder (restore them from the recycle bin if you need them)",
-                       moved, folder)
+        logger.warning("[Staging] %d file(s) a stopped import left in %s moved to the recycle bin "
+                       "(restore puts them in the import folder)", moved, folder)
     return moved
+
+
+def sweep_all_release_copies(roots, *, min_age_s: float = SWEEP_MIN_AGE_S) -> dict:
+    """One sweep over every library root a copy can be made under, plus every
+    root that ever held copies. Returns ``{'moved': n, 'skipped': n}``."""
+    stats: dict = {'moved': 0, 'skipped': 0}
+    seen = set()
+    for root in list(roots or ()) + remembered_roots():
+        key = os.path.normcase(os.path.normpath(str(root or '')))
+        if not root or key in seen:
+            continue
+        seen.add(key)
+        try:
+            stats['moved'] += sweep_release_copies(root, min_age_s=min_age_s, stats=stats)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("[Staging] leftover sweep failed for %s: %s", root, exc)
+    if stats['skipped']:
+        logger.info("[Staging] %d copy folder(s) younger than %d h left for a later sweep",
+                    stats['skipped'], int(min_age_s // 3600))
+    return stats
+
+
+def start_leftover_sweeper(roots_fn, *, every_s: float = 3600) -> None:
+    """Sweep leftovers every hour, not only at startup: a crash and a quick
+    restart would otherwise hide a copy until some much later restart."""
+    import threading
+
+    def _loop():
+        import time
+        while True:
+            time.sleep(every_s)
+            try:
+                sweep_all_release_copies(roots_fn())
+            except Exception as exc:  # noqa: BLE001 - a sweep never stops the loop
+                logger.debug("[Staging] hourly leftover sweep failed: %s", exc)
+
+    threading.Thread(target=_loop, name="leftover-copy-sweeper", daemon=True).start()
 
 
 _AUDIO_EXTS = {'.flac', '.mp3', '.m4a', '.mp4', '.ogg', '.oga', '.opus',
