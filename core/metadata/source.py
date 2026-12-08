@@ -110,6 +110,15 @@ def _bounded_cache_set(cache, key, value, max_entries: int) -> None:
             cache.popitem(last=False)
 
 
+def _whole_count(value) -> Optional[int]:
+    """a positive song count, or None (a total can arrive as '12' or '3/12')"""
+    try:
+        count = int(str(value).split('/')[-1])
+    except (TypeError, ValueError):
+        return None
+    return count if count > 0 else None
+
+
 def _call_source_lookup(label: str, func, *args, **kwargs):
     # Timed: these lookups are where import post-processing silently stalls
     # when an upstream is sick or contended (measured 4m+/track against a
@@ -610,7 +619,11 @@ def _process_musicbrainz_source(pp: dict, metadata: dict, cfg, runtime, track_ti
                             if b_res and b_res[0].get("id"):
                                 release_mbid = b_res[0]["id"]
                         if not release_mbid:
-                            rc_result = _call_source_lookup("MusicBrainz release", mb_service.match_release, album_name_for_mb, artist_name)
+                            # the synced release's song count tells same-titled
+                            # releases apart (a digital album and its vinyl, #2475)
+                            rc_result = _call_source_lookup("MusicBrainz release", mb_service.match_release,
+                                                            album_name_for_mb, artist_name,
+                                                            track_count=_whole_count(metadata.get("total_tracks")))
                             if rc_result and rc_result.get("mbid"):
                                 release_mbid = rc_result["mbid"]
 

@@ -598,7 +598,8 @@ class MusicBrainzService:
         return ' '.join(qualifiers)
 
     def _score_release_candidates(self, album_name: str, artist_name: Optional[str],
-                                  results: list, *, featured_names: Optional[list] = None) -> tuple:
+                                  results: list, *, featured_names: Optional[list] = None,
+                                  track_count: Optional[int] = None) -> tuple:
         """Score one release search's candidates against ``album_name``.
 
         Returns (best_match, best_confidence). Factored out of
@@ -618,6 +619,7 @@ class MusicBrainzService:
 
         best_match = None
         best_confidence = 0
+        best_tie = (0, 0)
         featured_match = None
         featured_confidence = 0
 
@@ -675,9 +677,15 @@ class MusicBrainzService:
             if numeric_tokens_differ(album_name, mb_title):
                 confidence = int(confidence * 0.5)
 
-            if confidence > best_confidence:
+            # #2475: two releases of one title score the same (the digital
+            # album and its vinyl). the one with the synced release's number of
+            # songs wins, then a digital one, before MusicBrainz's order
+            tie = self._release_tie_break(result, track_count)
+            if confidence > best_confidence or (best_match is not None and confidence == best_confidence
+                                                and tie > best_tie):
                 best_confidence = confidence
                 best_match = result
+                best_tie = tie
 
             if featured_names and confidence >= 70 and artist_bonus == 20:
                 credit_names = self._candidate_credit_names(result)
@@ -691,6 +699,17 @@ class MusicBrainzService:
         if featured_match is not None:
             return featured_match, featured_confidence
         return best_match, best_confidence
+
+    @staticmethod
+    def _release_tie_break(result: Dict[str, Any], track_count: Optional[int]) -> tuple:
+        """(has the synced release's number of songs, is digital) for one
+        search result: only ever compared between equal scores (#2475)"""
+        try:
+            fits = int(bool(track_count) and int(result.get('track-count') or 0) == int(track_count))
+        except (TypeError, ValueError):
+            fits = 0
+        formats = ' '.join(str((m or {}).get('format') or '') for m in result.get('media') or ())
+        return fits, int('digital' in formats.lower())
 
     #: MusicBrainz's own "Various Artists" artist (core/various_artists_ids.py)
     VARIOUS_ARTISTS_MBID = VARIOUS_ARTISTS_IDS['musicbrainz']
@@ -812,13 +831,17 @@ class MusicBrainzService:
         return None
 
     def match_release(self, album_name: str, artist_name: Optional[str] = None,
-                      track_titles: Any = None) -> Optional[Dict[str, Any]]:
+                      track_titles: Any = None, track_count: Optional[int] = None) -> Optional[Dict[str, Any]]:
         """
         Match a release (album) by name to MusicBrainz
 
         ``track_titles`` are the album's own track titles when the caller has
         them: with no release under the artist, a same-titled release is
         believed when its track list carries them.
+
+        ``track_count`` is how many songs the synced release has: between
+        releases that score the same (a digital album and its vinyl), the one
+        with that many songs wins over MusicBrainz's order (#2475).
 
         Returns:
             Dict with 'mbid', 'release_group_mbid', 'title', 'confidence'
@@ -851,7 +874,7 @@ class MusicBrainzService:
             best_match, best_confidence = (None, 0)
             if results:
                 best_match, best_confidence = self._score_release_candidates(
-                    album_name, artist_name, results)
+                    album_name, artist_name, results, track_count=track_count)
 
             # #1705 — featuring-credit fallback, same shape as
             # match_recording's: a single's release title carries the
@@ -871,7 +894,7 @@ class MusicBrainzService:
                         results = results or alt_results
                         alt_match, alt_confidence = self._score_release_candidates(
                             stripped_name, artist_name, alt_results,
-                            featured_names=featured_credit_names(album_name))
+                            featured_names=featured_credit_names(album_name), track_count=track_count)
                         if alt_confidence > best_confidence:
                             best_match, best_confidence = alt_match, alt_confidence
 
