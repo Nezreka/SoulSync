@@ -118,6 +118,8 @@
 .voe-card-canvas img { width: 100%; height: 100%; object-fit: cover; }
 .voe-card-thumb { position: absolute; inset: 0; opacity: 0; transition: opacity var(--dur-moderate) ease; }
 .voe-card-thumb--on { opacity: 1; }
+.voe-card-sample { position: absolute; left: 8px; bottom: 8px; z-index: 2; padding: 3px 8px; border-radius: var(--radius-pill);
+    font-size: 10px; font-weight: 700; letter-spacing: .02em; color: var(--fg-a82); background: var(--black-a60); pointer-events: none; }
 .voe-card-empty-ic { font-size: 30px; opacity: .3; }
 .voe-card-meta { padding: 12px 14px 14px; }
 .voe-card-name { font-size: 14px; font-weight: 700; color: var(--text-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

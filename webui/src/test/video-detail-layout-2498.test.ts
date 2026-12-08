@@ -127,6 +127,35 @@ describe('the page layout (#2498)', () => {
     expect(attrs('movie')).toMatchObject({ layout: 'custom', overview: 'full', backdrop: 'short' });
   });
 
+  it('a mix that lands back on a look is that look', () => {
+    api.set(null, 'movie');
+    const ev = (el: Element) => ({ target: el, preventDefault: () => {} });
+    api.onLayoutClick(ev(document.querySelector('[data-vd-customize]')!));
+    const part = (k: string, v: string) =>
+      document.querySelector(`[data-vd-layout-part="${k}"][data-vd-layout-value="${v}"]`)!;
+    api.onLayoutClick(ev(part('overview', 'full')));
+    expect(attrs('movie').layout).toBe('custom');
+    api.onLayoutClick(ev(part('overview', 'clamped')));
+    expect(attrs('movie').layout).toBe('standard');
+  });
+
+  it('opens the panel under the button, fixed to the screen', () => {
+    api.set(null, 'movie');
+    const btn = document.querySelector('[data-vd-customize]') as HTMLElement;
+    btn.getBoundingClientRect = () => ({ bottom: 40, right: 900 }) as DOMRect;
+    api.onLayoutClick({ target: btn, preventDefault: () => {} });
+    const panel = document.querySelector('[data-vd-layout-panel]') as HTMLElement;
+    expect(panel.hidden).toBe(false);
+    expect(panel.style.top).toBe('48px');
+  });
+
+  it('never hides the subtitles or the admin essentials', () => {
+    const rule = /\.vd-page\[data-vd-details="hidden"\][^{]*\{ display: none; \}/.exec(CSS);
+    expect(rule?.[0]).toBeTruthy();
+    expect(rule?.[0]).not.toContain('vd-subs');
+    expect(rule?.[0]).not.toContain('vd-essentials');
+  });
+
   it('the css reads every choice', () => {
     for (const sel of [
       '[data-vd-backdrop-size="short"]',

@@ -103,3 +103,49 @@ def test_a_small_removal_never_waits(db):
     _seed(db, 10)
     st = VideoLibraryScanner(db).scan_sync(lambda: Source(_movies(4), None), mode="deep")
     assert _count(db) == 4 and st["kept"] == 0
+
+
+def _store(db):
+    from pathlib import Path
+
+    from core.video.overlays.assets import AssetStore
+    return AssetStore(Path(db.database_path).resolve().parent / "video_poster_assets")
+
+
+def _ids(db):
+    conn = db._get_connection()
+    try:
+        return {r[1]: r[0] for r in conn.execute("SELECT id, server_id FROM movies")}
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("path", ["trusted", "confirmed"])
+def test_a_removed_titles_stored_posters_go_with_it(db, path):
+    """ids are reused: a new title must never pick up a removed one's base
+    poster (burned in and pushed) or backup (restored by remove overlays)"""
+    _seed(db)
+    store = _store(db)
+    ids = _ids(db)
+    for sid in ("m0", "m1", "m2", "m100"):
+        store.write_base("movie", ids[sid], b"poster " + sid.encode())
+        store.ensure_backup("movie", ids[sid], b"backup " + sid.encode())
+    reported = 3 if path == "trusted" else None
+    VideoLibraryScanner(db).scan_sync(lambda: Source(_movies(3), reported), mode="deep")
+    if path == "confirmed":
+        assert store.read_base("movie", ids["m100"]) is not None   # held, not gone
+        db.confirm_held_prune("movies", "plex")
+    assert store.read_base("movie", ids["m100"]) is None and store.read_backup("movie", ids["m100"]) is None
+    assert store.read_base("movie", ids["m1"]) == b"poster m1"
+
+
+def test_the_sweep_only_judges_its_own_folder(db, tmp_path):
+    from core.video.overlays.assets import AssetStore, sweep_orphan_assets
+    elsewhere = AssetStore(tmp_path / "another_library_assets")
+    elsewhere.write_base("movie", 999, b"someone else's")
+    conn = db._get_connection()
+    try:
+        sweep_orphan_assets(conn)
+    finally:
+        conn.close()
+    assert elsewhere.read_base("movie", 999) == b"someone else's"

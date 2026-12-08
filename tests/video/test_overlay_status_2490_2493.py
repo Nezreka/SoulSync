@@ -10,7 +10,7 @@ from datetime import date, timedelta
 import pytest
 
 from core.video.overlays.apply import used_fields, values_signature
-from core.video.overlays.compositor import _passes_when
+from core.video.overlays.compositor import _passes_when, names_airing
 from core.video.overlays.fields import canonical_status
 from database.video_database import VideoDatabase
 
@@ -117,3 +117,49 @@ def test_a_show_between_seasons_reads_returning(db):
     today = date.today()
     sid, _ = _show(db, "Returning Series", [(today - timedelta(days=300)).isoformat()])
     assert db.overlay_sample_data("show", sid)["status"] == "Returning"
+
+
+def test_a_template_from_before_airing_keeps_its_returning_banners():
+    """American Dad! mid-season reads Airing now; a template whose only rule is
+    'status is returning' would have lost its banner. without a rule on Airing,
+    an airing show is Returning for it"""
+    returning = {"when": {"field": "status", "op": "eq", "value": "returning"}}
+    airing = {"when": {"field": "status", "op": "eq", "value": "airing"}}
+    old = {"layers": [returning]}
+    new = {"layers": [returning, airing]}
+    assert not names_airing(old) and names_airing(new)
+    assert _passes_when(returning, {"status": "Airing"}, names_airing(old))
+    assert not _passes_when(returning, {"status": "Airing"}, names_airing(new))
+    assert _passes_when(airing, {"status": "Airing"}, names_airing(new))
+
+
+def test_contains_reads_the_providers_word_and_ours():
+    values = {"status": "Returning", "status_raw": "Returning Series"}
+    assert _passes_when({"when": {"field": "status", "op": "contains", "value": "series"}}, values)
+    assert _passes_when({"when": {"field": "status", "op": "contains", "value": "return"}}, values)
+    assert not _passes_when({"when": {"field": "status", "op": "contains", "value": "ended"}}, values)
+
+
+def test_a_status_logo_named_for_the_providers_word_still_matches():
+    from core.video.overlays.compositor import _logobadge_tile
+    asked = []
+
+    def loader(pack, name):
+        asked.append(name)
+        return None
+    layer = {"type": "logobadge", "field": "status", "w": 0.2}
+    _logobadge_tile(layer, 600, 900, {"status": "Returning", "status_raw": "Returning Series"}, loader)
+    assert asked == ["returning", "returning_series"]
+
+
+def test_the_shows_own_last_aired_date_fills_a_thin_episode_list(db):
+    """only next week's episode is on record, but the provider says one aired
+    three days ago: mid-run, so Airing"""
+    today = date.today()
+    sid, _ = _show(db, "Returning Series", [(today + timedelta(days=4)).isoformat()])
+    assert db.overlay_sample_data("show", sid)["status"] == "Upcoming"
+    conn = db._get_connection()
+    conn.execute("UPDATE shows SET last_air_date=? WHERE id=?", ((today - timedelta(days=3)).isoformat(), sid))
+    conn.commit()
+    conn.close()
+    assert db.overlay_sample_data("show", sid)["status"] == "Airing"

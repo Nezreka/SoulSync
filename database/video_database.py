@@ -6768,11 +6768,18 @@ class VideoDatabase:
     @staticmethod
     def _sweep_overlay_ledger(conn) -> None:
         """the overlay ledger keeps no foreign key: rows for titles, seasons or
-        episodes that are gone are dropped with them (#2488)"""
+        episodes that are gone are dropped with them (#2488), and so are their
+        stored base and backup posters, which a new title reusing the id would
+        otherwise pick up"""
         for kind, table in (("movie", "movies"), ("show", "shows"),
                             ("season", "seasons"), ("episode", "episodes")):
             conn.execute(f"DELETE FROM overlay_apply WHERE kind=? AND item_id NOT IN (SELECT id FROM {table})",
                          (kind,))
+        try:
+            from core.video.overlays.assets import sweep_orphan_assets
+            sweep_orphan_assets(conn)
+        except Exception:   # noqa: BLE001 - the rows went; the files go on the next sweep
+            logger.debug("overlay asset sweep failed", exc_info=True)
 
     # ── what soulsync itself put in the library (core/video/owned_ids.py) ────
     @staticmethod
@@ -8543,14 +8550,21 @@ class VideoDatabase:
         last = nxt = None
         try:
             today = date.today().isoformat()
+            # the episode list first; the show's own last-aired date from the
+            # provider covers a show whose list is thin. the next episode can
+            # only come from the list (the airing calendar keeps it filled)
             row = conn.execute(
                 "SELECT (SELECT MAX(air_date) FROM episodes WHERE show_id=? AND air_date <> '' "
                 "        AND substr(air_date,1,10) <= ?) AS last_aired, "
                 "       (SELECT MIN(air_date) FROM episodes WHERE show_id=? AND air_date <> '' "
-                "        AND substr(air_date,1,10) > ?) AS next_airing",
-                (int(item_id), today, int(item_id), today)).fetchone()
+                "        AND substr(air_date,1,10) > ?) AS next_airing, "
+                "       (SELECT last_air_date FROM shows WHERE id=?) AS show_last",
+                (int(item_id), today, int(item_id), today, int(item_id))).fetchone()
             if row:
                 last, nxt = row[0], row[1]
+                show_last = str(row[2] or "")[:10]
+                if show_last and show_last <= today and (not last or show_last > str(last)[:10]):
+                    last = show_last
         except sqlite3.Error:
             logger.debug("overlay status dates failed for show %s", item_id, exc_info=True)
         return canonical_status(raw, kind="show", last_aired=last, next_airing=nxt)

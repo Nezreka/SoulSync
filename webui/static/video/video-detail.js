@@ -4297,6 +4297,11 @@
         var mine = change.layout
             ? Object.assign({ layout: change.layout }, LAYOUT_PRESET_PARTS[change.layout])
             : Object.assign({}, layoutFor(kind), change, { layout: 'custom' });
+        // a mix that lands on a look is that look, as the server names it
+        Object.keys(LAYOUT_PRESET_PARTS).forEach(function (name) {
+            var p = LAYOUT_PRESET_PARTS[name];
+            if (Object.keys(p).every(function (k) { return mine[k] === p[k]; })) mine.layout = name;
+        });
         pageLayout = Object.assign({}, pageLayout || {}); pageLayout[kind] = mine;
         applyLayout(); renderLayoutPanel();
         fetch('/api/video/detail-layout', {
@@ -4351,6 +4356,12 @@
         }
         panel.hidden = !panel.hidden;
         btn.setAttribute('aria-expanded', panel.hidden ? 'false' : 'true');
+        if (!panel.hidden) {
+            // under the button, wherever the page is scrolled to
+            var box = btn.getBoundingClientRect();
+            panel.style.top = Math.round(box.bottom + 8) + 'px';
+            panel.style.right = Math.max(12, Math.round(window.innerWidth - box.right)) + 'px';
+        }
         renderLayoutPanel();
     }
     function closeLayoutPanel() {

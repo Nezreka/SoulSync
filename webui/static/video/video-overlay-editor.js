@@ -787,6 +787,8 @@
                 '<img class="voe-card-thumb" src="/api/video/overlays/templates/' + t.id + '/thumb?v=' + encodeURIComponent(t.updated_at || '') + '"' +
                 ' alt="" title="On a poster from your library, with sample values where that title has none (On real titles in the editor shows its own data)"' +
                 ' loading="lazy" onload="this.classList.add(\'voe-card-thumb--on\')" onerror="this.remove()">' +
+                // said on the card, not only in a tooltip (#2495)
+                '<span class="voe-card-sample">Sample values</span>' +
                 '<div class="voe-card-actions">' +
                     '<div class="voe-card-act" data-voe-dupe="' + t.id + '" title="Duplicate">' + I.copy + '</div>' +
                     '<div class="voe-card-act voe-card-act--danger" data-voe-del="' + t.id + '" data-voe-delname="' + esc(t.name) + '" title="Delete">' + I.trash + '</div>' +
@@ -1854,9 +1856,8 @@
             return;
         }
         if (l.type === 'rating_badge') {
-            var rbProv = l.provider || 'imdb';
-            var rbRaw = (ed.sample || {})[rbProv];
-            if (rbRaw == null && rbProv === 'rt_critic') rbRaw = (ed.sample || {}).rt;
+            var rbProv = ratingBadgeProvider(l);
+            var rbRaw = ratingBadgeRaw(l, ed.sample);
             var rbScore = formatRatingBadgeScore(rbProv, rbRaw, l.format || 'auto');
             el.style.transformOrigin = 'center';
             applyBadgeBg(el, l.bg);
@@ -1894,7 +1895,14 @@
             el.innerHTML = '<img src="' + esc(lsrc) + '" style="width:' + lbw + 'px;height:auto;display:block" draggable="false">';
             var lim = el.querySelector('img');
             lim.onload = function () { layoutLayer(el, l); };
+            // a status logo dropped in under the provider's own word still matches (#2490)
+            var lraw = l.field === 'status' ? (ed.sample || {}).status_raw : null;
             lim.onerror = function () {   // no pack → styled text fallback
+                if (lraw && lim.getAttribute('data-raw') !== '1') {
+                    lim.setAttribute('data-raw', '1');
+                    lim.src = '/api/video/overlays/logo/status/' + encodeURIComponent(String(lraw));
+                    return;
+                }
                 var txt = FIELDS[l.field] ? (FIELDS[l.field].fmt(lval) || String(lval)) : String(lval);
                 el.innerHTML = '<span></span>';
                 var sp = el.querySelector('span');
@@ -2144,6 +2152,12 @@
 
     // update just one layer's node in place (no full re-render → keeps inspector focus)
     // Conditional visibility — must mirror the compositor's _passes_when exactly.
+    // mirrors compositor.names_airing
+    function templateNamesAiring() {
+        return ((ed && ed.layers) || []).some(function (x) {
+            return x && x.when && x.when.field === 'status' && FIELDS.status.fmt(x.when.value) === 'Airing';
+        });
+    }
     function whenPasses(l, sample) {
         var w = l.when;
         if (!w || !w.field) return true;
@@ -2151,13 +2165,23 @@
         var has = raw != null && raw !== '';
         var op = w.op || 'exists';
         var want = w.value;
-        // one status vocabulary on both sides, like the server (#2490)
-        if (w.field === 'status' && has) { raw = FIELDS.status.fmt(raw); want = FIELDS.status.fmt(want) || want; }
+        var rawWord = raw;
+        // one status vocabulary on both sides, like the server (#2490). a
+        // template with no rule on Airing was made before it existed: there an
+        // airing show is Returning, so its Returning banners keep showing (#2493)
+        if (w.field === 'status' && has) {
+            rawWord = (sample || {}).status_raw || raw;
+            raw = FIELDS.status.fmt(raw); want = FIELDS.status.fmt(want) || want;
+            if (raw === 'Airing' && !templateNamesAiring()) raw = 'Returning';
+        }
         if (op === 'exists') return has;
         if (op === 'neq') return !has || String(raw).toLowerCase() !== String(want).toLowerCase();
         if (!has) return false;
         if (op === 'eq') return String(raw).toLowerCase() === String(want).toLowerCase();
-        if (op === 'contains') return String(raw).toLowerCase().indexOf(String(want).toLowerCase()) > -1;
+        if (op === 'contains') {
+            return String(rawWord).toLowerCase().indexOf(String(w.value).toLowerCase()) > -1 ||
+                String(raw).toLowerCase().indexOf(String(want).toLowerCase()) > -1;
+        }
         var a = parseFloat(raw), b = parseFloat(w.value);
         if (isNaN(a) || isNaN(b)) return false;
         if (op === 'gt') return a > b;
@@ -2177,13 +2201,35 @@
         node.classList.toggle('voe-layer--cond', skipped && !rendered);
         node.classList.toggle('voe-layer--off', rendered && (skipped || layerEmpty(l)));
     }
-    // nothing to draw for this sample: a bound badge (or every field of a row)
-    // with no value, or a title-logo image with no logo
+    // a rating badge's provider and value, as the compositor reads them
+    // (_rating_badge_tile): its provider, else its field, else imdb, and a
+    // rotten tomatoes score under either of its two names
+    function ratingBadgeProvider(l) { return String(l.provider || l.field || 'imdb').trim().toLowerCase(); }
+    function ratingBadgeRaw(l, sample) {
+        var s = sample || {}, prov = ratingBadgeProvider(l), raw = s[prov];
+        if (raw == null && prov === 'rt_critic') raw = s.rt;
+        else if (raw == null && prov === 'rt') raw = s.rt_critic;
+        return raw;
+    }
+    // nothing to draw for this sample, the way the compositor skips a layer:
+    // a bound badge (or every field of a row) with no value, a title-logo
+    // image with no logo, a rating badge or star row with no score, a logo
+    // badge with no value
     function layerEmpty(l) {
         var sample = ed.sample || {};
+        function blank(v) { return v == null || v === ''; }
         function none(field) { var f = FIELDS[field]; return !f || f.fmt(sample[field]) == null; }
         if (l.type === 'row') return !(l.fields || []).some(function (k) { return !none(k); });
         if (l.type === 'image' && l.logo) return !sample.logo_url;
+        if (l.type === 'rating_badge') return blank(ratingBadgeRaw(l, sample));
+        if (l.type === 'rating') {
+            var rv = sample[l.field || 'imdb'];
+            return blank(rv) || isNaN(parseFloat(rv));
+        }
+        if (l.type === 'logobadge') {
+            var lv = sample[l.field || ''];
+            return blank(lv) || (FIELDS[l.field] ? FIELDS[l.field].fmt(lv) == null : false);
+        }
         if (l.binding && l.binding.field) return none(l.binding.field);
         return false;
     }
