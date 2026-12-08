@@ -1929,90 +1929,85 @@ class PlexClient(MediaServerBase):
             logger.error(f"Plex folder scan failed: {e}")
             return False
 
-    def is_library_scanning(self, library_name: str = "Music") -> bool:
-        """Check if Plex library is currently scanning.
+    def _live_music_sections(self, library_name: str = "Music") -> List[Any]:
+        """The music sections in scope, read live from /library/sections.
 
-        In all-libraries mode, returns True if ANY music section is
-        scanning. Otherwise checks the auto-detected music section
-        first (same fix as ``trigger_library_scan`` — see #535) and
-        falls back to literal ``library_name`` lookup only when
-        auto-detection hasn't populated the cached reference.
-        """
-        if not self.ensure_connection():
-            logger.debug("Not connected to Plex, cannot check scan status")
+        A cached LibrarySection keeps the ``refreshing`` flag it had when it
+        was fetched, so a scan that started while it was cached read as
+        running forever and the scan automation waited out its 30 minutes
+        (#2507). Single-library mode picks the configured section by key
+        (two sections can share a name), all-libraries mode every music one.
+        Raises when the server can't be read or the section is gone: an
+        unknown scan state is not a finished scan."""
+        root = self.server.query('/library/sections')
+        dirs = [d for d in root.iter('Directory') if d.get('type') == 'artist']
+        if self._all_libraries_mode:
+            return dirs
+        key = getattr(self.music_library, 'key', None) if self.music_library is not None else None
+        if key is not None:
+            chosen = [d for d in dirs if str(d.get('key')) == str(key)]
+        else:
+            chosen = [d for d in dirs if (d.get('title') or '').lower() == library_name.lower()]
+        if not chosen:
+            raise LookupError(f"Plex music section {key or library_name!r} not in /library/sections")
+        return chosen
+
+    @staticmethod
+    def _section_refreshing(directory) -> bool:
+        flag = directory.get('refreshing')
+        if flag is None:
+            return False            # older servers leave it out: the activity check decides
+        flag = str(flag).strip().lower()
+        if flag in ('1', 'true'):
+            return True
+        if flag in ('0', 'false', ''):
             return False
+        raise ValueError(f"unreadable refreshing flag {flag!r} on section {directory.get('key')}")
 
-        try:
-            if self._all_libraries_mode:
-                sections = self._get_music_sections()
-                # Per-section refreshing flag check.
-                for section in sections:
-                    if hasattr(section, 'refreshing') and section.refreshing:
-                        logger.debug(f"Section '{section.title}' is refreshing")
-                        return True
-                # Activity feed check — match any music-section title.
-                try:
-                    activities = self.server.activities()
-                    section_titles = {s.title.lower() for s in sections}
-                    for activity in activities:
-                        activity_type = getattr(activity, 'type', 'unknown')
-                        activity_title = getattr(activity, 'title', '') or ''
-                        if activity_type not in ['library.scan', 'library.refresh']:
-                            continue
-                        if any(title in activity_title.lower() for title in section_titles):
-                            logger.debug(f"Matching scan activity: {activity_title}")
-                            return True
-                except Exception as activities_error:
-                    logger.debug(f"Could not check server activities: {activities_error}")
-                return False
+    def is_library_scanning(self, library_name: str = "Music") -> bool:
+        """Is a music section in scope scanning right now? (#2507)
 
-            # Same resolution as trigger_library_scan — prefer the
-            # auto-detected section so non-English Plex section names
-            # (Música, Musique, Musik) don't break scan-status checks.
-            if self.music_library is not None:
-                library = self.music_library
-            else:
-                library = self.server.library.section(library_name)
+        Live on every call: the sections' ``refreshing`` flags from
+        /library/sections, then the server's activity feed for a library
+        scan or refresh on one of those sections (some scans only show
+        there). Raises when the state can't be read (not connected, the
+        section is gone, the request failed): callers treat that as "still
+        scanning" with their own timeout as the backstop, never as done.
+        """
+        if not self.ensure_connection() or self.server is None:
+            raise ConnectionError("Not connected to Plex, scan state unknown")
 
-            # Check if library has a scanning attribute or is refreshing
-            # The Plex API exposes this through the library's refreshing property
-            refreshing = hasattr(library, 'refreshing') and library.refreshing
-            logger.debug("Library.refreshing = %s", refreshing)
-
-            if refreshing:
-                logger.debug("Library is refreshing")
+        sections = self._live_music_sections(library_name)
+        for d in sections:
+            if self._section_refreshing(d):
+                logger.debug("Plex section %s (%s) is refreshing", d.get('key'), d.get('title'))
                 return True
 
-            # Alternative method: Check server activities for scanning.
-            # Match on the actual resolved section's title — NOT the
-            # `library_name` arg, which defaults to "Music" and would
-            # never match activities for non-English sections like
-            # "Música" / "Musique" / "Musik" (#535).
-            section_title = getattr(library, 'title', library_name)
-            try:
-                activities = self.server.activities()
-                logger.debug("Found %s server activities", len(activities))
-
-                for activity in activities:
-                    # Look for library scan activities
-                    activity_type = getattr(activity, 'type', 'unknown')
-                    activity_title = getattr(activity, 'title', 'unknown')
-                    logger.debug("Activity - type=%s title=%s", activity_type, activity_title)
-
-                    if (activity_type in ['library.scan', 'library.refresh'] and
-                        section_title.lower() in activity_title.lower()):
-                        logger.debug("Found matching scan activity: %s", activity_title)
-                        return True
-            except Exception as activities_error:
-                logger.debug(f"Could not check server activities: {activities_error}")
-
-            logger.debug("No scan activity detected")
+        keys = {str(d.get('key')) for d in sections}
+        titles = {(d.get('title') or '').lower() for d in sections if d.get('title')}
+        try:
+            # read raw: plexapi's Activity drops the <Context librarySectionID>
+            feed = self.server.query('/activities')
+        except Exception as activities_error:  # noqa: BLE001
+            # the flags above were read live; the feed only adds scans they miss
+            logger.debug(f"Could not check Plex activities: {activities_error}")
             return False
+        for activity in feed.iter('Activity'):
+            if activity.get('type') not in ('library.scan', 'library.refresh'):
+                continue
+            context = activity.find('Context')
+            section_id = context.get('librarySectionID') if context is not None else None
+            if section_id is not None:
+                if str(section_id) in keys:
+                    logger.debug("Plex scan activity on section %s", section_id)
+                    return True
+                continue
+            title = (activity.get('title') or '').lower()
+            if any(t in title for t in titles):
+                logger.debug("Plex scan activity: %s", title)
+                return True
+        return False
 
-        except Exception as e:
-            logger.debug(f"Error checking if library is scanning: {e}")
-            return False
-    
     def search_albums(self, album_name: str = "", artist_name: str = "", limit: int = 20) -> List[Dict[str, Any]]:
         """Search for albums in Plex library"""
         if not self.ensure_connection() or not self._can_query():
