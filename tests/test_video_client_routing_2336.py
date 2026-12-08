@@ -98,7 +98,7 @@ def test_a_chosen_instance_gets_its_own_category(monkeypatch):
     import core.torrent_clients.base as base
     seen = {}
 
-    async def add(adapter, url, category=None, save_path=None, fallback_magnet=None):
+    async def add(adapter, url, category=None, save_path=None, fallback_magnet=None, **_kw):
         seen.update(category=category, save_path=save_path)
         return "abc123"
     monkeypatch.setattr(tc, "get_adapter_for_client", lambda cid: seen.setdefault("client", cid) and _Adapter())

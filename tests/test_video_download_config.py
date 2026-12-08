@@ -67,6 +67,8 @@ _SEED_DEFAULTS = {"seed_ratio_goal": 0.0, "seed_time_goal_hours": 0, "seed_remov
                   "usenet_remove_completed": "off",
                   # a release the client failed is replaced by the next one: on
                   "redownload_failed": True,
+                  # #2502: programs and shortcuts refused (on), the slow rule off
+                  "block_unsafe_files": True, "slow_min_kbps": 0, "slow_max_eta_hours": 0,
                   # Specials are monitored unless someone turns this off
                   "monitor_specials": True,
                   # no country's title is searched until someone picks one (#2367)
