@@ -31,6 +31,12 @@ def test_the_stand_in_is_a_setting(monkeypatch):
     assert registry.get_primary_source() == "musicbrainz"
 
 
+def test_no_spotify_client_at_all_uses_the_stand_in_too(monkeypatch):
+    _patch(monkeypatch, {"metadata.fallback_source": "spotify",
+                         "metadata.spotify_unavailable_source": "musicbrainz"}, None)
+    assert registry.get_primary_source() == "musicbrainz"
+
+
 def test_no_setting_keeps_the_old_default(monkeypatch):
     _patch(monkeypatch, {"metadata.fallback_source": "spotify"}, _Down())
     assert registry.get_primary_source() == registry.METADATA_SOURCE_PRIORITY[0]

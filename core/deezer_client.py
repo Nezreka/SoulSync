@@ -200,16 +200,26 @@ def contributor_names(contributors: Any, fallback: str) -> List[str]:
     if not isinstance(contributors, list) or len(contributors) < 2:
         return [fallback]
     names: List[str] = []
-    seen = set()
+    seen_ids = set()
+    seen_names = set()       # every name taken
+    idless_names = set()     # names taken from an entry without an id
     for c in contributors:
         if not isinstance(c, dict) or not c.get('name'):
             continue
         name = str(c['name'])
-        # by id when deezer gives one: two different artists can share a name
-        key = ('id', str(c['id'])) if c.get('id') else ('name', name.casefold())
-        if key in seen:
-            continue
-        seen.add(key)
+        folded = name.casefold()
+        if c.get('id'):
+            # by id: two different artists can share a name. but the same name
+            # already listed without an id is that artist again
+            if str(c['id']) in seen_ids or folded in idless_names:
+                continue
+            seen_ids.add(str(c['id']))
+        else:
+            # no id: by name, against every artist already listed
+            if folded in seen_names:
+                continue
+            idless_names.add(folded)
+        seen_names.add(folded)
         names.append(name)
     return names or [fallback]
 

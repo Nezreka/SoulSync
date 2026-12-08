@@ -84,6 +84,14 @@ def test_two_different_artists_with_one_name_both_stay():
     assert contributor_names(two, "Ghost") == ["Ghost", "Ghost"]
 
 
+def test_an_entry_without_an_id_is_the_named_artist_again():
+    """deezer listing staarz with an id and again without one: once"""
+    either = [{"id": 1, "name": "glichery"}, {"id": 2, "name": "Staarz"}, {"name": "staarz"}]
+    assert contributor_names(either, "glichery") == ["glichery", "Staarz"]
+    first = [{"name": "Staarz"}, {"id": 2, "name": "Staarz"}, {"id": 3, "name": "Bibi"}]
+    assert contributor_names(first, "Staarz") == ["Staarz", "Bibi"]
+
+
 def test_an_unreadable_album_keeps_the_songs_artist():
     data = _client(None)._build_enhanced_track({
         "id": 5, "title": "Song", "artist": {"name": "Singer"}, "album": {"id": 7, "title": "A"}})

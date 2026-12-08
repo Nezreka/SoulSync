@@ -560,7 +560,7 @@ def get_primary_source(spotify_client_factory: Optional[MetadataClientFactory] =
         try:
             spotify = get_spotify_client(client_factory=spotify_client_factory)
             if not spotify:
-                return _default
+                return _spotify_stand_in(_default)
             # Availability, NOT auth: a user who picked Spotify Free
             # (metadata.spotify_free) has no credentials by design, so
             # is_spotify_authenticated() is False for them forever. Gating on it
