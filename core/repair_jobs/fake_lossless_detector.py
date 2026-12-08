@@ -41,6 +41,8 @@ class FakeLosslessDetectorJob(RepairJob):
         result = JobResult()
 
         # Check if ffprobe is available
+        retire_unmeasured_findings(context.db)
+
         if not _is_ffprobe_available():
             if not _ffprobe_warned:
                 logger.warning("ffprobe not found — Fake Lossless Detector requires ffmpeg/ffprobe to be installed")
@@ -209,6 +211,35 @@ class FakeLosslessDetectorJob(RepairJob):
         except Exception as exc:
             logger.debug("Could not estimate filesystem lossless scope: %s", exc)
         return count
+
+
+def retire_unmeasured_findings(db) -> int:
+    """close the open findings the old test filed (#2482): a 'cutoff' that
+    was a filter setting, never a measurement, so a quiet intro was flagged.
+    they carry detected_cutoff_khz and no reason; this run re-checks every
+    file and files a measured finding for a real fake"""
+    if db is None:
+        return 0
+    conn = None
+    try:
+        conn = db._get_connection()
+        closed = conn.execute(
+            "UPDATE repair_findings SET status = 'resolved', user_action = 'obsolete', "
+            "resolved_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP "
+            "WHERE job_id = 'fake_lossless_detector' AND status = 'pending' "
+            "AND finding_type = 'fake_lossless' "
+            "AND json_extract(details_json, '$.detected_cutoff_khz') IS NOT NULL "
+            "AND json_extract(details_json, '$.reason') IS NULL").rowcount or 0
+        conn.commit()
+        if closed:
+            logger.info("Fake lossless: closed %d finding(s) from the old cutoff test", closed)
+        return closed
+    except Exception as exc:  # noqa: BLE001 - tidying old rows never fails a scan
+        logger.debug("closing old fake lossless findings failed: %s", exc)
+        return 0
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 def _is_ffprobe_available() -> bool:

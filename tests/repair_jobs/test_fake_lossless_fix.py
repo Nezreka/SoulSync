@@ -189,6 +189,29 @@ def test_an_uncatalogued_file_is_only_removed_when_asked(tmp_path: Path):
     assert [e["source"] for e in list_entries(str(transfer))["entries"]] == ["fake_lossless"]
 
 
+def test_findings_from_the_old_cutoff_test_are_closed(tmp_path):
+    """#2482: the old test filed a 'cutoff' that was a filter setting (a quiet
+    intro got flagged). its open findings are closed; a measured one stays"""
+    import json
+    import core.repair_jobs.fake_lossless_detector as fld
+    from database.music_database import MusicDatabase
+
+    db = MusicDatabase(str(tmp_path / "m.db"))
+    rows = [("old", {"detected_cutoff_khz": 15.4, "expected_min_khz": 16.0}, "pending"),
+            ("new", {"music_to_khz": 15.5, "silent_from_khz": 19.5, "reason": "lossy source"}, "pending"),
+            ("dismissed", {"detected_cutoff_khz": 15.4}, "dismissed")]
+    with db._get_connection() as conn:
+        for title, details, status in rows:
+            conn.execute("INSERT INTO repair_findings (job_id, finding_type, title, status, details_json) "
+                         "VALUES ('fake_lossless_detector', 'fake_lossless', ?, ?, ?)",
+                         (title, status, json.dumps(details)))
+        conn.commit()
+    assert fld.retire_unmeasured_findings(db) == 1
+    with db._get_connection() as conn:
+        got = dict(conn.execute("SELECT title, status FROM repair_findings").fetchall())
+    assert got == {"old": "resolved", "new": "pending", "dismissed": "dismissed"}
+
+
 def test_the_detector_asks_the_imports_own_check(monkeypatch):
     """#2482: the job had its own test (the first 30 s through one gentle
     filter at 0.35 of the sample rate), which flagged quiet intros and could
