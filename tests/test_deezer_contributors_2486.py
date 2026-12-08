@@ -3,7 +3,19 @@
 Deezer can list one artist twice (Main and again as Featured), and the tags
 got every name twice. and /track/<id> gives the album no artist, so the
 song's singer stood in as album artist and one album split in two."""
+import pytest
+
+import core.deezer_client as _dz
 from core.deezer_client import DeezerClient, Track, contributor_names
+
+
+@pytest.fixture(autouse=True)
+def _empty_cache(monkeypatch):
+    """hermetic: no test reads the real metadata cache"""
+    class Empty:
+        def get_entity(self, *_a):
+            return None
+    monkeypatch.setattr(_dz, "get_metadata_cache", lambda: Empty())
 
 AUTOMOTIVO = [
     {"id": 182144827, "name": "glichery", "role": "Main"},
@@ -43,6 +55,33 @@ def test_the_album_artist_is_the_albums_own(monkeypatch):
         "contributors": [{"id": 1, "name": "Lena Raine"}]})
     assert data["artists"] == ["Lena Raine"]
     assert data["album"]["artists"] == ["Maclaine Diemer"]
+
+
+def test_a_cached_album_costs_no_rate_limit_slot(monkeypatch):
+    """get_album_raw waits for a throttle slot before its cache check: a
+    cached album (any cached album, a search's too) is read straight from the
+    cache, and deezer is only asked on a miss"""
+    import core.deezer_client as dz
+
+    class Cache:
+        def get_entity(self, source, kind, eid):
+            return {"id": 7, "title": "A", "artist": {"name": "Album Artist"}} if eid == "7" else None
+
+    monkeypatch.setattr(dz, "get_metadata_cache", lambda: Cache())
+    asked = []
+    client = object.__new__(DeezerClient)
+    client.get_album_raw = lambda album_id: asked.append(album_id) or {"artist": {"name": "Fetched"}}
+    hit = client._build_enhanced_track({"id": 1, "title": "S", "artist": {"name": "Singer"},
+                                        "album": {"id": 7, "title": "A"}})
+    assert hit["album"]["artists"] == ["Album Artist"] and asked == []
+    miss = client._build_enhanced_track({"id": 2, "title": "S", "artist": {"name": "Singer"},
+                                         "album": {"id": 8, "title": "B"}})
+    assert miss["album"]["artists"] == ["Fetched"] and asked == ["8"]
+
+
+def test_two_different_artists_with_one_name_both_stay():
+    two = [{"id": 1, "name": "Ghost"}, {"id": 2, "name": "Ghost"}, {"id": 1, "name": "Ghost"}]
+    assert contributor_names(two, "Ghost") == ["Ghost", "Ghost"]
 
 
 def test_an_unreadable_album_keeps_the_songs_artist():

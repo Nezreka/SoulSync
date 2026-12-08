@@ -205,10 +205,11 @@ def contributor_names(contributors: Any, fallback: str) -> List[str]:
         if not isinstance(c, dict) or not c.get('name'):
             continue
         name = str(c['name'])
+        # by id when deezer gives one: two different artists can share a name
         key = ('id', str(c['id'])) if c.get('id') else ('name', name.casefold())
-        if key in seen or ('name', name.casefold()) in seen:
+        if key in seen:
             continue
-        seen.update({key, ('name', name.casefold())})
+        seen.add(key)
         names.append(name)
     return names or [fallback]
 
@@ -995,13 +996,25 @@ class DeezerClient:
         it can't be read, so the caller keeps what it had"""
         if not album_id:
             return None
-        fetch = getattr(self, 'get_album_raw', None)
-        if not callable(fetch):
-            return None
+        # the cache first, and any cached album will do (a search's album has
+        # its artist too): get_album_raw waits for a rate-limit slot before it
+        # even looks at the cache, and wants a full album there
+        raw = None
         try:
-            raw = fetch(album_id) or {}
-        except Exception:  # noqa: BLE001 - a name is never a reason to fail
-            return None
+            cached = get_metadata_cache().get_entity('deezer', 'album', str(album_id))
+            if isinstance(cached, dict) and isinstance(cached.get('artist'), dict) \
+                    and cached['artist'].get('name'):
+                raw = cached
+        except Exception:  # noqa: BLE001 - no cache: ask deezer
+            raw = None
+        if raw is None:
+            fetch = getattr(self, 'get_album_raw', None)
+            if not callable(fetch):
+                return None
+            try:
+                raw = fetch(album_id) or {}
+            except Exception:  # noqa: BLE001 - a name is never a reason to fail
+                return None
         artist = raw.get('artist') if isinstance(raw, dict) else None
         name = artist.get('name') if isinstance(artist, dict) else None
         return str(name).strip() or None if name else None
