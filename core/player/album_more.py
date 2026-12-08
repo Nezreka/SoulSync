@@ -197,7 +197,7 @@ def similar_albums_for_album(db: Any, album_id: int, limit: int = 12) -> List[Di
 
         placeholders = ",".join("?" for _ in ranked_ids)
         alb_rows = conn.execute(
-            f"SELECT al.id, al.title, ar.name, al.year, al.image_url "
+            f"SELECT al.id, al.title, ar.name, al.year, al.image_url, al.explicit "
             f"FROM lib2_albums al "
             f"LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id "
             f"WHERE al.id IN ({placeholders})",
@@ -224,6 +224,8 @@ def similar_albums_for_album(db: Any, album_id: int, limit: int = 12) -> List[Di
             "remote_image_url": None,
             "score": avg_sc,
             "reason": reason,
+            # the kids guard drops explicit cards from this answer (api/content_guard _DEEP)
+            "explicit": r[5],
         })
     return out
 
