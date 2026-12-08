@@ -567,6 +567,15 @@ function setCurrentProfile(profile) {
 // the path the browser opened, read before react's "/" redirect rewrites it
 const PF_BOOT_PATH = (window.SoulSyncURL?.strip(window.location.pathname) ?? window.location.pathname);
 
+// a not_allowed refusal is news when the page thought it was allowed: an
+// admin just took it away, so the map refreshes and the member is told. when
+// the server's map already says no, the call just shouldn't have been made
+// and nobody needs a toast about it (#2472)
+function refusalIsNews(body, map) {
+    if (!map || !map.live || map.isAdmin || !body || !body.permission) return true;
+    return !(map.effective && map.effective[body.permission] === false);
+}
+
 // with 2+ profiles every data api answers 401 profile_required to a browser
 // that hasn't picked one. a page that's already open gets that when its
 // profile is deleted: reload once so the picker shows. once a minute at
@@ -586,14 +595,27 @@ const PF_BOOT_PATH = (window.SoulSyncURL?.strip(window.location.pathname) ?? win
                     // changed it): the server's own words, and the map
                     // refreshes so the control goes away
                     if (body && body.error === 'not_allowed') {
-                        if (window.SoulSyncPerms) window.SoulSyncPerms.load({ force: true });
-                        if (Date.now() - restrictedToastAt < 4000) return;
-                        restrictedToastAt = Date.now();
-                        if (typeof showToast === 'function') {
-                            // said once, never kept in the panel (#2191)
-                            showToast(body.message || "That isn't part of your profile. Ask an admin if you'd like it.", 'info',
-                                null, { history: false });
-                        }
+                        const perms = window.SoulSyncPerms;
+                        const tell = (map) => {
+                            // the server's map already said no: a call the page
+                            // shouldn't have made (a member with music off still
+                            // gets the sidebar's music polls at boot), not a
+                            // change to tell anyone about (#2472)
+                            if (!refusalIsNews(body, map)) return;
+                            if (Date.now() - restrictedToastAt < 4000) return;
+                            restrictedToastAt = Date.now();
+                            if (perms) perms.load({ force: true });
+                            if (typeof showToast === 'function') {
+                                // said once, never kept in the panel (#2191)
+                                showToast(body.message || "That isn't part of your profile. Ask an admin if you'd like it.", 'info',
+                                    null, { history: false });
+                            }
+                        };
+                        // at boot the map is the profile columns' guess: wait
+                        // for the server's own before deciding
+                        const map = perms ? perms.get() : null;
+                        if (perms && !(map && map.live)) perms.load().then(tell, () => tell(null));
+                        else tell(map);
                         return;
                     }
                     if (!body || body.restricted !== true) return;
