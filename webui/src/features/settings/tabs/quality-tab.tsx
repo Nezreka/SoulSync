@@ -1220,7 +1220,7 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
               </>
             }
             htmlFor="lossy-copy-delete-original"
-            help="After conversion the original is removed for good, once the copy is checked: the lossless file, and with Also convert lossy downloads on, the AAC, Opus or Vorbis file too."
+            help="After conversion the original is removed for good, once ffmpeg has written the copy: the lossless file, and with Also convert lossy downloads on, the AAC, Opus or Vorbis file too."
             more="Its acquired quality stays recorded, so keeping only the lossy file is not shown as a new upgrade."
           >
             <Switch
