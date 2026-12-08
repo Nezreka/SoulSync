@@ -649,7 +649,9 @@ def _prepare_upgrade_artifact(file_path: str, context: dict, profile: dict):
 
     lossy_enabled = bool(profile.get("lossy_copy_enabled"))
     expects_lossy = lossy_enabled and is_lossless_audio_path(primary)
-    source_quality = probe_audio_quality(primary) if lossy_enabled and not expects_lossy else None
+    source_quality = (probe_audio_quality(primary)
+                      if lossy_enabled and not expects_lossy and profile.get("lossy_copy_from_lossy")
+                      else None)
     lossy = create_lossy_copy(primary, settings={
         "enabled": profile.get("lossy_copy_enabled"),
         "codec": profile.get("lossy_copy_codec"),

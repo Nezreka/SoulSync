@@ -19,6 +19,19 @@ def test_the_plan_never_converts_up_or_into_its_own_codec():
     assert lossy_conversion_plan(AudioQuality("mp3", 320, 44100, None), "opus", "320") == ("opus", "256")
 
 
+def test_a_probed_bitrate_is_read_as_the_standard_rate_it_was_encoded_at():
+    """an "aac 320" probes at 317-319: it is converted at, and judged as, mp3 320"""
+    assert lossy_conversion_plan(AudioQuality("aac", 318, 44100, None), "mp3", "320") == ("mp3", "320")
+    assert lossy_conversion_plan(AudioQuality("aac", 250, 44100, None), "mp3", "320") == ("mp3", "256")
+    assert lossy_conversion_plan(AudioQuality("aac", 20, 44100, None), "mp3", "320") == ("mp3", "20")
+
+
+def test_the_guard_passes_an_aac_probed_just_under_320(monkeypatch):
+    on = {"lossy_copy_enabled": True, "lossy_copy_from_lossy": True,
+          "lossy_copy_codec": "mp3", "lossy_copy_bitrate": "320"}
+    assert _guard(monkeypatch, AudioQuality("aac", 318, 44100, None), on) is None
+
+
 def test_a_converted_file_counts_no_better_than_its_source():
     src = AudioQuality("aac", 256, 44100, None)
     out = AudioQuality("mp3", 256, 44100, None)

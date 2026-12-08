@@ -941,6 +941,19 @@ def m4a_codec(path):
 
 # #2496: the lossy copy's codec as the probe names a file's format
 _LOSSY_FAMILY = {"mp3": {"mp3"}, "opus": {"opus"}, "aac": {"aac", "m4a"}}
+# the rates the encoders write (lame's mp3 table; aac and opus take the same)
+_STANDARD_KBPS = (32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320)
+
+
+def _snap_kbps(kbps: int) -> int:
+    """a probed bitrate as the standard rate it was encoded at: an "aac 320"
+    probes at 317-319 and is a 320, not a 317 that misses a 320 target: the
+    nearest standard rate within 5%, else the highest one at or below it"""
+    near = [rate for rate in _STANDARD_KBPS if abs(rate - kbps) <= rate * 0.05]
+    if near:
+        return min(near, key=lambda rate: abs(rate - kbps))
+    below = [rate for rate in _STANDARD_KBPS if rate <= kbps]
+    return below[-1] if below else int(kbps)
 
 
 def lossy_conversion_plan(source_quality, codec, bitrate):
@@ -959,7 +972,7 @@ def lossy_conversion_plan(source_quality, codec, bitrate):
         target = 320
     if codec == "opus":
         target = min(target, 256)
-    return codec, str(min(target, int(src_kbps)))
+    return codec, str(min(target, _snap_kbps(int(src_kbps))))
 
 
 def create_lossy_copy(final_path, settings=None):

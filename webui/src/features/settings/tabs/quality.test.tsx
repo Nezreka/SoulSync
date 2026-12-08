@@ -508,7 +508,7 @@ describe('the controls', () => {
     // the switch that deletes says so beside its name
     expect(
       document.getElementById('lossy-copy-delete-original')!.closest('[data-row]')!.textContent,
-    ).toContain('deletes the lossless source');
+    ).toContain('deletes the original');
   });
 
   it('adds, moves by its menu and by the keyboard, and removes targets', async () => {
