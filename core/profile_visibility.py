@@ -115,7 +115,15 @@ def current_rules() -> ProfileRules:
     pid = getattr(g, "profile_id", None) if hasattr(g, "profile_id") else get_current_profile_id()
 
     if admin or pid == 1:
-        rules = ProfileRules(profile_id=pid, is_admin=True)
+        # an admin sees every library and rating, but hiding explicit music
+        # is a choice any profile makes for itself (the old shown_rows read it
+        # for everyone)
+        try:
+            from core.player.sources.music import hides_explicit
+            admin_hides = bool(hides_explicit())
+        except Exception:  # noqa: BLE001 - an admin is never locked out
+            admin_hides = False
+        rules = ProfileRules(profile_id=pid, is_admin=True, hide_explicit=admin_hides)
         g._profile_visibility_rules = rules
         return rules
 
@@ -327,8 +335,12 @@ def visible_ids(
             return set()
         if music_conn is not None:
             return _visible_music_ids(music_conn, k, wanted, r, require_owned=require_owned)
+        from contextlib import closing
+
         from database.music_database import get_database
-        with get_database()._get_connection() as conn:
+        # closing, not `with conn`: that only ends a transaction and the
+        # connection stayed open, one a call
+        with closing(get_database()._get_connection()) as conn:
             return _visible_music_ids(conn, k, wanted, r, require_owned=require_owned)
 
     if k in ("movie", "show", "episode"):

@@ -435,7 +435,20 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             return False
         try:
             from core.library2.sql_util import entity_visible
-            return not entity_visible(conn, entity, entity_id)
+            if not entity_visible(conn, entity, entity_id):
+                return True
+            # hardening #1: what the profile's rules hide (explicit on a kids
+            # profile) doesn't exist for it either, on every route that names
+            # the row -- its page, its versions, its files alike
+            # only the explicit rule here: the library scope is entity_visible's
+            # above, and a member may open catalogue rows it doesn't own
+            from core.profile_visibility import can_see_item, current_rules
+            rules = current_rules()
+            if not rules.hide_explicit:
+                return False
+            import dataclasses
+            return not can_see_item(entity, entity_id, music_conn=conn,
+                                    rules=dataclasses.replace(rules, music_scope=None))
         except Exception as exc:  # noqa: BLE001
             # third #1062 review G03-7: fail closed. answering "visible" opened
             # every own library's pages to every profile on any bug here
@@ -5888,6 +5901,11 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 return _fail("Artist not found", 404)
             files, total = Q.list_artist_track_files(
                 conn, artist_id, search=search, page=page, limit=limit)
+            # hardening #1: a file of a song the profile's rules hide isn't listed
+            from core.profile_visibility import filter_rows
+            shown = filter_rows("track", files, id_key="track_id", music_conn=conn)
+            total -= len(files) - len(shown)
+            files = shown
         total_pages = (total + limit - 1) // limit if limit else 0
         return jsonify({
             "success": True,

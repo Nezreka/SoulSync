@@ -10147,17 +10147,23 @@ def get_library_album_tracks(album_id):
     """
     try:
         tracks = get_database().get_tracks_by_album(album_id)
-        return jsonify({
-            "success": True,
-            "tracks": [{
-                'id': t.id,
-                'title': t.title,
-                'track_number': t.track_number,
-                'file_path': t.file_path,
-                'duration': t.duration,
-                'bitrate': t.bitrate,
-            } for t in tracks if t.file_path]
-        })
+        rows = [{
+            'id': t.id,
+            'title': t.title,
+            'track_number': t.track_number,
+            'file_path': t.file_path,
+            'duration': t.duration,
+            'bitrate': t.bitrate,
+        } for t in tracks if t.file_path]
+        # hardening #1: an album the profile's rules hide isn't there, and its
+        # hidden songs aren't listed
+        from core.profile_visibility import can_see_item, current_rules, filter_rows
+        if current_rules().is_music_restricted:
+            with contextlib.closing(get_database()._get_connection()) as conn:
+                if not can_see_item("album", album_id, music_conn=conn):
+                    return jsonify({"success": False, "error": "Album not found", "tracks": []}), 404
+                rows = filter_rows("track", rows, id_key="id", music_conn=conn)
+        return jsonify({"success": True, "tracks": rows})
 
     except Exception as e:
         logger.error(f"Error fetching tracks for library album {album_id}: {e}")
@@ -10568,6 +10574,18 @@ def get_artist_enhanced_detail(artist_id):
         result = database.get_artist_full_detail(artist_id)
         if not result.get('success'):
             return jsonify(result), 404
+        # hardening #1: an artist the profile's rules hide isn't there; a shown
+        # one lists only the albums and songs the profile may see
+        from core.profile_visibility import can_see_item, current_rules, filter_rows
+        if current_rules().is_music_restricted:
+            with contextlib.closing(database._get_connection()) as conn:
+                if not can_see_item("artist", artist_id, music_conn=conn):
+                    return jsonify({"success": False, "error": "Artist not found"}), 404
+                albums = filter_rows("album", result.get('albums') or [], id_key="id", music_conn=conn)
+                for album in albums:
+                    if isinstance(album.get('tracks'), list):
+                        album['tracks'] = filter_rows("track", album['tracks'], id_key="id", music_conn=conn)
+                result['albums'] = albums
 
         # Fix image URLs for artist and all albums (resolve Plex/Jellyfin relative paths)
         if result.get('artist', {}).get('thumb_url'):

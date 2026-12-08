@@ -76,6 +76,12 @@ def stats_cached():
         time_range = request.args.get('range', '7d')
         data = _stats_queries.get_cached_stats(get_database(), fix_artist_image_url, time_range,
                                                profile_id=get_current_profile_id())
+        # hardening #1: what the profile's rules hide isn't in its charts
+        from core.profile_visibility import current_rules, filter_rows
+        if current_rules().is_music_restricted:
+            for key, kind in (('top_artists', 'artist'), ('top_albums', 'album'), ('top_tracks', 'track')):
+                if isinstance(data.get(key), list):
+                    data[key] = filter_rows(kind, data[key], id_key='id')
         return jsonify({'success': True, **data})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
