@@ -230,6 +230,34 @@ def push_poster_bytes(db, kind: str, item_id: int, jpeg: bytes, delete_key=None)
         return None
 
 
+# an overlay run collects the cached copies to forget and drops them once at
+# the end (poster_refresh_batch), instead of a pass over the cache per poster
+_forget_batch = None
+
+
+class poster_refresh_batch:
+    """``with poster_refresh_batch():`` around a run of pushes"""
+
+    def __enter__(self):
+        global _forget_batch
+        self._outer = _forget_batch
+        if _forget_batch is None:
+            _forget_batch = set()
+        return self
+
+    def __exit__(self, *exc):
+        global _forget_batch
+        if self._outer is None:
+            pending, _forget_batch = _forget_batch, None
+            if pending:
+                try:
+                    from core.image_cache import get_image_cache
+                    get_image_cache().forget_matching(pending)
+                except Exception:   # noqa: BLE001 - best-effort
+                    logger.debug("batched poster cache forget failed", exc_info=True)
+        return False
+
+
 def refresh_local_poster(db, kind: str, item_id: int, server_id=None, new_thumb=None) -> None:
     """SoulSync's own pages show the poster just pushed (#2491): apply, remove
     and reset all come through push_poster_bytes. the title follows the server's
@@ -248,7 +276,9 @@ def refresh_local_poster(db, kind: str, item_id: int, server_id=None, new_thumb=
             fragments.add(f"/Items/{sid}/Images/Primary")
         if new_thumb and new_thumb != old:
             db.set_server_poster_path(kind, item_id, new_thumb)
-        if fragments:
+        if fragments and _forget_batch is not None:
+            _forget_batch.update(fragments)
+        elif fragments:
             from core.image_cache import get_image_cache
             get_image_cache().forget_matching(fragments)
     except Exception:   # noqa: BLE001 - the server has the new art; ours catches up on a scan
@@ -385,23 +415,8 @@ def apply_scopes_sync(db, scopes, *, force=False, on_progress=None) -> dict:
             return {"ok": False, "error": "an overlay run is already in progress"}
         _reset("apply")
     try:
-        svc = OverlayApplyService(db)
-        jobs = svc.build_jobs(scopes, force=force)   # build_jobs already drops disabled/unassigned scopes
-        _JOB.update(total=len(jobs), phase="running")
-
-        def _prog(p):
-            _JOB.update(p)
-            _emit_progress()
-            if on_progress:
-                on_progress(p)
-
-        res = run_apply(svc.applier(), jobs, on_progress=_prog)
-        restores = svc.build_restore_jobs(scopes)
-        if restores:
-            _JOB["total"] = len(jobs) + len(restores)
-            res["restored"] = _apply_restores(db, svc, restores, offset=len(jobs))
-        _JOB["phase"] = "done"
-        return {"ok": True, **res}
+        with poster_refresh_batch():
+            return _apply_sync(db, scopes, force, on_progress)
     except Exception as e:
         logger.exception("overlay apply (sync) failed")
         _JOB.update(phase="error", error=str(e))
@@ -411,7 +426,32 @@ def apply_scopes_sync(db, scopes, *, force=False, on_progress=None) -> dict:
         _emit_progress(force=True)
 
 
+def _apply_sync(db, scopes, force, on_progress):
+    svc = OverlayApplyService(db)
+    jobs = svc.build_jobs(scopes, force=force)   # build_jobs already drops disabled/unassigned scopes
+    _JOB.update(total=len(jobs), phase="running")
+
+    def _prog(p):
+        _JOB.update(p)
+        _emit_progress()
+        if on_progress:
+            on_progress(p)
+
+    res = run_apply(svc.applier(), jobs, on_progress=_prog)
+    restores = svc.build_restore_jobs(scopes)
+    if restores:
+        _JOB["total"] = len(jobs) + len(restores)
+        res["restored"] = _apply_restores(db, svc, restores, offset=len(jobs))
+    _JOB["phase"] = "done"
+    return {"ok": True, **res}
+
+
 def _run(db, scopes, force, remove, reset=False):
+    with poster_refresh_batch():
+        _run_batched(db, scopes, force, remove, reset)
+
+
+def _run_batched(db, scopes, force, remove, reset=False):
     try:
         svc = OverlayApplyService(db)
         if reset:

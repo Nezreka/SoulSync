@@ -3846,7 +3846,7 @@ A Deep Scan that would remove more than half of a library over 100 titles does i
 
 - `GET /api/video/scan/held` (admin): each held removal, `{key, table, server_source, count, existing, reason, at, titles}` with the first 25 titles.
 - `POST /api/video/scan/held/confirm` (admin), body `{table, server_source}`: removes the held titles still there, and their overlay records. Database rows only; no file is touched. Answers `{removed}`.
-- `POST /api/video/scan/held/dismiss` (admin), same body: keeps them and drops the hold until a scan finds them missing again.
+- `POST /api/video/scan/held/dismiss` (admin), same body: keeps them for good (later scans don't hold them again; one the server lists again leaves that list). Any scan that sees a held title on the server takes it off the hold first.
 
 ### Video chapters
 

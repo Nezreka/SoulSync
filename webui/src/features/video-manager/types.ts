@@ -66,6 +66,8 @@ export interface TitleRow extends FileFacts {
   shelf_life?: ShelfLife;
   /** #2492: its poster carries an overlay SoulSync applied */
   overlay?: boolean;
+  /** when that overlay was put on (it versions the poster's address, #2491) */
+  overlay_at?: string | null;
 }
 
 /** a score 0-100 (higher means keep), or the gate protecting the title */

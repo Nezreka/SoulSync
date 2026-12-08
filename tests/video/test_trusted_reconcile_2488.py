@@ -84,9 +84,6 @@ def test_a_scan_that_cant_vouch_for_its_read_keeps_them_and_says_why(db, reporte
 def test_an_admin_confirms_or_keeps_a_held_removal(db):
     _seed(db)
     VideoLibraryScanner(db).scan_sync(lambda: Source(_movies(3), None), mode="deep")
-    db.dismiss_held_prune("movies", "plex")
-    assert db.held_prunes() == [] and _count(db) == 249
-    VideoLibraryScanner(db).scan_sync(lambda: Source(_movies(3), None), mode="deep")
     assert db.confirm_held_prune("movies", "plex") == 246
     assert _count(db) == 3 and db.held_prunes() == []
 
@@ -149,3 +146,32 @@ def test_the_sweep_only_judges_its_own_folder(db, tmp_path):
     finally:
         conn.close()
     assert elsewhere.read_base("movie", 999) == b"someone else's"
+
+
+def test_a_held_title_back_on_the_server_is_never_removed(db):
+    """the hold is from one scan; a later scan of any kind that sees a title
+    again takes it off before anyone confirms"""
+    _seed(db)
+    VideoLibraryScanner(db).scan_sync(lambda: Source(_movies(3), None), mode="deep")
+    assert db.held_prunes()[0]["count"] == 246
+    # three of them came back: an incremental scan reads them
+    VideoLibraryScanner(db).scan_sync(lambda: Source(_movies(3, start=10), None), mode="incremental")
+    assert db.held_prunes()[0]["count"] == 243
+    assert db.confirm_held_prune("movies", "plex") == 243
+    assert {"m10", "m11", "m12"} <= set(_ids(db))
+
+
+def test_keep_them_lasts(db):
+    _seed(db)
+    VideoLibraryScanner(db).scan_sync(lambda: Source(_movies(3), None), mode="deep")
+    db.dismiss_held_prune("movies", "plex")
+    VideoLibraryScanner(db).scan_sync(lambda: Source(_movies(3), None), mode="deep")
+    assert db.held_prunes() == [] and _count(db) == 249
+    # a kept title the server lists again leaves the kept list: if it goes
+    # missing later, that's asked about afresh
+    VideoLibraryScanner(db).scan_sync(lambda: Source(_movies(4), None), mode="deep")
+    conn = db._get_connection()
+    try:
+        assert "m3" not in set(db._kept(conn).get("movies:plex") or ())
+    finally:
+        conn.close()

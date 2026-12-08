@@ -288,6 +288,8 @@ class VideoLibraryScanner:
                     # the recent-window fallback (no baseline) we keep the count-based
                     # early-stop. Either way a re-upsert isn't tallied as a NEW movie.
                     if quick and sid in known_movies:
+                        # on the server: what release_held needs (an incremental never prunes)
+                        seen_movies.add(sid)
                         try:
                             self.db.upsert_movie(server, item, preserve_enrichment=preserve)
                         except Exception:
@@ -312,6 +314,8 @@ class VideoLibraryScanner:
                 self._set(movies=movies, percent=pct())
                 # the disk walk passed every title, read or not: none of them is gone
                 seen_movies |= {str(i) for i in getattr(source, "walked", lambda _t: set())("movies")}
+                # a title a held removal waits on that the server has again stays (#2488)
+                self.db.release_held("movies", server, seen_movies)
                 # Prune ONLY on a deep scan, and only when we actually saw items —
                 # so a transient empty response can never wipe the library. The prune
                 # runs AFTER the bar fills, and a big cleanup (many orphaned rows +
@@ -347,6 +351,7 @@ class VideoLibraryScanner:
                                   for e in s.get("episodes", []) if e.get("server_id")]
                         complete = sid in known_shows and all(eid in known_eps for eid in ep_ids)
                         if complete:
+                            seen_shows.add(sid)
                             consec += 1
                             if consec >= INCREMENTAL_STOP_AFTER:
                                 break
@@ -364,6 +369,7 @@ class VideoLibraryScanner:
                     processed += 1
                     self._set(shows=shows, episodes=episodes, percent=pct())
                 seen_shows |= {str(i) for i in getattr(source, "walked", lambda _t: set())("shows")}
+                self.db.release_held("shows", server, seen_shows)
                 # Final prune (the one that delays "done" on a deep scan) — show it.
                 if do_prune and seen_shows:
                     self._set(phase="cleaning up removed shows", percent=100)

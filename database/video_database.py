@@ -6684,9 +6684,27 @@ class VideoDatabase:
             held = {}
         return held if isinstance(held, dict) else {}
 
+    _KEPT_KEY = "video_prune_kept"
+
+    def _kept(self, conn) -> dict:
+        row = conn.execute("SELECT value FROM video_settings WHERE key=?", (self._KEPT_KEY,)).fetchone()
+        try:
+            kept = json.loads(row[0]) if row and row[0] else {}
+        except (TypeError, ValueError):
+            kept = {}
+        return kept if isinstance(kept, dict) else {}
+
+    def _save_setting(self, conn, key, value) -> None:
+        conn.execute("INSERT INTO video_settings(key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) "
+                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP",
+                     (key, json.dumps(value)))
+
     def _hold_prune(self, conn, table, server_source, stale, existing, reason) -> None:
         held = self._held(conn)
         key = "%s:%s" % (table, server_source)
+        # titles an admin chose to keep aren't asked about again (#2488)
+        kept = set(self._kept(conn).get(key) or ())
+        stale = [s for s in stale if str(s) not in kept]
         if stale:
             held[key] = {"table": table, "server_source": server_source, "ids": [str(s) for s in stale],
                          "existing": int(existing), "reason": reason,
@@ -6756,12 +6774,47 @@ class VideoDatabase:
             conn.close()
 
     def dismiss_held_prune(self, table: str, server_source: str) -> None:
-        """Keep the titles a scan held back, and stop asking (until a scan
-        finds them missing again)."""
+        """Keep the titles a scan held back for good: later scans keep them
+        without asking again. (a scan that sees one on the server again drops
+        it from this list, release_held)"""
         conn = self._get_connection()
         try:
+            key = "%s:%s" % (table, server_source)
+            hold = self._held(conn).get(key) or {}
+            kept = self._kept(conn)
+            kept[key] = sorted(set(kept.get(key) or ()) | {str(i) for i in hold.get("ids") or ()})
+            self._save_setting(conn, self._KEPT_KEY, kept)
             self._hold_prune(conn, table, server_source, [], 0, None)
             conn.commit()
+        finally:
+            conn.close()
+
+    def release_held(self, table: str, server_source: str, seen_ids) -> None:
+        """A scan saw these on the server: they aren't gone, so a held removal
+        (or a keep) never applies to them. any scan, incremental too (#2488)"""
+        seen = {str(s) for s in seen_ids or ()}
+        if not seen:
+            return
+        key = "%s:%s" % (table, server_source)
+        conn = self._get_connection()
+        try:
+            held, kept = self._held(conn), self._kept(conn)
+            changed = False
+            hold = held.get(key)
+            if hold and seen & set(hold.get("ids") or ()):
+                hold["ids"] = [i for i in hold["ids"] if i not in seen]
+                if hold["ids"]:
+                    held[key] = hold
+                else:
+                    held.pop(key)
+                self._save_setting(conn, self._HELD_KEY, held)
+                changed = True
+            if seen & set(kept.get(key) or ()):
+                kept[key] = [i for i in kept[key] if i not in seen]
+                self._save_setting(conn, self._KEPT_KEY, kept)
+                changed = True
+            if changed:
+                conn.commit()
         finally:
             conn.close()
 

@@ -71,3 +71,9 @@ def test_the_page_knows_the_same_looks():
     for name, parts in dl.PRESETS.items():
         line = re.search(r"%s: \{([^}]*)\}" % name, js.split("var LAYOUT_PRESET_PARTS")[1]).group(1)
         assert dict(re.findall(r"(\w+): '(\w+)'", line)) == parts
+
+
+def test_a_mix_that_lands_on_a_look_is_that_look(db):
+    dl.save(db, 7, {"movie": {"overview": "full"}})
+    assert dl.load(db, 7)["movie"]["layout"] == "custom"
+    assert dl.save(db, 7, {"movie": {"overview": "clamped"}})["movie"]["layout"] == "standard"

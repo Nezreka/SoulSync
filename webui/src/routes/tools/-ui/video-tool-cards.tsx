@@ -153,6 +153,7 @@ export function HeldRemovals({ refreshToken }: { refreshToken: number }) {
     const confirmed = await window.showConfirmDialog?.({
       title: `Remove ${hold.count.toLocaleString()} ${hold.table === 'shows' ? 'shows' : 'movies'}?`,
       message:
+        (hold.at ? `A deep scan held these back ${timeAgo(hold.at)}. ` : '') +
         `They're no longer on ${hold.server_source}: ${shown.join(', ')}` +
         (more > 0 ? ` and ${more.toLocaleString()} more` : '') +
         '. Only the SoulSync library rows go; no file is deleted.',
@@ -186,7 +187,8 @@ export function HeldRemovals({ refreshToken }: { refreshToken: number }) {
       {held.map((hold) => (
         <div key={hold.key} className={heldCss.hold}>
           <p>
-            <strong>{heldRemovalText(hold)}.</strong> {hold.reason ? `${hold.reason}.` : ''}
+            <strong>{heldRemovalText(hold)}</strong>
+            {hold.at ? ` ${timeAgo(hold.at)}` : ''}. {hold.reason ? `${hold.reason}.` : ''}
           </p>
           <div className={heldCss.actions}>
             <button type="button" disabled={busy === hold.key} onClick={() => void remove(hold)}>

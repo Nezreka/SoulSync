@@ -351,5 +351,7 @@ def test_a_row_says_when_its_poster_carries_an_overlay(db):
     conn.commit()
     conn.close()
     assert overlay_of("movies", "Alien") is True
+    alien = next(r for r in lm.titles(database, "movies", {})["items"] if r["title"] == "Alien")
+    assert alien["overlay_at"]   # versions the poster's address
     assert overlay_of("movies", "The Matrix") is False
     assert overlay_of("shows", "Severance") is True

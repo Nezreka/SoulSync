@@ -27,8 +27,18 @@ const STILL =
   typeof window !== 'undefined' &&
   Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 
-export function posterUrl(kind: 'movie' | 'show', id: number, width = POSTER_W) {
-  return `/api/video/poster/${kind}/${id}?w=${width}`;
+/** ``version`` (an overlay's applied time, #2491) changes the address when
+ *  the poster changes, so the browser asks for the new one at once */
+export function posterUrl(
+  kind: 'movie' | 'show',
+  id: number,
+  width = POSTER_W,
+  version?: string | null,
+) {
+  return (
+    `/api/video/poster/${kind}/${id}?w=${width}` +
+    (version ? `&v=${encodeURIComponent(version)}` : '')
+  );
 }
 
 function Poster({ row, small = false }: { row: TitleRow; small?: boolean }) {
@@ -45,7 +55,7 @@ function Poster({ row, small = false }: { row: TitleRow; small?: boolean }) {
   return (
     <img
       className={clsx(s.posterImg, small && s.posterSmall)}
-      src={posterUrl(row.kind, row.id, small ? 92 : POSTER_W)}
+      src={posterUrl(row.kind, row.id, small ? 92 : POSTER_W, row.overlay_at)}
       alt=""
       loading="lazy"
       decoding="async"

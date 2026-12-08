@@ -954,8 +954,10 @@ class PlexVideoSource:
             # a new one, which soulsync's own pages have to follow (#2491)
             thumb = None
             try:
-                item.reload()
-                thumb = getattr(item, "thumb", None) or None
+                # the item's own metadata only, not a full reload with its children
+                data = self._server.query("/library/metadata/%d" % int(server_id))
+                node = data[0] if data is not None and len(data) else None
+                thumb = (node.attrib.get("thumb") if node is not None else None) or None
             except Exception:   # noqa: BLE001 - best-effort, the cache is forgotten either way
                 logger.debug("Plex: could not read new thumb for %s", server_id, exc_info=True)
             return {"ok": True, "poster_key": poster_key, "thumb": thumb}

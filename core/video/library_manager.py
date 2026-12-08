@@ -689,19 +689,22 @@ def _mark_overlays(db, kind: str, items: List[Dict[str, Any]]) -> None:
     if not ids:
         return
     ledger_kind = "movie" if kind == "movies" else "show"
-    found: set = set()
+    found: dict = {}
     try:
         conn = db._get_connection()
         try:
-            found = {int(r[0]) for r in conn.execute(
-                "SELECT item_id FROM overlay_apply WHERE kind=? AND item_id IN (%s)" % ",".join("?" * len(ids)),
-                (ledger_kind, *ids))}
+            found = {int(r[0]): r[1] for r in conn.execute(
+                "SELECT item_id, applied_at FROM overlay_apply WHERE kind=? AND item_id IN (%s)"
+                % ",".join("?" * len(ids)), (ledger_kind, *ids))}
         finally:
             conn.close()
     except Exception:   # noqa: BLE001 - no ledger: every badge shows, as before
         logger.debug("overlay ledger read failed", exc_info=True)
     for r in items:
         r["overlay"] = int(r["id"]) in found
+        # when it was put on: the poster's address changes with it, so the page
+        # asks for the new art at once (#2491)
+        r["overlay_at"] = found.get(int(r["id"]))
 
 
 def title_ids(db, kind: str, args: Optional[Dict[str, Any]] = None, *, server_source=None,

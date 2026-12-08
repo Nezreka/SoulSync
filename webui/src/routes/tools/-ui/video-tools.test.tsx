@@ -299,6 +299,7 @@ describe('the video tools tab', () => {
     await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/held/confirm'))).toBe(false);
     expect(confirmSpy.mock.calls[0][0].message).toContain('Alien (1979) and 245 more');
+    expect(confirmSpy.mock.calls[0][0].message).toContain('A deep scan held these back');
     fireEvent.click(screen.getByText('Review and remove'));
     await waitFor(() =>
       expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/held/confirm'))).toBe(

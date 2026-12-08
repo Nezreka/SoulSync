@@ -120,10 +120,14 @@ class OverlayApplier:
         except Exception:
             logger.warning("overlay push failed for %s %s", kind, item_id, exc_info=True)
         pushed = bool(new_key)
-        # Remember the new poster's key so the NEXT re-apply can delete it (only when we got one
-        # back — never null out a good key on a transient push failure).
-        self.db.record_overlay_apply(kind, item_id, tid, base_sha, vsig,
-                                     plex_poster_key=(new_key if pushed else delete_key))
+        if not pushed:
+            # nothing reached the server: no ledger row, so the title isn't marked
+            # as carrying an overlay and the next run tries again (a row written
+            # here matched the next run's signature and was skipped for good).
+            # the previous row and its poster key stay as they were
+            return {"ok": False, "pushed": False, "error": "push failed"}
+        # Remember the new poster's key so the NEXT re-apply can delete it.
+        self.db.record_overlay_apply(kind, item_id, tid, base_sha, vsig, plex_poster_key=new_key)
         return {"ok": True, "pushed": pushed, "bytes": len(rendered)}
 
     def remove_item(self, kind, item_id) -> dict:

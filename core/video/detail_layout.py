@@ -41,9 +41,10 @@ def _kind(raw: Any) -> Dict[str, str]:
     for key, allowed in CHOICES.items():
         if raw.get(key) in allowed:
             out[key] = raw[key]
-    # a preset whose parts were changed is the profile's own mix
-    out["layout"] = layout if layout in PRESETS and all(out[k] == PRESETS[layout][k] for k in CHOICES) \
-        else "custom"
+    # a preset whose parts were changed is the profile's own mix, and a mix
+    # that lands on a preset is that preset
+    out["layout"] = next((name for name, parts in PRESETS.items()
+                          if all(out[k] == parts[k] for k in CHOICES)), "custom")
     return out
 
 

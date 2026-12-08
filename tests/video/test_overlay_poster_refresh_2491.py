@@ -95,3 +95,16 @@ def test_a_poster_the_library_picked_elsewhere_is_left_alone(db, forgot, monkeyp
                         lambda *a, **k: {"ok": True, "thumb": "/library/metadata/79/thumb/1"})
     service.push_poster_bytes(db, "movie", 3, b"jpeg")
     assert _poster(db, 3) == "https://image.tmdb.org/t/p/w500/x.jpg"
+
+
+def test_a_run_forgets_its_old_posters_once_at_the_end(db, forgot, monkeypatch):
+    """an apply over thousands of titles must not scan the image cache once
+    per poster: the run hands its whole batch over when it ends"""
+    monkeypatch.setattr("core.video.sources.set_video_poster",
+                        lambda *a, **k: {"ok": True, "thumb": None})
+    with service.poster_refresh_batch():
+        service.push_poster_bytes(db, "movie", 1, b"jpeg")
+        service.push_poster_bytes(db, "movie", 2, b"jpeg")
+        assert forgot == []
+    assert len(forgot) == 1
+    assert OLD in forgot[0] and "/Items/abcdef12/Images/Primary" in forgot[0]
