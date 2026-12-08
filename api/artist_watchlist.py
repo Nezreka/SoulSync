@@ -556,6 +556,9 @@ def export_library_artists():
             """)
             cols = [d[0] for d in cur.description]
             rows = [dict(zip(cols, r, strict=False)) for r in cur.fetchall()]
+            # hardening #1: an artist the profile's rules hide isn't exported
+            from core.profile_visibility import filter_rows
+            rows = filter_rows("artist", rows, id_key="id")
 
             counts = {}
             if include_contents:
