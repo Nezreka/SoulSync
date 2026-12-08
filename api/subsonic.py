@@ -747,7 +747,10 @@ def _promote_otf(ctx, row: Dict[str, Any], reason: str) -> str:
     mode = (music_rights(ctx.db, profile) or {}).get("mode") or "none"
     if mode == "none":
         return "none"
-    artist = row.get("artist") or ""
+    # every artist of the song, not the joined display string (#2497): a
+    # collab was wished for as one artist 'BABYMETAL, Electric Callboy'
+    names = OTF.row_artists(row) or ["Unknown Artist"]
+    cover = str(row.get("cover_url") or "").strip()
     # the song's real id and where it's from, so a deezer / itunes song isn't
     # wished for as a spotify id or as otf:<n> (#2435)
     provider = "spotify" if row.get("spotify_id") else (row.get("provider") or None)
@@ -756,15 +759,18 @@ def _promote_otf(ctx, row: Dict[str, Any], reason: str) -> str:
         "id": real_id or f"otf:{row['id']}",
         **({"provider": provider, "source": provider} if provider and real_id else {}),
         "name": row.get("title") or "",
-        "artists": [{"name": artist}],
+        "artists": [{"name": n} for n in names],
         "duration_ms": int(row.get("duration_ms") or 0),
         "track_number": row.get("track_number"),
         "disc_number": row.get("disc_number"),
+        # no album id: there is none for an on-the-fly row, and the
+        # placeholder 'otf-album:<n>' was saved as the album's spotify id
+        # (#2497). the album groups by its name, as for any id-less album
         "album": {
-            "id": f"otf-album:{row['id']}",
             "name": row.get("album") or "",
-            "artists": [{"name": artist}],
-            "images": [],
+            "artists": [{"name": names[0]}],
+            # the row's cover, so the new album has its picture (#2497)
+            "images": [{"url": cover}] if cover else [],
             "release_date": str(row.get("release_year") or ""),
         },
     }
@@ -1138,6 +1144,7 @@ def _mix_songs(ctx, mix) -> List[Dict[str, Any]]:
             provider_id=raw_id if prov else None,
             release_year=t.get("release_date") or (album_obj.get("release_date") if isinstance(album_obj, dict) else None),
             cover_url=cover_url,
+            artists=artists,   # every artist, for a promote to the wishlist (#2497)
         )
         lib_ids = OTF.lookup_library_ids(ctx.conn, artist, album_name)
         out.append(OTF.to_subsonic_song(otf, library_ids=lib_ids))

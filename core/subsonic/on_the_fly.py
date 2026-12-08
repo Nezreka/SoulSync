@@ -174,6 +174,11 @@ def ensure_table(cursor) -> None:
         cursor.execute("ALTER TABLE subsonic_otf_tracks ADD COLUMN provider_id TEXT")
     if "last_play_source" not in cols:
         cursor.execute("ALTER TABLE subsonic_otf_tracks ADD COLUMN last_play_source TEXT")
+    if "artists" not in cols:
+        # #2497: every artist of the song, a JSON list. `artist` is the joined
+        # display string, so a collab promoted to the wishlist became one
+        # artist named 'BABYMETAL, Electric Callboy'
+        cursor.execute("ALTER TABLE subsonic_otf_tracks ADD COLUMN artists TEXT")
     cursor.execute(
         "CREATE INDEX IF NOT EXISTS idx_subsonic_otf_promoted_time "
         "ON subsonic_otf_tracks (promoted, last_played_at, created_at)"
@@ -259,8 +264,13 @@ def register_track(
     disc_number: Optional[int] = None,
     release_year: Optional[int] = None,
     cover_url: Optional[str] = None,
+    artists: Optional[List[Any]] = None,
 ) -> Dict[str, Any]:
-    """return the existing or newly created virtual track row."""
+    """return the existing or newly created virtual track row.
+
+    ``artists`` is the song's own artist list when the source gave one (names
+    or ``{name}`` dicts); ``artist`` stays the display string."""
+    clean_artists = artist_names(artists)
     clean_title = str(title or "").strip() or "Unknown Title"
     clean_artist = str(artist or "").strip() or "Unknown Artist"
     clean_album = str(album or "").strip()
@@ -290,8 +300,8 @@ def register_track(
             INSERT INTO subsonic_otf_tracks
                 (track_key, title, artist, album, duration_ms, spotify_id,
                  provider, provider_id, track_number, disc_number, release_year,
-                 cover_url, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 cover_url, created_at, artists)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(track_key) DO UPDATE SET
                 -- listed again (a playlist, a mix, search, radio): it's still in
                 -- use, so the stale-row prune counts from now (#2432)
@@ -299,7 +309,8 @@ def register_track(
                 cover_url = COALESCE(NULLIF(subsonic_otf_tracks.cover_url, ''), excluded.cover_url),
                 release_year = COALESCE(subsonic_otf_tracks.release_year, excluded.release_year),
                 provider = COALESCE(subsonic_otf_tracks.provider, excluded.provider),
-                provider_id = COALESCE(subsonic_otf_tracks.provider_id, excluded.provider_id)
+                provider_id = COALESCE(subsonic_otf_tracks.provider_id, excluded.provider_id),
+                artists = COALESCE(NULLIF(subsonic_otf_tracks.artists, ''), excluded.artists)
             """,
             (
                 key,
@@ -315,6 +326,7 @@ def register_track(
                 clean_year,
                 clean_cover,
                 now,
+                json.dumps(clean_artists) if len(clean_artists) > 1 else None,
             ),
         )
         conn.commit()
@@ -322,6 +334,32 @@ def register_track(
             "SELECT * FROM subsonic_otf_tracks WHERE track_key = ?", (key,)
         ).fetchone()
         return dict(row)
+
+
+def artist_names(value: Any) -> List[str]:
+    """a clean list of artist names from a list of names or ``{name}`` dicts"""
+    out: List[str] = []
+    for a in value if isinstance(value, (list, tuple)) else ():
+        name = str((a.get("name") if isinstance(a, dict) else a) or "").strip()
+        if name and name not in out:
+            out.append(name)
+    return out
+
+
+def row_artists(row: Dict[str, Any]) -> List[str]:
+    """an on-the-fly row's artists: its stored list, else its one artist.
+    an older row (no list) keeps its display string whole: a name with a
+    comma in it ('Earth, Wind & Fire') is one artist"""
+    raw = row.get("artists")
+    if raw:
+        try:
+            names = artist_names(json.loads(raw))
+            if names:
+                return names
+        except (TypeError, ValueError):
+            pass
+    name = str(row.get("artist") or "").strip()
+    return [name] if name else []
 
 
 def get_track(db, otf_id: int) -> Optional[Dict[str, Any]]:
@@ -1036,6 +1074,7 @@ def default_otf_search(
                     {
                         "title": title,
                         "artist": artist,
+                        "artists": artist_names(item.get("artists")),
                         "album": album,
                         "duration_ms": int(item.get("duration_ms") or 0),
                         "provider": item_src,
@@ -1184,6 +1223,7 @@ def search_unowned(
                 provider_id=pid,
                 release_year=item.get("release_year") or item.get("release_date"),
                 cover_url=item.get("cover_url") or item.get("image_url"),
+                artists=item.get("artists"),
             )
             lib_ids = lookup_library_ids(conn, artist, album)
             results.append(to_subsonic_song(otf, library_ids=lib_ids))
