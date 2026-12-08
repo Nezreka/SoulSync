@@ -104,6 +104,20 @@ def test_disc_label_previews_a_multi_disc_album_whatever_the_scenario(saved):
     assert "/CD " not in out["paths"]["album_path"]
 
 
+@pytest.mark.parametrize("template,expected", [
+    ("$albumartist/$title", "The Beatles/Birthday.flac"),
+    ("$albumartist/CD $discnum/$title", "The Beatles/CD 2/Birthday.flac"),
+])
+def test_no_automatic_disc_folders_respects_the_template(saved, tmp_path, template, expected):
+    real = _import_destination(saved, tmp_path / "T", template, "none")
+    saved["file_organization.disc_label"] = "Disc"
+    out = preview_paths({"album_path": template, "compilation_path": "$albumartist/$title"},
+                        {"disc_label": "none"}, "multidisc")
+    assert real == out["paths"]["album_path"] == expected
+    assert out["paths"]["compilation_path"].count("/") == 1
+    assert out["disc_label_used"] is False
+
+
 def test_template_that_places_the_disc_says_the_label_is_unused(saved):
     out = preview_paths({"album_path": "$albumartist/$album/${disc}-$track $title"},
                         {"disc_label": "CD"}, "multidisc")
