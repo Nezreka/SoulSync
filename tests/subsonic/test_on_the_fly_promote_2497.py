@@ -51,5 +51,16 @@ def test_an_older_row_keeps_a_name_with_a_comma_whole(monkeypatch):
     assert data["album"]["images"] == []
 
 
+def test_playlist_and_pool_rows_hand_on_their_stored_artists():
+    """a mirrored playlist row keeps its source data in extra_data, a pool row
+    in track_data_json: both carry the song's artist list"""
+    playlist_row = {"artist_name": "A, B",
+                    "extra_data": json.dumps({"artists": [{"name": "A"}, {"name": "B"}]})}
+    pool_row = {"artist_name": "A, B", "track_data_json": json.dumps({"artists": ["A", "B"]})}
+    assert OTF.stored_source_artists(playlist_row) == ["A", "B"]
+    assert OTF.stored_source_artists(pool_row) == ["A", "B"]
+    assert OTF.stored_source_artists({"artist_name": "Solo", "extra_data": "not json"}) == []
+
+
 def test_the_catalogue_search_hands_on_the_list():
     assert OTF.artist_names([{"name": "A"}, "B", {"name": " "}, "A"]) == ["A", "B"]

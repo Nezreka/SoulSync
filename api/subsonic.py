@@ -1207,6 +1207,7 @@ def _playlist_songs(ctx, p) -> List[Dict[str, Any]]:
             provider=prov,
             provider_id=src_id if prov else None,
             cover_url=r.get("image_url"),
+            artists=OTF.stored_source_artists(r),   # every artist, for a promote (#2497)
         )
         lib_ids = OTF.lookup_library_ids(ctx.conn, artist_name, album_name)
         out.append(OTF.to_subsonic_song(otf, library_ids=lib_ids))

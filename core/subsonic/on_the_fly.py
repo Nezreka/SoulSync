@@ -346,6 +346,31 @@ def artist_names(value: Any) -> List[str]:
     return out
 
 
+def stored_source_artists(row: Dict[str, Any]) -> List[str]:
+    """the song's artist list from the source data a row keeps as JSON (a
+    mirrored playlist's extra_data, a discovery pool row's track_data_json),
+    [] when it has none (#2497)"""
+    for key in ("artists", "extra_data", "track_data_json"):
+        raw = row.get(key)
+        if not raw:
+            continue
+        data = raw
+        if isinstance(raw, str):
+            try:
+                data = json.loads(raw)
+            except (TypeError, ValueError):
+                continue
+        if isinstance(data, list):
+            names = artist_names(data)
+        elif isinstance(data, dict):
+            names = artist_names(data.get("artists"))
+        else:
+            names = []
+        if names:
+            return names
+    return []
+
+
 def row_artists(row: Dict[str, Any]) -> List[str]:
     """an on-the-fly row's artists: its stored list, else its one artist.
     an older row (no list) keeps its display string whole: a name with a
@@ -1326,7 +1351,7 @@ def similar_unowned(
                     f"""
                     SELECT track_name, artist_name, album_name, album_cover_url,
                            duration_ms, release_date, source,
-                           spotify_track_id, deezer_track_id, itunes_track_id
+                           spotify_track_id, deezer_track_id, itunes_track_id, track_data_json
                     FROM discovery_pool
                     WHERE profile_id = ?
                       AND LOWER(artist_name) IN ({placeholders})
@@ -1399,6 +1424,7 @@ def similar_unowned(
             provider_id=pid,
             release_year=item.get("release_date"),
             cover_url=item.get("album_cover_url"),
+            artists=stored_source_artists(item),   # every artist, for a promote (#2497)
         )
         lib_ids = lookup_library_ids(conn, artist, album)
         results.append(to_subsonic_song(otf, library_ids=lib_ids))
