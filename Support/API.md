@@ -1776,6 +1776,18 @@ Only the **shared** listening history is read — the plays the admin's own stat
 
 Search external music sources (Spotify, iTunes, Hydrabase). These endpoints search **external services**, not your local library (use `/library/tracks` or `/library/lookup` for that).
 
+#### `POST /api/v1/links/resolve` (and web/app `POST /api/links/resolve`, `POST /api/links/action`)
+
+Resolve any pasted music link (Spotify, Apple Music, Tidal, Qobuz, Deezer, YouTube / YouTube Music, SoundCloud, Bandcamp, MusicBrainz, Discogs, `song.link` / `album.link` / `odesli.co`, `spotify:` URIs, or bare MusicBrainz UUIDs) across tracks, albums, artists, and playlists.
+
+```json
+{
+  "url": "https://tidal.com/browse/track/12345678"
+}
+```
+
+Returns `{kind, source, input_service, resolved_via, catalog_chain, title, artist, album, image_url, duration_ms, release_date, total_tracks, isrc, mbid, tracks, library: {in_library, playable, track_id, album_id, artist_id, owned_tracks, total_tracks}, actions: {play_now, open_album, open_artist, wishlist, download_now, import_playlist}}`. When the link's own catalog is unconfigured or misses a track, SoulSync falls back across configured catalogs (Deezer, iTunes, MusicBrainz) and reports the path in `resolved_via` and `catalog_chain`. `POST /api/links/action` (`{action: "wishlist"|"download", item}`) queues a resolved track or album bundle from the player, share target, or TV app.
+
 #### `POST /api/v1/search/tracks`
 
 ```json
@@ -3761,6 +3773,7 @@ curl -H "Authorization: Bearer sk_..." \
 | POST | `/search/tracks` | Search external track sources |
 | POST | `/search/albums` | Search external album sources |
 | POST | `/search/artists` | Search external artist sources |
+| POST | `/links/resolve` | Resolve any music URL (Spotify, Apple, Tidal, Qobuz, Deezer, YouTube, SoundCloud, Bandcamp, song.link) |
 | **Downloads** | | |
 | GET | `/downloads` | List download tasks |
 | POST | `/downloads/<id>/cancel` | Cancel a download |
