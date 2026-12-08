@@ -1483,7 +1483,7 @@ registerDocsSection({
 
 **Rendered** (over the canvas) shows the poster as it gets written: a layer whose rule doesn't match the sample or the real title you picked, and a badge with nothing to show (no Rotten Tomatoes score, say), are hidden instead of faded. They stay in the Layers panel and nothing about the template changes. **On real titles** draws your template on a few library posters with each title's own data, the way it's applied; switch it to **Sample values** to fill what a title doesn't have and see the whole design. Gallery cards use sample values.
 
-When you want the originals back, the **cleanup** tool removes overlays again.
+When you want the originals back, the **cleanup** tool removes overlays again. Applying, removing or resetting an overlay also updates the poster on SoulSync's own pages, no scan needed.
 
 > [!WARNING]
 > The Overlay Studio is a management surface — **admin-only** for both reads and writes.

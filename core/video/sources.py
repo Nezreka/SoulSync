@@ -950,7 +950,15 @@ class PlexVideoSource:
                 poster_key = str(getattr(sel, "ratingKey", "")) or None
             except Exception:   # noqa: BLE001 - key read is best-effort
                 logger.debug("Plex: could not read new poster key for %s", server_id, exc_info=True)
-            return {"ok": True, "poster_key": poster_key}
+            # the item's thumb path after the upload: plex serves the new art under
+            # a new one, which soulsync's own pages have to follow (#2491)
+            thumb = None
+            try:
+                item.reload()
+                thumb = getattr(item, "thumb", None) or None
+            except Exception:   # noqa: BLE001 - best-effort, the cache is forgotten either way
+                logger.debug("Plex: could not read new thumb for %s", server_id, exc_info=True)
+            return {"ok": True, "poster_key": poster_key, "thumb": thumb}
         except Exception as e:   # noqa: BLE001 - surface any Plex/network error
             logger.exception("Plex: set_poster failed for %s", server_id)
             return {"ok": False, "error": str(e)}

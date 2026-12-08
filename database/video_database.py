@@ -7511,6 +7511,30 @@ class VideoDatabase:
         finally:
             conn.close()
 
+    def set_server_poster_path(self, kind: str, item_id: int, path: str) -> bool:
+        """Point a title's poster at the media server's new art (#2491): after
+        an overlay upload Plex serves it under a new thumb path. Only replaces
+        a server path (one starting with '/'): a local poster or a TMDB one the
+        library chose is left as it is."""
+        if not path or not str(path).startswith("/"):
+            return False
+        table, col = {"movie": ("movies", "poster_url"), "show": ("shows", "poster_url"),
+                      "season": ("seasons", "poster_url"),
+                      "episode": ("episodes", "still_url")}.get(str(kind).lower(), (None, None))
+        if not table:
+            return False
+        conn = self._get_connection()
+        try:
+            cur = conn.execute(f"UPDATE {table} SET {col}=? WHERE id=? AND {col} LIKE '/%'",
+                               (str(path), int(item_id)))
+            conn.commit()
+            return cur.rowcount > 0
+        except sqlite3.Error:
+            logger.exception("set_server_poster_path failed for %s %s", kind, item_id)
+            return False
+        finally:
+            conn.close()
+
     def poster_set_target(self, kind: str, item_id: int) -> dict | None:
         """Server id + on-disk folder for a movie/show, so a new poster can be pushed
         to the media server and (best-effort) written into the item's folder.

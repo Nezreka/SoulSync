@@ -223,10 +223,36 @@ def push_poster_bytes(db, kind: str, item_id: int, jpeg: bytes, delete_key=None)
         res = set_video_poster(tgt["server_id"], image_bytes=jpeg, kind=kind, delete_key=delete_key)
         if not res.get("ok"):
             return None
+        refresh_local_poster(db, kind, item_id, tgt.get("server_id"), res.get("thumb"))
         return res.get("poster_key") or "ok"   # always truthy on success (Jellyfin has no key)
     except Exception:
         logger.warning("push_poster_bytes failed for %s %s", kind, item_id, exc_info=True)
         return None
+
+
+def refresh_local_poster(db, kind: str, item_id: int, server_id=None, new_thumb=None) -> None:
+    """SoulSync's own pages show the poster just pushed (#2491): apply, remove
+    and reset all come through push_poster_bytes. the title follows the server's
+    new thumb path (plex), and every cached copy of its old poster, each size,
+    is forgotten so the next view fetches the new art. only this title's poster;
+    best-effort, a push never fails over it."""
+    try:
+        ref = db.get_art_ref(kind, item_id, "poster") or {}
+        old = str(ref.get("poster_url") or "")
+        fragments = set()
+        if old.startswith("/"):
+            from urllib.parse import quote
+            fragments.update({old, quote(old, safe="")})
+        sid = server_id or ref.get("server_id")
+        if sid and str(ref.get("server_source") or "") == "jellyfin":
+            fragments.add(f"/Items/{sid}/Images/Primary")
+        if new_thumb and new_thumb != old:
+            db.set_server_poster_path(kind, item_id, new_thumb)
+        if fragments:
+            from core.image_cache import get_image_cache
+            get_image_cache().forget_matching(fragments)
+    except Exception:   # noqa: BLE001 - the server has the new art; ours catches up on a scan
+        logger.debug("local poster refresh failed for %s %s", kind, item_id, exc_info=True)
 
 
 class OverlayApplyService:
