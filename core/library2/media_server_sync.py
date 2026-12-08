@@ -646,7 +646,7 @@ def follow_played_file(cursor, server_source: str, server_id: str, path: Optiona
     and none of the track's own files can be found. Those are marked missing,
     not deleted: a rescan that finds one again brings it back.
     """
-    if not path or not os.path.isabs(path) or not os.path.isfile(path):
+    if not path or not os.path.isabs(path):
         return False
     track_id = resolve_mapping(cursor, "track", server_source, server_id)
     if track_id is None:
@@ -657,13 +657,20 @@ def follow_played_file(cursor, server_source: str, server_id: str, path: Optiona
         " AND COALESCE(file_state,'active')<>'deleted' AND TRIM(COALESCE(path,''))<>''"
         + owner_clause(column="f.owner_profile_id"), (int(track_id),)).fetchall()
     # no file record at all is a removed file, not one that moved
-    if not rows or any(os.path.isfile(str(row[1])) for row in rows):
+    if not rows:
+        return False
+    from core.library2.track_files import path_spellings
+    forms = tuple(path_spellings(path)) or (path,)
+    # the usual case on every scan: the track already holds the played file.
+    # decided from the rows alone, so a big library on a network share isn't
+    # stat'ed twice per track
+    if any(str(row[1]) in forms for row in rows):
+        return False
+    if not os.path.isfile(path) or any(os.path.isfile(str(row[1])) for row in rows):
         return False
     from core.imports.in_flight import is_held
     if is_held(path):
         return False
-    from core.library2.track_files import path_spellings
-    forms = tuple(path_spellings(path)) or (path,)
     if cursor.execute(
             f"SELECT 1 FROM lib2_track_files WHERE path IN ({','.join('?' * len(forms))})"
             " AND COALESCE(file_state,'active')<>'deleted' LIMIT 1", forms).fetchone():

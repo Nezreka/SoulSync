@@ -157,3 +157,23 @@ def test_the_file_is_measured_when_it_is_taken(lib, monkeypatch):
         row = conn.execute("SELECT format, sample_rate, bit_depth, quality_tier FROM lib2_track_files"
                            " WHERE path=?", (str(real),)).fetchone()
     assert tuple(row) == ("alac", 44100, 16, "lossless")
+
+
+def test_a_track_that_holds_the_played_file_touches_no_disk(monkeypatch):
+    """every scan visits every known track: when its record is already the
+    played file, the answer comes from the rows, with no stat at all"""
+    import os
+    import sqlite3
+
+    from core.library2 import media_server_sync as mss
+
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE lib2_track_files (id INTEGER PRIMARY KEY, track_id INTEGER, path TEXT,"
+                 " file_state TEXT, owner_profile_id INTEGER)")
+    conn.execute("INSERT INTO lib2_track_files (track_id, path) VALUES (7, '/music/a.flac')")
+    monkeypatch.setattr(mss, "resolve_mapping", lambda *a: 7)
+    monkeypatch.setattr("core.library2.sql_util.owner_clause", lambda **k: "")
+    stats = []
+    monkeypatch.setattr(os.path, "isfile", lambda p: stats.append(p) or True)
+    assert mss.follow_played_file(conn.cursor(), "navidrome", "n1", "/music/a.flac") is False
+    assert stats == []
