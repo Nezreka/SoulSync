@@ -52,6 +52,9 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-dev.txt
 
+      - name: Install ffmpeg
+        # the tagging, conversion and repair tests skip without it
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - name: Install dependencies and run tests
         if: steps.recent.outputs.skip != 'true'
         env:
