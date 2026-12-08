@@ -8305,7 +8305,9 @@ class VideoDatabase:
             d = dict(row)
             out = {
                 "title": d.get("title"), "year": d.get("year"),
-                "runtime": d.get("runtime_minutes"), "status": d.get("status"),
+                "runtime": d.get("runtime_minutes"),
+                "status": self._overlay_status(conn, kind, int(item_id), d.get("status")),
+                "status_raw": d.get("status"),
                 "content_rating": d.get("content_rating"),
                 "tmdb": d.get("rating"), "imdb": d.get("imdb_rating"),
                 "rt": d.get("rt_rating"), "metacritic": d.get("metacritic"),
@@ -8373,12 +8375,38 @@ class VideoDatabase:
             conn.close()
 
     @staticmethod
+    def _overlay_status(conn, kind: str, item_id, raw):
+        """the status word overlay conditions see (core/video/overlays/fields.
+        canonical_status, #2490 #2493): the provider's raw status in one
+        vocabulary, and for a show whether a season is airing right now, from
+        its episodes' air dates. the stored status is never changed"""
+        from datetime import date
+
+        from core.video.overlays.fields import canonical_status
+        if kind != "show" or not item_id:
+            return canonical_status(raw, kind=kind)
+        last = nxt = None
+        try:
+            today = date.today().isoformat()
+            row = conn.execute(
+                "SELECT (SELECT MAX(air_date) FROM episodes WHERE show_id=? AND air_date <> '' "
+                "        AND substr(air_date,1,10) <= ?) AS last_aired, "
+                "       (SELECT MIN(air_date) FROM episodes WHERE show_id=? AND air_date <> '' "
+                "        AND substr(air_date,1,10) > ?) AS next_airing",
+                (int(item_id), today, int(item_id), today)).fetchone()
+            if row:
+                last, nxt = row[0], row[1]
+        except sqlite3.Error:
+            logger.debug("overlay status dates failed for show %s", item_id, exc_info=True)
+        return canonical_status(raw, kind="show", last_aired=last, next_airing=nxt)
+
+    @staticmethod
     def _empty_overlay_values() -> dict:
         """Full badge-value key set (all None) so a season/episode payload has the
         same shape as movie/show — the editor + compositor use .get(), but keeping
         parity avoids surprises."""
         return {k: None for k in (
-            "title", "year", "runtime", "status", "content_rating",
+            "title", "year", "runtime", "status", "status_raw", "content_rating",
             "tmdb", "imdb", "rt", "metacritic", "trakt", "tvmaze", "anilist",
             "streaming", "collection", "tagline", "mediastinger", "awards",
             "studio", "network", "logo_url", "subtitles",
@@ -8396,7 +8424,7 @@ class VideoDatabase:
             if kind == "season":
                 row = conn.execute(
                     "SELECT se.title, se.season_number, sh.title AS show_title, "
-                    "sh.content_rating, sh.network, sh.year, "
+                    "sh.content_rating, sh.network, sh.year, sh.id AS show_id, sh.status AS show_status, "
                     "(SELECT COUNT(*) FROM episodes e WHERE e.season_id = se.id) AS episode_count, "
                     "(se.poster_url IS NOT NULL AND se.poster_url <> '') AS has_poster "
                     "FROM seasons se JOIN shows sh ON sh.id = se.show_id WHERE se.id=?",
@@ -8412,6 +8440,9 @@ class VideoDatabase:
                     "content_rating": d.get("content_rating"),
                     "network": d.get("network"), "year": d.get("year"),
                     "has_poster": bool(d.get("has_poster")),
+                    # a season shows its show's status (the editor offers it)
+                    "status": self._overlay_status(conn, "show", d.get("show_id"), d.get("show_status")),
+                    "status_raw": d.get("show_status"),
                 })
                 return out
             # episode

@@ -1479,6 +1479,8 @@ registerDocsSection({
 
 ![Overlay Studio: badge templates with per-type settings for movies, shows, seasons and episodes](vtool-overlays.jpg)
 
+**Status** reads one word whatever the provider calls it: **Airing** (a season is mid-run: an episode came out in the last 14 days and the next one is due within 14), **Returning** (renewed or continuing, between seasons), **Upcoming** (planned, in production or nothing out yet), **Ended**, **Canceled**, and **Released** for movies. TMDB's "Returning Series" and TVDB's "continuing" both read as Returning, so a layer shown only when Status is Returning appears on every such show. Airing is worked out from the episodes' air dates each time overlays are applied, so a banner moves from Airing to Returning on its own when a season ends. The stored status is never changed.
+
 When you want the originals back, the **cleanup** tool removes overlays again.
 
 > [!WARNING]

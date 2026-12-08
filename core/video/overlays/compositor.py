@@ -548,16 +548,22 @@ def _passes_when(layer, values):
     raw = (values or {}).get(w.get("field"))
     has = raw is not None and raw != ""
     op = w.get("op") or "exists"
+    want = w.get("value")
+    if w.get("field") == "status" and has:
+        # one vocabulary on both sides (#2490): 'Returning Series', 'continuing'
+        # and 'returning' are the same status, whichever one a rule was saved with
+        from .fields import _status
+        raw, want = _status(raw), (_status(want) or want)
     if op == "exists":
         return has
     if op == "neq":
-        return (not has) or str(raw).lower() != str(w.get("value")).lower()
+        return (not has) or str(raw).lower() != str(want).lower()
     if not has:
         return False
     if op == "eq":
-        return str(raw).lower() == str(w.get("value")).lower()
+        return str(raw).lower() == str(want).lower()
     if op == "contains":
-        return str(w.get("value")).lower() in str(raw).lower()
+        return str(want).lower() in str(raw).lower()
     try:
         a, b = float(raw), float(w.get("value"))
     except (TypeError, ValueError):

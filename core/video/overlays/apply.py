@@ -27,7 +27,9 @@ logger = get_logger("video.overlays.apply")
 
 def used_fields(definition: dict):
     """The data a template actually reads: the set of bound badge fields, and
-    whether any layer uses the title logo."""
+    whether any layer uses the title logo. a field a layer's ``when`` rule
+    tests counts too, and so does each field of a row layer: a show going from
+    Airing to Returning has to re-render its banner on the next run (#2493)"""
     fields, needs_logo = set(), False
     for layer in (definition or {}).get("layers") or []:
         if not isinstance(layer, dict):
@@ -35,6 +37,12 @@ def used_fields(definition: dict):
         b = layer.get("binding")
         if b and b.get("field"):
             fields.add(b["field"])
+        w = layer.get("when")
+        if isinstance(w, dict) and w.get("field"):
+            fields.add(w["field"])
+        for f in layer.get("fields") or []:
+            if isinstance(f, str) and f:
+                fields.add(f)
         if layer.get("type") == "image" and layer.get("logo"):
             needs_logo = True
     return fields, needs_logo

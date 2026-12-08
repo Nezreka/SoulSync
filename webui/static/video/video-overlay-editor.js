@@ -72,12 +72,16 @@
         tvmaze: { label: 'TVmaze rating', cat: 'Ratings', num: true, fmt: function (v) { return v == null ? null : 'TVmaze ' + (Math.round(v * 10) / 10); } },
         anilist: { label: 'AniList score', cat: 'Ratings', num: true, fmt: function (v) { return v == null ? null : 'AniList ' + Math.round(v); } },
         content_rating: { label: 'Content rating', cat: 'Details', opts: ['G', 'PG', 'PG-13', 'R', 'NC-17', 'TV-Y', 'TV-PG', 'TV-14', 'TV-MA'], fmt: function (v) { return v ? up(v) : null; } },
-        status: { label: 'Status', cat: 'Details', opts: ['Returning', 'Ended', 'Released', 'Upcoming', 'Canceled'], fmt: function (v) {
+        // mirrors core/video/overlays/fields._status. Airing: a season mid-run,
+        // worked out by the server from the episodes' air dates (#2493)
+        status: { label: 'Status', cat: 'Details', opts: ['Airing', 'Returning', 'Upcoming', 'Ended', 'Canceled', 'Released'], fmt: function (v) {
             if (!v) return null; var s = String(v).toLowerCase();
+            if (s.indexOf('airing') > -1) return 'Airing';
             if (s.indexOf('cancel') > -1) return 'Canceled'; if (s.indexOf('end') > -1) return 'Ended';
             if (s.indexOf('continu') > -1 || s.indexOf('return') > -1) return 'Returning';
             if (s.indexOf('releas') > -1) return 'Released';
-            if (s.indexOf('upcom') > -1 || s.indexOf('announc') > -1 || s.indexOf('production') > -1) return 'Upcoming'; return up(v); } },
+            if (['upcom', 'announc', 'production', 'planned', 'pilot', 'rumor'].some(function (w) { return s.indexOf(w) > -1; })) return 'Upcoming';
+            return up(v); } },
         year: { label: 'Year', cat: 'Details', num: true, fmt: function (v) { return v == null ? null : String(v); } },
         runtime: { label: 'Runtime', cat: 'Details', num: true, fmt: function (v) {
             if (v == null) return null; var h = Math.floor(v / 60), m = v % 60; return h ? (h + 'h' + (m ? ' ' + m + 'm' : '')) : (m + 'm'); } },
@@ -2120,11 +2124,14 @@
         var raw = (sample || {})[w.field];
         var has = raw != null && raw !== '';
         var op = w.op || 'exists';
+        var want = w.value;
+        // one status vocabulary on both sides, like the server (#2490)
+        if (w.field === 'status' && has) { raw = FIELDS.status.fmt(raw); want = FIELDS.status.fmt(want) || want; }
         if (op === 'exists') return has;
-        if (op === 'neq') return !has || String(raw).toLowerCase() !== String(w.value).toLowerCase();
+        if (op === 'neq') return !has || String(raw).toLowerCase() !== String(want).toLowerCase();
         if (!has) return false;
-        if (op === 'eq') return String(raw).toLowerCase() === String(w.value).toLowerCase();
-        if (op === 'contains') return String(raw).toLowerCase().indexOf(String(w.value).toLowerCase()) > -1;
+        if (op === 'eq') return String(raw).toLowerCase() === String(want).toLowerCase();
+        if (op === 'contains') return String(raw).toLowerCase().indexOf(String(want).toLowerCase()) > -1;
         var a = parseFloat(raw), b = parseFloat(w.value);
         if (isNaN(a) || isNaN(b)) return false;
         if (op === 'gt') return a > b;
