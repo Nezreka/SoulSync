@@ -37,6 +37,10 @@ jobs:
       - name: Install dependencies
         run: python -m pip install --upgrade pip && python -m pip install -r requirements-dev.txt
 
+      - name: Install ffmpeg
+        # the tagging, conversion and repair tests skip without it
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
       - name: Lint with ruff
         run: python -m ruff check --output-format=github .
 
