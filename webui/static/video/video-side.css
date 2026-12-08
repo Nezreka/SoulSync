@@ -9328,3 +9328,66 @@ a.vd-rt:hover { transform: translateY(-1px); border-color: var(--line-a35); }
     .vdsc-page.vdsc2 .vdsc-shelf:hover .vdsc-arrow,
     .vdsc-page.vdsc2 .vdsc-arrow:focus-visible { opacity: 1; }
 }
+
+/* ── page layout, per profile (#2498): core/video/detail_layout.py ───────── */
+.vd-customize {
+    position: sticky; top: 14px; z-index: 8; float: right;
+    margin: 0 22px -42px 0;
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 8px 14px; border-radius: var(--radius-pill);
+    background: rgba(var(--s10-rgb), 0.92); border: 1px solid var(--line-a14);
+    color: var(--text-1); font-size: 13px; font-weight: 600; cursor: pointer;
+    backdrop-filter: blur(10px); transition: background var(--dur-base) ease;
+}
+.vd-customize:hover, .vd-customize[aria-expanded="true"] { background: var(--black-a80); }
+.vd-customize svg { width: 15px; height: 15px; }
+.vd-layout-panel {
+    position: absolute; right: 22px; top: 62px; z-index: 30; width: min(380px, calc(100vw - 44px));
+    padding: 16px; border-radius: var(--radius-lg); background: rgba(var(--s10-rgb), 0.97);
+    border: 1px solid var(--line-a14); box-shadow: 0 18px 48px var(--shadow-a70);
+    backdrop-filter: blur(16px);
+}
+.vd-layout-panel[hidden] { display: none; }
+.vd-lp-head { display: flex; flex-direction: column; gap: 3px; margin-bottom: 12px; }
+.vd-lp-head strong { color: var(--text-1); font-size: 14px; }
+.vd-lp-head span, .vd-lp-note { color: var(--text-3); font-size: 12px; }
+.vd-lp-note { margin: 10px 0 0; }
+.vd-lp-presets { display: grid; gap: 6px; margin-bottom: 14px; }
+.vd-lp-preset {
+    display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 9px 12px; cursor: pointer;
+    border-radius: var(--radius-md); border: 1px solid var(--line-a12); background: var(--elev-a04);
+    color: var(--text-2); font: inherit;
+}
+.vd-lp-preset b { color: var(--text-1); font-size: 13px; }
+.vd-lp-preset span { font-size: 12px; }
+.vd-lp-preset.is-on { border-color: rgba(var(--vd-accent-rgb), 0.7); background: rgba(var(--vd-accent-rgb), 0.12); }
+.vd-lp-row { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.vd-lp-label { color: var(--text-2); font-size: 12px; font-weight: 600; }
+.vd-lp-seg { display: flex; flex-wrap: wrap; gap: 4px; }
+.vd-lp-seg button {
+    flex: 1 1 auto; padding: 6px 10px; border-radius: var(--radius-pill); cursor: pointer; font: inherit; font-size: 12px;
+    border: 1px solid var(--line-a12); background: transparent; color: var(--text-2);
+}
+.vd-lp-seg button.is-on { color: var(--text-1); background: rgba(var(--vd-accent-rgb), 0.22); border-color: transparent; }
+
+.vd-page[data-vd-backdrop-size="full"] .vd-billboard { min-height: 92vh; }
+.vd-page[data-vd-backdrop-size="medium"] .vd-billboard { min-height: 56vh; }
+.vd-page[data-vd-backdrop-size="short"] .vd-billboard { min-height: 38vh; }
+.vd-page[data-vd-title-size="medium"] .vd-title { font-size: clamp(2em, 3.6vw, 3.1em); }
+.vd-page[data-vd-title-size="small"] .vd-title { font-size: clamp(1.6em, 2.6vw, 2.2em); margin-bottom: 12px; }
+.vd-page[data-vd-title-size="medium"] .vd-logo { max-height: 104px; max-width: min(320px, 50%); }
+.vd-page[data-vd-title-size="small"] .vd-logo { max-height: 66px; max-width: min(220px, 40%); margin-bottom: 10px; }
+.vd-page[data-vd-overview-mode="full"] .vd-overview { display: block; -webkit-line-clamp: unset; overflow: visible; }
+.vd-page[data-vd-overview-mode="full"] .vd-overview-more,
+.vd-page[data-vd-overview-mode="hidden"] .vd-overview,
+.vd-page[data-vd-overview-mode="hidden"] .vd-overview-more { display: none; }
+.vd-page[data-vd-details="hidden"] .vd-kudos,
+.vd-page[data-vd-details="hidden"] .vd-crew-line,
+.vd-page[data-vd-details="hidden"] .vd-essentials,
+.vd-page[data-vd-details="hidden"] .vd-subs,
+.vd-page[data-vd-details="hidden"] .vd-links { display: none; }
+@media (max-width: 480px) {
+    .vd-page[data-vd-backdrop-size="medium"] .vd-billboard { min-height: 48vh; }
+    .vd-page[data-vd-backdrop-size="short"] .vd-billboard { min-height: 32vh; }
+    .vd-customize span { display: none; }
+}

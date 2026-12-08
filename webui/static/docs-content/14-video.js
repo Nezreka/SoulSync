@@ -565,6 +565,8 @@ Every title has a rich **detail page**:
 
 ![A show detail page with season cards and episode counts](vdet-show.jpg)
 
+**Customize page** (top right) sets how this profile's movie pages, or show pages, are laid out: **Standard** is the cinematic page, **Expanded** gives the backdrop the whole screen and the full story, and **Compact** is a slim header straight to the seasons, episodes and files. Or set each part yourself: the backdrop's height, the title or logo's size, the story (whole, a few lines or hidden) and the ratings, awards, crew and links (shown or hidden). Movies and shows keep their own, each profile keeps its own, and every pick saves at once.
+
 - Hero art, overview, cast & crew
 - Ratings, awards, and a post-credits / stinger flag
 - Format badges (HDR, Dolby Vision, Atmos, channel layout)

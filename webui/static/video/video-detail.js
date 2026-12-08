@@ -4243,7 +4243,139 @@
         }
     }
 
+
+    // ── page layout (#2498) ───────────────────────────────────────────────────
+    // how this profile likes its movie and show pages: the cinematic page as it
+    // always was, a compact one for managing, or each part set on its own.
+    // kept per profile on the server (core/video/detail_layout.py); the page's
+    // roots carry the choices as data attributes and the css does the rest
+    var LAYOUT_PARTS = {
+        backdrop: [['full', 'Full'], ['tall', 'Tall'], ['medium', 'Medium'], ['short', 'Short']],
+        title: [['large', 'Large'], ['medium', 'Medium'], ['small', 'Small']],
+        overview: [['full', 'Whole story'], ['clamped', 'A few lines'], ['hidden', 'Hidden']],
+        details: [['shown', 'Shown'], ['hidden', 'Hidden']]
+    };
+    var LAYOUT_PART_LABELS = { backdrop: 'Backdrop', title: 'Title or logo', overview: 'Story', details: 'Ratings, awards, crew and links' };
+    var LAYOUT_PRESETS = [
+        ['expanded', 'Expanded', 'The whole backdrop, the full story and every detail.'],
+        ['standard', 'Standard', 'The cinematic page, as it always was.'],
+        ['compact', 'Compact', 'A slim header, straight to seasons, episodes and files.']
+    ];
+    // each look's parts, as core/video/detail_layout.PRESETS has them
+    var LAYOUT_PRESET_PARTS = {
+        expanded: { backdrop: 'full', title: 'large', overview: 'full', details: 'shown' },
+        standard: { backdrop: 'tall', title: 'large', overview: 'clamped', details: 'shown' },
+        compact: { backdrop: 'short', title: 'small', overview: 'hidden', details: 'hidden' }
+    };
+    var pageLayout = null;
+
+    function layoutFor(kind) {
+        var l = pageLayout && pageLayout[kind];
+        return l || { layout: 'standard', backdrop: 'tall', title: 'large', overview: 'clamped', details: 'shown' };
+    }
+    function applyLayout() {
+        ['movie', 'show'].forEach(function (kind) {
+            var r = document.querySelector('[data-video-detail="' + kind + '"]');
+            if (!r) return;
+            var l = layoutFor(kind);
+            r.setAttribute('data-vd-layout', l.layout);
+            r.setAttribute('data-vd-backdrop-size', l.backdrop);
+            r.setAttribute('data-vd-title-size', l.title);
+            r.setAttribute('data-vd-overview-mode', l.overview);
+            r.setAttribute('data-vd-details', l.details);
+        });
+    }
+    function loadLayout() {
+        return fetch('/api/video/detail-layout', { headers: { Accept: 'application/json' } })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (d) { if (d && d.layout) { pageLayout = d.layout; applyLayout(); renderLayoutPanel(); } })
+            .catch(function () { /* the page as it always was */ });
+    }
+    function saveLayout(kind, change) {
+        var body = {}; body[kind] = change;
+        // shown at once; the server's answer settles it
+        var mine = change.layout
+            ? Object.assign({ layout: change.layout }, LAYOUT_PRESET_PARTS[change.layout])
+            : Object.assign({}, layoutFor(kind), change, { layout: 'custom' });
+        pageLayout = Object.assign({}, pageLayout || {}); pageLayout[kind] = mine;
+        applyLayout(); renderLayoutPanel();
+        fetch('/api/video/detail-layout', {
+            method: 'PUT', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify(body)
+        }).then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (d) {
+                if (d && d.layout) { pageLayout = d.layout; applyLayout(); renderLayoutPanel(); return; }
+                if (typeof showToast === 'function') showToast('Couldn’t save the page layout', 'error');
+            })
+            .catch(function () { if (typeof showToast === 'function') showToast('Couldn’t save the page layout', 'error'); });
+    }
+    function layoutPanel() { var r = root(); return r ? r.querySelector('[data-vd-layout-panel]') : null; }
+    function renderLayoutPanel() {
+        var panel = layoutPanel();
+        if (!panel || panel.hidden) return;
+        var kind = currentKind === 'show' ? 'show' : 'movie';
+        var l = layoutFor(kind);
+        var noun = kind === 'show' ? 'show' : 'movie';
+        panel.innerHTML =
+            '<div class="vd-lp-head"><strong>Customize ' + noun + ' pages</strong>' +
+                '<span>For this profile, on every ' + noun + '. Each pick saves at once.</span></div>' +
+            '<div class="vd-lp-presets" role="radiogroup" aria-label="Look">' +
+                LAYOUT_PRESETS.map(function (p) {
+                    var on = l.layout === p[0];
+                    return '<button type="button" class="vd-lp-preset' + (on ? ' is-on' : '') + '" role="radio" aria-checked="' + on +
+                        '" data-vd-layout-preset="' + p[0] + '"><b>' + p[1] + '</b><span>' + p[2] + '</span></button>';
+                }).join('') +
+            '</div>' +
+            Object.keys(LAYOUT_PARTS).map(function (part) {
+                return '<div class="vd-lp-row"><span class="vd-lp-label">' + LAYOUT_PART_LABELS[part] + '</span>' +
+                    '<div class="vd-lp-seg" role="radiogroup" aria-label="' + LAYOUT_PART_LABELS[part] + '">' +
+                    LAYOUT_PARTS[part].map(function (o) {
+                        var on = l[part] === o[0];
+                        return '<button type="button" role="radio" aria-checked="' + on + '" class="' + (on ? 'is-on' : '') +
+                            '" data-vd-layout-part="' + part + '" data-vd-layout-value="' + o[0] + '">' + o[1] + '</button>';
+                    }).join('') + '</div></div>';
+            }).join('') +
+            (l.layout === 'custom' ? '<p class="vd-lp-note">Your own mix. Pick a look above to start again from it.</p>' : '');
+    }
+    function toggleLayoutPanel(btn) {
+        var r = root(); if (!r) return;
+        var panel = r.querySelector('[data-vd-layout-panel]');
+        if (!panel) {
+            panel = document.createElement('div');
+            panel.className = 'vd-layout-panel';
+            panel.setAttribute('data-vd-layout-panel', '');
+            panel.setAttribute('role', 'dialog');
+            panel.setAttribute('aria-label', 'Customize page');
+            panel.hidden = true;
+            btn.insertAdjacentElement('afterend', panel);
+        }
+        panel.hidden = !panel.hidden;
+        btn.setAttribute('aria-expanded', panel.hidden ? 'false' : 'true');
+        renderLayoutPanel();
+    }
+    function closeLayoutPanel() {
+        document.querySelectorAll('[data-vd-layout-panel]').forEach(function (p) { p.hidden = true; });
+        document.querySelectorAll('[data-vd-customize]').forEach(function (b) { b.setAttribute('aria-expanded', 'false'); });
+    }
+    // true when the click was the panel's own
+    function onLayoutClick(e) {
+        var btn = e.target.closest('[data-vd-customize]');
+        if (btn) { e.preventDefault(); toggleLayoutPanel(btn); return true; }
+        var kind = currentKind === 'show' ? 'show' : 'movie';
+        var preset = e.target.closest('[data-vd-layout-preset]');
+        if (preset) { saveLayout(kind, { layout: preset.getAttribute('data-vd-layout-preset') }); return true; }
+        var part = e.target.closest('[data-vd-layout-part]');
+        if (part) {
+            var change = {}; change[part.getAttribute('data-vd-layout-part')] = part.getAttribute('data-vd-layout-value');
+            saveLayout(kind, change); return true;
+        }
+        if (e.target.closest('[data-vd-layout-panel]')) return true;
+        closeLayoutPanel();
+        return false;
+    }
+
     function onClick(e) {
+        if (onLayoutClick(e)) return;
         var popBtn = e.target.closest('[data-vd-pop]');
         if (popBtn) { e.preventDefault(); e.stopPropagation(); togglePop(popBtn); return; }
         // any other click closes an open ⋯ menu (the item clicked still runs below)
@@ -5065,6 +5197,11 @@
 
     function init() {
         window.SoulSyncVideoDetail = detailBridge;
+        applyLayout();
+        loadLayout();
+        // another profile has its own page layout
+        window.addEventListener('ss:webui-profile-context-changed', function () { closeLayoutPanel(); loadLayout(); });
+        document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeLayoutPanel(); });
         document.addEventListener('soulsync:video-open-detail', onOpen);
         document.addEventListener('click', onClick);
         // the More menu is pinned to the screen, so it can't follow the page:
