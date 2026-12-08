@@ -695,6 +695,48 @@ def _store_download_credits(conn, track_id: int, ti: Dict[str, Any], source: Opt
         return 0
 
 
+def _add_upgraded_guests(conn, track_id: int, upgraded: Any) -> int:
+    """the guests the import's own full credit list names that the library
+    lacks (#2486): deezer's search gives the main artist only, the wanted row
+    was seeded from it, and Re-tag then proposed stripping the guests the
+    file carries. added only when that list holds every artist the library
+    already credits, in order, so a catalogue credit from another source is
+    never replaced or reordered; each guest is a featured credit after the
+    ones there. returns how many were added; never raises"""
+    if not isinstance(upgraded, dict) or not isinstance(upgraded.get("artists"), list):
+        return 0
+    try:
+        names = [str(a.get("name") or "").strip() for a in upgraded["artists"] if isinstance(a, dict)]
+        names = [n for n in names if n]
+        stored = conn.execute(
+            "SELECT ar.name, ta.position FROM lib2_track_artists ta "
+            "JOIN lib2_artists ar ON ar.id = ta.artist_id WHERE ta.track_id=? ORDER BY ta.position",
+            (int(track_id),)).fetchall()
+        have = [str(r[0] or "").casefold() for r in stored]
+        wanted = [n.casefold() for n in names]
+        if not have or len(wanted) <= len(have) or wanted[:len(have)] != have:
+            return 0
+        position = max(int(r[1] or 0) for r in stored) + 1
+        ids = {str(a.get("name") or "").strip().casefold(): str(a.get("id") or "")
+               for a in upgraded["artists"] if isinstance(a, dict)}
+        added = 0
+        for name in names[len(have):]:
+            artist_id = _find_or_create_artist(conn, name, spotify_id=ids.get(name.casefold()) or None,
+                                               source=upgraded.get("source"))
+            if not artist_id:
+                continue
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO lib2_track_artists(track_id, artist_id, role, position) "
+                "VALUES (?, ?, 'featured', ?)", (int(track_id), int(artist_id), position))
+            if cur.rowcount:
+                added += 1
+                position += 1
+        return added
+    except Exception as exc:  # noqa: BLE001 - a credit is decoration on a match that succeeded
+        logger.debug("upgraded guest credits for track %s not added: %s", track_id, exc)
+        return 0
+
+
 # Public aliases for reuse outside this module (§52.8 early materialization,
 # core/library2/materialize.py) — same resolve-or-create semantics the
 # post-download autolink path above already relies on.
@@ -1175,6 +1217,8 @@ def link_download_into_library_v2(context: Dict[str, Any], *,
 
             if track_id and use_provider_ids:
                 _store_download_credits(conn, track_id, ti, identity_source, spotify_track_id)
+            if track_id:
+                _add_upgraded_guests(conn, track_id, context.get("_source_track_credits"))
 
             if not fallback:
                 _adopt_album_image(conn, album_id, _download_album_image(canonical_album, album_raw))
