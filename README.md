@@ -245,6 +245,7 @@ Every page is there: **Home, Movies, TV, Music, YouTube, Audiobooks, Podcasts, H
 - **Info and stats**: an info sheet on every item says what it is and what file it is. **Stats for nerds** shows the stream live: the file, direct play or converted (and why), the tracks in use, dropped frames and buffer.
 - **Detail pages** with trailers, title logos, cast, extras (trailers, featurettes and deleted scenes beside a title play in place), and albums that name the songs you don't have yet.
 - **Ask for what you don't have**: a profile that may download gets it at once, one that asks files a request, under the server's quotas and rules. **Report issue** works on anything.
+- **A seek bar that shows it's playing**: the part of a video you've watched ripples while it plays and lies flat when you pause, hover or drag, so the exact spot reads. Still for anyone who asks their system for less motion. Same on the web and TV.
 - **Comments and moments**: leave a comment on a title for others on the server, and mark a moment on the seek bar that others can jump to.
 
 ## Music, audiobooks & podcasts

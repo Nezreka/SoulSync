@@ -99,6 +99,7 @@ export function SeekBar({
   spans = [],
   heat,
   peaks = [],
+  wavy,
 }: {
   position: number;
   duration: number;
@@ -113,6 +114,10 @@ export function SeekBar({
   heat?: readonly number[] | null;
   /** the moments people reacted to most: an emoji to jump to */
   peaks?: readonly SeekPeak[];
+  /** the watched part ripples while this is true (the app's wavy timeline);
+   * false lays it flat (pause), as do hover and drag so the exact spot reads.
+   * left out: no wave at all */
+  wavy?: boolean;
 }) {
   const track = useRef<HTMLDivElement>(null);
   // an id fit for url(#...): react's own has characters a url can't hold
@@ -225,6 +230,14 @@ export function SeekBar({
                 ))
             : null}
         </span>
+        {wavy !== undefined && known ? (
+          <span
+            className={s.seekWave}
+            data-on={wavy && drag === null ? 'true' : undefined}
+            style={{ width: pct(shown) }}
+            aria-hidden
+          />
+        ) : null}
         {known
           ? marks.map((m) => (
               <span
