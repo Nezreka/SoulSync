@@ -131,6 +131,18 @@ class CacheEvictorJob(RepairJob):
     HOUSEKEEPING_EVERY_SECONDS = 24 * 3600
     _last_housekeeping: dict = {}
 
+    @staticmethod
+    def _upgrade_running(db) -> bool:
+        """upgrade work running right now (the import or its deferred passes),
+        not a finished upgrade's leftovers, so housekeeping is never held off
+        for good"""
+        try:
+            from core.library2.bootstrap import bootstrap_is_active
+            from core.library2.migration_gate import local_migration_active
+            return bool(local_migration_active() or bootstrap_is_active(db))
+        except Exception:  # noqa: BLE001 - can't tell: the housekeeping as before
+            return False
+
     def _housekeeping(self, context: JobContext, result: JobResult) -> None:
         from core import db_housekeeping
         db = context.db
@@ -139,6 +151,11 @@ class CacheEvictorJob(RepairJob):
             return
         now = time.time()
         due = now - self._last_housekeeping.get(db_path, 0.0) >= self.HOUSEKEEPING_EVERY_SECONDS
+        if (due or context.manual) and self._upgrade_running(db):
+            # a library upgrade is writing: the cache is cleared, the big
+            # prune and index rewrite wait for a run after it (#2478)
+            logger.info("Phase 6 — database housekeeping skipped: a library upgrade is running")
+            return
         if due or context.manual:
             CacheEvictorJob._last_housekeeping[db_path] = now
             conn = db._get_connection()
