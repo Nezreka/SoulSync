@@ -15,7 +15,7 @@ from typing import Any, Dict, List
 from flask import Blueprint, current_app, jsonify, request
 
 from api.auth import require_api_key
-from api.helpers import api_error, api_success, parse_profile_id
+from api.helpers import api_error, api_success
 from core.connect.device_access import device_playback
 from core.permissions import requires, requires_any
 from core.search import link_resolver
@@ -116,7 +116,28 @@ def resolve_link_web():
     if not raw:
         return jsonify({"success": False, "available": False, "error": "url is required."}), 400
     res = link_resolver.resolve_music_link(raw, deps=_search_deps(), db=_music_db())
-    return jsonify({"success": True, **res})
+    return jsonify({"success": True, **_offer_only_allowed(res)})
+
+
+def _may_download_now() -> bool:
+    from core.permissions import can, enforcing
+    return (not enforcing()) or can(None, "music.get", "download")
+
+
+def _offer_only_allowed(result: Dict[str, Any]) -> Dict[str, Any]:
+    """the resolve answer offers only what this caller can do: no Download
+    for a profile on "ask", neither for one that may not get music"""
+    from core.permissions import map_refuses
+    actions = result.get("actions")
+    if not isinstance(actions, dict):
+        return result
+    actions = dict(actions)
+    if map_refuses("music.get", "ask"):
+        actions["wishlist"] = False
+        actions["download_now"] = False
+    elif not _may_download_now():
+        actions["download_now"] = False
+    return {**result, "actions": actions}
 
 
 @bp.route("/api/links/action", methods=["POST"])
@@ -124,10 +145,20 @@ def resolve_link_web():
 @requires("music.access")
 def link_action_web():
     """Run a quick action (wishlist or download) on a resolved link item (track or album bundle)."""
+    from core.permissions import map_refuses, refusal
+    from core.profile_context import get_current_profile_id
+
     body = request.get_json(silent=True) or {}
     action = str(body.get("action") or "").strip().lower()
     if action not in ("wishlist", "download"):
         return jsonify({"success": False, "error": "action must be 'wishlist' or 'download'."}), 400
+    # the same rule as the player's request-track: a profile that may not get
+    # music at all is refused; wishlist is a request (fine on "ask"); download
+    # starts the download now, so it needs music.get = download
+    if map_refuses("music.get", "ask"):
+        return refusal("music.get")
+    if action == "download" and not _may_download_now():
+        return refusal("music.get")
 
     item = body.get("item")
     if not isinstance(item, dict) and body.get("url"):
@@ -138,7 +169,8 @@ def link_action_web():
     if not isinstance(item, dict) or not item.get("title"):
         return jsonify({"success": False, "error": "item or url is required."}), 400
 
-    profile_id = parse_profile_id(request)
+    # the signed-in profile, never one the request names
+    profile_id = get_current_profile_id()
     db = _music_db()
     reason = "Queued from pasted link" if action == "download" else "Added from pasted link"
     counts = _enqueue_wishlist(db, item, profile_id=profile_id, reason=reason)

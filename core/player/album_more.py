@@ -41,60 +41,65 @@ def featured_on_playlists(db: Any, album_id: int, profile_id: Optional[int]) -> 
             if r[1]
         }
 
+        # one query over every playlist's songs, not one per playlist. request
+        # lists stay out (a download tool, not something to listen to; the
+        # player's playlist shelf leaves them out too, so tapping one 404'd)
         try:
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(mirrored_playlists)").fetchall()}
+            where = []
+            params: List[Any] = []
             if profile_id is not None:
-                playlists = conn.execute(
-                    "SELECT id, name, image_url, track_count FROM mirrored_playlists "
-                    "WHERE profile_id = ? ORDER BY name",
-                    (int(profile_id),),
-                ).fetchall()
-            else:
-                playlists = conn.execute(
-                    "SELECT id, name, image_url, track_count FROM mirrored_playlists ORDER BY name"
-                ).fetchall()
+                where.append("p.profile_id = ?")
+                params.append(int(profile_id))
+            if "is_request_list" in cols:
+                where.append("(p.is_request_list = 0 OR p.is_request_list IS NULL)")
+            rows = conn.execute(
+                "SELECT p.id, p.name, p.image_url, p.track_count, "
+                "       t.track_name, t.artist_name, t.extra_data "
+                "FROM mirrored_playlists p JOIN mirrored_playlist_tracks t ON t.playlist_id = p.id"
+                + (" WHERE " + " AND ".join(where) if where else ""),
+                params,
+            ).fetchall()
         except Exception as exc:  # noqa: BLE001
             logger.debug("featured_on_playlists query skipped: %s", exc)
             return []
 
-        if not playlists:
-            return []
+        by_playlist: Dict[int, Dict[str, Any]] = {}
+        for r in rows:
+            pid = int(r[0])
+            entry = by_playlist.setdefault(pid, {
+                "id": pid,
+                "name": str(r[1] or "Playlist"),
+                "image_url": r[2],
+                "_count": int(r[3] or 0),
+                "_rows": 0,
+                "matched_tracks": 0,
+            })
+            entry["_rows"] += 1
+            ltid = None
+            if r[6]:
+                try:
+                    extra = json.loads(r[6]) if isinstance(r[6], str) else r[6]
+                    if isinstance(extra, dict) and extra.get("lib2_track_id") is not None:
+                        ltid = int(extra["lib2_track_id"])
+                except (TypeError, ValueError):
+                    ltid = None
+            if ltid is not None and ltid in track_ids:
+                entry["matched_tracks"] += 1
+                continue
+            t_key = (str(r[4] or "").casefold().strip(), str(r[5] or "").casefold().strip())
+            if t_key in title_keys:
+                entry["matched_tracks"] += 1
 
         out: List[Dict[str, Any]] = []
-        for pl in playlists:
-            pid = int(pl[0])
-            try:
-                rows = conn.execute(
-                    "SELECT track_name, artist_name, extra_data FROM mirrored_playlist_tracks "
-                    "WHERE playlist_id = ?",
-                    (pid,),
-                ).fetchall()
-            except Exception as exc:  # noqa: BLE001
-                logger.debug("mirrored_playlist_tracks read skipped for %s: %s", pid, exc)
-                continue
-
-            matched = 0
-            for r in rows:
-                ltid = None
-                if r[2]:
-                    try:
-                        extra = json.loads(r[2]) if isinstance(r[2], str) else r[2]
-                        if isinstance(extra, dict) and extra.get("lib2_track_id") is not None:
-                            ltid = int(extra["lib2_track_id"])
-                    except (TypeError, ValueError):
-                        ltid = None
-                if ltid is not None and ltid in track_ids:
-                    matched += 1
-                    continue
-                t_key = (str(r[0] or "").casefold().strip(), str(r[1] or "").casefold().strip())
-                if t_key in title_keys:
-                    matched += 1
-            if matched > 0:
+        for entry in by_playlist.values():
+            if entry["matched_tracks"] > 0:
                 out.append({
-                    "id": pid,
-                    "name": str(pl[1] or "Playlist"),
-                    "image_url": pl[2],
-                    "track_count": int(pl[3] or len(rows)),
-                    "matched_tracks": matched,
+                    "id": entry["id"],
+                    "name": entry["name"],
+                    "image_url": entry["image_url"],
+                    "track_count": entry["_count"] or entry["_rows"],
+                    "matched_tracks": entry["matched_tracks"],
                 })
 
     out.sort(key=lambda item: (-item["matched_tracks"], item["name"].casefold()))

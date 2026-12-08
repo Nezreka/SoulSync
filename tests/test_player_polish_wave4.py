@@ -173,3 +173,36 @@ def test_album_more_playlists_profile_scoped_and_sonic_similar(tmp_path, monkeyp
     assert body["success"] is True
     assert body["featured_on"][0]["name"] == "French Touch"
     assert body["similar_albums"][0]["title"] == "Cross"
+
+
+def test_album_more_leaves_out_request_lists_and_reads_playlists_in_one_query(tmp_path):
+    """a request list is a download tool, not a playlist to open (the player's
+    shelf leaves them out, so tapping one 404'd); and every playlist's songs
+    come in one query, not one per playlist"""
+    db = MusicDatabase(str(tmp_path / "wave4_req.db"))
+    with db._get_connection() as conn:
+        conn.execute("INSERT INTO lib2_artists (id, name, sort_name) VALUES (1, 'Daft Punk', 'Daft Punk')")
+        conn.execute("INSERT INTO lib2_albums (id, title, primary_artist_id) VALUES (10, 'Discovery', 1)")
+        conn.execute("INSERT INTO lib2_tracks (id, album_id, title, disc_number, track_number) "
+                     "VALUES (101, 10, 'One More Time', 1, 1)")
+        for pid, name, req in [(60, "Party", 0), (61, "Requests", 1), (62, "Drive", 0)]:
+            conn.execute(
+                "INSERT INTO mirrored_playlists (id, source, source_playlist_id, name, profile_id, track_count,"
+                " is_request_list) VALUES (?, 'user', ?, ?, 1, 1, ?)", (pid, f"u{pid}", name, req))
+            conn.execute(
+                "INSERT INTO mirrored_playlist_tracks (playlist_id, position, track_name, artist_name, extra_data) "
+                "VALUES (?, 0, 'One More Time', 'Daft Punk', ?)", (pid, json.dumps({"lib2_track_id": 101})))
+        conn.commit()
+
+    real = db._get_connection
+    seen = []
+
+    def counting():
+        conn = real()
+        conn.set_trace_callback(lambda sql: seen.append(sql))
+        return conn
+
+    db._get_connection = counting
+    out = album_more.featured_on_playlists(db, 10, 1)
+    assert sorted(p["name"] for p in out) == ["Drive", "Party"]
+    assert sum("mirrored_playlist_tracks" in s for s in seen) == 1

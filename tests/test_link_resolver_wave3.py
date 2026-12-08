@@ -387,3 +387,45 @@ def test_links_web_and_v1_api_routes(tmp_path, monkeypatch):
     assert body3["success"] is True
     assert body3["total"] == 2
     assert body3["added"] >= 1
+
+
+def _links_app(monkeypatch, tmp_path, *, refuses, may_download):
+    """the links routes for a profile whose music.get map refuses (or not)
+    and who may (or may not) download now"""
+    import core.permissions as perms
+    app = Flask(__name__)
+    app.register_blueprint(links_api.bp)
+    db = MusicDatabase(str(tmp_path / "links_gate.db"))
+    monkeypatch.setattr(links_api, "_music_db", lambda: db)
+    monkeypatch.setattr(links_api, "_search_deps", lambda: None)
+    monkeypatch.setattr("core.profile_context.is_admin_request", lambda: True)
+    monkeypatch.setattr(perms, "map_refuses", lambda perm, value=None: refuses and perm == "music.get")
+    monkeypatch.setattr(links_api, "_may_download_now", lambda: may_download)
+    resolved = {"available": True, "kind": "album", "title": "Cross", "artist": "Justice",
+                "tracks": [{"id": "t1", "title": "Genesis", "artist": "Justice", "album": "Cross"}],
+                "actions": {"wishlist": True, "download_now": True, "play_now": False}}
+    monkeypatch.setattr(link_resolver, "resolve_music_link", lambda raw, **kw: dict(resolved))
+    return app.test_client(), resolved
+
+
+def test_a_profile_on_ask_can_wishlist_a_link_but_not_download_it(tmp_path, monkeypatch):
+    c, item = _links_app(monkeypatch, tmp_path, refuses=False, may_download=False)
+    offered = c.post("/api/links/resolve", json={"url": "https://tidal.com/browse/album/99"}).get_json()
+    assert offered["actions"]["wishlist"] is True and offered["actions"]["download_now"] is False
+    assert c.post("/api/links/action", json={"action": "download", "item": item}).status_code == 403
+    assert c.post("/api/links/action", json={"action": "wishlist", "item": item}).status_code == 200
+
+
+def test_a_profile_that_may_not_get_music_gets_neither(tmp_path, monkeypatch):
+    c, item = _links_app(monkeypatch, tmp_path, refuses=True, may_download=False)
+    offered = c.post("/api/links/resolve", json={"url": "https://tidal.com/browse/album/99"}).get_json()
+    assert offered["actions"]["wishlist"] is False and offered["actions"]["download_now"] is False
+    for action in ("wishlist", "download"):
+        assert c.post("/api/links/action", json={"action": action, "item": item}).status_code == 403
+
+
+def test_a_profile_that_may_download_is_offered_both(tmp_path, monkeypatch):
+    c, item = _links_app(monkeypatch, tmp_path, refuses=False, may_download=True)
+    offered = c.post("/api/links/resolve", json={"url": "https://tidal.com/browse/album/99"}).get_json()
+    assert offered["actions"]["wishlist"] is True and offered["actions"]["download_now"] is True
+    assert c.post("/api/links/action", json={"action": "download", "item": item}).status_code == 200

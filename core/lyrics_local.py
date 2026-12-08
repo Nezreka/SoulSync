@@ -145,7 +145,9 @@ def read_embedded(audio_path: str) -> Lyrics:
         elif isinstance(audio, MP4):
             texts = [str(v) for v in (audio.tags.get("\xa9lyr") or [])]
         else:
-            for key in ("lyrics", "unsyncedlyrics", "LYRICS", "UNSYNCEDLYRICS"):
+            # the tag writer (core/metadata/lyrics_tags) keeps vorbis synced
+            # text in SYNCEDLYRICS and clean text in LYRICS: synced first
+            for key in ("syncedlyrics", "SYNCEDLYRICS", "lyrics", "unsyncedlyrics", "LYRICS", "UNSYNCEDLYRICS"):
                 try:
                     values = audio.tags.get(key) if hasattr(audio.tags, "get") else None
                 except Exception:  # noqa: BLE001 - odd tag containers

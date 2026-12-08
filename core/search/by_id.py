@@ -386,11 +386,14 @@ def resolve_identifier(
             )
             if lr.get('available'):
                 return _project_link_result(raw, lr)
-            return _empty_result(
-                raw,
-                source=parsed_any.service,
-                message=lr.get('error') or _MSG_NOT_FOUND,
-            )
+            message = lr.get('error') or _MSG_NOT_FOUND
+            if parsed_any.service == 'soundcloud':
+                # not found here, but the search bar fetches it straight from
+                # soundcloud (#865 follow-up): say so, not "not found"
+                message = ('SoundCloud links resolve in the main search bar — paste it '
+                           'there and SoulSync fetches the track directly (works for '
+                           'unlisted/private share links too).')
+            return _empty_result(raw, source=parsed_any.service, message=message)
 
         logger.info(f"Link/ID resolve: not a recognized link {raw!r}")
         return _empty_result(raw, message=_MSG_NOT_A_LINK)
