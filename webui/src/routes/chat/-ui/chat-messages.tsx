@@ -14,7 +14,18 @@ import {
   withPendingReactions,
   type ListItem,
 } from '../-chat.logic';
+import { fileCardHtml, handleCardClick, isFileMessage } from './chat-cards';
 import { ChatText } from './chat-text';
+
+/** a shared file draws as chat.js's card; anything else as text */
+function Body({ m, text, selfName }: { m: ChatMessage; text: string; selfName: string }) {
+  const card = isFileMessage(m) ? fileCardHtml(m) : null;
+  if (card !== null) {
+    // eslint-disable-next-line react/no-danger -- chat.js's escaped card builder
+    return <div dangerouslySetInnerHTML={{ __html: card }} />;
+  }
+  return <ChatText text={text} rich={!!m.rich} selfName={selfName} />;
+}
 
 /** how close to the bottom still counts as "reading the newest" */
 export const BOTTOM_SLACK_PX = 48;
@@ -139,7 +150,7 @@ const Line = memo(function Line({
           ✏{' '}
         </span>
       ) : null}
-      <ChatText text={text} rich={!!m.rich} selfName={caps.selfName} />
+      <Body m={m} text={text} selfName={caps.selfName} />
       {versions && versions.length ? (
         <span
           className="chat-line-edited"
@@ -331,6 +342,7 @@ export function ChatMessages(p: ChatMessagesProps) {
   const atBottom = useRef(true);
   const prev = useRef({ view: '', last: '', first: '', lines: 0, height: 0, top: 0 });
   const [newCount, setNewCount] = useState(0);
+  const [lightbox, setLightbox] = useState<{ url: string; title: string } | null>(null);
 
   const toBottom = useCallback(
     (smooth = false) => {
@@ -423,6 +435,7 @@ export function ChatMessages(p: ChatMessagesProps) {
         className="chat-scroll"
         onScroll={onScroll}
         onClick={(e) => {
+          if (handleCardClick(e.target, (url, title) => setLightbox({ url, title }))) return;
           // spoilers in the shared renderer's html reveal on click, as on chat.js
           const t = (e.target as HTMLElement).closest?.('[data-chat-spoiler]');
           if (t) t.classList.add('chat-spoiler--shown');
@@ -511,6 +524,30 @@ export function ChatMessages(p: ChatMessagesProps) {
           ) : null}
         </div>
       </div>
+      {lightbox ? (
+        <div
+          className="chat-lightbox-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={lightbox.title}
+          onClick={(e) => e.target === e.currentTarget && setLightbox(null)}
+          onKeyDown={(e) => e.key === 'Escape' && setLightbox(null)}
+        >
+          <div className="chat-lightbox-content">
+            <button
+              type="button"
+              className="chat-lightbox-close"
+              aria-label="Close"
+              autoFocus
+              onClick={() => setLightbox(null)}
+            >
+              ×
+            </button>
+            <img className="chat-lightbox-img" src={lightbox.url} alt={lightbox.title} />
+            <div className="chat-lightbox-caption">{lightbox.title}</div>
+          </div>
+        </div>
+      ) : null}
       {newCount > 0 ? (
         <button className="chat-jump-pill" type="button" onClick={() => toBottom(true)}>
           {newCount > 1 ? `${newCount} new messages` : 'New messages'} ↓

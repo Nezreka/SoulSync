@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { useReactPageShell } from '@/platform/shell/route-controllers';
 
+import type { ChatMediaApi } from '../-chat.api';
 import type { ChatMessage } from '../-chat.types';
 
 import {
@@ -9,6 +10,7 @@ import {
   CHAT_CHANNELS,
   channelUnread,
   editsLeft,
+  fileMessageText,
   filterView,
   groupMessages,
   isSelf,
@@ -23,6 +25,7 @@ import { store, useChat, type UseChatOptions } from '../-use-chat';
 import { ChatComposer, type ChatComposerHandle } from './chat-composer';
 import { ChatMessages, type LineHandlers } from './chat-messages';
 import styles from './chat-page.module.css';
+import { uploadedMeta } from './chat-tools';
 
 function initials(name: string): string {
   return (
@@ -47,7 +50,7 @@ export function ChatPage() {
 }
 
 /** the page body, without the shell hookup (tests render this with a fake api) */
-export function ChatView(props: { options?: UseChatOptions }) {
+export function ChatView(props: { options?: UseChatOptions; mediaApi?: ChatMediaApi }) {
   const { state, actions, selfName, isRoom, room, channelled, ssOnly } = useChat(props.options);
   const composer = useRef<ChatComposerHandle>(null);
   const [userFilter, setUserFilter] = useState('');
@@ -550,6 +553,17 @@ export function ChatView(props: { options?: UseChatOptions }) {
             canSend={state.canSend && !state.search && state.joined !== false}
             disabledReason={disabledReason}
             placeholder={placeholder}
+            isRoom={isRoom}
+            target={
+              state.view?.kind === 'pm' ? state.view.user : `#${channelled ? state.channel : room}`
+            }
+            mediaApi={props.mediaApi}
+            onSendGif={(url) => void actions.sendShared(url)}
+            onShareFile={(up, caption) => {
+              const text = fileMessageText(up.url, caption);
+              // a DM gets the link as plain text (PMs never carry the envelope)
+              actions.sendShared(text, isRoom ? uploadedMeta(up, caption) : null);
+            }}
             sendHint={
               !isRoom
                 ? undefined

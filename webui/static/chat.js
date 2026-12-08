@@ -13183,6 +13183,16 @@
                         // exported for the node render harness (XSS contract tests)
                         renderRich: renderRich, renderPlain: renderPlain,
                         renderGroups: renderGroups,
+                        // the React chat page (webui/src/routes/chat) draws
+                        // the same cards and picker from these, so the two
+                        // pages agree while both exist
+                        fileCardHtml: function (m) { return _fileCardHtml(m); },
+                        extractFileFromText: _extractFileFromText,
+                        emoji: {
+                            map: EMOJI, cats: EMOJI_CATS, animated: ANIMATED_EMOJI,
+                            search: _searchEmojis, recent: _getRecentEmojis,
+                            pushRecent: _pushRecentEmoji, staticUrl: _animEmojiStaticUrl,
+                        },
                         // Arcade HTML builders — usernames and results come off
                         // Soulseek, so the same escaping contract applies here
                         _arcLobbyHtml: _arcLobbyHtml, _arcBoardHtml: _arcBoardHtml,

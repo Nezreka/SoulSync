@@ -555,6 +555,22 @@ export interface RoomSendPayload {
   edit?: string;
   avatar?: number;
   badge?: string;
+  /** a shared file: the card's facts (the url is the message text) */
+  file?: ChatFileMeta;
+}
+
+/** what a file card carries on the envelope (api/chat.py file_of) */
+export interface ChatFileMeta {
+  n: string;
+  s: number;
+  m: string;
+  textLead?: string;
+}
+
+/** the text a file message sends: the caption, then the link on its own line */
+export function fileMessageText(url: string, caption: string): string {
+  const lead = caption.trim();
+  return lead ? `${lead}\n${url}` : url;
 }
 
 export function buildRoomPayload(opts: {
@@ -568,6 +584,7 @@ export function buildRoomPayload(opts: {
   editKey: string | null;
   avatar: number;
   badge: string;
+  file?: ChatFileMeta | null;
 }): RoomSendPayload {
   const p: RoomSendPayload = { message: opts.text, room: opts.room };
   if (opts.plain) {
@@ -585,6 +602,7 @@ export function buildRoomPayload(opts: {
   }
   if (opts.replyTo) p.reply = opts.replyTo;
   if (opts.editKey) p.edit = opts.editKey;
+  if (opts.file) p.file = opts.file;
   return p;
 }
 

@@ -7,8 +7,19 @@ import {
   type KeyboardEvent,
 } from 'react';
 
+import type { ChatMediaApi, ChatUploaded } from '../-chat.api';
+
 import { mentionMatches, mentionQuery } from '../-chat.logic';
 import styles from './chat-page.module.css';
+import {
+  AttachPanel,
+  EmojiPicker,
+  FormatToolbar,
+  GifPicker,
+  insertAt,
+  UploadModal,
+  wrapSelection,
+} from './chat-tools';
 
 export interface ChatComposerHandle {
   focus: () => void;
@@ -34,6 +45,14 @@ export interface ChatComposerProps {
   onCancelEdit: () => void;
   /** Up in an empty box: edit your last message (true when there was one) */
   onEditLast: () => boolean;
+  /** a room (format bar, GIFs) rather than a DM */
+  isRoom?: boolean;
+  /** where a file goes, in words ("#general", "amy") */
+  target?: string;
+  onSendGif?: (url: string) => void;
+  /** a finished upload, to send as a file card with its caption */
+  onShareFile?: (up: ChatUploaded, caption: string) => void;
+  mediaApi?: ChatMediaApi;
 }
 
 /** a draft per view, so switching channels or DMs never loses half a message */
@@ -46,6 +65,30 @@ export const ChatComposer = forwardRef<
   const input = useRef<HTMLTextAreaElement>(null);
   const [value, setValue] = useState(() => drafts.get(p.draftKey) ?? '');
   const [pop, setPop] = useState<{ start: number; names: string[]; at: number } | null>(null);
+  const [panel, setPanel] = useState<'emoji' | 'gif' | 'attach' | null>(null);
+  const [upload, setUpload] = useState<File | null>(null);
+
+  /** change the text at the caret and put the caret where it belongs */
+  const edit = (
+    fn: (v: string, start: number, end: number) => { value: string; caret: number },
+  ) => {
+    const el = input.current;
+    const start = el?.selectionStart ?? value.length;
+    const end = el?.selectionEnd ?? start;
+    const r = fn(value, start, end);
+    setValue(r.value);
+    requestAnimationFrame(() => {
+      const box = input.current;
+      if (!box) return;
+      box.focus();
+      box.setSelectionRange(r.caret, r.caret);
+    });
+  };
+  const canShare = p.canSend && !!p.onShareFile;
+  const pickFile = (f: File) => {
+    setPanel(null);
+    setUpload(f);
+  };
 
   useImperativeHandle(ref, () => ({
     focus: () => input.current?.focus(),
@@ -158,7 +201,35 @@ export const ChatComposer = forwardRef<
         e.preventDefault();
         submit();
       }}
+      // drop or paste a file anywhere on the composer to share it
+      onDragOver={(e) => {
+        if (canShare && e.dataTransfer?.types?.includes('Files')) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        const f = e.dataTransfer?.files?.[0];
+        if (!canShare || !f) return;
+        e.preventDefault();
+        pickFile(f);
+      }}
+      onPaste={(e) => {
+        const f = e.clipboardData?.files?.[0];
+        if (!canShare || !f) return;
+        e.preventDefault();
+        pickFile(f);
+      }}
     >
+      {upload && p.onShareFile ? (
+        <UploadModal
+          file={upload}
+          target={p.target ?? 'chat'}
+          api={p.mediaApi}
+          onClose={() => setUpload(null)}
+          onDone={(up, caption) => {
+            setUpload(null);
+            p.onShareFile!(up, caption);
+          }}
+        />
+      ) : null}
       {p.typing ? (
         <div className="chat-typing" aria-live="polite">
           <span className="chat-typing-dots">
@@ -221,6 +292,34 @@ export const ChatComposer = forwardRef<
             ))}
           </div>
         ) : null}
+        {p.canSend && p.isRoom ? (
+          <FormatToolbar onFormat={(pair) => edit((v, a, b) => wrapSelection(v, a, b, pair))} />
+        ) : null}
+        {panel === 'emoji' ? (
+          <EmojiPicker
+            onClose={() => setPanel(null)}
+            onPick={(text) => edit((v, a, b) => insertAt(v, a, b, text))}
+          />
+        ) : null}
+        {panel === 'gif' && p.onSendGif ? (
+          <GifPicker
+            api={p.mediaApi}
+            onSend={(url) => {
+              setPanel(null);
+              p.onSendGif!(url);
+            }}
+          />
+        ) : null}
+        {panel === 'attach' && p.onShareFile ? (
+          <AttachPanel
+            api={p.mediaApi}
+            onPickFile={pickFile}
+            onShared={(up) => {
+              setPanel(null);
+              p.onShareFile!(up, '');
+            }}
+          />
+        ) : null}
         <div className="chat-composer-row">
           <textarea
             ref={input}
@@ -241,6 +340,42 @@ export const ChatComposer = forwardRef<
             onKeyDown={onKeyDown}
             onBlur={() => setTimeout(() => setPop(null), 120)}
           />
+          {p.canSend ? (
+            <button
+              type="button"
+              className="chat-tbtn chat-tbtn--side"
+              title="Emoji"
+              aria-label="Emoji"
+              aria-expanded={panel === 'emoji'}
+              onClick={() => setPanel(panel === 'emoji' ? null : 'emoji')}
+            >
+              🙂
+            </button>
+          ) : null}
+          {p.canSend && p.isRoom && p.onSendGif ? (
+            <button
+              type="button"
+              className="chat-tbtn chat-tbtn--side chat-gif-btn"
+              title="Send a GIF"
+              aria-label="Send a GIF"
+              aria-expanded={panel === 'gif'}
+              onClick={() => setPanel(panel === 'gif' ? null : 'gif')}
+            >
+              GIF
+            </button>
+          ) : null}
+          {canShare ? (
+            <button
+              type="button"
+              className="chat-tbtn chat-tbtn--side"
+              title="Share a file (filepost.dev)"
+              aria-label="Share a file"
+              aria-expanded={panel === 'attach'}
+              onClick={() => setPanel(panel === 'attach' ? null : 'attach')}
+            >
+              📎
+            </button>
+          ) : null}
           <button type="submit" className="chat-send-btn" disabled={!p.canSend || !value.trim()}>
             {p.editing ? 'Save' : 'Send'}
           </button>

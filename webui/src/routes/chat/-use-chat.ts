@@ -3,7 +3,14 @@ import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
 import type { ChatMessage, ChatProtocolEvent } from './-chat.types';
 
 import { ChatFailure, chatApi, type ChatApi } from './-chat.api';
-import { buildRoomPayload, DEFAULT_CHANNEL, msgKey, newestIn, plainMode } from './-chat.logic';
+import {
+  buildRoomPayload,
+  DEFAULT_CHANNEL,
+  msgKey,
+  newestIn,
+  plainMode,
+  type ChatFileMeta,
+} from './-chat.logic';
 import { chatReducer, initialChatState, reactionKey } from './-chat.store';
 
 /** the vanilla page's cadence: 4s, and only while the page is on screen */
@@ -318,9 +325,14 @@ export function useChat(opts: UseChatOptions = {}) {
   );
 
   /** send what's in the composer: shown at once, confirmed by the next poll */
-  const send = useCallback(
-    (raw: string): boolean => {
-      const s = stateRef.current;
+  /**
+   * one send path for everything: the composer (with its reply or edit), a
+   * GIF, or a shared file (which carries its card facts, and never a reply).
+   */
+  const sendWith = useCallback(
+    (raw: string, opts: { composer: boolean; file?: ChatFileMeta | null }): boolean => {
+      const s0 = stateRef.current;
+      const s = opts.composer ? s0 : { ...s0, replyTo: null, editing: null };
       const text = raw.trim();
       const v = s.view;
       if (!text || !v || !s.canSend) return false;
@@ -368,6 +380,7 @@ export function useChat(opts: UseChatOptions = {}) {
         editKey: s.editing?.key ?? null,
         avatar: avatarId(),
         badge: (store.get('chat_badge') ?? '').trim().slice(0, 24),
+        file: opts.file ?? null,
       });
       // an edit changes a line already shown (the poll folds it in); anything
       // else shows straight away as ours, pending
@@ -383,13 +396,16 @@ export function useChat(opts: UseChatOptions = {}) {
             chan: channelled ? chan : undefined,
             th: s.thread?.id,
             reply: plain ? undefined : (s.replyTo ?? undefined),
+            file: plain ? undefined : (opts.file ?? undefined),
             _pending: true,
             _cid: cid,
           },
         });
       }
-      dispatch({ type: 'reply', to: null });
-      dispatch({ type: 'edit', editing: null });
+      if (opts.composer) {
+        dispatch({ type: 'reply', to: null });
+        dispatch({ type: 'edit', editing: null });
+      }
       atBottomRef.current = true;
       void deliver(cid, text, () => api.send(payload));
       return true;
@@ -397,13 +413,24 @@ export function useChat(opts: UseChatOptions = {}) {
     [api, channelled, deliver],
   );
 
+  const send = useCallback((raw: string) => sendWith(raw, { composer: true }), [sendWith]);
+  /** a GIF or a shared file: never carries the composer's reply or edit */
+  const sendShared = useCallback(
+    (text: string, file?: ChatFileMeta | null) => sendWith(text, { composer: false, file }),
+    [sendWith],
+  );
+
   const retry = useCallback(
     (m: ChatMessage) => {
       if (!m._cid) return;
       dispatch({ type: 'dropMessage', cid: m._cid });
-      send(String(m.message ?? ''));
+      if (m.file?.url || m.file?.n) {
+        sendShared(String(m.message ?? ''), m.file as ChatFileMeta);
+      } else {
+        send(String(m.message ?? ''));
+      }
     },
-    [send],
+    [send, sendShared],
   );
 
   const discard = useCallback((m: ChatMessage) => {
@@ -488,6 +515,7 @@ export function useChat(opts: UseChatOptions = {}) {
       refresh,
       loadOlder,
       send,
+      sendShared,
       retry,
       discard,
       react,
@@ -507,6 +535,7 @@ export function useChat(opts: UseChatOptions = {}) {
       refresh,
       loadOlder,
       send,
+      sendShared,
       retry,
       discard,
       react,

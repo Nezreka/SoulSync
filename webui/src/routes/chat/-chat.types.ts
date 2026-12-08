@@ -32,7 +32,8 @@ export interface ChatMessage {
   ed?: string;
   badge?: string;
   av?: number;
-  file?: { n?: string; m?: string; url?: string };
+  /** a shared file's card: name, size, mime, caption (url is the text) */
+  file?: { n?: string; s?: number; m?: string; url?: string; textLead?: string };
   np?: unknown;
   want?: unknown;
   overlay?: unknown;

@@ -1,6 +1,7 @@
 import { HTTPError } from 'ky';
 
 import { apiClient } from '@/app/api-client';
+import { appURL } from '@/platform/url-base';
 
 import type { RoomSendPayload } from './-chat.logic';
 import type {
@@ -102,4 +103,75 @@ export const chatApi = {
     ),
 };
 
+export interface ChatUploaded {
+  ok: true;
+  url: string;
+  name: string;
+  size: number;
+  mime: string;
+}
+
+/**
+ * a file to filepost.dev through the server. XHR, not fetch: the bar needs
+ * upload progress, which fetch can't report.
+ */
+export function uploadChatFile(
+  file: File,
+  onProgress: (pct: number) => void,
+): Promise<ChatUploaded> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', appURL('/api/chat/files/upload'), true);
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100));
+    };
+    xhr.onload = () => {
+      let body: Partial<ChatUploaded> & { error?: string } = {};
+      try {
+        body = JSON.parse(xhr.responseText) as typeof body;
+      } catch {
+        reject(new ChatFailure("The server's answer couldn't be read", xhr.status));
+        return;
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && body.ok && body.url) {
+        resolve(body as ChatUploaded);
+      } else {
+        reject(new ChatFailure(body.error || `Upload failed (${xhr.status})`, xhr.status));
+      }
+    };
+    xhr.onerror = () => reject(new ChatFailure('Upload network error', 0));
+    const fd = new FormData();
+    fd.append('file', file, file.name);
+    xhr.send(fd);
+  });
+}
+
+export const chatMediaApi = {
+  gifs: (text: string) =>
+    call<{ gifs: { url: string; preview: string }[] }>(
+      apiClient.get('chat/gifs', { searchParams: q({ q: text }) }),
+      'GIF search unavailable',
+    ),
+  upload: uploadChatFile,
+  /** your tracks with a file on disk, to share one */
+  librarySearch: (text: string) =>
+    call<{ tracks: { id: number | string; title: string; artist?: string; size?: number }[] }>(
+      apiClient.get('chat/files/library-search', { searchParams: q({ q: text }) }),
+      'Library search failed',
+    ),
+  /** a library track to filepost.dev (the server reads the file) */
+  uploadTrack: (trackId: number | string) =>
+    call<ChatUploaded>(
+      apiClient.post('chat/files/upload', { json: { track_id: trackId } }),
+      'Upload failed',
+    ),
+  /** save a shared file into the library's staging folder */
+  importFile: (url: string, name: string, mime: string) =>
+    call<{ ok: boolean; auto_import?: boolean }>(
+      apiClient.post('chat/files/import', { json: { url, name, mime } }),
+      'Could not save that file',
+    ),
+};
+
 export type ChatApi = typeof chatApi;
+export type ChatMediaApi = typeof chatMediaApi;
