@@ -2435,6 +2435,25 @@
       "asked": "44100",
       "click": ["Add target"]
     },
+    "#rt-add-maxsamplerate": {
+      "sel": "#rt-add-maxsamplerate",
+      "kind": "select",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": "48000",
+      "saves": {
+        "requests": [
+          {
+            "method": "POST",
+            "url": "/api/quality-profile/custom/1/update",
+            "body": "{\"version\":3,\"preset\":\"balanced\",\"fallback_enabled\":true,\"search_mode\":\"priority\",\"rank_candidates_by_quality\":true,\"release_import_mode\":\"requested_tracks\",\"upgrade_policy\":\"until_cutoff\",\"upgrade_cutoff_index\":1,\"upgrade_whole_albums\":false,\"ranked_targets\":[{\"format\":\"flac\",\"label\":\"FLAC 24-bit\",\"bit_depth\":24},{\"format\":\"flac\",\"label\":\"FLAC\"},{\"format\":\"mp3\",\"label\":\"MP3 ≥320kbps\",\"min_bitrate\":320},{\"format\":\"flac\",\"label\":\"FLAC ≤48kHz\",\"max_sample_rate\":48000},{\"format\":\"alac\",\"label\":\"ALAC ≤48kHz\",\"max_sample_rate\":48000},{\"format\":\"wav\",\"label\":\"WAV ≤48kHz\",\"max_sample_rate\":48000},{\"format\":\"dsf\",\"label\":\"DSF ≤48kHz\",\"max_sample_rate\":48000}],\"acoustid_required\":false,\"downsample_enabled\":false,\"deep_audio_verify\":true,\"lossless_verify\":true,\"replace_lower_quality\":true,\"lossy_copy_enabled\":true,\"lossy_copy_codec\":\"mp3\",\"lossy_copy_bitrate\":\"256\",\"lossy_copy_delete_original\":false}"
+          }
+        ]
+      },
+      "asked": "48000",
+      "click": ["Add target"]
+    },
     "#rt-add-bitrate": {
       "sel": "#rt-add-bitrate",
       "kind": "select",

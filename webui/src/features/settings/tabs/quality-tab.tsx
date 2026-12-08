@@ -591,7 +591,13 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
   const targets = ladder.targets;
   /** a target's place in the list is its identity while it is in it */
   const targetId = (t: RankedTarget) =>
-    JSON.stringify([t.format, t.bit_depth ?? 0, t.min_sample_rate ?? 0, t.min_bitrate ?? 0]);
+    JSON.stringify([
+      t.format,
+      t.bit_depth ?? 0,
+      t.min_sample_rate ?? 0,
+      t.max_sample_rate ?? 0,
+      t.min_bitrate ?? 0,
+    ]);
   const byId = new Map(targets.map((t) => [targetId(t), t]));
   const reorderTargets = (order: string[]) =>
     editLadder((l) =>
@@ -893,6 +899,18 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
                 { value: '192000', label: '≥ 192 kHz' },
               ]}
             />
+            <Select
+              id="rt-add-maxsamplerate"
+              aria-label="Highest sample rate"
+              title="Highest sample rate: a copy above it doesn't match this target"
+              value={add.maxSampleRate}
+              onChange={(event) => setAdd({ ...add, maxSampleRate: event.target.value })}
+              options={[
+                { value: '', label: 'No upper limit' },
+                { value: '48000', label: 'up to 48 kHz' },
+                { value: '96000', label: 'up to 96 kHz' },
+              ]}
+            />
           </span>
           <span className={s.rtAddFields} hidden={lossless}>
             <Select
@@ -965,9 +983,13 @@ export function MusicQualityTab({ store }: SettingsTabProps) {
               <strong>How it works:</strong> each download source is checked against this list top
               down. The first target a source can satisfy wins; a source that meets no target is
               skipped for the next one (source priority still decides between sources that can). For
-              lossless, bit depth and sample rate decide the match. For MP3 and AAC the bitrate is a{' '}
-              <em>minimum</em> (≥), so VBR and mono files are not falsely rejected. After download
-              the real file is checked against the same list.
+              lossless, bit depth and sample rate decide the match. A lossless target can also have
+              a highest sample rate (up to 48 kHz): a copy above it doesn't match, so one file
+              converted up to 192 kHz can't push out every true 24/48 copy. A real 24/192 release
+              doesn't match it either, so keep an uncapped target lower down if you want those as a
+              last resort. For MP3 and AAC the bitrate is a <em>minimum</em> (≥), so VBR and mono
+              files are not falsely rejected. After download the real file is checked against the
+              same list.
             </p>
             <p className={s.fieldNote}>
               <strong>Acquisition and what is kept:</strong> downsampling and the lossy copy run

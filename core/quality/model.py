@@ -67,6 +67,8 @@ class AudioQuality:
         """True when this quality satisfies every constraint in *target*."""
         if target.format and target.format.lower() != self.format.lower():
             return False
+        if not _within_max_rate(self, target):
+            return False
         if target.min_bitrate and (self.bitrate or 0) < target.min_bitrate:
             return False
         if target.min_sample_rate:
@@ -183,6 +185,9 @@ class QualityTarget:
     format: Optional[str] = None           # 'flac', 'mp3', 'aac', …
     bit_depth: Optional[int] = None        # 16, 24
     min_sample_rate: Optional[int] = None  # Hz
+    # Hz, optional (#2481): 'up to 48 kHz', so a copy converted up to 192 kHz
+    # doesn't match the target and push out every true 24/48 copy. None: no cap
+    max_sample_rate: Optional[int] = None
     min_bitrate: Optional[int] = None      # kbps (lossy)
 
     def to_dict(self) -> dict:
@@ -271,6 +276,8 @@ def satisfies_a_target_on_stated_facts(
                     continue
             elif sample_rate < min_rate:
                 continue
+        if not _within_max_rate(aq, target):
+            continue
         depth = getattr(aq, 'bit_depth', None)
         min_depth = getattr(target, 'bit_depth', None)
         if min_depth:
@@ -390,6 +397,24 @@ def v2_qualities_to_ranked_targets(qualities: dict) -> List[dict]:
 
 
 # ── Internal helpers ───────────────────────────────────────────────────────────
+
+def _within_max_rate(aq, target) -> bool:
+    """a target's optional ceiling on the sample rate (#2481). a stated rate
+    above it fails. with no stated rate, only a FLAC whose bitrate is above
+    the UNCOMPRESSED rate of the maximum is out: it can't be within it, and
+    anything less can't be told, so it isn't held against the file"""
+    cap = getattr(target, 'max_sample_rate', None)
+    if not cap:
+        return True
+    sample_rate = getattr(aq, 'sample_rate', None)
+    if sample_rate is not None:
+        return sample_rate <= cap
+    bitrate = getattr(aq, 'bitrate', None)
+    if str(getattr(aq, 'format', '') or '').lower() == 'flac' and bitrate:
+        depth = getattr(target, 'bit_depth', None) or getattr(aq, 'bit_depth', None) or 24
+        return bitrate <= cap * 2 * depth / 1000
+    return True
+
 
 def _sample_rate_to_min_kbps(sample_rate: int, bit_depth: int) -> int:
     """Approximate minimum kbps for a lossless file at the given spec.
