@@ -22,7 +22,7 @@
   display: inline-grid;
   place-items: center;
   border-radius: var(--radius-circle);
-  background: var(--white-a20);
+  background: var(--elev-a20);
   color: var(--pl-text);
   font-weight: 800;
 }
@@ -66,7 +66,7 @@
   gap: calc(var(--u) * 0.6);
   padding: calc(var(--u) * 0.35) calc(var(--u) * 0.4) calc(var(--u) * 0.35) calc(var(--u) * 0.5);
   border-radius: var(--radius-pill);
-  background: var(--white-a06);
+  background: var(--elev-a06);
 }
 
 .personText {

@@ -24,9 +24,17 @@ run() {
     local out status
     out=$("${PYTEST[@]}" "$@" 2>&1)
     status=$?
-    printf '%-34s %s\n' "$label" "$(tail -n 1 <<<"$out")"
+    # pytest's own summary, not the last line: a worker a test left running can
+    # log after pytest ends, and on Dec 6 sixty lines of that hid which test
+    # failed in a whole slice
+    local summary
+    summary=$(grep -E '[0-9]+ (passed|failed|error)' <<<"$out" | tail -n 1)
+    printf '%-34s %s\n' "$label" "${summary:-$(tail -n 1 <<<"$out")}"
     if [ "$status" -ne 0 ] && [ "$status" -ne 5 ]; then   # 5 = no tests collected
-        printf '%s\n' "$out" | tail -n 60
+        printf '%s\n' "$out" | grep -E '^(FAILED|ERROR) ' | head -n 40
+        # the failure detail sits above the short summary; the tail can be noise
+        printf '%s\n' "$out" | sed -n '/= FAILURES =\|= ERRORS =/,/short test summary/p' | tail -n 80
+        printf '%-34s exit %s\n' "$label" "$status"
         worst=1
     fi
 }

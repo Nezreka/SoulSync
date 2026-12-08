@@ -221,8 +221,24 @@ def summarize_holder() -> str:
         return ("Write lock holder: not on a pooled connection (a dedicated "
                 "connection or another process has the file)")
     oldest = holders[0]
-    return (f"Write lock holder, most likely: {oldest['thread']} (transaction open "
-            f"{oldest['age_s']}s) at {_innermost_app_frame(oldest['thread'])}")
+    what = (f"transaction open {oldest['age_s']}s" if oldest.get("in_transaction", True)
+            else f"running {oldest.get('running') or 'a statement'} for {oldest['age_s']}s")
+    return (f"Write lock holder, most likely: {oldest['thread']} ({what}) "
+            f"at {_innermost_app_frame(oldest['thread'])}")
+
+
+def _holder_line(h: Dict[str, Any]) -> str:
+    """one open transaction (or a lone writing statement) and what it is doing"""
+    if h.get("in_transaction", True):
+        line = f"  {h['thread']}: open {h['age_s']}s on {h['path']}"
+        if h.get("began_with"):
+            # a transaction begun by a TEMP table write holds no database lock
+            line += f", began with: {h['began_with']}"
+    else:
+        line = f"  {h['thread']}: no transaction, running {h['age_s']}s on {h['path']}"
+    if h.get("running"):
+        line += f"; running {h.get('running_s')}s: {h['running']}"
+    return line
 
 
 def format_open_transactions() -> str:
@@ -237,7 +253,7 @@ def format_open_transactions() -> str:
     if not holders:
         return ("Open transactions: none on pooled connections (the holder opened "
                 "its own connection, or another process has the file)\n")
-    lines = [f"  {h['thread']}: open {h['age_s']}s on {h['path']}" for h in holders]
+    lines = [_holder_line(h) for h in holders]
     return ("Open transactions, oldest first (the holder is among them; a writer still "
             "waiting for the lock shows here too, its stack below is parked in execute):\n"
             + "\n".join(lines) + "\n")

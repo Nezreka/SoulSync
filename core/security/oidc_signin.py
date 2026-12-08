@@ -88,6 +88,8 @@ class OidcSettings:
     scopes: str = DEFAULT_SCOPES
     groups_claim: str = DEFAULT_GROUPS_CLAIM
     required_group: str = ""
+    # required_group as typed, split: one of these lets an account in
+    required_groups: List[str] = field(default_factory=list)
     button_label: str = DEFAULT_BUTTON_LABEL
     redirect_uri: str = ""
     icon_url: str = ""
@@ -102,11 +104,23 @@ class OidcSettings:
 
 
 def _group_list(raw: Any) -> List[str]:
+    """several groups, comma separated. a value with "=" in it is one LDAP style
+    name (cn=music,ou=groups,dc=home): split, its "ou=groups" part alone would
+    let in everyone under it"""
     if isinstance(raw, (list, tuple)):
         items = [str(x) for x in raw]
+    elif "=" in str(raw or ""):
+        items = [str(raw)]
     else:
         items = str(raw or "").split(",")
     return [g.strip() for g in items if g and g.strip()]
+
+
+def _in_any(account_groups: List[str], wanted: List[str]) -> bool:
+    """the account is in one of ``wanted``, case not counted (providers differ
+    in how they case a group, people type it from memory)"""
+    have = {g.casefold() for g in account_groups}
+    return any(w.casefold() in have for w in wanted)
 
 
 def read_settings(config_manager) -> Optional[OidcSettings]:
@@ -133,6 +147,7 @@ def read_settings(config_manager) -> Optional[OidcSettings]:
         scopes=(config_manager.get("security.oidc_scopes", "") or "").strip() or DEFAULT_SCOPES,
         groups_claim=(config_manager.get("security.oidc_groups_claim", "") or "").strip() or DEFAULT_GROUPS_CLAIM,
         required_group=(config_manager.get("security.oidc_required_group", "") or "").strip(),
+        required_groups=_group_list(config_manager.get("security.oidc_required_group", "") or ""),
         button_label=(config_manager.get("security.oidc_button_label", "") or "").strip() or DEFAULT_BUTTON_LABEL,
         redirect_uri=(config_manager.get("security.oidc_redirect_uri", "") or "").strip(),
         icon_url=safe_icon_url(config_manager.get("security.oidc_icon_url", "") or ""),
@@ -514,7 +529,7 @@ def refresh(settings: OidcSettings, doc: Dict[str, Any], refresh_token: str, ide
             if str(extra.get("sub") or "") != sub:
                 raise OidcError("Couldn't check the account's groups")
             merged.update(extra)
-        if settings.required_group not in _groups_from(merged.get(settings.groups_claim)):
+        if not _in_any(_groups_from(merged.get(settings.groups_claim)), _required(settings)):
             raise OidcError("The account is no longer in the required group")
     expires_at = token_expiry(body, claims, now=now)
     if expires_at is None:
@@ -568,7 +583,7 @@ def end_session_url(settings: OidcSettings, doc: Dict[str, Any], id_token: str,
 def is_admin_by_group(account: "OidcAccount", settings: OidcSettings) -> bool:
     """the account is in one of the admin groups, and the admin turned that
     on. read only when sign-in makes a new profile"""
-    return bool(settings.admin_groups) and any(g in account.groups for g in settings.admin_groups)
+    return bool(settings.admin_groups) and _in_any(account.groups, settings.admin_groups)
 
 
 # -- who signed in --
@@ -622,8 +637,12 @@ class SignInResult:
     created: bool = False
 
 
+def _required(settings: OidcSettings) -> List[str]:
+    return settings.required_groups or _group_list(settings.required_group)
+
+
 def allowed_in(account: OidcAccount, settings: OidcSettings) -> bool:
-    return not settings.required_group or settings.required_group in account.groups
+    return not settings.required_group or _in_any(account.groups, _required(settings))
 
 
 def sign_in(db, account: OidcAccount, settings: OidcSettings, *,

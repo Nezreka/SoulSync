@@ -127,6 +127,19 @@ def acting_profile_id(request, requested=None) -> int:
     return session_pid
 
 
+def named_profile_id(request, body=None) -> Optional[int]:
+    """the profile a caller named (body profile_id, X-Profile-Id or
+    ?profile_id), when it may name one: an admin, an admin key or a v1 key.
+    None when it named nobody or may not, so the route keeps its own default
+    (#2429, #2430: a request front end acting for the person who asked)"""
+    if not may_name_profile(request):
+        return None
+    requested = (body or {}).get('profile_id') if isinstance(body, dict) else None
+    named = requested not in (None, '') or bool(
+        request.headers.get('X-Profile-Id') or request.args.get('profile_id'))
+    return acting_profile_id(request, requested) if named else None
+
+
 def _whole_number(raw) -> Optional[int]:
     if isinstance(raw, bool):
         return None

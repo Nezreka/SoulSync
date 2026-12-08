@@ -2,16 +2,16 @@
    the right. same materials as the chooser and the enriched modal. */
 
 .popup {
-  --mm-raised: #1a1c23;
-  --mm-raised-2: #22242d;
-  --mm-text: #f3f4f8;
+  --mm-raised: rgb(var(--c28-rgb));
+  --mm-raised-2: rgb(var(--d-22242d-rgb));
+  --mm-text: var(--text-1);
   --mm-faint: #6b6d7c;
   --mm-mono: 'SF Mono', ui-monospace, 'Cascadia Code', Consolas, monospace;
 
   width: min(880px, 100%) !important;
   height: min(720px, 92vh);
   border-radius: 20px !important;
-  background: #15161c !important;
+  background: rgb(var(--c22-rgb)) !important;
   border-color: var(--line-strong) !important;
   color: var(--mm-text);
 }
@@ -33,7 +33,7 @@
   align-items: center;
   gap: 14px;
   padding: 20px 20px 16px;
-  border-bottom: 1px solid var(--white-a07);
+  border-bottom: 1px solid var(--line-a07);
   flex-shrink: 0;
 }
 
@@ -98,11 +98,7 @@
   aspect-ratio: 1;
   border: 1.5px dashed var(--line-strong);
   border-radius: var(--radius-card);
-  background: repeating-linear-gradient(
-    135deg,
-    rgba(255, 255, 255, 0.015) 0 10px,
-    transparent 10px 20px
-  );
+  background: repeating-linear-gradient(135deg, var(--elev-a015) 0 10px, transparent 10px 20px);
   overflow: hidden;
   cursor: pointer;
 }
@@ -154,7 +150,7 @@
 
 .kinds button {
   padding: 5px 11px;
-  border: 1px solid var(--white-a07);
+  border: 1px solid var(--line-a07);
   border-radius: var(--radius-pill);
   background: var(--mm-raised);
   font-size: 12.5px;
@@ -195,7 +191,7 @@
 .input {
   min-width: 0;
   padding: 9px 11px;
-  border: 1px solid var(--white-a07);
+  border: 1px solid var(--line-a07);
   border-radius: var(--radius-control);
   background: var(--mm-raised);
   outline: none;
@@ -214,7 +210,7 @@
   padding: 0;
   border: none;
   background: none;
-  color: rgb(var(--accent-rgb)) !important;
+  color: var(--accent-ink) !important;
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
@@ -230,7 +226,7 @@
 .tracks {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--white-a07);
+  border: 1px solid var(--line-a07);
   border-radius: var(--radius-lg);
   overflow: hidden;
 }
@@ -241,7 +237,7 @@
   align-items: center;
   gap: 10px;
   padding: 8px 12px;
-  border-top: 1px solid var(--white-a07);
+  border-top: 1px solid var(--line-a07);
   background: var(--mm-raised);
 }
 
@@ -331,7 +327,7 @@
   width: 17px;
   height: 17px;
   margin-top: 1px;
-  color: rgb(var(--accent-rgb));
+  color: var(--accent-ink);
 }
 
 .lock span {
@@ -352,7 +348,7 @@
   align-items: center;
   gap: 10px;
   padding: 14px 20px;
-  border-top: 1px solid var(--white-a07);
+  border-top: 1px solid var(--line-a07);
   flex-shrink: 0;
 }
 

@@ -1,14 +1,11 @@
 """Real temporary audio exercises partial writes and aborted atomic saves."""
-from types import SimpleNamespace
 import shutil
 import subprocess
 
 import pytest
 from mutagen import File
 
-from core.repair_jobs.album_tag_consistency import _read_tag, _write_tag
-from core.repair_jobs.track_number_repair import _fix_track_number_tag, _fix_disc_number_tag
-from core.repair_worker import RepairWorker
+from core.tag_writer import read_tag_field, write_tag_fields
 
 
 @pytest.fixture(params=['flac', 'opus'])
@@ -26,18 +23,17 @@ def audio_path(request, tmp_path):
     return str(path)
 
 
-def test_consistency_reads_and_sets_opus_without_changing_other_fields(audio_path):
-    audio = File(audio_path)
-    assert _read_tag(audio, 'album') == 'Original'
-    assert _write_tag(audio, 'album', 'Reviewed') is True
-    audio.save()
+def test_one_field_reads_and_sets_opus_without_changing_other_fields(audio_path):
+    assert read_tag_field(File(audio_path), 'album') == 'Original'
+    assert write_tag_fields(audio_path, {'album': 'Reviewed'})['success'] is True
     assert File(audio_path)['album'] == ['Reviewed']
     assert File(audio_path)['title'] == ['Keep title']
 
 
-def test_number_repairs_reach_opus_and_preserve_text(audio_path):
-    assert _fix_track_number_tag(audio_path, 7, 12) is True
-    assert _fix_disc_number_tag(audio_path, 2, 3) is True
+def test_number_writes_reach_opus_and_preserve_text(audio_path):
+    """the number tags Re-tag writes for Track Number Repair"""
+    assert write_tag_fields(audio_path, {'track_number': 7, 'total_tracks': 12,
+                                         'disc_number': 2, 'total_discs': 3})['success'] is True
     audio = File(audio_path)
     from core.tag_writer import read_number_pair
     assert read_number_pair(audio, 'track') == (7, 12)
@@ -46,25 +42,11 @@ def test_number_repairs_reach_opus_and_preserve_text(audio_path):
     assert audio['album'] == ['Original']
 
 
-def test_consistency_apply_does_not_claim_aborted_save(audio_path, monkeypatch):
+def test_an_aborted_save_is_reported_and_changes_nothing(audio_path, monkeypatch):
     monkeypatch.setattr('core.metadata.common.save_audio_file', lambda *_a: False)
-    worker = object.__new__(RepairWorker)
-    worker.db = SimpleNamespace(manual_path_keys=lambda: set())
-    worker._config_manager = None
-    worker.transfer_folder = None
-    result = worker._fix_album_tag_inconsistency('album', None, None, {
-        'inconsistencies': [{'field': 'album', 'canonical': 'Reviewed'}],
-        'tracks': [{'file_path': audio_path}],
-    })
-    assert result['success'] is False
-    assert File(audio_path)['album'] == ['Original']
-
-
-def test_number_repairs_propagate_aborted_save(audio_path, monkeypatch):
-    monkeypatch.setattr('core.metadata.common.save_audio_file', lambda *_a: False)
-    assert _fix_track_number_tag(audio_path, 7, 12) is False
-    assert _fix_disc_number_tag(audio_path, 2, 3) is False
+    assert write_tag_fields(audio_path, {'track_number': 7, 'album': 'Reviewed'})['success'] is False
     assert File(audio_path)['tracknumber'] == ['2']
+    assert File(audio_path)['album'] == ['Original']
 
 
 def test_selected_field_writer_only_changes_requested_field(audio_path):

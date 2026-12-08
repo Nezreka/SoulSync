@@ -58,3 +58,20 @@ def reliable_length_seconds(audio: Any, path: Any) -> float:
     if estimate > length * _TOLERANCE + _SLACK_SECONDS:
         return estimate
     return length
+
+
+def file_length_ms(path: Any) -> int | None:
+    """A file's playing time in milliseconds, or None when it can't be read.
+
+    The same reader everything else trusts (mutagen, with the CBR correction
+    above), for the catalogue's ``lib2_tracks.duration`` (#2465)."""
+    try:
+        import mutagen
+
+        audio = mutagen.File(str(path))
+    except Exception:                                       # noqa: BLE001
+        return None
+    if audio is None:
+        return None
+    seconds = reliable_length_seconds(audio, path)
+    return int(round(seconds * 1000)) if seconds and seconds > 0 else None

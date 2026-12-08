@@ -450,6 +450,8 @@ export interface SceneExtras {
   fireworkColors?: string[];
   /** a holiday's sky, painted with the weather (holiday-scene.ts) */
   layer?: SceneLayer | null;
+  /** light theme surface: deeper cool-blue rain, snow, clouds, and stars */
+  light?: boolean;
 }
 
 /** something painted along with the weather: a holiday's sky */
@@ -512,24 +514,38 @@ export function createWeatherScene(
   const gustRatio = clamp(cond.gustMph / Math.max(cond.windMph, 1), 1, 2.4);
   const night = !cond.isDay;
   const storm = cond.thunder;
+  const light = extras.light === true;
 
   // sprites, baked once per scene
-  const cloudRgb = storm
-    ? '96,104,124'
-    : night
-      ? '118,130,158'
-      : cond.precip !== 'none'
-        ? '150,160,178'
-        : '214,222,236';
+  const cloudRgb = light
+    ? storm
+      ? '52,62,84'
+      : night
+        ? '72,86,118'
+        : cond.precip !== 'none'
+          ? '82,98,124'
+          : '108,130,162'
+    : storm
+      ? '96,104,124'
+      : night
+        ? '118,130,158'
+        : cond.precip !== 'none'
+          ? '150,160,178'
+          : '214,222,236';
   const stratus = cond.sky === 'overcast' || cond.sky === 'fog' || cond.precip !== 'none';
   const clouds: Sprite[] = [0, 1, 2].map(() => cloudSprite(cloudRgb, rng, stratus));
   const cloudW = stratus ? 420 : 360;
   const cloudH = stratus ? 120 : 150;
-  const fog = cond.sky === 'fog' ? fogSprite(night ? '150,160,180' : '205,210,220', rng) : null;
-  const streakFar = cond.precip === 'rain' ? streakSprite('150,184,224') : null;
-  const streakNear = cond.precip === 'rain' ? streakSprite('186,212,242') : null;
-  const flake = cond.precip === 'snow' ? softDot('238,244,252') : null;
-  const starDot = night ? softDot('226,234,255') : null;
+  const fog =
+    cond.sky === 'fog'
+      ? fogSprite(light ? '110,126,152' : night ? '150,160,180' : '205,210,220', rng)
+      : null;
+  const streakFar =
+    cond.precip === 'rain' ? streakSprite(light ? '52,112,188' : '150,184,224') : null;
+  const streakNear =
+    cond.precip === 'rain' ? streakSprite(light ? '28,88,168' : '186,212,242') : null;
+  const flake = cond.precip === 'snow' ? softDot(light ? '68,128,198' : '238,244,252') : null;
+  const starDot = night ? softDot(light ? '74,98,156' : '226,234,255') : null;
   const leafPalette = LEAF_COLORS[cond.season];
   const leaves: Sprite[] = strength > 0 ? leafPalette.map(([f, r]) => leafSprite(f, r)) : [];
 
@@ -580,7 +596,10 @@ export function createWeatherScene(
         x: rand(-0.4, 1.1) * w,
         y: rand(-0.06, far ? 0.32 : 0.55) * h,
         scale: far ? rand(0.45, 0.7) : rand(0.75, 1.15),
-        a: (far ? rand(0.08, 0.12) : rand(0.12, 0.19)) * lerp(0.75, 1.15, cover),
+        a:
+          (far ? rand(0.08, 0.12) : rand(0.12, 0.19)) *
+          lerp(0.75, 1.15, cover) *
+          (light ? 1.85 : 1),
         speed: (far ? 0.55 : 1) * (3 + cond.windMph * 0.55),
         sprite: i % 3,
       });

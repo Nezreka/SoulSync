@@ -73,4 +73,72 @@ describe('youtube watched bar', () => {
     );
     expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('50');
   });
+
+  it("home youtube cards show the video, not the channel's year poster, and carry a caption", () => {
+    const [card] = recentYoutubeCards([
+      {
+        id: 'abc',
+        title: 'A long video title that runs on',
+        channel_id: 'UC1',
+        channel_title: 'Good Mythical Morning',
+        thumbnail_url: 'https://i.ytimg.com/vi/abc/mqdefault.jpg',
+        season_poster: '/api/video/poster/youtube-season/1',
+        duration_seconds: 600,
+      } as CatalogYoutube,
+    ]);
+    expect(card!.shape).toBe('wide');
+    expect(card!.art).not.toContain('youtube-season');
+    expect(card!.caption).toEqual({
+      show: 'Good Mythical Morning',
+      title: 'A long video title that runs on',
+    });
+  });
+
+  it('continue watching youtube cards carry the channel and video too', async () => {
+    const { continueCard } = await import('../-lib/rails');
+    const card = continueCard({
+      item_type: 'youtube',
+      item_id: 'abc',
+      position_seconds: 60,
+      duration_seconds: 600,
+      meta: { title: 'The video', subtitle: 'The channel', parent_id: 'UC1' },
+    } as never);
+    expect(card.caption).toEqual({ show: 'The channel', title: 'The video' });
+    const movie = continueCard({
+      item_type: 'movie',
+      item_id: '1',
+      meta: { title: 'Dune' },
+    } as never);
+    expect(movie.caption).toBeUndefined();
+  });
+
+  it('the card shows the caption, and hides it when the setting is off', async () => {
+    const { Card } = await import('./kit');
+    const { playerSettingsQuery } = await import('../-player.api');
+    const card = {
+      ...ytVideoCard(video({})),
+      badge: '10:00',
+      caption: { show: 'Chan', title: 'Half way' },
+    };
+    const shown = (on: boolean) => {
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+      });
+      client.setQueryData(playerSettingsQuery().queryKey, {
+        settings: { show_youtube_titles: on },
+      } as never);
+      return render(
+        <QueryClientProvider client={client}>
+          <Card card={card} />
+        </QueryClientProvider>,
+      );
+    };
+    const on = shown(true);
+    expect(on.container.querySelector('[class*="cardCaptionShow"]')?.textContent).toBe('Chan');
+    expect(on.getByText('10:00').getAttribute('data-top')).toBe('true');
+    on.unmount();
+    const off = shown(false);
+    expect(off.container.querySelector('[class*="cardCaption"]')).toBeNull();
+    expect(off.getByText('10:00').getAttribute('data-top')).toBeNull();
+  });
 });

@@ -224,8 +224,20 @@ def _low_priority_prefix() -> list:
     return prefix
 
 
+def _background_run(cmd: list, *, job: str, timeout: float):
+    """ffmpeg through the governor (core/background_work): a stream that needs
+    the machine pauses it on the spot, and the pause isn't its timeout"""
+    from core.background_work import MEDIUM
+    from core.background_work.proc import run
+    res = run(cmd, job=job, cost=MEDIUM, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+              timeout=timeout)
+    res.stderr = (res.stderr or b'').decode('utf-8', 'replace')
+    return res
+
+
 def measure_loudness(file_path: str, *, audio_stream: Optional[int] = None,
-                     timeout: float = 120, low_priority: bool = True) -> Dict[str, Optional[float]]:
+                     timeout: float = 120, low_priority: bool = True,
+                     job: str = 'loudness') -> Dict[str, Optional[float]]:
     """ebur128 on one audio stream of a file, for the background measurers:
     one thread, no video decoded, low priority. ``audio_stream`` picks the
     nth audio stream (a video's main track is 0); None takes ffmpeg's pick.
@@ -238,10 +250,13 @@ def measure_loudness(file_path: str, *, audio_stream: Optional[int] = None,
         cmd += ['-map', f'0:a:{int(audio_stream)}']
     cmd += ['-filter:a', 'ebur128=peak=true', '-f', 'null', '-']
     try:
-        result = subprocess.run(
-            cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-            text=True, encoding='utf-8', errors='replace', timeout=timeout,
-        )
+        if low_priority:
+            result = _background_run(cmd, job=job, timeout=timeout)
+        else:
+            result = subprocess.run(
+                cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                text=True, encoding='utf-8', errors='replace', timeout=timeout,
+            )
     except FileNotFoundError as exc:
         raise FileNotFoundError("ffmpeg not found on PATH") from exc
     except subprocess.TimeoutExpired as exc:

@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -115,6 +115,7 @@ function EpisodeRow({
   }, [autoExpand]);
   const [reqBusy, setReqBusy] = useState(false);
   const [reqResult, setReqResult] = useState<RequestResult | null>(null);
+  const queryClient = useQueryClient();
   // runtime on the picture only with the episode badges setting (the row below says it anyway)
   const badges = useQuery(playerSettingsQuery()).data?.settings?.show_episode_badges ?? false;
   const epExtra = useQuery({
@@ -156,27 +157,40 @@ function EpisodeRow({
         get: requestMode === 'download',
       });
       setReqResult(res);
+      // the server stamps every asked-for episode: read it back so a page
+      // change or another device says the same thing
+      if (res.state !== 'error')
+        void queryClient.invalidateQueries({ queryKey: ['player', 'show', showId] });
     } finally {
       setReqBusy(false);
     }
   };
+  // already asked for, by anyone: the wishlist's own word, before any click
+  const asked = owned ? null : (episode.wanted ?? null);
   const reqLabel =
-    reqResult?.state === 'got'
-      ? 'Added to wishlist'
-      : reqResult?.state === 'asked'
-        ? reqResult.already
-          ? 'Already requested'
-          : 'Requested'
-        : reqResult?.state === 'on-the-way'
-          ? 'On the way'
-          : reqResult?.state === 'owned'
-            ? 'In library'
-            : reqBusy
-              ? 'Requesting…'
-              : requestMode === 'download'
-                ? 'Get episode'
-                : 'Request episode';
+    !reqResult && asked
+      ? asked === 'requested'
+        ? 'Requested'
+        : asked === 'downloading'
+          ? 'Downloading'
+          : 'On your wishlist'
+      : reqResult?.state === 'got'
+        ? 'Added to wishlist'
+        : reqResult?.state === 'asked'
+          ? reqResult.already
+            ? 'Already requested'
+            : 'Requested'
+          : reqResult?.state === 'on-the-way'
+            ? 'On the way'
+            : reqResult?.state === 'owned'
+              ? 'In library'
+              : reqBusy
+                ? 'Requesting…'
+                : requestMode === 'download'
+                  ? 'Get episode'
+                  : 'Request episode';
   const reqDone =
+    (!reqResult && !!asked) ||
     reqResult?.state === 'got' ||
     reqResult?.state === 'asked' ||
     reqResult?.state === 'on-the-way' ||
@@ -261,12 +275,21 @@ function EpisodeRow({
             </span>
           ) : (
             // not aired yet reads differently from aired-but-missing
-            <span className={s.episodeMissingPill} data-state={upcoming ? 'upcoming' : 'missing'}>
-              {upcoming
-                ? episode.air_date
-                  ? `AIRS ${shortDate(episode.air_date).toUpperCase()}`
-                  : 'NOT AIRED YET'
-                : 'MISSING'}
+            <span
+              className={s.episodeMissingPill}
+              data-state={asked || reqDone ? 'wanted' : upcoming ? 'upcoming' : 'missing'}
+            >
+              {asked === 'requested' || (!asked && reqResult?.state === 'asked')
+                ? 'REQUESTED'
+                : asked === 'downloading'
+                  ? 'DOWNLOADING'
+                  : asked || reqDone
+                    ? 'WANTED'
+                    : upcoming
+                      ? episode.air_date
+                        ? `AIRS ${shortDate(episode.air_date).toUpperCase()}`
+                        : 'NOT AIRED YET'
+                      : 'MISSING'}
             </span>
           )}
           {badges && seconds ? (

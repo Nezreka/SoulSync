@@ -28,6 +28,24 @@ import tempfile as _tempfile
 import atexit as _atexit
 import shutil as _shutil
 
+# windows: the scratch below goes under the checkout's scrap/ (gitignored),
+# never %TEMP% on the system drive. its cleanup can't delete sqlite files a
+# worker still holds open and a killed run skips it, so every windows run left
+# folders behind; on Dec 3 2026 they filled C: and the live server's sqlite
+# (whose temp files live there too) started failing with 'disk is full'.
+# linux and CI keep the system temp, where cleanup works.
+# SOULSYNC_TEST_TMP picks another folder (a second drive keeps test i/o off
+# the disk a live database sits on).
+if _os.name == 'nt' and not _os.environ.get('SOULSYNC_TEST_TMP_KEEP_SYSTEM'):
+    _SCRAP_TMP = _os.environ.get('SOULSYNC_TEST_TMP') or _os.path.join(
+        _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))), 'scrap', 'test-tmp')
+    try:
+        _os.makedirs(_SCRAP_TMP, exist_ok=True)
+        _tempfile.tempdir = _SCRAP_TMP
+        _os.environ['TEMP'] = _os.environ['TMP'] = _SCRAP_TMP
+    except OSError:
+        pass
+
 # the mirrored list reuses its status counts for a few seconds in production;
 # a test writes then reads straight away (api/mirrored_playlists.py)
 _os.environ.setdefault('SOULSYNC_STATUS_COUNTS_TTL', '0')
@@ -52,7 +70,8 @@ if _XDIST_WORKER and 'soulsync-test-saimages-' in _os.environ.get('SOULSYNC_SA_I
 if _XDIST_WORKER and 'soulsync-test-audiobooks-' in _os.environ.get('AUDIOBOOK_DATABASE_PATH', ''):
     _os.environ.pop('AUDIOBOOK_DATABASE_PATH', None)
 for _var, _mark in (('SOULSYNC_PLAYLIST_COVER_DIR', 'soulsync-test-covers-'),
-                    ('SOULSYNC_AVATAR_DIR', 'soulsync-test-avatars-')):
+                    ('SOULSYNC_AVATAR_DIR', 'soulsync-test-avatars-'),
+                    ('SOULSYNC_SONG_CACHE_DIR', 'soulsync-test-songcache-')):
     if _XDIST_WORKER and _mark in _os.environ.get(_var, ''):
         _os.environ.pop(_var, None)
 
@@ -89,6 +108,14 @@ if not _os.environ.get('SOULSYNC_SA_IMAGE_DIR'):
     _TEST_SA_IMAGE_DIR = _tempfile.mkdtemp(prefix='soulsync-test-saimages-')
     _os.environ['SOULSYNC_SA_IMAGE_DIR'] = _TEST_SA_IMAGE_DIR
     _atexit.register(lambda: _shutil.rmtree(_TEST_SA_IMAGE_DIR, ignore_errors=True))
+
+# songs converted for browsers (core/player/song_convert.py) live beside the
+# music database; a test file that sets its own DATABASE_PATH must still not
+# write converted songs next to the developer's live databases
+if not _os.environ.get('SOULSYNC_SONG_CACHE_DIR'):
+    _TEST_SONG_CACHE_DIR = _tempfile.mkdtemp(prefix='soulsync-test-songcache-')
+    _os.environ['SOULSYNC_SONG_CACHE_DIR'] = _TEST_SONG_CACHE_DIR
+    _atexit.register(lambda: _shutil.rmtree(_TEST_SONG_CACHE_DIR, ignore_errors=True))
 
 # the logs too: web_server and acoustid_client log to logging.path, which the
 # test config leaves at the default logs/app.log in the checkout. every run
@@ -144,6 +171,18 @@ from flask_socketio import SocketIO, join_room, leave_room
 # tests/library2 named every file with the default template), so those
 # passed alone and failed together.
 import core.settings  # noqa: E402,F401
+
+
+@pytest.fixture(autouse=True)
+def _background_work_never_pauses():
+    """background jobs run through the governor (core/background_work); under a
+    busy test run the real one would pause their ffmpeg on the machine's load.
+    a test that wants the real thing builds its own Governor."""
+    from core.background_work import governor as _gov
+    before = _gov._governor
+    _gov.set_governor(_gov.never_pauses())
+    yield
+    _gov.set_governor(before)
 
 
 def symlinks_supported() -> bool:

@@ -1,0 +1,86 @@
+{
+  "----:com.apple.iTunes:ALBUMARTISTS": [
+    "Alpha One",
+    "Beta Two"
+  ],
+  "----:com.apple.iTunes:ARTISTS": [
+    "Alpha One",
+    "Beta Two"
+  ],
+  "----:com.apple.iTunes:CONDUCTOR": [
+    "conductor value é ü 日本"
+  ],
+  "----:com.apple.iTunes:ISRC": [
+    "isrc value é ü 日本"
+  ],
+  "----:com.apple.iTunes:LABEL": [
+    "label value é ü 日本"
+  ],
+  "----:com.apple.iTunes:LANGUAGE": [
+    "language value é ü 日本"
+  ],
+  "----:com.apple.iTunes:LYRICIST": [
+    "lyricist value é ü 日本"
+  ],
+  "----:com.apple.iTunes:QUALITY": [
+    "quality value é ü 日本"
+  ],
+  "----:com.apple.iTunes:REMIXER": [
+    "remixer value é ü 日本"
+  ],
+  "----:com.apple.iTunes:initialkey": [
+    "key value é ü 日本"
+  ],
+  "aART": [
+    "New Artist"
+  ],
+  "cpil": true,
+  "cprt": [
+    "copyright value é ü 日本"
+  ],
+  "soaa": [
+    "albumartistsort value é ü 日本"
+  ],
+  "soar": [
+    "artistsort value é ü 日本"
+  ],
+  "tmpo": [
+    128
+  ],
+  "trkn": [
+    [
+      1,
+      9
+    ]
+  ],
+  "©ART": [
+    "New Artist"
+  ],
+  "©alb": [
+    "New Album"
+  ],
+  "©day": [
+    "2020"
+  ],
+  "©gen": [
+    "genre value é ü 日本"
+  ],
+  "©grp": [
+    "grouping value é ü 日本"
+  ],
+  "©lyr": [
+    "line one\nline two"
+  ],
+  "©mvn": [
+    "movement value é ü 日本"
+  ],
+  "©nam": [
+    "New Title"
+  ],
+  "©wrk": [
+    "work value é ü 日本"
+  ],
+  "©wrt": [
+    "composer value é ü 日本"
+  ]
+}

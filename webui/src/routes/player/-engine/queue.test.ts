@@ -12,6 +12,7 @@ import {
   playNext,
   previousIndex,
   remove,
+  replaceUpcoming,
   setRepeat,
   setShuffle,
   upcoming,
@@ -73,5 +74,17 @@ describe('queue', () => {
     expect(current(EMPTY_QUEUE)).toBeNull();
     expect(nextIndex(EMPTY_QUEUE, true)).toBeNull();
     expect(play(EMPTY_QUEUE, []).items).toEqual([]);
+  });
+
+  it('a radio keeps the song playing and replaces what came after it', () => {
+    const q = setShuffle(play(EMPTY_QUEUE, [t('a'), t('b'), t('c'), t('d')], 1), true, 7);
+    const r = replaceUpcoming(q, [t('x'), t('y')]);
+    expect(current(r)?.id).toBe(current(q)?.id);
+    expect(ids(r.items.slice(r.index + 1))).toEqual(['x', 'y']);
+    expect(r.items.length).toBe(r.index + 3);
+    expect(r.shuffle).toBe(false);
+    expect(r.unshuffled).toBeNull();
+    // nothing playing: the radio is the queue
+    expect(ids(replaceUpcoming(EMPTY_QUEUE, [t('x')]).items)).toEqual(['x']);
   });
 });

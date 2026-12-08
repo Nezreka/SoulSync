@@ -43,6 +43,13 @@ export function converting(state: PlayerState): string | undefined {
   return t.encoder && t.encoder !== 'CPU' ? `${what}, on your ${t.encoder}` : what;
 }
 
+/** "ALAC to FLAC for this browser. Once: next time it starts at once." */
+export function convertingSong(state: PlayerState): string | undefined {
+  const c = state.source?.converted;
+  if (!c) return undefined;
+  return `${c.from} to ${c.to} for this browser. Only the first time: after this it starts at once.`;
+}
+
 function woke(state: PlayerState): string | undefined {
   const took = state.source?.tookMs;
   if (!took || took < ASLEEP_MS) return undefined;
@@ -63,6 +70,8 @@ export function describe(state: PlayerState, now: number): Description | null {
           };
     case 'opening':
       if (state.transcode) return { title: 'Starting the converter', detail: converting(state) };
+      if (state.source?.converted && !state.source.converted.ready)
+        return { title: 'Getting the song ready', detail: convertingSong(state) };
       return {
         title: fromServer ? `Connecting to ${viaName(via)}` : 'Opening the file',
         detail: woke(state),

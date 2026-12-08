@@ -18,10 +18,10 @@
   width: min(640px, 100%);
   max-height: min(88vh, 860px);
   overflow: hidden;
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   border-radius: var(--radius-sheet);
   background: var(--bg-surface);
-  box-shadow: 0 28px 90px var(--black-a60);
+  box-shadow: 0 28px 90px var(--shadow-a60);
   color: var(--text-1);
   font-family: var(--font-sans);
 }
@@ -58,7 +58,7 @@
   padding: 0;
   border: none;
   border-radius: var(--radius-circle);
-  background: var(--white-a06);
+  background: var(--elev-a06);
   color: var(--text-2);
   cursor: pointer;
 }
@@ -67,7 +67,7 @@
   height: 16px;
 }
 .close:hover {
-  background: var(--white-a12);
+  background: var(--elev-a12);
   color: var(--text-1);
 }
 
@@ -91,9 +91,9 @@
   flex-direction: column;
   gap: 4px;
   padding: 14px 16px;
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   border-radius: var(--radius-card);
-  background: var(--white-a03);
+  background: var(--elev-a03);
   color: inherit;
   font: inherit;
   text-align: left;
@@ -103,7 +103,7 @@
     background var(--dur-fast) ease;
 }
 .preset:hover {
-  border-color: var(--white-a20);
+  border-color: var(--line-a20);
 }
 .preset[aria-checked='true'] {
   border-color: rgb(var(--accent-rgb));
@@ -142,7 +142,7 @@
 .chip {
   padding: 4px 10px;
   border-radius: var(--radius-pill);
-  background: var(--white-a06);
+  background: var(--elev-a06);
   font-size: 12px;
   color: var(--text-2);
 }
@@ -165,7 +165,7 @@
 .rows {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-card);
   overflow: hidden;
 }
@@ -180,7 +180,7 @@
 .row + .row,
 .subRow + .row,
 .subNote + .row {
-  border-top: 1px solid var(--white-a06);
+  border-top: 1px solid var(--line-a06);
 }
 
 /* the background pause under a hidden part (admins only) */
@@ -210,7 +210,7 @@
   color: var(--text-3);
 }
 .row:hover {
-  background: var(--white-a03);
+  background: var(--elev-a03);
 }
 
 .icon {
@@ -220,7 +220,7 @@
   width: 36px;
   height: 36px;
   border-radius: var(--radius-control);
-  background: var(--white-a05);
+  background: var(--elev-a05);
   color: var(--text-3);
   transition:
     color var(--dur-fast) ease,
@@ -228,7 +228,7 @@
 }
 .row[data-on] .icon {
   background: rgba(var(--accent-rgb), 0.12);
-  color: rgb(var(--accent-rgb));
+  color: var(--accent-ink);
 }
 
 .text {
@@ -256,7 +256,7 @@
   justify-content: space-between;
   gap: 16px;
   padding: 14px 28px;
-  border-top: 1px solid var(--white-a08);
+  border-top: 1px solid var(--line-a08);
 }
 
 .status {
@@ -294,7 +294,7 @@
 
 .reset {
   padding: 9px 14px;
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   border-radius: var(--radius-pill);
   background: transparent;
   color: var(--text-2);
@@ -303,7 +303,7 @@
   cursor: pointer;
 }
 .reset:hover {
-  border-color: var(--white-a20);
+  border-color: var(--line-a20);
   color: var(--text-1);
 }
 .reset:focus-visible {

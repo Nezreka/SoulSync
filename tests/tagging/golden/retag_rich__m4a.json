@@ -1,0 +1,41 @@
+{
+  "aART": [
+    "Album Artist"
+  ],
+  "covr": [
+    {
+      "cover_format": 14,
+      "data": "bytes:sha1:4a5eb7171b58e08a6881721e3b43d5a44419a2be"
+    }
+  ],
+  "disk": [
+    [
+      1,
+      0
+    ]
+  ],
+  "tmpo": [
+    124
+  ],
+  "trkn": [
+    [
+      3,
+      12
+    ]
+  ],
+  "©ART": [
+    "Track Artist feat. Guest"
+  ],
+  "©alb": [
+    "The Album: Deluxe"
+  ],
+  "©day": [
+    "2019-11-02"
+  ],
+  "©gen": [
+    "Electronic, House"
+  ],
+  "©nam": [
+    "Song Title (Remix) é"
+  ]
+}

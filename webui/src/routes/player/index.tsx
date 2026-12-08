@@ -369,7 +369,7 @@ function PlayerHome() {
     one(
       'new-episodes',
       'Recently added episodes',
-      cat && shows ? withWatched(recentEpisodeCards(cat.recent_episodes), cat.watched) : [],
+      cat && shows ? recentEpisodeCards(cat.recent_episodes) : [],
       '/player/tv',
     );
     one('collections', 'Collections', collectionCards, '/player/collections');
@@ -378,7 +378,7 @@ function PlayerHome() {
     one(
       'recent-movies',
       'Recently added movies',
-      movies ? withWatched(once(recentMovieCards(movies, 60)), cat?.watched) : [],
+      movies ? once(recentMovieCards(movies, 60)) : [],
       '/player/movies?tab=library',
     );
     out.because = because;
@@ -404,7 +404,7 @@ function PlayerHome() {
     one(
       'youtube',
       'Recently added YouTube',
-      cat ? withWatched(recentYoutubeCards(cat.youtube), cat.watched) : [],
+      cat ? recentYoutubeCards(cat.youtube) : [],
       '/player/youtube',
     );
     const topGenre = movies ? genresOf(movies)[0] : undefined;
@@ -515,6 +515,15 @@ function PlayerHome() {
     for (const [id, row] of homeCols) {
       const cards = once(row.cards, 60);
       if (cards.length >= HOME_ROW_MIN) out[id] = [{ ...row, cards }];
+    }
+    // every row but continue gets the same watched check and bar, whatever
+    // made its cards (collections, genres, a library's own rows...)
+    for (const [id, list] of Object.entries(out)) {
+      if (id === 'continue') continue;
+      out[id] = list.map((r) => ({
+        ...r,
+        cards: withWatched(r.cards, cat?.watched, cat?.progress),
+      }));
     }
     return out;
   }, [

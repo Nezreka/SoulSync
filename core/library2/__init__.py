@@ -1,5 +1,10 @@
 """Library Manager v2 — THE library. Not opt-in, not parallel, not a preview.
 
+Who may read and write what here (fetchers, healers, and the projection
+writers Re-tag and Reorganize, which bring the catalogue into the files) is
+docs/library-v2-data-flow.md; which job does which is
+docs/library-v2-job-map.md. Read both before adding a job or a writer.
+
 The ``lib2_*`` tables are the single maintained catalogue. The cutover already
 happened: ``core.library2.feature.library_v2_enabled`` returns ``True``
 unconditionally and the config key that used to disable it is read only to warn

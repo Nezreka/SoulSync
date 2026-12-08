@@ -12,6 +12,8 @@ the UI falls back to numbered missing slots.
 
 from __future__ import annotations
 
+import re
+
 import json
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -114,6 +116,30 @@ def _entry_credit_source(entry: Mapping[str, Any]) -> Optional[str]:
     return None
 
 
+_CREDIT_SPLIT = re.compile(r"\s*,\s*|\s+&\s+")
+
+
+def _split_placeholder_credit(conn, names, album_primary_artist_id):
+    """Deezer sometimes credits one placeholder "artist" named after the whole
+    credit line ("MSR, KOTONOHOUSE, RANASOL & Machico", #2420). split it into
+    its names, without the placeholder's provider id, when it's clearly that:
+    one credit, its first name is the album's own artist, and the line is
+    more than that name. a real band named with commas or "&" (Crosby, Stills,
+    Nash & Young; Earth, Wind & Fire) is its album's artist or doesn't start
+    with it, so it never splits. the same list comes back when nothing splits"""
+    if len(names) != 1:
+        return names
+    name, _provider_id = names[0]
+    parts = [p.strip() for p in _CREDIT_SPLIT.split(str(name or "")) if p.strip()]
+    if len(parts) < 2:
+        return names
+    row = conn.execute("SELECT name FROM lib2_artists WHERE id=?", (album_primary_artist_id,)).fetchone()
+    primary = str((row[0] if row else "") or "").strip().casefold()
+    if not primary or primary == str(name).strip().casefold() or parts[0].casefold() != primary:
+        return names
+    return [(part, None) for part in dict.fromkeys(parts)]
+
+
 def _persist_track_artist_credits(
     conn, track_id: int, album_id: int, album_primary_artist_id: int,
     raw_artists: Any, *, credit_source: Optional[str] = None,
@@ -125,6 +151,10 @@ def _persist_track_artist_credits(
     already knows but mints no new rows — see :func:`_credits_may_mint_artists`.
     """
     names = _track_artist_credits(raw_artists)
+    split = _split_placeholder_credit(conn, names, album_primary_artist_id)
+    if split is not names:
+        # names without an id mint no rows: only artists the library knows link
+        names, may_create_artists = split, False
     if not names:
         conn.execute(
             "INSERT OR IGNORE INTO lib2_track_artists"

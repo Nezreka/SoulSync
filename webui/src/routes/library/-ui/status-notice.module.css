@@ -17,11 +17,11 @@
   align-items: center;
   gap: 10px;
   padding: 10px 12px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid var(--line-a12);
   border-radius: 10px;
-  background: rgba(18, 18, 26, 0.96);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
-  color: rgba(255, 255, 255, 0.85);
+  background: rgba(var(--c18-rgb), 0.96);
+  box-shadow: 0 4px 16px var(--shadow-a20);
+  color: var(--fg-a85);
   font-size: 12px;
   line-height: 1.45;
   pointer-events: auto;
@@ -47,7 +47,7 @@
 }
 
 .err .indicator {
-  color: #f87171;
+  color: var(--danger-light);
 }
 
 .close {

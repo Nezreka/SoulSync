@@ -33,7 +33,7 @@
 }
 
 .move[data-tone='new'] {
-  color: rgb(var(--accent-rgb));
+  color: var(--accent-ink);
   font-size: 10px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -57,7 +57,7 @@
   width: 11px;
   height: 11px;
   fill: none;
-  stroke: rgb(var(--accent-rgb));
+  stroke: var(--accent-ink);
   stroke-linecap: round;
   stroke-linejoin: round;
   stroke-width: 2;
@@ -66,7 +66,7 @@
 .chip {
   padding: 2px 8px;
   border-radius: var(--radius-pill);
-  background: var(--white-a06);
+  background: var(--elev-a06);
   color: var(--text-2);
   font-size: 11px;
   font-weight: 600;
@@ -103,7 +103,7 @@
   flex: none;
   overflow: hidden;
   border-radius: var(--radius-sm);
-  background: var(--white-a06);
+  background: var(--elev-a06);
 }
 
 .art img,
@@ -121,7 +121,7 @@
   place-items: center;
   padding: 0;
   border: 0;
-  background: var(--black-a45);
+  background: var(--well-a45);
   cursor: pointer;
   opacity: 0;
   transition: opacity var(--dur-fast) ease;
@@ -184,7 +184,7 @@
 }
 
 .row:hover {
-  background: var(--white-a04);
+  background: var(--elev-a04);
 }
 
 .rankCol {
@@ -244,7 +244,7 @@
 }
 
 .eyebrow {
-  color: rgb(var(--accent-rgb));
+  color: var(--accent-ink);
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -277,7 +277,7 @@
   display: flex;
   gap: 2px;
   padding: 3px;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-pill);
 }
 
@@ -301,9 +301,9 @@
 .select {
   max-width: 100%;
   padding: 7px 12px;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-pill);
-  background: var(--white-a05);
+  background: var(--elev-a05);
   color: var(--text-1);
   font: inherit;
   font-size: 13px;
@@ -325,7 +325,7 @@
   padding: 9px 18px;
   border: 0;
   border-radius: var(--radius-pill);
-  background: var(--white-a08);
+  background: var(--elev-a08);
   color: var(--text-1);
   font: inherit;
   font-size: 13px;
@@ -335,7 +335,7 @@
 
 .btn:hover,
 .more:hover {
-  background: var(--white-a12);
+  background: var(--elev-a12);
 }
 
 .btnIcon {
@@ -369,9 +369,9 @@
   align-items: center;
   overflow: hidden;
   padding: 24px;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-lg);
-  background: var(--white-a03);
+  background: var(--elev-a03);
   isolation: isolate;
 }
 
@@ -389,7 +389,7 @@
   width: 13rem;
   height: 13rem;
   border-radius: var(--radius-md);
-  box-shadow: 0 18px 40px var(--black-a45);
+  box-shadow: 0 18px 40px var(--shadow-a45);
 }
 
 .heroBody {
@@ -400,7 +400,7 @@
 }
 
 .heroRank {
-  color: rgb(var(--accent-rgb));
+  color: var(--accent-ink);
   font-size: 13px;
   font-weight: 800;
   letter-spacing: 0.1em;
@@ -439,7 +439,7 @@
 }
 
 .factOwned {
-  color: rgb(var(--accent-rgb));
+  color: var(--accent-ink);
   font-weight: 600;
 }
 
@@ -460,17 +460,17 @@
   align-items: center;
   min-width: 0;
   padding: 10px;
-  border: 1px solid var(--white-a06);
+  border: 1px solid var(--line-a06);
   border-radius: var(--radius-md);
-  background: var(--white-a02);
+  background: var(--elev-a02);
   transition:
     background var(--dur-fast) ease,
     border-color var(--dur-fast) ease;
 }
 
 .card:hover {
-  border-color: var(--white-a10);
-  background: var(--white-a04);
+  border-color: var(--line-a10);
+  background: var(--elev-a04);
 }
 
 .cardArt {
@@ -539,7 +539,7 @@
   gap: 10px;
   align-items: center;
   padding: 56px 16px;
-  border: 1px solid var(--white-a06);
+  border: 1px solid var(--line-a06);
   border-radius: var(--radius-lg);
   text-align: center;
 }
@@ -574,7 +574,7 @@
   gap: 28px;
   align-items: center;
   padding: 24px;
-  border: 1px solid var(--white-a06);
+  border: 1px solid var(--line-a06);
   border-radius: var(--radius-lg);
 }
 
@@ -590,7 +590,7 @@
   gap: 14px;
   align-items: center;
   padding: 10px;
-  border: 1px solid var(--white-a04);
+  border: 1px solid var(--line-a04);
   border-radius: var(--radius-md);
 }
 
@@ -599,7 +599,7 @@
 .skelLine {
   display: block;
   border-radius: var(--radius-sm);
-  background: var(--white-a06);
+  background: var(--elev-a06);
   animation: shimmer 1.6s ease-in-out infinite;
 }
 

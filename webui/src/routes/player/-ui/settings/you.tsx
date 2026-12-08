@@ -9,6 +9,7 @@ import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 
 import { THEMES } from '@/lib/visualizer';
+import { THEME_OPTIONS, useThemePreference } from '@/platform/theme';
 
 import {
   CROSSFADE_OPTIONS,
@@ -570,14 +571,37 @@ function PosterPreview({
 export function LookSection() {
   const mine = useQuery(playerSettingsQuery()).data?.settings;
   const save = useSavePlayerSettings();
+  const flashSaved = useSaved();
+  const [theme, setTheme] = useThemePreference();
   const busy = !mine || save.isPending;
   const accent = mine?.accent_color ?? 'emerald';
   const ratings = mine?.show_movie_ratings ?? false;
   const episodes = mine?.show_tv_episode_count ?? true;
   const year = mine?.show_year_on_cards ?? true;
   const epBadges = mine?.show_episode_badges ?? false;
+  const ytTitles = mine?.show_youtube_titles ?? true;
   return (
     <>
+      <Card label="Theme">
+        <Row
+          label="Theme"
+          help="Saved with your profile on desktop and phone. System follows your device."
+          // eighteen themes are wider than the row: beside them the words got one word a line
+          stacked
+        >
+          <Choices
+            label="Theme"
+            value={theme}
+            options={THEME_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+            onPick={(next) => {
+              void setTheme(next).then((ok) => {
+                if (ok) flashSaved();
+              });
+            }}
+          />
+        </Row>
+      </Card>
+
       <Card label="Accent color">
         <Row label="Accent color" help="Your profile's highlight color, on desktop and phone.">
           <div className={p.swatches} role="radiogroup" aria-label="Accent color">
@@ -639,6 +663,17 @@ export function LookSection() {
             on={epBadges}
             busy={busy}
             onChange={(v) => save.mutate({ show_episode_badges: v })}
+          />
+        </Row>
+        <Row
+          label="Show titles on YouTube cards"
+          help="The channel and the video's title over the bottom of YouTube cards, where the picture alone doesn't say which video it is."
+        >
+          <Switch
+            label="Show titles on YouTube cards"
+            on={ytTitles}
+            busy={busy}
+            onChange={(v) => save.mutate({ show_youtube_titles: v })}
           />
         </Row>
         <SaveError show={save.isError} />

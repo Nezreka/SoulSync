@@ -671,12 +671,40 @@ def titles(db, kind: str, args: Optional[Dict[str, Any]] = None, *, server_sourc
     page, limit = _paging(args)
     total = len(rows)
     pages = max(1, (total + limit - 1) // limit)
-    return {"items": [_public(r, watched, shelf_life) for r in rows[(page - 1) * limit: page * limit]],
+    items = [_public(r, watched, shelf_life) for r in rows[(page - 1) * limit: page * limit]]
+    _mark_overlays(db, kind, items)
+    return {"items": items,
             "kind": kind,
             "totals": {"titles": total, "size_bytes": sum(r["size_bytes"] for r in rows),
                        "files": sum(r["file_count"] for r in rows)},
             "pagination": {"page": page, "limit": limit, "total_pages": pages,
                            "total_count": total, "has_prev": page > 1, "has_next": page < pages}}
+
+
+def _mark_overlays(db, kind: str, items: List[Dict[str, Any]]) -> None:
+    """``overlay``: the title's poster carries an overlay soulsync applied, so
+    the Posters view can leave its own quality badge off it (#2492). read per
+    page from the overlay ledger, not the snapshot, so it's never stale"""
+    ids = [int(r["id"]) for r in items if r.get("id") is not None]
+    if not ids:
+        return
+    ledger_kind = "movie" if kind == "movies" else "show"
+    found: dict = {}
+    try:
+        conn = db._get_connection()
+        try:
+            found = {int(r[0]): r[1] for r in conn.execute(
+                "SELECT item_id, applied_at FROM overlay_apply WHERE kind=? AND item_id IN (%s)"
+                % ",".join("?" * len(ids)), (ledger_kind, *ids))}
+        finally:
+            conn.close()
+    except Exception:   # noqa: BLE001 - no ledger: every badge shows, as before
+        logger.debug("overlay ledger read failed", exc_info=True)
+    for r in items:
+        r["overlay"] = int(r["id"]) in found
+        # when it was put on: the poster's address changes with it, so the page
+        # asks for the new art at once (#2491)
+        r["overlay_at"] = found.get(int(r["id"]))
 
 
 def title_ids(db, kind: str, args: Optional[Dict[str, Any]] = None, *, server_source=None,

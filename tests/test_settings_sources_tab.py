@@ -237,7 +237,8 @@ def test_the_client_records_a_warning_state(model):
     assert "warned:" in model
     fn = model.split("async function testConnection(", 1)[1].split("\n  }", 1)[0]
     assert "startsWith" in fn
-    assert "warned: { ...s.warned, [service]:" in fn
+    # kept under the tile's id (torrent tests torrent_client, #2453)
+    assert "warned: { ...s.warned, [id]:" in fn
 
 def test_usenet_has_a_tile(js):
     """It is its own link in the chain and shares the Prowlarr panel with
@@ -492,8 +493,9 @@ def test_the_library_tab_speaks_one_card_language():
         ("import", "Import and files"),
         ("subtitles", "Subtitles"),
     ], pills
-    # the subtitles are the video side's own pill
-    assert "{ key: 'subtitles', label: 'Subtitles', side: 'video' }" in library
+    # subtitles shows on both sides: the music side's whisper lyrics use its
+    # models (#2442)
+    assert "{ key: 'subtitles', label: 'Subtitles' }" in library
     # every pill but Subtitles has its music and video kinds side by side
     page = _read("webui/src/features/settings/tabs/library/library-page.tsx")
     pages = page.split("const PAGES", 1)[1].split("\n};", 1)[0]

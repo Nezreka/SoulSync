@@ -142,3 +142,19 @@ def test_monitor_import_titles_reads_the_search_list():
             return 5
     assert mon._import_titles(_DB(), _dl(THE_100_EP)) == DECEPTION
     assert mon._import_titles(_DB(), {"kind": "youtube", "search_ctx": "{}"}) == []
+
+
+def test_a_site_tag_in_the_title_tag_never_refuses_the_right_show_2450():
+    """#2450: the file's own title tag was 'PSArips.com | MobLand.S02E01...';
+    the site's name was read as part of the show and all ten episodes of the
+    pack were refused as another show"""
+    tagged = "PSArips.com | " + DECEPTION_EP
+    probe = parse_ffprobe({"format": {"duration": "2700", "tags": {"title": tagged}},
+                           "streams": [{"codec_type": "video", "width": 1920, "height": 1080}]})
+    plan = _plan(_dl(DECEPTION_EP), "/dl/" + DECEPTION_EP + ".mkv", probe=probe)
+    assert plan["action"] == "import", plan
+    # the same tag on another show's file is still refused
+    probe = parse_ffprobe({"format": {"duration": "2700", "tags": {"title": "PSArips.com | " + THE_100_EP}},
+                           "streams": [{"codec_type": "video", "width": 1920, "height": 1080}]})
+    plan = _plan(_dl(DECEPTION_EP), "/dl/episode01.mkv", probe=probe)
+    assert plan["action"] == "reject" and plan["bad_release"] is True

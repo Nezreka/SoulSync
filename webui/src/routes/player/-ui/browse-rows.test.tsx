@@ -26,6 +26,7 @@ vi.mock('../-player.api', async (orig) => ({
   discoverMoreLikeQuery: () => ({ queryKey: ['t', 'morelike'], queryFn: async () => [] }),
   discoverListQuery: (k: string) => ({ queryKey: ['t', 'list', k], queryFn: async () => [] }),
   studioCollectionsQuery: () => ({ queryKey: ['t', 'studio'], queryFn: async () => [] }),
+  videoCatalogQuery: () => ({ queryKey: ['t', 'catalog'], queryFn: async () => ({}) }),
 }));
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => vi.fn(),
@@ -54,13 +55,13 @@ const MOVIES = [
   ...[5, 6, 7, 8].map((i) => movie(i, { runtime_seconds: 170 * 60, rating: 8.6 })), // epics, top rated
 ];
 
-async function mount() {
+async function mount(movies: CatalogMovie[] = MOVIES) {
   const { VideoForYou } = await import('./browse');
   render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      <VideoForYou kind="movie" movies={MOVIES} shows={[]} />
+      <VideoForYou kind="movie" movies={movies} shows={[]} />
     </QueryClientProvider>,
   );
 }
@@ -71,6 +72,17 @@ afterEach(() => {
 });
 
 describe('the movies page rows', () => {
+  it('a film in two libraries is one card on a row (Dec 5: The Dark Knight twice in the Top 10)', async () => {
+    state.layout = { layout: { rows: [{ id: 'top-10', style: 'ranked', on: true }] } };
+    await mount([
+      ...MOVIES,
+      movie(20, { title: 'The Dark Knight', tmdb_id: 155, rating: 9.0, library_id: 1 }),
+      movie(21, { title: 'The Dark Knight', tmdb_id: 155, rating: 9.0, library_id: 2 }),
+    ]);
+    await waitFor(() => expect(titles()).toContain('Top 10 in your library'));
+    expect(screen.getAllByText('The Dark Knight')).toHaveLength(1);
+  });
+
   it('shows its default rows while there is no layout', async () => {
     await mount();
     await waitFor(() => expect(titles()).toContain('Recently added'));

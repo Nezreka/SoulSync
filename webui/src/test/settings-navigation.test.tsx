@@ -54,14 +54,15 @@ it('a tab click opens it: the title, the open mark, and its pills', () => {
   expect(document.getElementById('stg-active-title')?.textContent).toBe('Downloads');
   expect(
     [...document.querySelectorAll('[role="tablist"] [role="tab"]')].map((pill) => pill.textContent),
-  ).toEqual(['Sources', 'Behaviour', 'Filtering']);
-  // Library has its pills (phase 4); Subtitles is the video side's own
+  ).toEqual(['Sources', 'Clients', 'Indexers', 'Library Downloads', 'Policies', 'Filtering']);
+  // Library has its pills (phase 4); Subtitles shows on both sides, the
+  // music side's whisper lyrics use its models (#2442)
   act(() => document.querySelector<HTMLButtonElement>('.stg-tab[data-tab="library"]')!.click());
   expect(
     [...document.querySelectorAll('[role="tablist"] [role="tab"]')]
       .filter((pill) => pill.id.startsWith('stg-pill-'))
       .map((pill) => pill.textContent),
-  ).toEqual(['Folders', 'Naming', 'Tags and artwork', 'Import and files']);
+  ).toEqual(['Folders', 'Naming', 'Tags and artwork', 'Import and files', 'Subtitles']);
   // a tab with one page shows no pills
   act(() => document.querySelector<HTMLButtonElement>('.stg-tab[data-tab="people"]')!.click());
   expect(document.querySelector('[id^="stg-pill-"]')).toBeNull();
@@ -92,10 +93,17 @@ it('a pill is hidden on the side it is not for, unless it is the open one', () =
       [...document.querySelectorAll('[role="tablist"] [role="tab"]')].map(
         (pill) => pill.textContent,
       );
-    expect(pills()).toEqual(['Sources', 'Behaviour']);
+    expect(pills()).toEqual(['Sources', 'Clients', 'Indexers', 'Library Downloads', 'Policies']);
     // a link or the search can still open it
     act(() => nav.go('downloads', 'filtering'));
-    expect(pills()).toEqual(['Sources', 'Behaviour', 'Filtering']);
+    expect(pills()).toEqual([
+      'Sources',
+      'Clients',
+      'Indexers',
+      'Library Downloads',
+      'Policies',
+      'Filtering',
+    ]);
   } finally {
     document.body.removeAttribute('data-side');
   }

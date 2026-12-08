@@ -96,6 +96,15 @@ export function SetupSection() {
             : 'Add, remove, rename or regroup your libraries; nothing on disk moves.'}
         </Tile>
         <Tile
+          icon={<GridIcon />}
+          title="Background work"
+          action="Choose"
+          onOpen={() => openPlayerSetup(setupStep('Extras'))}
+        >
+          Preview thumbnails for each library, where they go, and when SoulSync works in the
+          background.
+        </Tile>
+        <Tile
           icon={<PeopleIcon />}
           title="Who sees what"
           action="Choose"

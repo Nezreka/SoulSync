@@ -6,10 +6,10 @@
   flex-direction: column;
   gap: 18px;
   padding: 22px 24px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--line-a08);
   border-radius: 20px;
-  background: rgba(255, 255, 255, 0.03);
-  color: #fafafa;
+  background: var(--elev-a03);
+  color: var(--text-1);
 }
 
 .head {
@@ -33,7 +33,7 @@
   width: 42px;
   height: 42px;
   border-radius: 50%;
-  background: #121214;
+  background: rgb(var(--s18-rgb));
   font-size: 12px;
   font-weight: 600;
 }
@@ -73,8 +73,8 @@
 }
 
 .close:hover {
-  color: #fafafa;
-  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-1);
+  background: var(--elev-a05);
 }
 
 .items {
@@ -93,7 +93,7 @@
 }
 
 .item + .item {
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  border-top: 1px solid var(--line-a06);
 }
 
 .tick {
@@ -148,10 +148,10 @@
   flex-shrink: 0;
   height: 32px;
   padding: 0 14px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid var(--line-a12);
   border-radius: 999px;
   background: transparent;
-  color: #fafafa;
+  color: var(--text-1);
   font: inherit;
   font-size: 13px;
   font-weight: 500;
@@ -159,7 +159,7 @@
 }
 
 .action:hover {
-  border-color: rgba(255, 255, 255, 0.24);
+  border-color: var(--line-a24);
 }
 
 .tick:focus-visible,

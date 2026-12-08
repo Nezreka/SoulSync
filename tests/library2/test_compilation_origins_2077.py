@@ -6,6 +6,7 @@ release with its recordings, and a recording's releases with their groups."""
 
 from __future__ import annotations
 
+import pytest
 from mutagen.flac import FLAC
 
 from core.repair_jobs.base import JobContext
@@ -396,3 +397,63 @@ def test_a_compilation_the_old_fix_renamed_is_put_right_on_the_next_run(
         "SELECT a.id, a.title FROM lib2_tracks t JOIN lib2_albums a ON a.id = t.album_id "
         "JOIN lib2_track_files f ON f.track_id = t.id WHERE t.title=?", (JCGE,)).fetchone()
     assert moved_to[1] == 'Speak & Spell' and moved_to[0] != lib['album']
+
+
+# --- the library first, the files follow ------------------------------------
+
+def test_a_second_scan_reads_the_stored_answer(imported_conn, legacy_db, tmp_path, monkeypatch):
+    lib = _library(imported_conn, legacy_db, tmp_path)
+    mb = FakeMB()
+    _scan(lib, monkeypatch, mb)
+    asked = len(mb.browsed)
+    _, findings = _scan(lib, monkeypatch, mb)
+    assert len(mb.browsed) == asked and len(findings) == 1
+
+
+def test_the_library_moves_first_and_stays_when_a_tag_write_fails(
+        imported_conn, legacy_db, tmp_path, monkeypatch):
+    lib = _library(imported_conn, legacy_db, tmp_path, only={JCGE})
+    _, findings = _scan(lib, monkeypatch)
+    monkeypatch.setattr('core.metadata.common.save_audio_file', lambda *_a: False)
+
+    out = _worker(lib, tmp_path)._fix_compilation_track_origin(
+        'album', findings[0]['entity_id'], None, findings[0]['details'])
+
+    assert out['success'] is False and out['retryable']
+    assert _album_of(lib['conn'], JCGE) == 'Speak & Spell'   # the library is right
+    assert FLAC(lib['paths'][JCGE])['album'] == ['The Best Of']   # Re-tag's next run catches up
+
+
+@pytest.mark.parametrize('song, album', [(JCGE, 'Speak & Spell'),
+                                         ('Enjoy the Silence (Single Mix)', 'Enjoy the Silence')])
+def test_a_retry_writes_the_files_of_the_songs_the_first_try_moved(
+        imported_conn, legacy_db, tmp_path, monkeypatch, song, album):
+    """the library half stands after a failed write, so the retry finds the
+    song already off the compilation: it hands its files to Re-tag anyway,
+    it does not call the finding done with the files still behind"""
+    lib = _library(imported_conn, legacy_db, tmp_path, only={song})
+    _, findings = _scan(lib, monkeypatch)
+    with monkeypatch.context() as broken:
+        broken.setattr('core.metadata.common.save_audio_file', lambda *_a: False)
+        first = _worker(lib, tmp_path)._fix_compilation_track_origin(
+            'album', findings[0]['entity_id'], None, findings[0]['details'])
+    assert first['retryable'] and _album_of(lib['conn'], song) == album
+
+    out = _worker(lib, tmp_path)._fix_compilation_track_origin(
+        'album', findings[0]['entity_id'], None, findings[0]['details'])
+
+    assert out['success'] and out['action'] == 'moved_to_original_albums', out
+    assert FLAC(lib['paths'][song])['album'] == [album]
+
+
+def test_a_hand_tagged_song_stays_where_it_is(imported_conn, legacy_db, tmp_path, monkeypatch):
+    lib = _library(imported_conn, legacy_db, tmp_path, only={JCGE})
+    _, findings = _scan(lib, monkeypatch)
+    monkeypatch.setattr('core.repair_jobs.base.hand_tagged_path_keys', lambda _db: {'x'})
+    monkeypatch.setattr('core.repair_jobs.base.is_hand_tagged_path', lambda _p, _k: True)
+
+    out = _worker(lib, tmp_path)._fix_compilation_track_origin(
+        'album', findings[0]['entity_id'], None, findings[0]['details'])
+
+    assert out['action'] == 'nothing_to_change'
+    assert _album_of(lib['conn'], JCGE) == 'The Best Of'

@@ -29,6 +29,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shutil
 import sys
 import sysconfig
 from pathlib import Path
@@ -91,6 +93,31 @@ def pip_command(channel: Any, python: str, *, target_dir: Optional[str] = None) 
         cmd.append("--pre")
     cmd.append("yt-dlp[default]")
     return cmd
+
+
+def uv_command(channel: Any, python: str, *, target_dir: Optional[str] = None,
+               uv: Optional[str] = None) -> Optional[List[str]]:
+    """the same install through uv, for an environment uv built (``uv venv``
+    adds no pip: the proxmox community script, #2452). None when uv isn't on
+    PATH."""
+    uv = uv or shutil.which("uv")
+    if not uv:
+        return None
+    cmd = [str(uv), "pip", "install", "-U", "--python", str(python)]
+    if target_dir:
+        cmd.extend(["--target", str(target_dir)])
+    if normalize_channel(channel) == NIGHTLY:
+        cmd.extend(["--prerelease", "allow"])
+    cmd.append("yt-dlp[default]")
+    return cmd
+
+
+def _no_pip(out: Any, err: Any) -> bool:
+    return "no module named pip" in ("%s\n%s" % (out or "", err or "")).lower()
+
+
+# uv's "nothing changed" line: "Checked 3 packages" (older uv: "Audited")
+_UV_NOTHING_NEW = re.compile(r"^\s*(checked|audited) \d+ packages?\b", re.M)
 
 
 def _version_key(v: Any) -> tuple:
@@ -208,7 +235,11 @@ def interpret_result(returncode: Any, stdout: Any = "", stderr: Any = "",
         code = 1
 
     if code == 0:
-        if "already satisfied" in low and "installed" not in low.split("already satisfied")[-1]:
+        nothing_new = ("already satisfied" in low
+                       and "installed" not in low.split("already satisfied")[-1])
+        if not nothing_new and "installed" not in low:
+            nothing_new = bool(_UV_NOTHING_NEW.search(low))
+        if nothing_new:
             return {"ok": True, "changed": False, "restart_required": False,
                     "message": "Already on the newest build — nothing to update.",
                     "detail": out.strip()}
@@ -230,8 +261,9 @@ def interpret_result(returncode: Any, stdout: Any = "", stderr: Any = "",
                 "detail": out.strip()}
     if "no module named pip" in low or "no such file" in low:
         return {"ok": False, "restart_required": False,
-                "message": "pip isn't available to this Python, so SoulSync can't install "
-                           "anything. Update yt-dlp yourself in that environment.",
+                "message": "pip isn't available to this Python and uv isn't installed, so "
+                           "SoulSync can't install anything. Install uv (or add pip to the "
+                           "environment), or update yt-dlp yourself there.",
                 "detail": out.strip()}
     if ("could not find a version" in low or "no matching distribution" in low
             or "temporary failure in name resolution" in low or "network is unreachable" in low
@@ -276,13 +308,28 @@ def run_update(channel: Any = DEFAULT_CHANNEL, *, python: Optional[str] = None,
         except OSError:
             chosen_target = None
 
-    cmd = pip_command(channel, py, target_dir=chosen_target)
+    def install_cmd(target):
+        return pip_command(channel, py, target_dir=target)
+
+    cmd = install_cmd(chosen_target)
     try:
         code, out, err = runner(cmd, _TIMEOUT)
     except Exception as e:   # noqa: BLE001 - a timeout or a missing python must not 500
         return {"ok": False, "restart_required": False,
                 "message": "Couldn't run pip: %s" % e, "detail": "", "channel":
                 normalize_channel(channel)}
+
+    # an environment uv built has no pip: the same install through uv, and
+    # every retry below goes through uv too
+    if code != 0 and _no_pip(out, err):
+        uv = shutil.which("uv")
+        if uv:
+            def install_cmd(target):
+                return uv_command(channel, py, target_dir=target, uv=uv)
+            try:
+                code, out, err = runner(install_cmd(chosen_target), _TIMEOUT)
+            except Exception as exc:  # noqa: BLE001
+                code, out, err = 1, "", "uv failed: %s" % exc
 
     # If the environment looked writable (or was mocked) but pip still hit a
     # permission / read-only / externally-managed error, retry into overlay_dir().
@@ -297,7 +344,7 @@ def run_update(channel: Any = DEFAULT_CHANNEL, *, python: Optional[str] = None,
             d.mkdir(parents=True, exist_ok=True)
             chosen_target = str(d)
             used_overlay = True
-            code, out, err = runner(pip_command(channel, py, target_dir=chosen_target), _TIMEOUT)
+            code, out, err = runner(install_cmd(chosen_target), _TIMEOUT)
         except Exception as exc:  # noqa: BLE001
             err = f"{err}\noverlay fallback failed: {exc}".strip()
 
@@ -314,5 +361,5 @@ def run_update(channel: Any = DEFAULT_CHANNEL, *, python: Optional[str] = None,
 
 __all__ = ["STABLE", "NIGHTLY", "DEFAULT_CHANNEL", "PYPI_URL", "normalize_channel",
            "overlay_dir", "activate_overlay_dir",
-           "pip_command", "parse_pypi", "installed_version", "is_behind",
+           "pip_command", "uv_command", "parse_pypi", "installed_version", "is_behind",
            "interpret_result", "run_update"]

@@ -2,11 +2,11 @@
 
 Covers:
 - Registration and category metadata
-- Year extraction and folder name calculation
-- Safe folder detection and renaming with DB track path updates
-- MusicBrainz canonical year resolution waterfall
-- Dry-run finding creation
-- Live execution and repair worker fix handler
+- Year extraction
+- MusicBrainz canonical year resolution waterfall (the fetcher)
+- The original-date fetcher: the answer stored and reused, the catalogue's
+  original release dates (the album's, the songs of a compilation)
+- The job: the files behind the library, written by Re-tag
 """
 
 from __future__ import annotations
@@ -18,15 +18,8 @@ from unittest.mock import MagicMock
 from core.repair_jobs import get_all_jobs
 from core.repair_jobs.album_release_year_repair import (
     AlbumReleaseYearRepairJob,
-    apply_album_year_fix,
-    compute_new_folder_name,
     extract_year,
-    find_album_folder,
-    is_folder_exclusive_to_album,
-    read_file_year_tags,
-    rename_album_folder,
     resolve_canonical_album_year,
-    write_release_year_tags,
 )
 from core.repair_jobs.base import JobContext
 from core.repair_worker import FINDING_TYPE_META, JOB_CATEGORIES, RepairWorker
@@ -86,112 +79,6 @@ def test_extract_year():
     assert extract_year(2023) == "2023"
     assert extract_year("No year here") is None
     assert extract_year(None) is None
-
-
-def test_compute_new_folder_name():
-    # Standard replacement of old year with canonical year
-    assert compute_new_folder_name("Jazz (2011)", "Jazz", "2011", "1978") == "Jazz (1978)"
-    assert compute_new_folder_name("2011 - Jazz", "Jazz", "2011", "1978") == "1978 - Jazz"
-    assert compute_new_folder_name("Jazz [2011]", "Jazz", "2011", "1978") == "Jazz [1978]"
-
-    # Already has canonical year
-    assert compute_new_folder_name("Jazz (1978)", "Jazz", "2011", "1978") is None
-
-    # No year in folder
-    assert compute_new_folder_name("Jazz", "Jazz", "2011", "1978") is None
-
-    # Title itself contains a year: "1984"
-    # When folder has "1984 (2015 Remaster)", only the 2015 should be changed to 1984
-    res = compute_new_folder_name("1984 (2015 Remaster)", "1984", "2015", "1984")
-    assert res == "1984 (1984 Remaster)"
-
-    # Folder is just the title "1984"
-    assert compute_new_folder_name("1984", "1984", "2015", "1984") is None
-
-
-def test_find_album_folder(tmp_path):
-    f1 = tmp_path / "Queen" / "Jazz (2011)" / "01.flac"
-    f2 = tmp_path / "Queen" / "Jazz (2011)" / "02.flac"
-    expected = str(tmp_path / "Queen" / "Jazz (2011)")
-    assert find_album_folder([str(f1), str(f2)]) == os.path.abspath(expected)
-
-    # Multi-disc subdirectory ascends to parent
-    f_cd1 = tmp_path / "Queen" / "Jazz (2011)" / "CD 1" / "01.flac"
-    f_cd2 = tmp_path / "Queen" / "Jazz (2011)" / "CD 2" / "01.flac"
-    assert find_album_folder([str(f_cd1), str(f_cd2)]) == os.path.abspath(expected)
-
-
-def test_is_folder_exclusive_to_album(tmp_path):
-    db = MusicDatabase(str(tmp_path / "test.db"))
-    folder = tmp_path / "Artist" / "Album"
-    folder.mkdir(parents=True, exist_ok=True)
-    t1 = str(folder / "01.flac")
-    t2 = str(folder / "02.flac")
-
-    with db._get_connection() as conn:
-        lib2_seed.artist(conn, 'Artist')
-        conn.execute("INSERT INTO lib2_albums (id, primary_artist_id, title) VALUES (10, 1, 'Album 1')")
-        lib2_seed.file_track(conn, 101, 10, 'T1', t1)
-        conn.commit()
-
-    # Folder has only tracks from album 10
-    assert is_folder_exclusive_to_album(db, str(folder), 10) is True
-    # For another album, it is not exclusive
-    assert is_folder_exclusive_to_album(db, str(folder), 99) is False
-
-    # Insert a track from another album into the same folder
-    with db._get_connection() as conn:
-        conn.execute("INSERT INTO lib2_albums (id, primary_artist_id, title) VALUES (20, 1, 'Album 2')")
-        lib2_seed.file_track(conn, 102, 20, 'T2', t2)
-        conn.commit()
-
-    # Now folder contains multiple albums
-    assert is_folder_exclusive_to_album(db, str(folder), 10) is False
-
-
-def test_read_and_write_release_year_tags(tmp_path):
-    flac_path = tmp_path / "track.flac"
-    _make_flac(flac_path, {'DATE': '2011', 'ALBUM': 'Jazz'})
-
-    tags = read_file_year_tags(str(flac_path))
-    assert tags['date'] == '2011'
-    assert tags['original_date'] is None
-
-    # Write canonical release year 1978
-    ok = write_release_year_tags(str(flac_path), canonical_year="1978", canonical_date="1978-11-10", update_date_tag=True)
-    assert ok is True
-
-    updated_tags = read_file_year_tags(str(flac_path))
-    assert updated_tags['original_date'] == '1978-11-10'
-    assert updated_tags['original_year'] == '1978'
-    assert updated_tags['date'] == '1978-11-10'
-
-
-def test_rename_album_folder_updates_db(tmp_path):
-    db = MusicDatabase(str(tmp_path / "test.db"))
-    artist_dir = tmp_path / "Queen"
-    old_folder = artist_dir / "Jazz (2011)"
-    old_folder.mkdir(parents=True, exist_ok=True)
-    t1_old = old_folder / "01.flac"
-    t1_old.write_bytes(b"dummy")
-
-    with db._get_connection() as conn:
-        album_id = lib2_seed.album(conn, 'Queen', 'Jazz', year=2011)
-        lib2_seed.file_track(conn, 1, album_id, 'Mustapha', str(t1_old))
-        conn.commit()
-
-    new_folder_path = rename_album_folder(db, str(old_folder), "Jazz (1978)", 1)
-    assert new_folder_path is not None
-    assert os.path.isdir(new_folder_path)
-    assert not os.path.exists(str(old_folder))
-
-    # Verify track file_path in DB was updated
-    with db._get_connection() as conn:
-        cursor = conn.cursor()
-        cursor.execute("SELECT path FROM lib2_track_files WHERE track_id = 1")
-        new_db_fp = cursor.fetchone()[0]
-        assert "Jazz (1978)" in new_db_fp
-        assert os.path.exists(new_db_fp)
 
 
 def test_resolve_canonical_album_year_waterfall():
@@ -262,219 +149,125 @@ def test_resolve_canonical_album_year_waterfall():
     assert res_search[0] == "1978"
 
 
-def test_scan_dry_run_generates_findings(tmp_path, monkeypatch):
-    db = MusicDatabase(str(tmp_path / "test.db"))
-    album_dir = tmp_path / "Queen" / "Jazz (2011)"
-    f1 = album_dir / "01.flac"
-    _make_flac(f1, {'DATE': '2011', 'ALBUM': 'Jazz', 'ARTIST': 'Queen'})
 
+
+def _jazz(tmp_path, *, year=2011, date_tag='2011', settings=None):
+    db = MusicDatabase(str(tmp_path / "test.db"))
+    f1 = tmp_path / "Queen" / f"Jazz ({year})" / "01.flac"
+    _make_flac(f1, {'DATE': date_tag, 'ALBUM': 'Jazz', 'ARTIST': 'Queen', 'TITLE': 'Mustapha'})
     with db._get_connection() as conn:
-        album_id = lib2_seed.album(conn, 'Queen', 'Jazz', year=2011)
+        album_id = lib2_seed.album(conn, 'Queen', 'Jazz', year=year)
         lib2_seed.file_track(conn, 1, album_id, 'Mustapha', str(f1))
         conn.commit()
-
     mb_client = MagicMock()
     mb_client.search_release.return_value = [{
-        'id': 'rel-123',
-        'title': 'Jazz',
+        'id': 'rel-123', 'title': 'Jazz',
         'release-group': {'id': 'rg-123', 'first-release-date': '1978-11-10'},
     }]
-
     findings = []
-
-    def create_finding(**kwargs):
-        findings.append(kwargs)
-        return True
-
     ctx = JobContext(
-        db=db,
-        transfer_folder=str(tmp_path),
-        config_manager=_MockConfig({'repair.jobs.album_release_year_repair.settings': {'dry_run': True}}),
-        mb_client=mb_client,
-        create_finding=create_finding,
-    )
+        db=db, transfer_folder=str(tmp_path),
+        config_manager=_MockConfig({'repair.jobs.album_release_year_repair.settings':
+                                    {'dry_run': True, **(settings or {})}}),
+        mb_client=mb_client, create_finding=lambda **kw: findings.append(kw) or True)
+    return db, ctx, mb_client, findings, f1, album_id
 
-    import core.repair_jobs.album_release_year_repair as repair
-    original_resolve = repair.resolve_canonical_album_year
+
+def _worker(db, tmp_path, settings=None):
+    worker = RepairWorker.__new__(RepairWorker)
+    worker.db, worker.transfer_folder = db, str(tmp_path)
+    worker._config_manager = _MockConfig({'repair.jobs.album_release_year_repair.settings': settings or {}})
+    return worker
+
+
+def _original(db, album_id):
+    with db._get_connection() as conn:
+        return tuple(conn.execute("SELECT year, original_release_date FROM lib2_albums WHERE id=?",
+                                  (album_id,)).fetchone())
+
+
+def test_scan_fetches_the_original_date_and_reports_the_files(tmp_path, monkeypatch):
+    db, ctx, _mb, findings, f1, album_id = _jazz(tmp_path)
+    import core.library2.original_dates as fetcher
+    original_resolve = fetcher.resolve_canonical_album_year
     requested_titles = []
     def resolve_with_titles(**kwargs):
         requested_titles.extend(kwargs.get('track_titles') or [])
         return original_resolve(**kwargs)
-    monkeypatch.setattr(repair, 'resolve_canonical_album_year', resolve_with_titles)
-    job = AlbumReleaseYearRepairJob()
-    result = job.scan(ctx)
+    monkeypatch.setattr(fetcher, 'resolve_canonical_album_year', resolve_with_titles)
+    before = f1.read_bytes()
+
+    result = AlbumReleaseYearRepairJob().scan(ctx)
+
     assert requested_titles == ['Mustapha']
-
-
-    assert result.scanned == 1
-    assert result.findings_created == 1
-    assert len(findings) == 1
+    assert result.scanned == 1 and result.findings_created == 1
     f = findings[0]
     assert f['finding_type'] == 'album_release_year_mismatch'
-    assert f['details']['canonical_year'] == '1978'
-    assert f['details']['current_year'] == '2011'
-    assert f['details']['new_folder_name'] == 'Jazz (1978)'
+    assert f['details']['original_dates'] == ['1978-11-10']
+    assert '1 file(s) get the original release date 1978 (the files have none)' in f['description']
+    # the fetcher stored the fact; the album's own year and the file are untouched
+    assert _original(db, album_id) == (2011, '1978-11-10')
+    assert f1.read_bytes() == before
 
-    # In dry run, files and DB are untouched
-    assert os.path.exists(str(f1))
+
+def test_the_answer_is_stored_and_asked_once(tmp_path):
+    _db, ctx, mb_client, findings, _f1, _album_id = _jazz(tmp_path)
+    job = AlbumReleaseYearRepairJob()
+    job.scan(ctx)
+    job.scan(ctx)
+    assert mb_client.search_release.call_count == 1
+    assert len(findings) == 2
+
+
+def test_a_date_mb_reconcile_stored_needs_no_lookup(tmp_path):
+    db, ctx, mb_client, findings, _f1, album_id = _jazz(tmp_path)
     with db._get_connection() as conn:
-        yr = conn.execute("SELECT year FROM lib2_albums WHERE id = 1").fetchone()[0]
-        assert yr == 2011
-
-
-def test_repair_worker_fix_execution(tmp_path):
-    db = MusicDatabase(str(tmp_path / "test.db"))
-    album_dir = tmp_path / "Queen" / "Jazz (2011)"
-    f1 = album_dir / "01.flac"
-    _make_flac(f1, {'DATE': '2011', 'ALBUM': 'Jazz', 'ARTIST': 'Queen'})
-
-    with db._get_connection() as conn:
-        album_id = lib2_seed.album(conn, 'Queen', 'Jazz', year=2011)
-        lib2_seed.file_track(conn, 1, album_id, 'Mustapha', str(f1))
+        conn.execute("UPDATE lib2_albums SET original_release_date='1978-11-10' WHERE id=?", (album_id,))
         conn.commit()
+    AlbumReleaseYearRepairJob().scan(ctx)
+    assert mb_client.search_release.call_count == 0 and len(findings) == 1
 
-    worker = RepairWorker(db, transfer_folder=str(tmp_path))
-    worker._config_manager = _MockConfig()
 
-    details = {
-        'album_id': 1,
-        'canonical_year': '1978',
-        'canonical_date': '1978-11-10',
-        'tracks': [{'id': 1, 'file_path': str(f1)}],
-        'folder_path': str(album_dir),
-        'new_folder_name': 'Jazz (1978)',
-    }
+def test_applying_has_re_tag_write_the_original_date(tmp_path):
+    from mutagen.flac import FLAC
+    db, ctx, mb_client, findings, f1, album_id = _jazz(tmp_path)
+    AlbumReleaseYearRepairJob().scan(ctx)
 
-    outcome = worker._execute_fix('album_release_year_mismatch', 'album', 'lib2:1', str(f1), details)
-    assert outcome['success'] is True
-    assert outcome['action'] == 'aligned_release_year'
+    out = _worker(db, tmp_path)._fix_album_release_year_mismatch(
+        'album', f'lib2:{album_id}', None, findings[0]['details'])
 
-    # Verify folder was renamed
-    new_dir = tmp_path / "Queen" / "Jazz (1978)"
-    assert os.path.isdir(new_dir)
-    assert not os.path.exists(album_dir)
+    assert out['success'] and out['fixed_files'] == 1, out
+    audio = FLAC(str(f1))
+    assert audio['ORIGINALDATE'] == ['1978-11-10'] and audio['ORIGINALYEAR'] == ['1978']
+    assert audio['DATE'] == ['2011']   # the album's date is the library's, not this job's
+    assert _original(db, album_id) == (2011, '1978-11-10')
+    assert mb_client.search_release.call_count == 1   # the fix asks nobody
 
-    # Verify audio file tags
-    new_f1 = new_dir / "01.flac"
-    tags = read_file_year_tags(str(new_f1))
-    assert tags['original_year'] == '1978'
-    assert tags['date'] == '1978-11-10'
+    findings.clear()
+    AlbumReleaseYearRepairJob().scan(ctx)
+    assert findings == []   # nothing left to say
 
-    # Verify database album year was updated
+
+def test_a_locked_album_keeps_its_tags(tmp_path):
+    from core.library2 import locks
+    from mutagen.flac import FLAC
+    db, ctx, _mb, findings, f1, album_id = _jazz(tmp_path)
+    AlbumReleaseYearRepairJob().scan(ctx)
     with db._get_connection() as conn:
-        yr = conn.execute("SELECT year FROM lib2_albums WHERE id = 1").fetchone()[0]
-        assert yr == 1978
-        new_fp = conn.execute("SELECT path FROM lib2_track_files WHERE track_id = 1").fetchone()[0]
-        assert "Jazz (1978)" in new_fp
-
-
-def test_a_failed_catalogue_update_puts_the_folder_back(tmp_path):
-    old_folder = tmp_path / "Queen" / "Jazz (2011)"
-    old_folder.mkdir(parents=True)
-    (old_folder / "01.flac").write_bytes(b"dummy")
-
-    class BrokenDb:
-        def _get_connection(self):
-            raise RuntimeError("database is locked")
-
-    assert rename_album_folder(BrokenDb(), str(old_folder), "Jazz (1978)", 1) is None
-    assert old_folder.is_dir() and not (tmp_path / "Queen" / "Jazz (1978)").exists()
-
-
-def test_rename_album_folder_docker_paths(tmp_path):
-    """Test that tracks with server-side/Docker paths (e.g. /media/Queen/Jazz (2011)/01.flac)
-    still have their DB path updated when the folder on the host is renamed."""
-    db = MusicDatabase(str(tmp_path / "test.db"))
-    host_album_dir = tmp_path / "host_music" / "Queen" / "Jazz (2011)"
-    host_album_dir.mkdir(parents=True, exist_ok=True)
-    docker_fp = "/docker_media/Queen/Jazz (2011)/01.flac"
-
-    with db._get_connection() as conn:
-        album_id = lib2_seed.album(conn, 'Queen', 'Jazz', year=2011)
-        lib2_seed.file_track(conn, 1, album_id, 'Mustapha', docker_fp)
+        locks.set_lock(conn, 'album', album_id)
         conn.commit()
-
-    renamed = rename_album_folder(db, str(host_album_dir), "Jazz (1978)", 1)
-    assert renamed is not None
-    assert os.path.basename(renamed) == "Jazz (1978)"
-
-    # Verify track in DB was updated correctly despite host vs docker path prefix difference
-    with db._get_connection() as conn:
-        new_db_fp = conn.execute("SELECT path FROM lib2_track_files WHERE track_id = 1").fetchone()[0]
-        assert new_db_fp == "/docker_media/Queen/Jazz (1978)/01.flac"
-
+    locks.invalidate()
+    _worker(db, tmp_path)._fix_album_release_year_mismatch(
+        'album', f'lib2:{album_id}', None, findings[0]['details'])
+    assert 'ORIGINALDATE' not in FLAC(str(f1))
 
 
 def test_repair_worker_fix_execution_with_text_album_id(tmp_path):
-    """#1633 on Library v2: a Navidrome-backed album's TEXT id is its server
-    id; the finding names the catalogue row, and the fix must not trip over
-    the text id riding in the details."""
-    db = MusicDatabase(str(tmp_path / "test.db"))
-    soul_id = "2G0CgWoRXSwDbwnkmPpg6e"
-    album_dir = tmp_path / "10 Years" / "Deconstructed (2022)"
-    f1 = album_dir / "01.flac"
-    _make_flac(f1, {'DATE': '2022', 'ALBUM': 'Deconstructed', 'ARTIST': '10 Years'})
-
-    with db._get_connection() as conn:
-        album_id = lib2_seed.album(conn, '10 Years', 'Deconstructed', year=2022,
-                                   server_source='navidrome', server_id=soul_id)
-        lib2_seed.file_track(conn, 1, album_id, 'Track 1', str(f1))
-        conn.commit()
-
-    worker = RepairWorker(db, transfer_folder=str(tmp_path))
-    worker._config_manager = _MockConfig()
-
-    details = {
-        'album_id': soul_id,
-        'canonical_year': '2021',
-        'canonical_date': '2021-06-04',
-        'tracks': [{'id': 'lib2:1', 'file_path': str(f1)}],
-        'folder_path': str(album_dir),
-        'new_folder_name': 'Deconstructed (2021)',
-    }
-
-    outcome = worker._execute_fix('album_release_year_mismatch', 'album', f'lib2:{album_id}', str(f1), details)
-    assert outcome['success'] is True
-    assert outcome['action'] == 'aligned_release_year'
-
-    new_dir = tmp_path / "10 Years" / "Deconstructed (2021)"
-    assert os.path.isdir(new_dir)
-    assert not os.path.exists(album_dir)
-    tags = read_file_year_tags(str(new_dir / "01.flac"))
-    assert tags['original_year'] == '2021'
-    assert tags['date'] == '2021-06-04'
-
-    with db._get_connection() as conn:
-        assert conn.execute("SELECT year FROM lib2_albums WHERE id = ?", (album_id,)).fetchone()[0] == 2021
-        new_fp = conn.execute("SELECT path FROM lib2_track_files WHERE track_id = 1").fetchone()[0]
-        assert "Deconstructed (2021)" in new_fp
-
-
-def test_rename_leaves_another_librarys_copy_where_it_is(tmp_path):
-    """third #1062 review G11-4: the folder-name fallback also rewrote another
-    library's copy of the album (a same-named folder elsewhere) into a folder
-    that was never renamed: it read as missing and was re-downloaded"""
-    db = MusicDatabase(str(tmp_path / "test.db"))
-    shared = tmp_path / "music" / "Queen" / "Jazz (2011)"
-    own = tmp_path / "own" / "bob" / "Queen" / "Jazz (2011)"
-    for folder in (shared, own):
-        folder.mkdir(parents=True)
-        (folder / "01.flac").write_bytes(b"dummy")
-    with db._get_connection() as conn:
-        album_id = lib2_seed.album(conn, 'Queen', 'Jazz', year=2011)
-        lib2_seed.file_track(conn, 1, album_id, 'Mustapha', str(shared / "01.flac"))
-        conn.execute("INSERT INTO lib2_track_files(track_id, path) VALUES(1, ?)", (str(own / "01.flac"),))
-        conn.commit()
-
-    assert rename_album_folder(db, str(shared), "Jazz (1978)", album_id)
-
-    with db._get_connection() as conn:
-        paths = sorted(r[0] for r in conn.execute("SELECT path FROM lib2_track_files"))
-    assert str(own / "01.flac") in paths
-    assert str(shared.parent / "Jazz (1978)" / "01.flac") in paths
-
-
-# --- #2053: a stored id that names some other release, and compilations ---
+    """a Navidrome TEXT album id (#1633) is a server mapping, never this id"""
+    db, ctx, _mb, findings, _f1, album_id = _jazz(tmp_path)
+    out = _worker(db, tmp_path)._fix_album_release_year_mismatch(
+        'album', 'abc-text-id', None, {'canonical_year': '1978'})
+    assert not out['success']
 
 _EAGLES_BOOTLEG = {
     'id': 'rel-bootleg', 'title': 'Eagles', 'date': '1996', 'status': 'Bootleg',
@@ -662,10 +455,11 @@ def _compilation_fixture(tmp_path, settings, tags2=None):
     return db, ctx, mb_client, findings, (f1, f2, f3), album_id
 
 
+
+
 def test_compilation_songs_are_left_alone_unless_asked(tmp_path):
     _db, ctx, mb_client, findings, _files, _aid = _compilation_fixture(tmp_path, {'dry_run': True})
     AlbumReleaseYearRepairJob().scan(ctx)
-    assert findings == []
     mb_client.get_release.assert_not_called()
 
 
@@ -675,56 +469,23 @@ def test_compilation_songs_get_the_year_they_first_came_out(tmp_path):
     db, ctx, _mb, findings, (f1, f2, f3), album_id = _compilation_fixture(tmp_path, settings)
     AlbumReleaseYearRepairJob().scan(ctx)
     assert len(findings) == 1
-    details = findings[0]['details']
-    assert details['canonical_year'] == '2006'
-    assert details['new_folder_name'] is None
-    by_title = {t['title']: t for t in details['tracks']}
-    assert by_title['Precious']['original_year'] == '2005'
-    assert by_title["Just Can't Get Enough"]['original_year'] == '1981'
-    assert by_title['Some Obscure B Side'].get('original_year') is None
-    assert by_title['Some Obscure B Side']['keep_original'] is True
-    assert '2 song(s) get the year they first came out (1981 to 2005)' in findings[0]['description']
-    assert 'Year 2006 is right' in findings[0]['description']
-
-    res = apply_album_year_fix(
-        db=db, album_id=str(album_id), canonical_year='2006', canonical_date='2006-11-13',
-        tracks=details['tracks'], transfer_folder=str(tmp_path),
-    )
-    assert res['success'] and res['errors'] == 0
-    a1, a2, a3 = FLAC(str(f1)), FLAC(str(f2)), FLAC(str(f3))
-    assert (a1['ORIGINALYEAR'], a1['ORIGINALDATE'], a1['DATE']) == (['2005'], ['2005-10-03'], ['2006-11-13'])
-    assert (a2['ORIGINALYEAR'], a2['DATE']) == (['1981'], ['2006-11-13'])
-    # nothing was found for it: the original date it had stays
-    assert a3['ORIGINALDATE'] == ['1999'] and a3['DATE'] == ['2006-11-13']
     with db._get_connection() as conn:
-        assert conn.execute("SELECT year FROM lib2_albums WHERE id=?", (album_id,)).fetchone()[0] == 2006
+        rows = dict(conn.execute("SELECT id, original_release_date FROM lib2_tracks WHERE album_id=?",
+                                 (album_id,)).fetchall())
+        kind = conn.execute("SELECT album_type FROM lib2_albums WHERE id=?", (album_id,)).fetchone()[0]
+    assert rows == {1: '2005-10-03', 2: '1981-09-07', 3: None}
+    assert kind == 'compilation'   # what MusicBrainz says, for a kind nobody knew
 
-    # and the next scan has nothing left to say (no flip back to the album year)
+    out = _worker(db, tmp_path, settings)._fix_album_release_year_mismatch(
+        'album', f'lib2:{album_id}', None, findings[0]['details'])
+    assert out['success'], out
+    a1, a2, a3 = FLAC(str(f1)), FLAC(str(f2)), FLAC(str(f3))
+    assert (a1['ORIGINALYEAR'], a1['ORIGINALDATE'], a1['DATE']) == (['2005'], ['2005-10-03'], ['2006'])
+    assert (a2['ORIGINALYEAR'], a2['DATE']) == (['1981'], ['2006'])
+    # nothing was found for it, and a compilation's own date is no song's:
+    # the original date it had stays
+    assert a3['ORIGINALDATE'] == ['1999'] and a3['DATE'] == ['2006']
+
     findings.clear()
     AlbumReleaseYearRepairJob().scan(ctx)
     assert findings == []
-
-
-def test_a_same_year_finding_says_what_it_writes(tmp_path):
-    db = MusicDatabase(str(tmp_path / "test.db"))
-    f1 = tmp_path / "Queen" / "Jazz (1978)" / "01.flac"
-    _make_flac(f1, {'DATE': '1978'})
-    with db._get_connection() as conn:
-        album_id = lib2_seed.album(conn, 'Queen', 'Jazz', year=1978)
-        lib2_seed.file_track(conn, 1, album_id, 'Mustapha', str(f1))
-        conn.commit()
-    mb_client = MagicMock()
-    mb_client.search_release.return_value = [{
-        'id': 'rel-123', 'title': 'Jazz',
-        'release-group': {'id': 'rg-123', 'first-release-date': '1978-11-10'},
-    }]
-    findings = []
-    ctx = JobContext(
-        db=db, transfer_folder=str(tmp_path),
-        config_manager=_MockConfig({'repair.jobs.album_release_year_repair.settings': {'dry_run': True}}),
-        mb_client=mb_client, create_finding=lambda **kw: findings.append(kw) or True,
-    )
-    AlbumReleaseYearRepairJob().scan(ctx)
-    assert len(findings) == 1
-    assert 'Year 1978 is right; the files have no original date tag yet' in findings[0]['description']
-    assert '→' not in findings[0]['description']

@@ -170,6 +170,10 @@ def test_the_shelf_reads_stored_rows_in_section_order(mdb, lib, monkeypatch):
     assert keys["listenbrainz"] == [f"lb-{lb}"]
     cards = {p["key"]: p for s in sections for p in s["playlists"]}
     assert cards["flow"]["track_count"] is None and cards["flow"]["owned"] is True
+    # made when it's opened, so its pictures are the albums this profile plays most
+    with mdb._get_connection() as conn:
+        album = conn.execute("SELECT album_id FROM lib2_tracks WHERE id = ?", (lib["Geyser"],)).fetchone()[0]
+    assert cards["flow"]["cover_tiles"] == [f"/api/library/v2/artwork/album/{album}?size=thumb"]
     assert cards["daily-2"]["cover_tiles"] == ["/a.jpg"] and cards["daily-2"]["owned"] is True
     assert cards["curated-release_radar"]["track_count"] == 2 and cards["curated-release_radar"]["owned"] is False
     assert cards["curated-discovery_weekly"]["track_count"] == 1
@@ -375,3 +379,18 @@ def test_a_profile_without_discover_sees_none(client, mdb):
         g.perms = {"music.access": True, "music.discover": False}
     assert client.get("/api/player/discover-playlists").status_code == 403
     assert client.get("/api/player/discover-playlists/flow").status_code == 403
+
+
+def test_a_profile_that_hides_explicit_gets_no_explicit_covers(mdb, lib, monkeypatch):
+    """Dec 6: the kids' mixes showed parental advisory covers. the songs were
+    already hidden; the pictures now come from the songs that aren't"""
+    _no_generators(monkeypatch)
+    _daily(mdb, [{"key": "daily_mix_1", "name": "Daily Mix 1", "tracks": [
+        _owned("Nobody", "Mitski", lib2=lib["Nobody"], cover="http://x/explicit.jpg"),
+        _owned("Geyser", "Mitski", lib2=lib["Geyser"], cover="http://x/clean.jpg"),
+    ]}])
+    def tiles(hide):
+        cards = [p for s in D.list_for(mdb, 1, hide_explicit=hide) for p in s["playlists"]]
+        return next(c["cover_tiles"] for c in cards if c["key"] == "daily-1")
+    assert "http://x/explicit.jpg" in tiles(False)
+    assert tiles(True) == ["http://x/clean.jpg"]

@@ -197,7 +197,36 @@ describe('core.js', () => {
 describe('a refusal the page didn’t expect', () => {
   it('shows the server’s words and refreshes the map', () => {
     expect(INIT).toMatch(
-      /body\.error === 'not_allowed'[\s\S]{0,200}SoulSyncPerms\.load\(\{ force: true \}\)[\s\S]{0,300}showToast\(body\.message/,
+      /body\.error === 'not_allowed'[\s\S]{0,800}perms\.load\(\{ force: true \}\)[\s\S]{0,300}showToast\(body\.message/,
     );
+  });
+
+  // #2472: a member with music off got "Music side isn't part of your
+  // profile" on every load, from the sidebar's own music polls
+  const isNews = new Function(
+    `${extractFunction('refusalIsNews', INIT)};return refusalIsNews;`,
+  )() as (body: unknown, map: unknown) => boolean;
+  const refused = { error: 'not_allowed', permission: 'music.access' };
+  const live = (effective: Record<string, boolean>) => ({ live: true, isAdmin: false, effective });
+
+  it('#2472: a refusal the server’s map already expected says nothing', () => {
+    expect(isNews(refused, live({ 'music.access': false }))).toBe(false);
+  });
+
+  it('#2472: a permission the map still says is on is news (an admin just changed it)', () => {
+    expect(isNews(refused, live({ 'music.access': true }))).toBe(true);
+    expect(isNews(refused, live({}))).toBe(true);
+  });
+
+  it('#2472: without the server’s map, or a named permission, it is still told', () => {
+    expect(
+      isNews(refused, { live: false, isAdmin: false, effective: { 'music.access': false } }),
+    ).toBe(true);
+    expect(isNews(refused, null)).toBe(true);
+    expect(isNews({ error: 'not_allowed' }, live({ 'music.access': false }))).toBe(true);
+  });
+
+  it('#2472: at boot it waits for the server’s map instead of the columns’ guess', () => {
+    expect(INIT).toMatch(/!\(map && map\.live\)\) perms\.load\(\)\.then\(tell/);
   });
 });

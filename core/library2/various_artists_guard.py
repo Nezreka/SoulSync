@@ -30,9 +30,6 @@ from utils.logging_config import get_logger
 logger = get_logger("library2.various_artists_guard")
 
 _TRIGGER = "trg_lib2_artist_no_various_artists_id"
-# names a compilation's own artist row goes by. its ids come off too, but its
-# tracks are nobody else's to give back
-_VARIOUS_NAMES = frozenset({"various artists", "various", "va", "v.a."})
 # the jobs that turn a renamed file into a finding
 FOLLOWUP_JOBS = ("library_retag", "library_reorganize")
 
@@ -91,7 +88,9 @@ def ensure_various_artists_guard(cursor: Any) -> None:
 
 
 def _fold(name: Any) -> str:
-    return " ".join(str(name or "").split()).casefold()
+    """the catalogue's artist name key (``lib2_artists.name_key``)"""
+    from core.text.normalize import artist_name_key
+    return artist_name_key(str(name or ""))
 
 
 def _names_this_artist(credit: str, names: Set[str]) -> bool:
@@ -130,10 +129,12 @@ def heal_various_artists_ids(conn: Any) -> Dict[str, int]:
     stats = {"artists": len(holders), "tracks": 0, "files": 0}
     if not holders:
         return stats
+    from core.imports.compilation import is_various_artists_name
+    from core.library2 import locks
     bad = {artist_id for artist_id, _name in holders}
     relinked: List[int] = []
     for artist_id, name in holders:
-        if _fold(name) in _VARIOUS_NAMES:
+        if is_various_artists_name(name):
             continue
         own = {_fold(name)}
         try:
@@ -149,6 +150,9 @@ def heal_various_artists_ids(conn: Any) -> Dict[str, int]:
         for track_id, credit in rows:
             credit = str(credit).strip()
             if _names_this_artist(credit, own):
+                continue
+            # a reviewed album keeps its credits (#2046)
+            if locks.blocks_track(track_id, "metadata", "Various Artists id repair", conn=conn):
                 continue
             target = _artist_for(conn, credit, bad)
             if conn.execute("SELECT 1 FROM lib2_track_artists WHERE track_id=? AND artist_id=?",

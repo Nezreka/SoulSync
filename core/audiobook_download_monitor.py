@@ -603,6 +603,28 @@ def _organize(source_path: str, row: Dict[str, Any]) -> Dict[str, Any]:
             # The library changed — book revealed or filed directly. Nudge
             # the media server so it shows up without a manual rescan.
             _request_scan_nudge()
+            # Opt-in Usenet post-import cleanup for audiobooks (#2415)
+            if str(row.get("source") or "").lower() == "usenet":
+                try:
+                    from core.settings import config_manager
+                    from core import usenet_cleanup as remove_completed
+                    mode = remove_completed.normalize(
+                        config_manager.get("audiobooks.usenet_remove_completed", "off")
+                    )
+                    job_id = str(row.get("client_id") or "").strip()
+                    if mode != remove_completed.OFF and job_id:
+                        from core.usenet_clients import get_adapter_for_client
+                        from core.audiobook_grab import routed_client
+                        instance = str(row.get("client_instance") or "").strip() or routed_client("usenet")
+                        adapter = get_adapter_for_client(instance)
+                        if adapter is not None:
+                            remove_completed.remove_imported_job(
+                                job_id, mode, run=_run, adapter=adapter,
+                                label=str(row.get("title") or job_id),
+                                libraries=(str(lib_root),),
+                            )
+                except Exception:                           # noqa: BLE001 - best-effort
+                    logger.debug("Audiobook usenet remove_completed failed", exc_info=True)
         return result
     finally:
         if stage_root is not None:

@@ -14,6 +14,7 @@ from core.itunes_client import iTunesClient
 from core import outage
 from core.item_clock import ItemClock
 from core.worker_utils import (
+    album_current_id,
     artist_name_matches,
     idle_backoff_seconds,
     interruptible_sleep,
@@ -375,7 +376,8 @@ class iTunesWorker:
         for db_album in db_albums:
             db_id, db_title = db_album['id'], db_album['title']
             best_match = pick_album_match(
-                db_title, itunes_albums, self._name_similarity, self.name_similarity_threshold)
+                db_title, itunes_albums, self._name_similarity, self.name_similarity_threshold,
+                current_id=album_current_id(getattr(self, 'db', None), db_id, 'itunes'))
 
             if best_match:
                 self._update_album(db_id, best_match)

@@ -14,7 +14,9 @@ export type TagFillMode = 'off' | 'fill' | 'update';
 export interface TagFillRun {
   batch_id: string;
   /** queue: the worker's own pass. job: a Library Re-tag run */
-  source: 'queue' | 'job' | string;
+  /** queue: on its own; job: the Library Re-tag job; edition: an album's
+   *  edition written into its files (Other versions) */
+  source: 'queue' | 'job' | 'edition' | string;
   at: string | null;
   files: number;
   fields: number;
@@ -164,7 +166,12 @@ export function fillWords(fields: number, files: number, covers = 0): string {
 /** one run in a line: when, who, what */
 export function runWords(run: TagFillRun): string {
   const when = (run.at || '').slice(0, 16).replace('T', ' ');
-  const who = run.source === 'job' ? 'Library Re-tag' : 'on its own';
+  const who =
+    run.source === 'job'
+      ? 'Library Re-tag'
+      : run.source === 'edition'
+        ? 'Edition switch'
+        : 'on its own';
   if (run.undone >= run.files) return `${when} · ${who} · undone`;
   const what = fillWords(run.fields, run.files, run.covers);
   return `${when} · ${who} · ${what}${run.undone ? ` · ${run.undone.toLocaleString()} undone` : ''}`;

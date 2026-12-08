@@ -60,6 +60,15 @@ export interface WhisperStatus {
     total_bytes?: number;
     downloaded_bytes?: number;
   };
+  /** the NVIDIA libraries a visible card needs, as a download (#2442) */
+  gpu_pack?: {
+    offer?: boolean;
+    installed?: boolean;
+    working?: boolean;
+    state?: 'idle' | 'installing' | 'failed';
+    error?: string | null;
+    size_bytes?: number;
+  };
 }
 
 export interface Job {
@@ -101,6 +110,7 @@ export const WHISPER_ORDER = [
   'small',
   'medium',
   'large-v3-turbo',
+  'large-v3',
   'distil-large-v3',
 ];
 
@@ -244,6 +254,49 @@ export function renderTemplate(tmpl: string, vals: Record<string, string>, colon
     .join('/');
 }
 
+// ── resolution labels (#2466): core/video/organization._with_resolution_label ──
+
+export const RESOLUTION_KEYS = ['2160p', '1080p', '720p', '480p'] as const;
+export const resLabelField = (key: string) => `res_label_${key}`;
+
+/** quality_eval.resolution_rank, as the key a label is stored under */
+export function resolutionKey(res: string): string {
+  const s = String(res || '').toLowerCase();
+  if (/2160|4k|uhd/.test(s)) return '2160p';
+  if (/1080/.test(s)) return '1080p';
+  if (/720/.test(s)) return '720p';
+  if (/576|480|sd/.test(s)) return '480p';
+  return '';
+}
+
+/** organization.clean_resolution_labels */
+export function cleanLabel(v: unknown): string {
+  return (
+    String(v ?? '')
+      // oxlint-disable-next-line no-control-regex
+      .replace(/[\\/:*?"<>|\x00-\x1f]/g, '')
+      .trim()
+      .slice(0, 24)
+      .trim()
+  );
+}
+
+/** the example values with $resolution as the form labels it */
+export function withResolutionLabel(eg: Record<string, string>, form: Form) {
+  const key = resolutionKey(eg.resolution);
+  const label = key ? cleanLabel(form[resLabelField(key)]) : '';
+  return label ? { ...eg, resolution: label } : eg;
+}
+
+function labelsFrom(o: Org): Form {
+  const raw = (
+    o.resolution_labels && typeof o.resolution_labels === 'object' ? o.resolution_labels : {}
+  ) as Record<string, unknown>;
+  const out: Form = {};
+  for (const k of RESOLUTION_KEYS) out[resLabelField(k)] = text(raw[k]);
+  return out;
+}
+
 // ── the subtitle chain ──
 
 export const SUBCHAIN_NETWORK_IDS = ['opensubtitles', 'subdl', 'subsource', 'embedded'];
@@ -332,6 +385,7 @@ export function fillForm(o: Org): Form {
     youtube_follow_count: or(o.youtube_follow_count, 5),
     youtube_sponsorblock: text(o.youtube_sponsorblock, 'off'),
     youtube_embed_subs: !!o.youtube_embed_subs,
+    ...labelsFrom(o),
   };
 }
 
@@ -443,11 +497,15 @@ export function orgBody(f: Form, order: string[], echo: Echo) {
     youtube_follow_count: s('youtube_follow_count'),
     youtube_sponsorblock: s('youtube_sponsorblock'),
     youtube_embed_subs: b('youtube_embed_subs'),
+    resolution_labels: Object.fromEntries(
+      RESOLUTION_KEYS.map((k) => [k, cleanLabel(f[resLabelField(k)])]).filter(([, v]) => v),
+    ),
   };
 }
 
 /** what Reset to Defaults posts: the backend fills the Radarr/Sonarr layout */
 export const RESET_BODY = {
+  resolution_labels: {},
   movie_template: '',
   episode_template: '',
   anime_episode_template: '',
@@ -627,7 +685,7 @@ function createVideoOrganization() {
           whisper: d,
           whisperError: dl.state === 'error' && dl.error ? `Download failed: ${dl.error}` : '',
         });
-        if (dl.state === 'downloading') {
+        if (dl.state === 'downloading' || d.gpu_pack?.state === 'installing') {
           if (!poll) poll = setInterval(() => void loadWhisper(), 2000);
         } else stopPoll();
       }
@@ -742,6 +800,18 @@ function createVideoOrganization() {
         'DELETE',
       );
       if (!r.ok) set({ whisperError: `Could not remove ${model}: ${r.error || r.status}` });
+      await loadWhisper();
+    },
+    /** the GPU pack: downloads the NVIDIA libraries beside the models */
+    installGpuPack: async () => {
+      set({ whisperError: '' });
+      const r = await post(`${WHISPER_URL}/gpu-pack`);
+      if (!r.ok) set({ whisperError: `Could not add GPU support: ${r.error || r.status}` });
+      await loadWhisper();
+    },
+    removeGpuPack: async () => {
+      const r = await post(`${WHISPER_URL}/gpu-pack`, undefined, 'DELETE');
+      if (!r.ok) set({ whisperError: `Could not remove GPU support: ${r.error || r.status}` });
       await loadWhisper();
     },
     /** the 30 second quick test: how fast this server runs the model */

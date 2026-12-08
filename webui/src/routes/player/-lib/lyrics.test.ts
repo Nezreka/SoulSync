@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { activeLine, parseLrc, stanzas } from './lyrics';
+import { activeLine, hasSubLines, parseLrc, stanzas } from './lyrics';
 
 describe('lyrics', () => {
   it('reads stamped lines, one per stamp, in order; tags are not lyrics', () => {
@@ -24,5 +24,39 @@ describe('lyrics', () => {
 
   it('splits plain lyrics into stanzas', () => {
     expect(stanzas('one\ntwo\n\nthree\r\n\r\nfour')).toEqual([['one', 'two'], ['three'], ['four']]);
+  });
+});
+
+describe('bilingual lines', () => {
+  it('lines on the same stamp are one line, the rest under it', () => {
+    const lines = parseLrc(
+      [
+        '[00:10.00]君の名前',
+        '[00:10.00]your name',
+        '[00:12.50]また明日',
+        '[00:12.50]see you tomorrow',
+      ].join('\n'),
+    );
+    expect(lines).toEqual([
+      { time: 10, text: '君の名前', sub: ['your name'] },
+      { time: 12.5, text: 'また明日', sub: ['see you tomorrow'] },
+    ]);
+    expect(hasSubLines(lines)).toBe(true);
+  });
+
+  it('keeps a chorus on several stamps as separate lines, and plain files untouched', () => {
+    const lines = parseLrc('[00:01.00][00:30.00]la la\n[00:05.00]verse');
+    expect(lines.map((l) => [l.time, l.text, l.sub])).toEqual([
+      [1, 'la la', undefined],
+      [5, 'verse', undefined],
+      [30, 'la la', undefined],
+    ]);
+    expect(hasSubLines(lines)).toBe(false);
+  });
+
+  it('a blank on the same stamp adds nothing, and a repeat is not its own translation', () => {
+    expect(parseLrc('[00:02.00]\n[00:02.00]hello\n[00:02.00]hello')).toEqual([
+      { time: 2, text: 'hello' },
+    ]);
   });
 });

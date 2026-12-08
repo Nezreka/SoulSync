@@ -385,6 +385,8 @@ def test_apply_quality_profile_to_settings_pushes_into_config_manager(db, monkey
         "acoustid.require_verified": True,
         "lossy_copy.downsample_hires": True,
         "post_processing.audio_completeness_check": True,
+        # #2444: the profile's lossless check rides along
+        "post_processing.lossless_check": True,
         "import.replace_lower_quality": True,
         "lossy_copy.enabled": True,
         "lossy_copy.codec": "opus",

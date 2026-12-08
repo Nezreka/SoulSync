@@ -188,7 +188,8 @@ def detect(*, interfaces: Optional[Dict[str, List[str]]] = None,
 
 
 def cached(*, fresh: bool = False, now: Optional[float] = None,
-           detector: Optional[Callable[[], Dict[str, Any]]] = None) -> Dict[str, Any]:
+           detector: Optional[Callable[[], Dict[str, Any]]] = None,
+           background: bool = False) -> Dict[str, Any]:
     """detect(), kept a few minutes. inside pytest nothing is looked at
     unless a test hands in its own detector (tests must not see the dev
     machine's tailscale)."""
@@ -202,6 +203,12 @@ def cached(*, fresh: bool = False, now: Optional[float] = None,
         if os.environ.get("PYTEST_CURRENT_TEST"):
             return hit[1] if hit else detect(interfaces={}, use_cli=False)
         detector = detect
+    if not fresh and background:
+        # a page is waiting: the last answer now (or the interfaces alone,
+        # no cli, the first time), and the cli asked on a thread. running
+        # `tailscale status` here held Settings > Devices up to 3 s
+        _refresh_soon(detector)
+        return hit[1] if hit else detect(interfaces=None, use_cli=False)
     try:
         found = detector()
     except Exception:  # noqa: BLE001 - a nicety, never an error
@@ -212,16 +219,40 @@ def cached(*, fresh: bool = False, now: Optional[float] = None,
     return found
 
 
+_refreshing = threading.Event()
+
+
+def _refresh_soon(detector: Callable[[], Dict[str, Any]]) -> None:
+    """one detection on a thread, never two at once"""
+    global _cache
+    if _refreshing.is_set():
+        return
+    _refreshing.set()
+
+    def run() -> None:
+        global _cache
+        try:
+            found = detector()
+        except Exception:  # noqa: BLE001 - a nicety, never an error
+            log.debug("tailnet detection failed", exc_info=True)
+            found = detect(interfaces={}, use_cli=False)
+        finally:
+            _refreshing.clear()
+        with _lock:
+            _cache = (time.time(), found)
+    threading.Thread(target=run, name="tailnet-refresh", daemon=True).start()
+
+
 def hint_ips() -> List[str]:
     """this server's tailnet addresses for the app to try, v4 first."""
-    return list(cached().get("ips") or [])
+    return list(cached(background=True).get("ips") or [])
 
 
 def urls(port: int, found: Optional[Dict[str, Any]] = None) -> List[str]:
     """http addresses on the tailnet for a browser or a music app: the
     MagicDNS name first, then the 100.x one. the tailnet is encrypted end to
     end by tailscale, so plain http is fine here."""
-    found = cached() if found is None else found
+    found = cached(background=True) if found is None else found
     out: List[str] = []
     if found.get("dns_name"):
         out.append(f"http://{found['dns_name']}:{port}")

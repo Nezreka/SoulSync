@@ -87,8 +87,6 @@ def test_every_guarded_job_is_wired(module):
 def test_track_number_repair_leaves_an_album_with_one_hand_tagged_file_alone(tmp_path, monkeypatch):
     """3.6.1 skipped the whole album folder: renumbering the other files of a
     release the user typed against the service's tracklist splits it"""
-    # this test is about what an inspected album does; the anomaly gate has its own tests
-    monkeypatch.setattr("core.repair_jobs.track_number_repair._album_has_number_anomaly", lambda *_a, **_k: True)
     from core.repair_jobs.base import JobContext
     db = _db(tmp_path)
     db.record_manual_metadata_file(LIVE)
@@ -100,8 +98,8 @@ def test_track_number_repair_leaves_an_album_with_one_hand_tagged_file_alone(tmp
     ]
     monkeypatch.setattr(track_number_repair, 'active_file_subjects', lambda *_a, **_k: subjects)
     asked = []
-    monkeypatch.setattr('core.library2.completeness.resolve_tracklist',
-                        lambda _cfg, _conn, album_id: asked.append(album_id))
+    monkeypatch.setattr(track_number_repair, 'album_plans',
+                        lambda _conn, album_id, *_a, **_k: asked.append(album_id) or [])
     ctx = JobContext(db=db, transfer_folder=str(tmp_path), config_manager=None)
 
     track_number_repair.TrackNumberRepairJob().scan(ctx)

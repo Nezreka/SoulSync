@@ -25,7 +25,7 @@ import { FindingsSurface } from './findings-surface';
 import { triageBuckets } from './operations-studio';
 import { ToolsPage } from './tools-page';
 import { VideoFindingDetail } from './video-finding-detail';
-import { videoScanProgressText } from './video-tool-cards';
+import { HeldRemovals, videoScanProgressText } from './video-tool-cards';
 
 const fetchMock = vi.fn();
 const toastSpy = vi.fn();
@@ -269,6 +269,43 @@ describe('the video tools tab', () => {
       videoScanProgressText({ state: 'done', media_type: 'all', movies: 3, shows: 2 }),
     ).toEqual({ phase: 'Complete', details: '3 movies, 2 shows', percent: 100 });
     expect(videoScanProgressText({ state: 'error', error: 'plex down' }).details).toBe('plex down');
+    // #2488: what a scan kept for review is said
+    expect(
+      videoScanProgressText({ state: 'done', media_type: 'movie', movies: 3, kept: 246 }).details,
+    ).toBe('3 movies, 246 kept for you to review');
+  });
+
+  it('#2488: a held removal is shown, confirmed, and only then removed', async () => {
+    const hold = {
+      key: 'movies:plex',
+      table: 'movies',
+      server_source: 'plex',
+      count: 246,
+      existing: 249,
+      reason: "246 of 249 movies weren't in the server's answer",
+      at: '2026-12-07T10:00:00+00:00',
+      titles: [{ title: 'Alien', year: 1979 }],
+    };
+    routes({
+      '/api/video/scan/held/confirm': { success: true, removed: 246 },
+      '/api/video/scan/held': { success: true, held: [hold] },
+    });
+    render(<HeldRemovals refreshToken={0} />);
+    expect(
+      await screen.findByText(/246 movies weren't in Plex's answer and were kept/),
+    ).toBeTruthy();
+    confirmSpy.mockResolvedValueOnce(false);
+    fireEvent.click(screen.getByText('Review and remove'));
+    await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/held/confirm'))).toBe(false);
+    expect(confirmSpy.mock.calls[0][0].message).toContain('Alien (1979) and 245 more');
+    expect(confirmSpy.mock.calls[0][0].message).toContain('A deep scan held these back');
+    fireEvent.click(screen.getByText('Review and remove'));
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/held/confirm'))).toBe(
+        true,
+      ),
+    );
   });
 
   it('stages a restore only after the confirm', async () => {

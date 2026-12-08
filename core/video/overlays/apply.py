@@ -27,7 +27,9 @@ logger = get_logger("video.overlays.apply")
 
 def used_fields(definition: dict):
     """The data a template actually reads: the set of bound badge fields, and
-    whether any layer uses the title logo."""
+    whether any layer uses the title logo. a field a layer's ``when`` rule
+    tests counts too, and so does each field of a row layer: a show going from
+    Airing to Returning has to re-render its banner on the next run (#2493)"""
     fields, needs_logo = set(), False
     for layer in (definition or {}).get("layers") or []:
         if not isinstance(layer, dict):
@@ -35,6 +37,12 @@ def used_fields(definition: dict):
         b = layer.get("binding")
         if b and b.get("field"):
             fields.add(b["field"])
+        w = layer.get("when")
+        if isinstance(w, dict) and w.get("field"):
+            fields.add(w["field"])
+        for f in layer.get("fields") or []:
+            if isinstance(f, str) and f:
+                fields.add(f)
         if layer.get("type") == "image" and layer.get("logo"):
             needs_logo = True
     return fields, needs_logo
@@ -112,10 +120,14 @@ class OverlayApplier:
         except Exception:
             logger.warning("overlay push failed for %s %s", kind, item_id, exc_info=True)
         pushed = bool(new_key)
-        # Remember the new poster's key so the NEXT re-apply can delete it (only when we got one
-        # back — never null out a good key on a transient push failure).
-        self.db.record_overlay_apply(kind, item_id, tid, base_sha, vsig,
-                                     plex_poster_key=(new_key if pushed else delete_key))
+        if not pushed:
+            # nothing reached the server: no ledger row, so the title isn't marked
+            # as carrying an overlay and the next run tries again (a row written
+            # here matched the next run's signature and was skipped for good).
+            # the previous row and its poster key stay as they were
+            return {"ok": False, "pushed": False, "error": "push failed"}
+        # Remember the new poster's key so the NEXT re-apply can delete it.
+        self.db.record_overlay_apply(kind, item_id, tid, base_sha, vsig, plex_poster_key=new_key)
         return {"ok": True, "pushed": pushed, "bytes": len(rendered)}
 
     def remove_item(self, kind, item_id) -> dict:

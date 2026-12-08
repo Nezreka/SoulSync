@@ -754,8 +754,9 @@ def template_ids(db, dl, settings, *, tmdb_lookup=None):
             return out
         if kind == "movie":
             out["tvdb_id"] = None
-        tmpl = str((settings or {}).get("movie_template" if kind == "movie" else "episode_template")
-                   or "")
+        # every template it may be named by, a library's own included (#2466)
+        from core.video.organization import templates_in_use
+        tmpl = " ".join(templates_in_use(settings, kind))
         wanted = [k for k, toks in _ID_TOKENS.items()
                   if any(t in tmpl for t in toks) and not (kind == "movie" and k == "tvdb_id")]
         if any(t in tmpl for t in ("$year", "${year}")):
@@ -778,7 +779,10 @@ def naming_series_type(db, dl, settings):
     """the routing series type of the show a download belongs to, when it
     decides the name: only while an anime episode template is set, so a
     library without one asks nothing. None for a movie or an unknown show."""
-    if not str((settings or {}).get("anime_episode_template") or "").strip():
+    from core.video.organization import LIBRARY_NAMING_KEY
+    own_anime = any((lib.get("templates") or {}).get("anime_episode_template")
+                    for lib in (settings or {}).get(LIBRARY_NAMING_KEY) or [])
+    if not str((settings or {}).get("anime_episode_template") or "").strip() and not own_anime:
         return None
     dl = dl or {}
     if str(dl.get("kind") or "").lower() in ("movie", "youtube"):
@@ -803,7 +807,8 @@ def absolute_lookup(db, ids, settings, dl=None):
     it counts on the show row the file is named by (a library re-grab's own
     row, else episode_naming_show_id), the row mass rename and the naming
     check count on, so a show on two servers gets one number either way."""
-    tmpl = str((settings or {}).get("episode_template") or "")
+    from core.video.organization import templates_in_use
+    tmpl = " ".join(templates_in_use(settings, "episode"))
     tmdb_id = (ids or {}).get("tmdb_id")
     if not tmdb_id or ("$absolute" not in tmpl and "${absolute}" not in tmpl):
         return None
@@ -1604,8 +1609,6 @@ def _owned_show_dir(db, tmdb_id, season, ctx, settings, base_dirs, resolve):
         return None
     ctx = ctx if isinstance(ctx, dict) else {}
     base = {"series": ctx.get("title"), "year": ctx.get("year")}
-    sib_tail = organization.episode_folders_below_series(
-        settings, dict(base, season=sib.get("season_number")))
     resolved = resolve(sib["path"], base_dirs, size_bytes=sib.get("size_bytes"))
     if resolved:
         ep_dir = _os.path.dirname(resolved)
@@ -1623,7 +1626,11 @@ def _owned_show_dir(db, tmdb_id, season, ctx, settings, base_dirs, resolve):
         same_season = False
     if same_season:
         return ep_dir
-    new_tail = organization.episode_folders_below_series(settings, dict(base, season=season))
+    # the template of the library the show is in (#2466): its folder is
+    # inside that library's, so it finds it the way render_path does
+    sib_tail = organization.episode_folders_below_series(
+        settings, dict(base, season=sib.get("season_number")), ep_dir)
+    new_tail = organization.episode_folders_below_series(settings, dict(base, season=season), ep_dir)
     if sib_tail is None or new_tail is None:
         return None
     show_dir = ep_dir

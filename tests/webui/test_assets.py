@@ -44,8 +44,38 @@ def test_build_webui_vite_assets_renders_manifest_assets():
         static_url_builder=lambda filename: f"/assets/{filename}",
     )
 
-    assert html_head == '<link rel="stylesheet" href="/assets/dist/assets/main.css">'
+    assert html_head == (
+        '<link rel="modulepreload" href="/assets/dist/assets/main.js">\n'
+        '<link rel="stylesheet" href="/assets/dist/assets/main.css">'
+    )
     assert html_body == '<script type="module" src="/assets/dist/assets/main.js"></script>'
+
+
+def test_the_head_preloads_the_bundle_and_its_static_chunks_only():
+    # the module script is the last thing in <body>; the head asks for it
+    # (and what it imports) at once. lazy chunks stay lazy
+    manifest = {
+        "_runtime.js": {"file": "assets/runtime.js"},
+        "_shared.js": {"file": "assets/shared.js", "imports": ["_runtime.js"]},
+        "lazy.js": {"file": "assets/lazy.js", "isDynamicEntry": True, "imports": ["_runtime.js"]},
+        "src/app/main.tsx": {
+            "file": "assets/main.js",
+            "css": ["assets/main.css"],
+            "imports": ["_shared.js", "_runtime.js"],
+            "dynamicImports": ["lazy.js"],
+        },
+    }
+    html_head = build_webui_vite_assets(
+        "head",
+        manifest_loader=lambda: manifest,
+        static_url_builder=lambda filename: f"/static/{filename}",
+    )
+    assert html_head.splitlines() == [
+        '<link rel="modulepreload" href="/static/dist/assets/main.js">',
+        '<link rel="modulepreload" href="/static/dist/assets/shared.js">',
+        '<link rel="modulepreload" href="/static/dist/assets/runtime.js">',
+        '<link rel="stylesheet" href="/static/dist/assets/main.css">',
+    ]
 
 
 @pytest.mark.parametrize(

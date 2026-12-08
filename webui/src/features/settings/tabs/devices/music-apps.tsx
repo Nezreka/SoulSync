@@ -20,6 +20,7 @@ import {
   Card,
   CopyValue,
   FieldLine,
+  More,
   Note,
   Row,
   Select,
@@ -119,7 +120,12 @@ export function MusicAppsCard({ opened, onMade }: { opened: number; onMade: () =
                   options={info.profiles.map((p) => ({ value: String(p.id), label: p.name }))}
                 />
               </Row>
-              <Row label="Name" htmlFor="music-app-name" help="So you can tell it apart later.">
+              <Row
+                field
+                label="Name"
+                htmlFor="music-app-name"
+                help="So you can tell it apart later."
+              >
                 <TextField
                   id="music-app-name"
                   value={name}
@@ -148,7 +154,14 @@ export function MusicAppsCard({ opened, onMade }: { opened: number; onMade: () =
         ) : null}
         {made ? <ShownApp app={made} onDone={() => setMade(null)} /> : null}
       </div>
-      {info ? <Serving info={info} onSaved={() => void load()} /> : null}
+      {info ? (
+        <More
+          label="How music apps are served"
+          names="converting, media servers, Daily Mixes, on the fly"
+        >
+          <Serving info={info} onSaved={() => void load()} />
+        </More>
+      ) : null}
     </Card>
   );
 }

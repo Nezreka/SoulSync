@@ -18,6 +18,7 @@
 
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 
+import { nav } from '../nav';
 import {
   Btn,
   Card,
@@ -43,7 +44,15 @@ import {
   useBusyGate,
 } from './library-card';
 import { videoDownloads, useVideoDownloads, type DownloadsConfig } from './video-downloads';
-import { useVideoOrganization, videoOrganization } from './video-organization';
+import {
+  ANIME_EG,
+  EPISODE_EG,
+  MOVIE_EG,
+  renderTemplate,
+  useVideoOrganization,
+  videoOrganization,
+  withResolutionLabel,
+} from './video-organization';
 import { useVideoServer, videoServer } from './video-server';
 
 const str = (v: unknown) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
@@ -174,6 +183,12 @@ interface Library {
     markers?: boolean;
     markers_recaps?: boolean;
     markers_write?: boolean;
+    /** #2466: its own templates; one left out uses Settings > Naming's */
+    naming?: {
+      movie_template?: string;
+      episode_template?: string;
+      anime_episode_template?: string;
+    };
   };
 }
 interface Indexer {
@@ -266,6 +281,7 @@ function LibraryRow({
   // the folder is the one field drawn by the parts' PathField (its check
   // line): it keeps what is typed here, as the others keep theirs
   const [path, setPath] = useState(lib.path || '');
+  const [kind, setKind] = useState(lib.kind || 'movie');
   const [, setIndexersVersion] = useState(0);
   useEffect(() => {
     const l = () => setIndexersVersion((n) => n + 1);
@@ -327,6 +343,11 @@ function LibraryRow({
     }
     const pick = r.querySelector<HTMLSelectElement>('.video-library-kind-pick');
     if (pick) out.kind = pick.value;
+    out.naming = {
+      movie_template: val('.video-library-naming-movie'),
+      episode_template: val('.video-library-naming-episode'),
+      anime_episode_template: val('.video-library-naming-anime'),
+    };
     return out;
   }
 
@@ -344,6 +365,7 @@ function LibraryRow({
       }
       toast(done, 'success');
       reload(str(lib.id));
+      window.dispatchEvent(new CustomEvent('ss:video-libraries-changed'));
     } catch {
       toast('Could not save the library', 'error');
     }
@@ -396,6 +418,7 @@ function LibraryRow({
             className="video-library-kind-pick"
             aria-label="What the library holds"
             defaultValue="movie"
+            onChange={(event) => setKind(event.target.value)}
           >
             <option value="movie">Movies</option>
             <option value="show">TV</option>
@@ -436,6 +459,17 @@ function LibraryRow({
         </div>
       ) : null}
       <div className={s.libBody} id={bodyId} hidden={!open}>
+        {!isNew ? (
+          <div className={s.dlLibCrossLink}>
+            <span>
+              Download clients, save paths, and effective download summary are managed in{' '}
+              <strong>Downloads → Library Downloads</strong> (same underlying settings).
+            </span>
+            <Btn small kind="ghost" onClick={() => nav.go('downloads', 'libraries')}>
+              Open Library Downloads
+            </Btn>
+          </div>
+        ) : null}
         {builtin ? null : (
           <label className={s.libField}>
             <span>Folder</span>
@@ -656,6 +690,11 @@ function LibraryRow({
             </label>
           )}
         </div>
+        <LibraryNaming
+          id={`video-library-${lib.id || 'new'}-naming`}
+          kind={kind}
+          naming={options.naming || {}}
+        />
         <div className={`video-library-actions ${s.libActions}`}>
           <Btn kind="primary" small data-library-action="save" onClick={() => void act('save')}>
             {isNew ? 'Add' : 'Save'}
@@ -678,6 +717,100 @@ function LibraryRow({
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * #2466: the library's own naming templates. Empty uses the one in Settings >
+ * Naming (shown as the placeholder); the example under each is what a file
+ * in this library is named, by the same rule the server uses: an anime show
+ * takes the library's anime template, else Settings' anime one, else the
+ * library's episode template.
+ */
+export function LibraryNaming({
+  id,
+  kind,
+  naming,
+}: {
+  /** the fields' id prefix, unique per library card */
+  id: string;
+  kind: string;
+  naming: { movie_template?: string; episode_template?: string; anime_episode_template?: string };
+}) {
+  const { form, loads } = useVideoOrganization();
+  const [movie, setMovie] = useState(naming.movie_template || '');
+  const [episode, setEpisode] = useState(naming.episode_template || '');
+  const [anime, setAnime] = useState(naming.anime_episode_template || '');
+  const colons = String(form.colon_replacement || 'delete');
+  const global = (key: string) => String(form[key] || '');
+  const show = (tmpl: string, eg: Record<string, string>) =>
+    loads && tmpl ? renderTemplate(tmpl, withResolutionLabel(eg, form), colons) + '.mkv' : '';
+  const own = Boolean(kind === 'movie' ? movie : episode || anime);
+  const field = (
+    cls: string,
+    label: string,
+    value: string,
+    set: (v: string) => void,
+    placeholder: string,
+    example: string,
+  ) => (
+    <label className={s.libField}>
+      <span>{label}</span>
+      <LibInput
+        id={`${id}-${cls.replace('video-library-naming-', '')}`}
+        className={cls}
+        value={value}
+        onChange={(event) => set(event.target.value)}
+        placeholder="Uses the template in Settings, Naming"
+        title={placeholder ? `In Settings, Naming: ${placeholder}` : undefined}
+        aria-label={label}
+        maxLength={500}
+        spellCheck={false}
+      />
+      {example ? (
+        <small className={`video-library-naming-eg ${s.libNamingEg}`}>{example}</small>
+      ) : null}
+    </label>
+  );
+  return (
+    <details className={`video-library-naming ${s.libIndexers}`} open={own || undefined}>
+      <summary>Naming: {own ? 'its own' : 'the templates in Settings > Naming'}</summary>
+      <div className={s.libGrid}>
+        {kind === 'movie'
+          ? field(
+              'video-library-naming-movie',
+              'Movie template',
+              movie,
+              setMovie,
+              global('movie_template'),
+              show(movie || global('movie_template'), MOVIE_EG),
+            )
+          : [
+              field(
+                'video-library-naming-episode',
+                'Episode template',
+                episode,
+                setEpisode,
+                global('episode_template'),
+                show(episode || global('episode_template'), EPISODE_EG),
+              ),
+              field(
+                'video-library-naming-anime',
+                'Anime episode template',
+                anime,
+                setAnime,
+                global('anime_episode_template') || episode || global('episode_template'),
+                show(
+                  anime ||
+                    global('anime_episode_template') ||
+                    episode ||
+                    global('episode_template'),
+                  ANIME_EG,
+                ),
+              ),
+            ].map((el, i) => <span key={i}>{el}</span>)}
+      </div>
+    </details>
   );
 }
 

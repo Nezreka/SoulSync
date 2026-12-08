@@ -18,7 +18,7 @@
 }
 
 .eyebrow {
-  color: rgb(var(--accent-rgb));
+  color: var(--accent-ink);
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -50,7 +50,7 @@
   display: flex;
   gap: 2px;
   padding: 3px;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-pill);
 }
 
@@ -77,7 +77,7 @@
   padding: 8px 16px;
   border: 0;
   border-radius: var(--radius-pill);
-  background: var(--white-a08);
+  background: var(--elev-a08);
   color: var(--text-1);
   font: inherit;
   font-size: 13px;
@@ -87,7 +87,7 @@
 
 .btn:hover,
 .more:hover {
-  background: var(--white-a12);
+  background: var(--elev-a12);
 }
 
 .btnPrimary {
@@ -115,7 +115,7 @@
 
 .groupChip {
   padding: 5px 13px;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-pill);
   background: none;
   color: var(--text-2);
@@ -129,13 +129,13 @@
 }
 
 .groupChip:hover {
-  background: var(--white-a05);
+  background: var(--elev-a05);
 }
 
 .groupChip[aria-pressed='true'] {
   border-color: transparent;
   background: rgba(var(--accent-rgb), 0.16);
-  color: rgb(var(--accent-rgb));
+  color: var(--accent-ink);
 }
 
 .warning {
@@ -167,9 +167,9 @@
   position: relative;
   display: flex;
   overflow: hidden;
-  border: 1px solid var(--white-a06);
+  border: 1px solid var(--line-a06);
   border-radius: var(--radius-lg);
-  background: var(--white-a03);
+  background: var(--elev-a03);
   transition:
     background var(--dur-fast) ease,
     border-color var(--dur-fast) ease;
@@ -181,8 +181,8 @@
 
 .card:hover,
 .lead:hover {
-  border-color: var(--white-a10);
-  background: var(--white-a05);
+  border-color: var(--line-a10);
+  background: var(--elev-a05);
 }
 
 .lead {
@@ -201,7 +201,7 @@
   width: 100%;
   aspect-ratio: 16 / 9;
   object-fit: cover;
-  background: var(--white-a06);
+  background: var(--elev-a06);
 }
 
 .leadPicture {
@@ -217,7 +217,7 @@
   padding: 0 16px;
   background:
     radial-gradient(circle at 30% 20%, rgba(var(--accent-rgb), 0.18), transparent 60%),
-    var(--white-a04);
+    var(--elev-a04);
   color: var(--text-3);
   font-size: 15px;
   font-weight: 700;
@@ -268,12 +268,12 @@
 }
 
 .save:hover {
-  background: var(--white-a08);
+  background: var(--elev-a08);
   color: var(--text-1);
 }
 
 .save[aria-pressed='true'] {
-  color: rgb(var(--accent-rgb));
+  color: var(--accent-ink);
   cursor: default;
 }
 
@@ -341,7 +341,7 @@
 .chip {
   padding: 2px 10px;
   border-radius: var(--radius-pill);
-  background: var(--white-a08);
+  background: var(--elev-a08);
   color: var(--text-2);
   font-size: 11.5px;
   font-weight: 600;
@@ -351,11 +351,11 @@
 
 .chip[data-reason='watchlist'] {
   background: rgba(var(--accent-rgb), 0.16);
-  color: rgb(var(--accent-rgb));
+  color: var(--accent-ink);
 }
 
 a.chip:hover {
-  background: var(--white-a12);
+  background: var(--elev-a12);
   color: var(--text-1);
 }
 
@@ -410,7 +410,7 @@ a.chip:hover {
   gap: 10px;
   align-items: center;
   padding-bottom: 6px;
-  border-bottom: 1px solid var(--white-a06);
+  border-bottom: 1px solid var(--line-a06);
 }
 
 .groupName {
@@ -437,7 +437,7 @@ a.chip:hover {
 }
 
 .feedRow:hover {
-  background: var(--white-a03);
+  background: var(--elev-a03);
 }
 
 .dot {
@@ -457,7 +457,7 @@ a.chip:hover {
 }
 
 .dot[data-state='off'] {
-  background: var(--white-a12);
+  background: var(--elev-a12);
 }
 
 .feedText {
@@ -516,7 +516,7 @@ a.chip:hover {
   flex-direction: column;
   gap: 10px;
   padding-top: 14px;
-  border-top: 1px solid var(--white-a06);
+  border-top: 1px solid var(--line-a06);
 }
 
 .addRow {
@@ -528,9 +528,9 @@ a.chip:hover {
 .input {
   min-width: 0;
   padding: 7px 12px;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-control);
-  background: var(--white-a05);
+  background: var(--elev-a05);
   color: var(--text-1);
   font: inherit;
   font-size: 13px;

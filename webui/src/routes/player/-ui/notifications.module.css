@@ -12,14 +12,14 @@
   padding: 0;
   border: 1px solid var(--pl-line);
   border-radius: var(--radius-pill);
-  background: var(--white-a05);
+  background: var(--elev-a05);
   color: var(--pl-text);
   cursor: pointer;
 }
 
 .bellButton:hover,
 .bellButton[aria-expanded='true'] {
-  background: var(--white-a10);
+  background: var(--elev-a10);
 }
 
 .bellButton svg {
@@ -57,7 +57,7 @@
   border: 1px solid var(--pl-line);
   border-radius: var(--radius-sheet);
   background: var(--pl-panel-solid);
-  box-shadow: 0 calc(var(--u) * 1.2) calc(var(--u) * 3) var(--black-a60);
+  box-shadow: 0 calc(var(--u) * 1.2) calc(var(--u) * 3) var(--shadow-a60);
   animation: panelIn var(--dur-fast) var(--pl-ease);
   transform-origin: top right;
 }
@@ -94,7 +94,7 @@
   border: none;
   border-radius: var(--radius-lg);
   background: none;
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
   font: inherit;
   font-size: calc(var(--u) * 0.8);
   font-weight: 600;
@@ -102,7 +102,7 @@
 }
 
 .link:hover {
-  background: var(--white-a05);
+  background: var(--elev-a05);
 }
 
 .list {
@@ -123,7 +123,7 @@
 }
 
 .row:hover {
-  background: var(--white-a05);
+  background: var(--elev-a05);
 }
 
 .open {
@@ -150,7 +150,7 @@
   height: calc(var(--u) * 4.2);
   overflow: hidden;
   border-radius: var(--radius-sm);
-  background: var(--white-a05);
+  background: var(--elev-a05);
   color: var(--pl-text-3);
 }
 
@@ -236,7 +236,7 @@
 }
 
 .dismiss:hover {
-  background: var(--white-a10);
+  background: var(--elev-a10);
   color: var(--pl-text);
 }
 
@@ -261,7 +261,7 @@
 }
 
 .foot:hover {
-  background: var(--white-a05);
+  background: var(--elev-a05);
   color: var(--pl-text);
 }
 

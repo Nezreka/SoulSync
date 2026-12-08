@@ -558,7 +558,37 @@ const MARKETS: Array<[string, string]> = [
   ['jp', 'Japan (audible.co.jp)'],
 ];
 
-export function AudiobookDownloadOptions({ store }: { store: SettingsStore }) {
+/** Audible marketplace storefront: shown on Downloads > Sources (Audiobooks) */
+export function AudiobookMarketplaceCard({ store }: { store: SettingsStore }) {
+  const settings = useSettings(store);
+  const ab = (settings.audiobooks || {}) as Section;
+  return (
+    <Card
+      title="Audible marketplace"
+      hint="Storefront queried for audiobook catalogues, author scans and follows"
+      id="audiobook-marketplace-card"
+    >
+      <Row
+        field
+        label="Audible marketplace"
+        htmlFor="audiobook-marketplace"
+        help="The Audible store the catalogue pages, author scans and follow checks ask."
+        more="Some titles are only in one country's store, so the store you buy from finds books the US store never lists. Default: us"
+      >
+        <Select
+          id="audiobook-marketplace"
+          value={text(ab.marketplace) || 'us'}
+          onChange={(event) => store.set('audiobooks', 'marketplace', event.target.value)}
+          options={MARKETS.map(([value, label]) => ({ value, label }))}
+        />
+      </Row>
+    </Card>
+  );
+}
+
+/** Audiobook downloader category & Prowlarr Newznab search categories: shown on
+ *  Downloads > Library Downloads so every library's categories live in one place (#2415) */
+export function AudiobookCategoryFields({ store }: { store: SettingsStore }) {
   const settings = useSettings(store);
   const loads = useLoads(store);
   const ab = (settings.audiobooks || {}) as Section;
@@ -585,6 +615,43 @@ export function AudiobookDownloadOptions({ store }: { store: SettingsStore }) {
       ),
   );
   return (
+    <>
+      <Row
+        field
+        label="Audiobook downloader category"
+        htmlFor="audiobook-torrent-category"
+        help="The default category audiobook torrents and NZBs get in your download client."
+        more="Keep it different from your music category so a finished book is never picked up by anything watching for music. Default: audiobooks"
+      >
+        <TextField
+          id="audiobook-torrent-category"
+          placeholder="audiobooks"
+          value={loads ? category.value : ''}
+          onChange={(event) => category.onChange(event.target.value)}
+        />
+      </Row>
+      <Row
+        field
+        label="Audiobook Prowlarr categories"
+        htmlFor="audiobook-prowlarr-categories"
+        help="Newznab search category IDs queried for audiobooks, separated by commas."
+        more="3030 is the standard audiobook category and is kept out of music searches on purpose, so asking for it here costs music nothing. Change it only if your indexer uses another ID."
+      >
+        <TextField
+          id="audiobook-prowlarr-categories"
+          placeholder="3030"
+          value={loads ? prowlarr.value : ''}
+          onChange={(event) => prowlarr.onChange(event.target.value)}
+        />
+      </Row>
+    </>
+  );
+}
+
+export function AudiobookDownloadOptions({ store }: { store: SettingsStore }) {
+  const settings = useSettings(store);
+  const ab = (settings.audiobooks || {}) as Section;
+  return (
     <Card
       title="Audiobook download options"
       hint="Books use the same torrent, usenet and Soulseek clients as music; only these differ"
@@ -604,34 +671,7 @@ export function AudiobookDownloadOptions({ store }: { store: SettingsStore }) {
           options={MARKETS.map(([value, label]) => ({ value, label }))}
         />
       </Row>
-      <Row
-        field
-        label="Audiobook downloader category"
-        htmlFor="audiobook-torrent-category"
-        help="The category audiobook torrents and NZBs get in your download client."
-        more="Keep it different from your music category so a finished book is never picked up by anything watching for music. Default: audiobooks"
-      >
-        <TextField
-          id="audiobook-torrent-category"
-          placeholder="audiobooks"
-          value={loads ? category.value : ''}
-          onChange={(event) => category.onChange(event.target.value)}
-        />
-      </Row>
-      <Row
-        field
-        label="Audiobook Prowlarr categories"
-        htmlFor="audiobook-prowlarr-categories"
-        help="Newznab category IDs searched for audiobooks, separated by commas."
-        more="3030 is the standard audiobook category and is kept out of music searches on purpose, so asking for it here costs music nothing. Change it only if your indexer uses another ID."
-      >
-        <TextField
-          id="audiobook-prowlarr-categories"
-          placeholder="3030"
-          value={loads ? prowlarr.value : ''}
-          onChange={(event) => prowlarr.onChange(event.target.value)}
-        />
-      </Row>
+      <AudiobookCategoryFields store={store} />
     </Card>
   );
 }

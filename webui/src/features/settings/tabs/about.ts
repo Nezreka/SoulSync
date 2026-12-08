@@ -15,7 +15,11 @@ export const ABOUT: Record<string, string> = {
   'connections/notifications': 'Where SoulSync sends a message when something happens.',
 
   'downloads/sources': 'Connect each one, tune its settings, and test them all.',
-  'downloads/behaviour': 'How downloads run, retry and reach your library.',
+  'downloads/clients': 'Set up torrent and usenet clients once, then share them.',
+  'downloads/indexers': 'Connect your indexer hub, pick trackers by name, and pace searches.',
+  'downloads/libraries':
+    'See every library setup and override clients, indexers, categories and paths.',
+  'downloads/policies': 'Rules for retries, stalls, seeding goals and cleanup after import.',
   'downloads/filtering': 'Explicit versions, size limits, a preferred version and genres.',
 
   'quality/music': 'Which music formats SoulSync takes, and when it upgrades.',

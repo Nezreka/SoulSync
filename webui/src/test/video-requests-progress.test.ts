@@ -22,6 +22,7 @@ type Helpers = {
   progressPct: (r: Row) => number | null;
   bucketOf: (r: Row) => string;
   canSearchAgain: (r: Row) => boolean;
+  searchLine: (r: Row, now?: number) => string;
   qualityName: (profiles: { id: number; name: string }[], id: unknown) => string;
   cardStates: (rows: Row[]) => Record<string, string>;
   quotaSpent: (q: unknown) => boolean;
@@ -32,6 +33,11 @@ function helpers(): Helpers {
     'progressOf',
     'bucketOf',
     'requestStatus',
+    'stageWord',
+    'searchLine',
+    'parseServerTime',
+    'relativeTime',
+    'untilTime',
     'progressPct',
     'canSearchAgain',
     'qualityName',
@@ -108,6 +114,70 @@ describe('the status words', () => {
   });
 });
 
+describe('#2467: what an approved request is doing', () => {
+  const h = helpers();
+  const onWay = (search: Row): Row => ({
+    ...approved('movie', 'on_the_way', { wanted: 1, total: 1 }),
+    search,
+  });
+  const now = Date.parse('2026-12-07T12:00:00Z');
+
+  it('names the stage instead of a bare on the way', () => {
+    expect(h.requestStatus(onWay({ stage: 'downloading' })).text).toBe('Downloading');
+    expect(h.requestStatus(onWay({ stage: 'importing' })).text).toBe('Importing');
+    expect(h.requestStatus(onWay({ stage: 'not_released' })).text).toBe('Not out yet');
+    expect(h.requestStatus(onWay({ stage: 'waiting' })).text).toBe('Waiting for its first search');
+    expect(h.requestStatus(onWay({ stage: 'refused' }))).toEqual({
+      text: 'Still looking',
+      tone: 'onway',
+    });
+  });
+
+  it('says how often it was searched, when, and why the best find was turned down', () => {
+    expect(
+      h.searchLine(
+        onWay({ stage: 'not_found', searches: 3, last_search_at: '2026-12-07 10:00:00' }),
+        now,
+      ),
+    ).toBe('Searched 3 times, nothing found yet · last 2 hours ago');
+    expect(
+      h.searchLine(
+        onWay({
+          stage: 'refused',
+          searches: 1,
+          last_search_at: '2026-12-07 11:30:00',
+          refusal: '2160p WEB, over the size limit',
+        }),
+        now,
+      ),
+    ).toBe('Searched once · last 30 min ago · turned down: 2160p WEB, over the size limit');
+    expect(h.searchLine(onWay({ stage: 'not_released' }))).toBe(
+      'It gets searched for once it’s released',
+    );
+    expect(h.searchLine(onWay({ stage: 'downloading', searches: 2 }))).toBe('');
+    expect(h.searchLine(approved('movie', 'on_the_way', {}))).toBe('');
+  });
+
+  it('says when the next search is, while the wishlist automation is on', () => {
+    expect(
+      h.searchLine(
+        onWay({
+          stage: 'not_found',
+          searches: 5,
+          last_search_at: '2026-12-07 10:00:00',
+          next_search_at: '2026-12-07 15:00:00',
+        }),
+        now,
+      ),
+    ).toBe('Searched 5 times, nothing found yet · last 2 hours ago · next search in 3 hours');
+    expect(
+      h.searchLine(onWay({ stage: 'waiting', next_search_at: '2026-12-07 12:20:00' }), now),
+    ).toBe('First search in 20 min');
+    // the automation off: no promise of a search
+    expect(h.searchLine(onWay({ stage: 'waiting' }), now)).toBe('');
+  });
+});
+
 describe('the progress bar', () => {
   const h = helpers();
 
@@ -138,10 +208,24 @@ describe('search again', () => {
     expect(h.canSearchAgain(approved('show', 'partial', { owned: 2, wanted: 3 }))).toBe(false);
     expect(h.canSearchAgain(approved('show', 'on_the_way', { wanted: 3 }))).toBe(false);
     expect(h.canSearchAgain({ status: 'pending' })).toBe(false);
+    // #2467: on the way and still looking (or not searched yet): Search now
+    const looking = {
+      ...approved('movie', 'on_the_way', { wanted: 1 }),
+      search: { stage: 'refused' },
+    };
+    expect(h.canSearchAgain(looking)).toBe(true);
+    const busy = {
+      ...approved('movie', 'on_the_way', { wanted: 1 }),
+      search: { stage: 'downloading' },
+    };
+    expect(h.canSearchAgain(busy)).toBe(false);
   });
 
-  it('reuses the wishlist retry endpoint', () => {
-    expect(extractFunction('searchAgain', JS)).toContain('/api/video/wishlist/retry');
+  it('searches through the request, so the requesters rows are the ones searched', () => {
+    // #2467: the wishlist retry searched the admin's own (empty) wishlist
+    const fn = extractFunction('searchAgain', JS);
+    expect(fn).toContain("'/api/video/requests/' + g.lead.id + '/search'");
+    expect(fn).not.toContain('/api/video/wishlist/retry');
   });
 });
 
@@ -441,5 +525,58 @@ describe('the request flow', () => {
     await flush();
     await flush();
     expect(document.querySelector('.vsr-ribbon')!.textContent).toBe('Preview');
+  });
+});
+
+describe('#2467: the ways in from a request on its way', () => {
+  const JS2 = readFileSync(resolve(process.cwd(), 'static/video/video-requests.js'), 'utf8');
+  const shortcuts = new Function(`${extractFunction('shortcuts', JS2)};return shortcuts;`)() as (
+    g: unknown,
+    viewer: { decides: boolean; mine: boolean },
+  ) => Array<{ id: string; href?: string }>;
+  const group = (
+    kind: string,
+    search: Record<string, unknown>,
+    extra: Record<string, unknown> = {},
+  ) => ({
+    kind,
+    title: kind === 'episode' ? 'Severance S02E03' : 'The Matrix',
+    held: false,
+    lead: { status: 'approved', state: 'on_the_way', search },
+    ...extra,
+  });
+  const ids = (list: Array<{ id: string }>) => list.map((c) => c.id);
+
+  it('offers the release picker to whoever answers requests, for a movie or an episode', () => {
+    expect(
+      ids(shortcuts(group('movie', { stage: 'not_found' }), { decides: true, mine: false })),
+    ).toEqual(['manual']);
+    expect(
+      ids(shortcuts(group('show', { stage: 'not_found' }), { decides: true, mine: false })),
+    ).toEqual([]);
+    expect(
+      ids(
+        shortcuts(group('movie', { stage: 'not_found' }, { held: true }), {
+          decides: true,
+          mine: false,
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it('links the asker to their own wishlist row, and downloads while it downloads', () => {
+    const got = shortcuts(group('episode', { stage: 'downloading' }), {
+      decides: false,
+      mine: true,
+    });
+    expect(got).toEqual([
+      { id: 'wishlist', label: 'Wishlist', href: '/wishlist?media=tv&q=Severance' },
+      { id: 'downloads', label: 'Downloads', href: '/active-downloads?media=video' },
+    ]);
+  });
+
+  it('says nothing once it has arrived', () => {
+    const done = { ...group('movie', {}), lead: { status: 'approved', state: 'available' } };
+    expect(shortcuts(done, { decides: true, mine: true })).toEqual([]);
   });
 });

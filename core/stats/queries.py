@@ -177,7 +177,11 @@ def get_year_in_listening(database, image_url_fixer: ImageUrlFixer,
         cursor.execute("SELECT value FROM metadata WHERE key = ?", (owner_key('stats_cache_year', owner),))
         row = cursor.fetchone()
         if row and row[0]:
-            data = json.loads(row[0])
+            cached_payload = json.loads(row[0])
+            # Rebuild once if a pre-upgrade cached payload lacks the enriched
+            # sprint/decade/clock fields so users never wait 30 min on upgrade.
+            if not cached_payload.get('has_data') or 'artist_sprint' in cached_payload:
+                data = cached_payload
     except Exception as e:
         logger.debug("year cache read failed, computing live: %s", e)
     finally:
@@ -868,10 +872,8 @@ def _library_artist_picture(cursor, name) -> Optional[str]:
     if not name:
         return None
     try:
-        cursor.execute(
-            "SELECT id FROM lib2_artists WHERE name = ? COLLATE NOCASE "
-            "AND COALESCE(image_url, '') <> '' LIMIT 1", (str(name),))
-        row = cursor.fetchone()
+        from core.library2.artist_lookup import artist_ids_named
+        row = artist_ids_named(cursor, name, where="COALESCE(image_url, '') <> ''")[:1] or None
     except Exception:  # noqa: BLE001 - no catalogue yet
         return None
     return f"/api/library/v2/artwork/artist/{int(row[0])}" if row else None

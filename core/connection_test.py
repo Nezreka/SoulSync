@@ -380,7 +380,8 @@ def run_service_test(service, test_config):
             from core.playlists.cover_art import check_key
             return check_key(config_manager.get('pollinations.api_key', ''))
         elif service == "usenet_client":
-            client_type = (config_manager.get('usenet_client.type', '') or '').strip().lower()
+            from core.usenet_clients import default_client_type as _usenet_default_type
+            client_type = _usenet_default_type()
             url = config_manager.get('usenet_client.url', '')
             if not url:
                 return False, "Usenet client URL is required."
@@ -411,7 +412,8 @@ def run_service_test(service, test_config):
             except Exception as e:
                 return False, f"Usenet client connection error: {str(e)}"
         elif service == "torrent_client":
-            client_type = (config_manager.get('torrent_client.type', '') or '').strip().lower()
+            from core.torrent_clients import default_client_type as _torrent_default_type
+            client_type = _torrent_default_type()
             url = config_manager.get('torrent_client.url', '')
             if not url:
                 return False, "Torrent client URL is required."

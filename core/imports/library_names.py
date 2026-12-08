@@ -47,6 +47,7 @@ import threading
 import time
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from core.text.normalize import artist_name_key
 from utils.logging_config import get_logger
 
 logger = get_logger("imports.library_names")
@@ -83,7 +84,8 @@ def clear_cache() -> None:
 
 
 def _fold(name: Any) -> str:
-    return re.sub(r"\s+", " ", str(name or "").strip()).casefold()
+    """the catalogue's artist name key (``lib2_artists.name_key``)"""
+    return artist_name_key(str(name or ""))
 
 
 def provider_of(source: Any) -> str:
@@ -182,8 +184,8 @@ def _going_by(conn, name: str) -> List[int]:
     """every library artist called ``name``, by its scanned name (what the
     importer matches on) or the name pinned on its page."""
     key = _fold(name)
-    found = {int(r[0]) for r in conn.execute(
-        "SELECT id FROM lib2_artists WHERE LOWER(name) = LOWER(?)", (name,))}
+    from core.library2.artist_lookup import artist_ids_named
+    found = set(artist_ids_named(conn, name))
     found = {i for i, n in _baseline_names(conn, found).items() if _fold(n) == key}
     try:
         pinned = {int(r[0]) for r in conn.execute(

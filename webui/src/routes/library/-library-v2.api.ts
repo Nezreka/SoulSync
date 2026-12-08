@@ -587,6 +587,84 @@ export async function applyLibraryV2AlbumVersion(
   );
 }
 
+/** One tag an edition retag changes in one file. `after` empty: it comes out. */
+export interface LibraryV2EditionTagChange {
+  key: string;
+  label: string;
+  before: string;
+  after: string;
+}
+
+export interface LibraryV2EditionRetagFile {
+  file_id: number;
+  track_id: number;
+  name: string;
+  title: string;
+  /** recording | isrc | position | title: why this file is that track */
+  matched_by: string;
+  target: { title: string; track_number: number | null; disc_number: number };
+  changes: LibraryV2EditionTagChange[];
+  /** sent back with the write: a file that changed since is left alone */
+  token: string;
+}
+
+/** What writing a release into the album's files changes, file by file. */
+export interface LibraryV2EditionRetagPlan {
+  album_id: number;
+  source: string;
+  release_id: string;
+  release_title: string;
+  release_date: string;
+  track_count: number;
+  disc_count: number;
+  release_token: string;
+  files: LibraryV2EditionRetagFile[];
+  skipped: { file_id: number; track_id: number; name: string; reason: string; why: string }[];
+  unmatched: { track_id: number; title: string; files: string[]; reason: string | null }[];
+  unchanged: number;
+  matched: number;
+  owned: number;
+  hand_tagged: boolean;
+  tags_locked: boolean;
+  notes: string[];
+}
+
+/** The tag changes for a version (not pinned yet), or the pinned one. */
+export async function previewLibraryV2EditionRetag(
+  albumId: number,
+  version?: { source: string; id: string },
+): Promise<LibraryV2EditionRetagPlan> {
+  return lib2Json<Ok & LibraryV2EditionRetagPlan>(
+    apiClient.post(`library/v2/albums/${albumId}/edition-retag/preview`, {
+      json: version ? { source: version.source, release_id: version.id } : {},
+      timeout: 120_000,
+    }),
+    'Could not read your files for that version',
+  );
+}
+
+/** Starts the write in the background; answers the job id to poll. */
+export async function startLibraryV2EditionRetag(
+  albumId: number,
+  plan: Pick<LibraryV2EditionRetagPlan, 'release_token' | 'files'>,
+): Promise<string> {
+  const payload = await lib2Json<Ok & { job_id: string }>(
+    apiClient.post(`library/v2/albums/${albumId}/edition-retag`, {
+      json: { release_token: plan.release_token, tokens: plan.files.map((f) => f.token) },
+    }),
+    'Could not start the retag',
+  );
+  return payload.job_id;
+}
+
+/** Undo a whole edition retag run, the way Tools > Filled tags does. */
+export async function undoLibraryV2EditionRetag(batchId: string): Promise<void> {
+  await lib2Json(
+    apiClient.post('repair/tag-fills/undo-run', { json: { run: batchId } }),
+    'Could not undo the retag',
+  );
+}
+
 /** Clear a wrong provider identity, optionally with the linked Watchlist row
  * in the same transaction. */
 export async function clearLibraryV2EntityMatch(input: {
@@ -1957,6 +2035,37 @@ export async function fetchLibraryV2TrackLyrics(trackId: number): Promise<void> 
     apiClient.post(`library/v2/tracks/${trackId}/fetch-lyrics`, { json: {} }),
     'Lyrics fetch failed',
   );
+}
+
+export interface LibraryV2GenerateLyricsResult {
+  synced?: string;
+  lrc_path?: string;
+  embedded?: boolean;
+  already_exists?: boolean;
+  source?: string;
+  model?: string;
+}
+
+/** Generate synced .lrc lyrics locally with faster-whisper and embed them (#2427). */
+export async function generateLibraryV2TrackLyrics(
+  trackId: number,
+  options: { overwrite?: boolean; model?: string; language?: string } = {},
+): Promise<LibraryV2GenerateLyricsResult> {
+  const payload = await lib2Json<Ok & LibraryV2GenerateLyricsResult>(
+    apiClient.post(`library/v2/tracks/${trackId}/generate-lyrics`, {
+      json: options,
+      timeout: 300_000,
+    }),
+    'Whisper lyrics generation failed',
+  );
+  return {
+    synced: payload.synced,
+    lrc_path: payload.lrc_path,
+    embedded: payload.embedded,
+    already_exists: payload.already_exists,
+    source: payload.source,
+    model: payload.model,
+  };
 }
 
 /** Re-query one metadata provider for one entity (legacy Enrich parity, §44).

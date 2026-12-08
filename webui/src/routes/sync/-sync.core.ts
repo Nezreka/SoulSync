@@ -220,6 +220,9 @@ export function downloadTaskStatusText(status: string, progress?: number): strin
       return '❌ Failed';
     case 'cancelled':
       return '🚫 Cancelled';
+    case 'waiting_source':
+      // waits for a source with a download cooldown (#2414)
+      return '⏳ Waiting';
     default:
       return `⚪ ${status}`;
   }

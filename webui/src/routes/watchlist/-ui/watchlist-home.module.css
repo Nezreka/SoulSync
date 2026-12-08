@@ -27,15 +27,15 @@
   flex: none;
   border-radius: var(--radius-circle);
   border: 0;
-  background: var(--white-a08);
-  color: var(--white-a90);
+  background: var(--elev-a08);
+  color: var(--fg-a90);
   display: grid;
   place-items: center;
   cursor: pointer;
   transition: background 0.15s;
 }
 .iconBtn:hover {
-  background: var(--white-a14);
+  background: var(--elev-a14);
 }
 .iconBtnSm {
   width: 36px;
@@ -70,7 +70,7 @@
   height: 44px;
   padding: 0 18px 0 14px;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--white-a30);
+  border: 1px solid var(--line-a30);
   background: none;
   color: var(--text-1);
   font: inherit;
@@ -108,7 +108,7 @@
 }
 .topActions .ghost {
   border: 0;
-  background: var(--white-a10);
+  background: var(--elev-a10);
 }
 .tools {
   height: 44px;
@@ -131,7 +131,7 @@
 .tools:hover,
 .tools[aria-expanded='true'] {
   color: var(--text-1);
-  background: var(--white-a08);
+  background: var(--elev-a08);
 }
 .toolItem {
   display: flex;
@@ -141,7 +141,7 @@
 }
 .toolName {
   font-weight: 600;
-  color: var(--white-a90);
+  color: var(--fg-a90);
 }
 .toolDesc {
   font-size: 12.5px;
@@ -165,7 +165,7 @@
   padding: 0 16px;
   border-radius: var(--radius-pill);
   border: 0;
-  background: var(--white-a08);
+  background: var(--elev-a08);
   color: var(--text-1);
   font: inherit;
   font-weight: 600;
@@ -178,7 +178,7 @@
   transition: background 0.15s;
 }
 .pill:hover {
-  background: var(--white-a12);
+  background: var(--elev-a12);
 }
 .pillOn,
 .pillOn:hover {
@@ -193,7 +193,7 @@
 /* provider logos are often white, so the picked one stays dark and gets a ring */
 .pillProvider.pillOn,
 .pillProvider.pillOn:hover {
-  background: var(--white-a12);
+  background: var(--elev-a12);
   color: var(--text-1);
   box-shadow: inset 0 0 0 1.5px var(--text-1);
 }
@@ -206,7 +206,7 @@
   margin-top: 28px;
   padding: 20px 24px;
   border-radius: var(--radius-sheet);
-  background: var(--white-a06);
+  background: var(--elev-a06);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -222,14 +222,14 @@
   height: 48px;
   flex: none;
   border-radius: var(--radius-circle);
-  background: var(--white-a08);
+  background: var(--elev-a08);
   color: var(--text-2);
   display: grid;
   place-items: center;
 }
 .statusIconOn {
   background: rgba(var(--accent-rgb), 0.16);
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
 }
 .statusText {
   flex: 1 1 320px;
@@ -270,7 +270,7 @@
   padding: 0 16px;
   border-radius: var(--radius-pill);
   border: 0;
-  background: var(--white-a10);
+  background: var(--elev-a10);
   color: var(--text-1);
   font: inherit;
   font-size: 13px;
@@ -280,7 +280,7 @@
   transition: background 0.15s;
 }
 .statusBtn:hover {
-  background: var(--white-a14);
+  background: var(--elev-a14);
 }
 
 /* ---------- the live deck ---------- */
@@ -288,7 +288,7 @@
   margin-top: 28px;
   padding: 24px;
   border-radius: var(--radius-sheet);
-  background: var(--white-a06);
+  background: var(--elev-a06);
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -303,7 +303,7 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
   font-weight: 700;
   font-size: 15px;
 }
@@ -329,12 +329,12 @@
   font-weight: 800;
 }
 .deckCounterAdded b {
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
 }
 .bar {
   height: 6px;
   border-radius: var(--radius-xs);
-  background: var(--white-a10);
+  background: var(--elev-a10);
   overflow: hidden;
 }
 .bar span {
@@ -366,7 +366,7 @@
   height: 96px;
   border-radius: var(--radius-circle);
   object-fit: cover;
-  box-shadow: 0 12px 32px var(--black-a50);
+  box-shadow: 0 12px 32px var(--shadow-a50);
 }
 .deckAlbum {
   position: absolute;
@@ -376,8 +376,8 @@
   height: 44px;
   border-radius: var(--radius-sm);
   overflow: hidden;
-  background: var(--white-a10);
-  box-shadow: 0 6px 16px var(--black-a50);
+  background: var(--elev-a10);
+  box-shadow: 0 6px 16px var(--shadow-a50);
 }
 .deckAlbum img {
   width: 100%;
@@ -401,7 +401,7 @@
   text-overflow: ellipsis;
 }
 .deckPhase {
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
   font-size: 13px;
   font-weight: 600;
 }
@@ -436,7 +436,7 @@
   border-radius: var(--radius-md);
 }
 .feedItem:hover {
-  background: var(--white-a06);
+  background: var(--elev-a06);
 }
 .feedItem img {
   width: 36px;
@@ -476,7 +476,7 @@
   color: var(--text-3);
 }
 .feedBadgeAdded {
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
 }
 .ledgerHead {
   font-size: 13px;
@@ -549,7 +549,7 @@
   transition: background 0.2s;
 }
 .release:hover {
-  background: var(--white-a06);
+  background: var(--elev-a06);
 }
 .release:focus-visible {
   outline: 2px solid var(--text-1);
@@ -582,7 +582,7 @@
   color: var(--bg-primary);
   display: grid;
   place-items: center;
-  box-shadow: 0 8px 20px var(--black-a50);
+  box-shadow: 0 8px 20px var(--shadow-a50);
   opacity: 0;
   transform: translateY(6px);
   transition:
@@ -619,8 +619,8 @@
   aspect-ratio: 1 / 1;
   border-radius: var(--radius-md);
   overflow: hidden;
-  background: var(--white-a10);
-  box-shadow: 0 8px 24px var(--black-a50);
+  background: var(--elev-a10);
+  box-shadow: 0 8px 24px var(--shadow-a50);
 }
 .releaseArt img {
   width: 100%;
@@ -635,7 +635,7 @@
   padding: 3px 8px;
   border-radius: var(--radius-pill);
   background: var(--black-a70);
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
   font-size: 11.5px;
   font-weight: 700;
 }
@@ -661,7 +661,7 @@
   margin-top: 3px;
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
 }
 .quiet {
   margin-top: 3px;
@@ -695,7 +695,7 @@
   max-width: 100%;
   padding: 0 14px;
   border-radius: var(--radius-pill);
-  background: var(--white-a08);
+  background: var(--elev-a08);
   color: var(--text-3);
   border: 1px solid transparent;
   transition:
@@ -703,8 +703,8 @@
     border-color 0.15s;
 }
 .search:focus-within {
-  background: var(--white-a10);
-  border-color: var(--white-a20);
+  background: var(--elev-a10);
+  border-color: var(--line-a20);
 }
 .search input {
   flex: 1;
@@ -739,7 +739,7 @@
 }
 .txt:hover {
   color: var(--text-1);
-  background: var(--white-a08);
+  background: var(--elev-a08);
 }
 .txt input {
   margin: 0;
@@ -755,7 +755,7 @@
   padding: 0 14px;
   border-radius: var(--radius-pill);
   border: 0;
-  background: var(--white-a08);
+  background: var(--elev-a08);
   color: var(--text-1);
   font: inherit;
   font-size: 13px;
@@ -768,7 +768,7 @@
   transition: background 0.15s;
 }
 .chip:hover {
-  background: var(--white-a12);
+  background: var(--elev-a12);
 }
 .chipOn,
 .chipOn:hover {
@@ -797,8 +797,8 @@
   border-radius: var(--radius-lg);
   background: var(--bg-raised-2);
   box-shadow:
-    0 16px 48px var(--black-a60),
-    0 0 0 1px var(--white-a06);
+    0 16px 48px var(--shadow-a60),
+    0 0 0 1px var(--line-a06);
   display: flex;
   flex-direction: column;
 }
@@ -823,24 +823,24 @@
   font: inherit;
   font-size: 14px;
   font-weight: 500;
-  color: var(--white-a90);
+  color: var(--fg-a90);
   text-align: left;
   cursor: pointer;
 }
 .menuItem:hover,
 .menuItem:focus-visible {
-  background: var(--white-a08);
+  background: var(--elev-a08);
   outline: none;
 }
 .menuItemOn {
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
 }
 .menuItemDanger {
   color: var(--danger-soft);
 }
 .menuSep {
   height: 1px;
-  background: var(--white-a08);
+  background: var(--elev-a08);
   margin: 6px 8px;
 }
 .menuScrim {
@@ -861,8 +861,8 @@
   border-radius: var(--radius-lg);
   background: var(--bg-raised-2);
   box-shadow:
-    0 16px 48px var(--black-a60),
-    0 0 0 1px var(--white-a06);
+    0 16px 48px var(--shadow-a60),
+    0 0 0 1px var(--line-a06);
   display: flex;
   flex-direction: column;
 }
@@ -884,7 +884,7 @@
 }
 .artist:hover,
 .artistActive {
-  background: var(--white-a06);
+  background: var(--elev-a06);
 }
 .artistSelected,
 .artistSelected:hover {
@@ -896,8 +896,8 @@
   aspect-ratio: 1 / 1;
   border-radius: var(--radius-circle);
   overflow: hidden;
-  background: var(--white-a10);
-  box-shadow: 0 8px 24px var(--black-a50);
+  background: var(--elev-a10);
+  box-shadow: 0 8px 24px var(--shadow-a50);
 }
 .portrait img {
   width: 100%;
@@ -910,7 +910,7 @@
   height: 100%;
   display: grid;
   place-items: center;
-  color: var(--white-a40);
+  color: var(--fg-a40);
 }
 .pick {
   position: absolute;
@@ -952,7 +952,7 @@
   border-radius: var(--radius-circle);
   border: 0;
   background: var(--black-a70);
-  color: var(--text-1);
+  color: var(--fg-a90);
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -991,7 +991,7 @@
   margin-top: 0;
 }
 .noteNew {
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
@@ -1012,7 +1012,7 @@
   border-radius: var(--radius-pill);
   background: var(--text-1);
   color: var(--bg-primary);
-  box-shadow: 0 16px 48px var(--black-a50);
+  box-shadow: 0 16px 48px var(--shadow-a50);
   max-width: calc(100vw - 32px);
   flex-wrap: wrap;
 }
@@ -1031,7 +1031,7 @@
   cursor: pointer;
 }
 .sb:hover {
-  background: var(--black-a10);
+  background: var(--well-a10);
 }
 .sb:disabled {
   color: var(--text-3);
@@ -1052,7 +1052,7 @@
   color: var(--text-2);
 }
 .emptyIcon {
-  color: var(--white-a20);
+  color: var(--fg-a20);
   margin-bottom: 6px;
 }
 .emptyTitle {
@@ -1097,8 +1097,8 @@
   background: var(--bg-raised);
   border-radius: var(--radius-sheet);
   box-shadow:
-    0 32px 96px var(--black-a70),
-    0 0 0 1px var(--white-a06);
+    0 32px 96px var(--shadow-a70),
+    0 0 0 1px var(--line-a06);
   padding: 28px;
   color: var(--text-1);
 }
@@ -1128,12 +1128,12 @@
   height: 56px;
   padding: 0 18px;
   border-radius: var(--radius-card);
-  background: var(--white-a10);
+  background: var(--elev-a10);
   border: 1px solid transparent;
   color: var(--text-3);
 }
 .searchBig:focus-within {
-  border-color: var(--white-a30);
+  border-color: var(--line-a30);
 }
 .searchBig input {
   flex: 1;
@@ -1167,7 +1167,7 @@
   border-radius: var(--radius-control);
 }
 .result:hover {
-  background: var(--white-a06);
+  background: var(--elev-a06);
 }
 .resultArt {
   width: 52px;
@@ -1175,7 +1175,7 @@
   flex: none;
   border-radius: var(--radius-circle);
   object-fit: cover;
-  background: var(--white-a10);
+  background: var(--elev-a10);
   display: grid;
   place-items: center;
   font-weight: 800;

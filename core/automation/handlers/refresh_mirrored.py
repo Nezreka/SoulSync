@@ -22,6 +22,7 @@ source, leaving the handler responsible only for:
 
 from __future__ import annotations
 
+import time
 from typing import Any, Dict, List, Optional
 
 from core.automation.deps import AutomationDeps
@@ -42,6 +43,18 @@ from core.playlists.sources.base import (
 # The refresh path has to recover the URL before calling the adapter.
 # itunes_link was missing, so it got the hash and never refreshed (#2147).
 _URL_BACKED_SOURCES = URL_BACKED_SOURCES
+
+# the readers with no rate limiter of their own: the public spotify page
+# and its anonymous api, youtube and youtube music, an apple music link,
+# beatport. the daily refresh of every mirror (#2308) leaves this many
+# seconds between two reads of the same one. spotify signed in, deezer and
+# tidal limit themselves (429 back-off included) and get no extra wait
+_PACE_SECONDS = {
+    "spotify_public": 3.0, "youtube": 3.0, "ytmusic": 3.0,
+    "itunes_link": 2.0, "beatport": 2.0,
+}
+_sleep = time.sleep          # a seam for the tests
+_clock = time.monotonic
 
 
 def auto_refresh_mirrored(config: Dict[str, Any], deps: AutomationDeps) -> Dict[str, Any]:
@@ -165,10 +178,12 @@ def _refresh_playlists(
 
     refreshed = 0
     errors: List[str] = []
+    last_read: Dict[str, float] = {}
     for idx, pl in enumerate(playlists):
         try:
             source = pl.get('source', '')
             source_id = pl.get('source_playlist_id', '')
+            _pace(source, last_read)
             deps.update_progress(
                 auto_id,
                 progress=(idx / max(1, len(playlists))) * 100,
@@ -230,6 +245,16 @@ def _refresh_playlists(
                 log_type='error',
             )
     return refreshed, errors
+
+
+def _pace(source: str, last_read: Dict[str, float]) -> None:
+    """wait out _PACE_SECONDS since this run last read from ``source``"""
+    gap = _PACE_SECONDS.get(str(source or ""))
+    if gap:
+        since = _clock() - last_read.get(source, float("-inf"))
+        if since < gap:
+            _sleep(gap - since)
+        last_read[source] = _clock()
 
 
 def _maybe_discover(

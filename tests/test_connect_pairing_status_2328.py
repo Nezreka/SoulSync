@@ -154,6 +154,36 @@ def test_the_browser_address_joins_the_answer_and_is_kept(monkeypatch):
     assert targets == [{"ip": "192.168.1.5", "port": 8443, "home": True}]
 
 
+def test_a_docker_published_port_is_the_one_apps_dial(monkeypatch):
+    """app issue #1: compose published the pairing port as "28443:8443". the
+    container listens on 8443, the answer said 8443, and the app found the
+    server but couldn't connect. the published port is what apps are told"""
+    monkeypatch.setattr(RV, "_local_lan_ips", lambda: [])
+    monkeypatch.delenv("SOULSYNC_CONNECT_PUBLISHED_PORT", raising=False)
+    monkeypatch.delenv("SOULSYNC_CONNECT_TLS_PORT", raising=False)
+    cfg = _Cfg({RV.LAN_HINT_KEY: "192.168.1.5"})
+    assert RV.app_targets(cfg) == [{"ip": "192.168.1.5", "port": 8443, "home": True}]
+    assert RV.advertised_tls_port(cfg) == 8443 and RV.published_port(cfg) is None
+    # set in the settings, or by the compose file's environment
+    cfg.values["connect.published_port"] = 28443
+    assert RV.app_targets(cfg) == [{"ip": "192.168.1.5", "port": 28443, "home": True}]
+    monkeypatch.setenv("SOULSYNC_CONNECT_PUBLISHED_PORT", "29443")
+    assert RV.advertised_tls_port(cfg) == 29443
+    # the listener inside the container doesn't move
+    assert RV.connect_tls_port(cfg) == 8443
+    # nonsense is ignored
+    monkeypatch.setenv("SOULSYNC_CONNECT_PUBLISHED_PORT", "nope")
+    cfg.values["connect.published_port"] = 70000
+    assert RV.advertised_tls_port(cfg) == 8443
+
+
+def test_the_sealed_answer_carries_the_published_port(monkeypatch):
+    identity = ServerIdentity(key=bytes([9] * 32).hex())
+    urls = RV.build_address_list(identity, observed_public_ip=None, lan_ips=["192.168.1.5"],
+                                 port=RV.advertised_tls_port(_Cfg({"connect.published_port": 28443})))
+    assert urls and all(u.endswith(":28443") for u in urls)
+
+
 def test_a_hint_already_known_is_not_repeated(monkeypatch):
     monkeypatch.setattr(RV, "_local_lan_ips", lambda: ["192.168.1.5"])
     cfg = _Cfg({RV.LAN_HINT_KEY: "192.168.1.5"})

@@ -12,6 +12,13 @@ file's tags, and to send every file through staging and the download
 post-processing. Neither is reached any more: a provider or a tag reader
 could disagree with the catalogue the Library page shows, and the
 preview with the move.
+
+With Re-tag it is one of the two projection writers
+(docs/library-v2-data-flow.md): the one that moves a library file to where
+the catalogue and the template put it. A job that changed where a file
+belongs queues the album
+(``reorganize_bridge.enqueue_album_reorganize``, via ``follow.follow_approved``
+or ``RepairWorker.request_projection``) instead of renaming it.
 """
 
 import errno
@@ -857,6 +864,22 @@ def _rename_track_in_place(
     current_abs: str, new_abs: str, *, sibling_paths=(), moved_paths=None,
     created_dirs: Optional[List[str]] = None,
 ) -> Tuple[bool, Optional[str]]:
+    """``_move_one_track_file`` under the file's lock (``get_file_lock``): a
+    tag write Re-tag or Fill empty tags runs on the same file finishes
+    first, or starts after the move and finds the file gone."""
+    if not current_abs:
+        return _move_one_track_file(current_abs, new_abs, sibling_paths=sibling_paths,
+                                    moved_paths=moved_paths, created_dirs=created_dirs)
+    from core.metadata.common import get_file_lock
+    with get_file_lock(current_abs):
+        return _move_one_track_file(current_abs, new_abs, sibling_paths=sibling_paths,
+                                    moved_paths=moved_paths, created_dirs=created_dirs)
+
+
+def _move_one_track_file(
+    current_abs: str, new_abs: str, *, sibling_paths=(), moved_paths=None,
+    created_dirs: Optional[List[str]] = None,
+) -> Tuple[bool, Optional[str]]:
     """Move ONE file from ``current_abs`` to ``new_abs`` in place — no copy, no re-tag,
     no post-processing. Creates the destination folder, carries explicitly supplied
     sibling-format files along with the renamed stem, and
@@ -1187,10 +1210,18 @@ def naming_fingerprint() -> str:
     # a new file_organization toggle lands in everyone's stored section on
     # their next settings save. left in while off, that alone would change
     # the hash and unsettle every placed album, so off counts as absent.
+    # each option here, and the value that names files the old way, read the
+    # way naming reads it:
+    from core.imports.paths import _colon_mode, _symbols_mode
+    off = {
+        'unicode_substitution': lambda v: not v,
+        'colon_replacement': lambda v: _colon_mode(v) == 'underscore',
+        'illegal_character_replacement': lambda v: _symbols_mode(v) == 'underscore',
+    }
     org = values.get('file_organization')
-    if isinstance(org, dict) and not org.get('unicode_substitution'):
+    if isinstance(org, dict):
         values['file_organization'] = {k: v for k, v in org.items()
-                                       if k != 'unicode_substitution'}
+                                       if not (k in off and off[k](v))}
     blob = json.dumps(values, sort_keys=True, default=str)
     return hashlib.sha1(blob.encode('utf-8')).hexdigest()[:16]
 

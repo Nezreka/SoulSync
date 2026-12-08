@@ -17,10 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.repair_jobs.track_number_repair import (
-    _api_tracks_for_subject,
-    _edition_tracklists,
-)
+from core.repair_jobs.track_number_repair import release_numbering
 from tests.lib2_seed import row_conn
 
 
@@ -81,24 +78,14 @@ def two_edition_conn():
 
 def test_a_files_tracklist_is_its_own_edition_not_the_union(two_edition_conn):
     """dd28-18: the union made disc_total 28 instead of 12, and every file got
-    ``N/28`` written into it — with dry_run False that also renamed them."""
+    ``N/28`` written into it. Each track is placed by its own edition."""
     album_id, ids = _album_with_two_editions(two_edition_conn)
-    editions, of_track = _edition_tracklists(two_edition_conn, album_id)
-    group_tracks = [dict(r) for r in two_edition_conn.execute(
-        "SELECT id AS lib2_track_id, title AS name, track_number, disc_number "
-        "FROM lib2_tracks WHERE album_id=?", (album_id,))]
 
-    assert len(group_tracks) == 28, "the release GROUP really does hold both"
+    plan = release_numbering(two_edition_conn, album_id)
 
-    standard = _api_tracks_for_subject(
-        {"track_id": ids["std3"]}, group_tracks, editions, of_track,
-    )
-    deluxe = _api_tracks_for_subject(
-        {"track_id": ids["dlx3"]}, group_tracks, editions, of_track,
-    )
-
-    assert len(standard) == 12
-    assert len(deluxe) == 16
+    assert len(plan) == 28
+    assert plan[ids["std3"]] == plan[ids["dlx3"]] == (3, 1)
+    assert plan[ids["dlx16"]] == (16, 1)
 
 
 def test_a_single_edition_album_is_unchanged(two_edition_conn):
@@ -117,21 +104,10 @@ def test_a_single_edition_album_is_unchanged(two_edition_conn):
         INSERT INTO lib2_release_tracks VALUES(1, 10, 101, NULL, 1, 1);
         """
     )
-    editions, of_track = _edition_tracklists(two_edition_conn, 1)
-    group_tracks = [{"lib2_track_id": 101, "name": "Song 1", "track_number": 1,
-                     "disc_number": 1}]
-
-    assert _api_tracks_for_subject(
-        {"track_id": 101}, group_tracks, editions, of_track,
-    ) == group_tracks
+    assert release_numbering(two_edition_conn, 1) == {101: (1, 1)}
 
 
-def test_an_album_without_edition_rows_falls_back_to_the_group():
-    group_tracks = [{"lib2_track_id": 1, "name": "x", "track_number": 1}]
-    assert _api_tracks_for_subject({"track_id": 1}, group_tracks, {}, {}) == group_tracks
-
-
-def test_an_ambiguous_edition_yields_no_tracklist(two_edition_conn):
+def test_an_ambiguous_edition_yields_no_number(two_edition_conn):
     """Writing a plausible-looking WRONG number is worse than no finding."""
     album_id, ids = _album_with_two_editions(two_edition_conn)
     # Same track row shared by both editions — the ambiguous case.
@@ -140,12 +116,8 @@ def test_an_ambiguous_edition_yields_no_tracklist(two_edition_conn):
         (ids["std3"],),
     )
     two_edition_conn.commit()
-    editions, of_track = _edition_tracklists(two_edition_conn, album_id)
-    group_tracks = [{"lib2_track_id": ids["std3"], "name": "x", "track_number": 3}]
 
-    assert _api_tracks_for_subject(
-        {"track_id": ids["std3"]}, group_tracks, editions, of_track,
-    ) == []
+    assert ids["std3"] not in release_numbering(two_edition_conn, album_id)
 
 
 # --------------------------------------------------------------------------

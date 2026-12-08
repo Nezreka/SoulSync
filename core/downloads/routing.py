@@ -167,14 +167,18 @@ def resolve_library_routing(
     t_prof = get_torrent_profile(t_cid) or {}
     u_prof = get_usenet_profile(u_cid) or {}
 
+    ab_t_cat = config_manager.get("audiobooks.torrent_category", "audiobooks") if key == "audiobooks" else ""
+    ab_u_cat = config_manager.get("audiobooks.usenet_category", "audiobooks") if key == "audiobooks" else ""
     t_cat = str(
         _pick("torrent_category", "download_category")
+        or ab_t_cat
         or t_prof.get("category")
         or config_manager.get("torrent_client.category", "soulsync")
         or "soulsync"
     ).strip()
     u_cat = str(
         _pick("usenet_category", "download_category")
+        or ab_u_cat
         or u_prof.get("category")
         or config_manager.get("usenet_client.category", "soulsync")
         or "soulsync"
@@ -190,12 +194,14 @@ def resolve_library_routing(
         or t_prof.get("completed_path")
         or u_prof.get("completed_path")
         or config_manager.get("torrent_client.completed_path", "")
+        or config_manager.get("download_source.torrent_download_path", "")
         or config_manager.get("usenet_client.completed_path", "")
+        or config_manager.get("download_source.usenet_download_path", "")
         or ""
     ).strip()
 
     indexers = _norm_indexer_ids(_pick("prowlarr_indexer_ids", "indexer_ids"))
-    priority = _norm_priority(_pick("download_source_priority", "hybrid_order"))
+    priority = _norm_priority(_pick("download_source_priority", "hybrid_order", "sources"))
 
     return LibraryDownloadRouting(
         library_key=key or "default",
@@ -276,11 +282,15 @@ def list_all_routings(extra_libraries: Optional[List[Dict[str, Any]]] = None) ->
         if key in seen:
             continue
         seen.add(key)
-        items.append({
+        entry: Dict[str, Any] = {
             "key": key,
             "name": str(lib.get("name") or key),
             "media_type": str(lib.get("media_type") or "video"),
             "overrides": get_library_overrides(key),
             "effective": resolve_library_routing(key, lib).to_dict(),
-        })
+        }
+        for extra_k in ("id", "kind", "builtin", "enabled", "usable", "is_default", "path", "options"):
+            if extra_k in lib:
+                entry[extra_k] = lib[extra_k]
+        items.append(entry)
     return items

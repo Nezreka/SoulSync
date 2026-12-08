@@ -21,7 +21,7 @@
 }
 
 .kicker {
-  color: rgb(var(--accent-rgb));
+  color: var(--accent-ink);
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.06em;
@@ -69,10 +69,10 @@
 }
 
 .dismiss {
-  background: var(--white-a08);
+  background: var(--elev-a08);
   color: var(--text-1);
 }
 
 .dismiss:hover {
-  background: var(--white-a12);
+  background: var(--elev-a12);
 }

@@ -6,11 +6,12 @@ What the ? button opens. Plan: `scrap/help/PLAN.md`. Look: `scrap/help/mockup.ht
 
 `app/main.tsx` calls `mountHelpHost()` (host.tsx). That adds `#soulsync-help-root` to the end of `<body>`, then, in order:
 
-1. `installReleaseNotes()` (release-notes.ts): `window.SoulSyncReleaseNotes`, for the version modal (downloads.js `showVersionInfo`)
-2. `installTours()` (tours/index.tsx): the `ss:help-start-tour` listener, `window.SoulSyncTours`, and each tour offered on its pages
-3. `installHelpApi()`: `window.SoulSyncHelp`
-4. `installHelpKeys()`: the global keys
-5. renders `<HelpHost />` and fires `ss:help-ready`
+1. `installReleaseNotes()` (release-notes.ts): `window.SoulSyncReleaseNotes`, the notes for vanilla readers
+2. `installReleaseModal()` (release-modal.tsx): `window.SoulSyncReleaseModal`, the release modal the version button opens (downloads.js `showVersionInfo`); its own root, made on first open
+3. `installTours()` (tours/index.tsx): the `ss:help-start-tour` listener, `window.SoulSyncTours`, and each tour offered on its pages
+4. `installHelpApi()`: `window.SoulSyncHelp`
+5. `installHelpKeys()`: the global keys
+6. renders `<HelpHost />` and fires `ss:help-ready`
 
 Nothing here installs itself on import.
 

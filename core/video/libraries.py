@@ -111,9 +111,14 @@ def normalize_options(raw: Any) -> Dict[str, Any]:
     - markers: the marker job finds its intros and credits (on by default)
     - markers_recaps: it finds recaps too, which reads the previous
       episode's whole soundtrack once (off by default)
+    - preview_thumbs: off | new | played | all, which videos get preview
+      thumbnails in the background (new by default)
     - markers_write: the markers are also written next to each video as a
       Kodi .edl file (on for a new library; a library from before v79 was
-      switched off by the migration)"""
+      switched off by the migration)
+    - naming: the library's own naming templates (movie_template for a
+      movie library, episode_template / anime_episode_template for a TV
+      one); a template left out uses the one in Settings > Naming (#2466)"""
     raw = raw if isinstance(raw, dict) else {}
     rules = raw.get("rules") if isinstance(raw.get("rules"), dict) else {}
     sources = []
@@ -133,7 +138,35 @@ def normalize_options(raw: Any) -> Dict[str, Any]:
             "chapter_thumbs": _flag(raw.get("chapter_thumbs")),
             "markers": _flag(raw.get("markers")),
             "markers_recaps": _on(raw.get("markers_recaps")),
-            "markers_write": _flag(raw.get("markers_write"))}
+            "markers_write": _flag(raw.get("markers_write")),
+            "preview_thumbs": _thumbs_mode(raw.get("preview_thumbs")),
+            "naming": _naming(raw.get("naming"))}
+
+
+NAMING_KEYS = ("movie_template", "episode_template", "anime_episode_template")
+
+
+def _naming(value: Any) -> Dict[str, str]:
+    """a library's own templates, only the ones it set (#2466)"""
+    value = value if isinstance(value, dict) else {}
+    out: Dict[str, str] = {}
+    for key in NAMING_KEYS:
+        text = str(value.get(key) or "").strip()
+        if text:
+            out[key] = text[:500]
+    return out
+
+
+THUMB_MODES = ("off", "new", "played", "all")
+
+
+def _thumbs_mode(value: Any) -> str:
+    """preview thumbnails for this library (core/video/preview_thumbs):
+    off, new (videos added from now on: the default, so a full drive isn't
+    filled by surprise), played (new ones plus anything someone watches),
+    all (the whole library, newest first)"""
+    v = str(value or "").strip().lower()
+    return v if v in THUMB_MODES else "new"
 
 
 def _flag(value: Any) -> bool:
@@ -259,7 +292,7 @@ def _check_path(db, path: Any, *, skip_id: Optional[int] = None) -> str:
 # a library's options, settable at the top of a create / update body too
 _OPTION_KEYS = ("rules", "quality_profile_id", "sources", "torrent_category", "usenet_category",
                 "indexer_ids", "auto_search", "upgrades", "chapter_thumbs", "markers",
-                "markers_recaps", "markers_write")
+                "markers_recaps", "markers_write", "naming")
 
 
 def _check_profile(db, profile_id: int) -> None:

@@ -92,7 +92,13 @@ describe('the address', () => {
   it('reads tab, view, kind and open, and ignores what is not a plain word', () => {
     expect(
       navFromSearch({ tab: 'downloads', view: 'behaviour', kind: 'video', open: 'soulseek' }),
-    ).toEqual({ tab: 'downloads', view: 'behaviour', kind: 'video', open: 'soulseek' });
+    ).toEqual({ tab: 'downloads', view: 'policies', kind: 'video', open: 'soulseek' });
+    expect(navFromSearch({ tab: 'downloads', view: 'libraries' })).toEqual({
+      tab: 'downloads',
+      view: 'libraries',
+      kind: null,
+      open: null,
+    });
     expect(navFromSearch({ tab: 'system', view: 'logs' })).toMatchObject({
       tab: 'advanced',
       view: 'logs',
@@ -144,7 +150,7 @@ describe('moving', () => {
     const heard = vi.fn();
     nav.subscribe(heard);
     nav.go('downloads');
-    expect(nav.get().view).toBe('behaviour');
+    expect(nav.get().view).toBe('policies');
     expect(heard).not.toHaveBeenCalled();
     // an old key that names a pill goes to that pill
     nav.go('sources');
@@ -161,5 +167,14 @@ describe('moving', () => {
     expect(heard).toHaveBeenLastCalledWith(nav.get(), 'address');
     nav.fromAddress({ tab: 'library' });
     expect(heard).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('pills both sides need', () => {
+  it('shows Library > Subtitles on the music side too: Whisper lyrics use its models (#2442)', () => {
+    const library = TABS.find((t) => t.key === 'library')!;
+    const subtitles = library.views.find((v) => v.key === 'subtitles');
+    expect(subtitles).toBeDefined();
+    expect(subtitles!.side).toBeUndefined();
   });
 });

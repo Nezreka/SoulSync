@@ -26,6 +26,7 @@ import {
   progressLookupQuery,
   removeFromWatchlist,
   showDetailQuery,
+  watchlistQuery,
   type InfoItemType,
   type SongRef,
 } from '../-player.api';
@@ -41,11 +42,13 @@ import {
   PlusIcon,
   SendIcon,
   ShuffleIcon,
+  SparkIcon,
   WatchlistIcon,
   XIcon,
 } from './icons';
 import { openItemInfo } from './item-info';
 import { openAddToPlaylist } from './music/add-to-playlist';
+import { openAdventure, startRadio } from './music/sonic-adventure';
 import { StartOverIcon } from './playback/icons';
 import { getEngine, playFromStart, playItems } from './playback/use-player';
 import { openRateSheet, RATEABLE } from './ratings/rate-sheet';
@@ -368,6 +371,8 @@ export function ContextMenuHost() {
     enabled: !!own,
   });
   const savedRow = own ? saved.data?.[own.id] : undefined;
+  // whether it's on the watchlist: the menu offers add or remove, never both
+  const watchlist = useQuery({ ...watchlistQuery(), enabled: !!target });
 
   useEffect(() => {
     const fn: Listener = (next) => {
@@ -667,6 +672,30 @@ export function ContextMenuHost() {
     const fn = target.onPlayNext;
     items.push({ key: 'next', label: 'Play next', icon: <QueueIcon />, run: fn });
   }
+  // a song's radio and a journey from it (the app's, plexamp's): the songs
+  // that sound like it, or the way from it to another song
+  if (isOwned && target.kind === 'track' && target.id) {
+    const seed = {
+      type: 'track' as const,
+      id: target.id,
+      title: target.title,
+      subtitle: target.subtitle ?? undefined,
+      artwork: target.artwork ?? null,
+      href: target.href ?? undefined,
+    };
+    items.push({
+      key: 'radio',
+      label: 'Start radio',
+      icon: <SparkIcon />,
+      run: () => void startRadio(seed),
+    });
+    items.push({
+      key: 'adventure',
+      label: 'Sonic adventure',
+      icon: <SendIcon />,
+      run: () => openAdventure(seed),
+    });
+  }
   if (canQueue) {
     items.push({
       key: 'queue',
@@ -746,22 +775,32 @@ export function ContextMenuHost() {
       run: fn,
     });
   }
-  if (!target.page && (target.kind === 'movie' || target.kind === 'show') && target.id && isOwned) {
+  if (
+    !target.page &&
+    (target.kind === 'movie' || target.kind === 'show') &&
+    target.id &&
+    isOwned &&
+    watchlist.data
+  ) {
+    const onList = watchlist.data.some(
+      (w) => w.item_type === target.kind && String(w.item_id) === String(target.id),
+    );
     items.push(
-      {
-        key: 'watchlist-add',
-        label: 'Add to Watchlist',
-        icon: <WatchlistIcon />,
-        run: () => runWatchlist(true),
-        keepOpen: true,
-      },
-      {
-        key: 'watchlist-remove',
-        label: 'Remove from Watchlist',
-        icon: <XIcon />,
-        run: () => runWatchlist(false),
-        keepOpen: true,
-      },
+      onList
+        ? {
+            key: 'watchlist-remove',
+            label: 'Remove from Watchlist',
+            icon: <XIcon />,
+            run: () => runWatchlist(false),
+            keepOpen: true,
+          }
+        : {
+            key: 'watchlist-add',
+            label: 'Add to Watchlist',
+            icon: <WatchlistIcon />,
+            run: () => runWatchlist(true),
+            keepOpen: true,
+          },
     );
   }
   if (download) {

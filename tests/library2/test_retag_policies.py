@@ -235,7 +235,9 @@ def test_job_settings_show_effective_retag_policy(settings, expected):
     assert 'dry_run' not in shown
 
 
-def test_consistency_apply_preserves_new_manual_album_override(native_audio):
+def test_consistency_apply_writes_the_hand_set_album_not_the_majority(native_audio):
+    """the library's value is the one a file takes, and a value set by hand is
+    the library's: the user's album title goes on disk, the majority's never"""
     from core.library2.metadata_overrides import set_field_override
     n = native_audio
     set_field_override(n.conn, entity_type='release_group', entity_id=n.album, field_name='title', value='Manual album', profile_id=1)
@@ -246,7 +248,7 @@ def test_consistency_apply_preserves_new_manual_album_override(native_audio):
         'library_v2_native': True, 'inconsistencies': [{'field': 'album', 'canonical': 'Majority'}],
         'tracks': [{'track_id': f'lib2:{n.track}', 'file_path': n.path}]})
     assert result['success'] is True
-    assert File(n.path)['album'] == ['Original']
+    assert File(n.path)['album'] == ['Manual album']
 
 
 def test_job_does_not_include_unscoped_sibling_file(native_audio, tmp_path):
@@ -569,3 +571,97 @@ def test_server_sync_never_edits_an_own_librarys_plex_key(api):
     out = sync_tracks_to_server(db, [track], resolve=lambda: ('plex', plex))
     assert out['synced'] == 1
     assert [key for key, _meta in plex.edits] == ['4242']
+
+
+@pytest.mark.parametrize('table, column, attr, tag, kept', [
+    ('lib2_albums', 'title', 'album', 'album', 'Original'),
+    ('lib2_tracks', 'title', 'track', 'title', 'Handwritten file title'),
+])
+@pytest.mark.parametrize('placeholder', ['[Unknown Album]', 'Unknown', 'Various Artists'])
+def test_an_approved_write_never_puts_a_placeholder_over_a_real_value(
+        native_audio, table, column, attr, tag, kept, placeholder):
+    """#800 holds for a finding's write too: a finding shows only what
+    stored_differences calls a change, and that never is a placeholder over a
+    real file value, so the write may not do more than the user saw"""
+    n = native_audio
+    n.conn.execute(f"UPDATE {table} SET {column}=? WHERE id=?", (placeholder, getattr(n, attr)))
+    n.conn.commit()
+    stats = retag.write_approved(n.db, [n.track], [tag])
+    assert stats['failed'] == 0, stats
+    assert File(n.path)[tag] == [kept]
+
+
+@pytest.mark.parametrize('library, in_file, after', [
+    ('1978', '1978-11-10', '1978-11-10'),         # a file's more precise date stays
+    ('2003-05', '2003-05-21', '2003-05-21'),
+    ('1978', '1979-03-01', '1978'),               # another year is corrected
+    ('1978-11-10', '1978', '1978-11-10'),         # a more precise library date fills in
+    ('1994-02-01', None, '1994-02-01'),           # a file without one gets it
+])
+def test_the_original_date_keeps_the_files_precision_and_settles(native_audio, library, in_file, after):
+    """Re-tag (a finding's write) and the plain Write Tags agree on
+    ORIGINALDATE, by the date rule the year has (#824), and once written
+    neither finds anything left to write"""
+    from core.tag_writer import read_file_tags, write_tag_fields
+    n = native_audio
+    if in_file:
+        assert write_tag_fields(n.path, {'original_date': in_file})['success']
+    n.conn.execute("UPDATE lib2_albums SET original_release_date=? WHERE id=?", (library, n.album))
+    n.conn.commit()
+    assert retag.write_approved(n.db, [n.track], ['original_date'])['failed'] == 0
+    assert read_file_tags(n.path)['original_date'] == after
+    first = retag.write_tags(n.db, [n.track], embed_cover=False)
+    assert first['failed'] == 0 and read_file_tags(n.path)['original_date'] == after
+    again = retag.write_tags(n.db, [n.track], embed_cover=False)
+    assert again['written'] == 0, again
+
+
+def _job_finding(n, checks, keys):
+    """a finding the Re-tag job filed: its checks and the rows it showed"""
+    return {'validation': {'file_id': n.file_id, 'checks': checks},
+            'diff': [{'file_key': k, 'field': k, 'changed': True} for k in keys],
+            'file_ids': [n.file_id], '_explicit_single_fix': True}
+
+
+def test_2476_a_job_finding_leaves_a_quiet_year_alone(native_audio):
+    """Flag Year Differences off: the year 'differs' and is kept, though the
+    job's stored rows list it. the rest of what it showed is written"""
+    n = native_audio
+    audio = File(n.path)
+    audio['date'] = ['2015-12-15']
+    audio.save()
+    worker = object.__new__(RepairWorker)
+    worker.db, worker._config_manager, worker.transfer_folder = n.db, n.cfg, None
+    details = _job_finding(n, {'year': 'differs', 'title': 'mismatch'}, ['year', 'title'])
+    result = worker._fix_library_retag('track', f'lib2:{n.track}', n.path, details)
+    assert result['success'], result
+    assert File(n.path)['title'] == ['One Dance']
+    assert File(n.path)['date'] == ['2015-12-15']
+
+
+def test_2476_a_job_finding_with_only_a_quiet_year_writes_nothing(native_audio):
+    n = native_audio
+    worker = object.__new__(RepairWorker)
+    worker.db, worker._config_manager, worker.transfer_folder = n.db, n.cfg, None
+    details = _job_finding(n, {'year': 'differs', 'title': 'correct'}, ['year'])
+    result = worker._fix_library_retag('track', f'lib2:{n.track}', n.path, details)
+    assert result.get('skipped_by_design') and 'leave alone' in result['error'], result
+    assert File(n.path)['title'] == ['Handwritten file title']
+
+
+def test_2476_nothing_quiet_writes_as_before():
+    assert retag.stored_diff_options({'validation': {'checks': {'year': 'mismatch'}},
+                                      'diff': [{'file_key': 'year', 'changed': True}]}) is None
+    opts = retag.stored_diff_options({
+        'validation': {'checks': {'genre': 'differs', 'total_discs': 'mismatch'}},
+        'diff': [{'file_key': 'genre', 'changed': True}, {'file_key': 'total_discs', 'changed': True},
+                 {'file_key': 'SPOTIFY_ARTIST_ID', 'changed': True}, {'file_key': 'title', 'changed': False}]})
+    assert opts['fields'] == ['SPOTIFY_ARTIST_ID', 'total_discs']
+
+
+def test_2476_the_preview_hides_a_quiet_row():
+    from core.repair_worker import _retag_preview_rows
+    details = {'validation': {'checks': {'year': 'differs', 'total_discs': 'mismatch'}},
+               'diff': [{'file_key': 'year', 'field': 'Year', 'changed': True, 'file_value': '2016-06'},
+                        {'file_key': 'total_discs', 'field': 'Disc total', 'changed': True}]}
+    assert [r['key'] for r in _retag_preview_rows(details, None)] == ['total_discs']

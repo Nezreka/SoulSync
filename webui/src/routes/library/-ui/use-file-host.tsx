@@ -1,0 +1,101 @@
+import { useQueryClient } from '@tanstack/react-query';
+import { useSyncExternalStore } from 'react';
+
+import { getShellProfileContext } from '@/platform/shell/bridge';
+
+import { LIBRARY_V2_QUERY_KEY } from '../-library-v2.api';
+import { wishlistUseFileTarget } from '../-library-v2.use-file';
+import { UseFileModal } from './use-file-modal';
+
+/**
+ * "Use a file I have" opened from outside an album page: a wishlist row.
+ * The row names a library track (lib2TrackId) or the server finds or makes
+ * one for it, the way a wishlist add does. Admins only: linking changes the
+ * library and reads the server's folders.
+ */
+
+interface UseFileTarget {
+  trackId: number;
+  title: string;
+  artistName: string;
+  albumTitle: string;
+}
+
+let current: (UseFileTarget & { key: number }) | null = null;
+let opened = 0;
+const listeners = new Set<() => void>();
+const linkedListeners = new Set<() => void>();
+
+function emit() {
+  for (const listener of listeners) listener();
+}
+
+export function openUseFile(target: UseFileTarget) {
+  opened += 1;
+  current = { ...target, key: opened };
+  emit();
+}
+
+function closeUseFile() {
+  current = null;
+  emit();
+}
+
+/** Called after a link lands (the wishlist page refetches its rows). */
+export function onUseFileLinked(listener: () => void): () => void {
+  linkedListeners.add(listener);
+  return () => linkedListeners.delete(listener);
+}
+
+export function mayUseFile(): boolean {
+  return getShellProfileContext()?.isAdmin === true;
+}
+
+export async function openWishlistUseFile(track: {
+  id: string;
+  track: string;
+  artist: string;
+  album: string;
+  type?: 'album' | 'single';
+  lib2TrackId?: number;
+}): Promise<void> {
+  try {
+    const trackId = track.lib2TrackId || (await wishlistUseFileTarget(track.id));
+    openUseFile({
+      trackId,
+      title: track.track,
+      artistName: track.artist,
+      albumTitle: track.type === 'single' ? '' : track.album,
+    });
+  } catch (error) {
+    window.showToast?.((error as Error).message || "Couldn't open it", 'error');
+  }
+}
+
+/** Render once inside the app's providers. */
+export function UseFileHost() {
+  const queryClient = useQueryClient();
+  const open = useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => current,
+  );
+  if (!open) return null;
+  return (
+    <UseFileModal
+      key={open.key}
+      trackId={open.trackId}
+      title={open.title}
+      albumTitle={open.albumTitle}
+      artistName={open.artistName}
+      eyebrow="On your wishlist"
+      onLinked={() => {
+        void queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
+        for (const listener of linkedListeners) listener();
+      }}
+      onClose={closeUseFile}
+    />
+  );
+}

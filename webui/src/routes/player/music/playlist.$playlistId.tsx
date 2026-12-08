@@ -23,7 +23,9 @@ import m from '../-ui/music/music.module.css';
 import { PlaylistCover } from '../-ui/music/playlist-cover';
 import { TrackList, type TrackRow } from '../-ui/music/track-list';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
-import { getEngine, playItems } from '../-ui/playback/use-player';
+import { notify } from '../-ui/notice';
+import { QueueIcon } from '../-ui/playback/icons';
+import { getEngine, playItems, usePlayer } from '../-ui/playback/use-player';
 import { useSections } from '../-ui/sections';
 import { ConfirmSheet, Sheet } from '../-ui/sheet';
 import sh from '../-ui/sheet.module.css';
@@ -126,6 +128,8 @@ function PlaylistPage() {
   const [note, setNote] = useState<string | null>(null);
   // an edit shows at once; the server's answer replaces it
   const [order, setOrder] = useState<number[] | null>(null);
+  // something playing: the songs can go next or at the end of its queue
+  const playing = !!usePlayer().item;
 
   const p = detail.data;
   const songs = useMemo(() => {
@@ -272,6 +276,36 @@ function PlaylistPage() {
               <ShuffleIcon />
               Shuffle
             </button>
+            {queue.length && playing ? (
+              <>
+                <button
+                  type="button"
+                  className={k.btn}
+                  onClick={() => {
+                    getEngine().playNext(queue);
+                    notify(`${songCount(queue.length)} up next`);
+                  }}
+                  title="Play these songs after the one playing"
+                  data-nav
+                >
+                  <QueueIcon />
+                  Play next
+                </button>
+                <button
+                  type="button"
+                  className={k.btn}
+                  onClick={() => {
+                    getEngine().append(queue);
+                    notify(`${songCount(queue.length)} added to the queue`);
+                  }}
+                  title="Add these songs to the end of the queue"
+                  data-nav
+                >
+                  <QueueIcon />
+                  Add to queue
+                </button>
+              </>
+            ) : null}
             {p.songs.length && (owned || !yours) ? (
               <DownloadButton
                 type="playlist"

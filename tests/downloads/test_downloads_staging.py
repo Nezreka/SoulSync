@@ -154,6 +154,11 @@ def test_exact_match_copies_to_transfer_and_marks_post_processing(tmp_path):
     assert result is True
     # File copied
     assert (transfer_dir / 'Hello.flac').exists()
+    # held for the pipeline: the folder watcher leaves it alone until
+    # post-processing lets go (core/imports/in_flight.py)
+    from core.imports import in_flight
+    assert in_flight.is_held(str(transfer_dir / 'Hello.flac'))
+    in_flight.release(str(transfer_dir / 'Hello.flac'))
     # Task transitioned to post_processing
     assert download_tasks['t4']['status'] == 'post_processing'
     assert download_tasks['t4']['username'] == 'staging'

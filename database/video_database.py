@@ -91,7 +91,7 @@ def _yt_skip_reason(state) -> str | None:
     return "%d failed attempt%s — will try again on the next run" % (
         attempts, "" if attempts == 1 else "s")
 
-SCHEMA_VERSION = 85   # v85: collection_definitions.show_on_home + show_in_guide (a collection's own home row and guide channel, NULL = the default) and the chart presets named by kind; v84: collection_members (each collection's library members, resolved ahead for the player); v83: video_downloads.client_id + routing_key (the download client instance a grab went to, and the library routing its completed path is read by, #2336); v82: video_title_names (the names a title is known by, for the display title, #2367); v81: subtitle_ai_jobs (the ai subtitle queue) + subtitle_delays (a profile's delay per subtitle file); v80: video_file_loudness (each file's measured loudness, for the player's video levelling); v79: skip markers (video_segments, suppressions, audio fingerprints, analysis state, written .edl sidecars; existing libraries don't write .edl until switched on); v78: seerr_request_links (seerr in front, soulsync behind it in place of radarr and sonarr, #2324); v77: home_videos (a player library of clips from a camera or phone, never looked up); v76: video_requests.acquisition + video_wishlist.awaiting_selection (an approved request held for a release pick, #2199); v75: video_request_log.kind (music, movies and TV each have their own request limit); v74: quality_profiles.media_type (movie | tv | NULL = both, #2168); v73: video_request_log (the request limit counts asks, not surviving rows) + video_downloads/video_download_history.profile_id (who started a grab); v72: idx_episodes_summary (the library manager sums a show up from the index alone); v71: video_title_freshness (when each source was last asked about a title, for the detail page refresh); v70: video_file_changes (file history and undo) + movies/shows.hands_off (the padlock: automation leaves the title and its files alone); v69: episode_scene_numbers (a lumped anime season the server numbers TMDB's way is searched by its split numbers) + re-sync those shows; v68: re-sync anime whose split the anime map's stale or early entries held back (Dandadan, Apothecary Diaries, Tokyo Revengers); v67: video_wishlist.filed_library_id (the library a wish files into, for the wanted list's library filter, #2029); v66: second copies in another library (video_title_copies, video_library_id on wishlist / downloads / movies / shows, the movie wishlist unique per library, #2029); v65: video_libraries + video_title_libraries (#2029, the main and 4K folders become libraries); v64: re-sync anime TMDB lumped that AniList splits; v63: video_title_profiles (a quality profile picked for a title before it lands); v62: video_watch_state (per-profile watch state, #1941); v61: anime layer (anime_id_map, video_anime, anilist by id, on for everyone once); v60: media_files audio/subtitle languages (#Thibs language tags); v59: re-sync shows left with day-apart lumped-season rows; v58: video_airing_offers (airing auto-wishlist receipts); v57: video_repair_findings.last_error + video_repair_job_runs.error_text (findings parity); v56: re-sync shows TMDB lumped into one season (tvdb regroup); v54: shows.library_name + show_type_hints (anime by library); v53: tvdb_episode_cache (scene numbering); v52: subtitle_overrides ("Replace Bazarr" Phase 3); v51: subtitle_fetch_history + subtitle_quota ("Replace Bazarr" Phase 2); v50: subtitle_wanted ("Replace Bazarr" subtitle wanted queue); v49: per-profile video_watchlist/video_wishlist isolation; v48: video_manual_matches ("I have this" manual library links); v47: video_extto_cache (Fresh Releases match cache); v46: media_files format facts (channels/HDR/Atmos badges); v45: per-episode watch state + resume offsets (Continue Watching); v44: video_wishlist.search_attempts/last_search_at
+SCHEMA_VERSION = 87   # v87: video_preview_thumbs (the background preview thumbnail job's record, by file name + size); v86: video_requests metadata (source, requested_seasons, target_library_id/name, approved_by_name, modified_by/name/at) + video_request_events timeline (#2416); v85: collection_definitions.show_on_home + show_in_guide (a collection's own home row and guide channel, NULL = the default) and the chart presets named by kind; v84: collection_members (each collection's library members, resolved ahead for the player); v83: video_downloads.client_id + routing_key (the download client instance a grab went to, and the library routing its completed path is read by, #2336); v82: video_title_names (the names a title is known by, for the display title, #2367); v81: subtitle_ai_jobs (the ai subtitle queue) + subtitle_delays (a profile's delay per subtitle file); v80: video_file_loudness (each file's measured loudness, for the player's video levelling); v79: skip markers (video_segments, suppressions, audio fingerprints, analysis state, written .edl sidecars; existing libraries don't write .edl until switched on); v78: seerr_request_links (seerr in front, soulsync behind it in place of radarr and sonarr, #2324); v77: home_videos (a player library of clips from a camera or phone, never looked up); v76: video_requests.acquisition + video_wishlist.awaiting_selection (an approved request held for a release pick, #2199); v75: video_request_log.kind (music, movies and TV each have their own request limit); v74: quality_profiles.media_type (movie | tv | NULL = both, #2168); v73: video_request_log (the request limit counts asks, not surviving rows) + video_downloads/video_download_history.profile_id (who started a grab); v72: idx_episodes_summary (the library manager sums a show up from the index alone); v71: video_title_freshness (when each source was last asked about a title, for the detail page refresh); v70: video_file_changes (file history and undo) + movies/shows.hands_off (the padlock: automation leaves the title and its files alone); v69: episode_scene_numbers (a lumped anime season the server numbers TMDB's way is searched by its split numbers) + re-sync those shows; v68: re-sync anime whose split the anime map's stale or early entries held back (Dandadan, Apothecary Diaries, Tokyo Revengers); v67: video_wishlist.filed_library_id (the library a wish files into, for the wanted list's library filter, #2029); v66: second copies in another library (video_title_copies, video_library_id on wishlist / downloads / movies / shows, the movie wishlist unique per library, #2029); v65: video_libraries + video_title_libraries (#2029, the main and 4K folders become libraries); v64: re-sync anime TMDB lumped that AniList splits; v63: video_title_profiles (a quality profile picked for a title before it lands); v62: video_watch_state (per-profile watch state, #1941); v61: anime layer (anime_id_map, video_anime, anilist by id, on for everyone once); v60: media_files audio/subtitle languages (#Thibs language tags); v59: re-sync shows left with day-apart lumped-season rows; v58: video_airing_offers (airing auto-wishlist receipts); v57: video_repair_findings.last_error + video_repair_job_runs.error_text (findings parity); v56: re-sync shows TMDB lumped into one season (tvdb regroup); v54: shows.library_name + show_type_hints (anime by library); v53: tvdb_episode_cache (scene numbering); v52: subtitle_overrides ("Replace Bazarr" Phase 3); v51: subtitle_fetch_history + subtitle_quota ("Replace Bazarr" Phase 2); v50: subtitle_wanted ("Replace Bazarr" subtitle wanted queue); v49: per-profile video_watchlist/video_wishlist isolation; v48: video_manual_matches ("I have this" manual library links); v47: video_extto_cache (Fresh Releases match cache); v46: media_files format facts (channels/HDR/Atmos badges); v45: per-episode watch state + resume offsets (Continue Watching); v44: video_wishlist.search_attempts/last_search_at
 
 _DEFAULT_DB_PATH = "database/video_library.db"
 
@@ -609,6 +609,16 @@ _COLUMN_MIGRATIONS = [
     # upgrade
     ("video_requests", "acquisition", "TEXT"),
     ("video_wishlist", "awaiting_selection", "INTEGER NOT NULL DEFAULT 0"),
+    # v86 (#2416): request metadata + history visibility (source, requested seasons,
+    # target library, approver name, last modified tracking)
+    ("video_requests", "source", "TEXT DEFAULT 'soulsync'"),
+    ("video_requests", "requested_seasons", "TEXT"),
+    ("video_requests", "target_library_id", "INTEGER"),
+    ("video_requests", "target_library_name", "TEXT"),
+    ("video_requests", "approved_by_name", "TEXT"),
+    ("video_requests", "modified_by", "INTEGER"),
+    ("video_requests", "modified_by_name", "TEXT"),
+    ("video_requests", "modified_at", "TIMESTAMP"),
 ]
 
 
@@ -6597,15 +6607,34 @@ class VideoDatabase:
         finally:
             conn.close()
 
-    def prune_missing(self, table: str, server_source: str, seen_ids) -> int:
+    def prune_missing(self, table: str, server_source: str, seen_ids, *, trusted: bool = False) -> int:
+        """Delete top-level rows for a server that the scan no longer saw; the
+        count removed. See prune_missing_report."""
+        return self.prune_missing_report(table, server_source, seen_ids, trusted=trusted)["removed"]
+
+    # a removal this big is held unless the scan is trusted (#2488)
+    PRUNE_HOLD_SHARE = 0.5
+    PRUNE_HOLD_MIN_ROWS = 100
+    _HELD_KEY = "video_prune_held"
+
+    def prune_missing_report(self, table: str, server_source: str, seen_ids, *,
+                             trusted: bool = False) -> dict:
         """Delete top-level rows for a server that the scan no longer saw.
         ``table`` is internal ('movies'|'shows'); cascades clean children.
 
-        Safety (mirrors music's deep scan): if removal would wipe >50% of a
-        >100-row library, assume a partial server failure and skip it."""
+        Safety (mirrors music's deep scan): removing more than half of a
+        library over 100 rows reads as a partial server answer, unless the
+        scan is ``trusted`` (the server's own count matched what was read, no
+        title failed, not stopped: the library really did shrink, #2488).
+        A removal held back is kept for an admin to look at and confirm
+        (held_prunes / confirm_held_prune) instead of retrying forever.
+
+        Returns {table, existing, stale, removed, kept, reason}. Database
+        rows only: no file is ever touched."""
         if table not in ("movies", "shows"):
             raise ValueError(f"prune_missing: unexpected table {table!r}")
         seen = {str(s) for s in seen_ids}
+        out = {"table": table, "existing": 0, "stale": 0, "removed": 0, "kept": 0, "reason": None}
         conn = self._get_connection()
         try:
             existing = [r["server_id"] for r in conn.execute(
@@ -6620,18 +6649,206 @@ class VideoDatabase:
                      "WHERE s.server_source=? AND s.server_id=?)")
             stale = [sid for sid in stale if not (
                 str(sid).startswith("ss:") and self._owned_files_there(conn, owner, (server_source, sid)))]
-            if len(stale) > len(existing) * 0.5 and len(existing) > 100:
-                logger.warning(
-                    "Video deep scan: %d/%d %s stale (>50%%) — skipping removal (likely a "
-                    "partial server response)", len(stale), len(existing), table)
-                return 0
+            # titles an admin chose to keep stay, whatever this scan's size or
+            # trust, until the server lists them again (release_held) (#2488)
+            kept_ids = set(self._kept(conn).get("%s:%s" % (table, server_source)) or ())
+            stale = [sid for sid in stale if str(sid) not in kept_ids]
+            out.update(existing=len(existing), stale=len(stale))
+            big = (len(stale) > len(existing) * self.PRUNE_HOLD_SHARE
+                   and len(existing) > self.PRUNE_HOLD_MIN_ROWS)
+            if big and not trusted:
+                reason = ("%d of %d %s weren't in the server's answer, and the scan couldn't confirm "
+                          "it read the whole library" % (len(stale), len(existing), table))
+                logger.warning("Video scan: %s; keeping them until an admin confirms", reason)
+                self._hold_prune(conn, table, server_source, stale, len(existing), reason)
+                conn.commit()
+                out.update(kept=len(stale), reason=reason)
+                return out
+            if big:
+                logger.info("Video scan: removing %d/%d %s, allowed because the scan is trusted "
+                            "(the server's count matched what was read)", len(stale), len(existing), table)
             for sid in stale:
                 conn.execute(f"DELETE FROM {table} WHERE server_source=? AND server_id=?",
                              (server_source, sid))
+            if stale:
+                self._sweep_overlay_ledger(conn)
+            # a scan that settled this library leaves nothing waiting on it
+            self._hold_prune(conn, table, server_source, [], len(existing), None)
             conn.commit()
-            return len(stale)
+            out["removed"] = len(stale)
         finally:
             conn.close()
+        if out["removed"]:
+            self._sweep_overlay_assets()
+        return out
+
+    def _held(self, conn) -> dict:
+        row = conn.execute("SELECT value FROM video_settings WHERE key=?", (self._HELD_KEY,)).fetchone()
+        try:
+            held = json.loads(row[0]) if row and row[0] else {}
+        except (TypeError, ValueError):
+            held = {}
+        return held if isinstance(held, dict) else {}
+
+    _KEPT_KEY = "video_prune_kept"
+
+    def _kept(self, conn) -> dict:
+        row = conn.execute("SELECT value FROM video_settings WHERE key=?", (self._KEPT_KEY,)).fetchone()
+        try:
+            kept = json.loads(row[0]) if row and row[0] else {}
+        except (TypeError, ValueError):
+            kept = {}
+        return kept if isinstance(kept, dict) else {}
+
+    def _save_setting(self, conn, key, value) -> None:
+        conn.execute("INSERT INTO video_settings(key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) "
+                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP",
+                     (key, json.dumps(value)))
+
+    def _hold_prune(self, conn, table, server_source, stale, existing, reason) -> None:
+        held = self._held(conn)
+        key = "%s:%s" % (table, server_source)
+        # titles an admin chose to keep aren't asked about again (#2488)
+        kept = set(self._kept(conn).get(key) or ())
+        stale = [s for s in stale if str(s) not in kept]
+        if stale:
+            held[key] = {"table": table, "server_source": server_source, "ids": [str(s) for s in stale],
+                         "existing": int(existing), "reason": reason,
+                         "at": datetime.now(timezone.utc).isoformat()}
+        elif key in held:
+            held.pop(key)
+        else:
+            return
+        conn.execute("INSERT INTO video_settings(key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) "
+                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP",
+                     (self._HELD_KEY, json.dumps(held)))
+
+    def held_prunes(self, preview: int = 25) -> list:
+        """Removals a scan held back (#2488): per library, how many, why, when,
+        and the first titles, for an admin to look over before confirming."""
+        conn = self._get_connection()
+        try:
+            out = []
+            for key, hold in sorted(self._held(conn).items()):
+                table, server = hold.get("table"), hold.get("server_source")
+                if table not in ("movies", "shows"):
+                    continue
+                ids = list(hold.get("ids") or [])
+                present = []
+                for i in range(0, len(ids), 500):
+                    chunk = ids[i:i + 500]
+                    present += [dict(r) for r in conn.execute(
+                        f"SELECT id, title, year, server_id FROM {table} WHERE server_source=? "
+                        f"AND server_id IN ({','.join('?' * len(chunk))})", (server, *chunk))]
+                present.sort(key=lambda r: str(r.get("title") or "").lower())
+                out.append({"key": key, "table": table, "server_source": server, "count": len(present),
+                            "existing": hold.get("existing"), "reason": hold.get("reason"),
+                            "at": hold.get("at"),
+                            "titles": [{"title": r["title"], "year": r["year"]} for r in present[:preview]]})
+            return [h for h in out if h["count"]]
+        finally:
+            conn.close()
+
+    def confirm_held_prune(self, table: str, server_source: str) -> int:
+        """An admin's go-ahead for a held removal: the titles it held that are
+        still there go (a title soulsync placed with its file still on disk
+        stays, as in a scan). Database rows only; the files are never touched."""
+        if table not in ("movies", "shows"):
+            raise ValueError("unknown library")
+        conn = self._get_connection()
+        try:
+            held = self._held(conn)
+            hold = held.get("%s:%s" % (table, server_source)) or {}
+            owner = ("movie_id IN (SELECT id FROM movies WHERE server_source=? AND server_id=?)"
+                     if table == "movies" else
+                     "episode_id IN (SELECT e.id FROM episodes e JOIN shows s ON s.id=e.show_id "
+                     "WHERE s.server_source=? AND s.server_id=?)")
+            removed = 0
+            for sid in hold.get("ids") or []:
+                if str(sid).startswith("ss:") and self._owned_files_there(conn, owner, (server_source, sid)):
+                    continue
+                removed += conn.execute(f"DELETE FROM {table} WHERE server_source=? AND server_id=?",
+                                        (server_source, sid)).rowcount
+            if removed:
+                self._sweep_overlay_ledger(conn)
+            self._hold_prune(conn, table, server_source, [], 0, None)
+            conn.commit()
+            logger.info("Video library: an admin confirmed removing %d %s no longer on %s",
+                        removed, table, server_source)
+        finally:
+            conn.close()
+        if removed:
+            self._sweep_overlay_assets()
+        return removed
+
+    def dismiss_held_prune(self, table: str, server_source: str) -> None:
+        """Keep the titles a scan held back for good: later scans keep them
+        without asking again. (a scan that sees one on the server again drops
+        it from this list, release_held)"""
+        conn = self._get_connection()
+        try:
+            key = "%s:%s" % (table, server_source)
+            hold = self._held(conn).get(key) or {}
+            kept = self._kept(conn)
+            kept[key] = sorted(set(kept.get(key) or ()) | {str(i) for i in hold.get("ids") or ()})
+            self._save_setting(conn, self._KEPT_KEY, kept)
+            self._hold_prune(conn, table, server_source, [], 0, None)
+            conn.commit()
+        finally:
+            conn.close()
+
+    def release_held(self, table: str, server_source: str, seen_ids) -> None:
+        """A scan saw these on the server: they aren't gone, so a held removal
+        (or a keep) never applies to them. any scan, incremental too (#2488)"""
+        seen = {str(s) for s in seen_ids or ()}
+        if not seen:
+            return
+        key = "%s:%s" % (table, server_source)
+        conn = self._get_connection()
+        try:
+            held, kept = self._held(conn), self._kept(conn)
+            changed = False
+            hold = held.get(key)
+            if hold and seen & set(hold.get("ids") or ()):
+                hold["ids"] = [i for i in hold["ids"] if i not in seen]
+                if hold["ids"]:
+                    held[key] = hold
+                else:
+                    held.pop(key)
+                self._save_setting(conn, self._HELD_KEY, held)
+                changed = True
+            if seen & set(kept.get(key) or ()):
+                kept[key] = [i for i in kept[key] if i not in seen]
+                self._save_setting(conn, self._KEPT_KEY, kept)
+                changed = True
+            if changed:
+                conn.commit()
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _sweep_overlay_ledger(conn) -> None:
+        """the overlay ledger keeps no foreign key: rows for titles, seasons or
+        episodes that are gone are dropped with them (#2488)"""
+        for kind, table in (("movie", "movies"), ("show", "shows"),
+                            ("season", "seasons"), ("episode", "episodes")):
+            conn.execute(f"DELETE FROM overlay_apply WHERE kind=? AND item_id NOT IN (SELECT id FROM {table})",
+                         (kind,))
+
+    def _sweep_overlay_assets(self) -> None:
+        """the stored base and backup posters of titles that are gone, which a
+        new title reusing the id would otherwise pick up. after the removal is
+        committed, on a connection of its own: a failed commit never costs a
+        poster, and the folder listing never runs under the write lock"""
+        try:
+            from core.video.overlays.assets import sweep_orphan_assets
+            conn = self._get_connection()
+            try:
+                sweep_orphan_assets(conn)
+            finally:
+                conn.close()
+        except Exception:   # noqa: BLE001 - the rows went; the files go on the next sweep
+            logger.debug("overlay asset sweep failed", exc_info=True)
 
     # ── what soulsync itself put in the library (core/video/owned_ids.py) ────
     @staticmethod
@@ -6948,7 +7165,14 @@ class VideoDatabase:
                 "SELECT e.id, e.show_id, e.season_number, e.episode_number, e.title, "
                 "e.overview, e.air_date, e.runtime_minutes, e.rating, e.has_file, e.monitored, "
                 "e.still_url, (e.still_url IS NOT NULL AND e.still_url<>'') AS has_still, "
-                "s.tmdb_id AS show_tmdb_id, w.status AS wishlist_status, "
+                "s.tmdb_id AS show_tmdb_id, "
+                # any profile's wish: a wished episode is fetched for the house, as
+                # the show page says (Dec 6: the kids' calendar showed an episode
+                # the admin had wished as Missing, with a Request button). this
+                # profile's own row first when there is one
+                "(SELECT w.status FROM video_wishlist w WHERE w.kind='episode' AND w.tmdb_id = s.tmdb_id "
+                "  AND w.season_number = e.season_number AND w.episode_number = e.episode_number "
+                "  ORDER BY (w.profile_id = ?) DESC LIMIT 1) AS wishlist_status, "
                 "s.title AS show_title, s.network, s.airs_time, s.year AS show_year, s.status AS show_status, "
                 "(s.poster_url IS NOT NULL AND s.poster_url<>'') AS show_has_poster, "
                 "(s.backdrop_url IS NOT NULL AND s.backdrop_url<>'') AS show_has_backdrop "
@@ -6957,8 +7181,6 @@ class VideoDatabase:
                 # sqlite_stat1) walked every show's every episode: 6.1s for one
                 # week over 220k episodes, 0.09s this way, same rows.
                 "FROM episodes e CROSS JOIN shows s ON s.id = e.show_id "
-                "LEFT JOIN video_wishlist w ON w.profile_id=? AND w.kind='episode' AND w.tmdb_id = s.tmdb_id "
-                "  AND w.season_number = e.season_number AND w.episode_number = e.episode_number "
                 "WHERE " + srv_where + " "
                 "AND e.air_date IS NOT NULL AND e.air_date >= ? AND e.air_date <= ?" + wl_where + " "
                 "ORDER BY e.air_date, COALESCE(s.sort_title, s.title) COLLATE NOCASE, "
@@ -7493,6 +7715,30 @@ class VideoDatabase:
             return r["tmdb_id"] if r else None
         except (sqlite3.Error, ValueError, TypeError):
             return None
+        finally:
+            conn.close()
+
+    def set_server_poster_path(self, kind: str, item_id: int, path: str) -> bool:
+        """Point a title's poster at the media server's new art (#2491): after
+        an overlay upload Plex serves it under a new thumb path. Only replaces
+        a server path (one starting with '/'): a local poster or a TMDB one the
+        library chose is left as it is."""
+        if not path or not str(path).startswith("/"):
+            return False
+        table, col = {"movie": ("movies", "poster_url"), "show": ("shows", "poster_url"),
+                      "season": ("seasons", "poster_url"),
+                      "episode": ("episodes", "still_url")}.get(str(kind).lower(), (None, None))
+        if not table:
+            return False
+        conn = self._get_connection()
+        try:
+            cur = conn.execute(f"UPDATE {table} SET {col}=? WHERE id=? AND {col} LIKE '/%'",
+                               (str(path), int(item_id)))
+            conn.commit()
+            return cur.rowcount > 0
+        except sqlite3.Error:
+            logger.exception("set_server_poster_path failed for %s %s", kind, item_id)
+            return False
         finally:
             conn.close()
 
@@ -8290,7 +8536,9 @@ class VideoDatabase:
             d = dict(row)
             out = {
                 "title": d.get("title"), "year": d.get("year"),
-                "runtime": d.get("runtime_minutes"), "status": d.get("status"),
+                "runtime": d.get("runtime_minutes"),
+                "status": self._overlay_status(conn, kind, int(item_id), d.get("status")),
+                "status_raw": d.get("status"),
                 "content_rating": d.get("content_rating"),
                 "tmdb": d.get("rating"), "imdb": d.get("imdb_rating"),
                 "rt": d.get("rt_rating"), "metacritic": d.get("metacritic"),
@@ -8358,12 +8606,45 @@ class VideoDatabase:
             conn.close()
 
     @staticmethod
+    def _overlay_status(conn, kind: str, item_id, raw):
+        """the status word overlay conditions see (core/video/overlays/fields.
+        canonical_status, #2490 #2493): the provider's raw status in one
+        vocabulary, and for a show whether a season is airing right now, from
+        its episodes' air dates. the stored status is never changed"""
+        from datetime import date
+
+        from core.video.overlays.fields import canonical_status
+        if kind != "show" or not item_id:
+            return canonical_status(raw, kind=kind)
+        last = nxt = None
+        try:
+            today = date.today().isoformat()
+            # the episode list first; the show's own last-aired date from the
+            # provider covers a show whose list is thin. the next episode can
+            # only come from the list (the airing calendar keeps it filled)
+            row = conn.execute(
+                "SELECT (SELECT MAX(air_date) FROM episodes WHERE show_id=? AND air_date <> '' "
+                "        AND substr(air_date,1,10) <= ?) AS last_aired, "
+                "       (SELECT MIN(air_date) FROM episodes WHERE show_id=? AND air_date <> '' "
+                "        AND substr(air_date,1,10) > ?) AS next_airing, "
+                "       (SELECT last_air_date FROM shows WHERE id=?) AS show_last",
+                (int(item_id), today, int(item_id), today, int(item_id))).fetchone()
+            if row:
+                last, nxt = row[0], row[1]
+                show_last = str(row[2] or "")[:10]
+                if show_last and show_last <= today and (not last or show_last > str(last)[:10]):
+                    last = show_last
+        except sqlite3.Error:
+            logger.debug("overlay status dates failed for show %s", item_id, exc_info=True)
+        return canonical_status(raw, kind="show", last_aired=last, next_airing=nxt)
+
+    @staticmethod
     def _empty_overlay_values() -> dict:
         """Full badge-value key set (all None) so a season/episode payload has the
         same shape as movie/show — the editor + compositor use .get(), but keeping
         parity avoids surprises."""
         return {k: None for k in (
-            "title", "year", "runtime", "status", "content_rating",
+            "title", "year", "runtime", "status", "status_raw", "content_rating",
             "tmdb", "imdb", "rt", "metacritic", "trakt", "tvmaze", "anilist",
             "streaming", "collection", "tagline", "mediastinger", "awards",
             "studio", "network", "logo_url", "subtitles",
@@ -8381,7 +8662,7 @@ class VideoDatabase:
             if kind == "season":
                 row = conn.execute(
                     "SELECT se.title, se.season_number, sh.title AS show_title, "
-                    "sh.content_rating, sh.network, sh.year, "
+                    "sh.content_rating, sh.network, sh.year, sh.id AS show_id, sh.status AS show_status, "
                     "(SELECT COUNT(*) FROM episodes e WHERE e.season_id = se.id) AS episode_count, "
                     "(se.poster_url IS NOT NULL AND se.poster_url <> '') AS has_poster "
                     "FROM seasons se JOIN shows sh ON sh.id = se.show_id WHERE se.id=?",
@@ -8397,6 +8678,9 @@ class VideoDatabase:
                     "content_rating": d.get("content_rating"),
                     "network": d.get("network"), "year": d.get("year"),
                     "has_poster": bool(d.get("has_poster")),
+                    # a season shows its show's status (the editor offers it)
+                    "status": self._overlay_status(conn, "show", d.get("show_id"), d.get("show_status")),
+                    "status_raw": d.get("show_status"),
                 })
                 return out
             # episode
@@ -8539,7 +8823,9 @@ class VideoDatabase:
         conn = self._get_connection()
         try:
             if scope == "season":
-                where = ["seasons.server_id IS NOT NULL", "seasons.server_id <> ''"]
+                # not on a server yet (an ss: id): nowhere to push a poster
+                where = ["seasons.server_id IS NOT NULL", "seasons.server_id <> ''",
+                         "seasons.server_id NOT LIKE 'ss:%'", "COALESCE(shows.server_id,'') NOT LIKE 'ss:%'"]
                 params = []
                 if server_source:
                     where.append("shows.server_source = ?")
@@ -8557,7 +8843,8 @@ class VideoDatabase:
                     params).fetchall()
                 return [dict(r) for r in rows]
             if scope == "episode":
-                where = ["episodes.server_id IS NOT NULL", "episodes.server_id <> ''"]
+                where = ["episodes.server_id IS NOT NULL", "episodes.server_id <> ''",
+                         "episodes.server_id NOT LIKE 'ss:%'", "COALESCE(shows.server_id,'') NOT LIKE 'ss:%'"]
                 params = []
                 if server_source:
                     where.append("episodes.server_source = ?")
@@ -8577,7 +8864,10 @@ class VideoDatabase:
             table = {"movie": "movies", "show": "shows"}.get(scope)
             if not table:
                 return []
-            where = [f"{table}.server_id IS NOT NULL", f"{table}.server_id <> ''"]
+            # a title soulsync placed that no server has scanned yet (ss:, every
+            # title of a disk-only library) has nowhere to push a poster
+            where = [f"{table}.server_id IS NOT NULL", f"{table}.server_id <> ''",
+                     f"{table}.server_id NOT LIKE 'ss:%'"]
             params = []
             if server_source:
                 where.append(f"{table}.server_source = ?")
@@ -8639,8 +8929,20 @@ class VideoDatabase:
                 "SELECT id, season_number, title, overview, "
                 "(poster_url IS NOT NULL AND poster_url<>'') AS has_poster "
                 "FROM seasons WHERE show_id=? ORDER BY season_number", (show_id,)).fetchall()
-            eps = conn.execute(
-                "SELECT e.id, e.season_number, e.episode_number, e.title, e.overview, e.air_date, "
+            # the same show split in two by the media server (Plex keeps
+            # "Big Brother (AU)" and "Big.Brother.(AU)" on two drives as two
+            # shows): one tmdb id, two rows. each page counts the other's
+            # episodes as owned and plays them from there (Dec 5: season 16
+            # read as all missing on the copy that held season 17)
+            siblings = []
+            if show["tmdb_id"]:
+                siblings = [r[0] for r in conn.execute(
+                    "SELECT id FROM shows WHERE tmdb_id=? AND id<>?",
+                    (show["tmdb_id"], show_id)).fetchall()]
+            ids = [show_id] + siblings
+            marks = ",".join("?" * len(ids))
+            rows = conn.execute(
+                "SELECT e.id, e.show_id, e.season_number, e.episode_number, e.title, e.overview, e.air_date, "
                 "e.runtime_minutes, e.rating, e.monitored, e.has_file, e.added_at, "
                 f"{pc} AS play_count, {lv} AS last_viewed_at, {vo} AS view_offset_ms, "
                 "(e.still_url IS NOT NULL AND e.still_url<>'') AS has_still, "
@@ -8648,10 +8950,26 @@ class VideoDatabase:
                 "(SELECT COUNT(*) FROM media_files f WHERE f.episode_id=e.id) AS versions, "
                 "(SELECT f.resolution FROM media_files f WHERE f.episode_id=e.id "
                 "  ORDER BY f.size_bytes DESC LIMIT 1) AS resolution "
-                f"FROM episodes e{join} WHERE e.show_id=? "
-                "ORDER BY e.season_number, e.episode_number", (show_id,)).fetchall()
+                f"FROM episodes e{join} WHERE e.show_id IN ({marks}) "  # noqa: S608 - placeholders only
+                "ORDER BY e.season_number, e.episode_number", tuple(ids)).fetchall()
         finally:
             conn.close()
+
+        # one row per (season, episode): this show's own, unless only another
+        # copy has the file
+        picked: dict = {}
+        for r in rows:
+            key = (r["season_number"], r["episode_number"])
+            cur = picked.get(key)
+            if cur is None:
+                picked[key] = r
+                continue
+            mine_first = cur["show_id"] == show_id
+            if r["has_file"] and not cur["has_file"]:
+                picked[key] = r
+            elif not cur["has_file"] and not r["has_file"] and not mine_first and r["show_id"] == show_id:
+                picked[key] = r
+        eps = sorted(picked.values(), key=lambda r: (r["season_number"], r["episode_number"]))
 
         by_season: dict = {}
         for e in eps:
@@ -12795,11 +13113,63 @@ class VideoDatabase:
                     "last_refusal_quality=?, "
                     "search_snapshot=COALESCE(?, search_snapshot) WHERE " + where,
                     [refusal, refusal_quality, snap] + args)
+            self._log_search_on_requests(conn, kind, tmdb_id, grabbed, where, args,
+                                         season_number=season_number, episode_number=episode_number,
+                                         refusal=refusal)
             conn.commit()
         except sqlite3.Error:
             logger.exception("record_wishlist_search_outcome failed")
         finally:
             conn.close()
+
+    def _log_search_on_requests(self, conn, kind, tmdb_id, grabbed, where, args, *,
+                                season_number=None, episode_number=None, refusal=None) -> None:
+        """a search's outcome in the history of the approved requests it was
+        for (#2467). fruitless searches in a row are one entry that keeps
+        count, so an hourly search doesn't bury the timeline; a grab is its
+        own entry. best-effort: the wishlist update stands either way"""
+        try:
+            if str(kind) == "movie":
+                found = conn.execute(
+                    "SELECT id FROM video_requests WHERE kind='movie' AND tmdb_id=? AND status='approved' "
+                    "AND available_at IS NULL", (tmdb_id,)).fetchall()
+            else:
+                found = conn.execute(
+                    "SELECT id FROM video_requests WHERE tmdb_id=? AND status='approved' AND available_at IS NULL "
+                    "AND (kind='show' OR (kind='episode' AND season_number IS ? AND episode_number IS ?))",
+                    (tmdb_id, season_number, episode_number)).fetchall()
+            ids = [int(r[0]) for r in found]
+            if not ids:
+                return
+            label = ""
+            if str(kind) != "movie" and season_number is not None and episode_number is not None:
+                label = "S%02dE%02d: " % (int(season_number), int(episode_number))
+            def said(text):
+                return label + text if label else text[:1].upper() + text[1:]
+            if grabbed:
+                for rid in ids:
+                    conn.execute(
+                        "INSERT INTO video_request_events (request_id, event_type, actor_name, source, details) "
+                        "VALUES (?, 'found', 'System', 'system', ?)", (rid, said("found a release, downloading")))
+                return
+            row = conn.execute("SELECT MAX(COALESCE(search_attempts,0)) FROM video_wishlist WHERE " + where,
+                               args).fetchone()
+            n = int((row and row[0]) or 1)
+            text = said(("searched once" if n == 1 else "searched %d times" % n) + (
+                ", turned down: %s" % refusal if refusal else ", nothing found"))
+            for rid in ids:
+                last = conn.execute(
+                    "SELECT id, event_type FROM video_request_events WHERE request_id=? ORDER BY id DESC LIMIT 1",
+                    (rid,)).fetchone()
+                if last and last[1] == "searched":
+                    conn.execute("UPDATE video_request_events SET details=?, created_at=datetime('now') WHERE id=?",
+                                 (text, int(last[0])))
+                else:
+                    conn.execute(
+                        "INSERT INTO video_request_events (request_id, event_type, actor_name, source, details) "
+                        "VALUES (?, 'searched', 'System', 'system', ?)", (rid, text))
+        except sqlite3.Error:
+            logger.debug("request history: search outcome not logged", exc_info=True)
 
     def record_wishlist_search_note(self, kind: str, tmdb_id, note,
                                     season_number=None, episode_number=None,
@@ -13098,6 +13468,23 @@ class VideoDatabase:
             return {}
         finally:
             conn.close()
+
+    def _inherited_quality_id(self, kind: str, req: dict):
+        """the quality profile a request without one of its own is searched
+        with (#2467): the title's, else its video library's default. None
+        leaves the kind's default"""
+        title_kind = "movie" if kind == "movie" else "show"
+        try:
+            tmdb_id = int(req.get("tmdb_id") or 0) or None
+            own = self.quality_profile_id_for(title_kind, tmdb_id=tmdb_id)
+            if own:
+                return own
+            from core.video.libraries import default_profile_for
+            return default_profile_for(self, title_kind, tmdb_id=tmdb_id,
+                                       explicit_id=req.get("target_library_id"), title=req.get("title"))
+        except Exception:  # noqa: BLE001 - the kind's default, as before
+            logger.debug("inherited quality profile lookup failed", exc_info=True)
+            return None
 
     def quality_profile_id_for(self, kind: str, *, tmdb_id=None, library_id=None):
         """The per-title quality-profile id for a movie/show (P2), or None for
@@ -13629,11 +14016,25 @@ class VideoDatabase:
                           year=None, poster_url=None, note=None, monitor="future",
                           quality_profile_id=None, season_number=None,
                           episode_number=None, youtube_id=None,
-                          channel_youtube_id=None, channel_title=None):
+                          channel_youtube_id=None, channel_title=None,
+                          source="soulsync", requested_seasons=None,
+                          target_library_id=None, target_library_name=None):
         """File a request. One PENDING request per identity — (profile, kind,
         tmdb) for movies/shows, (profile, kind, tmdb, season, episode) for
         episodes, (profile, kind, youtube_id) for youtube. Re-asking returns
         the existing id ('already'). Returns (id, created)."""
+        src = str(source or "soulsync").strip().lower() or "soulsync"
+        seasons_json = None
+        if requested_seasons is not None:
+            if isinstance(requested_seasons, str):
+                seasons_json = requested_seasons.strip() or None
+            else:
+                try:
+                    clean_seasons = sorted({int(s) for s in requested_seasons if int(s) >= 0})
+                    if clean_seasons:
+                        seasons_json = json.dumps(clean_seasons)
+                except (TypeError, ValueError):
+                    seasons_json = None
         conn = self._get_connection()
         try:
             if kind == "episode":
@@ -13657,8 +14058,9 @@ class VideoDatabase:
             cur = conn.execute(
                 "INSERT INTO video_requests (profile_id, requester_name, kind, tmdb_id, title, "
                 "year, poster_url, note, monitor, quality_profile_id, season_number, "
-                "episode_number, youtube_id, channel_youtube_id, channel_title) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "episode_number, youtube_id, channel_youtube_id, channel_title, "
+                "source, requested_seasons, target_library_id, target_library_name) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (int(profile_id), requester_name, kind, int(tmdb_id), title, year,
                  poster_url, note, monitor or "future",
                  int(quality_profile_id) if quality_profile_id else None,
@@ -13666,12 +14068,21 @@ class VideoDatabase:
                  int(episode_number) if episode_number is not None else None,
                  str(youtube_id) if youtube_id else None,
                  str(channel_youtube_id) if channel_youtube_id else None,
-                 str(channel_title) if channel_title else None))
+                 str(channel_title) if channel_title else None,
+                 src, seasons_json,
+                 int(target_library_id) if target_library_id else None,
+                 str(target_library_name).strip()[:120] if target_library_name else None))
+            rid = cur.lastrowid
             # the request limit counts from this log, which outlives the row
             conn.execute("INSERT OR IGNORE INTO video_request_log (profile_id, request_id, kind) "
-                         "VALUES (?, ?, ?)", (int(profile_id), cur.lastrowid, kind))
+                         "VALUES (?, ?, ?)", (int(profile_id), rid, kind))
+            conn.execute(
+                "INSERT INTO video_request_events "
+                "(request_id, event_type, actor_id, actor_name, source, details) "
+                "VALUES (?, 'submitted', ?, ?, ?, ?)",
+                (rid, int(profile_id), requester_name, src, note))
             conn.commit()
-            return cur.lastrowid, True
+            return rid, True
         except sqlite3.Error:
             logger.exception("add_video_request failed")
             return None, False
@@ -13746,6 +14157,8 @@ class VideoDatabase:
         try:
             cur = conn.execute(
                 "DELETE FROM video_requests WHERE " + " AND ".join(where), args)
+            if cur.rowcount > 0:
+                conn.execute("DELETE FROM video_request_events WHERE request_id=?", (int(request_id),))
             conn.commit()
             return cur.rowcount > 0
         except sqlite3.Error:
@@ -13809,6 +14222,10 @@ class VideoDatabase:
         conn = self._get_connection()
         try:
             cur = conn.execute("DELETE FROM video_requests WHERE " + where, args)
+            if cur.rowcount > 0:
+                conn.execute(
+                    "DELETE FROM video_request_events WHERE request_id NOT IN (SELECT id FROM video_requests)"
+                )
             conn.commit()
             return cur.rowcount
         except sqlite3.Error:
@@ -13886,7 +14303,8 @@ class VideoDatabase:
 
     def claim_video_requests(self, kind, tmdb_id, *, resolved_by, admin_response=None,
                              status="approved", season_number=None,
-                             episode_number=None, youtube_id=None) -> list:
+                             episode_number=None, youtube_id=None,
+                             resolved_by_name=None, event_details=None) -> list:
         """take every PENDING request for one title (several people may have
         asked) to ``status`` in one statement, and return the rows taken.
         claiming before acquiring is what keeps a deny that lands mid-approve
@@ -13895,6 +14313,7 @@ class VideoDatabase:
         episodes (or videos) are different titles."""
         if status not in ("approved", "denied"):
             return []
+        actor_name = str(resolved_by_name).strip()[:120] if resolved_by_name else None
         conn = self._get_connection()
         try:
             where = "kind=? AND tmdb_id=? AND status='pending'"
@@ -13913,15 +14332,26 @@ class VideoDatabase:
             ph = ",".join("?" * len(ids))
             cur = conn.execute(
                 f"UPDATE video_requests SET status=?, admin_response=?, resolved_by=?, "
-                f"resolved_at=datetime('now') WHERE status='pending' AND id IN ({ph})",
-                (status, admin_response, int(resolved_by), *ids))
-            conn.commit()
+                f"approved_by_name=?, modified_by=?, modified_by_name=?, "
+                f"resolved_at=datetime('now'), modified_at=datetime('now') "
+                f"WHERE status='pending' AND id IN ({ph})",
+                (status, admin_response, int(resolved_by), actor_name,
+                 int(resolved_by), actor_name, *ids))
             if cur.rowcount != len(ids):
                 # someone else resolved part of it between the read and the write
                 taken = {r[0] for r in conn.execute(
                     f"SELECT id FROM video_requests WHERE id IN ({ph}) AND status=? "
                     f"AND resolved_by=?", (*ids, status, int(resolved_by))).fetchall()}
                 rows = [r for r in rows if r["id"] in taken]
+            ev_type = "approved" if status == "approved" else "declined"
+            ev_detail = event_details if event_details is not None else admin_response
+            for r in rows:
+                conn.execute(
+                    "INSERT INTO video_request_events "
+                    "(request_id, event_type, actor_id, actor_name, source, details) "
+                    "VALUES (?, ?, ?, ?, 'soulsync', ?)",
+                    (int(r["id"]), ev_type, int(resolved_by), actor_name, ev_detail))
+            conn.commit()
             return rows
         except (sqlite3.Error, TypeError, ValueError):
             logger.exception("claim_video_requests failed")
@@ -13939,7 +14369,11 @@ class VideoDatabase:
         try:
             cur = conn.execute(
                 f"UPDATE video_requests SET status='pending', admin_response=NULL, resolved_by=NULL, "
-                f"resolved_at=NULL WHERE status='approved' AND id IN ({ph})", ids)
+                f"resolved_at=NULL, approved_by_name=NULL, modified_by=NULL, modified_by_name=NULL, "
+                f"modified_at=NULL WHERE status='approved' AND id IN ({ph})", ids)
+            conn.execute(
+                f"DELETE FROM video_request_events WHERE event_type='approved' AND request_id IN ({ph})",
+                ids)
             conn.commit()
             return cur.rowcount
         except sqlite3.Error:
@@ -14038,6 +14472,39 @@ class VideoDatabase:
                     r["state"] = "on_the_way"
         except sqlite3.Error:
             logger.exception("annotate_request_progress failed")
+        finally:
+            conn.close()
+
+    def request_search_state(self, kind, tmdb_id, *, profile_id, season_number=None,
+                             episode_number=None) -> dict:
+        """one request's wishlist rows that are still wanted, summed up for the
+        Requests page (#2467): how many, how many aren't out yet, the most
+        fruitless searches in a row, the last search, and the newest reason a
+        found release was turned down."""
+        wk = "movie" if kind == "movie" else "episode"
+        where = ("kind=? AND tmdb_id=? AND profile_id=? AND awaiting_selection=0 "
+                 "AND status NOT IN ('downloaded','failed')")
+        args: list = [wk, int(tmdb_id), int(profile_id)]
+        if kind == "episode":
+            where += " AND season_number=? AND episode_number=?"
+            args += [int(season_number or 0), int(episode_number or 0)]
+        conn = self._get_connection()
+        try:
+            row = conn.execute(
+                "SELECT COUNT(*) AS wanted, "
+                "COALESCE(SUM(CASE WHEN status='monitored' OR (kind='episode' AND air_date IS NOT NULL "
+                "  AND air_date != '' AND date(air_date) > date('now')) THEN 1 ELSE 0 END), 0) AS unreleased, "
+                "COALESCE(MAX(search_attempts), 0) AS searches, MAX(last_search_at) AS last_search_at "
+                "FROM video_wishlist WHERE " + where, args).fetchone()
+            why = conn.execute(
+                "SELECT last_refusal FROM video_wishlist WHERE " + where +
+                " AND COALESCE(last_refusal, '') != '' ORDER BY last_search_at DESC LIMIT 1", args).fetchone()
+            out = dict(row) if row else {}
+            out["refusal"] = why[0] if why else None
+            return out
+        except sqlite3.Error:
+            logger.exception("request_search_state failed")
+            return {}
         finally:
             conn.close()
 
@@ -14165,9 +14632,22 @@ class VideoDatabase:
         ph = ",".join("?" * len(ids))
         conn = self._get_connection()
         try:
+            pending_ids = [r[0] for r in conn.execute(
+                f"SELECT id FROM video_requests WHERE available_at IS NULL AND id IN ({ph})",
+                ids).fetchall()]
+            if not pending_ids:
+                return 0
+            pph = ",".join("?" * len(pending_ids))
             cur = conn.execute(
-                f"UPDATE video_requests SET available_at=datetime('now') "
-                f"WHERE available_at IS NULL AND id IN ({ph})", ids)
+                f"UPDATE video_requests SET available_at=datetime('now'), "
+                f"modified_by=NULL, modified_by_name='System', modified_at=datetime('now') "
+                f"WHERE available_at IS NULL AND id IN ({pph})", pending_ids)
+            for rid in pending_ids:
+                conn.execute(
+                    "INSERT INTO video_request_events "
+                    "(request_id, event_type, actor_id, actor_name, source, details) "
+                    "VALUES (?, 'available', NULL, 'System', 'system', 'Arrived in library')",
+                    (int(rid),))
             conn.commit()
             return cur.rowcount
         except sqlite3.Error:
@@ -14175,6 +14655,371 @@ class VideoDatabase:
             return 0
         finally:
             conn.close()
+
+    def record_video_request_event(self, request_ids, event_type: str, *,
+                                   actor_id=None, actor_name=None,
+                                   source="soulsync", details=None,
+                                   touch_modified: bool = False) -> int:
+        """Append a lifecycle event for one or more video requests (#2416)."""
+        ids = [int(i) for i in (request_ids if isinstance(request_ids, (list, tuple, set)) else [request_ids]) if i]
+        if not ids or not event_type:
+            return 0
+        name = str(actor_name).strip()[:120] if actor_name else None
+        conn = self._get_connection()
+        try:
+            for rid in ids:
+                conn.execute(
+                    "INSERT INTO video_request_events "
+                    "(request_id, event_type, actor_id, actor_name, source, details) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (rid, str(event_type), int(actor_id) if actor_id is not None else None,
+                     name, str(source or "soulsync"), details))
+            if touch_modified:
+                ph = ",".join("?" * len(ids))
+                conn.execute(
+                    f"UPDATE video_requests SET modified_by=?, modified_by_name=?, "
+                    f"modified_at=datetime('now') WHERE id IN ({ph})",
+                    (int(actor_id) if actor_id is not None else None, name, *ids))
+            conn.commit()
+            return len(ids)
+        except sqlite3.Error:
+            logger.exception("record_video_request_event failed")
+            return 0
+        finally:
+            conn.close()
+
+    def update_video_requests_metadata(self, ids, *, quality_profile_id=None,
+                                       monitor=None, target_library_id=None,
+                                       target_library_name=None) -> int:
+        """Update resolved metadata fields (e.g. approver overrides) on requests (#2416)."""
+        ids = [int(i) for i in ids or []]
+        if not ids:
+            return 0
+        sets, args = [], []
+        if quality_profile_id is not None:
+            sets.append("quality_profile_id=?")
+            args.append(int(quality_profile_id) if quality_profile_id else None)
+        if monitor is not None:
+            sets.append("monitor=?")
+            args.append(str(monitor))
+        if target_library_id is not None:
+            sets.append("target_library_id=?")
+            args.append(int(target_library_id) if target_library_id else None)
+        if target_library_name is not None:
+            sets.append("target_library_name=?")
+            args.append(str(target_library_name).strip()[:120] or None)
+        if not sets:
+            return 0
+        ph = ",".join("?" * len(ids))
+        conn = self._get_connection()
+        try:
+            cur = conn.execute(
+                f"UPDATE video_requests SET {', '.join(sets)} WHERE id IN ({ph})",
+                (*args, *ids))
+            conn.commit()
+            return cur.rowcount
+        except sqlite3.Error:
+            logger.exception("update_video_requests_metadata failed")
+            return 0
+        finally:
+            conn.close()
+
+    def annotate_request_enrichment(self, rows, *, profiles_by_id: dict | None = None) -> None:
+        """Stamp video request rows with full UX metadata + history (#2416):
+        user avatars, approver/modifier names & timestamps, quality profile
+        name, resolved target library, request source (SoulSync / Seerr),
+        requested seasons list, and chronological event history."""
+        if not rows:
+            return
+        profiles = profiles_by_id or {}
+
+        def _prof(pid):
+            if pid is None:
+                return None
+            try:
+                return profiles.get(int(pid))
+            except (TypeError, ValueError):
+                return None
+
+        # 1. Quality profiles map + kind defaults
+        qp_by_id: dict[int, dict] = {}
+        try:
+            # named_quality_profiles: the call named a method that never
+            # existed, the error was swallowed, and every request said
+            # Default, its own profile included (#2467)
+            for qp in self.named_quality_profiles() or []:
+                if qp.get("id") is not None:
+                    qp_by_id[int(qp["id"])] = qp
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("video requests: named_quality_profiles failed: %s", exc)
+
+        kind_default_qp: dict[str, dict | None] = {}
+        try:
+            from core.video.quality_profile import kind_default_id
+            for k in ("movie", "show"):
+                did = kind_default_id(self, k)
+                kind_default_qp[k] = qp_by_id.get(int(did)) if did else None
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("video requests: kind_default_id lookup failed: %s", exc)
+
+        # 2. Batch DB reads: seerr_request_links, video_request_events, libraries, downloads
+        rids = [int(r["id"]) for r in rows if r.get("id") is not None]
+        seerr_by_rid: dict[int, dict] = {}
+        events_by_rid: dict[int, list] = {}
+        downloads_by_key: dict[tuple, list] = {}
+        lib_by_id: dict[int, dict] = {}
+        try:
+            from core.video import libraries as vlibs
+            for lib in vlibs.list_libraries(self) or []:
+                if lib.get("id") is not None:
+                    lib_by_id[int(lib["id"])] = lib
+        except Exception:  # noqa: BLE001
+            vlibs = None
+
+        conn = self._get_connection()
+        try:
+            if rids:
+                ph = ",".join("?" * len(rids))
+                try:
+                    for sr in conn.execute(
+                        f"SELECT soulsync_request_id, seerr_request_id, seasons, all_seasons, "
+                        f"is4k, requester, outcome, created_at FROM seerr_request_links "
+                        f"WHERE soulsync_request_id IN ({ph})", rids
+                    ).fetchall():
+                        sr_d = dict(sr)
+                        if sr_d.get("soulsync_request_id") is not None:
+                            seerr_by_rid[int(sr_d["soulsync_request_id"])] = sr_d
+                except sqlite3.Error:
+                    pass
+                try:
+                    for ev in conn.execute(
+                        f"SELECT id, request_id, event_type, actor_id, actor_name, source, "
+                        f"details, created_at FROM video_request_events "
+                        f"WHERE request_id IN ({ph}) ORDER BY created_at ASC, id ASC", rids
+                    ).fetchall():
+                        ev_d = dict(ev)
+                        events_by_rid.setdefault(int(ev_d["request_id"]), []).append(ev_d)
+                except sqlite3.Error:
+                    pass
+
+            # Active + completed downloads by (movie|show, tmdb_id) for download_started milestone
+            tmdb_ids = sorted({int(r["tmdb_id"]) for r in rows
+                               if r.get("tmdb_id") and r.get("kind") in ("movie", "show", "episode")})
+            if tmdb_ids:
+                tph = ",".join("?" * len(tmdb_ids))
+                for tbl, ts_col in (("video_downloads", "added_at"), ("video_download_history", "started_at")):
+                    try:
+                        cols = {c[1] for c in conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
+                        if not cols:
+                            continue
+                        time_col = ts_col if ts_col in cols else ("created_at" if "created_at" in cols else "completed_at" if "completed_at" in cols else None)
+                        if not time_col or "media_id" not in cols or "kind" not in cols:
+                            continue
+                        title_col = "release_title" if "release_title" in cols else ("title" if "title" in cols else "NULL")
+                        for dl in conn.execute(
+                            f"SELECT kind, media_id, {title_col} AS rel, {time_col} AS ts "
+                            f"FROM {tbl} WHERE CAST(media_id AS INTEGER) IN ({tph}) "
+                            f"AND {time_col} IS NOT NULL ORDER BY {time_col} ASC",
+                            tmdb_ids
+                        ).fetchall():
+                            dk = "movie" if str(dl["kind"] or "") == "movie" else "show"
+                            try:
+                                tid = int(dl["media_id"])
+                            except (TypeError, ValueError):
+                                continue
+                            downloads_by_key.setdefault((dk, tid), []).append(
+                                {"release": dl["rel"], "at": dl["ts"]}
+                            )
+                    except sqlite3.Error:
+                        pass
+        finally:
+            conn.close()
+
+        # 3. Enrich each row
+        for r in rows:
+            rid = int(r["id"]) if r.get("id") is not None else None
+            kind = str(r.get("kind") or "movie")
+            seerr = seerr_by_rid.get(rid) if rid is not None else None
+
+            # Source
+            src = str(r.get("source") or "").strip().lower()
+            if seerr:
+                src = "seerr"
+            elif not src:
+                src = "soulsync"
+            r["source"] = src
+            r["source_label"] = "Seerr" if src == "seerr" else "SoulSync"
+
+            # Requested seasons (int list when specific seasons asked, else None)
+            seasons_list = None
+            raw_seasons = r.get("requested_seasons") or (seerr.get("seasons") if seerr else None)
+            if isinstance(raw_seasons, list):
+                seasons_list = sorted({int(s) for s in raw_seasons if str(s).isdigit()}) or None
+            elif isinstance(raw_seasons, str) and raw_seasons.strip():
+                try:
+                    parsed = json.loads(raw_seasons)
+                    if isinstance(parsed, list):
+                        seasons_list = sorted({int(s) for s in parsed if int(s) >= 0}) or None
+                except (ValueError, TypeError):
+                    pass
+            r["requested_seasons"] = seasons_list
+
+            # Requester profile & avatar
+            req_p = _prof(r.get("profile_id"))
+            if not r.get("requester_name") and req_p:
+                r["requester_name"] = req_p.get("name")
+            r["requester_avatar_url"] = (req_p or {}).get("avatar_url")
+            r["requester_avatar_color"] = (req_p or {}).get("avatar_color") or "#6366f1"
+
+            # Approver / Decliner
+            res_p = _prof(r.get("resolved_by"))
+            approved_name = r.get("approved_by_name") or (res_p.get("name") if res_p else None)
+            if not approved_name and r.get("resolved_by") is not None:
+                approved_name = "Admin" if int(r["resolved_by"]) == 1 else f"User #{r['resolved_by']}"
+            r["approved_by_name"] = approved_name
+            r["approved_by_avatar_url"] = (res_p or {}).get("avatar_url")
+            r["approved_by_avatar_color"] = (res_p or {}).get("avatar_color") or "#6366f1"
+
+            # Last modified
+            mod_at = r.get("modified_at") or r.get("available_at") or r.get("resolved_at")
+            mod_p = _prof(r.get("modified_by"))
+            mod_name = r.get("modified_by_name")
+            if not mod_name and mod_at:
+                if r.get("available_at") and mod_at == r.get("available_at"):
+                    mod_name = "System"
+                else:
+                    mod_name = (mod_p.get("name") if mod_p else None) or approved_name
+            r["last_modified_at"] = mod_at
+            r["last_modified_by_name"] = mod_name
+            r["last_modified_by_avatar_url"] = (mod_p or {}).get("avatar_url") if mod_name != "System" else None
+            r["last_modified_by_avatar_color"] = ((mod_p or {}).get("avatar_color") or "#6366f1") if mod_name != "System" else None
+
+            # Quality profile name
+            qp_id = r.get("quality_profile_id")
+            qp_obj = qp_by_id.get(int(qp_id)) if qp_id else None
+            if qp_obj:
+                r["quality_profile_name"] = qp_obj.get("name") or "Default"
+            elif kind == "youtube":
+                r["quality_profile_name"] = None
+            else:
+                # #2467: no profile of its own, so the one it really gets: the
+                # title's, then its library's default, then the kind's
+                inherited = None
+                if not (r.get("available_at") or r.get("state") == "available"):
+                    inherited = qp_by_id.get(int(self._inherited_quality_id(kind, r) or 0))
+                def_qp = inherited or kind_default_qp.get("movie" if kind == "movie" else "show")
+                r["quality_profile_name"] = (def_qp.get("name") if def_qp else None) or "Default"
+
+            # Target library
+            lib_name = r.get("target_library_name")
+            lib_id = r.get("target_library_id")
+            if not lib_name and lib_id and int(lib_id) in lib_by_id:
+                lib_name = lib_by_id[int(lib_id)].get("name")
+            if not lib_name:
+                if kind == "youtube":
+                    lib_name = "YouTube"
+                elif vlibs is not None:
+                    try:
+                        # Read profile's target library ('main' | '4k') from its normalized blob
+                        prof_lib = None
+                        if qp_obj:
+                            blob = qp_obj.get("profile")
+                            if isinstance(blob, str):
+                                try:
+                                    blob = json.loads(blob)
+                                except (ValueError, TypeError):
+                                    blob = None
+                            if isinstance(blob, dict) and str(blob.get("library") or "").lower() == "4k":
+                                prof_lib = "4k"
+                            elif str(qp_obj.get("library") or "").lower() == "4k":
+                                prof_lib = "4k"
+                        chosen = vlibs.choose(
+                            self, "movie" if kind == "movie" else "show",
+                            tmdb_id=r.get("tmdb_id"),
+                            explicit_id=lib_id,
+                            profile_library=prof_lib,
+                            title=r.get("title"),
+                        )
+                        if chosen:
+                            lib_id = chosen.get("id")
+                            lib_name = chosen.get("name")
+                    except Exception as exc:  # noqa: BLE001
+                        logger.debug("video requests: target library resolution failed: %s", exc)
+                if not lib_name:
+                    lib_name = "Movies" if kind == "movie" else "TV Shows"
+            r["target_library_id"] = lib_id
+            r["target_library_name"] = lib_name
+
+            # Chronological event history (recorded + synthesized for legacy rows)
+            raw_events = list(events_by_rid.get(rid, [])) if rid is not None else []
+            have_types = {e["event_type"] for e in raw_events}
+            if "submitted" not in have_types and r.get("created_at"):
+                raw_events.append({
+                    "event_type": "submitted",
+                    "actor_id": r.get("profile_id"),
+                    "actor_name": r.get("requester_name"),
+                    "source": src,
+                    "details": r.get("note"),
+                    "created_at": r.get("created_at"),
+                })
+            if r.get("status") == "approved" and "approved" not in have_types and r.get("resolved_at"):
+                raw_events.append({
+                    "event_type": "approved",
+                    "actor_id": r.get("resolved_by"),
+                    "actor_name": approved_name,
+                    "source": "soulsync",
+                    "details": r.get("admin_response"),
+                    "created_at": r.get("resolved_at"),
+                })
+            if r.get("status") == "denied" and "declined" not in have_types and r.get("resolved_at"):
+                raw_events.append({
+                    "event_type": "declined",
+                    "actor_id": r.get("resolved_by"),
+                    "actor_name": approved_name,
+                    "source": "soulsync",
+                    "details": r.get("admin_response"),
+                    "created_at": r.get("resolved_at"),
+                })
+            if r.get("status") == "approved" and "download_started" not in have_types and r.get("tmdb_id"):
+                dk = "movie" if kind == "movie" else "show"
+                dls = downloads_by_key.get((dk, int(r["tmdb_id"]))) or []
+                ref_ts = str(r.get("resolved_at") or r.get("created_at") or "")
+                matching_dl = next((d for d in dls if str(d.get("at") or "") >= ref_ts), None) or (dls[0] if dls else None)
+                if matching_dl and matching_dl.get("at"):
+                    raw_events.append({
+                        "event_type": "download_started",
+                        "actor_id": None,
+                        "actor_name": "System",
+                        "source": "system",
+                        "details": matching_dl.get("release"),
+                        "created_at": matching_dl.get("at"),
+                    })
+            if r.get("available_at") and "available" not in have_types:
+                raw_events.append({
+                    "event_type": "available",
+                    "actor_id": None,
+                    "actor_name": "System",
+                    "source": "system",
+                    "details": f"Available in {lib_name}" if lib_name else "Arrived in library",
+                    "created_at": r.get("available_at"),
+                })
+
+            _order_rank = {"submitted": 0, "approved": 1, "declined": 1, "modified": 2, "download_started": 3, "available": 4}
+            raw_events.sort(key=lambda e: (str(e.get("created_at") or ""), _order_rank.get(e.get("event_type"), 5)))
+            enriched_events = []
+            for e in raw_events:
+                ap = _prof(e.get("actor_id"))
+                enriched_events.append({
+                    "event_type": e.get("event_type"),
+                    "actor_id": e.get("actor_id"),
+                    "actor_name": e.get("actor_name") or (ap.get("name") if ap else None),
+                    "actor_avatar_url": (ap or {}).get("avatar_url"),
+                    "actor_avatar_color": (ap or {}).get("avatar_color") or ("#6366f1" if e.get("actor_id") else None),
+                    "source": e.get("source"),
+                    "details": e.get("details"),
+                    "created_at": e.get("created_at"),
+                })
+            r["history"] = enriched_events
 
     def count_video_requests_since(self, profile_id, days, kinds=None) -> int | None:
         """how many requests a profile filed in the last ``days`` days (any
@@ -14275,7 +15120,10 @@ class VideoDatabase:
                 "WHERE kind='episode' AND tmdb_id IS NOT NULL AND season_number IS NOT NULL "
                 "AND ((still_url IS NULL OR still_url='') OR "
                 "     (season_poster_url IS NULL OR season_poster_url='') OR "
-                "     (episode_overview IS NULL OR episode_overview=''))").fetchall()
+                "     (episode_overview IS NULL OR episode_overview='') OR "
+                # a request from the app landed with numbers only (title too)
+                "     (episode_title IS NULL OR episode_title='') OR "
+                "     (air_date IS NULL OR air_date=''))").fetchall()
             return [{"tmdb_id": r["tmdb_id"], "season_number": r["season_number"]} for r in rows]
         finally:
             conn.close()
@@ -14327,6 +15175,53 @@ class VideoDatabase:
                 (still_url, int(show_tmdb_id), int(season_number), int(episode_number)))
             conn.commit()
             return cur.rowcount > 0
+        finally:
+            conn.close()
+
+    def set_wishlist_episode_details(self, show_tmdb_id, season_number, episode_number,
+                                     title=None, air_date=None) -> bool:
+        """Fill a single episode's title / air date where they are blank."""
+        if not title and not air_date:
+            return False
+        conn = self._get_connection()
+        try:
+            cur = conn.execute(
+                "UPDATE video_wishlist SET "
+                "episode_title=CASE WHEN episode_title IS NULL OR episode_title='' THEN ? ELSE episode_title END, "
+                "air_date=CASE WHEN air_date IS NULL OR air_date='' THEN ? ELSE air_date END "
+                "WHERE kind='episode' AND tmdb_id=? AND season_number=? AND episode_number=? "
+                "AND ((episode_title IS NULL OR episode_title='') OR (air_date IS NULL OR air_date=''))",
+                (title or None, air_date or None, int(show_tmdb_id), int(season_number), int(episode_number)))
+            conn.commit()
+            return cur.rowcount > 0
+        finally:
+            conn.close()
+
+    def wishlist_shows_missing_poster(self, limit: int = 40) -> list:
+        """Shows whose wished episodes carry no show poster (an app request sent
+        none). Bounded, like the movie art backfill."""
+        conn = self._get_connection()
+        try:
+            return [r["tmdb_id"] for r in conn.execute(
+                "SELECT DISTINCT tmdb_id FROM video_wishlist WHERE kind='episode' AND tmdb_id IS NOT NULL "
+                "AND (poster_url IS NULL OR TRIM(poster_url)='') LIMIT ?", (int(limit),))]
+        except sqlite3.Error:
+            logger.exception("wishlist_shows_missing_poster failed")
+            return []
+        finally:
+            conn.close()
+
+    def set_wishlist_show_poster(self, show_tmdb_id, poster_url) -> int:
+        """Fill the show poster on every wished episode of it that has none."""
+        if not poster_url:
+            return 0
+        conn = self._get_connection()
+        try:
+            cur = conn.execute(
+                "UPDATE video_wishlist SET poster_url=? WHERE kind='episode' AND tmdb_id=? "
+                "AND (poster_url IS NULL OR TRIM(poster_url)='')", (poster_url, int(show_tmdb_id)))
+            conn.commit()
+            return cur.rowcount
         finally:
             conn.close()
 

@@ -131,8 +131,11 @@ def resume_interrupted_retry_walks(
     journal rows so terminal requests never accumulate worker data.
     """
     with closing(connection_factory()) as conn:
-        purge_expired_retry_state(conn, now=now)
+        # the read before the purge: it only asks for unexpired rows, so the
+        # purge can't change it, and the purge's transaction is then just
+        # the DELETE
         states = list_active_retry_states(conn, now=now, limit=limit)
+        purge_expired_retry_state(conn, now=now)
         conn.commit()
     if not states:
         return ()

@@ -41,6 +41,10 @@ def heal_compilation_credit(conn: Any, file_id: int, file_tags: Dict[str, Any]) 
                 WHERE f.id = ?""", (int(file_id),)).fetchone()
         if row is None or not is_various_artists_name(row["album_artist"]):
             return False
+        # a reviewed album keeps its credits (#2046)
+        from core.library2 import locks
+        if locks.blocks("album", row["album_id"], "metadata", "Compilation credit", conn=conn):
+            return False
         primary = int(row["primary_artist_id"])
         credited = {int(r[0]) for r in conn.execute(
             "SELECT artist_id FROM lib2_track_artists WHERE track_id=?", (row["track_id"],))}

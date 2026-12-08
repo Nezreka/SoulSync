@@ -45,6 +45,44 @@ def register_routes(bp):
             status.setdefault("last_scan_at", None)
         return jsonify(status)
 
+    # ── removals a scan held back (#2488) ────────────────────────────────────
+    # a scan that couldn't confirm it read the whole library keeps titles that
+    # look removed instead of deleting most of it on a partial answer. these
+    # let an admin see them and say yes (or keep them). database rows only.
+    @bp.route("/scan/held", methods=["GET"])
+    def video_scan_held():
+        from . import get_video_db
+        from .access import is_admin
+        if not is_admin():
+            return jsonify({"success": False, "error": "Admin only."}), 403
+        return jsonify({"success": True, "held": get_video_db().held_prunes()})
+
+    @bp.route("/scan/held/confirm", methods=["POST"])
+    def video_scan_held_confirm():
+        from . import get_video_db
+        from core.video import library_manager
+        body = request.get_json(silent=True) or {}
+        table, server = str(body.get("table") or ""), str(body.get("server_source") or "")
+        if table not in ("movies", "shows") or not server:
+            return jsonify({"success": False, "error": "Which library?"}), 400
+        db = get_video_db()
+        removed = db.confirm_held_prune(table, server)
+        try:
+            library_manager.forget(db)   # the manager's summed rows describe the old library
+        except Exception:   # noqa: BLE001 - it rebuilds on its own anyway
+            logger.debug("library manager forget failed", exc_info=True)
+        return jsonify({"success": True, "removed": removed})
+
+    @bp.route("/scan/held/dismiss", methods=["POST"])
+    def video_scan_held_dismiss():
+        from . import get_video_db
+        body = request.get_json(silent=True) or {}
+        table, server = str(body.get("table") or ""), str(body.get("server_source") or "")
+        if table not in ("movies", "shows") or not server:
+            return jsonify({"success": False, "error": "Which library?"}), 400
+        get_video_db().dismiss_held_prune(table, server)
+        return jsonify({"success": True})
+
     @bp.route("/scan/stop", methods=["POST"])
     def video_scan_stop():
         from . import get_video_db

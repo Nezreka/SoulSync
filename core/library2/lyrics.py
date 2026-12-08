@@ -156,4 +156,95 @@ def fetch_track_lyrics(
     return {"fetched": True, "error": None}
 
 
-__all__ = ["fetch_track_lyrics"]
+def generate_track_lyrics(
+    conn,
+    track_id: int,
+    *,
+    config_manager: Any = None,
+    resolve_fn: Optional[ResolveFn] = None,
+    overwrite: bool = False,
+    model_name: Optional[str] = None,
+    language: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Generate synced .lrc lyrics for a Library v2 track via local Whisper (#2427).
+
+    Uses the same ``writable_file_rows`` + ``resolve_lib2_path`` + sibling-file
+    orchestration as ``fetch_track_lyrics``: transcribes the primary file once,
+    copies/embeds the resulting LRC into sibling files, and rescans tag cache.
+    """
+    from pathlib import Path
+    from core import whisper_lyrics
+    from core.library2.track_files import writable_file_rows
+    from core.library2.tag_cache import read_and_persist_tag_cache
+
+    file_rows = writable_file_rows(conn, track_id)
+    if not file_rows:
+        return {"success": False, "not_found": True, "error": "Track has no file"}
+    primary = file_rows[0]
+    stored_path = primary["path"]
+    if not stored_path:
+        return {"success": False, "not_found": True, "error": "Track has no file"}
+
+    if resolve_fn is not None:
+        resolve = resolve_fn
+    else:
+        from core.library2.paths import resolve_lib2_path
+
+        def resolve(path: str) -> Optional[str]:
+            return resolve_lib2_path(path, config_manager)
+
+    resolved = resolve(stored_path)
+    if not resolved:
+        return {"success": False, "not_found": True, "error": "File not found on disk"}
+
+    res = whisper_lyrics.generate_lyrics_for_file(
+        resolved,
+        config_manager=config_manager,
+        overwrite=overwrite,
+        embed=True,
+        background=False,
+        model_name=model_name,
+        language=language,
+    )
+    if not res.get("success"):
+        return res
+
+    try:
+        read_and_persist_tag_cache(conn, primary["id"], resolved)
+        conn.commit()
+    except Exception as scan_err:  # noqa: BLE001
+        try:
+            conn.rollback()
+        except Exception:  # noqa: BLE001, S110
+            pass
+        logger.debug("Failed to rescan file tags after Whisper lyrics for %s: %s", resolved, scan_err)
+
+    # Copy/embed generated lyrics to sibling files without re-running Whisper
+    lrc_text = res.get("synced")
+    if lrc_text and len(file_rows) > 1:
+        from core.lyrics_client import lyrics_client
+        for sibling in file_rows[1:]:
+            sib_path = sibling["path"]
+            if not sib_path:
+                continue
+            try:
+                sib_resolved = resolve(sib_path)
+                if not sib_resolved:
+                    continue
+                sib_lrc = Path(sib_resolved).with_suffix(".lrc")
+                if overwrite or not sib_lrc.is_file():
+                    whisper_lyrics.write_lrc_atomic(sib_lrc, lrc_text)
+                    lyrics_client._embed_lyrics(sib_resolved, lrc_text)
+                    read_and_persist_tag_cache(conn, sibling["id"], sib_resolved)
+                    conn.commit()
+            except Exception as e:  # noqa: BLE001
+                try:
+                    conn.rollback()
+                except Exception:  # noqa: BLE001, S110
+                    pass
+                logger.debug("Whisper lyrics copy to sibling %s failed: %s", sibling["id"], e)
+
+    return res
+
+
+__all__ = ["fetch_track_lyrics", "generate_track_lyrics"]

@@ -13,11 +13,11 @@
 .popup {
   width: 420px;
   max-width: 92vw;
-  background: linear-gradient(135deg, rgba(26, 26, 30, 0.98), rgba(18, 18, 22, 0.99));
+  background: linear-gradient(135deg, rgba(var(--s26-rgb), 0.98), rgba(var(--s18-rgb), 0.99));
   border: 1px solid rgba(var(--accent-rgb), 0.25);
   border-radius: var(--radius-sheet);
   padding: 22px;
-  box-shadow: 0 18px 50px var(--black-a55);
+  box-shadow: 0 18px 50px var(--shadow-a55);
 }
 
 .title {
@@ -29,7 +29,7 @@
 
 .hint {
   font-size: 13px;
-  color: var(--white-a55);
+  color: var(--fg-a55);
   margin-bottom: 14px;
 }
 
@@ -37,8 +37,8 @@
   width: 100%;
   padding: 10px 12px;
   border-radius: var(--radius-control);
-  border: 1px solid var(--white-a12);
-  background: var(--white-a05);
+  border: 1px solid var(--line-a12);
+  background: var(--elev-a05);
   color: var(--text-1);
   font-size: 13px;
 }
@@ -53,7 +53,7 @@
 .cancel {
   background: none;
   border: none;
-  color: var(--white-a50);
+  color: var(--fg-a50);
   cursor: pointer;
   font-size: 13px;
 }

@@ -12,7 +12,7 @@
 .files {
   margin: 8px 0 0;
   padding-left: 12px;
-  border-left: 1px solid var(--white-a08);
+  border-left: 1px solid var(--line-a08);
 }
 
 .run,
@@ -57,7 +57,7 @@
 
 .pill {
   background: none;
-  border: 1px solid var(--white-a15);
+  border: 1px solid var(--line-a15);
   border-radius: var(--radius-pill);
   color: var(--text-1);
   padding: 2px 10px;

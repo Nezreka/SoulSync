@@ -35,10 +35,10 @@
   margin-bottom: 34px;
   /* clip, not hidden: the footer and the rail stay sticky in the viewport */
   overflow: clip;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-sheet);
   background: var(--bg-surface);
-  box-shadow: 0 30px 80px var(--black-a60);
+  box-shadow: 0 30px 80px var(--shadow-a60);
   color: var(--text-1);
   font-family: var(--font-sans);
   font-size: 14px;
@@ -73,7 +73,7 @@
   align-items: center;
   gap: 14px 18px;
   padding: 22px 26px 18px;
-  border-bottom: 1px solid var(--white-a06);
+  border-bottom: 1px solid var(--line-a06);
 }
 
 .who {
@@ -121,7 +121,7 @@
 
 .metaOn {
   font-weight: 500;
-  color: rgb(var(--accent-rgb));
+  color: var(--accent-ink);
 }
 
 .metaWarn {
@@ -149,7 +149,7 @@
   padding: 0;
   border: 0;
   border-radius: var(--radius-circle);
-  background: var(--white-a06);
+  background: var(--elev-a06);
   color: var(--text-2);
   cursor: pointer;
 }
@@ -158,7 +158,7 @@
   height: 16px;
 }
 .close:hover {
-  background: var(--white-a12);
+  background: var(--elev-a12);
   color: var(--text-1);
 }
 
@@ -167,9 +167,9 @@
   height: 32px;
   max-width: 100%;
   padding: 0 12px;
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   border-radius: var(--radius-control);
-  background: var(--white-a04);
+  background: var(--elev-a04);
   color: var(--text-1);
   font: inherit;
   font-size: 13px;
@@ -249,12 +249,12 @@
   cursor: default;
 }
 .btnSecondary {
-  background: var(--white-a08);
+  background: var(--elev-a08);
   color: var(--text-1);
   font-weight: 500;
 }
 .btnSecondary:hover {
-  background: var(--white-a12);
+  background: var(--elev-a12);
 }
 .btnDanger {
   background: rgba(var(--danger-rgb), 0.16);
@@ -267,7 +267,7 @@
   gap: 2px;
   padding: 3px;
   border-radius: var(--radius-lg);
-  background: var(--white-a05);
+  background: var(--elev-a05);
 }
 .seg button {
   height: 30px;
@@ -283,7 +283,7 @@
   cursor: pointer;
 }
 .seg button[aria-pressed='true'] {
-  background: var(--white-a12);
+  background: var(--elev-a12);
   color: var(--text-1);
 }
 .seg button:disabled {
@@ -318,8 +318,8 @@
 
 .railWrap {
   padding: 16px 10px;
-  border-right: 1px solid var(--white-a06);
-  background: var(--white-a02);
+  border-right: 1px solid var(--line-a06);
+  background: var(--elev-a02);
 }
 
 .rail {
@@ -354,16 +354,16 @@
   opacity: 0.8;
 }
 .railB:hover {
-  background: var(--white-a04);
+  background: var(--elev-a04);
   color: var(--text-1);
 }
 .railB[aria-selected='true'] {
-  background: var(--white-a08);
+  background: var(--elev-a08);
   color: var(--text-1);
   font-weight: 500;
 }
 .railB[aria-selected='true'] svg {
-  color: rgb(var(--accent-rgb));
+  color: var(--accent-ink);
   opacity: 1;
 }
 
@@ -385,7 +385,7 @@
 .railSep {
   height: 1px;
   margin: 8px 10px;
-  background: var(--white-a06);
+  background: var(--elev-a06);
 }
 
 .railNote {
@@ -439,12 +439,12 @@
 }
 
 .group {
-  border: 1px solid var(--white-a06);
+  border: 1px solid var(--line-a06);
   border-radius: var(--radius-xl);
-  background: var(--white-a02);
+  background: var(--elev-a02);
 }
 .group > * + * {
-  border-top: 1px solid var(--white-a06);
+  border-top: 1px solid var(--line-a06);
 }
 
 .row {
@@ -520,7 +520,7 @@
   content: '';
   width: 6px;
   height: 6px;
-  border: 1.5px solid var(--white-a40);
+  border: 1.5px solid var(--line-a40);
   border-radius: var(--radius-circle);
 }
 
@@ -529,7 +529,7 @@
   align-items: center;
   gap: 6px;
   font-weight: 500;
-  color: rgb(var(--accent-rgb));
+  color: var(--accent-ink);
 }
 .mine::before {
   content: '';
@@ -617,7 +617,7 @@
   align-items: center;
   gap: 12px;
   padding: 10px 0;
-  border-top: 1px solid var(--white-a05);
+  border-top: 1px solid var(--line-a05);
 }
 .q:first-child {
   border-top: 0;
@@ -628,7 +628,7 @@
   width: 18px;
   height: 18px;
   margin: 0;
-  border: 1.5px solid var(--white-a40);
+  border: 1.5px solid var(--line-a40);
   border-radius: var(--radius-sm);
   background: none;
   appearance: none;
@@ -695,7 +695,7 @@
 }
 .tagDef {
   background: rgba(var(--accent-rgb), 0.14);
-  color: rgb(var(--accent-rgb));
+  color: var(--accent-ink);
 }
 
 .qAsk {
@@ -740,14 +740,14 @@
   width: 15px;
   height: 15px;
   margin-top: 2px;
-  color: rgb(var(--accent-rgb));
+  color: var(--accent-ink);
 }
 
 /* summary */
 .summary {
   padding: 22px 20px;
-  border-left: 1px solid var(--white-a06);
-  background: var(--white-a02);
+  border-left: 1px solid var(--line-a06);
+  background: var(--elev-a02);
 }
 
 .sumT {
@@ -763,7 +763,7 @@
   margin: 10px 0 16px;
   font-size: 14px;
   line-height: 1.5;
-  color: var(--white-a80);
+  color: var(--fg-a80);
 }
 .sumLine em {
   font-style: normal;
@@ -776,7 +776,7 @@
   grid-template-columns: 26px minmax(0, 1fr);
   gap: 10px;
   padding: 10px 0;
-  border-top: 1px solid var(--white-a06);
+  border-top: 1px solid var(--line-a06);
 }
 
 .sumI {
@@ -785,8 +785,8 @@
   width: 26px;
   height: 26px;
   border-radius: var(--radius-md);
-  background: var(--white-a06);
-  color: var(--white-a80);
+  background: var(--elev-a06);
+  color: var(--fg-a80);
 }
 .sumI svg {
   width: 14px;
@@ -806,21 +806,21 @@
 }
 .sumV b {
   font-weight: 500;
-  color: rgb(var(--accent-rgb));
+  color: var(--accent-ink);
 }
 
 .cant {
   margin-top: 14px;
   padding: 12px 14px;
   border-radius: var(--radius-lg);
-  background: var(--white-a04);
+  background: var(--elev-a04);
   font-size: 12.5px;
   line-height: 1.5;
   color: var(--text-2);
 }
 .cant b {
   font-weight: 600;
-  color: var(--white-a80);
+  color: var(--fg-a80);
 }
 
 /* footer */
@@ -832,7 +832,7 @@
   align-items: center;
   gap: 12px;
   padding: 14px 26px;
-  border-top: 1px solid var(--white-a06);
+  border-top: 1px solid var(--line-a06);
   background: var(--bg-surface);
   font-size: 12.5px;
   color: var(--text-3);
@@ -843,7 +843,7 @@
   min-width: 0;
 }
 .footText[data-state='ok'] {
-  color: rgb(var(--accent-rgb));
+  color: var(--accent-ink);
 }
 .footText[data-state='error'] {
   color: var(--danger-light);
@@ -876,7 +876,7 @@
   height: 46px;
   margin: 0 auto 12px;
   border-radius: var(--radius-card);
-  background: var(--white-a06);
+  background: var(--elev-a06);
 }
 .calmIcon svg {
   width: 20px;
@@ -904,7 +904,7 @@
   }
   .summary {
     grid-column: 1 / -1;
-    border-top: 1px solid var(--white-a06);
+    border-top: 1px solid var(--line-a06);
     border-left: 0;
   }
 }
@@ -917,7 +917,7 @@
   .railWrap {
     padding: 12px;
     border-right: 0;
-    border-bottom: 1px solid var(--white-a06);
+    border-bottom: 1px solid var(--line-a06);
   }
   .rail {
     position: static;
@@ -937,7 +937,7 @@
   .railB {
     width: auto;
     height: 34px;
-    border: 1px solid var(--white-a08);
+    border: 1px solid var(--line-a08);
     border-radius: var(--radius-pill);
   }
   .dot {

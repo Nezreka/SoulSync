@@ -30,6 +30,8 @@ from typing import List, Optional, Tuple
 
 import numpy as np
 
+from core.background_work.governor import HEAVY
+from core.background_work.proc import run as bg_run
 from utils.logging_config import get_logger
 
 logger = get_logger("video.markers.audio")
@@ -91,7 +93,8 @@ def decode(ffmpeg: str, source: str, start: float, length: Optional[float],
         cmd += ["-t", f"{length:.3f}"]
     cmd += ["-i", source, "-map", "0:a:0", "-vn", "-sn", "-ac", "1", "-ar", str(rate),
             "-f", "s16le", "pipe:1"]
-    res = subprocess.run(cmd, capture_output=True, timeout=timeout)  # noqa: S603 - our own argv
+    # through the governor: a stream that needs the machine pauses it mid-file
+    res = bg_run(cmd, job="markers", cost=HEAVY, capture_output=True, timeout=timeout)
     if res.returncode != 0 and not res.stdout:
         raise RuntimeError((res.stderr or b"").decode("utf-8", "replace")[-300:] or "ffmpeg failed")
     raw = res.stdout[: len(res.stdout) // 2 * 2]
@@ -106,8 +109,8 @@ def chromaprint(fpcalc: str, pcm: np.ndarray, rate: int = RATE) -> Optional[np.n
     cmd = low_priority() + [fpcalc, "-raw", "-rate", str(rate), "-channels", "1",
                             "-format", "s16le", "-length", str(seconds), "-"]
     try:
-        res = subprocess.run(cmd, input=pcm.astype("<i2").tobytes(), capture_output=True,  # noqa: S603
-                             timeout=300)
+        res = bg_run(cmd, job="markers", cost=HEAVY, input=pcm.astype("<i2").tobytes(),
+                     capture_output=True, timeout=300)
     except (OSError, subprocess.SubprocessError):
         logger.debug("fpcalc failed", exc_info=True)
         return None

@@ -380,6 +380,15 @@ async def add_torrent_smart(
             if keep and selection is not None:
                 selection['keep'] = list(keep)
                 selection['sizes'] = {name: size for name, size in listed if name in keep}
+            from core.quality.torrent_contents import torrent_is_private
+            if keep and torrent_is_private(file_bytes):
+                # a private tracker counts a partial download as a hit and run:
+                # the whole torrent downloads, and the import still takes only
+                # the picked files (the plugin reads selection['private'])
+                logger.info("Torrent is private: downloading all of it, importing only %s", keep[0])
+                if selection is not None:
+                    selection['private'] = True
+                keep = None
         if verify_files is not None:
             from core.quality.torrent_contents import torrent_file_names
             names = torrent_file_names(file_bytes)

@@ -15,7 +15,7 @@ function page(html: string) {
 }
 
 const PAGE = `
-  <div data-stg-tab="downloads" data-stg-view="behaviour" hidden>
+  <div data-stg-tab="downloads" data-stg-view="policies" hidden>
     <div data-card="Retry logic">
       <h4>Retry logic</h4>
       <div data-row><label for="retry-exhaustive">Exhaustive retry (separate budget per source)</label>
@@ -54,9 +54,9 @@ describe('what it finds', () => {
   it('every label on the page, with where it lives', () => {
     const index = buildIndex('music');
     expect(find(index, 'Peer patience')).toMatchObject({
-      path: 'Downloads › Behaviour › Retry logic',
+      path: 'Downloads › Policies › Retry logic',
       tab: 'downloads',
-      view: 'behaviour',
+      view: 'policies',
     });
     // inside a source's sheet
     expect(find(index, 'Cleanup scope')).toMatchObject({
@@ -130,7 +130,7 @@ describe('landing on one', () => {
     await act(async () => {
       await landHit(hit);
     });
-    expect(nav.get()).toMatchObject({ tab: 'downloads', view: 'behaviour' });
+    expect(nav.get()).toMatchObject({ tab: 'downloads', view: 'policies' });
     expect(document.activeElement?.id).toBe('made-up-timeout');
     expect(document.querySelector('[data-row].stg-search-target')).toBeTruthy();
   });
@@ -180,7 +180,7 @@ describe('the box', () => {
     fireEvent.change(input, { target: { value: 'peer' } });
     const options = within(screen.getByRole('listbox')).getAllByRole('option');
     expect(options[0].textContent).toContain('Peer patience');
-    expect(options[0].textContent).toContain('Downloads › Behaviour › Retry logic');
+    expect(options[0].textContent).toContain('Downloads › Policies › Retry logic');
     // what was typed is lit in the label
     expect(options[0].querySelector('mark')?.textContent).toBe('Peer');
     expect(options[0].getAttribute('aria-selected')).toBe('true');
@@ -191,7 +191,7 @@ describe('the box', () => {
       fireEvent.keyDown(input, { key: 'Enter' });
       await new Promise((resolve) => setTimeout(resolve, 80));
     });
-    expect(nav.get()).toMatchObject({ tab: 'downloads', view: 'behaviour' });
+    expect(nav.get()).toMatchObject({ tab: 'downloads', view: 'policies' });
     expect((input as HTMLInputElement).value).toBe('');
   });
 

@@ -143,9 +143,11 @@ def test_artist_scope_keeps_guest_led_outliers_and_owners_share_one_finding(reco
         album_findings = [f for f in findings if not f['details'].get('server_split')]
         # One finding per release id: per-library findings would overwrite each other.
         assert len(album_findings) == 1
+        # the files that differ from the library: the guest-led outlier
         tracks = album_findings[0]['details']['tracks']
-        assert len(tracks) == 4 and {t['owner_profile_id'] for t in tracks} == {None, 2}
+        assert [t['title'] for t in tracks] == ['Song 0']
         assert album_findings[0]['details']['inconsistencies'][0]['outlier_count'] == 1
+        assert album_findings[0]['details']['inconsistencies'][0]['canonical'] == 'Record'
 
 
 def test_subjects_keep_the_release_artist_identity_for_a_guest_led_track(record):

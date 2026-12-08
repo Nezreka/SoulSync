@@ -2,12 +2,20 @@
  * synced lyrics (LRC): the lines and their times, and which line is being
  * sung. pure. a line with several stamps (a chorus) becomes one entry per
  * stamp so a seek lands right; metadata tags ([ti:], [ar:]) aren't lyrics.
+ * lines that share one stamp (the words and their translation or
+ * romanisation, the way bilingual LRC files write them) are one line: the
+ * first is the line, the rest its ``sub``.
  */
 
 export interface LyricLine {
   time: number;
   text: string;
+  /** more lines on the same stamp: a translation, a romanisation */
+  sub?: string[];
 }
+
+/** two stamps this close are the same moment (LRC writes hundredths) */
+const SAME_STAMP = 0.005;
 
 const STAMP = /\[(\d+):(\d+(?:\.\d+)?)\]/g;
 
@@ -25,7 +33,24 @@ export function parseLrc(synced: string | null | undefined): LyricLine[] {
     const text = raw.replace(STAMP, '').trim();
     for (const time of stamps) out.push({ time, text });
   }
-  return out.sort((a, b) => a.time - b.time);
+  out.sort((a, b) => a.time - b.time); // stable: a file's own order stays
+  const grouped: LyricLine[] = [];
+  for (const line of out) {
+    const last = grouped[grouped.length - 1];
+    if (last && Math.abs(line.time - last.time) < SAME_STAMP) {
+      if (!line.text) continue;
+      if (!last.text) last.text = line.text;
+      else if (line.text !== last.text) last.sub = [...(last.sub ?? []), line.text];
+      continue;
+    }
+    grouped.push({ ...line });
+  }
+  return grouped;
+}
+
+/** any line carries a translation */
+export function hasSubLines(lines: readonly LyricLine[]): boolean {
+  return lines.some((l) => !!l.sub?.length);
 }
 
 /** the line being sung at ``t`` (the last one started), or -1 before the first */

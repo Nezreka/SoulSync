@@ -621,10 +621,38 @@ def _holiday_card(db: Any, pid: int, *, cached_only: bool = True) -> List[Dict[s
     return [_card("holiday", "Holiday", "The holiday music in your library", "made", tracks, owned=True)]
 
 
+def _flow_tiles(db: Any, pid: int, *, hide_explicit: bool = False) -> List[str]:
+    """flow is made when it's opened, so its card had no songs to take
+    pictures from and showed none. the albums this profile played most in
+    its last 500 plays stand in (an index read, no mix built). a profile
+    that hides explicit songs gets no explicit album on its cover (Dec 6:
+    the kids' Flow showed a parental advisory cover)"""
+    from core.listening_scope import listening_owner
+    clean = " AND COALESCE(t.explicit, 0) = 0" if hide_explicit else ""
+    try:
+        owner = listening_owner(db, pid)
+        with db._get_connection() as conn:
+            rows = conn.execute(
+                "SELECT t.album_id, COUNT(*) AS n FROM ("
+                " SELECT lib2_track_id, played_at FROM listening_history"
+                " WHERE profile_id = ? AND lib2_track_id IS NOT NULL"
+                " ORDER BY played_at DESC LIMIT 500) h"
+                " JOIN lib2_tracks t ON t.id = h.lib2_track_id"
+                " WHERE t.album_id IS NOT NULL" + clean +
+                " GROUP BY t.album_id ORDER BY n DESC, MAX(h.played_at) DESC LIMIT 4",
+                (owner,)).fetchall()
+    except Exception:  # noqa: BLE001 - no pictures is the old card
+        logger.debug("flow tiles failed", exc_info=True)
+        return []
+    return [f"/api/library/v2/artwork/album/{int(r[0])}?size=thumb" for r in rows]
+
+
 def _flow_card(db: Any, pid: int) -> List[Dict[str, Any]]:
     if not _has_history(db, pid):
         return []
-    return [_card("flow", "Flow", "Your songs, nonstop", "made", None, owned=True)]
+    card = _card("flow", "Flow", "Your songs, nonstop", "made", None, owned=True)
+    card["cover_tiles"] = _flow_tiles(db, pid)
+    return [card]
 
 
 # every family in shelf order, and the key prefix each one answers for
@@ -646,7 +674,40 @@ def _public(card: Dict[str, Any]) -> Dict[str, Any]:
     return {k: v for k, v in card.items() if not k.startswith("_")}
 
 
-def list_for(db: Any, profile_id: int) -> List[Dict[str, Any]]:
+def _explicit_ids(db: Any, ids: Sequence[int]) -> set:
+    """which of these library tracks are explicit (one read, in chunks)"""
+    out: set = set()
+    ids = sorted({int(i) for i in ids if i})
+    try:
+        with db._get_connection() as conn:
+            for i in range(0, len(ids), 500):
+                part = ids[i:i + 500]
+                out.update(r[0] for r in conn.execute(
+                    "SELECT id FROM lib2_tracks WHERE explicit = 1 AND id IN (%s)"
+                    % ",".join("?" * len(part)), part))
+    except Exception:  # noqa: BLE001 - covers as they were, never a broken shelf
+        logger.debug("explicit covers check failed", exc_info=True)
+    return out
+
+
+def _clean_covers(db: Any, cards: List[Dict[str, Any]]) -> None:
+    """a profile that hides explicit songs never sees them, so its covers
+    don't show them either: each card's pictures are taken again from its
+    songs that aren't explicit"""
+    def lid(t):
+        try:
+            return int(t.get("lib2_track_id") or 0)
+        except (TypeError, ValueError):
+            return 0
+    with_songs = [c for c in cards if c.get("_tracks")]
+    bad = _explicit_ids(db, [lid(t) for c in with_songs for t in c["_tracks"]])
+    if not bad:
+        return
+    for c in with_songs:
+        c["cover_tiles"] = _tiles([t for t in c["_tracks"] if lid(t) not in bad])
+
+
+def list_for(db: Any, profile_id: int, *, hide_explicit: bool = False) -> List[Dict[str, Any]]:
     """the profile's discovery playlists, in sections, empty ones left out.
     stored rows only: nothing is built or fetched for the shelf"""
     pid = int(profile_id)
@@ -657,6 +718,11 @@ def list_for(db: Any, profile_id: int) -> List[Dict[str, Any]]:
         except Exception:  # noqa: BLE001 - one broken source never empties the shelf
             logger.warning("discovery playlists: %s failed", name, exc_info=True)
     cards = _without_blocked(cards, _blocked(db, pid), _holiday(db))
+    if hide_explicit:
+        _clean_covers(db, cards)
+        for c in cards:
+            if c.get("key") == "flow":
+                c["cover_tiles"] = _flow_tiles(db, pid, hide_explicit=True)
     out = []
     for sid, label in SECTIONS:
         shelf = [_public(c) for c in cards if c["section"] == sid]

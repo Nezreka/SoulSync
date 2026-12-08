@@ -56,7 +56,7 @@ export interface RedownloadMetadataResult {
 export interface RedownloadMetadataResponse {
   metadata_results: Record<string, RedownloadMetadataResult[]>;
   best_match?: { source?: string } | null;
-  current_track?: { thumb_url?: string } | null;
+  current_track?: { id?: number | string; thumb_url?: string } | null;
 }
 
 export async function searchRedownloadMetadata(

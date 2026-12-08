@@ -400,6 +400,20 @@ class Library:
             gains = {}
         for r in by.values():
             r["loudness"] = gains.get(r.get("file_id"))
+        # each song's own credits (a compilation track is its performer's, not
+        # Various Artists'): one read on lib2_track_artists' primary key
+        credits: Dict[int, List[Dict[str, Any]]] = {}
+        for c in self.conn.execute(
+                """SELECT ta.track_id, COALESCE(a.canonical_artist_id, a.id) AS artist_id, a.name
+                     FROM lib2_track_artists ta JOIN lib2_artists a ON a.id = ta.artist_id
+                    WHERE ta.track_id IN (SELECT value FROM json_each(:ids))
+                    ORDER BY ta.track_id, ta.role = 'featured', ta.position""",
+                {"ids": json.dumps(list(by))}).fetchall():
+            row = credits.setdefault(int(c["track_id"]), [])
+            if all(x["id"] != c["artist_id"] for x in row):
+                row.append({"id": c["artist_id"], "name": c["name"] or ""})
+        for tid, r in by.items():
+            r["credits"] = credits.get(tid) or []
         seen, out = set(), []
         for i in ids:
             if i in by and i not in seen:
@@ -421,6 +435,7 @@ class Library:
         suffix = os.path.splitext(path)[1].lstrip(".").lower()
         genres = _genres(r.get("genres"))
         artist = r.get("track_artist") or r.get("artist_name") or ""
+        credits = r.get("credits") or []
         tid = int(r["id"])
         out = {
             "id": sid(TRACK, tid), "parent": sid(ALBUM, r["album_id"]), "isDir": False,
@@ -436,13 +451,17 @@ class Library:
                                   os.path.basename(path) if path else _safe(r.get("title"))),
             "playCount": int(r.get("play_count") or 0), "played": _iso(r.get("last_played")),
             "created": _iso(r.get("added_at")), "albumId": sid(ALBUM, r["album_id"]),
-            "artistId": sid(ARTIST, r["artist_id"]) if r.get("artist_id") is not None else None,
+            "artistId": (sid(ARTIST, credits[0]["id"]) if credits
+                         else sid(ARTIST, r["artist_id"]) if r.get("artist_id") is not None else None),
             "type": "music", "mediaType": "song", "isVideo": False,
             "bpm": _int(r.get("bpm")), "musicBrainzId": r.get("musicbrainz_id") or None,
             "isrc": [r["isrc"]] if r.get("isrc") else None,
             "genres": [{"name": g} for g in genres],
             "displayArtist": artist,
-            "artists": ([{"id": sid(ARTIST, r["artist_id"]), "name": r.get("artist_name") or ""}]
+            # every credited artist, in credited order (OpenSubsonic); the album's
+            # artist only when the song has no credits of its own
+            "artists": ([{"id": sid(ARTIST, c["id"]), "name": c["name"]} for c in credits] if credits
+                        else [{"id": sid(ARTIST, r["artist_id"]), "name": r.get("artist_name") or ""}]
                         if r.get("artist_id") is not None and not r.get("track_artist") else None),
             "explicitStatus": "explicit" if r.get("is_explicit") else "",
             "starred": self.starred.get((TRACK, tid)),
@@ -551,19 +570,41 @@ class Library:
     def artist_album_ids(self, artist_id: int) -> List[int]:
         snap = self.snap()
         if int(artist_id) not in snap.artists:
-            raise R.not_found("Artist")
+            # a song's own artist with no album of their own (a compilation
+            # track, a guest): the albums they're on, so a song's artistId
+            # always opens somewhere
+            on = self.appears_on(artist_id)
+            if not on:
+                raise R.not_found("Artist")
+            return on
         return [a.id for a in sorted((a for a in snap.albums if a.artist_id == int(artist_id)),
+                                     key=lambda a: (a.year or 0, sort_key(a.title)))]
+
+    def appears_on(self, artist_id: int) -> List[int]:
+        """the albums this profile can see with a song credited to the artist"""
+        snap = self.snap()
+        aliases = self.artist_alias_ids(artist_id)
+        if not aliases:
+            return []
+        found = {int(r[0]) for r in self.conn.execute(
+            """SELECT DISTINCT t.album_id FROM lib2_track_artists ta
+                 JOIN lib2_tracks t ON t.id = ta.track_id
+                WHERE ta.artist_id IN (SELECT value FROM json_each(:ids))""",
+            {"ids": json.dumps(aliases)})}
+        return [a.id for a in sorted((a for a in snap.albums if a.id in found),
                                      key=lambda a: (a.year or 0, sort_key(a.title)))]
 
     def artist_id3(self, artist_id: int, info: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         snap = self.snap()
         meta = snap.artists.get(int(artist_id)) or {}
         name = (info or {}).get("name") or meta.get("name") or ""
+        own = int(artist_id) in snap.artists
         return {"id": sid(ARTIST, artist_id), "name": name, "coverArt": sid(ARTIST, artist_id),
-                "albumCount": int(meta.get("albums") or 0), "starred": self.starred.get((ARTIST, int(artist_id))),
+                "albumCount": int(meta.get("albums") or 0) if own else len(self.appears_on(artist_id)), "starred": self.starred.get((ARTIST, int(artist_id))),
                 "userRating": self.ratings.get((ARTIST, int(artist_id))),
                 "musicBrainzId": (info or {}).get("musicbrainz_id") or None,
-                "sortName": sort_key(meta.get("sort_name") or name), "roles": ["albumartist"]}
+                "sortName": sort_key(meta.get("sort_name") or name),
+                "roles": ["albumartist"] if own else ["artist"]}
 
     def artist_index(self) -> List[Dict[str, Any]]:
         """[{name: letter, artist: [ArtistID3]}] for getArtists."""

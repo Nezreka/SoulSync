@@ -1,12 +1,13 @@
-"""Two fixes move a file on disk and must say so in the catalogue.
+"""A fix that replaces a file on disk must say so in the catalogue.
 
-Both wrote only the legacy ``tracks`` row, which is a no-op for a native
+It wrote only the legacy ``tracks`` row, which is a no-op for a native
 subject: ``lossy_converter``'s Blasphemy Mode addressed it as
-``WHERE id = 'lib2:7'`` and matched nothing, and ``track_number_repair``'s
-folder scan matched on the old path, which by then no longer existed anywhere.
-The file ends up somewhere the catalogue does not know about — the exact state
-``path_drift_reconcile`` cannot repair, because it looks the file up by the
-stored path.
+``WHERE id = 'lib2:7'`` and matched nothing. The file ends up somewhere the
+catalogue does not know about — the exact state ``path_drift_reconcile``
+cannot repair, because it looks the file up by the stored path.
+
+(Track Number Repair renamed files too; it renames none any more, Library
+Reorganize does.)
 """
 
 from __future__ import annotations
@@ -72,38 +73,3 @@ def test_blasphemy_mode_repoints_the_catalogue_at_the_lossy_copy(tmp_path: Path)
     worker._record_lossy_replacement('lib2:7', str(audio), str(converted))
 
     assert _stored_path(db) == str(converted)
-
-
-def test_the_folder_scan_rename_repoints_the_catalogue_by_path(tmp_path: Path):
-    """A folder-scan finding names no track — the file it renamed is still the
-    one the catalogue holds under the old path."""
-    audio = tmp_path / '1 - Take On Me.flac'
-    audio.write_bytes(b'fake flac')
-    db = _db_with_native_track(tmp_path, audio)
-
-    worker = RepairWorker.__new__(RepairWorker)
-    worker.db = db
-    worker.transfer_folder = str(tmp_path)
-    worker._config_manager = _Config()
-
-    renamed = tmp_path / '03 - Take On Me.flac'
-    worker._record_renamed_file(None, str(audio), str(audio), str(renamed))
-
-    assert _stored_path(db) == str(renamed)
-
-
-def test_a_rename_of_a_file_the_catalogue_does_not_hold_changes_nothing(tmp_path: Path):
-    audio = tmp_path / 'known.flac'
-    audio.write_bytes(b'fake flac')
-    db = _db_with_native_track(tmp_path, audio)
-
-    worker = RepairWorker.__new__(RepairWorker)
-    worker.db = db
-    worker.transfer_folder = str(tmp_path)
-    worker._config_manager = _Config()
-
-    stranger = tmp_path / 'stranger.flac'
-    worker._record_renamed_file(
-        None, str(stranger), str(stranger), str(tmp_path / '02 - stranger.flac'))
-
-    assert _stored_path(db) == str(audio)

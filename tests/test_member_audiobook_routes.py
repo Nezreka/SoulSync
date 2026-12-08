@@ -65,6 +65,7 @@ ROUTES = {
     # the shelf (trimmed for a member) and its covers
     ('GET', '/api/audiobooks/library'): ACCESS,
     ('GET', '/api/audiobooks/library/<asin>/cover'): ACCESS,
+    ('GET', '/api/audiobooks/library/<asin>/about'): ACCESS,
     # searching indexers, grabbing, the download list: getting books right away
     ('POST', '/api/audiobooks/wishlist/search'): GET,
     ('POST', '/api/audiobooks/wishlist/<asin>/search'): GET,
@@ -315,3 +316,64 @@ def test_a_members_show_page_says_downloaded_without_the_path(asker, monkeypatch
     with APP.test_request_context('/api/podcasts/show'):
         ep = POD._with_downloaded_flags(show, 'https://e.invalid/feed')['episodes'][0]
     assert ep['file_path'] == '/data/p/1.mp3'
+
+
+# ── one book's page for the players ──────────────────────────────────────
+
+def _more(shelf):
+    """the rest of the series out of order, an unnumbered extra, one more by the author"""
+    for asin, title, seq in (('S3', 'Book Three', '3'), ('S1', 'Book One', '1'),
+                             ('S2', 'Book Two', '2'), ('SX', 'A Side Story', '')):
+        shelf.add_to_library({'asin': asin, 'title': title, 'author_names': ['Andy Weir'],
+                              'series': [{'title': 'Saga', 'sequence': seq}]},
+                             '/app/audiobooks/' + asin, source='scan')
+    shelf.add_to_library({'asin': 'AR', 'title': 'Artemis', 'author_names': ['Andy Weir']},
+                         '/app/audiobooks/AR', source='scan')
+    shelf.add_to_library({'asin': 'OT', 'title': 'Dune', 'author_names': ['Frank Herbert']},
+                         '/app/audiobooks/OT', source='scan')
+
+
+def test_a_books_page_has_its_series_in_reading_order_and_its_author(asker, shelf, monkeypatch):
+    _more(shelf)
+    import api.audiobooks as A
+    monkeypatch.setattr(A, 'get_audiobook_client', lambda: (_ for _ in ()).throw(AssertionError('no catalogue for local rows')))
+    body = _as(asker).get('/api/audiobooks/library/S2/about').get_json()
+    assert body['success'] is True
+    assert [b['asin'] for b in body['series']] == ['S1', 'S2', 'S3', 'SX']
+    assert [b['asin'] for b in body['by_author']] == ['AR', 'B08G9PRS1K']
+    assert body['about'] == {}
+    assert '/app/audiobooks' not in repr(body)
+
+
+def test_a_matched_books_page_carries_its_blurb_as_text(asker, shelf, monkeypatch):
+    import api.audiobooks as A
+
+    class _Book:
+        def to_dict(self):
+            return {'summary': '<p>A lone <i>astronaut</i> &amp; a mystery.</p><p>Second.</p>',
+                    'release_date': '2021-05-04', 'genres': ['Science Fiction'],
+                    'rating': {'average': 4.8, 'count': 120000}}
+
+    class _Client:
+        def get_book(self, asin, marketplace=None):
+            assert asin == 'B08G9PRS1K'
+            return _Book()
+
+    monkeypatch.setattr(A, 'get_audiobook_client', lambda: _Client())
+    about = _as(asker).get('/api/audiobooks/library/B08G9PRS1K/about').get_json()['about']
+    assert about['summary'] == 'A lone astronaut & a mystery.\n\nSecond.'
+    assert about['rating'] == {'average': 4.8, 'count': 120000}
+    assert about['release_date'] == '2021-05-04'
+
+
+def test_a_catalogue_outage_costs_only_the_blurb(asker, shelf, monkeypatch):
+    import api.audiobooks as A
+
+    class _Down:
+        def get_book(self, *_a, **_k):
+            raise RuntimeError('audible is down')
+
+    monkeypatch.setattr(A, 'get_audiobook_client', lambda: _Down())
+    r = _as(asker).get('/api/audiobooks/library/B08G9PRS1K/about')
+    assert r.status_code == 200 and r.get_json()['about'] == {}
+    assert _as(asker).get('/api/audiobooks/library/nope/about').status_code == 404
