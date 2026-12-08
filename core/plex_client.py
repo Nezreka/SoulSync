@@ -1929,6 +1929,20 @@ class PlexClient(MediaServerBase):
             logger.error(f"Plex folder scan failed: {e}")
             return False
 
+    def _is_section_refreshing(self, section) -> bool:
+        """Read a fresh ``refreshing`` state from Plex rather than a stale cached object."""
+        fresh = section
+        try:
+            section_key = getattr(section, 'key', None)
+            if section_key is not None and self.server is not None:
+                fresh = self.server.library.sectionByID(section_key)
+            elif hasattr(section, 'reload'):
+                section.reload()
+                fresh = section
+        except Exception as refresh_error:
+            logger.debug(f"Could not refresh section state for '{getattr(section, 'title', '')}': {refresh_error}")
+        return bool(getattr(fresh, 'refreshing', False))
+
     def is_library_scanning(self, library_name: str = "Music") -> bool:
         """Check if Plex library is currently scanning.
 
@@ -1945,9 +1959,9 @@ class PlexClient(MediaServerBase):
         try:
             if self._all_libraries_mode:
                 sections = self._get_music_sections()
-                # Per-section refreshing flag check.
+                # Per-section refreshing flag check (fetch fresh state to avoid stale cached flags).
                 for section in sections:
-                    if hasattr(section, 'refreshing') and section.refreshing:
+                    if self._is_section_refreshing(section):
                         logger.debug(f"Section '{section.title}' is refreshing")
                         return True
                 # Activity feed check — match any music-section title.
@@ -1975,8 +1989,8 @@ class PlexClient(MediaServerBase):
                 library = self.server.library.section(library_name)
 
             # Check if library has a scanning attribute or is refreshing
-            # The Plex API exposes this through the library's refreshing property
-            refreshing = hasattr(library, 'refreshing') and library.refreshing
+            # Fetch fresh section state from Plex so a stale cached flag does not hang polling (#2507).
+            refreshing = self._is_section_refreshing(library)
             logger.debug("Library.refreshing = %s", refreshing)
 
             if refreshing:
