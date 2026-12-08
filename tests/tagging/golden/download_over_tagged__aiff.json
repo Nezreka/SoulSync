@@ -1,0 +1,78 @@
+{
+  "TALB": {
+    "frame": "TALB",
+    "text": [
+      "The Album: Deluxe"
+    ]
+  },
+  "TBPM": {
+    "frame": "TBPM",
+    "text": [
+      "128"
+    ]
+  },
+  "TCOM": {
+    "frame": "TCOM",
+    "text": [
+      "Real Composer"
+    ]
+  },
+  "TCON": {
+    "frame": "TCON",
+    "text": [
+      "Electronic"
+    ]
+  },
+  "TDRC": {
+    "frame": "TDRC",
+    "text": [
+      "2019-11-02"
+    ]
+  },
+  "TIT1": {
+    "frame": "TIT1",
+    "text": [
+      "Old Group"
+    ]
+  },
+  "TIT2": {
+    "frame": "TIT2",
+    "text": [
+      "Song Title (Remix) é"
+    ]
+  },
+  "TKEY": {
+    "frame": "TKEY",
+    "text": [
+      "Am"
+    ]
+  },
+  "TPE1": {
+    "frame": "TPE1",
+    "text": [
+      "Track Artist"
+    ]
+  },
+  "TPE2": {
+    "frame": "TPE2",
+    "text": [
+      "Album Artist"
+    ]
+  },
+  "TPOS": {
+    "frame": "TPOS",
+    "text": [
+      "1/2"
+    ]
+  },
+  "TRCK": {
+    "frame": "TRCK",
+    "text": [
+      "3/12"
+    ]
+  },
+  "__id3_version__": [
+    2,
+    4
+  ]
+}

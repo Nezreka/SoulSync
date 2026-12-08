@@ -1,0 +1,392 @@
+"""the music analysis job: what it picks next, which bpm and key win, and
+when it writes into a file."""
+
+from __future__ import annotations
+
+import json
+import time
+
+import numpy as np
+import pytest
+
+from core.analysis import features, sonic, worker
+from database.music_database import MusicDatabase
+from tests import lib2_seed as seed
+
+
+def _result(bpm=128.0, key="Am", conf=0.8, vec=None):
+    return {"duration_s": 200.0, "peak_db": -1.0, "leading_silence_s": 0.0, "trailing_silence_s": 0.0,
+            "mix_in_s": 0.5, "mix_out_s": 199.0, "waveform": [1] * 200, "bpm": bpm,
+            "bpm_confidence": conf, "key": key, "key_confidence": conf,
+            "features": vec if vec is not None else list(np.random.default_rng(int(bpm)).normal(size=144)),
+            "feature_version": features.FEATURE_VERSION, "camelot": features.CAMELOT.get(key)}
+
+
+@pytest.fixture()
+def db(tmp_path):
+    d = MusicDatabase(str(tmp_path / "m.db"))
+    from core.analysis.music_analysis import ensure_tables
+    ensure_tables(d)
+    sonic.reset()
+    yield d
+    sonic.reset()
+
+
+def _files(db):
+    with db._get_connection() as conn:
+        return {r["track_id"]: r["id"] for r in conn.execute("SELECT id, track_id FROM lib2_track_files")}
+
+
+class Settings:
+    def __init__(self, **v):
+        self.v = dict(v)
+
+    def get(self, k, d=None):
+        return self.v.get(k, d)
+
+    def set(self, k, val):
+        self.v[k] = val
+
+
+def make(db, analyze=None, written=None, **cfg):
+    seen = []
+
+    def fake(path):
+        seen.append(path)
+        return (analyze or (lambda p: _result()))(path)
+
+    def write(path, bpm, key):
+        (written if written is not None else []).append((path, bpm, key))
+        return True
+    w = worker.MusicAnalysisWorker(db, Settings(**cfg), analyze=fake, resolve=lambda p: p,
+                                   write_tags=write, gate=lambda: None)
+    return w, seen
+
+
+# ── which bpm and key win ───────────────────────────────────────────────────
+
+def test_a_sane_tag_wins_then_the_providers_then_the_analysis():
+    r = _result(bpm=86.0, key="C")
+    assert worker.choose(r, {"bpm": "128"}, 127.0)["bpm_source"] == "tag"
+    assert worker.choose(r, {"bpm": "128"}, 127.0)["bpm"] == 128.0
+    assert worker.choose(r, {"bpm": "9999"}, 127.0)["bpm_source"] == "metadata"
+    assert worker.choose(r, {}, None) | {} == worker.choose(r, {}, None)
+    got = worker.choose(r, {}, None)
+    assert (got["bpm"], got["bpm_source"]) == (86.0, "analysis")
+
+
+def test_a_key_tag_in_any_spelling_wins():
+    r = _result(key="C")
+    for tag, want in (("8A", "Am"), ("A minor", "Am"), ("Abm", "G#m"), (["Fmaj"], "F")):
+        got = worker.choose(r, {"initialkey": tag}, None)
+        assert (got["key"], got["key_source"]) == (want, "tag")
+    got = worker.choose(r, {"initialkey": "nonsense"}, None)
+    assert (got["key"], got["key_source"], got["camelot"]) == ("C", "analysis", "8B")
+
+
+# ── the order ───────────────────────────────────────────────────────────────
+
+def test_newest_first_then_new_arrivals_jump_the_backlog_then_a_play_jumps_everything(db):
+    with db._get_connection() as conn:
+        old = [seed.track(conn, "A", "Old", f"o{i}") for i in range(3)]
+        conn.commit()
+    w, seen = make(db)
+    w.step()
+    assert seen[-1].endswith(f"/{old[2]}.flac"), "the newest file goes first"
+    with db._get_connection() as conn:
+        new = seed.track(conn, "B", "New", "fresh")
+        conn.commit()
+    w.step()
+    assert seen[-1].endswith(f"/{new}.flac"), "something added just now jumps the backlog"
+    w.bump(old[0], _files(db)[old[0]])
+    w.step()
+    assert seen[-1].endswith(f"/{old[0]}.flac"), "a song someone played goes next"
+    w.step()
+    assert seen[-1].endswith(f"/{old[1]}.flac"), "then the backlog carries on, newest to oldest"
+    assert not w.step() and w.waiting == "all caught up"
+
+
+def test_an_analyzed_song_is_saved_with_where_each_answer_came_from(db):
+    with db._get_connection() as conn:
+        t = seed.track(conn, "A", "X", "s", bpm=127.0)
+        conn.commit()
+    w, _ = make(db, analyze=lambda p: _result(bpm=86.0, key="Am"))
+    assert w.step()
+    with db._get_connection() as conn:
+        row = dict(conn.execute("SELECT * FROM lib2_music_analysis WHERE track_id = ?", (t,)).fetchone())
+        emb = conn.execute("SELECT vector_blob, feature_version FROM sonic_embeddings WHERE track_id = ?",
+                           (t,)).fetchone()
+    assert (row["bpm"], row["bpm_source"], row["analysis_bpm"]) == (127.0, "metadata", 86.0)
+    assert (row["musical_key"], row["key_source"]) == ("Am", "analysis")
+    assert row["feature_version"] == features.FEATURE_VERSION
+    assert len(np.frombuffer(emb[0], dtype="<f4")) == 144
+
+
+def test_a_failure_is_retried_three_times_a_day_apart(db, monkeypatch):
+    with db._get_connection() as conn:
+        seed.track(conn, "A", "X", "broken")
+        conn.commit()
+
+    def boom(path):
+        raise RuntimeError("bad file")
+    w, seen = make(db, analyze=boom)
+    assert w.step()
+    fresh, _ = make(db, analyze=boom)  # a restart: no cursor to hide behind
+    assert not fresh.step(), "it isn't tried again straight away"
+    clock = [time.time() + worker.RETRY_AFTER_S + 5]
+    monkeypatch.setattr(worker.time, "time", lambda: clock[0])
+    w2, seen2 = make(db, analyze=boom)
+    assert w2.step(), "a day later it gets another go"
+    clock[0] += worker.RETRY_AFTER_S + 5
+    w3, _ = make(db, analyze=boom)
+    assert w3.step()
+    clock[0] += worker.RETRY_AFTER_S + 5
+    w4, _ = make(db, analyze=boom)
+    assert not w4.step(), "three tries, then it's parked"
+
+
+def test_no_room_waits_and_says_why(db):
+    with db._get_connection() as conn:
+        seed.track(conn, "A", "X", "s")
+        conn.commit()
+    w = worker.MusicAnalysisWorker(db, Settings(), analyze=lambda p: _result(), resolve=lambda p: p,
+                                   gate=lambda: "a stream is being converted on the CPU")
+    assert not w.step()
+    assert w.waiting == "a stream is being converted on the CPU"
+
+
+# ── writing into files ──────────────────────────────────────────────────────
+
+def test_tags_go_only_into_new_files_and_only_what_is_missing(db):
+    since = time.time() - 60
+    with db._get_connection() as conn:
+        old = seed.track(conn, "A", "X", "old")
+        new = seed.track(conn, "A", "X", "new")
+        tagged = seed.track(conn, "A", "X", "tagged")
+        conn.execute("UPDATE lib2_track_files SET added_at = '2020-01-01 00:00:00' WHERE track_id = ?", (old,))
+        conn.execute("UPDATE lib2_track_files SET tags_json = ? WHERE track_id = ?",
+                     (json.dumps({"bpm": "120", "initialkey": "Am"}), tagged))
+        conn.commit()
+    written = []
+    w, _ = make(db, written=written, **{worker.WRITE_SINCE_KEY: since})
+    while w.step():
+        pass
+    paths = [p for p, _b, _k in written]
+    assert any(p.endswith(f"/{new}.flac") for p in paths), "a new file gets its missing bpm and key"
+    assert not any(p.endswith(f"/{old}.flac") for p in paths), "an old file is left alone by default"
+    assert not any(p.endswith(f"/{tagged}.flac") for p in paths), "a file that has both is never touched"
+
+
+def test_all_mode_writes_old_files_and_off_writes_none(db):
+    with db._get_connection() as conn:
+        old = seed.track(conn, "A", "X", "old")
+        conn.execute("UPDATE lib2_track_files SET added_at = '2020-01-01 00:00:00' WHERE track_id = ?", (old,))
+        conn.commit()
+    written = []
+    w, _ = make(db, written=written, **{worker.WRITE_KEY: "all"})
+    w.step()
+    assert written
+    with db._get_connection() as conn:
+        conn.execute("DELETE FROM lib2_music_analysis")
+        conn.commit()
+    written.clear()
+    w, _ = make(db, written=written, **{worker.WRITE_KEY: "off"})
+    w.step()
+    assert not written
+
+
+def test_an_unsure_answer_never_goes_into_a_file(db):
+    with db._get_connection() as conn:
+        seed.track(conn, "A", "X", "s")
+        conn.commit()
+    written = []
+    w, _ = make(db, analyze=lambda p: _result(conf=0.2), written=written, **{worker.WRITE_KEY: "all"})
+    w.step()
+    assert not written
+
+
+# ── sounds like ─────────────────────────────────────────────────────────────
+
+def test_similar_songs_are_diverse_and_skip_other_copies(db):
+    base = np.random.default_rng(1).normal(size=144)
+    with db._get_connection() as conn:
+        seed_id = seed.track(conn, "A", "One", "Song")
+        same_artist = [seed.track(conn, "A", "Two", f"a{i}") for i in range(5)]
+        copy = seed.track(conn, "A", "Live", "Song")
+        others = [seed.track(conn, f"B{i}", "X", f"b{i}") for i in range(4)]
+        far = [seed.track(conn, f"C{i}", "Y", f"c{i}") for i in range(6)]
+        rng = np.random.default_rng(2)
+        rows = [(seed_id, base)] + [(t, base + rng.normal(scale=0.05, size=144)) for t in same_artist + [copy]]
+        rows += [(t, base + rng.normal(scale=0.2, size=144)) for t in others]
+        rows += [(t, rng.normal(size=144) * 3) for t in far]
+        for t, v in rows:
+            worker.save(conn, t, 0, _result(vec=list(v)), worker.choose(_result(), {}, None))
+        conn.commit()
+    got = [r["track_id"] for r in sonic.similar_tracks(db, seed_id, limit=8)]
+    assert copy not in got, "another copy of the same song isn't a suggestion"
+    assert sum(1 for t in got if t in same_artist) == sonic.PER_ARTIST
+    assert set(others) <= set(got)
+    only_others = sonic.similar_tracks(db, seed_id, limit=5, other_artists_only=True)
+    assert not {r["track_id"] for r in only_others} & set(same_artist + [copy])
+
+
+# ── a drive that's gone, a run of failures ──────────────────────────────────
+
+def _attempts(db):
+    with db._get_connection() as conn:
+        return {r[0]: r[1] for r in conn.execute("SELECT track_id, attempts FROM lib2_music_analysis")}
+
+
+def test_a_file_that_cant_be_reached_isnt_a_failure_and_a_run_of_them_rests(db):
+    """a nas that's off: every song failed in a tight loop, three passes
+    later the whole library was parked for good"""
+    with db._get_connection() as conn:
+        tracks = [seed.track(conn, "A", "X", f"s{i}") for i in range(6)]
+        conn.commit()
+    w, seen = make(db)
+    w._resolve = lambda p: None
+    steps = 0
+    while w.step():
+        steps += 1
+    assert steps == worker.UNREACHABLE_STREAK, "it rests after a few, not the whole library"
+    assert not seen and not _attempts(db), "nothing was tried or counted against a file"
+    assert "reachable" in w.waiting
+    # the drive comes back: after the rest, the ones it skipped are looked at
+    w._resolve = lambda p: p
+    w._rest_until = 0
+    w._unreachable.clear()
+    for _ in range(2):  # the rest of this pass, then the next one from the top
+        while w.step():
+            pass
+    assert {int(p.rsplit("/", 1)[1].split(".")[0]) for p in seen} == set(tracks)
+
+
+def test_a_drive_that_goes_away_mid_song_isnt_a_failure(db):
+    with db._get_connection() as conn:
+        seed.track(conn, "A", "X", "s")
+        conn.commit()
+    gone = []
+
+    def boom(path):
+        gone.append(True)
+        raise RuntimeError("ffmpeg: no such file")
+    w, _ = make(db, analyze=boom)
+    w._resolve = lambda p: None if gone else p
+    assert w.step()
+    assert not _attempts(db) and w.stats["unreachable"] == 1
+
+
+def test_a_run_of_failures_rests_longer_each_time(db, monkeypatch):
+    with db._get_connection() as conn:
+        for i in range(worker.FAIL_STREAK * 2 + 1):
+            seed.track(conn, "A", "X", f"s{i}")
+        conn.commit()
+
+    def boom(path):
+        raise RuntimeError("bad")
+    w, _ = make(db, analyze=boom)
+    now = [time.time()]
+    monkeypatch.setattr(worker.time, "time", lambda: now[0])
+    n = 0
+    while w.step():
+        n += 1
+    assert n == worker.FAIL_STREAK and "in a row failed" in w.waiting
+    first = w._rest_until - now[0]
+    now[0] = w._rest_until + 1
+    while w.step():
+        n += 1
+    assert n == worker.FAIL_STREAK * 2
+    assert w._rest_until - now[0] == pytest.approx(first * 2)
+
+
+def test_the_backlog_starts_over_from_the_top_once_it_reaches_the_bottom(db, monkeypatch):
+    """the cursor never went back up in a session: a failure due another go
+    waited for a restart"""
+    with db._get_connection() as conn:
+        t = seed.track(conn, "A", "X", "s")
+        conn.commit()
+    tries = []
+
+    def flaky(path):
+        tries.append(path)
+        if len(tries) == 1:
+            raise RuntimeError("bad")
+        return _result()
+    w, _ = make(db, analyze=flaky)
+    assert w.step() and not w.step()
+    later = time.time() + worker.RETRY_AFTER_S + 5
+    monkeypatch.setattr(worker.time, "time", lambda: later)
+    assert w.step(), "a day later the same session gives it another go"
+    assert len(tries) == 2 and _attempts(db)[t] == 0
+
+
+def test_switched_off_means_off_even_as_text():
+    w = worker.MusicAnalysisWorker(None, Settings(**{worker.ENABLED_KEY: "false"}))
+    assert not w.enabled()
+    w = worker.MusicAnalysisWorker(None, Settings(**{worker.ENABLED_KEY: True}))
+    assert w.enabled()
+
+
+# ── the live strip asks every few seconds ───────────────────────────────────
+
+def test_status_counts_are_kept_a_little_while(db):
+    """three COUNT(*)s over 300k rows every 3 s, per open pane"""
+    with db._get_connection() as conn:
+        seed.track(conn, "A", "X", "s")
+        conn.commit()
+    w, _ = make(db)
+    opened = []
+    real = db._get_connection
+
+    def counting():
+        opened.append(1)
+        return real()
+    w.status(max_age=45)
+    db._get_connection = counting
+    try:
+        st = w.status(max_age=45)
+        assert not opened, "it counted again"
+        assert st["total"] == 1
+        w.status()  # asked for fresh numbers: it counts
+        assert opened
+    finally:
+        del db._get_connection
+
+
+# ── a song analysed on demand (a sonic adventure or radio from it) ────────────
+
+def test_a_song_asked_for_is_analysed_now_and_joins_the_index_at_once(db):
+    """a big library is a few percent analysed for weeks; a sonic adventure or
+    a radio from a song the job hasn't reached analyses that song on the spot,
+    and the live index has it without waiting for the 5 minute rebuild"""
+    base = np.random.default_rng(1).normal(size=144)
+    with db._get_connection() as conn:
+        known = [seed.track(conn, f"K{i}", "X", f"k{i}") for i in range(6)]
+        for i, t in enumerate(known):
+            worker.save(conn, t, 0, _result(vec=list(base + i)), worker.choose(_result(), {}, None))
+        late = seed.track(conn, "L", "New", "late")
+        conn.commit()
+    assert not sonic.in_index(db, late)            # built now, without it
+    seen = []
+    ok = worker.analyze_now(db, late, resolve=lambda p: p,
+                            analyze=lambda p: seen.append(p) or _result(vec=list(base + 0.01)))
+    assert ok is True and len(seen) == 1
+    assert sonic.in_index(db, late)                # joined the live index, no rebuild
+    near = [r["track_id"] for r in sonic.similar_tracks(db, late, limit=3)]
+    assert near and near[0] == known[0]
+    with db._get_connection() as conn:
+        a = conn.execute("SELECT error, tags_written FROM lib2_music_analysis WHERE track_id = ?", (late,)).fetchone()
+    assert a["error"] is None and a["tags_written"] == 0   # saved like the job does, no file written
+
+
+def test_a_song_that_cant_be_analysed_now_says_no(db):
+    with db._get_connection() as conn:
+        t = seed.track(conn, "L", "New", "late")
+        gone = seed.track(conn, "M", "Gone", "nofile", owned=False)
+        conn.commit()
+    assert worker.analyze_now(db, gone, resolve=lambda p: p, analyze=lambda p: _result()) is False
+
+    def boom(p):
+        raise RuntimeError("ffmpeg died")
+    assert worker.analyze_now(db, t, resolve=lambda p: p, analyze=boom) is False
+    assert worker.analyze_now(db, t, resolve=lambda p: None, analyze=lambda p: _result()) is False

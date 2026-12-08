@@ -13,6 +13,7 @@ import pytest
 
 import core.imports.paths as import_paths
 from core.imports.paths import build_final_path_for_track
+from tests.credit_knowledge_fakes import knowledge
 
 ALBUM = "$albumartist/$albumtype/$albumartist - $album ($year)/$discalways-$track - $title"
 SINGLE = "$albumartist/$albumtype/$albumartist - $album ($year)/$track - $title"
@@ -40,7 +41,7 @@ def _cfg(monkeypatch, tmp_path, single=SINGLE):
     })
     monkeypatch.setattr(import_paths, "_get_config_manager", lambda: config)
     monkeypatch.setattr(import_paths, "_get_album_tracks_for_source", lambda *a: None)
-    monkeypatch.setattr(import_paths, "library_has_artist", lambda n: False)
+    monkeypatch.setattr(import_paths, "credit_knowledge", knowledge(is_artist=lambda n: False))
 
 
 def _file(tmp_path, number, *, disc=1, total_discs=1, album_info=True, title=None):

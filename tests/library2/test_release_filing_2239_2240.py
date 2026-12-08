@@ -82,9 +82,17 @@ def _album_of(conn, track_id):
         (track_id,)).fetchone()
 
 
+def _library_artist(conn, name):
+    """an artist the Library page lists: a release of its own on disk. A row
+    that only exists as a credit proves nothing about a credit line"""
+    artist_id = _artist(conn, name)
+    _track(conn, _album(conn, artist_id, f"{name}: own release"), "Own Track", [name])
+    return artist_id
+
+
 def _repair(conn):
     from core.library2.release_artist_repair import rehome_track_lead_releases
-    return rehome_track_lead_releases(conn, read_album_artist=lambda p: "")
+    return rehome_track_lead_releases(conn, fetch_snapshot=None)
 
 
 # --- #2239: 10cc's box sets -----------------------------------------------------
@@ -213,8 +221,8 @@ def test_a_box_set_import_files_every_disc_under_10cc(lib2_enabled, imported_con
 def test_bubzstep_filed_under_its_whole_credit_goes_to_12th_planet(imported_conn):
     """3.6.8's shape: an artist named after the whole credit holds the single.
     12th Planet and PhaseOne are library artists already"""
-    _album(imported_conn, _artist(imported_conn, "12th Planet"), "Some Other Release")
-    _artist(imported_conn, "PhaseOne")
+    _library_artist(imported_conn, "12th Planet")
+    _library_artist(imported_conn, "PhaseOne")
     combined = _artist(imported_conn, BUBZ_CREDIT)
     album = _album(imported_conn, combined, "Bubzstep", album_type="album")
     track = _track(imported_conn, album, "Bubzstep", [BUBZ_CREDIT],
@@ -232,7 +240,7 @@ def test_bubzstep_filed_under_phaseone_with_a_whole_credit_tag(imported_conn):
     the whole credit, the row sits under PhaseOne. it goes to 12th Planet,
     never to a new artist named after the credit"""
     phase = _artist(imported_conn, "PhaseOne")
-    _artist(imported_conn, "12th Planet")
+    _library_artist(imported_conn, "12th Planet")
     album = _album(imported_conn, phase, "Bubzstep", album_type="single")
     track = _track(imported_conn, album, "Bubzstep", ["PhaseOne", "12th Planet", "BARELY ALIVE"],
                    album_artist_tag=BUBZ_CREDIT)
@@ -253,6 +261,80 @@ def test_a_band_named_like_a_list_stays_whole(imported_conn):
                    album_artist_tag="Earth, Wind & Fire")
     _repair(imported_conn)
     assert _album_of(imported_conn, track)["artist"] == "Earth, Wind & Fire"
+
+
+@pytest.mark.parametrize("band,solo,ghost", [("Penny and Sparrow", "Penny", "Sparrow"),
+                                             ("Joey Valence and Brae", "Joey Valence", "Brae"),
+                                             ("Belle and Sebastian & Lisa Helps The Blind",
+                                              "Belle", "Sebastian"),
+                                             ("M|O|O|N", "M", "N"),
+                                             ("FUJI||||||||||TA", "FUJI", "TA")])
+def test_a_solo_artist_named_like_the_first_piece_moves_nothing(imported_conn, band, solo, ghost):
+    """Nezreka's 2nd review of #2153: the band's track credits the solo
+    artist named like its first piece (an old link by name), a ghost row
+    holds another piece. Neither proves a list across an "and", and an
+    unspaced pipe is part of the name"""
+    _album(imported_conn, _artist(imported_conn, solo), "Solo Record")
+    _artist(imported_conn, ghost)
+    album = _album(imported_conn, _artist(imported_conn, band), "Band Record", album_type="album")
+    track = _track(imported_conn, album, "Song", [solo], album_artist_tag=band)
+    # an old split left both pieces as the track's artists: no proof either
+    other = _album(imported_conn, _artist(imported_conn, band), "Second Record",
+                   album_type="album")
+    both = _track(imported_conn, other, "Song 2", [solo, ghost], album_artist_tag=band)
+    _repair(imported_conn)
+    assert _album_of(imported_conn, track)["artist"] == band
+    assert _album_of(imported_conn, both)["artist"] == band
+
+
+@pytest.mark.parametrize("band,pieces", [("Penny and Sparrow", ("Penny", "Sparrow")),
+                                         ("Joey Valence and Brae", ("Joey Valence", "Brae"))])
+def test_identified_leftover_pieces_prove_no_list(imported_conn, band, pieces):
+    """Nezreka's 3rd review of #2153: an old split left both pieces as rows,
+    a match by name gave them ids (an mbid, a deezer id) and the id fetched
+    a discography, but no file of theirs is on disk. Only a release of its
+    own on disk proves a piece is an artist"""
+    for n, piece in enumerate(pieces):
+        piece_id = _artist(imported_conn, piece)
+        imported_conn.execute("UPDATE lib2_artists SET musicbrainz_id=? WHERE id=?",
+                              (f"mbid-{n}", piece_id))
+        # the id fetched a discography: catalogue rows, no file on disk
+        _album(imported_conn, piece_id, f"{piece}: fetched discography")
+    album = _album(imported_conn, _artist(imported_conn, band), "Band Record", album_type="album")
+    track = _track(imported_conn, album, "Song", list(pieces), album_artist_tag=band)
+    _repair(imported_conn)
+    assert _album_of(imported_conn, track)["artist"] == band
+
+
+def test_real_artists_on_both_sides_of_an_and_are_a_list(imported_conn):
+    """the same shape with library artists, each with a release of its own
+    on disk. A release filed under the whole line goes to the first"""
+    for name in ("Kenny Rogers", "Dolly Parton"):
+        _library_artist(imported_conn, name)
+    line = "Kenny Rogers and Dolly Parton"
+    album = _album(imported_conn, _artist(imported_conn, line), "Once Again It's Christmas",
+                   album_type="album")
+    track = _track(imported_conn, album, "Christmas Without You", [line],
+                   album_artist_tag=line)
+    _repair(imported_conn)
+    assert _album_of(imported_conn, track)["artist"] == "Kenny Rogers"
+
+
+def test_a_library_artist_is_one_whoever_asks(imported_conn, monkeypatch):
+    """who an artist is does not depend on the profile asking: an artist
+    whose only release sits in another profile's library still counts, for
+    a start without a request as for an import into the shared library"""
+    import core.library_scope as library_scope
+    from core.imports.collab_artist import library_has_artist
+    monkeypatch.setattr(library_scope, "SCOPE_PARKED", False)
+    monkeypatch.setattr(library_scope, "any_own_library_exists", lambda: True)
+    monkeypatch.setattr(library_scope, "current_library_scope", lambda: "shared")
+    _library_artist(imported_conn, "Guest Artist")
+    # on disk in profile 2's library only, nothing wanted or watched
+    imported_conn.execute("UPDATE lib2_track_files SET owner_profile_id=2")
+    imported_conn.execute("UPDATE lib2_tracks SET monitored=0")
+    imported_conn.execute("UPDATE lib2_artists SET monitored=0")
+    assert library_has_artist("Guest Artist", imported_conn)
 
 
 def test_a_locked_combined_credit_album_stays(imported_conn):
@@ -289,8 +371,8 @@ def test_bubzstep_import_files_one_single_under_12th_planet(lib2_enabled, import
                                                            monkeypatch, tag):
     """whichever collab mode tagged it, the library files it under the first
     credited artist, as a single"""
-    _album(imported_conn, _artist(imported_conn, "12th Planet"), "Some Other Release")
-    _artist(imported_conn, "PhaseOne")
+    _library_artist(imported_conn, "12th Planet")
+    _library_artist(imported_conn, "PhaseOne")
     imported_conn.commit()
     monkeypatch.setattr("core.imports.track_number.read_embedded_album_artist",
                         lambda path: tag)
@@ -358,8 +440,8 @@ def test_a_shape_read_kind_stays_open_to_a_source(lib2_enabled, imported_conn, m
 def test_a_scanned_file_tagged_with_the_whole_credit_files_under_12th_planet(
         lib2_enabled, imported_conn, monkeypatch):
     """a media server scan adopts a file by its album artist tag"""
-    _album(imported_conn, _artist(imported_conn, "12th Planet"), "Some Other Release")
-    _artist(imported_conn, "PhaseOne")
+    _library_artist(imported_conn, "12th Planet")
+    _library_artist(imported_conn, "PhaseOne")
     imported_conn.commit()
     monkeypatch.setattr("core.imports.track_number.read_embedded_album_artist",
                         lambda path: BUBZ_CREDIT)

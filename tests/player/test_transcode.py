@@ -463,3 +463,17 @@ def test_build_keeps_a_cpu_twin_only_for_gpu_jobs():
     # a copied picture has nothing to fall back from
     assert T.build("ffmpeg", "x", T.plan("h264", "ac3"), 0, hwaccel.make("nvenc")).cpu_cmd is None
     assert T.build("ffmpeg", "x", hevc, 0).cpu_cmd is None
+
+
+def test_mp3_is_never_copied_into_a_converted_stream():
+    """an xvid .avi's mp3, copied into the converted stream, stopped the
+    shield's mp3 decoder at the first packet on a guide channel. converted
+    streams carry aac; a chromecast still copies the mp3 it plays"""
+    xvid = T.plan("mpeg4", "mp3", height=352)
+    assert (xvid.copy_video, xvid.copy_audio) == (False, False)
+    assert "MP3 audio to AAC" in xvid.reasons
+    assert T.plan("h264", "mp3", quality="720p", height=1080).copy_audio is False
+    # aac still rides along untouched
+    assert T.plan("mpeg4", "aac", height=352).copy_audio is True
+    cast = ({"h264"}, {"aac", "mp3"})
+    assert T.plan("h264", "mp3", quality="cast", height=720, copyable=cast).copy_audio is True

@@ -192,3 +192,24 @@ def test_periodic_import_cycle_invokes_resume(tmp_path, monkeypatch):
     conn = factory()
     assert list_active_retry_states(conn)[0].task_id == task_id
     conn.close()
+
+
+def test_the_purge_transaction_holds_only_the_delete(tmp_path):
+    """the active walks are read before the purge, so its write transaction
+    is the DELETE and the commit, nothing read inside it"""
+    from tests.write_lock_guard import transactions
+
+    factory, _importing, _request, _task_id = _seed_walk(tmp_path, ttl_seconds=10, now=0.0)
+    seen = []
+
+    def traced():
+        conn = factory()
+        conn.set_trace_callback(seen.append)
+        return conn
+
+    resume_interrupted_retry_walks(traced, now=100000.0, submit=lambda _t: None)
+    first = seen[:next(i for i, s in enumerate(seen) if s.strip().upper() == "COMMIT") + 1]
+    begin = next(i for i, s in enumerate(first) if s.strip().upper().startswith("BEGIN"))
+    inside = [s for s in first[begin + 1:-1]]
+    assert [s.split()[0].upper() for s in inside] == ["DELETE"], inside
+    assert transactions(first) == [inside]

@@ -158,6 +158,8 @@ describe('settings: more libraries', () => {
       markers: true,
       markers_recaps: false,
       markers_write: true,
+      // its own naming templates (#2466): empty uses Settings > Naming
+      naming: { movie_template: '', episode_template: '', anime_episode_template: '' },
     });
   });
 
@@ -191,6 +193,8 @@ describe('settings: more libraries', () => {
       markers: true,
       markers_recaps: false,
       markers_write: false,
+      // its own naming templates (#2466): empty uses Settings > Naming
+      naming: { movie_template: '', episode_template: '', anime_episode_template: '' },
     });
   });
 

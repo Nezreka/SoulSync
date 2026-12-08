@@ -104,6 +104,8 @@ describe('the More menu', () => {
     const items = within(menu()).getAllByRole('menuitem');
     expect(items.map((b) => b.textContent)).toEqual([
       'Play now',
+      'Start radio',
+      'Sonic adventure',
       'Add to queue',
       'Add to Liked Songs',
       'Add to playlist',

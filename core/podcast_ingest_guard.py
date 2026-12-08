@@ -39,9 +39,10 @@ from utils.logging_config import get_logger
 
 logger = get_logger("podcast_ingest_guard")
 
-# a feed is text. ten megabytes is far past the biggest real one and still small
-# enough that a hostile server cannot use it to exhaust memory.
-MAX_FEED_BYTES = 10 * 1024 * 1024
+# a feed is text, but a long-running show with full notes on every episode is
+# big: a real acast feed was 13 MB and refused at the old 10. forty is room for
+# those and still small enough that a hostile server cannot exhaust memory.
+MAX_FEED_BYTES = 40 * 1024 * 1024
 
 # an opml file is a list of urls, so it is smaller again.
 MAX_OPML_BYTES = 5 * 1024 * 1024

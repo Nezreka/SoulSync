@@ -553,3 +553,24 @@ def test_a_release_id_in_external_ids_survives_the_repair(legacy_db, imported_co
         "FROM lib2_albums WHERE id=?", (album_id,)).fetchone()
     assert row["rg"] == SAWANO_RG
     assert json.loads(row["external_ids"])["musicbrainz"] == SAWANO_RELEASE
+
+
+def test_the_groups_first_release_is_the_albums_original_date(legacy_db, imported_conn):
+    """#2053: the fetcher that matches the group keeps its first release
+    date, which Re-tag writes as ORIGINALDATE. a date already held stays"""
+    aid = _artist_id(imported_conn)
+    _set_artist_mbid(imported_conn, aid)
+    album_id = _seed_album(
+        imported_conn, aid,
+        title="TVアニメ「進撃の巨人」Season 2 オリジナルサウンドトラック",
+        release_date="2018-01-01", expected_track_count=33)
+
+    R.reconcile_artist_release_groups(legacy_db, aid, client=FakeMBClient(_sawano_groups()))
+    assert imported_conn.execute("SELECT original_release_date FROM lib2_albums WHERE id=?",
+                                 (album_id,)).fetchone()[0] == "2017-06-07"
+
+    imported_conn.execute("UPDATE lib2_albums SET original_release_date='2017' WHERE id=?", (album_id,))
+    imported_conn.commit()
+    R.reconcile_artist_release_groups(legacy_db, aid, client=FakeMBClient(_sawano_groups()))
+    assert imported_conn.execute("SELECT original_release_date FROM lib2_albums WHERE id=?",
+                                 (album_id,)).fetchone()[0] == "2017"

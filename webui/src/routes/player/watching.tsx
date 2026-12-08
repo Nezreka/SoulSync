@@ -16,6 +16,7 @@ import type { PlayItem } from './-engine/types';
 import type { TogetherTitle, WatchParty, WatchingSession } from './-player.api';
 import type { ProgressMeta } from './-player.types';
 
+import { browserTrackUrl } from './-engine/crossfade';
 import { clock } from './-engine/timeline';
 import { MEDIA_KIND, type ItemType } from './-engine/types';
 import { remoteImage } from './-lib/images';
@@ -949,7 +950,7 @@ function WatchPartyRoomModal({ partyId, onClose }: { partyId: string; onClose: (
       setAudioBlocked(false);
       return;
     }
-    const url = appURL(`/api/player/stream/track/${encodeURIComponent(lobbyTrack.track_id)}`);
+    const url = browserTrackUrl(String(lobbyTrack.track_id));
     if (el.src !== new URL(url, window.location.origin).href) {
       el.src = url;
     }

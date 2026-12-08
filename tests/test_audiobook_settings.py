@@ -359,9 +359,12 @@ def test_the_audiobook_group_is_labelled_on_the_page(panel):
                      ("export function AudiobookTags", "audiobook-write-nfo"),
                      ("export function AudiobookDownloadOptions", "audiobook-marketplace")):
         assert _has_input(panel.split(fn, 1)[1], knob)
-    # the download options are drawn under the audiobook order on Downloads
+    # the marketplace sits under the audiobook source order on Downloads > Sources,
+    # and the category fields sit under Downloads > Library Downloads (#2415)
     sources = (_TABS / "downloads" / "sources-view.tsx").read_text(encoding="utf-8")
-    assert "<AudiobookDownloadOptions store={store} />" in sources
+    libraries = (_TABS / "downloads" / "library-downloads-view.tsx").read_text(encoding="utf-8")
+    assert "<AudiobookMarketplaceCard store={store} />" in sources
+    assert "<AudiobookCategoryFields store={store} />" in libraries
 
 
 @pytest.mark.parametrize("css_class", ["settings-subheading", "settings-unit"])

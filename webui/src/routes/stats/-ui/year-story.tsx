@@ -29,6 +29,8 @@ import {
   YEAR_CARD_LAYOUT_KEYS,
   YEAR_CARD_PALETTES,
   YEAR_CARD_STAT_DEFS,
+  YEAR_CARD_TEXTURES,
+  YEAR_CARD_TEXTURE_LABELS,
   YEAR_CARD_THEMES,
   buildYearCardModel,
   drawYearCard,
@@ -36,6 +38,7 @@ import {
   type YearCardAspect,
   type YearCardLayout,
   type YearCardOptions,
+  type YearCardTexture,
   type YearCardTheme,
 } from '../-year.card';
 import {
@@ -48,8 +51,33 @@ import {
   peakMonthPlays,
   sharePercent,
 } from '../-year.helpers';
+import { describeTimeComparison, SLIDE_MOODS, summarizeSeasons } from '../-year.persona';
 import { shouldAutostart, StorySoundtrack, type SoundtrackTrack } from '../-year.soundtrack';
-import { buildReelScenes, canRecordVideo, recordReel, videoFilename } from '../-year.video';
+import {
+  buildReelScenes,
+  canRecordVideo,
+  recordReel,
+  videoFilename,
+  type ReelBeatClock,
+} from '../-year.video';
+import {
+  PersonaSlide,
+  ReelTheaterModal,
+  SoundClockSlide,
+  TiltGlassCard,
+  YearAmbientCanvas,
+  YearCinemaVideo,
+} from './year-cinema';
+import {
+  ArtistSprintSlide,
+  ListeningAgeSlide,
+  ListeningPlaceSlide,
+  ReceiptSlide,
+  SongQuizSlide,
+  SoundStatusSlide,
+  TradingCardsSlide,
+  YearBookSlide,
+} from './year-interactive';
 import styles from './year-story.module.css';
 
 /**
@@ -77,36 +105,93 @@ interface YearStoryProps {
   onClose: () => void;
 }
 
+const AUTOPLAY_SLIDE_MS = 6_500;
+
 export function YearStory({ onClose }: YearStoryProps) {
   const { data, isPending, isError, error } = useQuery(yearInListeningQueryOptions());
   const [step, setStep] = useState(0);
+  const [direction, setDirection] = useState<'next' | 'prev'>('next');
+  const [autoPlay, setAutoPlay] = useState(false);
+  const [videoEnabled, setVideoEnabled] = useState(true);
+  // the music video behind the story: the trading card picked, its sound, and
+  // whether youtube is really playing it (the sound button waits for that)
+  const [cardVideo, setCardVideo] = useState<StageVideo | null>(null);
+  const [videoSound, setVideoSound] = useState(false);
+  const [videoLive, setVideoLive] = useState(false);
+  const touchStartX = useRef<number | null>(null);
 
   const slides = useMemo(() => buildYearSlides(data), [data]);
   const soundtrack = useStorySoundtrack(Boolean(data?.has_data && data.totals.plays > 0));
   // A shorter story after a refetch must not strand the reader past the end.
   const current = Math.min(step, slides.length - 1);
+  const activeKind = slides[current] ?? 'opening';
+  const mood = SLIDE_MOODS[activeKind];
+
+  const stageVideo = useMemo(
+    () => (data ? stageVideoFor(activeKind, data, cardVideo) : null),
+    [activeKind, data, cardVideo],
+  );
+  const videoAllowed = videoEnabled && Array.isArray(data?.hours);
+  const stageVideoKey = stageVideo ? `${stageVideo.artist}\u0000${stageVideo.title ?? ''}` : '';
+
+  // a new video starts silent; the soundtrack cues that song if you own it
+  useEffect(() => {
+    setVideoSound(false);
+    if (stageVideo && videoAllowed) {
+      void soundtrack.controller.playMatching(stageVideo.artist, stageVideo.title);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the video, not the object
+  }, [stageVideoKey, videoAllowed]);
+
+  // the video carries the sound only while it plays with its sound on
+  const videoHasSound = videoLive && videoSound && videoAllowed && Boolean(stageVideo);
+  useEffect(() => {
+    soundtrack.controller.setDuckedForVideo(videoHasSound);
+  }, [soundtrack.controller, videoHasSound]);
+  useEffect(() => () => soundtrack.controller.setDuckedForVideo(false), [soundtrack.controller]);
 
   const next = useCallback(() => {
+    setDirection('next');
     setStep((s) => Math.min(s + 1, slides.length - 1));
   }, [slides.length]);
 
   const previous = useCallback(() => {
+    setDirection('prev');
     setStep((s) => Math.max(s - 1, 0));
   }, []);
 
+  // Auto-advance through chapters when Story Mode is toggled on; stops at Keepsake Studio.
+  useEffect(() => {
+    if (!autoPlay || prefersReducedMotion() || current >= slides.length - 1) {
+      if (autoPlay && current >= slides.length - 1) setAutoPlay(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setStep((s) => Math.min(s + 1, slides.length - 1));
+    }, AUTOPLAY_SLIDE_MS);
+    return () => window.clearTimeout(timer);
+  }, [autoPlay, current, slides.length]);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      const tag = (event.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') {
+        if (event.key === 'Escape') (event.target as HTMLElement).blur();
+        return;
+      }
       if (event.key === 'Escape') {
         onClose();
         return;
       }
       if (event.key === 'ArrowRight' || event.key === ' ' || event.key === 'Enter') {
         event.preventDefault();
+        setAutoPlay(false);
         next();
         return;
       }
       if (event.key === 'ArrowLeft') {
         event.preventDefault();
+        setAutoPlay(false);
         previous();
       }
     };
@@ -123,19 +208,42 @@ export function YearStory({ onClose }: YearStoryProps) {
     };
   }, []);
 
-  // Portalled to <body>: the overlay is position:fixed, but it mounts
-  // inside .stats-container, whose backdrop-filter makes it the
-  // containing block for fixed descendants — the overlay was sized to
-  // the stats page's full scroll height (measured 3531px in an 844px
-  // viewport), leaving the controls thousands of pixels below the fold
-  // and the slide pinned to the top of a mostly-empty screen (Oct 13
-  // batch, M-17). At body level, fixed means the viewport again. The
-  // data attribute is the hook mobile.css hides the hamburger behind
-  // (the overlay's own class is a hashed CSS module).
+  const moodStyle = {
+    ['--mood-accent' as string]: mood.accent,
+    ['--mood-secondary' as string]: mood.secondary,
+    ['--mood-tertiary' as string]: mood.tertiary,
+    ['--mood-bg-from' as string]: mood.bgFrom,
+    ['--mood-bg-mid' as string]: mood.bgMid,
+    ['--mood-bg-to' as string]: mood.bgTo,
+    ['--autoplay-ms' as string]: `${AUTOPLAY_SLIDE_MS}ms`,
+  };
+
+  const soundtrackPlaying =
+    (soundtrack.controller.state === 'playing' || soundtrack.controller.state === 'starting') &&
+    !soundtrack.controller.muted;
+
+  const onTouchStart = (e: React.TouchEvent) => {
+    touchStartX.current = e.touches[0]?.clientX ?? null;
+  };
+
+  const onTouchEnd = (e: React.TouchEvent) => {
+    const startX = touchStartX.current;
+    touchStartX.current = null;
+    if (startX === null) return;
+    const endX = e.changedTouches[0]?.clientX ?? startX;
+    const delta = endX - startX;
+    if (Math.abs(delta) < 48) return;
+    setAutoPlay(false);
+    if (delta < 0) next();
+    else previous();
+  };
+
   return createPortal(
     <div
       className={styles.overlay}
+      style={moodStyle}
       data-year-story-overlay
+      data-slide-kind={activeKind}
       role="dialog"
       aria-modal="true"
       aria-label="Your Year in Listening"
@@ -146,19 +254,104 @@ export function YearStory({ onClose }: YearStoryProps) {
         <div className={styles.auroraOrb3} />
       </div>
 
-      <div className={styles.pips} aria-hidden="true">
-        {slides.map((slide, index) => (
-          <span key={slide} className={`${styles.pip} ${index <= current ? styles.pipDone : ''}`} />
-        ))}
+      <YearCinemaVideo
+        artist={stageVideo?.artist ?? null}
+        title={stageVideo?.title}
+        enabled={videoAllowed && Boolean(stageVideo)}
+        muted={!videoSound}
+        spotlight={activeKind !== 'trading-cards'}
+        onLiveChange={setVideoLive}
+      />
+
+      <YearAmbientCanvas
+        mood={mood}
+        playing={soundtrackPlaying}
+        bpm={soundtrack.controller.current?.bpm}
+        audioElement={audioElement}
+        chapterKey={current}
+      />
+
+      <div className={styles.filmGrain} aria-hidden="true" />
+
+      <div className={styles.pips} role="tablist" aria-label="Story chapters">
+        {slides.map((slide, index) => {
+          const done = index < current;
+          const active = index === current;
+          return (
+            <button
+              key={slide}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              aria-label={`Jump to ${SLIDE_MOODS[slide].label}`}
+              title={SLIDE_MOODS[slide].label}
+              className={`${styles.pip} ${done ? styles.pipDone : ''} ${active ? styles.pipActive : ''} ${
+                active && autoPlay ? styles.pipAutoPlaying : ''
+              }`}
+              onClick={() => {
+                setAutoPlay(false);
+                setDirection(index < current ? 'prev' : 'next');
+                setStep(index);
+              }}
+            >
+              <span className={styles.pipFill} aria-hidden="true" />
+            </button>
+          );
+        })}
       </div>
 
       <SoundtrackPill controller={soundtrack} />
 
-      <button type="button" className={styles.close} onClick={onClose} aria-label="Close your year">
-        ✕
-      </button>
+      <div className={styles.topRightActions}>
+        {Array.isArray(data?.hours) ? (
+          <button
+            type="button"
+            className={`${styles.autoPlayButton} ${videoEnabled ? styles.videoToggleOn : ''}`}
+            aria-pressed={videoEnabled}
+            aria-label={
+              videoEnabled ? 'Turn off music video backdrops' : 'Turn on music video backdrops'
+            }
+            onClick={() => setVideoEnabled((v) => !v)}
+          >
+            <span aria-hidden="true">🎬</span>
+            <span>{videoEnabled ? 'MVs On' : 'MVs Off'}</span>
+          </button>
+        ) : null}
+        {videoLive && videoAllowed && stageVideo ? (
+          <button
+            type="button"
+            className={`${styles.autoPlayButton} ${videoSound ? styles.videoToggleOn : ''}`}
+            aria-pressed={videoSound}
+            aria-label={videoSound ? 'Mute the music video' : 'Play the music video with sound'}
+            onClick={() => setVideoSound((v) => !v)}
+          >
+            <span aria-hidden="true">{videoSound ? '🔊' : '🔇'}</span>
+            <span>{videoSound ? 'MV sound' : 'MV muted'}</span>
+          </button>
+        ) : null}
+        {slides.length > 1 && current < slides.length - 1 ? (
+          <button
+            type="button"
+            className={`${styles.autoPlayButton} ${autoPlay ? styles.autoPlayActive : ''}`}
+            aria-pressed={autoPlay}
+            aria-label={autoPlay ? 'Pause story auto-play' : 'Auto-play story'}
+            onClick={() => setAutoPlay((v) => !v)}
+          >
+            <span aria-hidden="true">{autoPlay ? '⏸' : '▶'}</span>
+            <span>{autoPlay ? 'Playing' : 'Auto-play'}</span>
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className={styles.close}
+          onClick={onClose}
+          aria-label="Close your year"
+        >
+          ✕
+        </button>
+      </div>
 
-      <div className={styles.stage}>
+      <div className={styles.stage} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
         {isPending ? (
           <div className={styles.loadingWrap}>
             <Spinner className={styles.storySpinner} size={36} tone="soft" />
@@ -171,20 +364,49 @@ export function YearStory({ onClose }: YearStoryProps) {
             </p>
           </div>
         ) : (
-          <YearSlide
-            kind={slides[current]}
-            year={data}
-            onNavigate={onClose}
-            soundtrack={soundtrack}
-          />
+          <div key={activeKind} className={styles.chapterTransition} data-dir={direction}>
+            <YearSlide
+              kind={activeKind}
+              year={data}
+              onNavigate={onClose}
+              soundtrack={soundtrack}
+              cardVideoArtist={videoAllowed ? (cardVideo?.artist ?? null) : null}
+              onSelectCardVideo={(artist, title) => setCardVideo({ artist, title })}
+              onStartAutoPlay={() => {
+                setAutoPlay(true);
+                next();
+              }}
+              onAdvanceNext={next}
+            />
+          </div>
         )}
       </div>
+
+      {slides.includes('receipt') && activeKind !== 'receipt' && activeKind !== 'card' ? (
+        <button
+          type="button"
+          className={styles.receiptPeekBtn}
+          aria-label="Open your listening receipt"
+          title="View Listening Receipt"
+          onClick={() => {
+            setAutoPlay(false);
+            setDirection('next');
+            setStep(slides.indexOf('receipt'));
+          }}
+        >
+          <span aria-hidden="true">🧾</span>
+          <span>Receipt</span>
+        </button>
+      ) : null}
 
       <div className={styles.controls}>
         <button
           type="button"
           className={styles.navButton}
-          onClick={previous}
+          onClick={() => {
+            setAutoPlay(false);
+            previous();
+          }}
           disabled={current === 0}
         >
           Back
@@ -195,7 +417,11 @@ export function YearStory({ onClose }: YearStoryProps) {
         <button
           type="button"
           className={styles.navButton}
-          onClick={current === slides.length - 1 ? onClose : next}
+          onClick={() => {
+            setAutoPlay(false);
+            if (current === slides.length - 1) onClose();
+            else next();
+          }}
         >
           {current === slides.length - 1 ? 'Done' : 'Next'}
         </button>
@@ -203,6 +429,36 @@ export function YearStory({ onClose }: YearStoryProps) {
     </div>,
     document.body,
   );
+}
+
+interface StageVideo {
+  artist: string;
+  title?: string | null;
+}
+
+/**
+ * which music video plays behind a slide: the #1 artist's (with their most
+ * played song when we know it), the #1 song's, or the trading card you
+ * picked. every other slide has none, so text never sits on a video
+ */
+export function stageVideoFor(
+  kind: YearSlideKind,
+  year: YearInListening,
+  cardVideo: StageVideo | null,
+): StageVideo | null {
+  if (kind === 'top-artist') {
+    const top = year.top_artists?.[0];
+    if (!top?.name) return null;
+    const title =
+      top.top_track ?? (year.top_tracks?.[0]?.artist === top.name ? year.top_tracks[0].name : null);
+    return { artist: top.name, title };
+  }
+  if (kind === 'top-track') {
+    const track = year.top_tracks?.[0];
+    return track?.artist ? { artist: track.artist, title: track.name } : null;
+  }
+  if (kind === 'trading-cards') return cardVideo;
+  return null;
 }
 
 /** The soundtrack's state, re-read whenever the controller changes. */
@@ -296,6 +552,17 @@ function SoundtrackPill({ controller: handle }: { controller: SoundtrackHandle }
           {track.artist ? ` · ${track.artist}` : ''}
         </span>
       </span>
+      {controller.count > 1 ? (
+        <button
+          type="button"
+          className={styles.soundtrackSkip}
+          aria-label="Next soundtrack song"
+          title="Skip to next song in your year soundtrack"
+          onClick={() => void controller.nextTrack()}
+        >
+          ⏭
+        </button>
+      ) : null}
       <button
         type="button"
         className={styles.soundtrackMute}
@@ -436,24 +703,50 @@ function YearSlide({
   year,
   onNavigate,
   soundtrack,
+  onStartAutoPlay,
+  onAdvanceNext,
+  cardVideoArtist,
+  onSelectCardVideo,
 }: {
   kind: YearSlideKind;
   year: YearInListening | undefined;
   onNavigate: () => void;
   soundtrack?: SoundtrackHandle;
+  onStartAutoPlay?: () => void;
+  onAdvanceNext?: () => void;
+  cardVideoArtist?: string | null;
+  onSelectCardVideo?: (artist: string, title?: string | null) => void;
 }) {
   if (!year) return null;
 
   switch (kind) {
-    case 'opening':
+    case 'opening': {
+      const yrWatermark = (year.period.end ?? '').slice(0, 4) || '';
       return (
         <div className={styles.slide}>
+          {yrWatermark ? (
+            <span className={styles.yearWatermark} aria-hidden="true">
+              {yrWatermark}
+            </span>
+          ) : null}
           <p className={styles.kicker}>{year.period.label}</p>
           <h2 className={styles.hero}>Your Year in Listening</h2>
           {year.has_data && year.totals.plays > 0 ? (
             <>
               <p className={styles.lede}>Twelve months, one story. Let&apos;s go.</p>
               <OpeningCollage year={year} />
+              <div className={styles.openingStatsStrip} aria-hidden="true">
+                <span>{year.totals.plays.toLocaleString()} plays</span>
+                <span>{year.totals.artists.toLocaleString()} artists</span>
+                <span>{year.totals.active_days.toLocaleString()} days</span>
+              </div>
+              {onStartAutoPlay ? (
+                <div className={styles.openingCtaWrap}>
+                  <button type="button" className={styles.openingPlayCta} onClick={onStartAutoPlay}>
+                    <span aria-hidden="true">▶</span> Play your story
+                  </button>
+                </div>
+              ) : null}
             </>
           ) : (
             <p className={styles.lede}>
@@ -463,120 +756,180 @@ function YearSlide({
           )}
         </div>
       );
+    }
 
-    case 'totals':
+    case 'totals': {
+      const comparison = describeTimeComparison(year.totals.minutes);
+      const dayPct = Math.min(100, Math.round((year.totals.active_days / 365) * 100));
+      const ringDash = 2 * Math.PI * 22;
       return (
         <div className={styles.slide}>
           <p className={styles.kicker}>You listened</p>
-          <h2 className={styles.hero}>
-            <CountUp value={year.totals.plays} />
-          </h2>
-          <p className={styles.lede}>times</p>
+          <div className={styles.editorialVolumeHero}>
+            <h2 className={`${styles.hero} ${styles.editorialHeroNumber}`}>
+              <CountUp value={year.totals.plays} />
+            </h2>
+            <p className={styles.lede}>times</p>
+          </div>
           <div className={styles.factRow}>
             <Reveal index={1}>
-              <Fact value={describeListeningTime(year.totals.minutes)} label="of music" />
+              <TiltGlassCard className={styles.factGlassCard} intensity={11}>
+                <Fact value={describeListeningTime(year.totals.minutes)} label="of music" />
+              </TiltGlassCard>
             </Reveal>
             <Reveal index={2}>
-              <Fact value={year.totals.artists.toLocaleString()} label="artists" />
+              <TiltGlassCard className={styles.factGlassCard} intensity={11}>
+                <Fact value={year.totals.artists.toLocaleString()} label="artists" />
+              </TiltGlassCard>
             </Reveal>
             <Reveal index={3}>
-              <Fact value={year.totals.active_days.toLocaleString()} label="days with music" />
+              <TiltGlassCard className={styles.factGlassCard} intensity={11}>
+                <div className={styles.activeDaysGauge}>
+                  <svg viewBox="0 0 56 56" className={styles.gaugeSvg} aria-hidden="true">
+                    <circle cx="28" cy="28" r="22" className={styles.gaugeTrack} />
+                    <circle
+                      cx="28"
+                      cy="28"
+                      r="22"
+                      className={styles.gaugeFill}
+                      strokeDasharray={ringDash}
+                      strokeDashoffset={ringDash * (1 - dayPct / 100)}
+                    />
+                  </svg>
+                  <Fact value={year.totals.active_days.toLocaleString()} label="days with music" />
+                </div>
+              </TiltGlassCard>
             </Reveal>
           </div>
-        </div>
-      );
-
-    case 'months': {
-      const peak = peakMonthPlays(year);
-      const busiest = year.months.reduce((best, m) => (m.plays > best.plays ? m : best));
-      return (
-        <div className={styles.slide}>
-          <p className={styles.kicker}>Month by month</p>
-          <div className={styles.monthStrip}>
-            {year.months.map((month, index) => (
-              <div key={month.month} className={styles.monthColumn}>
-                <div className={styles.monthBarTrack}>
-                  <div
-                    className={styles.monthBar}
-                    style={{
-                      // The custom property is what the grow-in keyframe
-                      // animates TO, so the bar rises to its real height
-                      // rather than appearing at it.
-                      ['--bar-height' as string]: `${monthBarHeight(month.plays, peak) * 100}%`,
-                      animationDelay: `${staggerDelay(index, 45, 480)}ms`,
-                    }}
-                    title={
-                      month.plays > 0
-                        ? `${month.label}: ${month.plays.toLocaleString()} plays${
-                            month.top_artist ? ` · ${month.top_artist}` : ''
-                          }`
-                        : `${month.label}: nothing played`
-                    }
-                  />
-                </div>
-                {/* The month key, not the full label — twelve "Sep 2025"s do
-                    not fit, and the year is already on the opening slide. */}
-                <span className={styles.monthLabel}>{month.label.split(' ')[0]}</span>
-              </div>
-            ))}
-          </div>
-          {busiest.plays > 0 ? (
-            <p className={styles.lede}>
-              {busiest.label} was your loudest month
-              {busiest.top_artist ? `, led by ${busiest.top_artist}` : ''}.
-            </p>
-          ) : null}
+          {comparison ? <p className={styles.glassCallout}>{comparison}</p> : null}
         </div>
       );
     }
+
+    case 'months':
+      return <MonthsSlide year={year} />;
+
+    case 'artist-sprint':
+      return <ArtistSprintSlide year={year} />;
 
     case 'top-artist': {
       const top = year.top_artists[0];
+      const share = year.totals.plays > 0 ? Math.round((top.plays / year.totals.plays) * 100) : 0;
+      const topTrackMatch =
+        top.top_track ??
+        (year.top_tracks?.[0]?.artist === top.name ? year.top_tracks[0].name : null);
       return (
         <div className={styles.slide}>
           <p className={styles.kicker}>Your number one</p>
-          <Art src={top.image_url} name={top.name} className={styles.heroPortrait} />
-          <h2 className={styles.hero}>
-            <ArtistLink id={top.id} className={styles.heroLink} onNavigate={onNavigate}>
-              {top.name}
-            </ArtistLink>
-          </h2>
-          <p className={styles.lede}>
-            <CountUp value={top.plays} /> plays
-          </p>
-          {top.months_on_top > 0 ? (
-            <p className={styles.footnote}>
-              Top artist in {top.months_on_top} of your {year.period.months} months.
-            </p>
-          ) : null}
+          <div className={styles.headlinerShowcase}>
+            <TiltGlassCard className={styles.headlinerCard} intensity={8}>
+              <span className={styles.spotlightCone} aria-hidden="true" />
+              <span className={styles.stageBadge}>👑 #1 ARTIST OF THE YEAR</span>
+              <div className={styles.spotlightAura}>
+                <span className={styles.spotlightRing} aria-hidden="true" />
+                <Art src={top.image_url} name={top.name} className={styles.heroPortrait} />
+              </div>
+              <h2 className={styles.hero}>
+                <ArtistLink id={top.id} className={styles.heroLink} onNavigate={onNavigate}>
+                  {top.name}
+                </ArtistLink>
+              </h2>
+              <p className={styles.lede}>
+                <CountUp value={top.plays} /> plays
+                {share >= 5 ? (
+                  <span className={styles.inlineBadge}>{share}% of your year</span>
+                ) : null}
+              </p>
+              {top.months_on_top > 0 ? (
+                <p className={styles.footnote}>
+                  Top artist in {top.months_on_top} of your {year.period.months} months.
+                </p>
+              ) : null}
+            </TiltGlassCard>
+          </div>
         </div>
       );
     }
 
-    case 'artist-countdown':
+    case 'artist-countdown': {
+      const artists = year.top_artists.slice(0, 5);
+      const podiumOrder = artists.length >= 3 ? [artists[1], artists[0], artists[2]] : [];
+      const runners = artists.length >= 3 ? artists.slice(3) : artists;
+      const maxPlays = Math.max(1, artists[0]?.plays ?? 1);
       return (
         <div className={styles.slide}>
           <p className={styles.kicker}>Your top artists</p>
-          <ol className={styles.countdown}>
-            {year.top_artists.map((artist, index) => (
-              <li
-                key={artist.name}
-                className={`${styles.countdownRow} ${styles.reveal}`}
-                style={{ animationDelay: `${staggerDelay(index, 80)}ms` }}
-              >
-                <span className={styles.countdownRank}>{index + 1}</span>
-                <Art src={artist.image_url} name={artist.name} className={styles.countdownArt} />
-                <span className={styles.countdownName}>
-                  <ArtistLink id={artist.id} className={styles.rowLink} onNavigate={onNavigate}>
-                    {artist.name}
-                  </ArtistLink>
-                </span>
-                <span className={styles.countdownPlays}>{artist.plays.toLocaleString()}</span>
-              </li>
-            ))}
-          </ol>
+          {podiumOrder.length === 3 ? (
+            <div className={styles.podiumStage} aria-label="Top 3 artist podium">
+              {podiumOrder.map((artist, slot) => {
+                const rank = slot === 1 ? 1 : slot === 0 ? 2 : 3;
+                return (
+                  <TiltGlassCard
+                    key={artist.name}
+                    className={`${styles.podiumPedestal} ${
+                      rank === 1
+                        ? styles.podiumFirst
+                        : rank === 2
+                          ? styles.podiumSecond
+                          : styles.podiumThird
+                    }`}
+                    intensity={10}
+                  >
+                    <span className={styles.podiumMedal}>{rank === 1 ? '👑 #1' : `#${rank}`}</span>
+                    <Art src={artist.image_url} name={artist.name} className={styles.podiumArt} />
+                    <strong className={styles.podiumName}>
+                      <ArtistLink id={artist.id} className={styles.rowLink} onNavigate={onNavigate}>
+                        {artist.name}
+                      </ArtistLink>
+                    </strong>
+                    <span className={styles.podiumPlays}>
+                      {artist.plays.toLocaleString()} plays
+                    </span>
+                  </TiltGlassCard>
+                );
+              })}
+            </div>
+          ) : null}
+          {runners.length ? (
+            <div className={styles.leaderboardShell}>
+              <ol className={styles.countdown}>
+                {runners.map((artist, idx) => {
+                  const rank = podiumOrder.length === 3 ? idx + 4 : idx + 1;
+                  return (
+                    <li
+                      key={artist.name}
+                      className={`${styles.countdownRow} ${styles.reveal}`}
+                      style={{
+                        animationDelay: `${staggerDelay(idx, 80)}ms`,
+                        ['--row-fill' as string]: `${Math.max(10, Math.round((artist.plays / maxPlays) * 100))}%`,
+                      }}
+                    >
+                      <span className={styles.countdownBarBg} aria-hidden="true" />
+                      <span className={styles.countdownRank}>{rank}</span>
+                      <Art
+                        src={artist.image_url}
+                        name={artist.name}
+                        className={styles.countdownArt}
+                      />
+                      <span className={styles.countdownName}>
+                        <ArtistLink
+                          id={artist.id}
+                          className={styles.rowLink}
+                          onNavigate={onNavigate}
+                        >
+                          {artist.name}
+                        </ArtistLink>
+                      </span>
+                      <span className={styles.countdownPlays}>{artist.plays.toLocaleString()}</span>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+          ) : null}
         </div>
       );
+    }
 
     case 'top-albums':
       return (
@@ -595,50 +948,150 @@ function YearSlide({
       const track = year.top_tracks[0];
       const first = formatStoryDate(track.first_played);
       const last = formatStoryDate(track.last_played);
+      const spinning = soundtrack?.controller.state === 'playing' && !soundtrack.controller.muted;
       return (
         <div className={styles.slide}>
           <p className={styles.kicker}>On repeat</p>
-          <Art src={track.image_url} name={track.name} className={styles.heroSquare} />
-          <h2 className={styles.heroSmall}>{track.name}</h2>
-          {track.artist ? (
-            <p className={styles.lede}>
-              <ArtistLink id={track.artist_id} className={styles.rowLink} onNavigate={onNavigate}>
-                {track.artist}
-              </ArtistLink>
-            </p>
-          ) : null}
-          <p className={styles.footnote}>
-            {track.plays.toLocaleString()} plays
-            {first && last && first !== last ? ` — first on ${first}, most recently ${last}` : ''}
-            {first && last && first === last ? ` — all on ${first}` : ''}
-          </p>
+          <div className={styles.headlinerShowcase}>
+            <TiltGlassCard className={styles.headlinerCard} intensity={8}>
+              <span className={styles.stageBadge}>♪ #1 TRACK OF THE YEAR</span>
+              <div className={`${styles.vinylStage} ${spinning ? styles.vinylSpinning : ''}`}>
+                <span className={styles.vinylDisc} aria-hidden="true">
+                  <span className={styles.vinylGrooves} />
+                </span>
+                <span className={styles.vinylTonearm} aria-hidden="true" />
+                <Art src={track.image_url} name={track.name} className={styles.heroSquare} />
+                <span className={styles.vinylSpindle} aria-hidden="true" />
+              </div>
+              <h2 className={styles.heroSmall}>{track.name}</h2>
+              {track.artist ? (
+                <p className={styles.lede}>
+                  <ArtistLink
+                    id={track.artist_id}
+                    className={styles.rowLink}
+                    onNavigate={onNavigate}
+                  >
+                    {track.artist}
+                  </ArtistLink>
+                </p>
+              ) : null}
+              <p className={styles.footnote}>
+                {track.plays.toLocaleString()} plays
+                {first && last && first !== last
+                  ? ` — first on ${first}, most recently ${last}`
+                  : ''}
+                {first && last && first === last ? ` — all on ${first}` : ''}
+              </p>
+            </TiltGlassCard>
+          </div>
+        </div>
+      );
+    }
+
+    case 'song-countdown': {
+      const tracks = year.top_tracks.slice(0, 5);
+      const maxPlays = Math.max(1, tracks[0]?.plays ?? 1);
+      return (
+        <div className={styles.slide}>
+          <p className={styles.kicker}>Your top songs</p>
+          <div className={styles.mixtapeShell}>
+            <div className={styles.mixtapeHeader} aria-hidden="true">
+              <span>SIDE A · TOP 5 ANTHEMS</span>
+              <span>HI-FI CHROME</span>
+            </div>
+            <ol className={styles.countdown}>
+              {tracks.map((track, index) => (
+                <li
+                  key={`${track.name}-${track.artist ?? ''}-${index}`}
+                  className={`${styles.countdownRow} ${styles.reveal}`}
+                  style={{
+                    animationDelay: `${staggerDelay(index, 80)}ms`,
+                    ['--row-fill' as string]: `${Math.max(10, Math.round((track.plays / maxPlays) * 100))}%`,
+                  }}
+                >
+                  <span className={styles.countdownBarBg} aria-hidden="true" />
+                  <span
+                    className={`${styles.countdownRank} ${index === 0 ? styles.countdownRankTop : ''}`}
+                  >
+                    {index === 0 ? '♫' : index + 1}
+                  </span>
+                  <Art
+                    src={track.image_url}
+                    name={track.name}
+                    className={styles.countdownSquareArt}
+                  />
+                  <span className={styles.songRowMeta}>
+                    <span className={styles.countdownName}>{track.name}</span>
+                    {track.artist ? (
+                      <span className={styles.songRowArtist}>
+                        <ArtistLink
+                          id={track.artist_id}
+                          className={styles.rowLink}
+                          onNavigate={onNavigate}
+                        >
+                          {track.artist}
+                        </ArtistLink>
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className={styles.countdownPlays}>{track.plays.toLocaleString()}</span>
+                </li>
+              ))}
+            </ol>
+          </div>
         </div>
       );
     }
 
     case 'top-genre': {
       const [top, ...rest] = year.top_genres ?? [];
+      const allGenres = [top, ...rest].slice(0, 5);
       return (
         <div className={styles.slide}>
           <p className={styles.kicker}>Your sound</p>
-          <h2 className={`${styles.hero} ${styles.genreHero}`}>{top.genre}</h2>
-          <p className={styles.lede}>{sharePercent(top.share)} of what you played</p>
-          {rest.length ? (
-            <div className={styles.genreBars}>
-              {[top, ...rest].slice(0, 5).map((g, index) => (
-                <Reveal key={g.genre} index={index} className={styles.genreRow}>
-                  <span className={styles.genreName}>{g.genre}</span>
-                  <span className={styles.genreTrack}>
+          <TiltGlassCard className={styles.spectrumShell} intensity={6}>
+            <span className={styles.stageBadge}>DOMINANT GENRE · {sharePercent(top.share)}</span>
+            <h2 className={`${styles.hero} ${styles.genreHero}`}>{top.genre}</h2>
+            <p className={styles.lede}>{sharePercent(top.share)} of what you played</p>
+            {allGenres.length > 1 ? (
+              <div className={styles.genreOrbs} aria-hidden="true">
+                {allGenres.map((g, idx) => {
+                  const rel = Math.max(0.42, g.share / top.share);
+                  const size = Math.round(62 + rel * 58);
+                  return (
                     <span
-                      className={styles.genreFill}
-                      style={{ ['--genre-share' as string]: `${(g.share / top.share) * 100}%` }}
-                    />
-                  </span>
-                  <span className={styles.genreShare}>{sharePercent(g.share)}</span>
-                </Reveal>
-              ))}
-            </div>
-          ) : null}
+                      key={g.genre}
+                      className={`${styles.genreOrb}${idx === 0 ? ` ${styles.genreOrbMain}` : ''}`}
+                      style={{
+                        width: `${size}px`,
+                        height: `${size}px`,
+                        animationDelay: `${idx * 180}ms`,
+                      }}
+                    >
+                      <b>{sharePercent(g.share)}</b>
+                      <small>{g.genre}</small>
+                    </span>
+                  );
+                })}
+              </div>
+            ) : null}
+            {rest.length ? (
+              <div className={styles.genreBars}>
+                {allGenres.map((g, index) => (
+                  <Reveal key={g.genre} index={index} className={styles.genreRow}>
+                    <span className={styles.genreName}>{g.genre}</span>
+                    <span className={styles.genreTrack}>
+                      <span
+                        className={styles.genreFill}
+                        style={{ ['--genre-share' as string]: `${(g.share / top.share) * 100}%` }}
+                      />
+                    </span>
+                    <span className={styles.genreShare}>{sharePercent(g.share)}</span>
+                  </Reveal>
+                ))}
+              </div>
+            ) : null}
+          </TiltGlassCard>
           <p className={styles.footnote}>
             From the genres your library knows for the artists you played.
           </p>
@@ -650,35 +1103,76 @@ function YearSlide({
       const streak = year.streak!;
       const from = formatStoryDate(streak.start);
       const to = formatStoryDate(streak.end);
+      const sparks = Math.min(14, Math.max(4, streak.days));
       return (
         <div className={styles.slide}>
           <p className={styles.kicker}>Your longest streak</p>
-          <h2 className={styles.hero}>
-            <CountUp value={streak.days} />
-          </h2>
-          <p className={styles.lede}>days in a row with music</p>
-          {from && to ? (
-            <p className={styles.footnote}>
-              From {from} to {to}.
-            </p>
-          ) : null}
+          <TiltGlassCard className={styles.emblemShowcaseCard} intensity={9}>
+            <div className={styles.flameCrest} aria-hidden="true">
+              <span className={styles.flamePulseRing} />
+              <svg viewBox="0 0 64 64" className={styles.crestSvg}>
+                <path
+                  d="M33 8c5 10 15 15 15 28a16 16 0 1 1-32 0c0-8 4-14 9-19 0 6 3 8 6 8-1-7 0-12 2-17Z"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="3"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </div>
+            <h2 className={styles.hero}>
+              <CountUp value={streak.days} />
+            </h2>
+            <p className={styles.lede}>days in a row with music</p>
+            <div className={styles.streakChain} aria-hidden="true">
+              {Array.from({ length: sparks }, (_, i) => (
+                <span
+                  key={i}
+                  className={styles.streakSpark}
+                  style={{ animationDelay: `${i * 75}ms` }}
+                />
+              ))}
+            </div>
+            {from && to ? (
+              <p className={styles.glassCallout}>
+                From {from} to {to}.
+              </p>
+            ) : null}
+          </TiltGlassCard>
         </div>
       );
     }
 
     case 'busiest-day': {
       const day = formatStoryDate(year.peak_day.date);
+      const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(year.peak_day.date ?? '');
+      const calMonth = isoMatch
+        ? new Date(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]))
+            .toLocaleDateString(undefined, { month: 'short' })
+            .toUpperCase()
+        : null;
+      const calDay = isoMatch ? Number(isoMatch[3]) : null;
       return (
         <div className={styles.slide}>
           <p className={styles.kicker}>Your biggest day</p>
-          <h2 className={styles.heroSmall}>{day}</h2>
-          <p className={styles.lede}>
-            <CountUp value={year.peak_day.plays} /> plays
-            {year.peak_day.minutes ? ` · ${describeListeningTime(year.peak_day.minutes)}` : ''}
-          </p>
-          {year.peak_day.top_artist ? (
-            <p className={styles.footnote}>Mostly {year.peak_day.top_artist}.</p>
-          ) : null}
+          <TiltGlassCard className={styles.emblemShowcaseCard} intensity={9}>
+            {calMonth && calDay ? (
+              <div className={styles.calendarTearOff} aria-hidden="true">
+                <span className={styles.tearOffMonth}>{calMonth}</span>
+                <strong className={styles.tearOffDay}>{calDay}</strong>
+              </div>
+            ) : (
+              <span className={styles.stageBadge}>★ PEAK LISTENING SESSION</span>
+            )}
+            <h2 className={styles.heroSmall}>{day}</h2>
+            <p className={styles.lede}>
+              <CountUp value={year.peak_day.plays} /> plays
+              {year.peak_day.minutes ? ` · ${describeListeningTime(year.peak_day.minutes)}` : ''}
+            </p>
+            {year.peak_day.top_artist ? (
+              <p className={styles.glassCallout}>Mostly {year.peak_day.top_artist}.</p>
+            ) : null}
+          </TiltGlassCard>
         </div>
       );
     }
@@ -692,22 +1186,24 @@ function YearSlide({
           <p className={styles.kicker}>You found them this year</p>
           <div className={styles.discoveryGrid}>
             {year.discoveries.slice(0, 8).map((discovery) => (
-              <ArtistLink
-                key={discovery.name}
-                id={discovery.id}
-                className={styles.discoveryCard}
-                onNavigate={onNavigate}
-              >
-                <Art
-                  src={discovery.image_url}
-                  name={discovery.name}
-                  className={styles.discoveryArt}
-                />
-                <span className={styles.discoveryName}>{discovery.name}</span>
-                <span className={styles.discoveryPlays}>
-                  {discovery.plays.toLocaleString()} plays
-                </span>
-              </ArtistLink>
+              <TiltGlassCard key={discovery.name} className={styles.discoveryTilt} intensity={12}>
+                <ArtistLink
+                  id={discovery.id}
+                  className={styles.discoveryCard}
+                  onNavigate={onNavigate}
+                >
+                  <span className={styles.discoveryNewPill}>NEW</span>
+                  <Art
+                    src={discovery.image_url}
+                    name={discovery.name}
+                    className={styles.discoveryArt}
+                  />
+                  <span className={styles.discoveryName}>{discovery.name}</span>
+                  <span className={styles.discoveryPlays}>
+                    {discovery.plays.toLocaleString()} plays
+                  </span>
+                </ArtistLink>
+              </TiltGlassCard>
             ))}
           </div>
           <p className={styles.footnote}>
@@ -717,6 +1213,9 @@ function YearSlide({
       );
 
     case 'when': {
+      if (Array.isArray(year.hours) && year.hours.some((n) => n > 0)) {
+        return <SoundClockSlide year={year} />;
+      }
       // with its own slide, the busiest day isn't said twice
       const day = Array.isArray(year.days) ? null : formatStoryDate(year.peak_day.date);
       const hour = formatHour(year.top_hour.hour);
@@ -745,12 +1244,122 @@ function YearSlide({
       );
     }
 
+    case 'trading-cards':
+      return (
+        <TradingCardsSlide
+          year={year}
+          activeVideoArtist={cardVideoArtist ?? null}
+          onSelectVideo={(artist, title) => onSelectCardVideo?.(artist, title)}
+        />
+      );
+
+    case 'song-quiz':
+      return <SongQuizSlide year={year} onRevealNext={() => onAdvanceNext?.()} />;
+
+    case 'listening-age':
+      return <ListeningAgeSlide year={year} />;
+
+    case 'listening-place':
+      return <ListeningPlaceSlide year={year} />;
+
+    case 'sound-status':
+      return <SoundStatusSlide year={year} />;
+
+    case 'year-book':
+      return <YearBookSlide year={year} />;
+
+    case 'persona':
+      return <PersonaSlide year={year} />;
+
+    case 'receipt':
+      return <ReceiptSlide year={year} />;
+
     case 'card':
       return <YearCard year={year} soundtrack={soundtrack} />;
 
     default:
       return null;
   }
+}
+
+/** Interactive Month-by-Month equalizer skyline + Seasonal Eras strip. */
+function MonthsSlide({ year }: { year: YearInListening }) {
+  const peak = peakMonthPlays(year);
+  const busiest = useMemo(
+    () => year.months.reduce((best, m) => (m.plays > best.plays ? m : best)),
+    [year.months],
+  );
+  const seasons = useMemo(() => summarizeSeasons(year.months), [year.months]);
+  const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
+  const spotlight =
+    year.months.find((m) => m.month === selectedMonth) ?? (busiest.plays > 0 ? busiest : null);
+
+  return (
+    <div className={styles.slide}>
+      <p className={styles.kicker}>Month by month</p>
+      <div className={styles.monthConsole}>
+        <div className={styles.monthStrip}>
+          {year.months.map((month, index) => {
+            const isPeak = month.plays === peak && peak > 0;
+            const isSelected = spotlight?.month === month.month;
+            return (
+              <button
+                key={month.month}
+                type="button"
+                className={`${styles.monthColumn} ${isSelected ? styles.monthColumnActive : ''}`}
+                onMouseEnter={() => setSelectedMonth(month.month)}
+                onFocus={() => setSelectedMonth(month.month)}
+                onClick={() => setSelectedMonth(month.month)}
+                aria-label={
+                  month.plays > 0
+                    ? `${month.label}: ${month.plays.toLocaleString()} plays${
+                        month.top_artist ? `, led by ${month.top_artist}` : ''
+                      }`
+                    : `${month.label}: nothing played`
+                }
+              >
+                <div className={styles.monthBarTrack}>
+                  <div
+                    className={`${styles.monthBar} ${isPeak ? styles.monthBarPeak : ''}`}
+                    style={{
+                      ['--bar-height' as string]: `${monthBarHeight(month.plays, peak) * 100}%`,
+                      animationDelay: `${staggerDelay(index, 45, 480)}ms`,
+                    }}
+                    title={
+                      month.plays > 0
+                        ? `${month.label}: ${month.plays.toLocaleString()} plays${
+                            month.top_artist ? ` · ${month.top_artist}` : ''
+                          }`
+                        : `${month.label}: nothing played`
+                    }
+                  />
+                </div>
+                <span className={styles.monthLabel}>{month.label.split(' ')[0]}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      {spotlight && spotlight.plays > 0 ? (
+        <p className={styles.lede}>
+          {spotlight.month === busiest.month
+            ? `${spotlight.label} was your loudest month`
+            : `${spotlight.label}: ${spotlight.plays.toLocaleString()} plays`}
+          {spotlight.top_artist ? `, led by ${spotlight.top_artist}` : ''}.
+        </p>
+      ) : null}
+      {seasons.length >= 2 ? (
+        <div className={styles.seasonRow}>
+          {seasons.map((s) => (
+            <TiltGlassCard key={s.key} className={styles.seasonChip} intensity={10}>
+              <span className={styles.seasonLabel}>{s.label}</span>
+              <strong className={styles.seasonArtist}>{s.topArtist ?? `${s.plays} plays`}</strong>
+            </TiltGlassCard>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 const WEEKDAYS = ['Mon', '', 'Wed', '', 'Fri', '', ''];
@@ -761,6 +1370,7 @@ function CalendarSlide({ year }: { year: YearInListening }) {
     () => buildCalendar(year.days ?? [], year.period.start, year.period.end),
     [year],
   );
+  const [hovered, setHovered] = useState<{ date: string; plays: number } | null>(null);
   return (
     <div className={styles.slide}>
       <p className={styles.kicker}>Every day of it</p>
@@ -796,6 +1406,10 @@ function CalendarSlide({ year }: { year: YearInListening }) {
                   key={cell.date}
                   className={`${styles.calendarCell} ${cell.inYear ? '' : styles.calendarOut}`}
                   data-level={cell.level}
+                  onMouseEnter={() => {
+                    if (cell.inYear) setHovered({ date: cell.date, plays: cell.plays });
+                  }}
+                  onMouseLeave={() => setHovered(null)}
                   title={
                     cell.inYear
                       ? `${formatStoryDate(cell.date)}: ${
@@ -808,6 +1422,13 @@ function CalendarSlide({ year }: { year: YearInListening }) {
             </div>
           ))}
         </div>
+      </div>
+      <div className={styles.calendarReadout} aria-live="polite">
+        {hovered
+          ? `${formatStoryDate(hovered.date)}: ${
+              hovered.plays ? `${hovered.plays.toLocaleString()} plays` : 'quiet day'
+            }`
+          : 'Hover any square to inspect that day'}
       </div>
       <div className={styles.calendarLegend} aria-hidden="true">
         <span>Less</span>
@@ -914,6 +1535,7 @@ function AlbumCard({ album, index }: { album: YearAlbum; index: number }) {
   const body = (
     <>
       <span className={styles.albumArtWrap}>
+        <span className={styles.albumVinylPeek} aria-hidden="true" />
         <Art src={album.image_url} name={album.name} className={styles.albumArt} />
         {playable ? (
           <span className={styles.albumPlayBadge} aria-hidden="true">
@@ -931,22 +1553,26 @@ function AlbumCard({ album, index }: { album: YearAlbum; index: number }) {
 
   if (!playable) {
     return (
-      <div className={`${styles.albumCard} ${styles.reveal}`} style={style}>
-        {body}
-      </div>
+      <TiltGlassCard className={styles.albumTilt} intensity={11}>
+        <div className={`${styles.albumCard} ${styles.reveal}`} style={style}>
+          {body}
+        </div>
+      </TiltGlassCard>
     );
   }
 
   return (
-    <button
-      type="button"
-      className={`${styles.albumCard} ${styles.albumCardPlayable} ${styles.reveal}`}
-      style={style}
-      onClick={() => void play()}
-      aria-label={`Play ${album.name}`}
-    >
-      {body}
-    </button>
+    <TiltGlassCard className={styles.albumTilt} intensity={11}>
+      <button
+        type="button"
+        className={`${styles.albumCard} ${styles.albumCardPlayable} ${styles.reveal}`}
+        style={style}
+        onClick={() => void play()}
+        aria-label={`Play ${album.name}`}
+      >
+        {body}
+      </button>
+    </TiltGlassCard>
   );
 }
 
@@ -1020,6 +1646,12 @@ function YearCard({ year, soundtrack }: { year: YearInListening; soundtrack?: So
     state: 'idle',
     progress: 0,
   });
+  const [theater, setTheater] = useState<{
+    scenes: ReturnType<typeof buildReelScenes>;
+    images: Map<string, CanvasImageSource | null>;
+    cardImages: (CanvasImageSource | null)[];
+    beat: ReelBeatClock | null;
+  } | null>(null);
   const videoAbort = useRef<AbortController | null>(null);
   const videoSupported = useMemo(() => canRecordVideo(), []);
   useEffect(() => () => videoAbort.current?.abort(), []);
@@ -1134,7 +1766,12 @@ function YearCard({ year, soundtrack }: { year: YearInListening; soundtrack?: So
     try {
       const scenes = buildReelScenes(year);
       const urls = Array.from(
-        new Set(scenes.map((sc) => sc.art).filter((u): u is string => Boolean(u))),
+        new Set(
+          [
+            ...scenes.map((sc) => sc.art),
+            ...(year.top_artists ?? []).slice(0, 5).map((a) => a.image_url),
+          ].filter((u): u is string => Boolean(u)),
+        ),
       );
       const loaded = await Promise.all(urls.map(loadCardImage));
       const images = new Map(urls.map((u, i) => [u, loaded[i]]));
@@ -1161,6 +1798,11 @@ function YearCard({ year, soundtrack }: { year: YearInListening; soundtrack?: So
               ctl?.current?.bpm,
             )
           : null;
+      const beatClock: ReelBeatClock | null = beat
+        ? { bpm: beat.grid.bpm, offset: beat.grid.offset }
+        : ctl?.current?.bpm
+          ? { bpm: ctl.current.bpm, offset: 0 }
+          : null;
       const record = (
         imgs: Map<string, CanvasImageSource | null>,
         cards: (CanvasImageSource | null)[],
@@ -1176,6 +1818,7 @@ function YearCard({ year, soundtrack }: { year: YearInListening; soundtrack?: So
           images: imgs,
           cardImages: cards,
           audio: audioStream,
+          beat: beatClock,
           signal: abort.signal,
           onProgress: (p) => setVideo({ state: 'recording', progress: p }),
         });
@@ -1204,180 +1847,356 @@ function YearCard({ year, soundtrack }: { year: YearInListening; soundtrack?: So
     }
   };
 
+  const openTheater = () => {
+    const scenes = buildReelScenes(year);
+    const urls = Array.from(
+      new Set(
+        [
+          ...scenes.map((sc) => sc.art),
+          ...(year.top_artists ?? []).slice(0, 5).map((a) => a.image_url),
+        ].filter((u): u is string => Boolean(u)),
+      ),
+    );
+    const bpm = soundtrack?.controller.current?.bpm;
+    const beat: ReelBeatClock | null = bpm ? { bpm, offset: 0 } : null;
+    // Open immediately so the cinema preview never stalls waiting on external art,
+    // then populate artwork smoothly once images settle.
+    setTheater({
+      scenes,
+      images: new Map(),
+      cardImages: [],
+      beat,
+    });
+    void Promise.all([
+      Promise.all(urls.map(loadCardImage)),
+      Promise.all(model.artUrls.map(loadCardImage)),
+    ]).then(([loaded, cardImages]) => {
+      const images = new Map(urls.map((u, i) => [u, loaded[i]]));
+      setTheater((prev) => (prev ? { ...prev, images, cardImages } : null));
+    });
+  };
+
   const statCount = options.stats.length;
+  const [pedestalTilt, setPedestalTilt] = useState({ rx: 0, ry: 0, mx: 50, my: 50 });
+  const [remixIdx, setRemixIdx] = useState(0);
+
+  const REMIX_PRESETS: Partial<YearCardOptions>[] = [
+    { layout: 'vinyl', theme: 'vinyl', texture: 'topo', showBadge: true },
+    { layout: 'trading', theme: 'neon', texture: 'grid', showBadge: true },
+    { layout: 'festival', theme: 'crimson', texture: 'halftone', showBadge: true },
+    { layout: 'receipt', theme: 'midnight', texture: 'smooth', showBadge: true },
+    { layout: 'poster', theme: 'aurora', texture: 'topo', showBadge: true },
+    { layout: 'vinyl', theme: 'editorial', texture: 'halftone', showBadge: true },
+    { layout: 'mosaic', theme: 'sunset', texture: 'smooth', showBadge: true },
+    { layout: 'trading', theme: 'chrome', texture: 'topo', showBadge: true },
+  ];
+
+  const handleRemix = () => {
+    const preset = REMIX_PRESETS[remixIdx % REMIX_PRESETS.length];
+    setRemixIdx((i) => i + 1);
+    setOptions((prev) => ({ ...prev, ...preset }));
+    setStatus('idle');
+  };
+
+  const yearNum = (year.period?.end ?? '').slice(0, 4) || String(new Date().getFullYear());
+  const headlinePresets = [
+    { label: 'Default', value: '' },
+    { label: `${yearNum} Unwrapped`, value: `${yearNum} Unwrapped` },
+    { label: 'On Repeat All Year', value: 'On Repeat All Year' },
+    { label: `Soundtrack of ${yearNum}`, value: `Soundtrack of ${yearNum}` },
+  ];
 
   return (
-    <div className={styles.slide}>
-      <p className={styles.kicker}>That was your year</p>
-      <h2 className={styles.heroSmall}>Create Your Keepsake Card</h2>
-      <p className={styles.lede}>
-        Pick your layout, choose your favorite numbers, and export a card for your story.
-      </p>
+    <div className={`${styles.slide} ${styles.studioSlide}`}>
+      <div className={styles.studioHeaderRow}>
+        <div className={styles.studioHeaderLeft}>
+          <p className={styles.kicker}>That was your year</p>
+          <h2 className={styles.studioTitle}>Keepsake Card Studio</h2>
+        </div>
+        <button
+          type="button"
+          className={styles.remixButton}
+          onClick={handleRemix}
+          aria-label="Remix card style"
+        >
+          <span aria-hidden="true">✦</span> Remix look
+        </button>
+      </div>
 
-      <div className={styles.cardLayout}>
-        <div className={styles.cardStage}>
-          <div className={styles.cardPedestal}>
-            <canvas
-              ref={previewRef}
-              className={styles.cardPreview}
-              width={model.width}
-              height={model.height}
-              style={{ aspectRatio: `${model.width} / ${model.height}` }}
-              aria-label="Your year card preview"
-            />
+      <div className={styles.studioWorkspace}>
+        {/* Left: Live 3D Card Preview + Export Actions */}
+        <div className={styles.studioPreviewCol}>
+          <div className={styles.studioStageBox}>
+            <div
+              className={styles.cardPedestal}
+              style={{
+                ['--ped-mx' as string]: `${pedestalTilt.mx}%`,
+                ['--ped-my' as string]: `${pedestalTilt.my}%`,
+                transform: `perspective(1000px) rotateX(${pedestalTilt.rx}deg) rotateY(${pedestalTilt.ry}deg)`,
+              }}
+              onMouseMove={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const px = (e.clientX - rect.left) / Math.max(1, rect.width);
+                const py = (e.clientY - rect.top) / Math.max(1, rect.height);
+                setPedestalTilt({
+                  rx: (0.5 - py) * 11,
+                  ry: (px - 0.5) * 13,
+                  mx: Math.round(px * 100),
+                  my: Math.round(py * 100),
+                });
+              }}
+              onMouseLeave={() => setPedestalTilt({ rx: 0, ry: 0, mx: 50, my: 50 })}
+            >
+              <div className={styles.cardPedestalGlare} aria-hidden="true" />
+              <canvas
+                ref={previewRef}
+                className={styles.cardPreview}
+                width={model.width}
+                height={model.height}
+                style={{ aspectRatio: `${model.width} / ${model.height}` }}
+                aria-label="Your year card preview"
+              />
+            </div>
+          </div>
+
+          <div className={styles.studioExportDock}>
+            <div className={styles.cardActions}>
+              <button type="button" className={styles.saveButton} onClick={() => void save()}>
+                {status === 'working' ? 'Rendering…' : status === 'saved' ? 'Saved' : 'Save image'}
+              </button>
+              <button type="button" className={styles.copyButton} onClick={() => void copy()}>
+                {status === 'copied' ? 'Copied' : 'Copy'}
+              </button>
+            </div>
+            <div className={styles.videoActionRow}>
+              <button
+                type="button"
+                className={styles.theaterButton}
+                onClick={openTheater}
+                aria-label="Watch your year reel"
+              >
+                ▶ Watch reel
+              </button>
+              {videoSupported ? (
+                <button
+                  type="button"
+                  className={styles.videoButton}
+                  onClick={() => void saveVideo()}
+                  aria-label={
+                    video.state === 'recording'
+                      ? 'Stop recording the video'
+                      : 'Save your year as a video'
+                  }
+                >
+                  {video.state === 'recording' ? (
+                    <>
+                      <span className={styles.videoProgress} aria-hidden="true">
+                        <span
+                          style={{ ['--video-progress' as string]: `${video.progress * 100}%` }}
+                        />
+                      </span>
+                      Recording {Math.round(video.progress * 100)}% · Stop
+                    </>
+                  ) : (
+                    'Save video'
+                  )}
+                </button>
+              ) : null}
+            </div>
+            {status === 'error' ? (
+              <span className={styles.cardError}>Could not render the card.</span>
+            ) : null}
+            {video.state === 'error' ? (
+              <span className={styles.cardError}>Could not record the video.</span>
+            ) : null}
           </div>
         </div>
 
-        <div className={styles.cardControls}>
-          <fieldset className={styles.cardGroup}>
-            <legend className={styles.cardControlLabel}>Layout</legend>
-            <div className={styles.layoutRow}>
-              {YEAR_CARD_LAYOUT_KEYS.map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  className={`${styles.layoutChip} ${options.layout === key ? styles.chipActive : ''}`}
-                  aria-pressed={options.layout === key}
-                  title={YEAR_CARD_LAYOUTS[key].blurb}
-                  onClick={() => set('layout', key as YearCardLayout)}
-                >
-                  <span
-                    className={`${styles.layoutGlyph} ${styles[`glyph_${key}`] ?? ''}`}
-                    aria-hidden="true"
-                  />
-                  {YEAR_CARD_LAYOUTS[key].label}
-                </button>
-              ))}
-            </div>
-          </fieldset>
-
-          <fieldset className={styles.cardGroup}>
-            <legend className={styles.cardControlLabel}>Size</legend>
-            <div className={styles.chipRow}>
-              {YEAR_CARD_ASPECT_KEYS.map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  className={`${styles.chip} ${options.aspect === key ? styles.chipActive : ''}`}
-                  aria-pressed={options.aspect === key}
-                  // Explicit: the label and ratio are separate elements, so
-                  // the computed name would run together as "Post4:5".
-                  aria-label={`${YEAR_CARD_ASPECTS[key].label} ${YEAR_CARD_ASPECTS[key].ratio}`}
-                  onClick={() => set('aspect', key as YearCardAspect)}
-                >
-                  {YEAR_CARD_ASPECTS[key].label}
-                  <em className={styles.chipHint}>{YEAR_CARD_ASPECTS[key].ratio}</em>
-                </button>
-              ))}
-            </div>
-          </fieldset>
-
-          <fieldset className={styles.cardGroup}>
-            <legend className={styles.cardControlLabel}>Theme</legend>
-            <div className={styles.chipRow}>
-              {YEAR_CARD_THEMES.map((theme) => (
-                <button
-                  key={theme}
-                  type="button"
-                  className={`${styles.swatch} ${options.theme === theme ? styles.swatchActive : ''}`}
-                  style={{
-                    background: `linear-gradient(140deg, ${YEAR_CARD_PALETTES[theme].from}, ${YEAR_CARD_PALETTES[theme].to})`,
-                    color: YEAR_CARD_PALETTES[theme].text,
-                  }}
-                  aria-pressed={options.theme === theme}
-                  onClick={() => set('theme', theme as YearCardTheme)}
-                >
-                  {YEAR_CARD_PALETTES[theme].label}
-                </button>
-              ))}
-            </div>
-          </fieldset>
-
-          <fieldset className={styles.cardGroup}>
-            <legend className={styles.cardControlLabel}>
-              Numbers{' '}
-              <span className={styles.cardCount}>
-                {statCount}/{MAX_YEAR_CARD_STATS}
-              </span>
-            </legend>
-            <div className={styles.chipRow}>
-              {YEAR_CARD_STAT_DEFS.map((def) => {
-                const on = options.stats.includes(def.key);
-                const full = !on && statCount >= MAX_YEAR_CARD_STATS;
-                return (
+        {/* Right: Zero-Scroll 2x2 Frosted Glass Bento Control Deck */}
+        <div className={styles.studioBentoGrid}>
+          <div className={styles.studioBentoPanel}>
+            <fieldset className={styles.cardGroup}>
+              <legend className={styles.cardControlLabel}>Layout</legend>
+              <div className={styles.studioLayoutGrid}>
+                {YEAR_CARD_LAYOUT_KEYS.map((key) => (
                   <button
-                    key={def.key}
+                    key={key}
                     type="button"
-                    className={`${styles.chip} ${on ? styles.chipActive : ''}`}
-                    aria-pressed={on}
-                    disabled={full}
-                    title={full ? `Up to ${MAX_YEAR_CARD_STATS} fit on a card` : undefined}
-                    onClick={() => set('stats', toggleCardStat(options.stats, def.key))}
+                    className={`${styles.layoutChip} ${options.layout === key ? styles.chipActive : ''}`}
+                    aria-pressed={options.layout === key}
+                    title={YEAR_CARD_LAYOUTS[key].blurb}
+                    onClick={() => set('layout', key as YearCardLayout)}
                   >
-                    {def.label}
+                    <span
+                      className={`${styles.layoutGlyph} ${styles[`glyph_${key}`] ?? ''}`}
+                      aria-hidden="true"
+                    />
+                    {YEAR_CARD_LAYOUTS[key].label}
                   </button>
-                );
-              })}
-            </div>
-          </fieldset>
+                ))}
+              </div>
+            </fieldset>
 
-          <label className={styles.cardToggle}>
-            <input
-              type="checkbox"
-              checked={options.artwork}
-              onChange={(e) => set('artwork', e.target.checked)}
-            />
-            Include artwork
-          </label>
-          <label className={styles.cardToggle}>
-            <input
-              type="checkbox"
-              checked={options.showRunnersUp}
-              onChange={(e) => set('showRunnersUp', e.target.checked)}
-            />
-            Name the runners-up
-          </label>
-
-          <div className={styles.cardActions}>
-            <button type="button" className={styles.saveButton} onClick={() => void save()}>
-              {status === 'working' ? 'Rendering…' : status === 'saved' ? 'Saved' : 'Save image'}
-            </button>
-            <button type="button" className={styles.copyButton} onClick={() => void copy()}>
-              {status === 'copied' ? 'Copied' : 'Copy'}
-            </button>
+            <fieldset className={styles.cardGroup}>
+              <legend className={styles.cardControlLabel}>Size</legend>
+              <div className={styles.chipRow}>
+                {YEAR_CARD_ASPECT_KEYS.map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`${styles.chip} ${options.aspect === key ? styles.chipActive : ''}`}
+                    aria-pressed={options.aspect === key}
+                    aria-label={`${YEAR_CARD_ASPECTS[key].label} ${YEAR_CARD_ASPECTS[key].ratio}`}
+                    onClick={() => set('aspect', key as YearCardAspect)}
+                  >
+                    {YEAR_CARD_ASPECTS[key].label}
+                    <em className={styles.chipHint}>{YEAR_CARD_ASPECTS[key].ratio}</em>
+                  </button>
+                ))}
+              </div>
+            </fieldset>
           </div>
-          {videoSupported ? (
-            <button
-              type="button"
-              className={styles.videoButton}
-              onClick={() => void saveVideo()}
-              aria-label={
-                video.state === 'recording'
-                  ? 'Stop recording the video'
-                  : 'Save your year as a video'
-              }
-            >
-              {video.state === 'recording' ? (
-                <>
-                  <span className={styles.videoProgress} aria-hidden="true">
-                    <span style={{ ['--video-progress' as string]: `${video.progress * 100}%` }} />
-                  </span>
-                  Recording {Math.round(video.progress * 100)}% · Stop
-                </>
-              ) : (
-                'Save video'
-              )}
-            </button>
-          ) : null}
-          {status === 'error' ? (
-            <span className={styles.cardError}>Could not render the card.</span>
-          ) : null}
-          {video.state === 'error' ? (
-            <span className={styles.cardError}>Could not record the video.</span>
-          ) : null}
+
+          <div className={styles.studioBentoPanel}>
+            <fieldset className={styles.cardGroup}>
+              <legend className={styles.cardControlLabel}>Theme</legend>
+              <div className={styles.chipRow}>
+                {YEAR_CARD_THEMES.map((theme) => (
+                  <button
+                    key={theme}
+                    type="button"
+                    className={`${styles.swatch} ${options.theme === theme ? styles.swatchActive : ''}`}
+                    style={{
+                      background: `linear-gradient(140deg, ${YEAR_CARD_PALETTES[theme].from}, ${YEAR_CARD_PALETTES[theme].to})`,
+                      color: YEAR_CARD_PALETTES[theme].text,
+                    }}
+                    aria-pressed={options.theme === theme}
+                    onClick={() => set('theme', theme as YearCardTheme)}
+                  >
+                    {YEAR_CARD_PALETTES[theme].label}
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+
+            <fieldset className={styles.cardGroup}>
+              <legend className={styles.cardControlLabel}>Surface Finish</legend>
+              <div className={styles.chipRow}>
+                {YEAR_CARD_TEXTURES.map((tex) => (
+                  <button
+                    key={tex}
+                    type="button"
+                    className={`${styles.chip} ${(options.texture ?? 'smooth') === tex ? styles.chipActive : ''}`}
+                    aria-pressed={(options.texture ?? 'smooth') === tex}
+                    onClick={() => set('texture', tex as YearCardTexture)}
+                  >
+                    {YEAR_CARD_TEXTURE_LABELS[tex]}
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+          </div>
+
+          <div className={styles.studioBentoPanel}>
+            <fieldset className={styles.cardGroup}>
+              <legend className={styles.cardControlLabel}>
+                Numbers{' '}
+                <span className={styles.cardCount}>
+                  {statCount}/{MAX_YEAR_CARD_STATS}
+                </span>
+              </legend>
+              <div className={styles.chipRow}>
+                {YEAR_CARD_STAT_DEFS.map((def) => {
+                  const on = options.stats.includes(def.key);
+                  const full = !on && statCount >= MAX_YEAR_CARD_STATS;
+                  return (
+                    <button
+                      key={def.key}
+                      type="button"
+                      className={`${styles.chip} ${on ? styles.chipActive : ''}`}
+                      aria-pressed={on}
+                      disabled={full}
+                      title={full ? `Up to ${MAX_YEAR_CARD_STATS} fit on a card` : undefined}
+                      onClick={() => set('stats', toggleCardStat(options.stats, def.key))}
+                    >
+                      {def.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
+
+            <div className={styles.toggleRow}>
+              <label className={styles.cardToggle}>
+                <input
+                  type="checkbox"
+                  checked={options.artwork}
+                  onChange={(e) => set('artwork', e.target.checked)}
+                />
+                Include artwork
+              </label>
+              <label className={styles.cardToggle}>
+                <input
+                  type="checkbox"
+                  checked={options.showRunnersUp}
+                  onChange={(e) => set('showRunnersUp', e.target.checked)}
+                />
+                Name the runners-up
+              </label>
+              <label className={styles.cardToggle}>
+                <input
+                  type="checkbox"
+                  checked={Boolean(options.showBadge)}
+                  onChange={(e) => set('showBadge', e.target.checked)}
+                />
+                Listening DNA stamp
+              </label>
+            </div>
+          </div>
+
+          <div className={styles.studioBentoPanel}>
+            <fieldset className={styles.cardGroup}>
+              <legend className={styles.cardControlLabel}>Custom Headline</legend>
+              <input
+                type="text"
+                className={styles.headlineInput}
+                maxLength={32}
+                placeholder="Your Year in Listening"
+                aria-label="Custom card headline"
+                value={options.headline ?? ''}
+                onChange={(e) => set('headline', e.target.value)}
+              />
+              <div className={styles.chipRow}>
+                {headlinePresets.map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    className={`${styles.chip} ${(options.headline ?? '') === preset.value ? styles.chipActive : ''}`}
+                    onClick={() => set('headline', preset.value)}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+            <div className={styles.studioPlaylistCompact}>
+              <SaveYearPlaylist />
+            </div>
+          </div>
         </div>
       </div>
-      <SaveYearPlaylist />
+      {theater ? (
+        <ReelTheaterModal
+          card={model}
+          year={year}
+          scenes={theater.scenes}
+          images={theater.images}
+          cardImages={theater.cardImages}
+          beat={theater.beat}
+          onClose={() => setTheater(null)}
+          onDownload={() => void saveVideo()}
+        />
+      ) : null}
     </div>
   );
 }

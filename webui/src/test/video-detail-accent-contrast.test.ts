@@ -81,7 +81,8 @@ describe('the accent contrast is actually wired up', () => {
   });
 
   it('has a fallback for before any poster has been sampled', () => {
-    expect(CSS).toContain('--vd-accent-fg: #fff;');
+    // the theme token: #fff in dark, the theme's own text colour in light
+    expect(CSS).toContain('--vd-accent-fg: var(--text-1);');
   });
 
   it('sets the variable next to the accent it belongs to', () => {

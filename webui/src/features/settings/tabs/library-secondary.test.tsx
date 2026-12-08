@@ -8,7 +8,7 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createSettingsStore, type SettingsPayload, type SettingsStore } from '../settings-store';
-import { SecondaryLibrary, secondaryValues } from './library-secondary';
+import { SecondaryLibrary, secondaryValues, withSecondaryFolder } from './library-secondary';
 
 type Shell = Window & Record<string, unknown>;
 const shell = window as unknown as Shell;
@@ -99,7 +99,22 @@ describe('the card', () => {
       store.hydrate({ library: { secondary_enabled: true, secondary_path: '/music-holiday' } }),
     );
     render(<SecondaryLibrary store={store} onFolder={onFolder} />);
-    await waitFor(() => expect(onFolder).toHaveBeenCalledWith('/music-holiday'));
+    await waitFor(() => expect(onFolder).toHaveBeenCalledWith('/music-holiday', null));
+  });
+
+  it('#2473: typing the folder leaves one row, not one per keystroke', async () => {
+    stubFetch({ '/api/secondary-library': { success: true, check: {} } });
+    let rows = ['/music', '/archive'];
+    const onFolder = vi.fn((path: string, replaces: string | null) => {
+      const got = withSecondaryFolder(rows, path, replaces);
+      rows = got.next;
+      return got.added;
+    });
+    act(() => store.hydrate({ library: { secondary_enabled: true, secondary_path: '' } }));
+    render(<SecondaryLibrary store={store} onFolder={onFolder} />);
+    for (const typed of ['/', '/m', '/mu', '/mus', '/music', '/music-', '/music-x'])
+      fireEvent.change(input('secondary-path'), { target: { value: typed } });
+    await waitFor(() => expect(rows).toEqual(['/music', '/archive', '/music-x']));
   });
 
   it('shows a banner when the server returns none of the folder', async () => {
@@ -179,5 +194,31 @@ describe('the card', () => {
     );
     render(<SecondaryLibrary store={store} />);
     expect(document.body.textContent).toContain('No rule is on');
+  });
+});
+
+describe('the folder list (#2473)', () => {
+  it('a new spelling takes the place of the one the card added', () => {
+    expect(withSecondaryFolder(['/a'], '/b', null)).toEqual({ next: ['/a', '/b'], added: true });
+    expect(withSecondaryFolder(['/a', '/b'], '/bc', '/b')).toEqual({
+      next: ['/a', '/bc'],
+      added: true,
+    });
+  });
+
+  it('a folder the list already had is never taken out', () => {
+    // typed through an existing folder: it stays, and nothing marks it as the card's
+    expect(withSecondaryFolder(['/music', '/musi'], '/music', '/musi')).toEqual({
+      next: ['/music'],
+      added: false,
+    });
+    expect(withSecondaryFolder(['/music'], '/music2', null)).toEqual({
+      next: ['/music', '/music2'],
+      added: true,
+    });
+  });
+
+  it('emptying the field takes the half-typed folder out', () => {
+    expect(withSecondaryFolder(['/a', '/x'], '', '/x')).toEqual({ next: ['/a'], added: false });
   });
 });

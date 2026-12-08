@@ -182,6 +182,18 @@ def check(item_type: str) -> Kind:
     return kind
 
 
+def admit(item_type: str, item_id: Any) -> None:
+    """resolve's checks without finding the file (which can mean waking a
+    sleeping drive): may this profile play this item at all. raises Refused"""
+    check(item_type)
+    text = str(item_id or "").strip()
+    if not text or len(text) > 200:
+        raise Refused(400, "bad_id", "That isn't an item id.")
+    if item_type in ("movie", "episode"):
+        from core.player.sources import video
+        video.admit(item_type, text)
+
+
 def resolve(item_type: str, item_id: Any, part: Any = None) -> Source:
     """the whole check, then the item's own lookup (step 3)"""
     kind = check(item_type)

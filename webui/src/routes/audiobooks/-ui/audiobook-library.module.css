@@ -4,10 +4,10 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid var(--white-a12);
+  border: 1px solid var(--line-a12);
   border-radius: 24px;
-  background: #141419;
-  color: #f3f1ee;
+  background: rgb(var(--d-141419-rgb));
+  color: var(--text-1);
   box-shadow: 0 32px 100px #0009;
   font-family: inherit;
 }
@@ -47,7 +47,7 @@
   padding: 28px 32px 22px;
 }
 .eyebrow {
-  color: rgba(var(--accent-rgb), 0.9);
+  color: rgba(var(--accent-ink-rgb), 0.9);
   font-size: 10px;
   font-weight: 700;
   text-transform: uppercase;
@@ -67,7 +67,7 @@
 .close {
   border: 1px solid #ffffff16;
   border-radius: var(--radius-circle);
-  color: #c7c5ce;
+  color: var(--text-2);
   width: 36px;
   height: 36px;
   background: #ffffff06;
@@ -129,7 +129,7 @@
 }
 .scanActions a {
   font-size: 11px;
-  color: #c5c2cd;
+  color: var(--text-2);
   text-decoration: none;
 }
 .primary {
@@ -137,7 +137,7 @@
   border-radius: 9px;
   border: 1px solid rgba(var(--accent-rgb), 0.35);
   background: rgba(var(--accent-rgb), 0.17);
-  color: #fff;
+  color: var(--text-1);
   font-size: 12px !important;
   cursor: pointer;
 }
@@ -158,8 +158,8 @@
   padding: 11px 14px;
   border: 1px solid #ffffff18;
   border-radius: 9px;
-  color: #e4e1e9;
-  background: #1b1b22;
+  color: var(--text-1);
+  background: rgb(var(--c28-rgb));
   font-size: 12px;
 }
 .toolbar input::placeholder {
@@ -185,7 +185,7 @@
 .filters button[aria-pressed='true'] {
   border-color: #ffffff1f;
   background: #ffffff0a;
-  color: #f1edf5;
+  color: var(--text-1);
 }
 .filters button span {
   margin-left: 5px;
@@ -219,7 +219,7 @@
   aspect-ratio: 1;
   border-radius: var(--radius-control);
   overflow: hidden;
-  background: #24242c;
+  background: rgb(var(--c36-rgb));
   box-shadow: 0 8px 20px #0003;
 }
 .art img {
@@ -237,9 +237,10 @@
   align-items: center;
   text-align: center;
   gap: 10px;
-  color: #e7dece;
+  color: var(--text-2);
   background:
-    radial-gradient(ellipse at top left, rgba(var(--accent-rgb), 0.22), transparent 80%), #28282f;
+    radial-gradient(ellipse at top left, rgba(var(--accent-rgb), 0.22), transparent 80%),
+    rgb(var(--c40-rgb));
   box-sizing: border-box;
 }
 .coverFallback svg {
@@ -273,8 +274,8 @@
   padding: 3px 6px;
   border: 1px solid #ffffff16;
   border-radius: var(--radius-xs);
-  background: #09090dc9;
-  color: #e5e2eb;
+  background: rgba(var(--s10-rgb), 0.788);
+  color: var(--text-1);
   font-size: 8px;
   letter-spacing: 0.06em;
 }
@@ -326,7 +327,7 @@
 .details button,
 .notice button {
   font-size: 10px;
-  color: #d9d2df;
+  color: var(--text-2);
   border: 1px solid #ffffff20;
   border-radius: var(--radius-sm);
   background: #ffffff06;
@@ -349,7 +350,7 @@
   margin: 0;
   padding: 10px 32px;
   background: rgba(var(--accent-rgb), 0.1);
-  color: #e0d9e5;
+  color: var(--text-1);
   font-size: 12px;
 }
 .empty {
@@ -361,7 +362,7 @@
 .empty h3 {
   font-size: 22px;
   font-weight: 500;
-  color: #e7e1ec;
+  color: var(--text-1);
   margin: 0;
 }
 .empty p {
@@ -420,10 +421,10 @@
 .filters select {
   margin-left: auto;
   padding: 7px 10px;
-  background: #1b1b22;
+  background: rgb(var(--c28-rgb));
   border: 1px solid #ffffff18;
   border-radius: var(--radius-md);
-  color: #d8d3df;
+  color: var(--text-2);
   font-size: 11px;
   max-width: 100%;
 }
@@ -440,10 +441,10 @@
   padding: 3px 6px;
   background: #ffffff04;
   font-size: 9px;
-  color: #bcb5c8;
+  color: var(--text-2);
 }
 .badges span[data-origin='soulsync'] {
-  color: #bce4c9;
+  color: var(--text-2);
   border-color: #82b38d44;
 }
 .badges button {
@@ -462,10 +463,10 @@
 }
 .matchPane {
   font-size: 13px;
-  color: #c1bacb;
+  color: var(--text-2);
 }
 .matchPane > h3 {
-  color: #f2edf5;
+  color: var(--text-1);
   font-size: 24px;
   margin: 20px 0;
 }
@@ -478,7 +479,7 @@
   border-radius: var(--radius-md);
   padding: 8px 12px;
   background: #ffffff06;
-  color: #ddd5e6;
+  color: var(--text-1);
   cursor: pointer;
   font-size: 12px;
 }
@@ -489,7 +490,7 @@
   background: #ffffff04;
 }
 .localEvidence strong {
-  color: #f2edf5;
+  color: var(--text-1);
   font-size: 16px;
 }
 .localEvidence p {
@@ -504,10 +505,10 @@
   flex: 1;
   min-width: 0;
   border: 1px solid #ffffff20;
-  background: #1b1b22;
+  background: rgb(var(--c28-rgb));
   border-radius: var(--radius-md);
   padding: 10px;
-  color: #eee7f5;
+  color: var(--text-1);
 }
 .candidates {
   list-style: none;
@@ -536,7 +537,7 @@
   min-width: 0;
 }
 .candidates h4 {
-  color: #f2edf5;
+  color: var(--text-1);
   font-size: 15px;
   margin: 0 0 7px;
 }

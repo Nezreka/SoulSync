@@ -650,6 +650,10 @@ class ConfigManager:
                 "hybrid_secondary": "youtube",  # Legacy: fallback source for hybrid mode
                 "hybrid_order": [],  # Ordered list of sources for hybrid mode (overrides primary/secondary)
                 "album_hybrid_order": [],  # Whole albums: the same sources rearranged; empty = hybrid_order
+                # Download cooldowns (#2414): {source: minutes}. A source listed
+                # here starts at most one track every N minutes; a track only it
+                # has waits for it. Empty = no cooldowns (the default).
+                "cooldown_minutes": {},
                 "stream_source": "youtube",  # Options: "youtube" (instant, default), "active" (use download source; falls back to youtube if soulseek), "deezer_preview" (30s deezer clip, youtube when there is none)
                 # Album-bundle (torrent / usenet single-source) poll tuning.
                 # Downloader is polled every N seconds until the release
@@ -790,6 +794,9 @@ class ConfigManager:
                 "root_folder": "",
                 "quality_profile": "Any",
                 "cleanup_after_import": True,
+                # delete lidarr's own copy when it cleans up: only for a root
+                # folder that is just a download area (#2441). off by default
+                "cleanup_delete_files": False,
                 # The download dialogs' "Whole album via Lidarr" toggle starts
                 # on; automatic (wishlist) downloads use this value too. Off,
                 # Lidarr is skipped and the next hybrid source is used.
@@ -854,12 +861,14 @@ class ConfigManager:
             # torrent download plugin. ``type`` picks which adapter to
             # instantiate (qbittorrent | transmission | deluge).
             "torrent_client": {
+                "name": "",
                 "type": "qbittorrent",
                 "url": "",
                 "username": "",
                 "password": "",
                 "category": "soulsync",
                 "save_path": "",
+                "completed_path": "",
                 # #2265: Optional additional named torrent client profiles and
                 # per-library assignments (e.g. audiobooks / 4K Movies -> Deluge).
                 # Any library without an assignment uses the global client above.
@@ -888,12 +897,14 @@ class ConfigManager:
             # picks the adapter (sabnzbd | nzbget). SABnzbd uses an
             # API key; NZBGet uses username + password.
             "usenet_client": {
+                "name": "",
                 "type": "sabnzbd",
                 "url": "",
                 "api_key": "",
                 "username": "",
                 "password": "",
                 "category": "soulsync",
+                "completed_path": "",
                 "acquisition_monitor_interval_seconds": 15,
                 # Remove Completed: what happens to a music usenet job once it
                 # has imported -- "off" (default, leave it in the client),
@@ -993,6 +1004,16 @@ class ConfigManager:
                 # the player saves an LRClib hit beside a library song as a
                 # .lrc / .txt (core.lyrics_local), never over an existing one
                 "lrclib_cache_player": True,
+                # Opt-in local Whisper fallback when LRClib has no lyrics (#2427)
+                "whisper_lyrics_enabled": False,
+                "whisper_lyrics_model": "",
+                "whisper_lyrics_language": "",
+                # skip quiet parts with a speech detector first: off, it
+                # misses singing over music (#2448)
+                "whisper_lyrics_vad": False,
+                # split the vocals out first (Sample Studio's htdemucs): far
+                # more words over a band, about the song's length on a cpu (#2448)
+                "whisper_lyrics_separate": False,
                 "post_process_order": ["musicbrainz", "deezer", "audiodb", "tidal", "qobuz", "lastfm", "genius"],
                 # Ordered preferred cover-art sources (empty = use the
                 # download's own art, i.e. today's behavior). Resolved + walked
@@ -1278,6 +1299,14 @@ class ConfigManager:
                 # music release by anything watching the music category.
                 "torrent_category": "audiobooks",
                 "usenet_category": "audiobooks",
+                # Audiobook seeding & post-import retention policies (#2415).
+                # Default 0 / off so private trackers (e.g. MAM) seed indefinitely
+                # unless the admin explicitly sets goals.
+                "seed_ratio_goal": 0,
+                "seed_time_goal_hours": 0,
+                "seed_remove_data": True,
+                "seed_mode": "soulsync",
+                "usenet_remove_completed": "off",
                 # How much of the runtime Audible publishes has to be on disk before a
                 # book is filed. A client says "complete" when the files it was ASKED
                 # for finished, which is not the same as the book being whole.

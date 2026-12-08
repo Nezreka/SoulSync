@@ -27,7 +27,8 @@ from core.imports.context import (
     is_real_provider_album_id,
     normalize_import_context,
 )
-from core.imports.collab_artist import collab_primary, library_has_artist, library_has_identified_artist
+from core.imports.collab_artist import collab_primary
+from core.library2.artist_lookup import credit_knowledge
 from core.imports.compilation import VARIOUS_ARTIST_NAMES
 from core.imports.library_names import library_names, swap_credit, swap_names
 from core.metadata.artist_resolution import resolve_track_artists
@@ -107,6 +108,15 @@ def _bounded_cache_set(cache, key, value, max_entries: int) -> None:
         cache.move_to_end(key)
         while len(cache) > max_entries:
             cache.popitem(last=False)
+
+
+def _whole_count(value) -> Optional[int]:
+    """a positive song count, or None (a total can arrive as '12' or '3/12')"""
+    try:
+        count = int(str(value).split('/')[-1])
+    except (TypeError, ValueError):
+        return None
+    return count if count > 0 else None
 
 
 def _call_source_lookup(label: str, func, *args, **kwargs):
@@ -609,7 +619,11 @@ def _process_musicbrainz_source(pp: dict, metadata: dict, cfg, runtime, track_ti
                             if b_res and b_res[0].get("id"):
                                 release_mbid = b_res[0]["id"]
                         if not release_mbid:
-                            rc_result = _call_source_lookup("MusicBrainz release", mb_service.match_release, album_name_for_mb, artist_name)
+                            # the synced release's song count tells same-titled
+                            # releases apart (a digital album and its vinyl, #2475)
+                            rc_result = _call_source_lookup("MusicBrainz release", mb_service.match_release,
+                                                            album_name_for_mb, artist_name,
+                                                            track_count=_whole_count(metadata.get("total_tracks")))
                             if rc_result and rc_result.get("mbid"):
                                 release_mbid = rc_result["mbid"]
 
@@ -1863,10 +1877,16 @@ def _apply_metadata_reference(metadata: dict, reference: dict) -> None:
         metadata['_artists_list'] = list(ref_artists)
     if reference.get('artist_name'):
         metadata['_album_artists_list'] = [reference['artist_name']]
+    disc_number = reference.get('disc_number') or metadata['disc_number']
+    total_discs = reference.get('total_discs') or metadata.get('total_discs')
+    # the library knows a total only once every song of the edition is on it,
+    # which a partly owned album usually isn't at import time (#2474). the
+    # import's own count is the whole album's, so it only stands in on disc 1
+    # of an album with no second disc known
+    total_tracks = reference.get('track_count') or (
+        metadata.get('total_tracks') if (total_discs or 1) == 1 and (disc_number or 1) == 1 else None)
     metadata.update(track_number=reference.get('track_number') or metadata['track_number'],
-                    total_tracks=reference.get('track_count'),
-                    disc_number=reference.get('disc_number') or metadata['disc_number'],
-                    total_discs=reference.get('total_discs') or metadata.get('total_discs'))
+                    total_tracks=total_tracks, disc_number=disc_number, total_discs=total_discs)
 
 
 def _write_embedded_metadata(audio_file, metadata: dict, pp: dict, cfg, symbols):
@@ -2935,7 +2955,7 @@ def extract_source_metadata(context: dict, artist: dict, album_info: dict) -> di
         primary = collab_primary(
             raw_album_artist, context_artists, _track_artists,
             known_names=[n for n in (artist_dict.get("name"), *(all_artists or [])) if n],
-            library_has=library_has_artist, library_knows=library_has_identified_artist)
+            **credit_knowledge())
         if primary:
             raw_album_artist = primary
         elif len(context_artists) == 1 and ("," in raw_album_artist or " & " in raw_album_artist):

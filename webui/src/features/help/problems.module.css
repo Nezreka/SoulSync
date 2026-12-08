@@ -13,10 +13,10 @@
   gap: 7px;
   height: 30px;
   padding: 0 12px;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-pill);
   background: transparent;
-  color: var(--white-a70);
+  color: var(--fg-a70);
   font: inherit;
   font-size: 12.5px;
   font-weight: 600;
@@ -24,7 +24,7 @@
 }
 
 .tab:hover {
-  border-color: var(--white-a15);
+  border-color: var(--line-a15);
   color: var(--text-1);
 }
 
@@ -42,7 +42,7 @@
 }
 
 .tabCount {
-  color: var(--white-a55);
+  color: var(--fg-a55);
   font-variant-numeric: tabular-nums;
 }
 
@@ -56,7 +56,7 @@
   flex-wrap: wrap;
   gap: 4px 12px;
   margin: 4px 0 0;
-  color: var(--white-a55);
+  color: var(--fg-a55);
   font-size: 12px;
 }
 
@@ -74,7 +74,7 @@
   padding: 0;
   border: 0;
   background: none;
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
   font: inherit;
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -87,7 +87,7 @@
 
 .linesHead {
   margin: 0 0 8px;
-  color: var(--white-a70);
+  color: var(--fg-a70);
   font-size: 12px;
 }
 
@@ -101,9 +101,9 @@
   padding: 0;
   overflow-y: auto;
   list-style: none;
-  border: 1px solid var(--white-a06);
+  border: 1px solid var(--line-a06);
   border-radius: var(--radius-lg);
-  background: var(--black-a40);
+  background: var(--well-a40);
   scrollbar-width: thin;
 }
 
@@ -111,7 +111,7 @@
   display: grid;
   gap: 4px;
   padding: 9px 12px;
-  border-bottom: 1px solid var(--white-a05);
+  border-bottom: 1px solid var(--line-a05);
   font-size: 12px;
 }
 
@@ -124,7 +124,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 10px;
-  color: var(--white-a55);
+  color: var(--fg-a55);
   font-size: 11.5px;
 }
 
@@ -143,7 +143,7 @@
 }
 
 .lineMsg {
-  color: var(--white-a80);
+  color: var(--fg-a80);
   font-family: var(--font-mono);
   font-size: 11.5px;
   overflow-wrap: anywhere;
@@ -153,10 +153,10 @@
 .chip {
   height: 20px;
   padding: 0 8px;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-pill);
-  background: var(--white-a04);
-  color: var(--white-a70);
+  background: var(--elev-a04);
+  color: var(--fg-a70);
   font-family: var(--font-mono);
   font-size: 10.5px;
   cursor: pointer;
@@ -173,8 +173,8 @@
   padding: 8px 10px;
   overflow: auto;
   border-radius: var(--radius-md);
-  background: var(--black-a40);
-  color: var(--white-a70);
+  background: var(--well-a40);
+  color: var(--fg-a70);
   font-family: var(--font-mono);
   font-size: 10.8px;
   line-height: 1.55;

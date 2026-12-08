@@ -35,18 +35,36 @@ def _as_year(v: Any):
         return None
 
 
-def tv_year_mismatch(release_year: Any, show_year: Any) -> bool:
+def _year_in_want_titles(year: int, want_title: Any) -> bool:
+    """True when ``year`` is literally part of the wanted show's own title
+    (e.g. 'Blade Runner 2099' aired 2026, '1923' aired 2022, '1883' aired 2021)."""
+    if not want_title:
+        return False
+    items = [want_title] if isinstance(want_title, str) else list(want_title)
+    pat = re.compile(r"(?<!\d)%d(?!\d)" % int(year))
+    return any(pat.search(str(t or "")) for t in items)
+
+
+def tv_year_mismatch(release_year: Any, show_year: Any, want_title: Any = None) -> bool:
     """True when a release's year says it's a DIFFERENT show than the wanted
     one ("Dark Matter (2015)" vs "Dark Matter (2024)"). a year off by one
     either way is the same show: a first-air date late in the year, a pilot,
     or a miniseries year the scene uses ("Battlestar.Galactica.2003" for the
     2004 series). unknown on either side is no judgement.
 
+    If ``release_year`` is already part of ``want_title`` (e.g. 'Blade Runner
+    2099' airing in 2026, '1923' in 2022), it is the show's own name rather
+    than a conflicting disambiguation year.
+
     callers pass the year in the release's TITLE region (title_region_year):
     that's where the scene puts a show's disambiguating year. a year after the
     SxxExx ('Natural High S03E03 2025 1080p') is the air year, not the show's."""
     py, wy = _as_year(release_year), _as_year(show_year)
-    return bool(py and wy and abs(py - wy) > 1)
+    if not (py and wy and abs(py - wy) > 1):
+        return False
+    if _year_in_want_titles(py, want_title):
+        return False
+    return True
 
 
 def resolution_rank(res: Any) -> int:
@@ -327,7 +345,7 @@ def _scope_ok(parsed, scope, want_season, want_episode, want_year=None, want_tit
         # because TV scene releases usually omit it. Skipped when the match came via
         # air date (the year token there is the air date itself, not disambiguation).
         show_year = title_region_year(parsed.get("title"))
-        if tv_year_mismatch(show_year, want_year):
+        if tv_year_mismatch(show_year, want_year, want_title=want_title):
             return None, "Wrong year (%s — wanted %s)" % (show_year, _as_year(want_year))
         return None, None
     if scope == "season":
@@ -338,7 +356,7 @@ def _scope_ok(parsed, scope, want_season, want_episode, want_year=None, want_tit
         # Same show-identity gate as episodes: a year-tagged pack for the wrong
         # show's season must not satisfy this show's season search.
         show_year = title_region_year(parsed.get("title"))
-        if tv_year_mismatch(show_year, want_year):
+        if tv_year_mismatch(show_year, want_year, want_title=want_title):
             return None, "Wrong year (%s — wanted %s)" % (show_year, _as_year(want_year))
         return None, None
     if scope == "series":
@@ -346,7 +364,7 @@ def _scope_ok(parsed, scope, want_season, want_episode, want_year=None, want_tit
             return None, "Not a complete-series pack"
         # Same show-identity gate: a year-tagged complete pack for the wrong show.
         show_year = title_region_year(parsed.get("title"))
-        if tv_year_mismatch(show_year, want_year):
+        if tv_year_mismatch(show_year, want_year, want_title=want_title):
             return None, "Wrong year (%s — wanted %s)" % (show_year, _as_year(want_year))
         return None, None
     return None, None

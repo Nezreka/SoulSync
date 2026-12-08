@@ -27,4 +27,12 @@ describe('the pairing QR', () => {
     const { getByRole } = render(<QrImage text="hello" label="Pairing code" />);
     expect(getByRole('img').getAttribute('aria-label')).toBe('Pairing code');
   });
+
+  it('is black on white whatever the theme, so every phone camera reads it', () => {
+    // the theme's colors made it light-on-dark in light mode
+    const { container } = render(<QrImage text="hello" label="Pairing code" />);
+    expect(container.querySelector('rect')?.getAttribute('fill')).toBe('white');
+    expect(container.querySelector('path')?.getAttribute('fill')).toBe('black');
+    expect(container.innerHTML).not.toContain('var(--');
+  });
 });

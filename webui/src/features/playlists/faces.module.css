@@ -5,7 +5,7 @@
   flex: none;
   overflow: hidden;
   border-radius: var(--radius-circle);
-  background: var(--white-a20);
+  background: var(--elev-a20);
   color: var(--text-1);
   font-weight: 700;
   line-height: 1;
@@ -35,7 +35,7 @@
   place-items: center;
   padding: 0 6px;
   border-radius: var(--radius-pill);
-  background: var(--white-a10);
+  background: var(--elev-a10);
   color: var(--text-2);
   font-size: 11px;
   font-weight: 700;

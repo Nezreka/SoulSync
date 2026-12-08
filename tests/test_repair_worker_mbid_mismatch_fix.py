@@ -1,103 +1,128 @@
-"""_fix_mbid_mismatch: stripping the bad MBID off the file must also
-clear the catalogue's recording MBID (lib2_tracks.musicbrainz_id) when it still
-holds that SAME bad value — otherwise
-the export MBID waterfall's DB rung (core/exports/export_sources.py) keeps resolving the
-wrong recording straight out of the DB even after the file itself was cleaned up.
-"""
-import os
+"""MBID Mismatch's fixes: the catalogue first, the files follow through Re-tag.
 
+A wrong recording id is cleared in the catalogue (``lib2_tracks.musicbrainz_id``)
+while it still holds that SAME value -- the export MBID waterfall reads it there
+-- and Re-tag's writer then takes it out of the files. A file of an album that
+carries another release id gets the library's, through the same writer. The
+job has no tag codec of its own any more.
+"""
+from contextlib import closing
+from types import SimpleNamespace
+
+import pytest
+from mutagen.flac import FLAC
+
+from core.library2.schema import ensure_library_v2_schema
 from core.repair_worker import RepairWorker
 from database.music_database import MusicDatabase
+from tests.lib2_seed import RowDb
 
 BAD_MBID = "11111111-2222-3333-4444-555555555555"
 OTHER_MBID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 # A letter-bearing MBID so upper/lower actually differ — BAD_MBID above is all digits.
 MIXED_CASE_MBID = "aaaa1111-bbbb-2222-cccc-3333dddd4444"
+RELEASE = "99999999-8888-7777-6666-555555555555"
+OTHER_RELEASE = "12121212-3434-5656-7878-909090909090"
 
 
-class _FakeDB:
-    """Records what the fix asked to clear, without touching a real database."""
-    def __init__(self, current_mbid):
-        self.current_mbid = current_mbid
-        self.calls = []
-
-    def clear_track_recording_mbid_if_matches(self, track_id, expected_mbid):
-        self.calls.append((track_id, expected_mbid))
-        if self.current_mbid == expected_mbid:
-            self.current_mbid = None
-            return True
-        return False
+def _flac(path, **tags):
+    path.write_bytes(b'fLaC\x80\x00\x00\x22\x00\x10\x00\x10' + b'\x00' * 6
+                     + b'\x0a\xc4\x42\xf0' + b'\x00' * 20)
+    audio = FLAC(path)
+    for key, value in {'title': 'Right Song', 'artist': 'A', 'album': 'Alb', **tags}.items():
+        audio[key] = [value]
+    audio.save()
 
 
-def _worker(tmp_path, fake_db, remove_mbid_result=True, monkeypatch=None):
-    w = RepairWorker.__new__(RepairWorker)   # no __init__: no threads, no live services
-    w.db = fake_db
-    w._config_manager = None
-    w.transfer_folder = str(tmp_path / "Transfer")
-    os.makedirs(w.transfer_folder, exist_ok=True)
-    if monkeypatch is not None:
-        monkeypatch.setattr(
-            "core.repair_jobs.mbid_mismatch_detector._remove_mbid_from_file",
-            lambda path: remove_mbid_result,
-        )
-    return w
+@pytest.fixture
+def library(tmp_path, monkeypatch):
+    config = SimpleNamespace(get=lambda key, default=None: {
+        'metadata_enhancement.embed_album_art': False}.get(key, default))
+    monkeypatch.setattr('core.metadata.common.get_config_manager', lambda: config)
+    monkeypatch.setattr('core.metadata.source.get_config_manager', lambda: config, raising=False)
+    path = tmp_path / 'song.flac'
+    _flac(path, musicbrainz_trackid=BAD_MBID, musicbrainz_albumid=OTHER_RELEASE)
+    db = RowDb(str(tmp_path / 'library.db'))
+    with closing(db._get_connection()) as conn, conn:
+        ensure_library_v2_schema(conn)
+        conn.execute("INSERT INTO lib2_artists(id,name) VALUES(1,'A')")
+        conn.execute("INSERT INTO lib2_albums(id,primary_artist_id,title,musicbrainz_id) VALUES(1,1,'Alb',?)",
+                     (RELEASE,))
+        conn.execute("INSERT INTO lib2_tracks(id,album_id,title,track_number,musicbrainz_id)"
+                     " VALUES(10,1,'Right Song',1,?)", (BAD_MBID,))
+        conn.execute("INSERT INTO lib2_track_files(id,track_id,path,format) VALUES(1,10,?,'flac')",
+                     (str(path),))
+    db.clear_track_recording_mbid_if_matches = (
+        lambda track_id, mbid: MusicDatabase.clear_track_recording_mbid_if_matches(db, track_id, mbid))
+    worker = RepairWorker.__new__(RepairWorker)   # no __init__: no threads, no live services
+    worker.db, worker._config_manager, worker.transfer_folder = db, config, str(tmp_path)
+    return SimpleNamespace(db=db, path=path, worker=worker)
 
 
-def test_clears_db_column_when_it_matches_the_bad_mbid(tmp_path, monkeypatch):
-    src = tmp_path / "Transfer" / "Artist" / "song.mp3"
-    src.parent.mkdir(parents=True)
-    src.write_bytes(b"audio")
+def _catalogue_mbid(db):
+    with closing(db._get_connection()) as conn:
+        return conn.execute('SELECT musicbrainz_id FROM lib2_tracks WHERE id=10').fetchone()[0]
 
-    fake_db = _FakeDB(current_mbid=BAD_MBID)
-    w = _worker(tmp_path, fake_db, monkeypatch=monkeypatch)
 
+def test_a_wrong_recording_id_leaves_the_library_and_then_the_file(library):
     details = {'mbid': BAD_MBID, 'mb_title': 'Wrong Song', 'title': 'Right Song'}
-    res = w._fix_mbid_mismatch('track', 'lib2:10', str(src), details)
 
-    assert res['success'] is True
-    assert fake_db.calls == [(10, BAD_MBID)]
-    assert fake_db.current_mbid is None
+    res = library.worker._fix_mbid_mismatch('track', 'lib2:10', str(library.path), details)
+
+    assert res['success'] is True, res
+    assert _catalogue_mbid(library.db) is None
+    audio = FLAC(library.path)
+    assert 'musicbrainz_trackid' not in audio
+    assert audio['title'] == ['Right Song'] and audio['musicbrainz_albumid'] == [OTHER_RELEASE]
 
 
-def test_leaves_db_column_alone_when_it_no_longer_matches(tmp_path, monkeypatch):
-    """The DB value was already corrected to something else (by enrichment, or a prior
-    fix) in between — the equality guard means this fix must not touch it."""
-    src = tmp_path / "Transfer" / "Artist" / "song.mp3"
-    src.parent.mkdir(parents=True)
-    src.write_bytes(b"audio")
-
-    fake_db = _FakeDB(current_mbid=OTHER_MBID)
-    w = _worker(tmp_path, fake_db, monkeypatch=monkeypatch)
-
+def test_an_id_corrected_meanwhile_is_kept_and_reaches_the_file(library):
+    """the library holds another id now: it stays, and the file gets it"""
+    with closing(library.db._get_connection()) as conn, conn:
+        conn.execute('UPDATE lib2_tracks SET musicbrainz_id=? WHERE id=10', (OTHER_MBID,))
     details = {'mbid': BAD_MBID, 'mb_title': 'Wrong Song', 'title': 'Right Song'}
-    res = w._fix_mbid_mismatch('track', 'lib2:10', str(src), details)
 
-    assert res['success'] is True
-    assert fake_db.calls == [(10, BAD_MBID)]   # asked, but guard in the DB layer refused
-    assert fake_db.current_mbid == OTHER_MBID    # untouched
+    res = library.worker._fix_mbid_mismatch('track', 'lib2:10', str(library.path), details)
 
-
-def test_does_not_touch_db_when_tag_removal_finds_nothing(tmp_path, monkeypatch):
-    """If the file tag was already gone (nothing to remove), the fix reports failure and
-    never even asks the DB to clear the column."""
-    src = tmp_path / "Transfer" / "Artist" / "song.mp3"
-    src.parent.mkdir(parents=True)
-    src.write_bytes(b"audio")
-
-    fake_db = _FakeDB(current_mbid=BAD_MBID)
-    w = _worker(tmp_path, fake_db, remove_mbid_result=False, monkeypatch=monkeypatch)
-
-    details = {'mbid': BAD_MBID, 'mb_title': 'Wrong Song', 'title': 'Right Song'}
-    res = w._fix_mbid_mismatch('track', 'lib2:10', str(src), details)
-
-    assert res['success'] is False
-    assert fake_db.calls == []
-    assert fake_db.current_mbid == BAD_MBID
+    assert res['success'] is True and res['cleared'] is False
+    assert _catalogue_mbid(library.db) == OTHER_MBID
+    assert FLAC(library.path)['musicbrainz_trackid'] == [OTHER_MBID]
 
 
-# ── side_effects.py lowercases the MBID on import, but a
-# finding's details['mbid'] carries the raw file-tag case — the clear must not compare
-# with a case-sensitive `=` or it silently matches 0 rows ──
+def test_a_failed_write_is_the_fixs_failure_and_the_library_stays_cleared(library, monkeypatch):
+    monkeypatch.setattr('core.metadata.common.save_audio_file', lambda *_a: False)
+
+    res = library.worker._fix_mbid_mismatch(
+        'track', 'lib2:10', str(library.path), {'mbid': BAD_MBID, 'title': 'Right Song'})
+
+    assert res['success'] is False and res['retryable']
+    assert _catalogue_mbid(library.db) is None
+    assert FLAC(library.path)['musicbrainz_trackid'] == [BAD_MBID]
+
+
+def test_a_hand_tagged_file_keeps_its_tags(library, monkeypatch):
+    monkeypatch.setattr('core.repair_jobs.base.hand_tagged_path_keys', lambda _db: {'x'})
+    monkeypatch.setattr('core.repair_jobs.base.is_hand_tagged_path', lambda _p, _k: True)
+
+    res = library.worker._fix_mbid_mismatch(
+        'track', 'lib2:10', str(library.path), {'mbid': BAD_MBID, 'title': 'Right Song'})
+
+    assert res['success'] is True and 'hand-tagged' in res['message']
+    assert FLAC(library.path)['musicbrainz_trackid'] == [BAD_MBID]
+
+
+def test_an_album_file_gets_the_librarys_release_id(library):
+    res = library.worker._fix_album_mbid_mismatch(
+        'track', 'lib2:10', str(library.path), {'title': 'Right Song', 'library_mbid': RELEASE})
+
+    assert res['success'] is True, res
+    audio = FLAC(library.path)
+    assert audio['musicbrainz_albumid'] == [RELEASE]
+    assert audio['musicbrainz_trackid'] == [BAD_MBID]   # only the release id is written
+
+
+# ── clear_track_recording_mbid_if_matches must compare case-insensitively: import
+# lowercases the MBID before storing it, but a finding's mbid keeps the tag's case ──
 
 def _seed_track(db, track_id, mbid):
     from tests.support.catalogue_seed import seed_album, seed_artist
@@ -139,28 +164,3 @@ def test_clear_track_recording_mbid_case_insensitive_still_guards_different_valu
 
     assert cleared is False
     assert _mbid(db, 31) == OTHER_MBID
-
-
-def test_fix_mbid_mismatch_end_to_end_clears_case_mismatched_db_value(tmp_path, monkeypatch):
-    """Full path through RepairWorker._fix_mbid_mismatch with a REAL MusicDatabase: the
-    finding's (uppercase) mbid must still clear the (lowercase, as-imported) DB column."""
-    db = MusicDatabase(str(tmp_path / "music.db"))
-    _seed_track(db, 32, MIXED_CASE_MBID.lower())
-
-    src = tmp_path / "Transfer" / "Artist" / "song.mp3"
-    src.parent.mkdir(parents=True)
-    src.write_bytes(b"audio")
-
-    w = RepairWorker.__new__(RepairWorker)
-    w.db = db
-    w._config_manager = None
-    w.transfer_folder = str(tmp_path / "Transfer")
-    monkeypatch.setattr(
-        "core.repair_jobs.mbid_mismatch_detector._remove_mbid_from_file", lambda path: True,
-    )
-
-    details = {'mbid': MIXED_CASE_MBID.upper(), 'mb_title': 'Wrong Song', 'title': 'Right Song'}
-    res = w._fix_mbid_mismatch('track', 'lib2:32', str(src), details)
-
-    assert res['success'] is True
-    assert _mbid(db, 32) is None

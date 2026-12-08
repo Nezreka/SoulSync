@@ -14,6 +14,7 @@ import {
   trackCountLabel,
 } from '../-wishlist.helpers';
 import { openWishlistSearch } from '../../library/-ui/interactive-search-host';
+import { mayUseFile, openWishlistUseFile } from '../../library/-ui/use-file-host';
 import { NebulaSheet } from './nebula-parts';
 import { WishlistCover } from './wishlist-cover';
 
@@ -275,6 +276,17 @@ function SheetTrack({
       >
         Search
       </button>
+      {!track.upgrade && mayUseFile() ? (
+        <button
+          type="button"
+          className="wlp-sheet-chip"
+          title="Use a file I have: link a file you already have instead of downloading"
+          aria-label={`Use a file I have for ${track.track}`}
+          onClick={() => void openWishlistUseFile(track)}
+        >
+          Use a file
+        </button>
+      ) : null}
       <button
         type="button"
         className="wlp-sheet-x"

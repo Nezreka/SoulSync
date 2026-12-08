@@ -350,10 +350,10 @@ def _exact_key(text: Any) -> str:
 def _spelling_key(text: Any) -> str:
     """a name with the differences that are only spelling taken out: accents
     and a leading "The". Jason Derülo is Jason Derulo and Jackson 5 is The
-    Jackson 5. Punctuation stays: that is what tells two bands apart."""
-    plain = "".join(ch for ch in _unicodedata.normalize("NFKD", _exact_key(text))
-                    if not _unicodedata.combining(ch))
-    return plain[4:] if plain.startswith("the ") else plain
+    Jackson 5. Punctuation stays: that is what tells two bands apart. the
+    same question re-tag asks of a tag (``credit_name_key``, #2217)"""
+    from core.text.normalize import credit_name_key
+    return credit_name_key(str(text or ""))
 
 
 _QUOTES = dict.fromkeys(map(ord, "\u2018\u2019\u201a\u201b\u2032\u00b4`\"\u201c\u201d\u201e\u2033\u00ab\u00bb"), "'")
@@ -424,6 +424,22 @@ def _same_act(artist: Any, other: Any, aliases: Iterable[str] = ()) -> bool:
         return True
     short, long_ = (a, b) if len(a) <= len(b) else (b, a)
     return len(short) < len(long_) and long_[:len(short)] == short
+
+
+def _same_name(artist: Any, other: Any, aliases: Iterable[str] = ()) -> bool:
+    """is ``other`` this very artist: another spelling, typing or alias, a
+    typo, or a short form ("Oliver" for Oliver Tree). Unlike ``_same_act``
+    never this artist with company: a credit line that starts with the name
+    ("Krept & Konan, Abra Cadabra" for Krept) is the credit kernel's to
+    read, and its answer is compared here by name only"""
+    if not _same_act(artist, other, aliases):
+        return False
+    from core.matching.artist_credit import tokens
+    a, b = _name_key(artist).split(), _name_key(other).split()
+    if len(a) == len(b) or not a or not b:
+        return True
+    longer = other if len(b) > len(a) else artist
+    return len(tokens(longer)[0]) < 2
 
 
 def _artist_folder(path: str) -> str:

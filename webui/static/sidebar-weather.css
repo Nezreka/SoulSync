@@ -17,7 +17,7 @@
     background: transparent;
     border: 0;
     cursor: pointer;
-    color: #aeb4c2;
+    color: var(--text-2);
     font-family: inherit;
     font-size: 11.5px;
     line-height: 1;
@@ -31,8 +31,8 @@
 }
 
 #sidebar-weather-line:hover {
-    background: var(--white-a07);
-    color: #ffffff;
+    background: var(--elev-a07);
+    color: var(--text-1);
 }
 
 #sidebar-weather-line:focus-visible {
@@ -67,13 +67,13 @@ html[data-sidebar="collapsed"] #sidebar-weather-line {
     max-height: min(60vh, 360px);
     overflow-y: auto;
     padding: 8px 14px;
-    background: rgba(17, 17, 21, 0.96);
-    border: 1px solid var(--white-a12);
+    background: rgba(var(--s18-rgb), 0.96);
+    border: 1px solid var(--line-a12);
     border-radius: var(--radius-lg);
-    box-shadow: 0 14px 34px var(--black-a55);
+    box-shadow: 0 14px 34px var(--shadow-a55);
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
-    color: #e9e9ee;
+    color: var(--text-1);
     font-size: 12px;
     line-height: 1.35;
 }
@@ -86,7 +86,7 @@ html[data-sidebar="collapsed"] #sidebar-weather-line {
 }
 
 .sidebar-weather-row + .sidebar-weather-row {
-    border-top: 1px solid var(--white-a07);
+    border-top: 1px solid var(--line-a07);
 }
 
 .sidebar-weather-glyph {
@@ -105,18 +105,18 @@ html[data-sidebar="collapsed"] #sidebar-weather-line {
 .sidebar-weather-day {
     font-weight: 600;
     min-width: 46px;
-    color: #ffffff;
+    color: var(--text-1);
 }
 
 .sidebar-weather-temps {
     margin-left: auto;
     font-variant-numeric: tabular-nums;
-    color: #ffffff;
+    color: var(--text-1);
     white-space: nowrap;
 }
 
 .sidebar-weather-cond {
-    color: #b6b6c0;
+    color: var(--text-2);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -157,6 +157,51 @@ html[data-sidebar="collapsed"] #sidebar-weather-line {
 
 .sidebar-weather-scene.is-visible {
     opacity: 1;
+}
+
+:root[data-theme="light"] .sidebar-weather-scene.is-visible,
+:root[data-theme="paper"] .sidebar-weather-scene.is-visible,
+:root[data-theme="retro"] .sidebar-weather-scene.is-visible,
+:root[data-theme="brutalist"] .sidebar-weather-scene.is-visible,
+:root[data-theme="aero"] .sidebar-weather-scene.is-visible,
+:root[data-theme="gameboy"] .sidebar-weather-scene.is-visible {
+    background: none;
+}
+
+:root[data-theme="light"] #sidebar-weather-line svg,
+:root[data-theme="light"] .sidebar-weather-glyph,
+:root[data-theme="light"] .sidebar-weather-precip,
+:root[data-theme="paper"] #sidebar-weather-line svg,
+:root[data-theme="paper"] .sidebar-weather-glyph,
+:root[data-theme="paper"] .sidebar-weather-precip,
+:root[data-theme="retro"] #sidebar-weather-line svg,
+:root[data-theme="retro"] .sidebar-weather-glyph,
+:root[data-theme="retro"] .sidebar-weather-precip,
+:root[data-theme="brutalist"] #sidebar-weather-line svg,
+:root[data-theme="brutalist"] .sidebar-weather-glyph,
+:root[data-theme="brutalist"] .sidebar-weather-precip,
+:root[data-theme="aero"] #sidebar-weather-line svg,
+:root[data-theme="aero"] .sidebar-weather-glyph,
+:root[data-theme="aero"] .sidebar-weather-precip,
+:root[data-theme="gameboy"] #sidebar-weather-line svg,
+:root[data-theme="gameboy"] .sidebar-weather-glyph,
+:root[data-theme="gameboy"] .sidebar-weather-precip {
+    color: var(--info);
+}
+
+:root[data-theme="light"] .holiday-candle,
+:root[data-theme="light"] .holiday-spill-wash,
+:root[data-theme="paper"] .holiday-candle,
+:root[data-theme="paper"] .holiday-spill-wash,
+:root[data-theme="retro"] .holiday-candle,
+:root[data-theme="retro"] .holiday-spill-wash,
+:root[data-theme="brutalist"] .holiday-candle,
+:root[data-theme="brutalist"] .holiday-spill-wash,
+:root[data-theme="aero"] .holiday-candle,
+:root[data-theme="aero"] .holiday-spill-wash,
+:root[data-theme="gameboy"] .holiday-candle,
+:root[data-theme="gameboy"] .holiday-spill-wash {
+    mix-blend-mode: normal;
 }
 
 /* ── holiday decorations (webui/src/shell/sidebar-holiday.ts) ───────────────
@@ -499,7 +544,7 @@ html[data-sidebar="collapsed"] .sidebar-holiday {
     box-shadow:
         0 4px 16px rgba(var(--accent-rgb), 0.16),
         0 0 26px -8px rgba(var(--hol-rgb), 0.5),
-        0 2px 8px var(--black-a20),
+        0 2px 8px var(--shadow-a20),
         inset 0 1px 0 rgba(var(--hol-rgb), 0.16);
 }
 #app-sidebar[data-holiday] #sidebar-weather-line svg {
@@ -681,12 +726,12 @@ html[data-sidebar="collapsed"] .sidebar-holiday {
         radial-gradient(circle at 50% 100%, rgba(242, 247, 255, 0.95) 0 4px, transparent 4.6px) 0 100% / 13px 7px repeat-x,
         radial-gradient(circle at 50% 100%, rgba(242, 247, 255, 0.95) 0 6px, transparent 6.6px) 5px 100% / 31px 8px repeat-x,
         linear-gradient(rgba(242, 247, 255, 0.95), rgba(242, 247, 255, 0.95)) 0 100% / 100% 3px no-repeat;
-    filter: drop-shadow(0 1px 1.5px var(--black-a35));
+    filter: drop-shadow(0 1px 1.5px var(--shadow-a35));
     opacity: 0.9;
     transition: filter 1.2s ease;
 }
 #app-sidebar.holiday-night .holiday-snowcap {
-    filter: drop-shadow(0 1px 1.5px var(--black-a35)) brightness(0.82) hue-rotate(-8deg);
+    filter: drop-shadow(0 1px 1.5px var(--shadow-a35)) brightness(0.82) hue-rotate(-8deg);
 }
 
 /* ── new year's: a string of lights across the divider ─────────────────────── */

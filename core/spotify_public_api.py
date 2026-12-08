@@ -50,6 +50,21 @@ def normalize_api_track(item: Any, index: int) -> Optional[Dict[str, Any]]:
     }
 
 
+def _why_dropped(item: Any) -> str:
+    """one dropped playlist entry in words: what it is and why it can't be used"""
+    track = (item or {}).get('track') if isinstance(item, dict) else None
+    if not track:
+        return "an entry Spotify returned empty (removed, or not available in its region)"
+    name = track.get('name') or 'untitled'
+    artists = ", ".join(a.get('name', '') for a in (track.get('artists') or []) if isinstance(a, dict) and a.get('name'))
+    label = f"{artists} - {name}" if artists else name
+    if (item or {}).get('is_local') or track.get('is_local'):
+        return f"{label} (a local file, only on the owner's computer)"
+    if track.get('type') == 'episode' or track.get('episode'):
+        return f"{label} (a podcast episode)"
+    return f"{label} (no Spotify track id)"
+
+
 def _default_client():
     """Create a no-credentials SpotipyFree client.
 
@@ -92,12 +107,15 @@ def fetch_public_playlist_full(
         image_url = images[0].get('url', '') or ''
 
     tracks: List[Dict[str, Any]] = []
+    dropped: List[str] = []
     results = client.playlist_items(spotify_id)
     while results:
         for item in results.get('items', []):
             t = normalize_api_track(item, len(tracks))
             if t:
                 tracks.append(t)
+            else:
+                dropped.append(_why_dropped(item))
         if len(tracks) >= _MAX_TRACKS:
             break
         if results.get('next'):
@@ -109,6 +127,11 @@ def fetch_public_playlist_full(
         raise RuntimeError('SpotipyFree returned no usable tracks')
 
     logger.info("SpotipyFree full fetch: %s (%d tracks)", name, len(tracks))
+    if dropped:
+        # a playlist that "has 314" here and 290 in SoulSync (#2308): say which
+        # entries Spotify gave without a track to download, and why
+        logger.warning("Spotify playlist %s: %d of its entries can't be used: %s",
+                       name, len(dropped), "; ".join(dropped[:40]) + (" ..." if len(dropped) > 40 else ""))
     source_url = f'https://open.spotify.com/playlist/{spotify_id}'
     return {
         'id': spotify_id,

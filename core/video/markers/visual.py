@@ -21,6 +21,8 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
+from core.background_work.governor import HEAVY
+from core.background_work.proc import run as bg_run
 from utils.logging_config import get_logger
 
 from .audio import low_priority
@@ -68,7 +70,7 @@ def scan(ffmpeg: str, source: str, start: float, length: float, keyframes_only: 
             "-map", "0:v:0", "-an", "-sn", "-dn",
             "-vf", f"scale={W}:{H},format=gray,showinfo", "-fps_mode", "passthrough",
             "-f", "rawvideo", "pipe:1"]
-    res = subprocess.run(cmd, capture_output=True, timeout=timeout)  # noqa: S603 - our own argv
+    res = bg_run(cmd, job="markers", cost=HEAVY, capture_output=True, timeout=timeout)
     if res.returncode != 0 and not res.stdout:
         raise RuntimeError((res.stderr or b"").decode("utf-8", "replace")[-300:] or "ffmpeg failed")
     times = [float(x) for x in _PTS.findall(res.stderr.decode("utf-8", "replace"))]

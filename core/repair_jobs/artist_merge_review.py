@@ -133,6 +133,7 @@ class ArtistMergeReviewJob(RepairJob):
                           'source': doubt['source'], 'value': doubt['value'],
                           'library_v2_native': True, 'library_v2': {'artist_id': low}})
 
+
         if context.check_stop():
             return result
         if context.report_progress:
@@ -140,18 +141,14 @@ class ArtistMergeReviewJob(RepairJob):
                                     log_line='Comparing each artist with its folders and tags',
                                     log_type='info')
         try:
-            from core.library2.paths import resolve_lib2_path
-            from core.tag_writer import read_file_tags
+            from core.library2.tag_cache import album_artist_of
 
-            def album_artist(path):
-                try:
-                    resolved = resolve_lib2_path(path, config_manager=context.config_manager) or path
-                    return (read_file_tags(resolved) or {}).get('album_artist')
-                except Exception:  # noqa: BLE001 - an unreadable file confirms nothing
-                    return None
-
+            # the files' word from the catalogue: their stored tag snapshots,
+            # a never-read file read once through the snapshot fetcher
             with closing(context.db._get_connection()) as conn:
-                suspects = artist_merges.merged_by_mistake(conn, album_artist)
+                suspects = artist_merges.merged_by_mistake(
+                    conn, lambda path: album_artist_of(conn, path) or None)
+                conn.commit()   # the snapshots fetched on the way
         except Exception as exc:  # noqa: BLE001
             logger.warning("Artist Merge Review could not compare folders: %s", exc, exc_info=True)
             result.errors += 1

@@ -16,6 +16,7 @@ and the drain threw them away:
 - 'Show.S15E14.HDTV.x264' and a DVD remux had no tier: "Unknown quality".
 """
 
+import re
 import pytest
 
 import core.automation.handlers.video_process_wishlist as wl
@@ -91,7 +92,11 @@ def test_the_importer_uses_the_same_rule(monkeypatch):
     files at import"""
     import inspect
     import core.video.importer as imp
-    assert "tv_year_mismatch(rel_year, want_year)" in inspect.getsource(imp)
+    src = inspect.getsource(imp)
+    # the same call as the search side, titles included, so a year that's
+    # part of the show's name ('1923', 'Blade Runner 2099') passes both
+    call = re.search(r"tv_year_mismatch\(rel_year, want_year,\s*want_title=", src)
+    assert call, "the importer must call the shared year rule with the wanted titles"
 
 
 # -- the title -----------------------------------------------------------------

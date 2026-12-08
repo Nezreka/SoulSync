@@ -1,0 +1,69 @@
+{
+  "TALB": {
+    "frame": "TALB",
+    "text": [
+      "The Album: Deluxe"
+    ]
+  },
+  "TBPM": {
+    "frame": "TBPM",
+    "text": [
+      "124"
+    ]
+  },
+  "TCON": {
+    "frame": "TCON",
+    "text": [
+      "Electronic",
+      "House"
+    ]
+  },
+  "TDRC": {
+    "frame": "TDRC",
+    "text": [
+      "2019-11-02"
+    ]
+  },
+  "TIT2": {
+    "frame": "TIT2",
+    "text": [
+      "Song Title (Remix) é"
+    ]
+  },
+  "TPE1": {
+    "frame": "TPE1",
+    "text": [
+      "Track Artist feat. Guest"
+    ]
+  },
+  "TPE2": {
+    "frame": "TPE2",
+    "text": [
+      "Album Artist"
+    ]
+  },
+  "TPOS": {
+    "frame": "TPOS",
+    "text": [
+      "1"
+    ]
+  },
+  "TRCK": {
+    "frame": "TRCK",
+    "text": [
+      "3/12"
+    ]
+  },
+  "TXXX:Artists": {
+    "desc": "Artists",
+    "frame": "TXXX",
+    "text": [
+      "Track Artist",
+      "Guest"
+    ]
+  },
+  "__id3_version__": [
+    2,
+    4
+  ]
+}

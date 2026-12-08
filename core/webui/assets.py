@@ -106,6 +106,28 @@ def _warn_missing_entry(entry: str, manifest: dict, manifest_path: Any) -> None:
             path, entry, ", ".join(sorted(manifest)) or "nothing")
 
 
+def _static_import_files(manifest: dict[str, Any], entry: str) -> list[str]:
+    """the entry's file and every chunk it imports statically, entry first.
+    dynamic imports stay lazy."""
+    files: list[str] = []
+    seen: set[str] = set()
+
+    def walk(key: str) -> None:
+        if key in seen:
+            return
+        seen.add(key)
+        meta = manifest.get(key)
+        if not isinstance(meta, dict):
+            return
+        if meta.get("file"):
+            files.append(meta["file"])
+        for child in meta.get("imports", []) or []:
+            walk(child)
+
+    walk(entry)
+    return files
+
+
 def build_webui_vite_assets(
     placement: str = "body",
     *,
@@ -148,10 +170,19 @@ def build_webui_vite_assets(
         return ""
 
     if placement == "head":
-        return "\n".join(
+        # modulepreload: the module script sits at the end of <body>, behind
+        # some thirty classic scripts, and a module script is fetched at low
+        # priority. from <head> the browser starts the bundle (and the chunks
+        # it imports) at once, at high priority, alongside the stylesheets
+        preload = [
+            f'<link rel="modulepreload" href="{static_url(f"dist/{file}")}">'
+            for file in _static_import_files(manifest, entry)
+        ]
+        css = [
             f'<link rel="stylesheet" href="{static_url(f"dist/{css_file}")}">'
             for css_file in entry_meta.get("css", [])
-        )
+        ]
+        return "\n".join(preload + css)
 
     entry_file = entry_meta.get("file")
     if not entry_file:

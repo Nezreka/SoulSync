@@ -15,18 +15,20 @@ import pytest
 import core.library_scope as scope_mod
 import core.soulsync_client as ss_mod
 from core.soulsync_client import SoulSyncClient
-from core.text.normalize import fold_dashes
+from core.text.normalize import fold_marks
 from database.music_database import MusicDatabase
 
 UNICODE = 'alt‐J'
 ASCII = 'alt-J'
 
 
-def test_fold_dashes_only_touches_hyphens():
-    assert fold_dashes(UNICODE) == ASCII
-    assert fold_dashes('a‑b‒c–d−e﹣f－g') == 'a-b-c-d-e-f-g'
-    assert fold_dashes('Sigur Rós — live') == 'Sigur Rós — live'
-    assert fold_dashes('') == '' and fold_dashes(None) == ''
+def test_the_fold_only_touches_hyphens_among_dashes():
+    assert fold_marks(UNICODE) == ASCII
+    assert fold_marks(''.join(['a', chr(0x2011), 'b', chr(0x2012), 'c', chr(0x2013), 'd',
+                               chr(0x2212), 'e', chr(0xfe63), 'f', chr(0xff0d), 'g'])) == 'a-b-c-d-e-f-g'
+    # an em dash separates, it is no hyphen
+    assert fold_marks('Sigur Rós — live') == 'Sigur Rós — live'
+    assert fold_marks('') == '' and fold_marks(None) == ''
 
 
 # ── scanner ──────────────────────────────────────────────────────────────────

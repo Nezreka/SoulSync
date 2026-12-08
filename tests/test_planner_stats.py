@@ -142,3 +142,67 @@ def test_an_empty_partial_index_is_not_missing_stats(db):
     c.execute("DELETE FROM sqlite_stat1 WHERE idx='idx_test_sparse'")
     c.commit()
     assert "lib2_tracks" in MusicDatabase._tables_missing_planner_stats(c.cursor())
+
+
+# ── the write lock (dec 3 2026) ──────────────────────────────────────────────
+#
+# ANALYZE takes the write lock when it starts and keeps it to the end. a whole
+# table at once (lib2_tracks: 32 indexes) held every writer 4-41 s after each
+# scan on the live library; one index at a time keeps each hold to one index.
+
+def _stat_rows(path, table):
+    c = sqlite3.connect(path)
+    try:
+        return sorted(c.execute("SELECT idx, stat FROM sqlite_stat1 WHERE tbl=?", (table,)).fetchall())
+    finally:
+        c.close()
+
+
+def test_the_lock_is_free_between_indexes(db, monkeypatch):
+    import database.music_database as mdb
+    from tests.write_lock_guard import LockProbe
+
+    path = str(db.database_path)
+    probe = LockProbe(path)
+    monkeypatch.setattr(mdb, "_yield_to_writers", probe)
+    db.refresh_planner_stats(["lib2_tracks"])
+
+    c = sqlite3.connect(path)
+    indexes = c.execute('PRAGMA index_list("lib2_tracks")').fetchall()
+    c.close()
+    assert len(indexes) > 5
+    # one hold per index, and the lock free after each
+    assert len(probe.held) == len(indexes)
+    assert probe.held == [False] * len(indexes)
+
+
+def test_one_index_at_a_time_writes_what_a_table_pass_writes(db, tmp_path):
+    import shutil
+
+    from database.music_database import _PLANNER_ANALYSIS_LIMIT
+
+    path = str(db.database_path)
+    db.refresh_planner_stats(["lib2_tracks"])
+    per_index = _stat_rows(path, "lib2_tracks")
+
+    copy = str(tmp_path / "copy.db")
+    src = sqlite3.connect(path)
+    src.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    src.close()
+    shutil.copyfile(path, copy)
+    c = sqlite3.connect(copy)
+    c.execute("DELETE FROM sqlite_stat1")
+    c.execute(f"PRAGMA analysis_limit = {_PLANNER_ANALYSIS_LIMIT}")
+    c.execute("ANALYZE lib2_tracks")
+    c.commit()
+    c.close()
+    assert per_index and per_index == _stat_rows(copy, "lib2_tracks")
+
+
+def test_a_table_without_indexes_is_analyzed_whole(tmp_path):
+    c = sqlite3.connect(str(tmp_path / "plain.db"))
+    c.execute("CREATE TABLE plain (x)")
+    c.execute("CREATE TABLE keyed (x)")
+    c.execute("CREATE INDEX idx_keyed_x ON keyed (x)")
+    assert MusicDatabase._planner_stats_targets(c, ["plain", "keyed"]) == ["plain", "idx_keyed_x"]
+    c.close()

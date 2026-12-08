@@ -15,6 +15,7 @@ from core import outage
 from core.item_clock import ItemClock
 from core.worker_utils import (
     ARTIST_NAME_MATCH_THRESHOLD,
+    album_current_id,
     interruptible_sleep,
     pick_album_match,
     pick_artist_by_catalog,
@@ -569,7 +570,8 @@ class SpotifyWorker:
         for db_album in db_albums:
             db_id, db_title = db_album['id'], db_album['title']
             best_match = pick_album_match(
-                db_title, spotify_albums, self._name_similarity, self.name_similarity_threshold)
+                db_title, spotify_albums, self._name_similarity, self.name_similarity_threshold,
+                current_id=album_current_id(getattr(self, 'db', None), db_id, 'spotify'))
 
             if best_match:
                 self._update_album(db_id, best_match)

@@ -131,6 +131,11 @@ def register_routes(bp):
             kwargs["avatar_color"] = body["avatar_color"]
         if "avatar_url" in body:
             kwargs["avatar_url"] = body["avatar_url"]
+        if "theme" in body:
+            tv = str(body["theme"] or "").strip().lower()
+            if tv not in ("system", "dark", "light", "dim", "oled"):
+                return api_error("BAD_REQUEST", "Invalid theme.", 400)
+            kwargs["theme"] = tv
         if "is_admin" in body:
             kwargs["is_admin"] = int(bool(body["is_admin"]))
         if "pin" in body:

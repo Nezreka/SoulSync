@@ -531,12 +531,23 @@ def undo_fill(database, fill_id: int, config=None) -> Dict[str, Any]:
     if current.get('error'):
         return {'success': False, 'error': current['error']}
     before, kept = {}, []
+    audio = None
     for field in item['fields']:
         key = field.get('key')
         if not key:
             continue
-        if _same(current.get(key), field.get('after')):
-            before[key] = field.get('before') or ''
+        now = current.get(key)
+        if key not in current:
+            # a release tag (an edition switch's barcode, label, release id)
+            # is not in the snapshot: read it from the file itself
+            if audio is None:
+                from mutagen import File as MutagenFile
+                from core.tag_writer import read_tag_values
+                audio = MutagenFile(path)
+            now = read_tag_values(audio, key)
+        if _same(now, field.get('after')):
+            # several values (two labels) go back as several
+            before[key] = field.get('before_values') or field.get('before') or ''
         else:
             kept.append(key)
     if item.get('cover') == 'added':

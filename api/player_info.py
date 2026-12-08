@@ -74,6 +74,12 @@ def title_versions(kind, item_id):
         resolve(kind, str(item_id))   # the profile may play it at all (rating, sections)
     except Refused as e:
         return jsonify({"success": False, "error": e.code, "message": e.message}), e.status
+    return jsonify({"success": True, "versions": visible_versions(kind, item_id)})
+
+
+def visible_versions(kind: str, item_id: int):
+    """every copy of a movie or episode this profile may play, best first
+    (the Play version list, and what auto quality picks from)"""
     from api.player import _library_of, player_db
     from api.video.kids import hidden_libraries, video_cap
     from core.player import item_info as I
@@ -89,7 +95,6 @@ def title_versions(kind, item_id):
         names, hidden = {}, set()
     conn = vdb._get_connection()
     try:
-        out = V.versions(conn, kind, item_id, library_of=_library_of(vdb), library_names=names, hidden=hidden)
+        return V.versions(conn, kind, item_id, library_of=_library_of(vdb), library_names=names, hidden=hidden)
     finally:
         conn.close()
-    return jsonify({"success": True, "versions": out})

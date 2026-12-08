@@ -44,7 +44,8 @@ _preview_state: Dict[str, Any] = {
     "result": None, "error": None, "finished_at": 0.0,
 }
 
-_SIDECAR_EXTS = (".srt", ".ass", ".sub", ".idx", ".vtt", ".nfo", ".jpg", ".png")
+_SIDECAR_EXTS = (".srt", ".ass", ".sub", ".idx", ".vtt", ".nfo", ".jpg", ".png",
+                 ".trickplay")  # preview thumbnails: a folder that moves with its video
 
 
 def is_running() -> bool:

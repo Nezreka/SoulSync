@@ -106,9 +106,11 @@ def fetch_clean_base(db, kind: str, item_id: int, *, external=None, tmdb=None, s
     return server()
 
 
-def _render_for_item(db, definition: dict, pick: dict) -> bytes | None:
+def _render_for_item(db, definition: dict, pick: dict, *, real_only: bool = False) -> bytes | None:
     """Render a template onto one real title's clean TMDB poster with that title's
-    real data (representative fallbacks fill gaps). None if the title has no art."""
+    real data. Representative fallbacks fill its gaps unless ``real_only``: then
+    a value the title doesn't have stays missing and its badge isn't drawn,
+    exactly as apply writes it (#2495). None if the title has no art."""
     from .compositor import _THUMB_SAMPLE, render_overlay
     if not pick or not pick.get("tmdb_id"):
         return None
@@ -122,10 +124,14 @@ def _render_for_item(db, definition: dict, pick: dict) -> bytes | None:
     base = _fetch_external(posters[0].get("thumb") or posters[0].get("full"))
     if not base:
         return None
-    sample = dict(_THUMB_SAMPLE)
-    for k, v in (db.overlay_sample_data(pick["kind"], pick["id"]) or {}).items():
-        if v not in (None, ""):
-            sample[k] = v          # real values win; representative defaults fill gaps
+    real = db.overlay_sample_data(pick["kind"], pick["id"]) or {}
+    if real_only:
+        sample = dict(real)
+    else:
+        sample = dict(_THUMB_SAMPLE)
+        for k, v in real.items():
+            if v not in (None, ""):
+                sample[k] = v      # real values win; representative defaults fill gaps
     try:
         return render_overlay(base, definition or {}, sample)
     except Exception:
@@ -139,16 +145,19 @@ def preview_thumbnail(db, definition: dict) -> bytes | None:
     return _render_for_item(db, definition, db.random_overlay_preview_item())
 
 
-def preview_filmstrip(db, definition: dict, n: int = 4) -> list:
+def preview_filmstrip(db, definition: dict, n: int = 4, *, real_only: bool = True) -> list:
     """Render a template onto N distinct real titles (base64 data URIs + titles) so
     the editor can show it holds across varying real data — a 4K blockbuster with
-    every badge, an SD show with almost none. Skips titles that fail to render."""
+    every badge, an SD show with almost none. Skips titles that fail to render.
+    ``real_only`` (the default) draws only what each title really has, as apply
+    does; off, sample values fill its gaps to show off the design (#2495)."""
     import base64
     frames = []
     for pick in (db.random_overlay_preview_items(n) or []):
-        data = _render_for_item(db, definition, pick)
+        data = _render_for_item(db, definition, pick, real_only=real_only)
         if data:
             frames.append({"title": pick.get("title"), "kind": pick.get("kind"),
+                           "real_only": real_only,
                            "data_uri": "data:image/jpeg;base64," + base64.b64encode(data).decode("ascii")})
     return frames
 
@@ -214,10 +223,66 @@ def push_poster_bytes(db, kind: str, item_id: int, jpeg: bytes, delete_key=None)
         res = set_video_poster(tgt["server_id"], image_bytes=jpeg, kind=kind, delete_key=delete_key)
         if not res.get("ok"):
             return None
+        refresh_local_poster(db, kind, item_id, tgt.get("server_id"), res.get("thumb"))
         return res.get("poster_key") or "ok"   # always truthy on success (Jellyfin has no key)
     except Exception:
         logger.warning("push_poster_bytes failed for %s %s", kind, item_id, exc_info=True)
         return None
+
+
+# an overlay run collects the cached copies to forget and drops them once at
+# the end (poster_refresh_batch), instead of a pass over the cache per poster
+_forget_batch = None
+
+
+class poster_refresh_batch:
+    """``with poster_refresh_batch():`` around a run of pushes"""
+
+    def __enter__(self):
+        global _forget_batch
+        self._outer = _forget_batch
+        if _forget_batch is None:
+            _forget_batch = set()
+        return self
+
+    def __exit__(self, *exc):
+        global _forget_batch
+        if self._outer is None:
+            pending, _forget_batch = _forget_batch, None
+            if pending:
+                try:
+                    from core.image_cache import get_image_cache
+                    get_image_cache().forget_matching(pending)
+                except Exception:   # noqa: BLE001 - best-effort
+                    logger.debug("batched poster cache forget failed", exc_info=True)
+        return False
+
+
+def refresh_local_poster(db, kind: str, item_id: int, server_id=None, new_thumb=None) -> None:
+    """SoulSync's own pages show the poster just pushed (#2491): apply, remove
+    and reset all come through push_poster_bytes. the title follows the server's
+    new thumb path (plex), and every cached copy of its old poster, each size,
+    is forgotten so the next view fetches the new art. only this title's poster;
+    best-effort, a push never fails over it."""
+    try:
+        ref = db.get_art_ref(kind, item_id, "poster") or {}
+        old = str(ref.get("poster_url") or "")
+        fragments = set()
+        if old.startswith("/"):
+            from urllib.parse import quote
+            fragments.update({old, quote(old, safe="")})
+        sid = server_id or ref.get("server_id")
+        if sid and str(ref.get("server_source") or "") == "jellyfin":
+            fragments.add(f"/Items/{sid}/Images/Primary")
+        if new_thumb and new_thumb != old:
+            db.set_server_poster_path(kind, item_id, new_thumb)
+        if fragments and _forget_batch is not None:
+            _forget_batch.update(fragments)
+        elif fragments:
+            from core.image_cache import get_image_cache
+            get_image_cache().forget_matching(fragments)
+    except Exception:   # noqa: BLE001 - the server has the new art; ours catches up on a scan
+        logger.debug("local poster refresh failed for %s %s", kind, item_id, exc_info=True)
 
 
 class OverlayApplyService:
@@ -350,23 +415,8 @@ def apply_scopes_sync(db, scopes, *, force=False, on_progress=None) -> dict:
             return {"ok": False, "error": "an overlay run is already in progress"}
         _reset("apply")
     try:
-        svc = OverlayApplyService(db)
-        jobs = svc.build_jobs(scopes, force=force)   # build_jobs already drops disabled/unassigned scopes
-        _JOB.update(total=len(jobs), phase="running")
-
-        def _prog(p):
-            _JOB.update(p)
-            _emit_progress()
-            if on_progress:
-                on_progress(p)
-
-        res = run_apply(svc.applier(), jobs, on_progress=_prog)
-        restores = svc.build_restore_jobs(scopes)
-        if restores:
-            _JOB["total"] = len(jobs) + len(restores)
-            res["restored"] = _apply_restores(db, svc, restores, offset=len(jobs))
-        _JOB["phase"] = "done"
-        return {"ok": True, **res}
+        with poster_refresh_batch():
+            return _apply_sync(db, scopes, force, on_progress)
     except Exception as e:
         logger.exception("overlay apply (sync) failed")
         _JOB.update(phase="error", error=str(e))
@@ -376,7 +426,32 @@ def apply_scopes_sync(db, scopes, *, force=False, on_progress=None) -> dict:
         _emit_progress(force=True)
 
 
+def _apply_sync(db, scopes, force, on_progress):
+    svc = OverlayApplyService(db)
+    jobs = svc.build_jobs(scopes, force=force)   # build_jobs already drops disabled/unassigned scopes
+    _JOB.update(total=len(jobs), phase="running")
+
+    def _prog(p):
+        _JOB.update(p)
+        _emit_progress()
+        if on_progress:
+            on_progress(p)
+
+    res = run_apply(svc.applier(), jobs, on_progress=_prog)
+    restores = svc.build_restore_jobs(scopes)
+    if restores:
+        _JOB["total"] = len(jobs) + len(restores)
+        res["restored"] = _apply_restores(db, svc, restores, offset=len(jobs))
+    _JOB["phase"] = "done"
+    return {"ok": True, **res}
+
+
 def _run(db, scopes, force, remove, reset=False):
+    with poster_refresh_batch():
+        _run_batched(db, scopes, force, remove, reset)
+
+
+def _run_batched(db, scopes, force, remove, reset=False):
     try:
         svc = OverlayApplyService(db)
         if reset:

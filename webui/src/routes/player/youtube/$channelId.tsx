@@ -138,7 +138,9 @@ function ChannelPage() {
                 onPlay={newest.length ? () => playYoutube(newest) : undefined}
                 why="This channel has no videos yet."
               />
-              {videos.length ? <MarkChannelButton label={marks.label} onClick={markChannel} /> : null}
+              {videos.length ? (
+                <MarkChannelButton label={marks.label} onClick={markChannel} />
+              ) : null}
             </>
           }
         />
@@ -158,7 +160,9 @@ function ChannelPage() {
               <span>{videos.length.toLocaleString()} videos</span>
               {videos.length ? (
                 <span>
-                  {unwatched.length ? `${unwatched.length.toLocaleString()} unwatched` : 'All watched'}
+                  {unwatched.length
+                    ? `${unwatched.length.toLocaleString()} unwatched`
+                    : 'All watched'}
                 </span>
               ) : null}
               {downloaded.length ? (
@@ -195,7 +199,9 @@ function ChannelPage() {
                 }
                 why="Shuffle plays your downloaded videos, and none are downloaded yet."
               />
-              {videos.length ? <MarkChannelButton label={marks.label} onClick={markChannel} /> : null}
+              {videos.length ? (
+                <MarkChannelButton label={marks.label} onClick={markChannel} />
+              ) : null}
             </>
           }
         />

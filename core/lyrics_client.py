@@ -524,9 +524,26 @@ class LyricsClient:
                 logger.debug(f"Lyrics fetch incomplete for {artist_name} - {track_name}: {fetch.reason}")
                 return False, fetch.reason
 
-            # No lyrics found (definitive)
+            # No lyrics found (definitive): optional local Whisper fallback (#2427)
             if fetch.status != STATUS_FOUND:
-                logger.debug(f"No lyrics found for: {artist_name} - {track_name}")
+                logger.debug(f"No lyrics found on LRClib for: {artist_name} - {track_name}")
+                try:
+                    from core import whisper_lyrics
+                    from core.settings import config_manager
+                    if whisper_lyrics.is_enabled(config_manager):
+                        gen = whisper_lyrics.generate_lyrics_for_file(
+                            audio_file_path,
+                            config_manager=config_manager,
+                            embed=True,
+                            background=True,
+                        )
+                        if gen.get("success"):
+                            logger.info(
+                                f"Generated synced lyrics via Whisper for: {artist_name} - {track_name}"
+                            )
+                            return True, None
+                except Exception as w_exc:  # noqa: BLE001
+                    logger.debug(f"Whisper lyrics fallback skipped for {track_name}: {w_exc}")
                 return False, None
 
             lyrics_data = fetch.data
@@ -576,10 +593,10 @@ class LyricsClient:
 
             audio = MutagenFile(audio_file_path)
             if audio is None:
-                return
+                return False
 
             if audio.tags is None:
-                return  # Don't create tags just for lyrics
+                return False  # Don't create tags just for lyrics
 
             if isinstance(audio.tags, ID3):
                 audio.tags.delall('USLT')
@@ -594,10 +611,14 @@ class LyricsClient:
             elif isinstance(audio, MP4):
                 audio['\xa9lyr'] = [lyrics_text]
                 audio.save()
+            else:
+                return False
 
             logger.debug(f"Embedded lyrics in: {os.path.basename(audio_file_path)}")
+            return True
         except Exception as e:
             logger.warning(f"Could not embed lyrics in {os.path.basename(audio_file_path)}: {e}")
+            return False
 
 
 # Global instance for easy import

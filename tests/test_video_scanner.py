@@ -181,13 +181,13 @@ def test_deep_scan_shows_cleanup_phase_during_prune(db):
         [{"server_id": "m1", "title": "A"}, {"server_id": "m2", "title": "B"}], []), mode="deep")
     # Spy the phase at the exact moment prune is called on the next deep scan.
     seen = {}
-    real_prune = db.prune_missing
+    real_prune = db.prune_missing_report
 
-    def spy(table, server, ids):
+    def spy(table, server, ids, **kw):
         seen[table] = scanner.get_status().get("phase")
-        return real_prune(table, server, ids)
+        return real_prune(table, server, ids, **kw)
 
-    db.prune_missing = spy
+    db.prune_missing_report = spy
     scanner.scan_sync(lambda: FakeSource([{"server_id": "m1", "title": "A"}], []), mode="deep")
     assert seen.get("movies") == "cleaning up removed movies"
 

@@ -385,14 +385,35 @@ def test_m8_cjk_truncated_by_bytes_not_chars():
     out = sanitize_filename("日" * 200)
     assert len(out.encode("utf-8")) <= 200
     out.encode("utf-8").decode("utf-8")  # raises if a code point was split
-    assert out == "日" * 66  # 66 * 3 = 198 bytes; 67th would be 201
+    assert out.startswith("日" * 63) and out[-8:-6] == " ~"  # 63 * 3 = 189 + the 8 byte tag
 
 
-def test_m8_ascii_behavior_unchanged():
-    """M8: pure-ASCII truncation still yields exactly 200 chars."""
+def test_m8_ascii_cut_to_200_with_its_tag():
+    """M8: pure-ASCII truncation yields exactly 200 chars, the last 8 the tag."""
     from core.imports.paths import sanitize_filename
 
-    assert sanitize_filename("a" * 250) == "a" * 200
+    out = sanitize_filename("a" * 250)
+    assert len(out) == 200 and out.startswith("a" * 192) and out[192:194] == " ~"
+
+
+def test_two_long_names_that_start_the_same_never_collide():
+    from core.imports.paths import sanitize_filename
+
+    common = "Symphony No. 9 in D minor, Op. 125 " * 6
+    one, two = sanitize_filename(common + "I. Allegro"), sanitize_filename(common + "II. Molto vivace")
+    assert one != two
+    assert len(one.encode("utf-8")) <= 200 and len(two.encode("utf-8")) <= 200
+    # the same name always gets the same answer (a re-import finds its own file)
+    assert sanitize_filename(common + "I. Allegro") == one
+    # a name that fits is untouched
+    assert sanitize_filename("01 - Allegro") == "01 - Allegro"
+
+
+def test_a_cut_name_never_ends_in_a_space_or_dot_before_its_tag():
+    from core.imports.paths import sanitize_filename
+
+    out = sanitize_filename("a" * 191 + " . " + "b" * 50)
+    assert " ~" in out and not out.split(" ~")[0].endswith((" ", "."))
 
 
 def test_m8_mixed_multibyte_never_splits():
@@ -402,7 +423,8 @@ def test_m8_mixed_multibyte_never_splits():
 
     out = sanitize_filename("a" * 199 + "日")
     assert len(out.encode("utf-8")) <= 200
-    assert out == "a" * 199
+    out.encode("utf-8").decode("utf-8")
+    assert out.startswith("a" * 192)
 
 
 def test_m8_nonempty_fallback_preserved():

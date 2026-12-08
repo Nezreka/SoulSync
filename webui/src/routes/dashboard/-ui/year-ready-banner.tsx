@@ -44,12 +44,26 @@ export function YearReadyBanner() {
   return (
     <section className="year-ready" aria-label={`Your ${banner.year} is ready`}>
       <span className="year-ready-glow" aria-hidden="true" />
-      <div className="year-ready-text">
-        <span className="year-ready-kicker">Your Year in Listening</span>
-        <strong className="year-ready-title">Your {banner.year} is ready</strong>
-        <span className="year-ready-sub">
-          Your top artists, songs and days, with your songs playing along.
+      <span className="year-ready-glow-secondary" aria-hidden="true" />
+      <div className="year-ready-lead">
+        <span className="year-ready-emblem" aria-hidden="true">
+          <span className="year-ready-emblem-ring" />
+          <span className="year-ready-emblem-core" />
         </span>
+        <div className="year-ready-text">
+          <span className="year-ready-kicker">
+            <span className="year-ready-eq" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>
+            Your Year in Listening
+          </span>
+          <strong className="year-ready-title">Your {banner.year} is ready</strong>
+          <span className="year-ready-sub">
+            Your listening DNA, beat-synced highlight reel, sound clock and top songs playing along.
+          </span>
+        </div>
       </div>
       <div className="year-ready-actions">
         <button type="button" className="year-ready-open" onClick={open}>

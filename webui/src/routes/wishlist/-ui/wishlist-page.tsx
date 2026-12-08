@@ -46,6 +46,7 @@ import {
   useWishlistRun,
   type WishlistRunScope,
 } from '../-wishlist.run';
+import { onUseFileLinked } from '../../library/-ui/use-file-host';
 import { Route } from '../route';
 import { NebulaStage, NebulaZone } from './nebula-parts';
 import { VideoWishlist } from './video-wishlist';
@@ -264,6 +265,15 @@ function MusicWishlistPage() {
   const failingTotal = failingIds.length;
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: WISHLIST_QUERY_KEY });
+
+  // a file linked from a row's "use a file I have" takes the row off
+  useEffect(
+    () =>
+      onUseFileLinked(() => {
+        void queryClient.invalidateQueries({ queryKey: WISHLIST_QUERY_KEY });
+      }),
+    [queryClient],
+  );
 
   const { processing: liveProcessing, batchId: liveBatchId } = useLiveWishlist(() => {
     void refresh();

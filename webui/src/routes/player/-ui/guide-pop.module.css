@@ -6,12 +6,12 @@
   max-height: calc(100vh - 32px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   border-radius: var(--radius-sheet);
   background: var(--pl-panel-solid);
   box-shadow:
-    0 calc(var(--u) * 1.2) calc(var(--u) * 3.5) var(--black-a60),
-    0 0 0 1px var(--black-a40);
+    0 calc(var(--u) * 1.2) calc(var(--u) * 3.5) var(--shadow-a60),
+    0 0 0 1px var(--shadow-a40);
   animation: popIn var(--dur-fast) var(--pl-ease);
   transform-origin: top left;
 }
@@ -68,7 +68,7 @@
   overflow: hidden;
   border: 1px solid var(--pl-line);
   border-radius: var(--radius-lg);
-  background: var(--white-a03);
+  background: var(--elev-a03);
 }
 
 .strip[data-premiere='true'] {
@@ -82,7 +82,7 @@
   height: calc(var(--u) * 2.8);
   overflow: hidden;
   border-radius: var(--radius-md);
-  background: var(--white-a05);
+  background: var(--elev-a05);
 }
 
 .stripChannel {
@@ -144,7 +144,7 @@
   padding: calc(var(--u) * 0.1) calc(var(--u) * 0.45);
   border-radius: var(--radius-sm);
   background: rgba(var(--accent-rgb), 0.2);
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
   font-weight: 700;
 }
 
@@ -155,7 +155,7 @@
   bottom: 0;
   left: 0;
   height: 2px;
-  background: var(--white-a06);
+  background: var(--elev-a06);
 }
 
 .stripBar > span {

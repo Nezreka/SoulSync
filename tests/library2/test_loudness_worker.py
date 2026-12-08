@@ -128,31 +128,50 @@ def test_the_worker_is_paused_by_a_scan_like_the_others(legacy_db, monkeypatch):
     assert database_admin._background_workers()["loudness"] is worker
 
 
-# ── the measurement also goes into the file (analysis lives with the files) ──
+# ── the measurement also goes into the file, through Re-tag ──
 
 _LOUD = {"/m/01.flac": {"integrated_lufs": -10.0, "true_peak_db": -1.0},
          "/m/02.flac": {"integrated_lufs": -14.0, "true_peak_db": -3.0}}
 
 
-def _writes(monkeypatch):
-    """(writes, tag cache reads): what was written into which file, and which
-    files' tags were read back afterwards"""
+def _on_disk(monkeypatch, tmp_path, *, on=True):
+    """the two files exist where the library says, so Re-tag, the one writer
+    of a library file's tags, can reach them. ``on``: "Apply ReplayGain
+    tags". returns {local path: stored path}"""
+    local = {}
+    for stored in _LOUD:
+        path = tmp_path / stored.rsplit("/", 1)[1]
+        path.write_bytes(b"fake")
+        local[stored] = str(path)
+    monkeypatch.setattr("core.library2.paths.resolve_lib2_path",
+                        lambda raw, config_manager=None: local.get(raw))
+    monkeypatch.setattr("core.tag_writer.read_file_tags", lambda _p: {"error": None})
+    monkeypatch.setattr(W, "writes_on", lambda config_manager=None: on)
+    monkeypatch.setattr(L, "reference_lufs", lambda config_manager=None: -18.0)
+    return {v: k for k, v in local.items()}
+
+
+def _writes(monkeypatch, stored_of):
+    """(writes, tag cache reads), by stored path: what was written into which
+    file, and which files' tags were read back afterwards"""
     writes, reread = [], []
     monkeypatch.setattr("core.library2.tag_cache.read_and_persist_tag_cache",
-                        lambda conn, fid, path: reread.append((fid, path)) or True)
+                        lambda conn, fid, path: reread.append((fid, stored_of.get(path, path))) or True)
 
     def write(path, track_gain, track_peak_db, album_gain=None, album_peak_db=None):
-        writes.append((path, track_gain, track_peak_db, album_gain, album_peak_db))
+        writes.append((stored_of.get(path, path), track_gain, track_peak_db, album_gain, album_peak_db))
         return True
-    return writes, reread, write
+    monkeypatch.setattr("core.replaygain.write_replaygain_tags", write)
+    return writes, reread
 
 
-def test_with_replaygain_on_the_measurement_is_written_into_the_file(legacy_db, imported_conn, monkeypatch):
+def test_with_replaygain_on_the_measurement_is_written_into_the_file(legacy_db, imported_conn, monkeypatch,
+                                                                    tmp_path):
     album, files = _views(imported_conn)
     _no_tags(monkeypatch)
-    writes, reread, write = _writes(monkeypatch)
+    writes, reread = _writes(monkeypatch, _on_disk(monkeypatch, tmp_path))
     out = W.measure_album(legacy_db, album, measure=lambda p: _LOUD[p], resolve=lambda p: p,
-                          reference=-18.0, write_tags=True, write=write)
+                          reference=-18.0, write_tags=True)
     assert out["written"] == 2
     by_path = {w[0]: w for w in writes}
     assert by_path["/m/01.flac"][1:3] == (-8.0, -1.0) and by_path["/m/02.flac"][1:3] == (-4.0, -3.0)
@@ -164,12 +183,12 @@ def test_with_replaygain_on_the_measurement_is_written_into_the_file(legacy_db, 
     assert sorted(reread) == sorted((f[1], f[2]) for f in files)
 
 
-def test_with_replaygain_off_nothing_is_written(legacy_db, imported_conn, monkeypatch):
+def test_with_replaygain_off_nothing_is_written(legacy_db, imported_conn, monkeypatch, tmp_path):
     album, files = _views(imported_conn)
     _no_tags(monkeypatch)
-    writes, reread, write = _writes(monkeypatch)
+    writes, reread = _writes(monkeypatch, _on_disk(monkeypatch, tmp_path, on=False))
     out = W.measure_album(legacy_db, album, measure=lambda p: _LOUD[p], resolve=lambda p: p,
-                          reference=-18.0, write=write)
+                          reference=-18.0)
     assert out["measured"] == 2 and writes == [] and reread == [] and "written" not in out
     # the db still has it
     assert L.for_files(imported_conn, [files[0][1]], reference=-18.0)[files[0][1]]["track_gain"] == -8.0
@@ -187,32 +206,52 @@ def test_the_worker_follows_the_import_switch(legacy_db):
     assert W.LoudnessWorker(legacy_db, None)._write_tags() is False
 
 
-def test_a_hand_tagged_file_is_never_written(legacy_db, imported_conn, monkeypatch):
+def test_a_hand_tagged_file_is_never_written(legacy_db, imported_conn, monkeypatch, tmp_path):
     from database.music_database import MusicDatabase
     album, files = _views(imported_conn)
     _no_tags(monkeypatch)
-    writes, reread, write = _writes(monkeypatch)
+    writes, reread = _writes(monkeypatch, _on_disk(monkeypatch, tmp_path))
     monkeypatch.setattr(legacy_db, "manual_path_keys",
                         lambda: {MusicDatabase.manual_path_key("/m/01.flac")}, raising=False)
     # only the file itself: its album is checked separately below
     monkeypatch.setattr("core.library2.validation.album_is_hand_tagged", lambda conn, tid: False)
     out = W.measure_album(legacy_db, album, measure=lambda p: _LOUD[p], resolve=lambda p: p,
-                          reference=-18.0, write_tags=True, write=write)
+                          reference=-18.0, write_tags=True)
     assert [w[0] for w in writes] == ["/m/02.flac"] and out["written"] == 1
     # the db keeps the hand-tagged file's measurement all the same
     assert L.for_files(imported_conn, [files[0][1]], reference=-18.0)[files[0][1]]["track_gain"] == -8.0
 
 
-def test_an_album_with_a_hand_tagged_file_is_left_alone(legacy_db, imported_conn, monkeypatch):
+def test_an_album_with_a_hand_tagged_file_is_left_alone(legacy_db, imported_conn, monkeypatch, tmp_path):
     from database.music_database import MusicDatabase
     album, files = _views(imported_conn)
     _no_tags(monkeypatch)
-    writes, reread, write = _writes(monkeypatch)
+    writes, reread = _writes(monkeypatch, _on_disk(monkeypatch, tmp_path))
     imported_conn.execute("CREATE TABLE IF NOT EXISTS manual_metadata_files (path_key TEXT PRIMARY KEY)")
     imported_conn.execute("INSERT INTO manual_metadata_files(path_key) VALUES(?)",
                           (MusicDatabase.manual_path_key("/m/01.flac"),))
     imported_conn.commit()
     monkeypatch.setattr(legacy_db, "manual_path_keys", lambda: set(), raising=False)
     out = W.measure_album(legacy_db, album, measure=lambda p: _LOUD[p], resolve=lambda p: p,
-                          reference=-18.0, write_tags=True, write=write)
+                          reference=-18.0, write_tags=True)
     assert writes == [] and out["written"] == 0 and out["measured"] == 2
+
+
+def test_a_locked_album_is_measured_but_not_written(legacy_db, imported_conn, monkeypatch, tmp_path):
+    """#2046: a reviewed and locked album keeps its files as they are. the
+    worker wrote past the lock before it went through Re-tag"""
+    from core.library2 import locks
+    album, files = _views(imported_conn)
+    _no_tags(monkeypatch)
+    writes, _ = _writes(monkeypatch, _on_disk(monkeypatch, tmp_path))
+    locks.set_lock(imported_conn, "album", album, ["tags"])
+    imported_conn.commit()
+    locks.reset_for_tests()
+    try:
+        out = W.measure_album(legacy_db, album, measure=lambda p: _LOUD[p], resolve=lambda p: p,
+                              reference=-18.0, write_tags=True)
+    finally:
+        locks.reset_for_tests()
+    assert writes == [] and out["written"] == 0 and out["measured"] == 2
+    # measured all the same: unlocking it later writes from the db
+    assert L.for_files(imported_conn, [files[0][1]], reference=-18.0)[files[0][1]]["track_gain"] == -8.0

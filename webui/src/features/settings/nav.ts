@@ -74,7 +74,10 @@ export const TABS: TabDef[] = [
     sub: 'Where downloads come from, in what order, and what gets skipped',
     views: [
       { key: 'sources', label: 'Sources' },
-      { key: 'behaviour', label: 'Behaviour' },
+      { key: 'clients', label: 'Clients' },
+      { key: 'indexers', label: 'Indexers' },
+      { key: 'libraries', label: 'Library Downloads' },
+      { key: 'policies', label: 'Policies' },
       { key: 'filtering', label: 'Filtering', side: 'music' },
     ],
   },
@@ -103,7 +106,9 @@ export const TABS: TabDef[] = [
       { key: 'naming', label: 'Naming' },
       { key: 'tags', label: 'Tags and artwork' },
       { key: 'import', label: 'Import and files' },
-      { key: 'subtitles', label: 'Subtitles', side: 'video' },
+      // both sides: the music side's Whisper lyrics use the models managed
+      // here (#2442)
+      { key: 'subtitles', label: 'Subtitles' },
     ],
   },
   {
@@ -201,13 +206,19 @@ const ALIASES: Record<string, { tab: TabKey; view?: string }> = {
   'library-folders': { tab: 'library', view: 'folders' },
 };
 
+/** old pill keys inside a tab that moved (e.g. Downloads > Behaviour became Policies, #2415) */
+const VIEW_ALIASES: Record<string, string> = {
+  'downloads/behaviour': 'policies',
+};
+
 /** a tab key from anywhere (a button, an old caller, the address) as a place */
 export function resolveTab(key: unknown, view?: unknown): { tab: TabKey; view: string } {
   const name = typeof key === 'string' ? key : '';
   const alias = ALIASES[name];
   const def = TABS.find((tab) => tab.key === (alias?.tab ?? name)) ?? TABS[0];
+  const rawView = typeof view === 'string' ? (VIEW_ALIASES[`${def.key}/${view}`] ?? view) : '';
   // a pill named outright wins over the one an old key implies
-  const named = typeof view === 'string' && def.views.some((v) => v.key === view) ? view : null;
+  const named = rawView && def.views.some((v) => v.key === rawView) ? rawView : null;
   const want = named ?? alias?.view ?? '';
   return {
     tab: def.key,

@@ -18,10 +18,10 @@
   width: min(100%, calc(var(--u) * 26));
   max-height: min(86vh, calc(var(--u) * 44));
   overflow: hidden;
-  border: 1px solid var(--white-a12);
+  border: 1px solid var(--line-a12);
   border-radius: var(--radius-sheet);
   background: var(--pl-panel-solid);
-  box-shadow: 0 calc(var(--u) * 1.5) calc(var(--u) * 4) var(--black-a60);
+  box-shadow: 0 calc(var(--u) * 1.5) calc(var(--u) * 4) var(--shadow-a60);
   color: var(--pl-text);
   animation: sheetIn var(--dur-moderate) var(--pl-ease) both;
 }
@@ -67,13 +67,13 @@
   padding: 0;
   border: none;
   border-radius: var(--radius-circle);
-  background: var(--white-a06);
+  background: var(--elev-a06);
   color: var(--pl-text-2);
   cursor: pointer;
 }
 
 .close:hover {
-  background: var(--white-a12);
+  background: var(--elev-a12);
   color: var(--pl-text);
 }
 
@@ -96,7 +96,7 @@
   justify-content: flex-end;
   gap: calc(var(--u) * 0.6);
   padding: calc(var(--u) * 0.9) calc(var(--u) * 1.3);
-  border-top: 1px solid var(--white-a08);
+  border-top: 1px solid var(--line-a08);
 }
 
 .btn,
@@ -106,7 +106,7 @@
   padding: 0 calc(var(--u) * 1.2);
   border: none;
   border-radius: var(--radius-pill);
-  background: var(--white-a10);
+  background: var(--elev-a10);
   color: var(--pl-text);
   font: inherit;
   font-weight: 700;
@@ -115,7 +115,7 @@
 }
 
 .btn:hover {
-  background: var(--white-a16);
+  background: var(--elev-a16);
 }
 
 .btnPrimary {
@@ -124,7 +124,7 @@
 }
 
 .btnPrimary:hover {
-  background: var(--white-a85);
+  background: var(--elev-a85);
 }
 
 .btnDanger {
@@ -156,9 +156,9 @@
 .input {
   width: 100%;
   padding: calc(var(--u) * 0.65) calc(var(--u) * 0.8);
-  border: 1px solid var(--white-a15);
+  border: 1px solid var(--line-a15);
   border-radius: var(--radius-md);
-  background: var(--white-a05);
+  background: var(--elev-a05);
   color: var(--pl-text);
   font: inherit;
   font-size: calc(var(--u) * 0.95);

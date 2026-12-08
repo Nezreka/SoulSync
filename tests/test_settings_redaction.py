@@ -144,3 +144,30 @@ def test_sentinel_on_non_secret_path_writes_normally():
     cm = _cm({'ui_appearance': {'theme': 'dark'}})
     cm.set('ui_appearance.theme', S)
     assert cm.config_data['ui_appearance']['theme'] == S
+
+
+# ── the public api's GET /api/v1/settings had its own short list, so every
+# other encrypted secret (deezer arl, torrent/usenet passwords...) went out to
+# any api key. it now also hides everything the config keeps encrypted.
+
+def test_public_api_settings_hide_every_encrypted_secret():
+    from api.settings import _redact_sensitive
+    config = {}
+    for path in ConfigManager._SENSITIVE_PATHS:
+        node = config
+        parts = path.split('.')
+        for part in parts[:-1]:
+            node = node.setdefault(part, {})
+        node[parts[-1]] = 'REAL-' + path
+    out = repr(_redact_sensitive(config))
+    leaked = [p for p in ConfigManager._SENSITIVE_PATHS if 'REAL-' + p in out]
+    assert leaked == [], leaked
+
+
+def test_public_api_settings_keep_plain_values_and_the_old_list():
+    from api.settings import _redact_sensitive
+    out = _redact_sensitive({'deezer_download': {'arl': 'SECRET', 'quality': 'flac'},
+                             'plex': {'token': 'T', 'base_url': 'http://x'}})
+    assert out['deezer_download']['arl'] == '***REDACTED***'
+    assert out['deezer_download']['quality'] == 'flac'
+    assert out['plex']['token'] == '***REDACTED***' and out['plex']['base_url'] == 'http://x'

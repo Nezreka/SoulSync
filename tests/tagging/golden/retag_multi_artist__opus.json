@@ -1,0 +1,40 @@
+{
+  "album": [
+    "The Album: Deluxe"
+  ],
+  "albumartist": [
+    "Album Artist"
+  ],
+  "artist": [
+    "Track Artist feat. Guest"
+  ],
+  "artists": [
+    "Track Artist",
+    "Guest"
+  ],
+  "bpm": [
+    "124"
+  ],
+  "date": [
+    "2019-11-02"
+  ],
+  "discnumber": [
+    "1"
+  ],
+  "genre": [
+    "Electronic",
+    "House"
+  ],
+  "title": [
+    "Song Title (Remix) é"
+  ],
+  "totaltracks": [
+    "12"
+  ],
+  "tracknumber": [
+    "3"
+  ],
+  "tracktotal": [
+    "12"
+  ]
+}

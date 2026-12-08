@@ -35,6 +35,43 @@ SHOW_FIELDS = ("id", "title", "year", "network", "content_rating", "rating", "ge
                "library_id")
 
 
+# a rating the rows can rank by. tmdb's average on its own counts a title two
+# people gave 10 the same as one a hundred thousand did: the library's Top 10
+# was all 10.0s nobody had heard of (Dec 5: "The Girl in the Woods", 4.5 on
+# IMDb, 10 on tmdb). trakt's average is weighed by its votes toward a middle
+# score and averaged with IMDb's. IMDb alone goes halfway to the middle, and
+# tmdb alone, with nothing to say how many voted, counts for a quarter.
+PRIOR_VOTES = 250
+PRIOR_MEAN = 6.5
+
+
+def trusted_rating(tmdb: Any, imdb: Any = None, trakt: Any = None,
+                   trakt_votes: Any = None) -> Optional[float]:
+    """the rating a card shows and the rows rank by, or None"""
+    try:
+        has_imdb = bool(imdb) and float(imdb) > 0
+        if trakt and trakt_votes and float(trakt) > 0 and int(trakt_votes) > 0:
+            v = int(trakt_votes)
+            weighed = (v * float(trakt) + PRIOR_VOTES * PRIOR_MEAN) / (v + PRIOR_VOTES)
+            return round((weighed + float(imdb)) / 2 if has_imdb else weighed, 1)
+        if has_imdb:
+            # IMDb with no trakt votes beside it: an unreleased or barely seen
+            # title ("WAR (2026)" at 9.0) goes halfway to the middle
+            return round((float(imdb) + PRIOR_MEAN) / 2, 1)
+        if tmdb and float(tmdb) > 0:
+            return round((float(tmdb) + 3 * PRIOR_MEAN) / 4, 1)
+    except (TypeError, ValueError):
+        return None
+    return None
+
+
+def _vote_columns(conn, table: str) -> str:
+    """imdb_rating, trakt_rating, trakt_votes, or NULLs on a database older
+    than those columns"""
+    have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}  # noqa: S608 - fixed names
+    return ", ".join(c if c in have else "NULL" for c in ("imdb_rating", "trakt_rating", "trakt_votes"))
+
+
 def _genre_map(conn, table: str, key: str) -> Dict[int, List[int]]:
     out: Dict[int, List[int]] = {}
     for row in conn.execute(f"SELECT {key}, genre_id FROM {table}"):  # noqa: S608 - fixed names
@@ -61,16 +98,17 @@ def owned_movies(conn, library_of: LibraryOf = None) -> List[list]:
     # the title Settings picks to show (#2367); {} keeps the server's
     shown = display_titles.name_map(conn, "movie")
     out = []
-    for r in conn.execute("""
+    votes = _vote_columns(conn, "movies")
+    for r in conn.execute(f"""
             SELECT id, title, year, runtime_minutes, content_rating, rating, added_at,
                    poster_url IS NOT NULL, backdrop_url IS NOT NULL, studio, tmdb_id,
-                   tmdb_collection_id, tmdb_collection_name
-            FROM movies WHERE has_file = 1"""):
+                   tmdb_collection_id, tmdb_collection_name, {votes}
+            FROM movies WHERE has_file = 1"""):  # noqa: S608 - fixed column names
         file_seconds, file_added, file_path = files.get(r[0], (None, None, None))
         seconds = file_seconds or ((r[3] or 0) * 60) or None
         out.append([r[0], shown.get(r[10], r[1]) if shown else r[1], r[2],
                     int(seconds) if seconds else None, r[4],
-                    round(r[5], 1) if r[5] else None, genres.get(r[0], []),
+                    trusted_rating(r[5], r[13], r[14], r[15]), genres.get(r[0], []),
                     file_added or r[6], 1 if r[7] else 0, 1 if r[8] else 0, r[9], r[10],
                     # the franchise (0 means tmdb says none)
                     r[11] or None, r[12] if r[11] else None,
@@ -93,10 +131,11 @@ def owned_shows(conn, sample: int = EPISODE_SAMPLE, library_of: LibraryOf = None
     sample of those episodes as [episode_id, season, episode, seconds, title],
     in airing order."""
     shows: Dict[int, list] = {}
-    for r in conn.execute("""
+    votes = _vote_columns(conn, "shows")
+    for r in conn.execute(f"""
             SELECT id, title, year, network, content_rating, rating, added_at, runtime_minutes,
-                   poster_url IS NOT NULL, backdrop_url IS NOT NULL, tmdb_id
-            FROM shows"""):
+                   poster_url IS NOT NULL, backdrop_url IS NOT NULL, tmdb_id, {votes}
+            FROM shows"""):  # noqa: S608 - fixed column names
         shows[r[0]] = list(r)
     episodes: Dict[int, list] = {}
     for r in conn.execute("""
@@ -119,7 +158,7 @@ def owned_shows(conn, sample: int = EPISODE_SAMPLE, library_of: LibraryOf = None
         picked = [[e[1], e[2], e[3], ((e[4] or 0) * 60) or fallback or None, e[5] or ""]
                   for e in sample_evenly(eps, sample)]
         out.append([s[0], shown.get(s[10], s[1]) if shown else s[1], s[2], s[3], s[4],
-                    round(s[5], 1) if s[5] else None,
+                    trusted_rating(s[5], s[11], s[12], s[13]),
                     genres.get(show_id, []), s[6], 1 if s[8] else 0, 1 if s[9] else 0,
                     len(eps), picked, s[10],
                     library_of("show", paths.get(show_id)) if library_of else None])

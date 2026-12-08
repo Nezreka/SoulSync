@@ -128,6 +128,16 @@ export async function fetchSongsToPlay(search: LibrarySearch): Promise<LibrarySo
   return payload.songs ?? [];
 }
 
+/** PLAY_ALL_LIMIT songs drawn from the whole library at random (the server's
+ *  shuffle: random ids, so it reaches every song, not only the first ones). */
+export async function fetchLibraryShuffle(): Promise<LibrarySong[]> {
+  const payload = await readJson<LibrarySongsResponse>(
+    apiClient.get('library/v2/songs/shuffle', { searchParams: { count: PLAY_ALL_LIMIT } }),
+  );
+  if (payload.success === false) throw new Error(payload.error || 'Failed to load songs');
+  return payload.songs ?? [];
+}
+
 /** Every copy of one song, best file first (the "2 copies" comparison). */
 export async function fetchSongCopies(trackId: string | number): Promise<LibrarySong[]> {
   const payload = await readJson<{ success?: boolean; error?: string; copies?: LibrarySong[] }>(

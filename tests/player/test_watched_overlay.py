@@ -21,12 +21,14 @@ def _video(tmp_path):
     path = str(tmp_path / "video.db")
     conn = sqlite3.connect(path)
     conn.executescript("""
-        CREATE TABLE movies (id INTEGER PRIMARY KEY, play_count INTEGER);
-        CREATE TABLE episodes (id INTEGER PRIMARY KEY, play_count INTEGER);
+        CREATE TABLE movies (id INTEGER PRIMARY KEY, play_count INTEGER, view_offset_ms INTEGER,
+            last_viewed_at TEXT, runtime_minutes INTEGER);
+        CREATE TABLE episodes (id INTEGER PRIMARY KEY, play_count INTEGER, view_offset_ms INTEGER,
+            last_viewed_at TEXT, runtime_minutes INTEGER);
         CREATE TABLE video_watch_state (profile_id INTEGER, kind TEXT, item_id INTEGER,
             play_count INTEGER, last_viewed_at TEXT, view_offset_ms INTEGER);
-        INSERT INTO movies VALUES (1, 2), (2, 0), (3, NULL);
-        INSERT INTO episodes VALUES (10, 1), (11, 0), (12, 0);
+        INSERT INTO movies (id, play_count) VALUES (1, 2), (2, 0), (3, NULL);
+        INSERT INTO episodes (id, play_count) VALUES (10, 1), (11, 0), (12, 0);
         INSERT INTO video_watch_state VALUES (7, 'movie', 2, 1, NULL, 0), (7, 'episode', 11, 1, NULL, 0);
     """)
     conn.commit()

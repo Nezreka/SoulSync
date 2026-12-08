@@ -210,3 +210,16 @@ def test_acquisition_task_ref_parses_markers():
         "_acquisition_import_id": "aim1-x",
         "_acquisition_track_id": "not-a-number",
     }) is None
+
+
+def test_a_purge_with_nothing_expired_takes_no_write_lock(conn):
+    """every acquisition sweep purges; a DELETE that matches nothing still
+    began a write transaction and queued behind (and held up) other writers"""
+    _snapshot(conn)
+    conn.commit()
+    seen = []
+    conn.set_trace_callback(seen.append)
+    assert purge_expired_retry_state(conn, now=1.0) == 0
+    conn.set_trace_callback(None)
+    assert not conn.in_transaction
+    assert not [s for s in seen if s.lstrip().upper().startswith(("DELETE", "BEGIN"))], seen

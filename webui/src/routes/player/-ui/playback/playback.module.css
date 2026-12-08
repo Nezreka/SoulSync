@@ -22,13 +22,13 @@
 
 .ctl:hover,
 .ctl:focus-visible {
-  background: var(--white-a08);
+  background: var(--elev-a08);
   color: var(--pl-text);
 }
 
 .ctl[aria-pressed='true'],
 .ctl[data-active='true'] {
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
 }
 
 .ctl svg {
@@ -118,7 +118,7 @@
   height: calc(var(--u) * 0.24);
   overflow: hidden;
   border-radius: var(--radius-pill);
-  background: var(--white-a15);
+  background: var(--elev-a15);
   transform: translateY(-50%);
   transition: height var(--dur-fast) ease;
 }
@@ -142,11 +142,66 @@
 }
 
 .seekBuffered {
-  background: var(--white-a25);
+  background: var(--elev-a25);
 }
 
 .seekPlayed {
   background: var(--pl-text);
+  transition: opacity 0.25s ease;
+}
+
+/* the app's wavy timeline: while a video plays the watched part ripples,
+   one masked layer over the rail (a scrolling mask, no layout per frame).
+   pause, hover or a drag lays it flat so the exact spot reads */
+.seekWave {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  height: calc(var(--u) * 0.8);
+  background: var(--pl-text);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-50%) scaleY(0.3);
+  transition:
+    opacity 0.25s ease,
+    transform 0.25s ease;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 10' preserveAspectRatio='none'%3E%3Cpath d='M-10 5Q-5 9 0 5T10 5T20 5T30 5' fill='none' stroke='black' stroke-width='2.4'/%3E%3C/svg%3E")
+    0 50% / calc(var(--u) * 1.6) 100% repeat-x;
+  animation: seekWave 1.4s linear infinite;
+  animation-play-state: paused;
+}
+
+.seekWave[data-on='true'] {
+  opacity: 1;
+  transform: translateY(-50%) scaleY(1);
+  animation-play-state: running;
+}
+
+.seekTrack:has(.seekWave[data-on='true']) .seekPlayed {
+  opacity: 0;
+}
+
+.seekTrack:hover .seekWave,
+.seekTrack:focus-visible .seekWave {
+  opacity: 0;
+  transform: translateY(-50%) scaleY(0.3);
+}
+
+.seekTrack:hover:has(.seekWave) .seekPlayed,
+.seekTrack:focus-visible:has(.seekWave) .seekPlayed {
+  opacity: 1;
+}
+
+@keyframes seekWave {
+  to {
+    mask-position-x: calc(var(--u) * 1.6);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .seekWave {
+    animation: none;
+  }
 }
 
 .seekTrack:hover .seekPlayed,
@@ -225,11 +280,11 @@
     linear-gradient(
       to right,
       transparent calc(var(--full) - 1px),
-      var(--white-a50) calc(var(--full) - 1px),
-      var(--white-a50) calc(var(--full) + 1px),
+      var(--elev-a50) calc(var(--full) - 1px),
+      var(--elev-a50) calc(var(--full) + 1px),
       transparent calc(var(--full) + 1px)
     ),
-    linear-gradient(to right, var(--pl-text) 0 var(--fill), var(--white-a15) var(--fill) 100%);
+    linear-gradient(to right, var(--pl-text) 0 var(--fill), var(--elev-a15) var(--fill) 100%);
   appearance: none;
   cursor: pointer;
 }
@@ -299,7 +354,7 @@
   border: 1px solid var(--pl-line);
   border-radius: var(--radius-lg);
   background: var(--pl-panel-solid);
-  box-shadow: 0 calc(var(--u) * 0.8) calc(var(--u) * 2.4) var(--black-a60);
+  box-shadow: 0 calc(var(--u) * 0.8) calc(var(--u) * 2.4) var(--shadow-a60);
 }
 
 .menu[data-below='true'] {
@@ -354,17 +409,17 @@
 
 .menuCheck {
   flex: none;
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
   font-weight: 700;
 }
 
 .menuItem:hover,
 .menuItem:focus-visible {
-  background: var(--white-a08);
+  background: var(--elev-a08);
 }
 
 .menuItem[aria-checked='true'] {
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
   font-weight: 700;
 }
 
@@ -405,7 +460,7 @@
   overflow: hidden;
   border: none;
   border-radius: var(--radius-md);
-  background: var(--white-a06);
+  background: var(--elev-a06);
   cursor: default;
 }
 
@@ -525,7 +580,7 @@ a.nowTitle:hover {
   border: 1px solid var(--pl-line);
   border-radius: var(--radius-sheet);
   background: var(--pl-panel-solid);
-  box-shadow: 0 calc(var(--u) * 1) calc(var(--u) * 3) var(--black-a60);
+  box-shadow: 0 calc(var(--u) * 1) calc(var(--u) * 3) var(--shadow-a60);
 }
 
 .queueHead {
@@ -566,7 +621,7 @@ a.nowTitle:hover {
 }
 
 .queueRow:hover {
-  background: var(--white-a04);
+  background: var(--elev-a04);
 }
 
 .queueRow img,
@@ -575,12 +630,12 @@ a.nowTitle:hover {
   height: calc(var(--u) * 2.4);
   flex: none;
   border-radius: var(--radius-sm);
-  background: var(--white-a06);
+  background: var(--elev-a06);
   object-fit: cover;
 }
 
 .queueRow[data-now='true'] .queueName {
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
 }
 
 .queuePlay {
@@ -652,7 +707,7 @@ a.nowTitle:hover {
 }
 
 .queueTools button:hover:not(:disabled) {
-  background: var(--white-a08);
+  background: var(--elev-a08);
 }
 
 .queueTools button:disabled {
@@ -793,7 +848,7 @@ a.nowTitle:hover {
   left: 50%;
   width: calc(var(--u) * 3.5);
   height: calc(var(--u) * 3.5);
-  border: 3px solid var(--white-a20);
+  border: 3px solid var(--line-a20);
   border-top-color: var(--pl-text);
   border-radius: var(--radius-circle);
   transform: translate(-50%, -50%);
@@ -872,7 +927,7 @@ a.nowTitle:hover {
   gap: calc(var(--u) * 0.7);
   min-height: calc(var(--u) * 2.6);
   padding: calc(var(--u) * 0.6) calc(var(--u) * 1.4);
-  border: 1px solid var(--white-a40);
+  border: 1px solid var(--line-a40);
   border-radius: var(--radius-pill);
   background: var(--black-a70);
   color: var(--pl-text);
@@ -901,7 +956,7 @@ a.nowTitle:hover {
 .skipFill {
   position: absolute;
   inset: 0;
-  background: var(--white-a20);
+  background: var(--elev-a20);
   transform: scaleX(var(--skip-fill, 0));
   transform-origin: left center;
   transition: transform 0.25s linear;
@@ -923,7 +978,7 @@ a.nowTitle:hover {
   min-width: calc(var(--u) * 1.4);
   height: calc(var(--u) * 1.4);
   border-radius: var(--radius-circle);
-  background: var(--white-a15);
+  background: var(--elev-a15);
   font-size: calc(var(--u) * 0.8);
   font-variant-numeric: tabular-nums;
 }
@@ -942,12 +997,12 @@ a.nowTitle:hover {
 .skipGhost:hover,
 .skipGhost:focus-visible {
   color: var(--pl-text);
-  background: var(--white-a10);
+  background: var(--elev-a10);
 }
 
 .skipHint {
   padding: calc(var(--u) * 0.35) calc(var(--u) * 0.9);
-  border: 1px solid var(--white-a15);
+  border: 1px solid var(--line-a15);
   border-radius: var(--radius-pill);
   background: var(--black-a60);
   color: var(--pl-text-2);
@@ -966,7 +1021,7 @@ a.nowTitle:hover {
   align-items: center;
   gap: calc(var(--u) * 0.8);
   padding: calc(var(--u) * 0.45) calc(var(--u) * 0.5) calc(var(--u) * 0.45) calc(var(--u) * 1.1);
-  border: 1px solid var(--white-a15);
+  border: 1px solid var(--line-a15);
   border-radius: var(--radius-pill);
   background: var(--black-a80);
   color: var(--pl-text-2);
@@ -997,7 +1052,7 @@ a.nowTitle:hover {
   align-items: center;
   gap: calc(var(--u) * 0.8);
   padding: calc(var(--u) * 0.45) calc(var(--u) * 0.5) calc(var(--u) * 0.45) calc(var(--u) * 1.1);
-  border: 1px solid var(--white-a15);
+  border: 1px solid var(--line-a15);
   border-radius: var(--radius-pill);
   background: var(--black-a80);
   color: var(--pl-text-2);
@@ -1026,9 +1081,9 @@ a.nowTitle:hover {
   gap: calc(var(--u) * 0.7);
   height: calc(var(--u) * 3);
   padding: 0 calc(var(--u) * 1.2);
-  border: 1px solid var(--white-a12);
+  border: 1px solid var(--line-a12);
   border-radius: var(--radius-pill);
-  background: var(--white-a06);
+  background: var(--elev-a06);
   color: var(--pl-text);
   font: inherit;
   font-weight: 700;
@@ -1052,12 +1107,12 @@ a.nowTitle:hover {
 
 .askChoice:hover,
 .askChoice:focus-visible {
-  background: var(--white-a16);
+  background: var(--elev-a16);
 }
 
 .askChoice[data-primary='true']:hover,
 .askChoice[data-primary='true']:focus-visible {
-  background: var(--white-a85);
+  background: var(--elev-a85);
 }
 
 /* skip markers on the seek bar: quiet accent bands */
@@ -1117,7 +1172,7 @@ a.nowTitle:hover {
   gap: calc(var(--u) * 0.9);
   width: min(90vw, calc(var(--u) * 28));
   padding: calc(var(--u) * 0.7);
-  border: 1px solid var(--white-a15);
+  border: 1px solid var(--line-a15);
   border-radius: var(--radius-lg);
   background: var(--black-a80);
   backdrop-filter: blur(12px);
@@ -1196,7 +1251,7 @@ a.nowTitle:hover {
   aspect-ratio: 16 / 9;
   border-radius: var(--radius-lg);
   background: var(--black-a90);
-  box-shadow: 0 calc(var(--u) * 0.8) calc(var(--u) * 2.4) var(--black-a70);
+  box-shadow: 0 calc(var(--u) * 0.8) calc(var(--u) * 2.4) var(--shadow-a70);
   animation: fullIn var(--dur-moderate) var(--pl-ease) both;
 }
 
@@ -1215,7 +1270,7 @@ a.nowTitle:hover {
 
 .miniOpen:hover,
 .miniOpen:focus-visible {
-  background: var(--black-a40);
+  background: var(--well-a40);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1253,7 +1308,7 @@ a.nowTitle:hover {
 .convertBadge {
   flex: none;
   padding: calc(var(--u) * 0.2) calc(var(--u) * 0.6);
-  border: 1px solid var(--white-a25);
+  border: 1px solid var(--line-a25);
   border-radius: var(--radius-pill);
   color: var(--pl-text-2);
   font-size: calc(var(--u) * 0.75);
@@ -1306,8 +1361,8 @@ a.nowTitle:hover {
   color: var(--pl-text);
   white-space: pre-line;
   text-shadow:
-    0 0 3px var(--black-a90),
-    0 1px 2px var(--black-a90);
+    0 0 3px var(--tshadow-a90),
+    0 1px 2px var(--tshadow-a90);
 }
 
 .subs[data-box='true'] .subLine {
@@ -1326,7 +1381,7 @@ a.nowTitle:hover {
   max-height: calc(100% - var(--u) * 16);
   overflow-y: auto;
   padding: calc(var(--u) * 0.8) calc(var(--u) * 1);
-  border: 1px solid var(--white-a15);
+  border: 1px solid var(--line-a15);
   border-radius: var(--radius-lg);
   background: var(--black-a80);
   backdrop-filter: blur(10px);
@@ -1415,7 +1470,7 @@ a.nowTitle:hover {
   position: relative;
   overflow: hidden;
   aspect-ratio: 16 / 9;
-  border: 1px solid var(--white-a15);
+  border: 1px solid var(--line-a15);
   border-radius: var(--radius-md);
   background: var(--black-a60);
   transition: border-color var(--dur-fast) ease;
@@ -1479,7 +1534,7 @@ a.nowTitle:hover {
 .btnGhost {
   height: calc(var(--u) * 2.6);
   padding: 0 calc(var(--u) * 1.3);
-  border: 1px solid var(--white-a50);
+  border: 1px solid var(--line-a50);
   border-radius: var(--radius-pill);
   background: none;
   color: var(--pl-text);
@@ -1501,7 +1556,7 @@ a.nowTitle:hover {
   flex-direction: column;
   width: min(calc(100% - var(--u) * 2), calc(var(--u) * 30));
   padding: calc(var(--u) * 1) calc(var(--u) * 1) 0;
-  border: 1px solid var(--white-a15);
+  border: 1px solid var(--line-a15);
   border-radius: var(--radius-lg);
   background: var(--black-a90);
   backdrop-filter: blur(12px);
@@ -1536,7 +1591,7 @@ a.nowTitle:hover {
   flex: none;
   height: calc(var(--u) * 2);
   padding: 0 calc(var(--u) * 0.8);
-  border: 1px solid var(--white-a15);
+  border: 1px solid var(--line-a15);
   border-radius: var(--radius-pill);
   background: none;
   color: var(--pl-text-2);
@@ -1583,12 +1638,12 @@ a.nowTitle:hover {
 
 .episode:hover:not(:disabled),
 .episode:focus-visible {
-  background: var(--white-a08);
+  background: var(--elev-a08);
 }
 
 .episode[aria-current='true'] {
-  border-color: var(--white-a20);
-  background: var(--white-a06);
+  border-color: var(--line-a20);
+  background: var(--elev-a06);
 }
 
 .episode:disabled {
@@ -1603,7 +1658,7 @@ a.nowTitle:hover {
   overflow: hidden;
   aspect-ratio: 16 / 9;
   border-radius: var(--radius-sm);
-  background: var(--white-a06);
+  background: var(--elev-a06);
 }
 
 .episodeArt img {
@@ -1662,7 +1717,7 @@ a.nowTitle:hover {
 }
 
 .episodeSeen {
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
 }
 
 .episodeOverview {
@@ -1688,7 +1743,7 @@ a.nowTitle:hover {
   flex-direction: column;
   gap: calc(var(--u) * 0.5);
   padding: calc(var(--u) * 0.8) 0 calc(var(--u) * 0.6);
-  border: 1px solid var(--white-a15);
+  border: 1px solid var(--line-a15);
   border-radius: var(--radius-lg);
   background: var(--black-a85);
   backdrop-filter: blur(16px);
@@ -1753,7 +1808,7 @@ a.nowTitle:hover {
 
 .chapterCard:hover,
 .chapterCard:focus-visible {
-  background: var(--white-a10);
+  background: var(--elev-a10);
   outline: none;
 }
 
@@ -1766,8 +1821,8 @@ a.nowTitle:hover {
 }
 
 .chapterCard[aria-current='true'] {
-  border-color: var(--white-a20);
-  background: var(--white-a06);
+  border-color: var(--line-a20);
+  background: var(--elev-a06);
 }
 
 .chapterArt {
@@ -1776,7 +1831,7 @@ a.nowTitle:hover {
   overflow: hidden;
   aspect-ratio: 16 / 9;
   border-radius: var(--radius-sm);
-  background: linear-gradient(135deg, var(--white-a10), var(--white-a04));
+  background: linear-gradient(135deg, var(--elev-a10), var(--elev-a04));
 }
 
 .chapterImg {
@@ -1797,7 +1852,7 @@ a.nowTitle:hover {
   width: 100%;
   height: 100%;
   place-items: center;
-  color: var(--white-a40);
+  color: var(--fg-a40);
   font-size: calc(var(--u) * 1.8);
   font-weight: 800;
   font-variant-numeric: tabular-nums;
@@ -1854,7 +1909,7 @@ a.nowTitle:hover {
 }
 
 .chapterNow {
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
   font-weight: 700;
 }
 
@@ -1866,7 +1921,7 @@ a.nowTitle:hover {
   overflow: hidden;
   aspect-ratio: 16 / 9;
   border-radius: var(--radius-sm);
-  background: var(--white-a06);
+  background: var(--elev-a06);
 }
 
 .seekHintArt img {
@@ -1907,7 +1962,7 @@ a.nowTitle:hover {
 /* over a playing picture: a dark card, so the titles read on anything */
 .upNextWrap .others {
   padding: calc(var(--u) * 0.7);
-  border: 1px solid var(--white-a15);
+  border: 1px solid var(--line-a15);
   border-radius: var(--radius-lg);
   background: var(--black-a80);
   backdrop-filter: blur(12px);
@@ -1918,7 +1973,7 @@ a.nowTitle:hover {
 
 .menuGroup {
   padding: calc(var(--u) * 0.6) calc(var(--u) * 0.75) calc(var(--u) * 0.2);
-  border-top: 1px solid var(--white-a08);
+  border-top: 1px solid var(--line-a08);
   color: var(--pl-text-3);
   font-size: calc(var(--u) * 0.66);
   font-weight: 800;
@@ -1945,9 +2000,9 @@ a.nowTitle:hover {
 .finderLang select {
   height: calc(var(--u) * 2.2);
   padding: 0 calc(var(--u) * 0.6);
-  border: 1px solid var(--white-a20);
+  border: 1px solid var(--line-a20);
   border-radius: var(--radius-md);
-  background: var(--white-a06);
+  background: var(--elev-a06);
   color: var(--pl-text);
   font: inherit;
 }
@@ -1975,7 +2030,7 @@ a.nowTitle:hover {
 
 .finderRow:hover:not(:disabled),
 .finderRow:focus-visible {
-  background: var(--white-a08);
+  background: var(--elev-a08);
 }
 
 .finderRow:disabled {
@@ -1997,16 +2052,16 @@ a.nowTitle:hover {
   gap: calc(var(--u) * 0.8);
   margin-top: calc(var(--u) * 0.6);
   padding: calc(var(--u) * 0.6);
-  border-top: 1px solid var(--white-a08);
+  border-top: 1px solid var(--line-a08);
 }
 
 .finderAiBtn {
   flex: none;
   margin-left: auto;
   padding: calc(var(--u) * 0.35) calc(var(--u) * 0.9);
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-md);
-  background: var(--white-a08);
+  background: var(--elev-a08);
   color: var(--pl-text);
   font: inherit;
   font-size: calc(var(--u) * 0.85);
@@ -2031,7 +2086,7 @@ a.nowTitle:hover {
 }
 
 .songActions [data-on='true'] {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .songActions button:disabled {
@@ -2065,7 +2120,7 @@ a.nowTitle:hover {
   min-width: min(90vw, calc(var(--u) * 22));
   max-width: 90vw;
   padding: calc(var(--u) * 0.8) calc(var(--u) * 1.3) calc(var(--u) * 0.8) calc(var(--u) * 0.9);
-  border: 1px solid var(--white-a15);
+  border: 1px solid var(--line-a15);
   border-radius: var(--radius-lg);
   background: var(--black-a80);
   backdrop-filter: blur(14px);
@@ -2135,7 +2190,7 @@ a.nowTitle:hover {
   padding: 0;
   border: none;
   border-radius: var(--radius-pill);
-  background: var(--white-a10);
+  background: var(--elev-a10);
   color: var(--pl-text);
   font: inherit;
   font-size: calc(var(--u) * 0.85);
@@ -2146,7 +2201,7 @@ a.nowTitle:hover {
 }
 
 .minimize:hover {
-  background: var(--white-a20);
+  background: var(--elev-a20);
 }
 
 .minimize svg {
@@ -2238,7 +2293,7 @@ a.nowTitle:hover {
 
 .heatLine {
   fill: none;
-  stroke: var(--accent-light);
+  stroke: var(--accent-light-ink);
   stroke-opacity: 0.85;
   stroke-width: 1.4;
 }
@@ -2281,15 +2336,15 @@ a.nowTitle:hover {
   border: 1px solid var(--pl-line);
   border-radius: var(--radius-lg);
   background: var(--pl-panel-solid);
-  box-shadow: 0 calc(var(--u) * 0.8) calc(var(--u) * 2.4) var(--black-a60);
+  box-shadow: 0 calc(var(--u) * 0.8) calc(var(--u) * 2.4) var(--shadow-a60);
 }
 
 .markInput {
   width: 100%;
   padding: calc(var(--u) * 0.55) calc(var(--u) * 0.7);
-  border: 1px solid var(--white-a15);
+  border: 1px solid var(--line-a15);
   border-radius: var(--radius-md);
-  background: var(--white-a05);
+  background: var(--elev-a05);
   color: var(--pl-text);
   font: inherit;
 }
@@ -2390,10 +2445,10 @@ a.nowTitle:hover {
   gap: calc(var(--u) * 0.8);
   max-width: min(92vw, calc(var(--u) * 30));
   padding: calc(var(--u) * 0.9) calc(var(--u) * 1);
-  border: 1px solid var(--white-a15);
+  border: 1px solid var(--line-a15);
   border-radius: var(--radius-lg);
   background: var(--pl-panel-solid);
-  box-shadow: 0 calc(var(--u) * 0.8) calc(var(--u) * 2.4) var(--black-a60);
+  box-shadow: 0 calc(var(--u) * 0.8) calc(var(--u) * 2.4) var(--shadow-a60);
   color: var(--pl-text);
   animation: bannerIn var(--dur-moderate) var(--pl-ease) both;
 }
@@ -2423,6 +2478,6 @@ a.nowTitle:hover {
 }
 
 .reminderClose {
-  background: var(--white-a10);
+  background: var(--elev-a10);
   color: var(--pl-text);
 }

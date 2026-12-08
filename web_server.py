@@ -173,7 +173,20 @@ from core.wishlist.state import (
 )
 from core.imports.album_naming import resolve_album_group as _resolve_album_group
 from core.imports.paths import artist_letter as _shared_artist_letter
-from core.imports.collab_artist import collab_primary, library_has_artist, library_has_identified_artist
+from core.imports.paths import (
+    apply_artist_facts,
+    apply_content_rating,
+    colon_replacement_mode,
+    illegal_character_replacement_mode,
+    lidarr_clean_value,
+    replace_lidarr_characters,
+    substitute_lookalikes,
+    title_the,
+    unicode_substitution_enabled,
+)
+from core.text.colons import replace_colons
+from core.imports.collab_artist import collab_primary
+from core.library2.artist_lookup import credit_knowledge
 from core.imports.album import build_album_import_match_payload
 from core.imports.filename import extract_track_number_from_filename, parse_filename_metadata
 from core.imports.staging import (
@@ -539,6 +552,22 @@ def _request_is_firefox() -> bool:
         return False
 
 
+def _accent_on_light_rgb(hue, saturation, lightness):
+    """Darken the accent at the same hue until it hits WCAG AA 4.5:1 on white."""
+    def _lin(c):
+        v = c / 255.0
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+
+    l_step = min(lightness, 0.6)
+    while l_step > 0.05:
+        rgb = _hsl_to_rgb(hue, saturation, l_step)
+        lum = 0.2126 * _lin(rgb[0]) + 0.7152 * _lin(rgb[1]) + 0.0722 * _lin(rgb[2])
+        if 1.05 / (lum + 0.05) >= 4.5:
+            return rgb
+        l_step -= 0.01
+    return (17, 20, 27)
+
+
 def _initial_appearance_context():
     preset = config_manager.get('ui_appearance.accent_preset', '#1db954')
     custom = config_manager.get('ui_appearance.accent_color', '#1db954')
@@ -558,11 +587,13 @@ def _initial_appearance_context():
     hue, saturation, lightness = _rgb_to_hsl(r, g, b)
     light = _hsl_to_rgb(hue, saturation, min(lightness + 0.16, 0.95))
     neon = _hsl_to_rgb(hue, min(saturation + 0.1, 1.0), min(lightness + 0.30, 0.95))
+    on_light = _accent_on_light_rgb(hue, saturation, lightness)
     return {
         'initial_accent_color': accent,
         'initial_accent_rgb': f'{r}, {g}, {b}',
         'initial_accent_light_rgb': f'{light[0]}, {light[1]}, {light[2]}',
         'initial_accent_neon_rgb': f'{neon[0]}, {neon[1]}, {neon[2]}',
+        'initial_accent_on_light_rgb': f'{on_light[0]}, {on_light[1]}, {on_light[2]}',
         'initial_particles_enabled': particles_enabled,
         'initial_worker_orbs_enabled': worker_orbs_enabled,
         'initial_reduce_effects': reduce_effects,
@@ -658,8 +689,10 @@ def _inject_boot_profile():
     first frame (#2156). g.profile_id is None when signed out, locked or
     nobody's picked yet, and the page then waits for init.js."""
     from core.security.session_profile import boot_profile
+    from core.permissions import can as _can
     return {'boot_profile': boot_profile(getattr(g, 'profile_id', None),
-                                         lambda pid: get_database().get_profile(pid))}
+                                         lambda pid: get_database().get_profile(pid),
+                                         can=lambda perm: _can(None, perm))}
 
 # --- Flask Session Setup (for multi-profile support) ---
 import secrets as _secrets
@@ -769,6 +802,13 @@ try:
     _get_marker_job().start()
 except Exception:   # noqa: BLE001 - no markers is still a working server
     logger.exception("the skip marker job didn't start")
+# video preview thumbnails (the pictures above the seek bar), library by
+# library, stepping aside for streams (core/video/preview_thumbs_job.py)
+try:
+    from core.video.preview_thumbs_job import get_job as _get_thumbs_job
+    _get_thumbs_job().start()
+except Exception:   # noqa: BLE001 - no previews is still a working server
+    logger.exception("the preview thumbnail job didn't start")
 # ai subtitles: live 'video:subtitles:ai' job progress (player, title page, settings)
 from core.video.subtitles.ai.queue import set_emitter as _set_ai_subs_emit
 _set_ai_subs_emit(socketio.emit)
@@ -1323,7 +1363,8 @@ def _set_profile_context():
     _profile_count = 2
     if _session_pid is None:
         try:
-            _profile_count = len(get_database().get_all_profiles())
+            from core.security.session_profile import counted_profiles
+            _profile_count = counted_profiles(get_database().get_all_profiles())
         except Exception as e:
             logger.debug("profile count for session resolve: %s", e)
     pid = resolve_session_profile(session_pid=_session_pid,
@@ -3508,6 +3549,20 @@ def _shutdown_runtime_components():
 
     cleanup_monitor()
 
+    # background ffmpeg runs (song analysis, previews, intros, loudness) end
+    # first: a paused one would be left frozen, holding its file open
+    try:
+        from core.background_work.governor import shutdown as _governor_shutdown
+        _governor_shutdown()
+    except Exception as e:
+        logger.error(f"Error stopping background work: {e}")
+    # and the song analysis process: never left behind
+    try:
+        from core.analysis import isolated as _song_analysis
+        _song_analysis.shutdown()
+    except Exception as e:
+        logger.error(f"Error stopping song analysis: {e}")
+
     _stop_component(web_scan_manager, "web scan manager")
     _stop_component(automation_engine, "automation engine")
     try:
@@ -5527,6 +5582,10 @@ def test_connection_endpoint():
         service = active_server # use the actual server name for the test
 
     success, message = run_service_test(service, test_config)
+    if not success:
+        # the reason only reached the browser, so a failed test left nothing
+        # in the log to go on (#2453)
+        logger.warning(f"Connection test for {service} failed: {message}")
 
     # Update status cache immediately when test succeeds to reflect current state
     import time
@@ -5764,6 +5823,10 @@ def test_dashboard_connection_endpoint():
         service = active_server # use the actual server name for the test
 
     success, message = run_service_test(service, test_config)
+    if not success:
+        # the reason only reached the browser, so a failed test left nothing
+        # in the log to go on (#2453)
+        logger.warning(f"Connection test for {service} failed: {message}")
 
     # Update status cache immediately when test succeeds to reflect current state
     import time
@@ -7417,11 +7480,13 @@ def enhanced_search_library_check():
     """
     try:
         data = request.get_json() or {}
+        # an admin or admin key may ask for another profile's wishlist (#2430)
+        from api.helpers import named_profile_id
         result = _search_library_check.check_library_presence(
             database=get_database(),
             plex_client=media_server_engine.client('plex') if media_server_engine else None,
             config_manager=config_manager,
-            profile_id=get_current_profile_id(),
+            profile_id=named_profile_id(request, data) or get_current_profile_id(),
             albums=data.get('albums', []),
             tracks=data.get('tracks', []),
         )
@@ -12284,9 +12349,17 @@ def redownload_search_sources(track_id):
         # album bundle off the batch); this one reads it off the library row,
         # because the UI sends only metadata and this path deletes the file it
         # replaces. An explicit choice from the caller still wins.
+        from core.library.redownload import resolve_track_id as _resolve_redownload_track_id
         from core.quality.selection import profile_id_for_library_track
+        from contextlib import closing as _closing
+        resolved_track_id = track_id
+        try:
+            with _closing(get_database()._get_connection()) as _rc:
+                resolved_track_id = _resolve_redownload_track_id(_rc, track_id)
+        except Exception as _resolve_err:  # noqa: BLE001 - unknown track falls back to global default profile
+            logger.debug("redownload: track %s not resolved, default profile: %s", track_id, _resolve_err)
         quality_profile_id = profile_id_for_library_track(
-            get_database(), track_id,
+            get_database(), resolved_track_id,
             explicit=parse_strict_int(data.get('quality_profile_id')),
         )
 
@@ -12685,20 +12758,32 @@ _AUDIO_MIME_TYPES = {
 }
 
 
-def _proxy_stream_url_with_range(stream_url):
-    """Proxy a media-server stream URL to the browser, forwarding the Range
-    header so HTML5 seeking works (#809 — Navidrome/Subsonic playback without a
-    disk mount). Streams the upstream response body through without buffering
-    the whole file."""
+def _proxy_stream_url_with_range(stream_url, extra_headers=None, on_error=None):
+    """Proxy a stream URL to the client, forwarding Range and optional upstream
+    headers (needed for YouTube audio CDNs and bridged media servers) without
+    buffering the whole file."""
     upstream_headers = {}
+    if isinstance(extra_headers, dict):
+        for k, v in extra_headers.items():
+            if k and v:
+                upstream_headers[str(k)] = str(v)
     range_header = request.headers.get('Range')
     if range_header:
         upstream_headers['Range'] = range_header
     try:
-        upstream = requests.get(stream_url, headers=upstream_headers, stream=True, timeout=30)
+        upstream = requests.get(stream_url, headers=upstream_headers, stream=True, timeout=(10, 30))
     except Exception as e:
         logger.error(f"Stream proxy upstream error: {e}")
-        return jsonify({"error": "Upstream stream failed"}), 502
+        resp = jsonify({"error": "Upstream stream failed"})
+        resp.status_code = 502
+        return resp
+
+    if upstream.status_code >= 400:
+        code = upstream.status_code
+        upstream.close()
+        resp = jsonify({"error": f"Upstream returned {code}"})
+        resp.status_code = 502
+        return resp
 
     # Pass through the bytes + the headers a media player needs for seeking.
     passthrough = {}
@@ -12707,18 +12792,42 @@ def _proxy_stream_url_with_range(stream_url):
             passthrough[h] = upstream.headers[h]
     passthrough.setdefault('Accept-Ranges', 'bytes')
 
+    if request.method == 'HEAD':
+        upstream.close()
+        return Response(b'', status=upstream.status_code, headers=passthrough)
+
+    raw_len = str(passthrough.get('Content-Length') or '').strip()
+    expected_len = int(raw_len) if raw_len.isdigit() and int(raw_len) > 0 else 0
+
     def _gen():
+        sent = 0
+        failed = False
+        finished = False
         try:
             for chunk in upstream.iter_content(chunk_size=64 * 1024):
                 if chunk:
+                    sent += len(chunk)
                     yield chunk
+            finished = True
+        except Exception as e:
+            failed = True
+            logger.warning("Stream proxy interrupted after %d bytes: %s", sent, e)
+            raise
         finally:
             upstream.close()
+            if not failed and finished and expected_len and sent < expected_len:
+                failed = True
+                logger.warning("Stream proxy ended early (%d/%d bytes)", sent, expected_len)
+            if failed and callable(on_error):
+                try:
+                    on_error()
+                except Exception:
+                    logger.debug("Stream proxy on_error callback failed", exc_info=True)
 
     return Response(_gen(), status=upstream.status_code, headers=passthrough)
 
 
-def _serve_audio_file_with_range(file_path, mimetype_override=None):
+def _serve_audio_file_with_range(file_path, mimetype_override=None, for_browser=False):
     """Serve an on-disk audio file with HTTP range support (HTML5 seeking).
 
     Shared by /stream/audio (current track) and /stream/library-audio (the
@@ -12731,6 +12840,18 @@ def _serve_audio_file_with_range(file_path, mimetype_override=None):
     """
     if not os.path.exists(file_path):
         return jsonify({"error": "Audio file not found"}), 404
+
+    if for_browser and not mimetype_override:
+        # a song a browser can't play (alac, aiff, wma...) goes out as its
+        # converted copy (core/player/song_convert.py), made once and kept.
+        # music apps (subsonic) never ask for this: they get the file
+        from core.player import song_convert as _song_convert
+        try:
+            file_path, converted_mime = _song_convert.for_browser(file_path)
+        except _song_convert.Failed as e:
+            return jsonify({"error": str(e)}), 503
+        if converted_mime:
+            mimetype_override = converted_mime
 
     file_ext = os.path.splitext(file_path)[1].lower()
     mimetype = mimetype_override or _AUDIO_MIME_TYPES.get(file_ext, 'audio/mpeg')
@@ -12822,7 +12943,7 @@ def stream_audio():
         if file_path != _LAST_SERVED_AUDIO.get('path'):
             _LAST_SERVED_AUDIO['path'] = file_path
             logger.info(f"Serving audio file: {os.path.basename(file_path)}")
-        return _serve_audio_file_with_range(file_path, mimetype_override=mimetype_override)
+        return _serve_audio_file_with_range(file_path, mimetype_override=mimetype_override, for_browser=True)
     except Exception as e:
         logger.error(f"Error serving audio file: {e}")
         return jsonify({"error": str(e)}), 500
@@ -12852,7 +12973,7 @@ def stream_library_audio():
             if stream_url:
                 return _proxy_stream_url_with_range(stream_url)
             return jsonify({"error": _get_file_not_found_error(raw_path)}), 404
-        return _serve_audio_file_with_range(resolved)
+        return _serve_audio_file_with_range(resolved, for_browser=True)
     except Exception as e:
         logger.error(f"Error serving library audio file: {e}")
         return jsonify({"error": str(e)}), 500
@@ -13917,7 +14038,12 @@ def _read_staging_file_metadata(full_path: str, filename: str) -> dict:
 def _sanitize_filename(filename: str) -> str:
     """Sanitize filename for file system compatibility."""
     import re
-    from core.imports.paths import substitute_lookalikes, unicode_substitution_enabled
+    # the opt-in modes go first, same order as core.imports.paths
+    colon = colon_replacement_mode()
+    if colon != 'underscore':
+        filename = replace_colons(filename, colon)
+    if illegal_character_replacement_mode() == 'lidarr':
+        filename = replace_lidarr_characters(filename)
     if unicode_substitution_enabled():
         filename = substitute_lookalikes(re.sub(r'\s+', ' ', filename).strip())
     sanitized = re.sub(r'[<>:"/\\|?*]', '_', filename)
@@ -13946,10 +14072,11 @@ def _sanitize_context_values(context: dict) -> dict:
     Returns:
         New dictionary with sanitized string values
     """
+    clean = lidarr_clean_value if illegal_character_replacement_mode() == 'lidarr' else _sanitize_filename
     sanitized = {}
     for key, value in context.items():
         if isinstance(value, str) and value:
-            sanitized[key] = _sanitize_filename(value)
+            sanitized[key] = clean(value)
         else:
             sanitized[key] = value
     return sanitized
@@ -15083,10 +15210,11 @@ def _apply_path_template(template: str, context: dict) -> str:
     # Sanitize context values BEFORE template substitution
     # This prevents '/' in metadata from creating unintended path components
     clean_context = _sanitize_context_values(context)
+    # a name resolved below is a template value too, cleaned the same way
+    clean_value = lidarr_clean_value if illegal_character_replacement_mode() == 'lidarr' else _sanitize_filename
 
     # #1860: shared with core.imports.paths, so the M3U folder never keeps a
     # literal $explicit
-    from core.imports.paths import apply_content_rating
     result = apply_content_rating(template, context.get('explicit'), context.get('album_explicit'))
     template = result
 
@@ -15097,6 +15225,9 @@ def _apply_path_template(template: str, context: dict) -> str:
     # an empty name is no name, same as core/imports/paths.py (#2023)
     artist_value = clean_context.get('artist') or 'Unknown Artist'
     album_artist_value = clean_context.get('albumartist') or artist_value
+    # the same name unsanitized: the collab match reads it, and
+    # $albumartistthe moves its article first
+    album_artist_raw = str(context.get('albumartist') or context.get('artist') or 'Unknown Artist')
     # Collaborative album artist handling: "first" uses only the primary artist for folder names
     collab_mode = config_manager.get('file_organization.collab_artist_mode', 'first')
     if collab_mode == 'first' and album_artist_value:
@@ -15106,14 +15237,13 @@ def _apply_path_template(template: str, context: dict) -> str:
         artists_list = context.get('_artists_list')
         # same rule as core/imports/paths.py: a lone listed name counts when
         # the album artist is that name plus collaborators
-        _raw_album_artist = str(context.get('albumartist') or context.get('artist') or album_artist_value)
         primary = collab_primary(
-            _raw_album_artist, artists_list, context.get('_track_artists_list'),
-            known_names=context.get('_collab_known_names') or (),
-            library_has=library_has_artist, library_knows=library_has_identified_artist)
+            album_artist_raw, artists_list, context.get('_track_artists_list'),
+            known_names=context.get('_collab_known_names') or (), **credit_knowledge())
         if primary:
             # raw list name: sanitize like every other value (#1954)
-            album_artist_value = _sanitize_filename(primary)
+            album_artist_raw = primary
+            album_artist_value = clean_value(album_artist_raw)
         elif artists_list and len(artists_list) == 1:
             # Single artist string — could be a combined name from iTunes
             # Resolve via artistId if available (safe: "Simon & Garfunkel" ID → "Simon & Garfunkel")
@@ -15122,7 +15252,8 @@ def _apply_path_template(template: str, context: dict) -> str:
                 try:
                     resolved = _get_itunes_client().resolve_primary_artist(itunes_artist_id)
                     if resolved and resolved != album_artist_value:
-                        album_artist_value = _sanitize_filename(resolved)
+                        album_artist_raw = resolved
+                        album_artist_value = clean_value(album_artist_raw)
                 except Exception as e:
                     logger.debug("itunes primary artist resolve failed: %s", e)
     # $cdnum — smart CD label for multi-disc filenames. Produces "CD01" /
@@ -15136,6 +15267,13 @@ def _apply_path_template(template: str, context: dict) -> str:
     from core.imports.compilation import is_various_artists_name
 
     album_artist_letter_value = _shared_artist_letter(album_artist_value)
+    # lidarr's order: the article moves on the raw name, then it's cleaned.
+    # only worked out for a template that asks for it
+    uses_the = 'albumartistthe' in template
+    if uses_the:
+        _album_artist_the = title_the(album_artist_raw)
+        album_artist_the_value = clean_value(_album_artist_the)
+        album_artist_the_letter_value = _shared_artist_letter(_album_artist_the, lidarr=True)
     has_albumartist_in_template = bool(re.search(r"\$(?:\{albumartist\}|albumartist(?![a-zA-Z0-9_]))", template))
     has_artist_in_template = bool(re.search(r"\$(?:\{artist\}|artist(?![a-zA-Z0-9_]))", template))
 
@@ -15150,7 +15288,6 @@ def _apply_path_template(template: str, context: dict) -> str:
     artist_letter_value = _shared_artist_letter(letter_artist_name)
 
     # #1859: shared with core.imports.paths, before $albumartist eats the prefix
-    from core.imports.paths import apply_artist_facts
     result = apply_artist_facts(result, album_artist_value, context.get('artist'), context)
 
     # Support ${var} delimited syntax (e.g. ${albumtype}s → Albums)
@@ -15158,6 +15295,8 @@ def _apply_path_template(template: str, context: dict) -> str:
     _bracket_map = {
         'albumartist': album_artist_value,
         'albumartistletter': album_artist_letter_value,
+        **({'albumartistthe': album_artist_the_value,
+            'albumartisttheletter': album_artist_the_letter_value} if uses_the else {}),
         'albumtype': clean_context.get('albumtype', 'Album'),
         'atypes': clean_context.get('atypes', ''),
         'playlist': clean_context.get('playlist_name', ''),
@@ -15179,7 +15318,11 @@ def _apply_path_template(template: str, context: dict) -> str:
         result = result.replace('${' + var_name + '}', val)
 
     result = result.replace('$disambiguation', clean_context.get('disambiguation', ''))
-    # Longest prefix first: $albumartistletter before $albumartist
+    # Longest prefix first: $albumartisttheletter, $albumartistthe and
+    # $albumartistletter before $albumartist
+    if uses_the:
+        result = result.replace('$albumartisttheletter', album_artist_the_letter_value)
+        result = result.replace('$albumartistthe', album_artist_the_value)
     result = result.replace('$albumartistletter', album_artist_letter_value)
     result = result.replace('$albumartist', album_artist_value)
     result = result.replace('$albumtype', clean_context.get('albumtype', 'Album'))
@@ -15741,6 +15884,40 @@ def check_for_update():
     number + severity; the commit-SHA comparison stays as the fallback
     signal when no release info is available."""
     return jsonify(_update_check_payload())
+
+
+# the other soulsync projects the support sheet offers: their newest release
+# and its files, looked up at most once an hour (github's anonymous limit is
+# 60 an hour, shared with the update check)
+_PROJECT_REPOS = {
+    'player': ("Nezreka/soulsync-mobile-app", ('.apk',)),
+    'companion': ("Nezreka/soulsync-extension", ('-chrome.zip', '-firefox.zip')),
+}
+_projects_cache = {'at': 0.0, 'data': None}
+
+
+@app.route('/api/support/projects', methods=['GET'])
+@signed_in
+def support_projects():
+    """newest release of the player app and the browser companion, for the
+    support sheet's download buttons. a project github can't answer for is
+    null: the sheet falls back to its releases page"""
+    import time as _time
+    now = _time.time()
+    cached = _projects_cache['data']
+    if cached is None or now - _projects_cache['at'] >= _UPDATE_CHECK_INTERVAL:
+        from core.update_check import fetch_releases, latest_download
+        data = {}
+        for key, (repo, suffixes) in _PROJECT_REPOS.items():
+            try:
+                data[key] = latest_download(fetch_releases(repo, timeout=8, limit=5), suffixes)
+            except Exception as e:  # noqa: BLE001 - offline or rate limited
+                logger.debug("project release check failed for %s: %s", repo, e)
+                data[key] = (cached or {}).get(key)
+        _projects_cache['data'] = data
+        _projects_cache['at'] = now
+        cached = data
+    return jsonify(cached)
 
 
 def _update_check_payload():
@@ -17273,6 +17450,10 @@ def _downloads_for_member(body, pid):
     with tasks_lock:
         owners = {bid: b.get('profile_id') for bid, b in download_batches.items()}
     def mine(row):
+        waiting = row.get('waiting')
+        if isinstance(waiting, dict):
+            # a track waiting for a cooled source has no batch any more (#2414)
+            return _batch_visible_to({'profile_id': waiting.get('profile_id')}, pid, False)
         return _batch_visible_to({'profile_id': owners.get(row.get('batch_id'))}, pid, False)
 
     out = dict(body or {})
@@ -17957,7 +18138,9 @@ def _cancel_one_batch(batch_id):
     for task_id in download_batches[batch_id].get('queue', []):
         if task_id in download_tasks:
             task = download_tasks[task_id]
-            if task['status'] not in ['completed', 'failed', 'not_found', 'cancelled']:
+            # a track waiting for a cooled source (#2414) is out of the batch
+            # already; it is cancelled from its own row
+            if task['status'] not in ['completed', 'failed', 'not_found', 'cancelled', 'waiting_source']:
                 task['status'] = 'cancelled'
                 cancelled_count += 1
 
@@ -23848,6 +24031,15 @@ try:
 except Exception as e:
     logger.error(f"Loudness worker initialization failed: {e}")
 
+# every song's bpm, key, waveform and sonic fingerprint, in the background,
+# stepping aside for streams (core/analysis/worker.py, core/background_work)
+try:
+    from database.music_database import MusicDatabase
+    from core.analysis.worker import start_worker as _start_analysis_worker
+    _start_analysis_worker(MusicDatabase(), config_manager)
+except Exception as e:
+    logger.error(f"Music analysis worker initialization failed: {e}")
+
 # Deezer sign-in events ('Deezer Sign-in Failed' / 'Restored' triggers): the
 # download client sends them itself once it knows where to.
 if automation_engine is not None and download_orchestrator is not None:
@@ -24779,7 +24971,8 @@ def _ws_session_profile():
     _count = 2
     if _session_pid is None:
         try:
-            _count = len(get_database().get_all_profiles())
+            from core.security.session_profile import counted_profiles
+            _count = counted_profiles(get_database().get_all_profiles())
         except Exception:
             _count = 2
     pid = resolve_session_profile(session_pid=_session_pid,
@@ -25108,6 +25301,18 @@ _configure_tasks_api(
 )
 app.register_blueprint(_create_tasks_blueprint())
 
+# Download cooldowns for streaming sources (#2414): the status and the cancel
+# of a waiting track (api/source_cooldowns.py), and what a waiting track's
+# retry needs to start as a batch (core/downloads/source_waits.py).
+from api.source_cooldowns import create_blueprint as _create_cooldowns_blueprint
+from core.downloads import source_waits as _source_waits
+_source_waits.configure(_source_waits.RetryDeps(
+    start_monitoring=lambda batch_id: download_monitor.start_monitoring(batch_id),
+    start_next_batch_of_downloads=lambda batch_id: _start_next_batch_of_downloads(batch_id),
+    pinned_deps=lambda: _pinned_batch_deps(),
+))
+app.register_blueprint(_create_cooldowns_blueprint())
+
 # Artist-watchlist endpoints - lifted to api/artist_watchlist.py. Getters for
 # the two boot objects that can be rebound (Spotify client, automation engine).
 from api.artist_watchlist import configure as _configure_watchlist_api, create_blueprint as _create_watchlist_blueprint
@@ -25400,6 +25605,9 @@ from api.download_clients import bp as _bp_download_clients
 app.register_blueprint(_bp_download_clients)
 from api.media_analysis import bp as _bp_media_analysis
 app.register_blueprint(_bp_media_analysis)
+# the notification pane's live strip: the background work right now
+from api.background_work import bp as _bp_background_work
+app.register_blueprint(_bp_background_work)
 from api.subtitle_tools import bp as _bp_subtitle_tools
 app.register_blueprint(_bp_subtitle_tools)
 from api.hls_vod import bp as _bp_hls_vod
@@ -25476,6 +25684,10 @@ app.register_blueprint(_bp_lbr())
 from api.server_activity import configure as _cfg_sa, create_blueprint as _bp_sa
 _cfg_sa(get_activity=get_activity)
 app.register_blueprint(_bp_sa())
+
+# the page shell's first GETs in one streamed request (webui/static/early-data.js)
+from api.early_batch import create_blueprint as _bp_eb
+app.register_blueprint(_bp_eb())
 
 from api.personalized import configure as _cfg_pz, create_blueprint as _bp_pz
 _cfg_pz(_build_personalized_manager=_build_personalized_manager)
@@ -25760,13 +25972,23 @@ app.register_blueprint(_bp_ra())
 # music apps (api/subsonic.py): the Subsonic / OpenSubsonic api at /rest,
 # on the same paired device tokens
 from api.subsonic import configure as _cfg_subsonic, create_blueprint as _bp_subsonic
+
+
+def _subsonic_proxy_url(url, headers=None, on_error=None):
+    """the subsonic api's stream proxy. takes on_error so a link that breaks off
+    midway is dropped from the stream cache (#2463)"""
+    return _proxy_stream_url_with_range(url, extra_headers=headers, on_error=on_error)
+
+
+from core.subsonic import on_the_fly as _subsonic_otf
 _cfg_subsonic(get_database=get_database, config_manager=config_manager,
               serve_file=lambda path: _serve_audio_file_with_range(path),
               resolve_path=lambda path: _resolve_library_file_path(path),
-              proxy_url=lambda url: _proxy_stream_url_with_range(url),
+              proxy_url=_subsonic_proxy_url,
               media_engine=lambda: media_server_engine,
               flush_scrobbles=lambda: listening_stats_worker.request_scrobble_flush()
               if listening_stats_worker is not None else None,
+              otf_search=_subsonic_otf.default_otf_search,
               version=SOULSYNC_VERSION)
 app.register_blueprint(_bp_subsonic())
 
@@ -26187,6 +26409,36 @@ def _library_v2_profile_page_allowed(page_id):
 
 from core.library2.match_status import set_configured_services_getter
 set_configured_services_getter(_library_v2_configured_match_services)
+def _use_file_import(album_id, source_path, expected, *, target_track_id=None,
+                     context_extra=None):
+    """"use a file I have": a folder file through the same import "Copy a
+    track here" runs (staged copy, post-processing, the catalogue row)"""
+    from core.library.missing_track_import import (
+        MissingTrackImportDeps,
+        import_file_into_album_slot,
+    )
+    deps = MissingTrackImportDeps(
+        database=get_database(),
+        config_manager=config_manager,
+        post_process_fn=_post_process_matched_download,
+        resolve_library_file_path_fn=_resolve_library_file_path,
+        docker_resolve_path_fn=docker_resolve_path,
+        sync_tracks_to_server_fn=_sync_tracks_to_server,
+        service_id_columns=_SERVICE_ID_COLUMNS,
+    )
+    return import_file_into_album_slot(album_id, source_path, expected, deps,
+                                       target_track_id=target_track_id,
+                                       context_extra=context_extra,
+                                       task_id=f"use_my_file_{target_track_id}")
+
+
+def _use_file_media_scan(reason):
+    """tell the media server a linked file is there"""
+    if web_scan_manager:
+        return web_scan_manager.request_scan(reason=reason)
+    return None
+
+
 _register_library_v2_routes(
     app,
     get_database=get_database,
@@ -26209,6 +26461,8 @@ _register_library_v2_routes(
     integrity_report_runner=_run_library_v2_integrity_report,
     sync_tracks_to_server_fn=_sync_tracks_to_server,
     media_server_engine_getter=lambda: media_server_engine,
+    use_file_import_fn=_use_file_import,
+    media_scan_fn=_use_file_media_scan,
 )
 
 # Clients-tab music matches waiting on their download: resume following them at
@@ -27165,6 +27419,8 @@ def start_runtime_services():
         defer_or_call(_repair_staged_paths, get_database(), "staged-path repair")
 
         defer_or_call(start_simple_background_monitor, get_database(), "download monitor")
+        # tracks waiting for a cooled source retry on their own (#2414)
+        defer_or_call(lambda: _source_waits.start(), get_database(), "source waits")
         if usenet_acquisition_monitor is not None:
             defer_or_call(usenet_acquisition_monitor.start, get_database(), "acquisition monitor")
 

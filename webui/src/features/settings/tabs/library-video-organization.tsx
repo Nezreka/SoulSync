@@ -24,6 +24,7 @@ import {
   Card,
   Mark,
   More,
+  Note,
   NumberField,
   OrderList,
   Row,
@@ -42,6 +43,7 @@ import {
   EPISODE_EG,
   MISSING_SUBS_JOB,
   MOVIE_EG,
+  RESOLUTION_KEYS,
   SUBCHAIN_NETWORK_IDS,
   YOUTUBE_EG,
   WHISPER_ORDER,
@@ -49,14 +51,21 @@ import {
   etaWords,
   jobLine,
   renderTemplate,
+  resLabelField,
   subchainMeta,
   useVideoOrganization,
   videoOrganization,
   whisperBytes,
+  withResolutionLabel,
+  type WhisperStatus,
 } from './video-organization';
 
 /** the text fields that save when left (the browser's change event) */
 const SAVED_WHEN_LEFT: Record<string, true> = {
+  'vo-res-label-2160p': true,
+  'vo-res-label-1080p': true,
+  'vo-res-label-720p': true,
+  'vo-res-label-480p': true,
   'vo-movie-template': true,
   'vo-episode-template': true,
   'vo-anime-episode-template': true,
@@ -207,7 +216,13 @@ function useExamples() {
   const { form, loads } = useVideoOrganization();
   const colons = String(form.colon_replacement || 'delete');
   const example = (field: string, placeholder: string, eg: Record<string, string>, ext: string) =>
-    loads ? renderTemplate(String(form[field] || '') || placeholder, eg, colons) + ext : null;
+    loads
+      ? renderTemplate(
+          String(form[field] || '') || placeholder,
+          withResolutionLabel(eg, form),
+          colons,
+        ) + ext
+      : null;
   return {
     movie: example('movie_template', MOVIE_PH, MOVIE_EG, '.mkv'),
     episode: example('episode_template', EPISODE_PH, EPISODE_EG, '.mkv'),
@@ -218,7 +233,7 @@ function useExamples() {
           String(form.anime_episode_template || '') ||
             String(form.episode_template || '') ||
             EPISODE_PH,
-          ANIME_EG,
+          withResolutionLabel(ANIME_EG, form),
           colons,
         ) + '.mkv'
       : null,
@@ -366,7 +381,69 @@ export function VideoNaming() {
           }
         />
       </Card>
+      <ResolutionLabels />
     </VoBlock>
+  );
+}
+
+/** #2466: what $resolution says, per resolution, with the movie template's
+ *  result for each one as you type */
+function ResolutionLabels() {
+  const { form, loads } = useVideoOrganization();
+  const colons = String(form.colon_replacement || 'delete');
+  const tmpl = String(form.movie_template || '') || MOVIE_PH;
+  const usesIt = /\$\{?resolution\b/.test(tmpl);
+  return (
+    <>
+      <SectionLabel
+        title="Resolution labels"
+        hint="What $resolution says in your templates. Leave one empty to keep it as is"
+      />
+      <Card>
+        {RESOLUTION_KEYS.map((key) => (
+          <ResolutionLabel
+            key={key}
+            res={key}
+            preview={
+              loads && usesIt
+                ? renderTemplate(
+                    tmpl,
+                    withResolutionLabel({ ...MOVIE_EG, resolution: key }, form),
+                    colons,
+                  )
+                    .split('/')
+                    .pop() + '.mkv'
+                : null
+            }
+          />
+        ))}
+        {usesIt ? null : (
+          <Note info>
+            Your movie template doesn&apos;t use $resolution, so these change nothing there yet. Add
+            it like <code>$title ($year) [$resolution]</code>. Mass Rename brings files you have in
+            line.
+          </Note>
+        )}
+      </Card>
+    </>
+  );
+}
+
+function ResolutionLabel({ res, preview }: { res: string; preview: string | null }) {
+  const f = useField(resLabelField(res));
+  return (
+    <Row
+      label={res === '480p' ? 'SD (480p, 576p)' : res}
+      htmlFor={`vo-res-label-${res}`}
+      help={preview ? `Example: ${preview}` : undefined}
+    >
+      <TextField
+        id={`vo-res-label-${res}`}
+        placeholder={res}
+        value={f.value}
+        onChange={(event) => f.onChange(event.target.value)}
+      />
+    </Row>
   );
 }
 
@@ -699,6 +776,7 @@ function Whisper() {
     };
   };
   const hw = st?.hardware;
+  const pack = st?.gpu_pack;
   const jobs = ai?.jobs ?? [];
   const running = jobs.find((j) => j.state === 'running');
   const waiting = jobs.filter((j) => j.state !== 'running').length;
@@ -828,8 +906,11 @@ function Whisper() {
         help={
           hw?.cuda
             ? `${hw.gpu || 'An NVIDIA card'} found.`
-            : 'No usable NVIDIA card found. The :cuda image adds the GPU libraries.'
+            : pack?.offer
+              ? `${hw?.gpu || 'An NVIDIA card'} is visible, but the libraries to use it aren't installed, so the CPU does the work.`
+              : 'No usable NVIDIA card found.'
         }
+        more="An NVIDIA graphics card makes AI subtitles and Whisper lyrics many times faster than the CPU. It needs NVIDIA's CUDA libraries, which the standard image leaves out because they are about 2 GB. When a card is visible without them, Add GPU support downloads them once, next to the models. Any other card, or none, uses the CPU."
       >
         <Select
           id="vo-ai-device"
@@ -842,6 +923,7 @@ function Whisper() {
             { value: 'cuda', label: 'The NVIDIA graphics card' },
           ]}
         />
+        <GpuPack pack={pack} />
       </Row>
       <div className={s.fieldNote} id="vo-ai-queue" hidden={!jobs.length}>
         {running
@@ -1054,5 +1136,61 @@ export function VideoSubtitles() {
         </Row>
       </Card>
     </VoBlock>
+  );
+}
+
+/** the GPU pack (#2442): the NVIDIA libraries Whisper needs on a graphics
+ *  card. the plain image leaves them out (about 2 GB), so a visible card
+ *  can't be used until they're downloaded, once, beside the models */
+function GpuPack({ pack }: { pack: WhisperStatus['gpu_pack'] }) {
+  if (!pack || (!pack.offer && !pack.installed)) return null;
+  async function remove() {
+    const confirm = shell().showConfirmDialog;
+    if (confirm) {
+      const ok = await confirm({
+        title: 'Remove GPU support?',
+        message:
+          'The NVIDIA libraries are deleted and AI subtitles and Whisper lyrics go back to the CPU after the next restart. You can add them again any time.',
+        confirmText: 'Remove',
+        cancelText: 'Keep it',
+      });
+      if (!ok) return;
+    }
+    void videoOrganization.removeGpuPack();
+  }
+  if (pack.installed) {
+    return (
+      <div className={s.fieldNote} id="vo-gpu-pack">
+        {pack.working
+          ? 'GPU support is installed and working.'
+          : "GPU support is installed, but the card still can't be used. Restart the server, and check the container can see the card."}{' '}
+        <Btn small kind="ghost" icon="x" id="vo-gpu-pack-remove" onClick={() => void remove()}>
+          Remove
+        </Btn>
+      </div>
+    );
+  }
+  if (pack.state === 'installing') {
+    return (
+      <div className={s.fieldNote} id="vo-gpu-pack">
+        Downloading GPU support (about 2 GB). This takes a few minutes; it keeps going if you leave
+        the page.
+      </div>
+    );
+  }
+  return (
+    <div className={s.fieldNote} id="vo-gpu-pack">
+      {pack.state === 'failed' && pack.error ? `Adding GPU support failed: ${pack.error}. ` : ''}
+      <Btn
+        small
+        icon="dl"
+        id="vo-gpu-pack-add"
+        onClick={() => void videoOrganization.installGpuPack()}
+      >
+        {pack.state === 'failed' ? 'Try again' : 'Add GPU support (about 2 GB)'}
+      </Btn>{' '}
+      Downloads the NVIDIA libraries once, next to the models. They survive updates, and no
+      container change is needed.
+    </div>
   );
 }

@@ -4,6 +4,14 @@ Read audio-file tags and write database metadata back to audio files.
 Supported formats are MP3, AIFF (.aiff and .aif), FLAC, Ogg Vorbis,
 Ogg Opus, and MP4/M4A. MP3 and AIFF files use ID3v2.4 tags.
 Reuses the same Mutagen patterns as _enhance_file_metadata in web_server.py.
+
+This is the codec, not the place that decides what goes into a library file.
+A file the library holds gets its tags from Library Re-tag
+(``core/library2/retag.py``), which reads the catalogue; a repair job or a
+healer that wants a tag written asks Re-tag (``retag.write_approved``,
+``RepairWorker.request_projection``) instead of calling these functions. See
+docs/library-v2-data-flow.md (the callers left outside Re-tag are listed
+there, each with its reason).
 """
 
 import math
@@ -52,6 +60,15 @@ def read_tag_field(audio, field: str) -> Any:
     if audio is None or audio.tags is None:
         return None
     field = _FIELD_ALIASES.get(field, field)
+    if field == 'artists':
+        from core.metadata import tagfields
+        from core.metadata.common import get_mutagen_symbols
+
+        symbols = get_mutagen_symbols()
+        values = tagfields.read(audio, symbols, 'artists')
+        if not values and isinstance(audio, MP4):
+            values = tagfields.read(audio, symbols, 'artist')  # older M4A files
+        return [value for value in values if value]
     if field in ('track_number', 'disc_number', 'total_tracks', 'total_discs'):
         pair = read_number_pair(audio, 'disc' if field in ('disc_number', 'total_discs') else 'track')
         return pair[1 if field.startswith('total_') else 0]
@@ -83,6 +100,24 @@ def read_tag_field(audio, field: str) -> Any:
     return read_tag(audio, field.upper(), get_mutagen_symbols())
 
 
+def read_tag_values(audio, field: str) -> List[str]:
+    """Every value of one field as text, [] when it is empty. A release tag
+    can hold several (two labels, two catalogue numbers); the rest read
+    through ``read_tag_field``."""
+    if audio is None or audio.tags is None:
+        return []
+    field = _FIELD_ALIASES.get(field, field)
+    if field in _clearable_release_tags():
+        from core.metadata import tagfields
+        from core.metadata.common import get_mutagen_symbols
+        from core.metadata.musicbrainz_tags import tag_field
+        values = tagfields.read_at(audio, get_mutagen_symbols(), tag_field(field))
+    else:
+        value = read_tag_field(audio, field)
+        values = value if isinstance(value, (list, tuple)) else [value]
+    return [str(v).strip() for v in values if v is not None and str(v).strip()]
+
+
 def set_tag_fields(audio, fields: Dict[str, Any]) -> List[str]:
     """Mutate only selected fields; the caller owns the atomic save."""
     if audio is None:
@@ -93,6 +128,7 @@ def set_tag_fields(audio, fields: Dict[str, Any]) -> List[str]:
         raise ValueError('Unsupported audio tag format')
     values = {_FIELD_ALIASES.get(k, k): v for k, v in fields.items() if v is not None}
     written = []
+    from core.metadata import tagfields
     from core.metadata.common import get_mutagen_symbols
     from core.metadata.musicbrainz_tags import write_tag
     for field, value in values.items():
@@ -113,6 +149,12 @@ def set_tag_fields(audio, fields: Dict[str, Any]) -> List[str]:
                 audio[mp4] = [int(text)] if field == 'bpm' else out
             else:
                 audio[vorbis] = out
+        elif field == 'artists':
+            tagfields.write(audio, get_mutagen_symbols(), field, value)
+        elif field == 'original_date':
+            # ORIGINALDATE and ORIGINALYEAR, the frames the import writes
+            write_tag(audio, 'ORIGINALDATE', str(value), get_mutagen_symbols())
+            write_tag(audio, 'ORIGINALYEAR', str(value)[:4], get_mutagen_symbols())
         else:
             if field == 'lyrics' and isinstance(audio.tags, ID3):
                 audio.tags.delall('USLT')
@@ -145,13 +187,21 @@ def set_tag_fields(audio, fields: Dict[str, Any]) -> List[str]:
     return written
 
 
-def write_tag_fields(file_path: str, fields: Dict[str, Any], *, cover_data=None) -> Dict[str, Any]:
-    """Atomically save selected fields, propagating integrity-check failures."""
+def write_tag_fields(file_path: str, fields: Dict[str, Any], *, cover_data=None,
+                     clear=()) -> Dict[str, Any]:
+    """Atomically save selected fields, propagating integrity-check failures.
+
+    ``clear`` names fields to take out in the same save: an edition switch
+    drops the old release's barcode or label when the new one has none. Only
+    a field this writer knows how to remove goes; the rest stay."""
     try:
         if os.path.splitext(file_path)[1].lower() not in SUPPORTED_EXTENSIONS:
             return {'success': False, 'error': 'Unsupported format'}
         audio = MutagenFile(file_path)
         written = set_tag_fields(audio, fields)
+        for key in clear or ():
+            if key not in fields and _clear_tag_field(audio, _FIELD_ALIASES.get(key, key)):
+                written.append(key)
         if cover_data:
             if not _embed_cover_art_data(audio, *cover_data):
                 return {'success': False, 'error': 'Cover art could not be embedded'}
@@ -164,6 +214,16 @@ def write_tag_fields(file_path: str, fields: Dict[str, Any], *, cover_data=None)
         return {'success': True, 'written_fields': written}
     except Exception as exc:
         return {'success': False, 'error': str(exc)}
+
+
+def _clearable_release_tags() -> frozenset:
+    """the identity tags ``_clear_tag_field`` may remove: the MusicBrainz
+    release tags, each source's album id, and the recording id (a wrong one
+    the MBID check took out of the library)"""
+    from core.metadata.musicbrainz_tags import RELEASE_TAGS
+    from core.metadata.source import SOURCE_TAG_CONFIG
+    return (frozenset(RELEASE_TAGS) | {'MUSICBRAINZ_RECORDING_ID'}
+            | frozenset(t for t in SOURCE_TAG_CONFIG if t.endswith('_ALBUM_ID')))
 
 
 def _clear_tag_field(audio, field: str) -> bool:
@@ -182,6 +242,11 @@ def _clear_tag_field(audio, field: str) -> bool:
         id3, vorbis, mp4 = _TEXT_TAGS[field]
         drop(id3, [vorbis], mp4)
         return True
+    if field == 'artists':
+        from core.metadata import tagfields
+        from core.metadata.common import get_mutagen_symbols
+
+        return tagfields.remove(audio, get_mutagen_symbols(), field)
     if field == 'cover_art':
         # only the undo of a write that ADDED a cover asks for this: the file
         # had no picture before, so taking every picture out puts it back
@@ -189,6 +254,13 @@ def _clear_tag_field(audio, field: str) -> bool:
             audio.clear_pictures()
         else:
             drop('APIC', ['metadata_block_picture', 'coverart'], 'covr')
+        return True
+    if field in _clearable_release_tags():
+        # a tag that names one release (its id, barcode, label): an edition
+        # switch takes the old one's out, and its undo takes a new one out
+        from core.metadata.common import get_mutagen_symbols
+        from core.metadata.musicbrainz_tags import remove_tag
+        remove_tag(audio, field, get_mutagen_symbols())
         return True
     for kind, number_key, total_key in (('track', 'track_number', 'total_tracks'), ('disc', 'disc_number', 'total_discs')):
         frame, atom = ('TRCK', 'trkn') if kind == 'track' else ('TPOS', 'disk')
@@ -316,12 +388,16 @@ def read_file_tags(file_path: str) -> Dict[str, Any]:
             return result
 
         result['format'] = ext.lstrip('.').upper()
+        result['artists'] = read_tag_field(audio, 'artists')
         from core.metadata.musicbrainz_tags import read_tag
         from core.metadata.common import get_mutagen_symbols
         symbols = get_mutagen_symbols()
         if symbols:
             for key, tag in [('style', 'STYLE'), ('mood', 'MOOD'), ('copyright', 'COPYRIGHT'), ('isrc', 'ISRC')]:
                 result[key] = read_tag(audio, tag, symbols)
+            # when the release (or the song, #2053) first came out
+            result['original_date'] = (read_tag(audio, 'ORIGINALDATE', symbols)
+                                       or read_tag(audio, 'ORIGINALYEAR', symbols))
             from core.metadata.source import SOURCE_TAG_CONFIG
             result['source_ids'] = {tag: value for tag in SOURCE_TAG_CONFIG if tag.endswith('ID')
                                     and (value := read_tag(audio, tag, symbols))}
@@ -662,7 +738,8 @@ def build_tag_diff(file_tags: Dict[str, Any], db_data: Dict[str, Any]) -> List[D
         ('disc_number', 'disc_number', 'Disc #'),
         ('bpm', 'bpm', 'BPM'),
         *[(key, key, label) for key, label in [('style', 'Style'), ('mood', 'Mood'),
-            ('copyright', 'Copyright'), ('isrc', 'ISRC'), ('lyrics', 'Lyrics')]
+            ('copyright', 'Copyright'), ('isrc', 'ISRC'), ('lyrics', 'Lyrics'),
+            ('original_date', 'Original Date')]
           if db_data.get(key) not in (None, '')],
     ]
 
@@ -699,6 +776,10 @@ def build_tag_diff(file_tags: Dict[str, Any], db_data: Dict[str, Any]) -> List[D
                 db_val = str(db_val)
                 if file_str and file_str[:4] == db_str:
                     file_str = db_str
+        # the original date by the same rule: a file's more precise date of
+        # the same year stays (1978-11-10 is never cut back to 1978)
+        if db_key == 'original_date' and db_str and file_str and _date_to_write(file_str, db_str) == file_str:
+            file_str = db_str
 
         # Only mark as changed if DB has a value AND it differs from file
         # (writer skips fields where DB value is empty, so don't show them as diffs)
@@ -791,6 +872,22 @@ def build_tag_diff(file_tags: Dict[str, Any], db_data: Dict[str, Any]) -> List[D
             diffs.append({'field': tag.replace('_', ' '), 'file_key': tag,
                           'file_value': str(actual or ''), 'db_value': str(expected),
                           'changed': str(actual or '') != str(expected)})
+
+    # The multi-value ARTISTS list (#587 convention), when the user writes it.
+    # A matching display string says nothing about it: a credit healed into
+    # two artists keeps "Camellia, Toby Fox" as its display with the default
+    # separator, and only this row tells Re-tag the files are behind.
+    db_artists = [str(n).strip() for n in (db_data.get('artists_list') or []) if str(n or '').strip()]
+    if len(db_artists) > 1 and _multi_artist_write_enabled():
+        file_artists = [str(n).strip() for n in (file_tags.get('artists') or [])
+                        if str(n or '').strip()]
+        diffs.append({
+            'field': 'Artists',
+            'file_key': 'artists',
+            'file_value': '; '.join(file_artists),
+            'db_value': '; '.join(db_artists),
+            'changed': [n.casefold() for n in file_artists] != [n.casefold() for n in db_artists],
+        })
 
     # Cover art — special row
     diffs.append({
@@ -994,6 +1091,15 @@ def write_tags_to_file(file_path: str, db_data: Dict[str, Any],
                 if value not in (None, ''):
                     write_tag(audio, tag, value, symbols)
                     written.append(key)
+            # the original date the diff compares, by its precision rule
+            original = db_data.get('original_date')
+            if original not in (None, ''):
+                from core.metadata.musicbrainz_tags import read_tag
+                existing = read_tag(audio, 'ORIGINALDATE', symbols) or read_tag(audio, 'ORIGINALYEAR', symbols)
+                value = _date_to_write(existing, original)
+                if value != str(existing or ''):
+                    set_tag_fields(audio, {'original_date': value})
+                    written.append('original_date')
 
         # Embed cover art if requested
         if embed_cover:
@@ -1139,8 +1245,24 @@ def _write_fields(audio, title, artist, album_artist, album, year, genre,
         written.append('album')
     if year is not None:
         existing = tagfields.read(audio, symbols, 'date')
-        put('date', _date_to_write(existing[0] if existing else None, year))
+        date_val = _date_to_write(existing[0] if existing else None, year)
+        put('date', date_val)
         written.append('year')
+        # an ORIGINALDATE already in the file gets this date's precision when
+        # it's the same year (2020 -> 2020-03-14, #2426). one is never made
+        # from this release's own date: a 2020 remaster of a 1975 album would
+        # claim 2020 as its original, and the filled field would keep a right
+        # date found later out. DATE above carries the full date players read
+        try:
+            from core.metadata import musicbrainz_tags
+            date_str = str(date_val).strip()
+            existing_orig = str(musicbrainz_tags.read_tag(audio, 'ORIGINALDATE', symbols) or '').strip()
+            if (existing_orig and date_str[:4].isdigit()
+                    and existing_orig[:4] == date_str[:4] and len(date_str) > len(existing_orig)):
+                musicbrainz_tags.write_tag(audio, 'ORIGINALDATE', date_str, symbols)
+                musicbrainz_tags.write_tag(audio, 'ORIGINALYEAR', date_str[:4], symbols)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("ORIGINALDATE write skipped: %s", exc)
     if genre:
         put('genre', _genre_frame_values(genre))
         written.append('genre')

@@ -89,6 +89,7 @@ import {
   fillLibraryV2TagGaps,
   fetchLibraryV2TrackHistory,
   fetchLibraryV2TrackLyrics,
+  generateLibraryV2TrackLyrics,
   fetchLibraryV2TrackVersions,
   LIBRARY_V2_ALBUM_TYPES,
   LIBRARY_V2_QUERY_KEY,
@@ -156,6 +157,7 @@ import { albumQueueRows, artistQueueRows, playlistTrack, queueableRows } from '.
 import { copiesNote, releaseLeads, withoutShadowEntries } from '../-library-v2.releases';
 import { getServiceUrl } from '../-library-v2.service-links';
 import {
+  fetchLibraryShuffle,
   fetchSongsToPlay,
   type LibrarySearch,
   type LibrarySong,
@@ -5522,6 +5524,7 @@ function ArtistIndexView() {
         pagination={pagination}
         id="library-pagination"
         onStep={(step) => void navigate({ search: (p) => ({ ...p, page: p.page + step }) })}
+        onGo={(to) => void navigate({ search: (p) => ({ ...p, page: to }) })}
       />
     </div>
   );
@@ -5667,6 +5670,7 @@ function AlbumIndexView() {
       <PageNav
         pagination={pagination}
         onStep={(step) => void navigate({ search: (p) => ({ ...p, page: p.page + step }) })}
+        onGo={(to) => void navigate({ search: (p) => ({ ...p, page: to }) })}
       />
     </div>
   );
@@ -5751,29 +5755,80 @@ function AlbumListCard({
   );
 }
 
-/** ← Page n of m → under a paged list; nothing for a single page. */
+/** the page numbers to draw: the first, the last, two either side of the
+ *  current one, and null for a gap ("1 … 6 7 8 9 10 … 42") */
+export function pageWindow(page: number, total: number, around = 2): (number | null)[] {
+  const keep = new Set<number>([1, total]);
+  for (let p = page - around; p <= page + around; p += 1) if (p >= 1 && p <= total) keep.add(p);
+  const sorted = [...keep].sort((a, b) => a - b);
+  const out: (number | null)[] = [];
+  sorted.forEach((p, i) => {
+    const prev = sorted[i - 1];
+    if (prev !== undefined && p - prev === 2) out.push(prev + 1);
+    else if (prev !== undefined && p - prev > 2) out.push(null);
+    out.push(p);
+  });
+  return out;
+}
+
+/** ← 1 … 6 7 [8] 9 10 … 42 → under a paged list; nothing for a single page. */
 function PageNav({
   pagination,
   id,
   onStep,
+  onGo,
 }: {
   pagination: LibraryV2Pagination | null | undefined;
   id?: string;
   onStep: (step: 1 | -1) => void;
+  /** jump to a page; without it only the arrows show */
+  onGo?: (page: number) => void;
 }) {
   if (!pagination || pagination.total_pages <= 1) return null;
+  const { page, total_pages: total } = pagination;
   return (
-    <div className={styles.pagination} id={id}>
-      <button type="button" disabled={!pagination.has_prev} onClick={() => onStep(-1)}>
+    <nav className={styles.pagination} id={id} aria-label="Pages">
+      <button
+        type="button"
+        disabled={!pagination.has_prev}
+        onClick={() => onStep(-1)}
+        aria-label="Previous page"
+      >
         ←
       </button>
-      <span>
-        Page {pagination.page} of {pagination.total_pages}
-      </span>
-      <button type="button" disabled={!pagination.has_next} onClick={() => onStep(1)}>
+      {onGo ? (
+        pageWindow(page, total).map((p, i) =>
+          p === null ? (
+            <span key={`gap-${i}`} className={styles.pageGap} aria-hidden="true">
+              …
+            </span>
+          ) : (
+            <button
+              key={p}
+              type="button"
+              className={p === page ? styles.pageCurrent : undefined}
+              aria-current={p === page ? 'page' : undefined}
+              aria-label={`Page ${p}`}
+              onClick={() => p !== page && onGo(p)}
+            >
+              {p}
+            </button>
+          ),
+        )
+      ) : (
+        <span>
+          Page {page} of {total}
+        </span>
+      )}
+      <button
+        type="button"
+        disabled={!pagination.has_next}
+        onClick={() => onStep(1)}
+        aria-label="Next page"
+      >
         →
       </button>
-    </div>
+    </nav>
   );
 }
 
@@ -5857,13 +5912,18 @@ function SongIndexView() {
   const setSongs = (patch: Partial<Pick<LibraryV2Search, 'songSort' | 'dupes' | 'quality'>>) =>
     void navigate({ search: (p) => ({ ...p, ...patch, page: 1 }) });
 
-  /** Play all / Shuffle: the first PLAY_ALL_LIMIT songs of what's shown. */
+  /** Play all: the first PLAY_ALL_LIMIT songs of what's shown, in order.
+   *  Shuffle: with nothing filtered, songs from the whole library at random;
+   *  filtered, the first PLAY_ALL_LIMIT matches shuffled. */
   const [queueing, setQueueing] = useState(false);
   const playSongs = async (shuffle: boolean) => {
     if (queueing) return;
     setQueueing(true);
     try {
-      const list = (await fetchSongsToPlay(asked)).filter((s) => s.file_path);
+      const whole = shuffle && !filtered;
+      const list = (await (whole ? fetchLibraryShuffle() : fetchSongsToPlay(asked))).filter(
+        (s) => s.file_path,
+      );
       if (!list.length) {
         window.showToast?.('Nothing here to play', 'info');
         return;
@@ -5872,7 +5932,7 @@ function SongIndexView() {
         (shuffle ? shuffled(list) : list).map(songQueueTrack),
         q ? `Songs matching "${q}"` : 'Your songs',
       );
-      if ((pagination?.total_count ?? 0) > PLAY_ALL_LIMIT || pagination?.total_capped) {
+      if (!whole && ((pagination?.total_count ?? 0) > PLAY_ALL_LIMIT || pagination?.total_capped)) {
         window.showToast?.(`Playing the first ${PLAY_ALL_LIMIT} songs`, 'info');
       }
     } catch {
@@ -5970,7 +6030,11 @@ function SongIndexView() {
           <button
             type="button"
             disabled={queueing || songs.length === 0}
-            title={`Shuffle these songs (up to ${PLAY_ALL_LIMIT})`}
+            title={
+              filtered
+                ? `Shuffle these songs (up to ${PLAY_ALL_LIMIT})`
+                : `Shuffle ${PLAY_ALL_LIMIT} songs from your whole library`
+            }
             onClick={() => void playSongs(true)}
           >
             Shuffle
@@ -6011,6 +6075,7 @@ function SongIndexView() {
       <PageNav
         pagination={pagination}
         onStep={(step) => void navigate({ search: (p) => ({ ...p, page: p.page + step }) })}
+        onGo={(to) => void navigate({ search: (p) => ({ ...p, page: to }) })}
       />
     </div>
   );
@@ -6353,6 +6418,7 @@ function WantedIndexView() {
       <PageNav
         pagination={pagination}
         onStep={(step) => void navigate({ search: (p) => ({ ...p, page: p.page + step }) })}
+        onGo={(to) => void navigate({ search: (p) => ({ ...p, page: to }) })}
       />
     </div>
   );
@@ -14209,7 +14275,7 @@ function TrackDetailModal({
             </section>
           </div>
         ) : null}
-        {tab === 'lyrics' ? <TrackLyricsPanel query={fileTagsQuery} /> : null}
+        {tab === 'lyrics' ? <TrackLyricsPanel query={fileTagsQuery} trackId={trackId} /> : null}
       </div>
     </ModalShell>
   );
@@ -14785,7 +14851,49 @@ function TrackTagsPanel({
   );
 }
 
-function TrackLyricsPanel({ query }: { query: FileTagsQuery }) {
+function TrackLyricsPanel({ query, trackId }: { query: FileTagsQuery; trackId: number | null }) {
+  const queryClient = useQueryClient();
+  const canWrite = useLibraryV2CanWrite();
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const fetchMutation = useMutation({
+    mutationFn: () => fetchLibraryV2TrackLyrics(trackId as number),
+    onMutate: () => setActionError(null),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
+      void query.refetch();
+      window.showToast?.('Lyrics fetched and embedded.', 'success');
+    },
+    onError: (error) => {
+      const msg = mutationErrorMessage(error, 'Lyrics fetch failed');
+      setActionError(msg);
+      window.showToast?.(msg, 'error');
+    },
+  });
+
+  const whisperMutation = useMutation({
+    mutationFn: () => generateLibraryV2TrackLyrics(trackId as number, { overwrite: true }),
+    onMutate: () => setActionError(null),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
+      void query.refetch();
+      const suffix = res.model ? ` (${res.model})` : '';
+      if (res.embedded === false) {
+        window.showToast?.(
+          `Synced lyrics saved as .lrc with Whisper${suffix}, but embedding into the audio tag failed.`,
+          'warning',
+        );
+      } else {
+        window.showToast?.(`Synced lyrics generated with Whisper${suffix}.`, 'success');
+      }
+    },
+    onError: (error) => {
+      const msg = mutationErrorMessage(error, 'Whisper lyrics generation failed');
+      setActionError(msg);
+      window.showToast?.(msg, 'error');
+    },
+  });
+
   if (query.isLoading) {
     return <div className={styles.inlineLoading}>Reading lyrics from file…</div>;
   }
@@ -14801,10 +14909,45 @@ function TrackLyricsPanel({ query }: { query: FileTagsQuery }) {
     return <p>{data?.reason || 'File tags not available.'}</p>;
   }
   const text = data.tags?.lyrics || data.tags?.unsyncedlyrics || '';
-  if (!text.trim()) {
-    return <p className={styles.muted}>No lyrics embedded in this file.</p>;
-  }
-  return <div className={styles.lyricsText}>{text}</div>;
+  const hasLyrics = Boolean(text.trim());
+  const busy = fetchMutation.isPending || whisperMutation.isPending;
+
+  return (
+    <div>
+      {canWrite && trackId ? (
+        <div className={styles.tagEditActions} style={{ marginBottom: '0.75rem' }}>
+          {!hasLyrics ? (
+            <button
+              type="button"
+              className={styles.btnTagCancel}
+              disabled={busy}
+              onClick={() => fetchMutation.mutate()}
+            >
+              {fetchMutation.isPending ? 'Fetching from LRClib…' : 'Fetch from LRClib'}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className={hasLyrics ? styles.btnTagCancel : styles.btnTagSave}
+            disabled={busy}
+            onClick={() => whisperMutation.mutate()}
+          >
+            {whisperMutation.isPending
+              ? 'Transcribing with Whisper…'
+              : hasLyrics
+                ? 'Regenerate with Whisper'
+                : 'Generate with Whisper'}
+          </button>
+        </div>
+      ) : null}
+      {actionError ? <p className={styles.sourceInfoError}>{actionError}</p> : null}
+      {hasLyrics ? (
+        <div className={styles.lyricsText}>{text}</div>
+      ) : (
+        <p className={styles.muted}>No lyrics embedded in this file.</p>
+      )}
+    </div>
+  );
 }
 
 const SOURCE_SERVICE_LABELS: Record<string, string> = {

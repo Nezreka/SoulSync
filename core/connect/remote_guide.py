@@ -99,6 +99,29 @@ def ask_router() -> Dict[str, Any]:
     return {"ip": ip, "method": "natpmp" if ip else None}
 
 
+_asking = threading.Event()
+
+
+def _ask_soon(asker: Callable[[], Dict[str, Any]]) -> None:
+    """one router lookup on a thread, never two at once"""
+    if _asking.is_set():
+        return
+    _asking.set()
+
+    def run() -> None:
+        global _router_cache
+        try:
+            found = asker()
+        except Exception:  # noqa: BLE001
+            log.debug("router lookup failed", exc_info=True)
+            found = {"ip": None, "method": None}
+        finally:
+            _asking.clear()
+        with _lock:
+            _router_cache = (time.time(), found)
+    threading.Thread(target=run, name="router-refresh", daemon=True).start()
+
+
 def router_wan(*, fresh: bool = False, mapped_ip: Optional[str] = None, now: Optional[float] = None,
                asker: Optional[Callable[[], Dict[str, Any]]] = None) -> Dict[str, Any]:
     """the router's internet address, kept ten minutes. a live UPnP mapping
@@ -115,6 +138,11 @@ def router_wan(*, fresh: bool = False, mapped_ip: Optional[str] = None, now: Opt
         if os.environ.get("PYTEST_CURRENT_TEST"):
             return hit[1] if hit else {"ip": None, "method": None}
         asker = ask_router
+    if hit and not fresh:
+        # an old answer and a page waiting: show it, ask the router on a
+        # thread (discovery waits on a timeout, it held Settings > Devices)
+        _ask_soon(asker)
+        return hit[1]
     try:
         found = asker()
     except Exception:  # noqa: BLE001

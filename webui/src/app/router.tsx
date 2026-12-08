@@ -7,6 +7,7 @@ import { reportBrowserError } from '@/platform/error-reporting';
 import { getShellBridge } from '@/platform/shell/bridge';
 import { noteNavigation, resetNavigationHistory } from '@/platform/shell/last-navigation';
 import { LibrarySearchHost } from '@/routes/library/-ui/interactive-search-host';
+import { UseFileHost } from '@/routes/library/-ui/use-file-host';
 import { routeTree } from '@/routeTree.gen';
 
 import { createAppQueryClient } from './query-client';
@@ -85,6 +86,7 @@ export function AppRouterProvider({
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
       <LibrarySearchHost />
+      <UseFileHost />
     </QueryClientProvider>
   );
 }

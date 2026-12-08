@@ -272,6 +272,11 @@ export function cancelTask(playlistId: string, trackIndex: number): Promise<Canc
   );
 }
 
+/** Take a track out of a cooled source's line (#2414). It never started. */
+export function cancelWaiting(waitId: number): Promise<AdlResult> {
+  return readJson<AdlResult>(apiClient.post(`downloads/waiting/${waitId}/cancel`));
+}
+
 export interface CancelBatchResult extends AdlResult {
   cancelled_tasks?: number;
 }

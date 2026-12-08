@@ -14,6 +14,22 @@ const base = {
 const at = (patch: Partial<PlayerState>) => ({ ...base, ...patch }) as PlayerState;
 
 group('what loading says', () => {
+  it('a song converted for this browser says it is getting it ready, the first time only', () => {
+    const converting = at({
+      phase: 'opening',
+      source: { via: 'disk', tookMs: 100, converted: { from: 'ALAC', to: 'FLAC', ready: false } },
+    });
+    expect(describe(converting, 0)).toEqual({
+      title: 'Getting the song ready',
+      detail: 'ALAC to FLAC for this browser. Only the first time: after this it starts at once.',
+    });
+    const ready = at({
+      phase: 'opening',
+      source: { via: 'disk', tookMs: 100, converted: { from: 'ALAC', to: 'FLAC', ready: true } },
+    });
+    expect(describe(ready, 0)?.title).toBe('Opening the file');
+  });
+
   it('looks, then says why it is taking a while', () => {
     expect(describe(at({ phase: 'locating', phaseSince: 0 }), 1000)?.title).toBe(
       'Finding the file',

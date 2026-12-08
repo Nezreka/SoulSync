@@ -205,6 +205,142 @@ def _find_group(db, profile_id, key):
     return None
 
 
+def _music_quality_label(db=None) -> str:
+    """Active audio quality profile label for request cards (#2416)."""
+    if db is not None and hasattr(db, "list_quality_profiles"):
+        try:
+            profiles = db.list_quality_profiles() or []
+            if profiles and isinstance(profiles[0], dict) and profiles[0].get("name"):
+                return str(profiles[0]["name"])
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("audio requests: list_quality_profiles failed: %s", exc)
+    try:
+        from core.settings import config_manager
+        qp = config_manager.get("quality_profile") or {}
+        if isinstance(qp, dict):
+            name = qp.get("name") or qp.get("preset")
+            if name:
+                return str(name)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("audio requests: quality_profile config lookup failed: %s", exc)
+    return "Default"
+
+
+def _enrich_audio_requests(db, pending, history, pending_videos, video_history,
+                           pending_media, media_history) -> None:
+    """Stamp audio/music/media request payloads with avatars, approver,
+    library, quality profile, source, last-modified and history (#2416)."""
+    try:
+        profiles = {
+            int(p["id"]): p
+            for p in (db.get_all_profiles() or [])
+            if p.get("id") is not None
+        }
+    except Exception:  # noqa: BLE001
+        profiles = {}
+
+    quality_label = _music_quality_label(db)
+
+    def _p(pid):
+        try:
+            return profiles.get(int(pid)) if pid is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    def _stamp(item: dict, *, default_library: str, quality: str | None) -> None:
+        rp = _p(item.get("profile_id"))
+        if not item.get("requester_name") and rp:
+            item["requester_name"] = rp.get("name")
+        item["requester_avatar_url"] = (rp or {}).get("avatar_url")
+        item["requester_avatar_color"] = (rp or {}).get("avatar_color") or "#6366f1"
+
+        res_by = item.get("resolved_by")
+        ap = _p(res_by)
+        approved_name = (ap.get("name") if ap else None) or (
+            "Admin" if res_by == 1 else (f"User #{res_by}" if res_by else None)
+        )
+        item["approved_by_name"] = approved_name
+        item["approved_by_avatar_url"] = (ap or {}).get("avatar_url")
+        item["approved_by_avatar_color"] = (ap or {}).get("avatar_color") or "#6366f1"
+
+        avail_at = item.get("available_at")
+        res_at = item.get("resolved_at")
+        mod_at = avail_at or res_at
+        item["last_modified_at"] = mod_at
+        item["last_modified_by_name"] = (
+            "System" if (avail_at and mod_at == avail_at) else approved_name
+        ) if mod_at else None
+
+        item.setdefault("source", "soulsync")
+        item["source_label"] = "Seerr" if item["source"] == "seerr" else "SoulSync"
+        item["target_library_name"] = item.get("target_library_name") or default_library
+        item["quality_profile_name"] = item.get("quality_profile_name") or quality
+
+        events = []
+        created = item.get("created_at")
+        if created:
+            events.append({
+                "event_type": "submitted",
+                "actor_id": item.get("profile_id"),
+                "actor_name": item.get("requester_name"),
+                "actor_avatar_url": item["requester_avatar_url"],
+                "actor_avatar_color": item["requester_avatar_color"],
+                "source": item["source"],
+                "details": None,
+                "created_at": created,
+            })
+        status = item.get("status")
+        if status in ("approved", "awaiting_selection", "available", "removed") and res_at:
+            events.append({
+                "event_type": "approved",
+                "actor_id": res_by,
+                "actor_name": approved_name or "Admin",
+                "actor_avatar_url": item["approved_by_avatar_url"],
+                "actor_avatar_color": item["approved_by_avatar_color"],
+                "source": "soulsync",
+                "details": "Held for release pick" if status == "awaiting_selection" else item.get("admin_response"),
+                "created_at": res_at,
+            })
+        elif status == "declined" and res_at:
+            events.append({
+                "event_type": "declined",
+                "actor_id": res_by,
+                "actor_name": approved_name or "Admin",
+                "actor_avatar_url": item["approved_by_avatar_url"],
+                "actor_avatar_color": item["approved_by_avatar_color"],
+                "source": "soulsync",
+                "details": item.get("admin_response"),
+                "created_at": res_at,
+            })
+        if avail_at:
+            events.append({
+                "event_type": "available",
+                "actor_id": None,
+                "actor_name": "System",
+                "actor_avatar_url": None,
+                "actor_avatar_color": None,
+                "source": "system",
+                "details": f"Available in {item['target_library_name']}",
+                "created_at": avail_at,
+            })
+        item["history"] = events
+
+    for g in pending:
+        _stamp(g, default_library="Music", quality=quality_label)
+    for h in history:
+        _stamp(h, default_library="Music", quality=quality_label)
+    for v in pending_videos:
+        _stamp(v, default_library="Music Videos", quality="Video")
+    for v in video_history:
+        _stamp(v, default_library="Music Videos", quality="Video")
+    for m in pending_media:
+        lib = "Audiobooks" if m.get("kind") == "audiobook" else "Podcasts"
+        _stamp(m, default_library=lib, quality="Audio")
+    for m in media_history:
+        lib = "Audiobooks" if m.get("kind") == "audiobook" else "Podcasts"
+        _stamp(m, default_library=lib, quality="Audio")
+
+
 @bp.route("/api/requests/music", methods=["GET"])
 @signed_in
 def list_music_requests():
@@ -249,12 +385,16 @@ def list_music_requests():
     else:
         media_history = [r for r in media_rows if r["status"] == status]
     counts["pending_media"] = sum(1 for r in media_rows if r["status"] == "pending")
+    pub_pending_media = [_media_public(r) for r in pending_media]
+    pub_media_history = [_media_public(r) for r in media_history]
+    _enrich_audio_requests(db, pending, history, pending_videos, video_history,
+                           pub_pending_media, pub_media_history)
     me = db.get_profile(pid) or {}
     mode = _music_mode(db, me)
     return jsonify({"success": True, "pending": pending, "history": history, "counts": counts,
                     "pending_videos": pending_videos, "video_history": video_history,
-                    "pending_media": [_media_public(r) for r in pending_media],
-                    "media_history": [_media_public(r) for r in media_history],
+                    "pending_media": pub_pending_media,
+                    "media_history": pub_media_history,
                     "asks_first": mode != "download", "can_request": mode != "none",
                     "moderator": _may_answer(None) and not is_admin_request(),
                     "acquisition": acquisition.modes(),

@@ -15,6 +15,7 @@
 import { type KeyboardEvent, useEffect, useReducer, useRef, useState } from 'react';
 
 import { useFeaturesLocked } from '@/platform/features';
+import { THEME_OPTIONS, type ThemePreference, useThemePreference } from '@/platform/theme';
 
 import type { SettingsTabProps } from '../host';
 import type { SettingsStore } from '../settings-store';
@@ -48,17 +49,30 @@ interface WeatherData {
   enabled?: boolean;
   units?: string;
   holidays?: boolean;
+  /** an admin's view only: members without a town of their own read the household's */
+  share_household?: boolean;
   location?: { name?: string; query?: string } | null;
   snapshot?: { fetched_at?: string; current?: { temp?: number } | null } | null;
 }
 
 async function weatherApi(method: string, path: string, body?: unknown): Promise<WeatherData> {
   const response = await fetch('/api/weather' + path, {
+    // a request lost to a server restart never answered, and the card sat on
+    // "Loading…" for good: it gives up and says so
+    signal: AbortSignal.timeout(12_000),
     method,
     headers: { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   return (await response.json()) as WeatherData;
+}
+
+/** "2026-12-06T19:43:47.155586+00:00" -> "11:43 AM" (the viewer's clock); anything else as is */
+export function updatedAt(raw: string | undefined): string {
+  if (!raw) return 'recently';
+  const at = new Date(raw);
+  if (!/\d{4}-\d{2}-\d{2}T/.test(raw) || Number.isNaN(at.getTime())) return raw;
+  return at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 }
 
 /** the line under the location: where, how warm, how fresh */
@@ -69,7 +83,7 @@ export function weatherStatus(data: WeatherData): string {
     const unit = data.units === 'celsius' ? '°C' : '°F';
     return temp === null
       ? `${data.location.name}: waiting for the first forecast`
-      : `${data.location.name}, ${temp}${unit}, updated ${data.snapshot.fetched_at || 'recently'}`;
+      : `${data.location.name}, ${temp}${unit}, updated ${updatedAt(data.snapshot.fetched_at)}`;
   }
   if (data.location) {
     // switched off also means no snapshot: say that, not "unavailable"
@@ -103,6 +117,8 @@ function useWeather(opened: number) {
   const [enabled, setEnabled] = useState(true);
   const [holidays, setHolidays] = useState(true);
   const [celsius, setCelsius] = useState(false);
+  /** null: not an admin, so no switch */
+  const [household, setHousehold] = useState<boolean | null>(null);
   const [status, setStatus] = useState('Loading…');
   const [failed, setFailed] = useState(false);
   /** for the hero: null until it loaded */
@@ -124,6 +140,7 @@ function useWeather(opened: number) {
       setEnabled(data.enabled !== false);
       setCelsius(data.units === 'celsius');
       setHolidays(data.holidays !== false);
+      setHousehold(typeof data.share_household === 'boolean' ? data.share_household : null);
       setStatus(weatherStatus(data));
       setFailed(false);
       setLine({ place: data.location?.name || '', enabled: data.enabled !== false });
@@ -148,6 +165,7 @@ function useWeather(opened: number) {
     enabled,
     holidays,
     celsius,
+    household,
     status,
     failed,
     line,
@@ -212,6 +230,21 @@ function useWeather(opened: number) {
         // the sidebar is re-read either way and shows what the server holds
       } finally {
         rebootSidebar();
+      }
+    },
+    async toggleHousehold(next: boolean) {
+      setHousehold(next);
+      try {
+        const response = await fetch('/api/weather/household', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ enabled: next }),
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        toast(next ? 'Household weather shared' : 'Household weather not shared', 'success');
+      } catch (error) {
+        setHousehold(!next);
+        toast('Could not update the setting: ' + message(error), 'error');
       }
     },
     async toggleUnits(next: boolean) {
@@ -304,6 +337,20 @@ function WeatherCard({ weather }: { weather: Weather }) {
           onChange={(event) => void weather.toggleUnits(event.target.checked)}
         />
       </Row>
+      {weather.household !== null ? (
+        <Row
+          label="Share with the household"
+          htmlFor="sw-household"
+          help="Profiles that haven't set a town of their own (kids, a guest) see this weather and its holidays too."
+          more="Off, each profile sees only the town it sets for itself, for a server with people in other places."
+        >
+          <Switch
+            id="sw-household"
+            checked={weather.household}
+            onChange={(event) => void weather.toggleHousehold(event.target.checked)}
+          />
+        </Row>
+      ) : null}
     </Card>
   );
 }
@@ -374,11 +421,85 @@ function AccentSwatches({
   );
 }
 
+const THEME_GROUPS: readonly { id: 'core' | 'classics' | 'daylight' | 'vibes'; label: string }[] = [
+  { id: 'core', label: 'Core' },
+  { id: 'classics', label: 'Classics' },
+  { id: 'daylight', label: 'Daylight' },
+  { id: 'vibes', label: 'Retro & Wild' },
+];
+
+function ThemeSwatches({
+  value,
+  onPick,
+}: {
+  value: ThemePreference;
+  onPick: (value: ThemePreference) => void;
+}) {
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const step =
+      event.key === 'ArrowRight' || event.key === 'ArrowDown'
+        ? 1
+        : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
+          ? -1
+          : 0;
+    if (!step) return;
+    event.preventDefault();
+    const at = THEME_OPTIONS.findIndex((o) => o.value === value);
+    const next = THEME_OPTIONS[(at + step + THEME_OPTIONS.length) % THEME_OPTIONS.length];
+    onPick(next.value);
+    event.currentTarget
+      .querySelector<HTMLElement>(`[data-value="${CSS.escape(next.value)}"]`)
+      ?.focus();
+  };
+  return (
+    <div
+      id="profile-theme-picker"
+      className={s.themeGroups}
+      role="radiogroup"
+      aria-label="Theme"
+      data-value={value}
+      onKeyDown={onKeyDown}
+    >
+      {THEME_GROUPS.map((group) => (
+        <div key={group.id} className={s.themeGroup}>
+          <span className={s.themeGroupLabel}>{group.label}</span>
+          <div className={s.themeGrid}>
+            {THEME_OPTIONS.filter((o) => o.group === group.id).map((option) => {
+              const on = option.value === value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  title={option.hint}
+                  tabIndex={on ? 0 : -1}
+                  data-value={option.value}
+                  data-theme-opt={option.value}
+                  className={s.themeOpt}
+                  onClick={() => onPick(option.value)}
+                >
+                  <span className={s.themeChip} data-chip={option.value} aria-hidden="true" />
+                  <span>{option.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function LookCard({ store }: { store: SettingsStore }) {
   const { state } = useValues(store);
   const values = resolveAppearance(state.settings);
+  const [theme, setTheme] = useThemePreference();
   const changed = (key: string) => useChanged(store, 'ui_appearance', key); // eslint-disable-line react-hooks/rules-of-hooks
 
+  const pickTheme = (next: ThemePreference) => {
+    void setTheme(next);
+  };
   const pickPreset = (preset: string) => {
     window.applyAccentColor?.(preset === 'custom' ? values.custom : preset);
     store.set('ui_appearance', 'accent_preset', preset);
@@ -389,7 +510,17 @@ function LookCard({ store }: { store: SettingsStore }) {
   };
 
   return (
-    <Card title="Look" hint="The color of the app and what plays on the sidebar">
+    <Card
+      title="Look"
+      hint="Your profile's theme, the app's accent color, and the sidebar visualizer"
+    >
+      <Row
+        field
+        label="Theme"
+        help="Saved per profile and followed by the player too. System switches automatically with your device."
+      >
+        <ThemeSwatches value={theme} onPick={pickTheme} />
+      </Row>
       <Row
         field
         label="Accent color"

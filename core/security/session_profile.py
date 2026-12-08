@@ -150,15 +150,23 @@ __all__ = ['resolve_session_profile', 'no_profile_request_is_blocked', 'is_open_
 # what the page shell needs to draw the sidebar before the profile fetch
 # lands (#2156). nothing secret: the same fields /api/profiles/current hands
 # this session anyway.
-_BOOT_PROFILE_FIELDS = ('id', 'is_admin', 'allowed_pages', 'allowed_sides', 'can_download', 'home_page')
+_BOOT_PROFILE_FIELDS = ('id', 'is_admin', 'allowed_pages', 'allowed_sides', 'can_download', 'home_page', 'theme')
 
 
-def boot_profile(profile_id, get_profile) -> Optional[dict]:
+# the permissions webui/static/early-data.js checks before it asks for a
+# page's first data from <head>: the @requires of the routes it may start
+EARLY_DATA_PERMISSIONS = ('music.access', 'music.discover', 'music.library', 'movies.access', 'tv.access')
+
+
+def boot_profile(profile_id, get_profile, can=None) -> Optional[dict]:
     """the slice of the request's profile the page renders in, or None.
 
     profile_id is what the request acts as (g.profile_id: None when signed
     out, locked or nobody picked). None means the page hides the nav until
     init.js knows who it is, so a member never sees the admin's sidebar.
+    can: permission -> bool for this request (core.permissions.can); when
+    given, out['can'] holds EARLY_DATA_PERMISSIONS, so early-data.js never
+    starts a call the route would refuse.
     """
     if not profile_id:
         return None
@@ -175,4 +183,23 @@ def boot_profile(profile_id, get_profile) -> Optional[dict]:
     out = {k: profile.get(k) for k in _BOOT_PROFILE_FIELDS}
     out['is_admin'] = bool(out['is_admin'])
     out['can_download'] = out['can_download'] is not False and out['can_download'] != 0
+    out['theme'] = out.get('theme') or 'dark'
+    if can is not None:
+        granted = {}
+        for perm in EARLY_DATA_PERMISSIONS:
+            try:
+                granted[perm] = bool(can(perm))
+            except Exception as e:  # noqa: BLE001 - unknown means no early call
+                logger.debug("boot permission %s failed: %s", perm, e)
+                granted[perm] = False
+        out['can'] = granted
     return out
+
+
+def counted_profiles(profiles) -> int:
+    """the profiles that decide whether a request with no session is the
+    admin's: every one but the built-in guest while it's switched off. 3.7.1
+    made the guest on first boot, which made every single-user install look
+    like two profiles, and their tokenless scripts got 401 (#2428)"""
+    return sum(1 for p in (profiles or [])
+               if not ((p or {}).get('is_guest') and (p or {}).get('disabled')))

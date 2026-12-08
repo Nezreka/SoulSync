@@ -7,7 +7,7 @@
 
 .box {
   background: var(--bg-secondary);
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   border-radius: var(--radius-xl);
   padding: 28px;
   width: 90%;
@@ -80,7 +80,7 @@
 .keepCount {
   padding: 4px 12px;
   border-radius: var(--radius-pill);
-  background: var(--white-a08);
+  background: var(--elev-a08);
   font-size: 0.86em;
   color: var(--text-2);
 }
@@ -112,9 +112,9 @@
   align-items: flex-start;
   margin: 0 0 14px;
   padding: 12px;
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   border-radius: var(--radius-md);
-  background: var(--white-a03);
+  background: var(--elev-a03);
   font-size: 0.88em;
   color: var(--text-1);
   cursor: pointer;
@@ -150,7 +150,7 @@
   list-style: none;
   max-height: 220px;
   overflow-y: auto;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-md);
 }
 
@@ -163,7 +163,7 @@
 }
 
 .keepPair + .keepPair {
-  border-top: 1px solid var(--white-a06);
+  border-top: 1px solid var(--line-a06);
 }
 
 .keepPairCopy {

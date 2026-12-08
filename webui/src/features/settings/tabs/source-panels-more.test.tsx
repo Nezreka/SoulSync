@@ -13,15 +13,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSettingsStore, type SettingsPayload, type SettingsStore } from '../settings-store';
 import { REDACTED_SECRET_SENTINEL } from './parts';
 import {
+  AudiobookSeedingPolicies,
+  AudiobookUsenetPolicy,
+  MusicSeedingPolicies,
+  MusicUsenetPolicy,
   ProwlarrPanel,
-  restingClock,
   TorrentPanel,
+  TorrentSafetyPolicies,
   UsenetPanel,
   YoutubePanel,
+  restingClock,
 } from './source-panels-more';
 import { createSourcesModel, sourcesModel } from './sources-model';
 import { SourceModal } from './sources-tab';
 import { videoDownloads } from './video-downloads';
+import { VideoSeedingGoals, VideoUsenetBlocks } from './video-source-blocks';
 
 type Shell = Window & Record<string, unknown>;
 const shell = window as unknown as Shell;
@@ -68,16 +74,6 @@ afterEach(async () => {
 });
 
 const input = (id: string) => document.getElementById(id) as HTMLInputElement;
-/** the sheet group a control sits under: the nearest group title above it */
-function groupOf(el: Element): string {
-  const panel = el.closest('[data-react-panel]')!;
-  let title = '';
-  for (const node of panel.querySelectorAll('h4, [data-row], [data-field], [id]')) {
-    if (node.tagName === 'H4') title = node.textContent ?? '';
-    if (node === el) return title;
-  }
-  return title;
-}
 function saved(): SettingsPayload {
   const merged: SettingsPayload = {};
   for (const body of posted)
@@ -101,16 +97,16 @@ describe("the video side's blocks", () => {
         <SourceModal />
         <TorrentPanel store={store} />
         <UsenetPanel store={store} />
+        <VideoSeedingGoals />
+        <VideoUsenetBlocks />
       </>,
     );
     await act(() => videoDownloads.load());
     expect(input('video-seed-ratio').value).toBe('1.5');
     expect((document.getElementById('video-seed-mode') as HTMLSelectElement).value).toBe('client');
-    act(() => sourcesModel.openModal('torrent'));
-    const moved = document.querySelector('#src-modal-body #video-seed-ratio') as HTMLInputElement;
-    expect(moved.value).toBe('1.5');
-    fireEvent.input(moved, { target: { value: '2' } });
-    moved.dispatchEvent(new Event('change', { bubbles: true }));
+    const ratioField = input('video-seed-ratio');
+    fireEvent.input(ratioField, { target: { value: '2' } });
+    ratioField.dispatchEvent(new Event('change', { bubbles: true }));
     await waitFor(() =>
       expect(calls.filter((c) => c.method === 'POST').at(-1)?.body).toMatchObject({
         seed_ratio_goal: 2,
@@ -121,14 +117,12 @@ describe("the video side's blocks", () => {
     );
     act(() => sourcesModel.closeModal());
     expect(input('video-seed-ratio').value).toBe('2');
-    // usenet's video rule is under "For video", after the music one under
-    // "For music"; the next-best release rule is on Downloads > Behaviour now
-    // (downloads.test.tsx)
+    // Policies moved out of the client connection panels (#2415): the usenet
+    // panel holds connection & client defaults only; cleanup lives in Policies
     const usenet = document.getElementById('usenet-client-settings-container')!;
-    const music = usenet.querySelector('#music-usenet-remove-completed-group')!;
-    const video = usenet.querySelector('#video-usenet-remove-completed-group')!;
-    expect(groupOf(music)).toBe('For music');
-    expect(groupOf(video)).toBe('For video');
+    expect(usenet.querySelector('#music-usenet-remove-completed-group')).toBeNull();
+    expect(usenet.querySelector('#video-usenet-remove-completed-group')).toBeNull();
+    expect(document.getElementById('video-usenet-remove-completed-group')).toBeTruthy();
     expect(document.getElementById('video-redownload-failed')).toBeNull();
   });
 });
@@ -200,7 +194,13 @@ describe('the torrent client', () => {
         download_source: { torrent_stall_timeout_seconds: 900, torrent_min_seeders: 0 },
       }),
     );
-    render(<TorrentPanel store={store} />);
+    render(
+      <>
+        <TorrentPanel store={store} />
+        <TorrentSafetyPolicies store={store} />
+        <MusicSeedingPolicies store={store} />
+      </>,
+    );
     expect(input('torrent-stall-timeout').value).toBe('15');
     expect(input('torrent-min-seeders').value).toBe('0');
     expect(input('torrent-client-category').value).toBe('soulsync');
@@ -237,14 +237,22 @@ describe('the torrent client', () => {
     await act(() => model.testOne('torrent'));
     expect(calls[0].body).toEqual({ service: 'torrent_client' });
     expect(dot.className).toBe('ind-status-dot ind-status-dot-error');
-    expect(model.getState().said.torrent_client).toBe('login refused');
+    // kept under the tile's id, which the row reads (#2453: it sat under torrent_client)
+    expect(model.getState().said.torrent).toBe('login refused');
   });
 });
 
 describe('the usenet client', () => {
   it('shows the key for SABnzbd and the login for NZBGet', async () => {
     act(() => store.hydrate({ usenet_client: {} }));
-    render(<UsenetPanel store={store} />);
+    render(
+      <>
+        <UsenetPanel store={store} />
+        <MusicUsenetPolicy store={store} />
+        <AudiobookSeedingPolicies store={store} />
+        <AudiobookUsenetPolicy store={store} />
+      </>,
+    );
     const shown = (id: string) => !document.getElementById(id)!.hidden;
     expect([
       shown('usenet-apikey-group'),

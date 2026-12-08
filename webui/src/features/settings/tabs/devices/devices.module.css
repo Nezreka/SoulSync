@@ -56,7 +56,7 @@
 .kind {
   flex: none;
   width: 56px;
-  color: var(--white-a65);
+  color: var(--fg-a65);
   font-size: 12px;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -65,7 +65,7 @@
 .guide {
   margin: 0;
   padding-left: 18px;
-  color: var(--white-a80);
+  color: var(--fg-a80);
   font-size: 13px;
 }
 
@@ -111,4 +111,76 @@
    under them on a phone */
 .deviceMain {
   flex: 1 1 220px;
+  white-space: normal;
+}
+
+/* nothing paired yet: one calm line, not a warning */
+.empty {
+  padding: 14px 16px;
+  border: 1px dashed var(--line-a10);
+  border-radius: var(--radius-lg);
+  color: var(--fg-a65);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.empty b {
+  color: var(--text-bright);
+  font-weight: 600;
+}
+
+/* a small heading inside a card: the list under it */
+.subhead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+  margin-top: 4px;
+  color: var(--fg-a80);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.subhead > span + span {
+  font-weight: 400;
+}
+
+/* the router's answer, with its one button */
+.portLine {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.forward {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--elev-a03);
+  color: var(--fg-a75);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.forwardLabel {
+  color: var(--fg-a50);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.forward b {
+  color: var(--text-bright);
+  font-weight: 600;
+}
+
+.ports {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
 }

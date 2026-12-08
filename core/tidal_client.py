@@ -1220,13 +1220,20 @@ class TidalClient:
             return None
 
     @rate_limited
-    def search_track(self, artist: str, title: str) -> Optional[Dict]:
-        """Search for a track by artist + title. Returns first result as raw dict or None."""
+    def search_track(self, artist: str, title: str, artist_id: Optional[str] = None) -> Optional[Dict]:
+        """Search for a track by artist + title. Returns best matching result as raw dict or None.
+
+        When ``artist_id`` is provided (the library artist's known Tidal ID),
+        candidates carrying artist relationships that do not include ``artist_id``
+        are skipped so another artist's song with the same title cannot hijack
+        the track match and pollute its artist credits (#2456).
+        """
         try:
             if not self._ensure_valid_token():
                 return None
 
             query = f"{artist} {title}" if artist else title
+            wanted_artist_id = str(artist_id).strip() if artist_id else None
 
             data = self._search_results(query, 'tracks', 'search_track')
             if data is not None:
@@ -1246,15 +1253,26 @@ class TidalClient:
                         if 'attributes' in item and 'id' in item:
                             flat = dict(item['attributes'])
                             flat['id'] = item['id']
-                            # Preserve artist relationship for cross-verification
+                            # Preserve all artist relationships for cross-verification
                             try:
                                 rel_artists = item.get('relationships', {}).get('artists', {}).get('data', [])
-                                if rel_artists:
-                                    flat['artist'] = {'id': rel_artists[0].get('id')}
+                                rel_ids = [
+                                    str(a.get('id'))
+                                    for a in rel_artists
+                                    if isinstance(a, dict) and a.get('id')
+                                ]
+                                if rel_ids:
+                                    flat['artist'] = {'id': rel_ids[0]}
+                                    flat['artist_ids'] = rel_ids
                             except (AttributeError, IndexError, TypeError):
                                 pass
                         else:
-                            flat = item
+                            flat = dict(item) if isinstance(item, dict) else item
+                        cand_ids = [str(x) for x in (flat.get('artist_ids') or []) if x]
+                        if not cand_ids and isinstance(flat.get('artist'), dict) and flat['artist'].get('id'):
+                            cand_ids = [str(flat['artist']['id'])]
+                        if wanted_artist_id and cand_ids and wanted_artist_id not in cand_ids:
+                            continue
                         item_title = flat.get('title', '')
                         score = SequenceMatcher(None, title.lower(), item_title.lower()).ratio()
                         if score > best_score:
@@ -1450,6 +1468,41 @@ class TidalClient:
             f"Retrieved {len(hydrated)}/{len(track_ids)} tracks for Tidal album {album_id}"
         )
         return hydrated
+
+    @rate_limited
+    def track_artist_credits(self, track_id: str) -> Optional[List[Dict[str, str]]]:
+        """The artists Tidal credits on a track, in order, as
+        ``[{"id", "name"}]``. None when Tidal can't say."""
+        try:
+            if not str(track_id or '').strip() or not self._ensure_valid_token():
+                return None
+            response = self.session.get(
+                f"{self.base_url}/tracks/{str(track_id).strip()}",
+                params={'countryCode': 'US', 'include': 'artists'},
+                headers={'accept': 'application/vnd.api+json'},
+                timeout=10,
+            )
+            if response.status_code == 429:
+                raise Exception("Rate limited (429) on track_artist_credits")
+            if response.status_code != 200:
+                logger.debug(f"Tidal track artists failed: {response.status_code}")
+                return None
+            data = response.json() or {}
+        except Exception as e:
+            if _is_rate_limit_error(e):
+                raise  # the rate_limited decorator paces and retries
+            logger.debug(f"Tidal track artists for {track_id} unavailable: {e}")
+            return None
+        names = {
+            str(item.get('id')): str((item.get('attributes') or {}).get('name') or '').strip()
+            for item in data.get('included') or []
+            if isinstance(item, dict) and item.get('type') == 'artists'
+        }
+        refs = ((((data.get('data') or {}).get('relationships') or {})
+                 .get('artists') or {}).get('data') or [])
+        out = [{'id': str(ref.get('id')), 'name': names[str(ref.get('id'))]}
+               for ref in refs if isinstance(ref, dict) and names.get(str(ref.get('id')))]
+        return out or None
 
     @rate_limited
     def get_track(self, track_id: str) -> Optional[Dict]:

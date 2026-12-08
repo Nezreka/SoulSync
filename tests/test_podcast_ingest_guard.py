@@ -200,4 +200,7 @@ def test_a_body_over_the_cap_is_refused_not_truncated():
 
 def test_the_caps_are_sane():
     assert MAX_FEED_BYTES >= 1024 * 1024
+    # a real show's feed (acast, years of episodes with full notes) was 13 MB
+    assert MAX_FEED_BYTES >= 13 * 1024 * 1024
+    assert MAX_FEED_BYTES <= 64 * 1024 * 1024
     assert MAX_OPML_BYTES >= 1024 * 1024

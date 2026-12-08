@@ -242,6 +242,15 @@ class ListeningStatsWorker:
         except Exception as e:
             logger.warning(f"Tagging earlier {server} plays by account failed, will retry: {e}")
 
+    def _backfill_last_played_once(self):
+        """the dates the play count poll cleared, back from the history (once)"""
+        try:
+            filled = self.db.backfill_last_played_from_history()
+            if filled:
+                logger.info(f"Restored last played for {filled} tracks from the listening history")
+        except Exception as e:
+            logger.warning(f"Restoring last played from history failed, will retry: {e}")
+
     _JELLYFIN_SEEDED_KEY = 'listening_jellyfin_seeded_{user}'
     _JELLYFIN_SEED_LIMIT = 5000
 
@@ -418,6 +427,7 @@ class ListeningStatsWorker:
                 self.db.update_track_play_counts(updates)
                 self.stats['tracks_updated'] += len(updates)
                 logger.info(f"Updated play counts for {len(updates)} tracks")
+        self._backfill_last_played_once()
 
         # Step 2b: Per-user curation signals (favourites / ratings / playlist
         # membership) for the Expired Download Cleaner.

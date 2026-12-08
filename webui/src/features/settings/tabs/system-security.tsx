@@ -861,7 +861,7 @@ export function SecurityView({ store }: { store: SettingsStore }) {
                 field
                 label="Required group"
                 htmlFor="security-oidc-required-group"
-                help="Only accounts in this group get in. Empty lets every account at the provider sign in."
+                help="Only accounts in one of these groups get in (separate several with commas, case doesn't matter). Empty lets every account at the provider sign in."
               >
                 <TextField
                   wide

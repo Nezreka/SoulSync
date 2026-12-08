@@ -52,7 +52,7 @@
 }
 
 .row:hover {
-  background: var(--white-a08);
+  background: var(--elev-a08);
 }
 
 .hero,
@@ -60,7 +60,7 @@
   height: 34px;
   padding: 0 14px 0 11px;
   border-radius: var(--radius-pill);
-  background: var(--white-a08);
+  background: var(--elev-a08);
   color: var(--text-1);
   font-size: 13px;
   font-weight: 600;
@@ -68,11 +68,11 @@
 
 .hero:hover,
 .toolbar:hover {
-  background: var(--white-a14);
+  background: var(--elev-a14);
 }
 
 .buttonLocked {
-  color: rgb(var(--accent-rgb));
+  color: var(--accent-ink);
 }
 
 /* #2119: on an album row a locked padlock sits in a lit disc, so it reads at
@@ -100,7 +100,7 @@
 
 .buttonLocked.hero .padlock,
 .buttonLocked.toolbar .padlock {
-  color: rgb(var(--accent-rgb));
+  color: var(--accent-ink);
 }
 
 .buttonChanged,
@@ -150,11 +150,11 @@
   width: min(520px, 100%);
   max-height: calc(100vh - 48px);
   overflow: hidden;
-  border: 1px solid var(--white-a10);
+  border: 1px solid var(--line-a10);
   border-radius: var(--radius-sheet);
   outline: none;
   background: var(--bg-raised);
-  box-shadow: 0 40px 120px var(--black-a60);
+  box-shadow: 0 40px 120px var(--shadow-a60);
   color: var(--text-bright);
   animation: rise var(--dur-base, 220ms) var(--ease-out);
 }
@@ -179,8 +179,8 @@
   width: 52px;
   height: 52px;
   border-radius: var(--radius-circle);
-  background: var(--white-a06);
-  box-shadow: inset 0 0 0 1px var(--white-a10);
+  background: var(--elev-a06);
+  box-shadow: inset 0 0 0 1px var(--line-a10);
   color: var(--text-2);
   transition:
     background var(--dur-base, 220ms) ease,
@@ -194,7 +194,7 @@
   box-shadow:
     inset 0 0 0 1px rgba(var(--accent-rgb), 0.4),
     0 0 32px rgba(var(--accent-rgb), 0.22);
-  color: rgb(var(--accent-rgb));
+  color: var(--accent-ink);
 }
 
 .headText {
@@ -243,7 +243,7 @@
 }
 
 .close:hover {
-  background: var(--white-a08);
+  background: var(--elev-a08);
   color: var(--text-1);
 }
 
@@ -258,7 +258,7 @@
 .loading {
   height: 260px;
   border-radius: var(--radius-md);
-  background: var(--white-a04);
+  background: var(--elev-a04);
 }
 
 .label {
@@ -274,8 +274,8 @@
   display: flex;
   flex-direction: column;
   border-radius: var(--radius-md);
-  background: var(--white-a04);
-  box-shadow: inset 0 0 0 1px var(--white-a08);
+  background: var(--elev-a04);
+  box-shadow: inset 0 0 0 1px var(--line-a08);
 }
 
 .switchRow {
@@ -295,7 +295,7 @@
 }
 
 .switches .switchRow + .switchRow {
-  border-top: 1px solid var(--white-a06);
+  border-top: 1px solid var(--line-a06);
 }
 
 .switchRow:disabled {
@@ -329,7 +329,7 @@
   width: 36px;
   height: 22px;
   border-radius: var(--radius-pill);
-  background: var(--white-a14);
+  background: var(--elev-a14);
   transition: background var(--dur-fast) ease;
 }
 
@@ -355,8 +355,8 @@
 
 .also {
   border-radius: var(--radius-md);
-  background: var(--white-a04);
-  box-shadow: inset 0 0 0 1px var(--white-a08);
+  background: var(--elev-a04);
+  box-shadow: inset 0 0 0 1px var(--line-a08);
 }
 
 .note {
@@ -401,7 +401,7 @@
 .chip {
   padding: 4px 10px;
   border-radius: var(--radius-pill);
-  background: var(--white-a08);
+  background: var(--elev-a08);
   color: var(--text-2);
   font-size: 12px;
   font-weight: 500;
@@ -424,7 +424,7 @@
 }
 
 .skips li + li {
-  border-top: 1px solid var(--white-a06);
+  border-top: 1px solid var(--line-a06);
 }
 
 .skipWhat {
@@ -445,7 +445,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 16px 22px 18px 26px;
-  border-top: 1px solid var(--white-a08);
+  border-top: 1px solid var(--line-a08);
 }
 
 .footEnd {
@@ -475,12 +475,12 @@
 }
 
 .quiet {
-  background: var(--white-a08);
+  background: var(--elev-a08);
   color: var(--text-1);
 }
 
 .quiet:hover:not(:disabled) {
-  background: var(--white-a14);
+  background: var(--elev-a14);
 }
 
 .primary {

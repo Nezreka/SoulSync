@@ -55,7 +55,24 @@ export function tailscaleLine(ts: Tailscale): { tone: 'ok' | 'warn' | 'idle'; wo
   return { tone: 'idle', words: 'Not on this server yet' };
 }
 
-export function RemoteAccessCard({ active }: { active: boolean }) {
+export function RemoteAccessCard({
+  active,
+  embedded,
+  refresh = 0,
+  poke = 0,
+  onState,
+}: {
+  active: boolean;
+  /** on the Devices page: the answer is said at the top of the page
+   *  (ReachSummary), so this card is only the ways in */
+  embedded?: boolean;
+  /** bumped by the page to look again, afresh */
+  refresh?: number;
+  /** bumped by the page to read it again (a phone test started up there) */
+  poke?: number;
+  /** every answer read, for the top of the page */
+  onState?: (ra: RemoteAccess) => void;
+}) {
   const [ra, setRa] = useState<RemoteAccess | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [looking, setLooking] = useState(false);
@@ -78,6 +95,18 @@ export function RemoteAccessCard({ active }: { active: boolean }) {
     if (active) void load();
   }, [active, load]);
 
+  useEffect(() => {
+    if (refresh > 0) void load(true);
+  }, [refresh, load]);
+
+  useEffect(() => {
+    if (poke > 0) void load();
+  }, [poke, load]);
+
+  useEffect(() => {
+    if (ra) onState?.(ra);
+  }, [ra, onState]);
+
   // a phone test is out: look for the phone's visit now and then
   const waiting = !!ra?.probe && !ra.probe.hits.some((h) => h.via === 'outside');
   useEffect(() => {
@@ -86,9 +115,10 @@ export function RemoteAccessCard({ active }: { active: boolean }) {
     return () => window.clearInterval(t);
   }, [active, waiting, load]);
 
+  const title = embedded ? 'Ways in without opening a port' : 'Reach from anywhere';
   if (error && !ra) {
     return (
-      <Card title="Reach from anywhere">
+      <Card title={title}>
         <div className={css.pad}>
           <Note>{error}</Note>
         </div>
@@ -97,7 +127,7 @@ export function RemoteAccessCard({ active }: { active: boolean }) {
   }
   if (!ra) {
     return (
-      <Card title="Reach from anywhere">
+      <Card title={title}>
         <div className={css.pad}>
           <StatusWords tone="busy">Looking at this server's connection…</StatusWords>
         </div>
@@ -107,32 +137,45 @@ export function RemoteAccessCard({ active }: { active: boolean }) {
 
   const v = ra.verdict;
   const open = way ?? firstWay(ra);
-  const needsWays = v.state !== 'direct';
+  // on the Devices page the guides open by themselves only when they are the
+  // answer (CGNAT, a router in front); else the top of the page says what to
+  // do and they wait behind one button
+  const needsWays = embedded ? v.state === 'blocked' : v.state !== 'direct';
   const showGuides = needsWays || showWays;
 
   return (
     <Card
-      title="Reach from anywhere"
-      hint="Whether the app and your browser can get to this server away from home."
+      title={title}
+      hint={
+        embedded
+          ? 'Tailscale or a Cloudflare Tunnel get your devices in with no port open on your router. Free, and nothing to sign up for with us.'
+          : 'Whether the app and your browser can get to this server away from home.'
+      }
       data-testid="remote-access"
+      id="devices-ways-in"
+      data-reach-ways=""
       actions={
-        <Btn small kind="ghost" icon="refresh" busy={looking} onClick={() => void load(true)}>
-          Check again
-        </Btn>
+        embedded ? undefined : (
+          <Btn small kind="ghost" icon="refresh" busy={looking} onClick={() => void load(true)}>
+            Check again
+          </Btn>
+        )
       }
     >
       <div className={css.pad}>
-        <div className={css.verdict} data-state={v.state}>
-          <StatusWords tone={VERDICT_TONE[v.state]} live>
-            {v.title}
-          </StatusWords>
-          {v.words ? <p className={css.words}>{v.words}</p> : null}
-          {v.state === 'unknown' ? <PhoneTest ra={ra} kind="direct" onStarted={setRa} /> : null}
-        </div>
+        {embedded ? null : (
+          <div className={css.verdict} data-state={v.state}>
+            <StatusWords tone={VERDICT_TONE[v.state]} live>
+              {v.title}
+            </StatusWords>
+            {v.words ? <p className={css.words}>{v.words}</p> : null}
+            {v.state === 'unknown' ? <PhoneTest ra={ra} kind="direct" onStarted={setRa} /> : null}
+          </div>
+        )}
 
         {showGuides ? (
           <>
-            {needsWays ? (
+            {needsWays && !embedded ? (
               <div className={css.waysHead}>
                 <h5 className={css.waysTitle}>Two free ways around it</h5>
                 <span className={itemClass.dim}>
@@ -173,7 +216,9 @@ export function RemoteAccessCard({ active }: { active: boolean }) {
         ) : (
           <div>
             <Btn small kind="ghost" onClick={() => setShowWays(true)}>
-              Other ways in (Tailscale, Cloudflare Tunnel)
+              {embedded
+                ? 'Set up Tailscale or a Cloudflare Tunnel'
+                : 'Other ways in (Tailscale, Cloudflare Tunnel)'}
             </Btn>
           </div>
         )}
@@ -530,7 +575,7 @@ function TunnelGuide({
 }
 
 /** a one-time link for the phone, with wifi off */
-function PhoneTest({
+export function PhoneTest({
   ra,
   kind,
   onStarted,

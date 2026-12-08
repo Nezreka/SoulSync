@@ -15,6 +15,7 @@ import core.imports.paths as import_paths
 from core.imports.collab_artist import credit_segments, split_credit_primary
 from core.imports.paths import build_final_path_for_track
 from core.metadata import source as src_module
+from tests.credit_knowledge_fakes import knowledge
 
 TEMPLATE = "$albumartist/$albumtype/[$year] $album/$track - $title"
 CREED = "Creed, 3 Doors Down & Finger Eleven"
@@ -44,8 +45,8 @@ def _cfg(monkeypatch, tmp_path, mode="first", library=()):
     monkeypatch.setattr(import_paths, "_get_config_manager", lambda: config)
     monkeypatch.setattr(import_paths, "_get_album_tracks_for_source", lambda *a: None)
     known = {n.casefold() for n in library}
-    monkeypatch.setattr(import_paths, "library_has_artist", lambda n: n.casefold() in known)
-    monkeypatch.setattr(import_paths, "library_has_identified_artist", lambda n: False)
+    monkeypatch.setattr(import_paths, "credit_knowledge",
+                        knowledge(is_artist=lambda n: n.casefold() in known, is_act=lambda n: False))
     return config
 
 
@@ -88,11 +89,22 @@ def test_classical_credits_with_semicolons_split(monkeypatch, tmp_path):
     _cfg(monkeypatch, tmp_path)
     assert _path(tmp_path, "Johannes Brahms; Joshua Bell", "Johannes Brahms; Joshua Bell")[0] \
         == "Johannes Brahms"
+    barber = "Samuel Barber; Ruth Golden, David Zinman, Terry Edwards, Donald Barra"
+    assert _path(tmp_path, barber, barber)[0] == "Samuel Barber"
+    # the commas before a ";" are no list on their own: "Tyler, The Creator;
+    # Kali Uchis" reads the same. Nothing known, the group stays one name
+    long_credit = ("Пётр Ильич Чайковский, Henryk Wieniawski, Johannes Brahms, "
+                   "Robert Schumann; Joshua Bell")
+    assert _path(tmp_path, long_credit, long_credit)[0] == (
+        "Пётр Ильич Чайковский, Henryk Wieniawski, Johannes Brahms, Robert Schumann")
+
+
+def test_classical_composers_the_library_knows_split(monkeypatch, tmp_path):
+    _cfg(monkeypatch, tmp_path, library=("Пётр Ильич Чайковский", "Henryk Wieniawski",
+                                         "Johannes Brahms", "Robert Schumann"))
     long_credit = ("Пётр Ильич Чайковский, Henryk Wieniawski, Johannes Brahms, "
                    "Robert Schumann; Joshua Bell")
     assert _path(tmp_path, long_credit, long_credit)[0] == "Пётр Ильич Чайковский"
-    barber = "Samuel Barber; Ruth Golden, David Zinman, Terry Edwards, Donald Barra"
-    assert _path(tmp_path, barber, barber)[0] == "Samuel Barber"
 
 
 def test_a_duo_named_first_keeps_its_name(monkeypatch, tmp_path):
@@ -139,8 +151,8 @@ def test_album_artist_tag_follows_the_same_rule():
         "source": "deezer",
     }
     with patch.object(src_module, "get_config_manager", return_value=cfg), \
-            patch.object(src_module, "library_has_artist", lambda n: False), \
-            patch.object(src_module, "library_has_identified_artist", lambda n: False):
+            patch.object(src_module, "credit_knowledge",
+                         knowledge(is_artist=lambda n: False, is_act=lambda n: False)):
         meta = src_module.extract_source_metadata(
             context, {"name": "3 Doors Down"}, {"album_name": "Hits"})
     assert meta["album_artist"] == "Creed"
@@ -151,8 +163,8 @@ def test_web_server_copy_of_the_replacer_agrees(monkeypatch):
 
     monkeypatch.setattr(web_server, "config_manager",
                         _Config({"file_organization.collab_artist_mode": "first"}))
-    monkeypatch.setattr(web_server, "library_has_artist", lambda n: False)
-    monkeypatch.setattr(web_server, "library_has_identified_artist", lambda n: False)
+    monkeypatch.setattr(web_server, "credit_knowledge",
+                        knowledge(is_artist=lambda n: False, is_act=lambda n: False))
     ctx = {"artist": "3 Doors Down", "albumartist": CREED, "album": "Hits",
            "title": "Song", "track_number": 1, "disc_number": 1, "year": "2004",
            "_artists_list": [{"name": CREED}], "_track_artists_list": [{"name": "3 Doors Down"}]}

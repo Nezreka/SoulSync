@@ -57,7 +57,47 @@ describe('describeFinding: a tag-scan finding', () => {
   });
 });
 
+describe('describeFinding: a Re-tag job finding (#2476)', () => {
+  it('names what the fix writes from the rows it will write', () => {
+    const finding = {
+      ...scan({ title: 'Attack on Tarir' }, { total_discs: 'mismatch', year: 'differs' }),
+      preview: [
+        { key: 'total_discs', label: 'Disc total', before: '2', after: '1' },
+        { key: 'SPOTIFY_ARTIST_ID', label: 'Spotify artist id', before: '', after: '3Ob' },
+      ],
+    };
+    expect(describeFinding(finding, 'Apply Tags').fix).toBe(
+      "Apply Tags writes the library's disc total and spotify artist id into the file. Nothing else in it changes.",
+    );
+  });
+});
+
 describe('describeFinding: plain words per type', () => {
+  it('a split no provider confirms says so and asks to check it first', () => {
+    const finding = (details: Record<string, unknown>) => ({
+      finding_type: 'comma_artist_split',
+      title: 'Combined artist: ODESZA; RY X',
+      details: {
+        combined_name: 'ODESZA; RY X',
+        split_artists: ['ODESZA', 'RY X'],
+        track_count: 1,
+        ...details,
+      },
+    });
+    expect(describeFinding(finding({ confirmed: true }), 'Split Artists')).toEqual({
+      title: 'ODESZA; RY X',
+      sub: '1 track',
+      problem: 'This artist is really 2 artists in one name.',
+      fix: 'Split Artists splits it into ODESZA and RY X in your library.',
+    });
+    expect(describeFinding(finding({ needs_confirmation: true }), 'Split Artists')).toEqual({
+      title: 'ODESZA; RY X',
+      sub: '1 track',
+      problem: 'This may be 2 artists in one name. No provider confirms it.',
+      fix: 'Check it first. Split Artists splits it into ODESZA and RY X in your library.',
+    });
+  });
+
   it('missing lyrics drops the quoted title and the file extension', () => {
     expect(
       describeFinding(

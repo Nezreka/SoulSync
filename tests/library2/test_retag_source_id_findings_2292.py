@@ -66,4 +66,6 @@ def test_the_stored_snapshot_keeps_isrc_bpm_and_source_ids():
 def test_a_file_without_them_gets_no_empty_keys():
     from core.library2.tag_cache import normalized_tag_snapshot
     snap = normalized_tag_snapshot({'title': 'x', 'isrc': '', 'bpm': None, 'source_ids': {}})
-    assert 'isrc' not in snap and 'bpm' not in snap and 'source_ids' not in snap
+    assert 'isrc' not in snap and 'bpm' not in snap
+    # {} says the file was read and has none, so a healer doesn't open it again
+    assert snap['source_ids'] == {}

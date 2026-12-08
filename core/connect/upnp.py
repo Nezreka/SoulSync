@@ -27,7 +27,13 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from typing import Callable
 
-log = logging.getLogger(__name__)
+# under soulsync. so its lines reach app.log (a bare module name never did)
+log = logging.getLogger("soulsync.connect.upnp")
+
+#: a failed try goes again this soon, doubling up to the renewal interval.
+#: the router's discovery answer is easy to miss, and one miss used to leave
+#: the port shut for half an hour
+_RETRY_FIRST_SECONDS = 60
 
 _SSDP_ADDR = ("239.255.255.250", 1900)
 _IGD_SERVICES = (
@@ -336,6 +342,9 @@ class UpnpPortMapper:
         self._mapping: PortMapping | None = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        # the last try didn't get an answer: the next one comes sooner. the
+        # last mapping is kept meanwhile, its lease may well still hold
+        self._failing = False
 
     @property
     def mapping(self) -> PortMapping | None:
@@ -452,20 +461,42 @@ class UpnpPortMapper:
 
     def start(self) -> PortMapping | None:
         """Perform an initial mapping attempt and start background renewal."""
-        initial = self.map_once()
+        initial = self._try_map()
         if self._thread is None:
             self._stop.clear()
             self._thread = threading.Thread(target=self._renew_loop, daemon=True, name="ConnectUpnpRenew")
             self._thread.start()
         return initial
 
-    def _renew_loop(self) -> None:
+    def _try_map(self) -> PortMapping | None:
+        try:
+            got = self.map_once()
+        except Exception:  # noqa: BLE001
+            log.debug("connect upnp: mapping attempt failed", exc_info=True)
+            got = None
+        if got is None and not self._failing:
+            log.warning("connect upnp: the router didn't open a port for %s this time; "
+                        "trying again in %ss", self._internal_port, _RETRY_FIRST_SECONDS)
+        elif got is not None and self._failing:
+            log.info("connect upnp: the router answered again")
+        self._failing = got is None
+        return got
+
+    def next_wait(self, retry: float) -> tuple[float, float]:
+        """(seconds until the next try, the retry wait after that): the renewal
+        interval while the router answers, else ``retry``, doubling up to it."""
         interval = max(300, self._lease_seconds // 2)
-        while not self._stop.wait(interval):
-            try:
-                self.map_once()
-            except Exception:  # noqa: BLE001
-                log.debug("connect upnp: renewal attempt failed", exc_info=True)
+        if not self._failing:
+            return interval, _RETRY_FIRST_SECONDS
+        return min(retry, interval), min(retry * 2, interval)
+
+    def _renew_loop(self) -> None:
+        retry: float = _RETRY_FIRST_SECONDS
+        while True:
+            wait, retry = self.next_wait(retry)
+            if self._stop.wait(wait):
+                return
+            self._try_map()
 
     def stop(self) -> None:
         self._stop.set()

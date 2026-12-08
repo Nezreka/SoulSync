@@ -59,7 +59,16 @@ export interface RemoteAccess {
   verdict: Verdict;
   router: { ip: string | null; method: string | null; kind: string };
   public_ip: string | null;
-  upnp: { enabled: boolean; active: boolean; internal_port: number };
+  /** upnp_status(): the same as /api/devices/server's (older servers: the first three only) */
+  upnp: {
+    enabled: boolean;
+    active: boolean;
+    internal_port: number;
+    method?: 'upnp' | 'natpmp' | null;
+    external_ip?: string | null;
+    external_port?: number | null;
+    waiting_for_certificate?: boolean;
+  };
   tailscale: Tailscale;
   tunnel: { url: string; check: TunnelCheck | null };
   require_login: boolean;

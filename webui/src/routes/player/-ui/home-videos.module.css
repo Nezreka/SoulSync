@@ -46,7 +46,7 @@
   width: calc(var(--u) * 13);
   max-width: 100%;
   padding: calc(var(--u) * 0.55) calc(var(--u) * 0.9);
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-pill);
   background: var(--pl-panel);
   color: var(--pl-text);
@@ -63,7 +63,7 @@
   display: flex;
   gap: 2px;
   padding: 3px;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-pill);
   background: var(--pl-panel);
 }
@@ -99,7 +99,7 @@
   padding: calc(var(--u) * 0.3) calc(var(--u) * 0.75);
   border-radius: var(--radius-pill);
   background: rgba(var(--accent-rgb), 0.12);
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
   font-size: calc(var(--u) * 0.8);
   font-weight: 600;
 }
@@ -243,7 +243,7 @@
 }
 
 .memorySub {
-  color: var(--white-a85);
+  color: var(--fg-a85);
   font-size: calc(var(--u) * 0.8);
 }
 
@@ -263,7 +263,7 @@
   background:
     radial-gradient(circle at 30% 25%, hsl(var(--hue) 55% 42% / 0.55), transparent 60%),
     linear-gradient(135deg, hsl(var(--hue) 35% 22%), hsl(calc(var(--hue) + 40) 30% 10%));
-  color: var(--white-a25);
+  color: var(--fg-a25);
 }
 
 .ph svg {
@@ -303,7 +303,7 @@
   position: absolute;
   inset: 0;
   overflow: hidden;
-  border: 1px solid var(--white-a08);
+  border: 1px solid var(--line-a08);
   border-radius: var(--radius-lg);
   background: var(--pl-panel-solid);
   box-shadow: 0 calc(var(--u) * 0.4) calc(var(--u) * 1.2) rgba(var(--black-rgb), 0.35);
@@ -388,7 +388,7 @@
 .tileGhost {
   aspect-ratio: 16 / 9;
   border-radius: var(--radius-md);
-  background: var(--white-a04);
+  background: var(--elev-a04);
 }
 
 .clipWrap {
@@ -629,7 +629,7 @@
   padding: 0;
   border: 0;
   background: none;
-  color: var(--accent-light);
+  color: var(--accent-light-ink);
   font: inherit;
   font-size: calc(var(--u) * 0.78);
   font-weight: 600;
@@ -639,7 +639,7 @@
 .input {
   width: 100%;
   padding: calc(var(--u) * 0.6) calc(var(--u) * 0.75);
-  border: 1px solid var(--white-a14);
+  border: 1px solid var(--line-a14);
   border-radius: var(--radius-md);
   background: var(--pl-bg);
   color: var(--pl-text);
@@ -676,7 +676,7 @@ textarea.input {
   padding: 0;
   border: 2px solid transparent;
   border-radius: var(--radius-sm);
-  background: var(--white-a06);
+  background: var(--elev-a06);
   cursor: pointer;
 }
 

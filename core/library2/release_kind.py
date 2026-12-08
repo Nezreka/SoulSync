@@ -128,10 +128,10 @@ def long_short_release_candidates(conn) -> List[Tuple[int, str, str, int, int]]:
         held |= {int(r[0]) for r in conn.execute(
             "SELECT entity_id FROM lib2_metadata_overrides "
             "WHERE entity_type='release_group' AND field_name='album_type'")}
-    if _table_exists(conn, 'lib2_entity_locks'):
-        held |= {int(r[0]) for r in conn.execute(
-            "SELECT entity_id FROM lib2_entity_locks WHERE entity_type='album' "
-            "AND (',' || scopes || ',') LIKE '%,metadata,%'")}
+    # a reviewed album keeps its type (#2046): the lock kernel's own map
+    from core.library2 import locks
+    held |= {entity_id for (entity, entity_id), scopes in locks.lock_map(conn).items()
+             if entity == 'album' and 'metadata' in scopes}
     cache = _table_exists(conn, 'metadata_cache_entities')
     out = []
     for album_id, title, kind, expected, enrichment, external_ids, count, runtime, _missing in rows:

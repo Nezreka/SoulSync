@@ -19,7 +19,17 @@ vi.mock('@/app/api-client', () => ({
   refusalText: async (_e: unknown, fallback: string) => fallback,
   apiClient: {
     get: (url: string) => ({
-      json: async () => (url.includes('home/sources') ? state.sources : state.payload),
+      json: async () =>
+        url.includes('background-work/settings')
+          ? {
+              success: true,
+              mode: 'smart',
+              thumbs: { location: 'beside', folder: '', fallback_path: '/data', cap_gb: 10 },
+              libraries: [],
+            }
+          : url.includes('home/sources')
+            ? state.sources
+            : state.payload,
     }),
     put: (url: string, opts: { json: unknown }) => {
       if (url.includes('home/sources')) {
@@ -113,6 +123,7 @@ describe('player setup', () => {
     fireEvent.change(pick, { target: { value: kids.value } });
     next(); // tv
     next(); // home videos
+    next(); // extras
     next(); // people
     fireEvent.click(screen.getByLabelText('Kid can see Movies'));
     next(); // sidebar
@@ -145,6 +156,7 @@ describe('player setup', () => {
     fireEvent.change(names[0], { target: { value: 'Cam Movies' } });
     next(); // tv
     next(); // home videos
+    next(); // extras
     next(); // people
     next(); // sidebar
     // it is there, by its name, and can be switched off like any other place
@@ -187,6 +199,7 @@ describe('the setup screen itself', () => {
     next(); // movies
     next(); // tv
     next(); // home videos
+    next(); // extras
     next(); // people
     fireEvent.click(screen.getByLabelText('Kid can see TV Shows'));
     const preview = screen.getByRole('complementary', { name: 'Live preview' });
@@ -370,6 +383,7 @@ describe('home videos in setup', () => {
     // the folder goes to its own library
     const pick = screen.getByLabelText('Library for /media/family') as HTMLSelectElement;
     fireEvent.change(pick, { target: { value: '+' } });
+    next(); // extras
     next(); // people
     expect(screen.getByLabelText('Kid can see Our family')).toBeTruthy();
     expect(screen.getByRole('note').textContent).toContain('guests');

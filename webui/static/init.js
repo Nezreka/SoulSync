@@ -40,6 +40,86 @@ function getAccentFallbackColors() {
     return [accent, lighter];
 }
 
+/* the accent darkened until it reads as text on white (WCAG AA, 4.5:1) */
+function accentOnLight(h, s, l) {
+    const lin = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+    const lum = (c) => 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
+    const toRgb = (hh, ss, ll) => {
+        if (ss === 0) { const v = Math.round(ll * 255); return [v, v, v]; }
+        const q = ll < 0.5 ? ll * (1 + ss) : ll + ss - ll * ss;
+        const p = 2 * ll - q;
+        const f = (t) => {
+            if (t < 0) t += 1;
+            if (t > 1) t -= 1;
+            if (t < 1 / 6) return p + (q - p) * 6 * t;
+            if (t < 1 / 2) return q;
+            if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+            return p;
+        };
+        return [f(hh + 1 / 3), f(hh), f(hh - 1 / 3)].map((v) => Math.round(v * 255));
+    };
+    for (let L = Math.min(l, 0.6); L > 0.05; L -= 0.01) {
+        const c = toRgb(h, s, L);
+        if (1.05 / (lum(c) + 0.05) >= 4.5) return c;
+    }
+    return [17, 20, 27];
+}
+
+/* theme preference: core + extra vibe themes */
+const VALID_THEMES = {
+    system: 1, dark: 1, light: 1, dim: 1, oled: 1,
+    nord: 1, catppuccin: 1, forest: 1, 'high-contrast': 1,
+    paper: 1, brutalist: 1, aero: 1, retro: 1,
+    synthwave: 1, terminal: 1, amber: 1, gameboy: 1,
+};
+
+function resolveThemeName(pref, media) {
+    if (pref === 'system') return media && media.matches ? 'light' : 'dark';
+    return VALID_THEMES[pref] ? pref : 'dark';
+}
+
+function applyThemePreference(pref) {
+    const clean = typeof pref === 'string' && VALID_THEMES[pref.trim().toLowerCase()]
+        ? pref.trim().toLowerCase()
+        : 'dark';
+    const media = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
+    applyThemePreference._pref = clean;
+    const resolved = resolveThemeName(clean, media);
+    document.documentElement.dataset.theme = resolved;
+    document.documentElement.dataset.themePref = clean;
+    try { localStorage.setItem('soulsync-theme', clean); } catch (_) { /* storage blocked */ }
+    if (media && !applyThemePreference._listening) {
+        applyThemePreference._listening = true;
+        const onChange = () => {
+            if (applyThemePreference._pref !== 'system') return;
+            const next = resolveThemeName('system', media);
+            document.documentElement.dataset.theme = next;
+            window.dispatchEvent(new CustomEvent('soulsync:theme-changed', { detail: { pref: 'system', resolved: next } }));
+        };
+        if (typeof media.addEventListener === 'function') media.addEventListener('change', onChange);
+        else if (typeof media.addListener === 'function') media.addListener(onChange);
+    }
+    window.dispatchEvent(new CustomEvent('soulsync:theme-changed', { detail: { pref: clean, resolved } }));
+    return resolved;
+}
+
+function getThemePreference() {
+    if (applyThemePreference._pref) return applyThemePreference._pref;
+    const boot = window.SOULSYNC_BOOT_PROFILE && window.SOULSYNC_BOOT_PROFILE.theme;
+    if (typeof boot === 'string' && VALID_THEMES[boot]) return boot;
+    const attrPref = document.documentElement.dataset.themePref || document.documentElement.dataset.theme;
+    if (typeof attrPref === 'string' && VALID_THEMES[attrPref]) return attrPref;
+    try {
+        const stored = localStorage.getItem('soulsync-theme');
+        if (stored && VALID_THEMES[stored]) return stored;
+    } catch (_) { /* storage blocked */ }
+    return 'dark';
+}
+
+window.applyThemePreference = applyThemePreference;
+window.getThemePreference = getThemePreference;
+try { applyThemePreference(getThemePreference()); } catch (_) { /* ignore early init error */ }
+
 function applyAccentColor(hex) {
     // Validate hex format — reject corrupt values
     if (typeof hex !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(hex)) {
@@ -92,6 +172,8 @@ function applyAccentColor(hex) {
     root.setProperty('--accent-rgb', `${r}, ${g}, ${b}`);
     root.setProperty('--accent-light-rgb', `${light[0]}, ${light[1]}, ${light[2]}`);
     root.setProperty('--accent-neon-rgb', `${neon[0]}, ${neon[1]}, ${neon[2]}`);
+    const onLight = accentOnLight(h, s, l);
+    root.setProperty('--accent-on-light-rgb', `${onLight[0]}, ${onLight[1]}, ${onLight[2]}`);
 
     // Store for instant restore on next page load
     localStorage.setItem('soulsync-accent', hex);
@@ -485,6 +567,15 @@ function setCurrentProfile(profile) {
 // the path the browser opened, read before react's "/" redirect rewrites it
 const PF_BOOT_PATH = (window.SoulSyncURL?.strip(window.location.pathname) ?? window.location.pathname);
 
+// a not_allowed refusal is news when the page thought it was allowed: an
+// admin just took it away, so the map refreshes and the member is told. when
+// the server's map already says no, the call just shouldn't have been made
+// and nobody needs a toast about it (#2472)
+function refusalIsNews(body, map) {
+    if (!map || !map.live || map.isAdmin || !body || !body.permission) return true;
+    return !(map.effective && map.effective[body.permission] === false);
+}
+
 // with 2+ profiles every data api answers 401 profile_required to a browser
 // that hasn't picked one. a page that's already open gets that when its
 // profile is deleted: reload once so the picker shows. once a minute at
@@ -504,14 +595,27 @@ const PF_BOOT_PATH = (window.SoulSyncURL?.strip(window.location.pathname) ?? win
                     // changed it): the server's own words, and the map
                     // refreshes so the control goes away
                     if (body && body.error === 'not_allowed') {
-                        if (window.SoulSyncPerms) window.SoulSyncPerms.load({ force: true });
-                        if (Date.now() - restrictedToastAt < 4000) return;
-                        restrictedToastAt = Date.now();
-                        if (typeof showToast === 'function') {
-                            // said once, never kept in the panel (#2191)
-                            showToast(body.message || "That isn't part of your profile. Ask an admin if you'd like it.", 'info',
-                                null, { history: false });
-                        }
+                        const perms = window.SoulSyncPerms;
+                        const tell = (map) => {
+                            // the server's map already said no: a call the page
+                            // shouldn't have made (a member with music off still
+                            // gets the sidebar's music polls at boot), not a
+                            // change to tell anyone about (#2472)
+                            if (!refusalIsNews(body, map)) return;
+                            if (Date.now() - restrictedToastAt < 4000) return;
+                            restrictedToastAt = Date.now();
+                            if (perms) perms.load({ force: true });
+                            if (typeof showToast === 'function') {
+                                // said once, never kept in the panel (#2191)
+                                showToast(body.message || "That isn't part of your profile. Ask an admin if you'd like it.", 'info',
+                                    null, { history: false });
+                            }
+                        };
+                        // at boot the map is the profile columns' guess: wait
+                        // for the server's own before deciding
+                        const map = perms ? perms.get() : null;
+                        if (perms && !(map && map.live)) perms.load().then(tell, () => tell(null));
+                        else tell(map);
                         return;
                     }
                     if (!body || body.restricted !== true) return;

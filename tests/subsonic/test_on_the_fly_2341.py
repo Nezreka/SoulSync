@@ -155,7 +155,13 @@ def test_otf_playlist_search_stream_promote_and_prune(mdb, tmp_path):
     assert row1["play_count"] == 1
     assert row1["promoted"] == 0
 
-    # 4. second stream reuses cached file and promotes to wishlist on replay
+    # 4. second stream after the short preload-dedup window reuses cached file and promotes on replay
+    with mdb._get_connection() as conn:
+        conn.execute(
+            "UPDATE subsonic_otf_tracks SET last_played_at = ? WHERE id = ?",
+            (time.time() - 60, num_id),
+        )
+        conn.commit()
     st2 = c.get(f"/rest/stream?id={otf_id}&f=json&v=1.16.1&c=test&apiKey={token}")
     assert st2.status_code == 200
     assert len(downloads) == 1  # cached!
@@ -191,3 +197,33 @@ def test_otf_playlist_search_stream_promote_and_prune(mdb, tmp_path):
     assert not tmp_file.exists()
     # promoted track's file stays intact
     assert Path(row2["file_path"]).exists()
+
+
+def test_the_play_queue_keeps_on_the_fly_songs_2421(mdb):
+    """savePlayQueue / savePlayQueueByIndex took only library ids: one
+    unowned song in the queue failed the whole save (#2421)"""
+    cfg = {"music_apps.on_the_fly_enabled": True, "music_apps.on_the_fly_ttl_days": 7}
+    pid, token = _make_auth(mdb)
+    pl_id = up.create_playlist(mdb, pid, "Discover Weekly")
+    up.add_tracks(mdb, mdb.get_mirrored_playlist(pl_id, profile_id=pid),
+                  [{"name": "Neon Drift", "artist": "Synth Wave", "album": "Night", "duration_ms": 195000}])
+    c = _make_app(mdb, cfg).test_client()
+    q = f"f=json&v=1.16.1&c=test&apiKey={token}"
+    otf_id = c.get(f"/rest/getPlaylist?id=pl-{pl_id}&{q}").get_json()["subsonic-response"]["playlist"]["entry"][0]["id"]
+    assert otf_id.startswith("otf-")
+
+    saved = c.get(f"/rest/savePlayQueue?id={otf_id}&current={otf_id}&position=1500&{q}").get_json()
+    assert saved["subsonic-response"]["status"] == "ok", saved
+    back = c.get(f"/rest/getPlayQueue?{q}").get_json()["subsonic-response"]["playQueue"]
+    assert [e["id"] for e in back["entry"]] == [otf_id]
+    assert back["entry"][0]["title"] == "Neon Drift" and back["current"] == otf_id
+
+    saved = c.get(f"/rest/savePlayQueueByIndex?id={otf_id}&id={otf_id}&currentIndex=1&{q}").get_json()
+    assert saved["subsonic-response"]["status"] == "ok", saved
+    by_index = c.get(f"/rest/getPlayQueueByIndex?{q}").get_json()["subsonic-response"]["playQueueByIndex"]
+    assert [e["id"] for e in by_index["entry"]] == [otf_id, otf_id] and by_index["currentIndex"] == 1
+
+    # a song whose row is gone drops out of the queue instead of failing it
+    c.get(f"/rest/savePlayQueue?id={otf_id}&id=otf-999999&{q}")
+    back = c.get(f"/rest/getPlayQueue?{q}").get_json()["subsonic-response"]["playQueue"]
+    assert [e["id"] for e in back["entry"]] == [otf_id]

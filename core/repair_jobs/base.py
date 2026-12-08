@@ -70,6 +70,21 @@ def get_scope_artist(context: Any) -> Optional[str]:
     return None
 
 
+def get_scope_artist_ids(context: Any) -> Optional[frozenset]:
+    """The catalogue artists a run was asked for by id (another job handing
+    its candidates to the job that owns them), or None for a normal run."""
+    scope = getattr(context, "scope", None)
+    if not isinstance(scope, dict) or "artist_ids" not in scope:
+        return None
+    out = set()
+    for value in scope.get("artist_ids") or ():
+        try:
+            out.add(int(value))
+        except (TypeError, ValueError):
+            continue
+    return frozenset(out)
+
+
 def scope_findings_only(context: Any) -> bool:
     """A run that may only file findings, whatever the job's own auto-apply
     or live setting says: the repair worker hands a library repair's files
@@ -558,7 +573,14 @@ class JobContext:
 
 
 class RepairJob(ABC):
-    """Abstract base class for all repair jobs."""
+    """Abstract base class for all repair jobs.
+
+    A job is a fetcher, a healer or a projection writer, never two of them
+    (docs/library-v2-data-flow.md, "Three responsibilities"): it reads and
+    heals the catalogue, and hands file work to Re-tag / Reorganize
+    (``core/repair_jobs/follow.py``). The checklist at the end of that doc is
+    the one to go through for a new job.
+    """
 
     # Subclasses MUST set these class attributes
     job_id: str = ''

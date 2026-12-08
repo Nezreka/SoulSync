@@ -1,19 +1,27 @@
 **SoulSync 3.7.2 is out** :musical_note:
 
-**Ratings and reviews.** Half stars and reviews on anything the player plays, shared with your server: the server's score on title pages, spoilers blurred, replies and reactions. Rate sits beside Watchlist, and a quick "how was it?" shows at the credits.
+**Light mode and themes.** Light, dim, dark, OLED and twelve more (Nord, Catppuccin, Synthwave, Game Boy...) everywhere, per profile. Dark stays the default.
 
-**The player.** Resume or Start over, YouTube watched bars and autoplay into the channel's next video, richer person pages, collections as their own Home and Guide rows, Report issue on title pages, and one music queue across your devices.
+**Ratings and reviews.** Half stars and reviews on anything the player plays, with spoilers blurred and a quick "how was it?" at the credits.
 
-**Discover, Charts and News.** One row up top: your country's charts with how each song moved, music news matched to your artists, concerts near you, Further out, blocked genres, smarter mix recipes and a release calendar.
+**The player.** Resume or Start over, Auto quality, scrubber previews, richer person pages, collections on Home and in the Guide, and ALAC, AIFF, WAV and WMA in the browser.
 
-**Remote access behind CGNAT.** Settings > Devices says in plain words why the outside can't reach you, with guided Tailscale and Cloudflare Tunnel setup. The app now works remotely without waiting on Let's Encrypt.
+**Smart background work.** Analysis, loudness and thumbnails run when the server is quiet.
 
-**Backups, Tasks and Problems.** The whole server in one backup file with a checked restore, every background worker in one list with stuck detection, outside services that pause cleanly when they go down, and a Problems view in Help.
+**Discover, Charts and News.** Your country's charts, news for your artists, concerts near you and a release calendar.
 
-**Security.** Confirm it's you for sensitive changes, your own API keys per profile, auth proxy profiles and OIDC sign-out. Sign-in can be turned on with the Guest profile around.
+**Remote access behind CGNAT.** Guided Tailscale and Cloudflare Tunnel setup.
 
-**Library and downloads.** Coming from Lidarr, read-only library folders, shared playlists, a fix for rescans on every file read, hardlinked seeding torrents, and single songs from album torrents. Thanks @fuzzcrash (#2384) and @Beehtrix (#2394).
+**Backups, Tasks and Security.** One-file backups, every worker in one list, confirm it's you and per-profile API keys.
 
-**Fixes.** #2387 to #2411, including download clients per library (#2336), AcoustID keys (#2390, #2404, #2411), wrong movie matches and settings cleanups.
+**Downloads and requests.** Clients and folders per library (#2415), per-source pacing (#2414), a fuller Requests page (#2416) and Use a file I have.
+
+**Music.** Sonic Adventure and radio from any song, Whisper lyrics that can hear just the singer, and tags written where every player reads them.
+
+**One writer for your files.** Repair jobs fix the library and Re-tag writes the files (#2449, thanks @nick2000713).
+
+**Player app 0.7.6.** Radio, Sonic Adventure, an equalizer, smart filters and chapters.
+
+**Fixes.** #2387 to #2453: EPs keep their album (#2451, thanks @mvanhorn), season packs import (#2450), Update yt-dlp on uv installs (#2452), torrent clients with no saved type (#2453), player episode wishes with posters, a Top 10 weighed by votes, app playlist covers, whole Tidal albums (#2443), the lossless check (#2444) and Docker pairing ports. Thanks @fuzzcrash, @Beehtrix and @SeadogsBooty.
 
 Full notes on GitHub.
