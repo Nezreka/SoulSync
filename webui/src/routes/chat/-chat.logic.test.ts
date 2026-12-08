@@ -263,6 +263,11 @@ describe('filters', () => {
     expect(r.muted).toBe(1);
   });
 
+  it('a block matches any case, a mute only the exact name (as chat.js)', () => {
+    const r = filterView(list, { ...base, ssOnly: false, blocked: ['TROLL'], ignored: ['AMY'] });
+    expect(r.shown.map((x) => x.message)).toEqual(['a', 'c', 'd']);
+  });
+
   it('SoulSync only hides plain messages from other clients, and counts them', () => {
     const r = filterView(list, { ...base, ssOnly: true, blocked: [], ignored: [] });
     expect(r.shown.map((x) => x.message)).toEqual(['a', 'b', 'd']);

@@ -26,6 +26,7 @@ import { ChatComposer, type ChatComposerHandle } from './chat-composer';
 import { ChatMessages, type LineHandlers } from './chat-messages';
 import styles from './chat-page.module.css';
 import { uploadedMeta } from './chat-tools';
+import { ChatUserCard } from './chat-user-card';
 
 function initials(name: string): string {
   return (
@@ -57,11 +58,14 @@ export function ChatView(props: { options?: UseChatOptions; mediaApi?: ChatMedia
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchText, setSearchText] = useState('');
   const [closedCats, setClosedCats] = useState<Record<string, boolean>>({});
+  const [cardUser, setCardUser] = useState<string | null>(null);
+  // friends, blocks and mutes live in this browser; a change re-reads them
+  const [listsVersion, setListsVersion] = useState(0);
 
   const list = isRoom ? state.msgs : state.pmMsgs;
-  const blocked = useMemo(() => store.list('chat_blocked'), [state.msgs, state.pmMsgs]);
-  const ignored = useMemo(() => store.list('chat_ignored'), [state.msgs]);
-  const friends = useMemo(() => new Set(store.list('chat_friends')), [state.users]);
+  const blocked = useMemo(() => store.list('chat_blocked'), [listsVersion]);
+  const ignored = useMemo(() => store.list('chat_ignored'), [listsVersion]);
+  const friends = useMemo(() => new Set(store.list('chat_friends')), [listsVersion]);
 
   const fold = useMemo(() => applyEdits(list), [list]);
   const view = useMemo(
@@ -146,7 +150,7 @@ export function ChatView(props: { options?: UseChatOptions; mediaApi?: ChatMedia
         actions.openThread({ id: msgKey(m), name: String(m.message ?? '').slice(0, 60) }),
       onRetry: (m) => actions.retry(m),
       onDiscard: (m) => actions.discard(m),
-      onUser: (name) => actions.openPm(name),
+      onUser: (name) => setCardUser(name),
       onJumpReply: (u, x) => {
         const el = [...document.querySelectorAll<HTMLElement>('.chat-scroll .chat-line')].find(
           (n) => {
@@ -232,7 +236,7 @@ export function ChatView(props: { options?: UseChatOptions; mediaApi?: ChatMedia
       type="button"
       className={`chat-user${extra}${friends.has(n) ? ' chat-user--friend' : ''}`}
       title={n}
-      onClick={() => n !== selfName && actions.openPm(n)}
+      onClick={() => setCardUser(n)}
     >
       <span className="chat-user-main">
         <span className="chat-user-name">{n}</span>
@@ -242,6 +246,19 @@ export function ChatView(props: { options?: UseChatOptions; mediaApi?: ChatMedia
 
   return (
     <div className={`page-shell chat-page-container ${styles.page}`}>
+      {cardUser ? (
+        <ChatUserCard
+          name={cardUser}
+          selfName={selfName}
+          api={props.options?.api}
+          onClose={() => setCardUser(null)}
+          onMessage={(n) => {
+            setCardUser(null);
+            actions.openPm(n);
+          }}
+          onListsChanged={() => setListsVersion((v) => v + 1)}
+        />
+      ) : null}
       <div className="chat-shell">
         <nav className="chat-guilds" aria-label="Rooms">
           {rooms.map((r) => {

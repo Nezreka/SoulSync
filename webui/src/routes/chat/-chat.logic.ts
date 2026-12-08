@@ -234,12 +234,13 @@ export interface ViewResult {
 export function filterView(msgs: readonly ChatMessage[], f: ViewFilter): ViewResult {
   let hiddenExt = 0;
   let muted = 0;
-  const blocked = new Set(f.blocked);
+  // a block matches any case (chat.js isBlocked); a mute is exact (isIgnored)
+  const blocked = new Set(f.blocked.map((b) => String(b).toLowerCase()));
   const ignored = new Set(f.ignored);
   const shown = msgs.filter((m) => {
     const u = String(m.username ?? m.user ?? '');
     const self = isSelf(m);
-    if (!self && (blocked.has(u) || (f.isRoom && ignored.has(u)))) {
+    if (!self && (blocked.has(u.toLowerCase()) || (f.isRoom && ignored.has(u)))) {
       muted++;
       return false;
     }
@@ -613,4 +614,30 @@ export function typingLine(names: readonly string[]): string {
   if (n.length === 1) return `${n[0]} is typing…`;
   if (n.length === 2) return `${n[0]} and ${n[1]} are typing…`;
   return `${n.length} people are typing…`;
+}
+
+/** the local people lists chat.js keeps in this browser */
+export const PEOPLE_LISTS = {
+  friends: 'chat_friends',
+  blocked: 'chat_blocked',
+  ignored: 'chat_ignored',
+  bookmarks: 'chat_peer_bookmarks',
+} as const;
+export type PeopleList = keyof typeof PEOPLE_LISTS;
+
+/** add or remove a name. friends, blocks and bookmarks match any case, as chat.js does; mute (ignored) is exact */
+export function toggleInList(
+  list: readonly string[],
+  name: string,
+  anyCase: boolean,
+): { list: string[]; on: boolean } {
+  const lower = name.toLowerCase();
+  const at = list.findIndex((n) => (anyCase ? String(n).toLowerCase() === lower : n === name));
+  if (at > -1) return { list: list.filter((_, i) => i !== at), on: false };
+  return { list: [...list, name], on: true };
+}
+
+export function inList(list: readonly string[], name: string, anyCase: boolean): boolean {
+  const lower = name.toLowerCase();
+  return list.some((n) => (anyCase ? String(n).toLowerCase() === lower : n === name));
 }

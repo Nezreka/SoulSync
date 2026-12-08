@@ -52,6 +52,24 @@ async function call<T>(p: Promise<Response>, fallback: string): Promise<T> {
 
 const q = (o: Record<string, string>) => new URLSearchParams(o);
 
+export interface ChatUserCard {
+  info?: {
+    description?: string;
+    uploadSlots?: number;
+    queueLength?: number;
+    hasFreeUploadSlot?: boolean;
+  };
+  status?: { presence?: string; status?: string; isOnline?: boolean };
+  history?: {
+    downloads: number;
+    success_rate?: number | null;
+    total_bytes?: number;
+    last_download?: string | null;
+  } | null;
+  note?: string;
+  note_editable?: boolean;
+}
+
 export const chatApi = {
   status: () => call<ChatStatus>(apiClient.get('chat/status'), 'Chat is unavailable right now.'),
   rooms: () => call<ChatRoomsResponse>(apiClient.get('chat/rooms'), 'Could not load rooms.'),
@@ -95,6 +113,14 @@ export const chatApi = {
     call<ChatConversationResponse>(
       apiClient.get(`chat/conversations/${encodeURIComponent(user)}`),
       'Conversation unavailable.',
+    ),
+  /** the user card: presence and info from slskd, our history with them, our private note */
+  user: (name: string) =>
+    call<ChatUserCard>(apiClient.get(`chat/user/${encodeURIComponent(name)}`), 'No info available'),
+  saveNote: (name: string, note: string) =>
+    call<{ ok: boolean }>(
+      apiClient.post(`chat/user/${encodeURIComponent(name)}/note`, { json: { note } }),
+      'Could not save note',
     ),
   sendPm: (user: string, message: string) =>
     call<{ ok: boolean }>(

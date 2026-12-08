@@ -436,6 +436,13 @@ export function ChatMessages(p: ChatMessagesProps) {
         onScroll={onScroll}
         onClick={(e) => {
           if (handleCardClick(e.target, (url, title) => setLightbox({ url, title }))) return;
+          // an @mention in the text opens that person's card
+          const who = (e.target as HTMLElement).closest?.('[data-chat-user]');
+          const name = who?.getAttribute('data-chat-user');
+          if (name) {
+            p.handlers.onUser(name);
+            return;
+          }
           // spoilers in the shared renderer's html reveal on click, as on chat.js
           const t = (e.target as HTMLElement).closest?.('[data-chat-spoiler]');
           if (t) t.classList.add('chat-spoiler--shown');
@@ -481,8 +488,8 @@ export function ChatMessages(p: ChatMessagesProps) {
                       className="chat-msg-user"
                       type="button"
                       style={{ color: `hsl(${nameHue(it.user)},65%,68%)` }}
-                      title={it.self ? it.user : `Message ${it.user}`}
-                      onClick={() => !it.self && p.handlers.onUser(it.user)}
+                      title={`${it.user}'s card`}
+                      onClick={() => p.handlers.onUser(it.user)}
                     >
                       {it.user}
                     </button>

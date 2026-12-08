@@ -58,6 +58,8 @@ function fakeApi(over: Partial<Record<keyof ChatApi, FakeFn>> = {}) {
       can_send: true,
     })),
     sendPm: vi.fn(async () => ({ ok: true })),
+    user: vi.fn(async () => ({})),
+    saveNote: vi.fn(async () => ({ ok: true })),
     ...over,
   };
   return {

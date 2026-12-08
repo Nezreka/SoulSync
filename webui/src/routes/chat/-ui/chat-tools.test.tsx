@@ -40,6 +40,8 @@ function chatApi(messages: ChatMessage[] = []) {
     conversations: vi.fn(async () => ({ conversations: [{ username: 'amy' }] })),
     conversation: vi.fn(async () => ({ username: 'amy', messages: [], can_send: true })),
     sendPm: vi.fn(async () => ({ ok: true })),
+    user: vi.fn(async () => ({})),
+    saveNote: vi.fn(async () => ({ ok: true })),
   };
   return api;
 }
