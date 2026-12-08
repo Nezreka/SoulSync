@@ -54,6 +54,9 @@ export interface LibraryFile {
   language_miss?: string[] | null;
   /** the download that landed this file; absent for one soulsync didn't fetch */
   source?: FileSource;
+  /** the video library this file sits in, by its folder (#2501); null in none */
+  library_id?: number | null;
+  library?: string | null;
 }
 
 export interface FileSource {
@@ -129,6 +132,9 @@ export interface MovieLibrary {
   copies: { count: number; roots: string[]; spans_drives: boolean; same_resolution: boolean };
   extra_copies?: ExtraCopies;
   files: LibraryFile[];
+  /** every video library its files sit in (#2501): a 1080p file in Movies and
+   * a 4K one in Movies 4K puts the movie in both */
+  libraries?: { id: number; name: string }[];
   extras?: Extra[];
   /** the padlock: automation leaves this title and its files alone */
   locked?: boolean;

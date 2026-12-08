@@ -1,0 +1,171 @@
+"""#2501: a movie with files in more than one video library belongs to each.
+
+Plex keeps a 1080p and a 4K version as one movie; SoulSync's Movies and Movies
+4K libraries hold one file each. The movie stays one title (one row, one
+poster) but is in both libraries: the library filters and their counts, the
+library manager, the movie page, ownership of each library's wishlist row,
+which file an upgrade may replace, which copies count as "extra", and the
+per-library switches that act on one file all follow the file's own library.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+import core.video.libraries as libs
+from database.video_database import VideoDatabase
+
+
+@pytest.fixture(autouse=True)
+def _no_tmdb(monkeypatch):
+    monkeypatch.setattr(libs, "title_tags", lambda db, kind, tmdb_id: {"genres": [], "keywords": []})
+
+
+@pytest.fixture()
+def db(tmp_path):
+    vdb = VideoDatabase(database_path=str(tmp_path / "video_library.db"))
+    vdb.set_setting("movies_path", "/media/movies")
+    vdb.set_setting("tv_path", "/media/tv")
+    vdb.set_setting("movies_4k_enabled", "1")
+    vdb.set_setting("movies_4k_path", "/media/movies-4k")
+    return vdb
+
+
+def _lib(db, builtin, kind="movie"):
+    return next(x for x in libs.list_libraries(db, kind) if x["builtin"] == builtin)
+
+
+def _movie(db, sid, tmdb, files, title=None):
+    return db.upsert_movie("plex", {
+        "server_id": sid, "title": title or f"Film {tmdb}", "tmdb_id": tmdb,
+        "files": [{"relative_path": p, "resolution": r, "size_bytes": z} for p, r, z in files]})
+
+
+HD = "/media/movies/{t}/{t}.1080p.mkv"
+UHD = "/media/movies-4k/{t}/{t}.2160p.mkv"
+
+
+def _reporter_library(db):
+    """the reporter's shape, small: 1080p only, both, 4K only, and one in
+    no library folder"""
+    ids = {}
+    for n in range(1, 5):                                  # 1080p only
+        ids[f"hd{n}"] = _movie(db, f"hd{n}", 100 + n, [(HD.format(t=f"hd{n}"), "1080p", 5)])
+    for n in range(1, 4):                                  # both, one Plex movie
+        t = f"both{n}"
+        ids[t] = _movie(db, t, 200 + n, [(HD.format(t=t), "1080p", 5), (UHD.format(t=t), "2160p", 50)])
+    for n in range(1, 3):                                  # 4K only
+        t = f"uhd{n}"
+        ids[t] = _movie(db, t, 300 + n, [(UHD.format(t=t), "2160p", 50)])
+    ids["legacy"] = _movie(db, "legacy", 400, [("/old/legacy/legacy.mkv", "720p", 3)])
+    libs.attribute_files(db)
+    return ids
+
+
+def _filter_total(db, lib_id):
+    out = db.query_library("movie", video_library=lib_id, limit=500)
+    return out["pagination"]["total_count"]
+
+
+# ── membership by file ───────────────────────────────────────────────────────
+
+def test_a_movie_with_both_versions_is_in_both_libraries(db):
+    _reporter_library(db)
+    main, four_k = _lib(db, "main")["id"], _lib(db, "4k")["id"]
+    # the reporter's expectation: Movies = 1080p only + both; Movies 4K = both + 4K only
+    assert _filter_total(db, main) == 4 + 3
+    assert _filter_total(db, four_k) == 3 + 2
+    # and once in the whole collection
+    assert db.query_library("movie", limit=500)["pagination"]["total_count"] == 4 + 3 + 2 + 1
+
+
+def test_the_main_library_is_still_the_largest_files(db):
+    ids = _reporter_library(db)
+    four_k = _lib(db, "4k")["id"]
+    conn = db._get_connection()
+    try:
+        main_of = conn.execute("SELECT video_library_id FROM movies WHERE id=?", (ids["both1"],)).fetchone()[0]
+        legacy = conn.execute("SELECT video_library_id FROM movies WHERE id=?", (ids["legacy"],)).fetchone()[0]
+    finally:
+        conn.close()
+    assert main_of == four_k and legacy is None
+    assert [m["name"] for m in libs.memberships(db, "movie", ids["both1"])] == ["Movies 4K", "Movies"]
+
+
+def test_memberships_follow_the_files_on_the_next_attribution(db):
+    ids = _reporter_library(db)
+    main = _lib(db, "main")["id"]
+    # the 1080p file of both1 is deleted on the server: next scan, Movies drops it
+    _movie(db, "both1", 201, [(UHD.format(t="both1"), "2160p", 50)])
+    libs.attribute_files(db)
+    assert _filter_total(db, main) == 4 + 2
+    assert [m["name"] for m in libs.memberships(db, "movie", ids["both1"])] == ["Movies 4K"]
+
+
+# ── ownership: each library's row by that library's file ─────────────────────
+
+def test_the_movies_row_is_owned_by_its_1080p_file_when_4k_is_a_wanted_copy(db):
+    _reporter_library(db)
+    four_k = _lib(db, "4k")["id"]
+    db.add_movie_to_wishlist(201, "both1")
+    libs.add_copy(db, "movie", 201, four_k, title="both1")
+    rows = {r["video_library_id"]: r for r in db.movie_wishlist_to_download(due_only=False)
+            if r["tmdb_id"] == 201}
+    # before #2501 the movie row sat in Movies 4K only, so the Movies row
+    # read as missing and the 1080p would be grabbed again
+    assert rows[None]["owned"] == 1 and rows[None]["owned_resolutions"] == "1080p"
+    assert rows[four_k]["owned"] == 1 and rows[four_k]["owned_resolutions"] == "2160p"
+
+
+def test_an_upgrade_only_looks_at_the_file_in_its_own_library(db, monkeypatch):
+    import core.video.download_monitor as dm
+    import core.video.path_resolver as pr
+    _reporter_library(db)
+    monkeypatch.setattr(pr, "resolve_video_file_path", lambda p, *a, **k: p)
+    # the title's own download, filed into Movies (no copy wanted anywhere):
+    # before, the largest file (the 4K) was the one it landed beside and replaced
+    own = dm._owned_library_dir(db, {"kind": "movie", "media_id": "201", "media_source": "tmdb",
+                                     "target_dir": "/media/movies"})
+    four = dm._owned_library_dir(db, {"kind": "movie", "media_id": "201", "media_source": "tmdb",
+                                      "target_dir": "/media/movies-4k"})
+    assert own == "/media/movies/both1" and four == "/media/movies-4k/both1"
+    # a movie in one library only: every file, as before
+    hd = dm._owned_library_dir(db, {"kind": "movie", "media_id": "101", "media_source": "tmdb",
+                                    "target_dir": "/media/movies-4k"})
+    assert hd == "/media/movies/hd1"
+
+
+# ── extra copies: one per library is not an extra ────────────────────────────
+
+def test_versions_in_two_libraries_are_not_extra_copies(db):
+    from core.video import library_actions
+    ids = _reporter_library(db)
+    plan = library_actions.extra_copies_plan(db, "movie", ids["both1"], disk=_NoDisk())
+    assert plan["groups"] == []
+    # a real duplicate inside one library still is one
+    _movie(db, "both1", 201, [(HD.format(t="both1"), "1080p", 5),
+                              ("/media/movies/both1/both1.720p.mkv", "720p", 3),
+                              (UHD.format(t="both1"), "2160p", 50)])
+    libs.attribute_files(db)
+    plan = library_actions.extra_copies_plan(db, "movie", ids["both1"], disk=_NoDisk())
+    assert len(plan["groups"]) == 1
+    assert [r["filename"] for r in plan["groups"][0]["remove"]] == ["both1.720p.mkv"]
+
+
+def test_the_library_manager_counts_and_filters_by_file(db):
+    from core.video import library_manager
+    _reporter_library(db)
+    main, four_k = _lib(db, "main")["id"], _lib(db, "4k")["id"]
+    library_manager.forget(db)
+    rows = library_manager._snapshot(db, "movies", None)
+    both = next(r for r in rows if r["tmdb_id"] == 201)
+    assert both["video_library_ids"] == [four_k, main] and both["extra_copies"] == 0
+    facets = library_manager.facets(db, "movies")
+    assert facets["library_counts"] == {str(main): 7, str(four_k): 5}
+    test = library_manager._compile({"video_library": str(main)}, None)
+    assert sum(1 for r in rows if test(r)) == 7
+
+
+class _NoDisk:
+    def locate(self, row):
+        return row.get("relative_path")

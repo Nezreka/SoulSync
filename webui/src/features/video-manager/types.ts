@@ -165,7 +165,8 @@ export interface Facets {
   drives: (Counted & { size_bytes: number })[];
   needs: Record<Need, number>;
   quality_profiles: { id: number; name: string }[];
-  libraries: { id: number; name: string }[];
+  /** count: titles with files in it (#2501): a movie in Movies and Movies 4K counts in both */
+  libraries: { id: number; name: string; count?: number }[];
 }
 
 /** the page's filters, as the query string carries them */

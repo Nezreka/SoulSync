@@ -1511,6 +1511,37 @@ def _copy_scope(db, dl, kind, tmdb_id) -> dict:
     return {"video_library_id": vlib or None}
 
 
+def _landing_scope(db, dl, kind, tmdb_id) -> dict:
+    """Which owned file a movie download may land beside or replace (#2501).
+
+    the copy's own scope when it is a copy (_copy_scope). otherwise, for a
+    movie whose files sit in more than one library (Plex keeps a 1080p and a
+    4K file as one movie), only a file in the library the download is filed
+    into (its target folder's): upgrading the Movies copy never lands in
+    Movies 4K's folder or replaces its file, and the reverse. {} (every file,
+    as before) when the movie is in one library or none."""
+    scope = _copy_scope(db, dl, kind, tmdb_id)
+    if scope or kind != "movie" or not tmdb_id:
+        return scope
+    try:
+        from core.video.libraries import library_of_folder
+        lib = library_of_folder(db, dl.get("target_dir"))
+        if not lib or lib.get("kind") != "movie":
+            return {}
+        conn = db._get_connection()
+        try:
+            n = conn.execute(
+                "SELECT COUNT(DISTINCT vm.library_id) FROM video_title_memberships vm "
+                "JOIN movies m ON m.id = vm.title_id WHERE vm.kind = 'movie' AND m.tmdb_id = ?",
+                (int(tmdb_id),)).fetchone()[0]
+        finally:
+            conn.close()
+        return {"video_library_id": int(lib["id"])} if int(n or 0) > 1 else {}
+    except Exception:   # noqa: BLE001 - no libraries: every file, as before
+        logger.debug("landing scope failed", exc_info=True)
+        return {}
+
+
 def _wishlist_scope(db, dl, kind, tmdb_id) -> dict:
     """The wishlist rows a movie download stands for (#2029): its copy's, or
     the title's own when the title has a copy wanted elsewhere. {} (every
@@ -1562,7 +1593,7 @@ def _owned_library_dir(db, dl, settings=None):
             return None
         stored = db.video_stored_file_path("movie" if kind == "movie" else "episode",
                                            tmdb_id=int(tmdb_id), season=sn, episode=en,
-                                           **_copy_scope(db, dl, kind, tmdb_id))
+                                           **_landing_scope(db, dl, kind, tmdb_id))
         base_dirs = video_base_dirs(db)
         if stored:
             resolved = resolve_video_file_path(stored["path"], base_dirs,
@@ -1779,6 +1810,17 @@ def _wishlist_obtained(db, dl, upd=None) -> None:
             _remove_satisfied_episode_wishes(db, int(tmdb_id), sn, en, label, user_initiated)
     except Exception:
         logger.exception("video download %s: wishlist-on-obtain failed", dl.get("id"))
+
+
+def _slow_rule(db) -> dict:
+    """the slow-download rule's settings (#2502), {} when it's off"""
+    try:
+        from core.video.download_config import load
+        cfg = load(db)
+    except Exception:   # noqa: BLE001 - unreadable: off, as before
+        return {}
+    rule = {"min_kbps": cfg.get("slow_min_kbps") or 0, "max_eta_hours": cfg.get("slow_max_eta_hours") or 0}
+    return rule if (rule["min_kbps"] or rule["max_eta_hours"]) else {}
 
 
 def _blocklist_release(db, dl, reason) -> None:
@@ -2276,6 +2318,7 @@ def _tick(db) -> bool:
                                        for d in active) else []
     organizer = _make_organizer(db)
     pack_importer = _make_pack_importer(db, organizer)
+    slow_rule = _slow_rule(db)
     live_ids = set()
     completed_now = 0
     from core.video.client_download import process_active_client_download
@@ -2331,6 +2374,19 @@ def _tick(db) -> bool:
         # server had restarted inside the window. The longer something was stuck, the
         # less likely the old design was to catch it.
         _st = upd.get("status")
+        # too slow for too long (#2502, off unless a floor or an ETA limit is
+        # set): a torrent / usenet job that keeps crawling goes to the next
+        # release, the way a stalled one does
+        if slow_rule and _st == "downloading" and not upd.get("_client_queued") \
+                and dl.get("source") in ("torrent", "usenet"):
+            from core.video.download_rules import slow_verdict
+            since, why = slow_verdict(upd.get("speed_bps"), upd.get("eta_seconds"),
+                                      dl.get("slow_since"), time.time(), **slow_rule)
+            if why:
+                _fail_or_retry(db, dl, why, client_failure=True)
+                continue
+            if since != dl.get("slow_since"):
+                upd["slow_since"] = since
         if upd.get("_client_queued"):
             # waiting in the torrent client's own queue. hold the clock at now so
             # the half hour starts when it actually begins downloading

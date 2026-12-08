@@ -46,18 +46,33 @@ def _usenet_category(client_id: Optional[str] = None) -> str:
 
 def grab_torrent(url_or_magnet: str, *, save_path: Optional[str] = None,
                  fallback_magnet: Optional[str] = None, category: Optional[str] = None,
-                 client_id: Optional[str] = None) -> dict:
+                 client_id: Optional[str] = None, refuse_unsafe: bool = False) -> dict:
     """Add a magnet/.torrent URL to the chosen (or global default) torrent client.
-    Returns ``{ok, ref, client_id}`` (ref = the info-hash to poll) or ``{ok: False, error}``."""
+    Returns ``{ok, ref, client_id}`` (ref = the info-hash to poll) or ``{ok: False, error}``.
+
+    ``refuse_unsafe`` (#2502): a .torrent holding a program or a shortcut is
+    refused before it reaches the client: ``{ok: False, error, unsafe: True}``.
+    a magnet has no file list yet, so it goes through (the importer still
+    only ever takes a video)."""
     from core.torrent_clients import get_adapter_for_client
     adapter = get_adapter_for_client(client_id)
     if adapter is None or not adapter.is_configured():
         return {"ok": False, "error": "No torrent client configured — set it on Settings → Downloads."}
+    from core.torrent_clients.base import ReleaseRejected
+
+    def verify(names):
+        from core.video.download_rules import refusal, unsafe_name
+        bad = unsafe_name(names)
+        return (False, refusal(bad)) if bad else (True, None)
     try:
         from core.torrent_clients.base import add_torrent_smart
         # a video library's own category / label (#2029), else the client's
         ref = _run(add_torrent_smart(adapter, url_or_magnet, category=category or _torrent_category(client_id),
-                                     save_path=save_path, fallback_magnet=fallback_magnet))
+                                     save_path=save_path, fallback_magnet=fallback_magnet,
+                                     verify_files=verify if refuse_unsafe else None))
+    except ReleaseRejected as rejected:
+        logger.warning("torrent refused before the client: %s", rejected.reason)
+        return {"ok": False, "error": rejected.reason, "unsafe": True}
     except Exception as e:   # noqa: BLE001 - surface the client error to the grab handler
         logger.warning("torrent add failed: %s", e, exc_info=True)
         return {"ok": False, "error": "Torrent client: " + str(e)}
@@ -89,6 +104,16 @@ def grab_usenet(url_or_nzb: Any, *, save_path: Optional[str] = None,
     return {"ok": True, "ref": str(ref), "client_id": client_id or "default"}
 
 
+def _refuse_unsafe() -> bool:
+    """the video downloads setting (#2502), on unless switched off"""
+    try:
+        from api.video import get_video_db
+        from core.video.download_config import load
+        return bool(load(get_video_db()).get("block_unsafe_files", True))
+    except Exception:   # noqa: BLE001 - unreadable: the safe default
+        return True
+
+
 def grab(source: str, url: Any, *, save_path: Optional[str] = None,
          fallback_magnet: Optional[str] = None, category: Optional[str] = None,
          client_id: Optional[str] = None) -> dict:
@@ -99,7 +124,8 @@ def grab(source: str, url: Any, *, save_path: Optional[str] = None,
     if client_id:
         extra["client_id"] = client_id
     if str(source).lower() == "torrent":
-        return grab_torrent(url, save_path=save_path, fallback_magnet=fallback_magnet, **extra)
+        return grab_torrent(url, save_path=save_path, fallback_magnet=fallback_magnet,
+                            refuse_unsafe=_refuse_unsafe(), **extra)
     if str(source).lower() == "usenet":
         return grab_usenet(url, save_path=save_path, **extra)
     return {"ok": False, "error": "Unsupported source %r" % source}

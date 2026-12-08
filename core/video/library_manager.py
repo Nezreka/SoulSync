@@ -134,9 +134,16 @@ def _movie_files_cte(scope: str = "") -> str:
                  REPLACE(GROUP_CONCAT(DISTINCT mf.subtitle_languages), ',', '|') AS slangs,
                  SUM(CASE WHEN mf.audio_languages IS NULL THEN 1 ELSE 0 END) AS unprobed,
                  SUM(CASE WHEN COALESCE(mf.subtitle_languages, '') = '' THEN 1 ELSE 0 END) AS nosubs,
-                 MIN(mf.relative_path) AS path, COUNT(*) - 1 AS extra,
+                 MIN(mf.relative_path) AS path,
+                 -- copies beyond one per library (#2501): a 1080p file in
+                 -- Movies and a 4K file in Movies 4K are two versions, not
+                 -- an extra copy
+                 COUNT(*) - COUNT(DISTINCT COALESCE(vfl.library_id, 0)) AS extra,
                  SUM({rr} = 4) AS r4, SUM({rr} = 3) AS r3, SUM({rr} = 2) AS r2, SUM({rr} = 1) AS r1
-            FROM media_files mf WHERE mf.movie_id IS NOT NULL{scope} GROUP BY mf.movie_id)"""
+            FROM media_files mf
+            LEFT JOIN video_file_libraries vfl ON vfl.media_file_id = mf.id
+                 AND vfl.relative_path = mf.relative_path
+           WHERE mf.movie_id IS NOT NULL{scope} GROUP BY mf.movie_id)"""
 
 
 def _show_ctes(e_scope: str = "", f_scope: str = "") -> str:
@@ -165,9 +172,11 @@ def _show_ctes(e_scope: str = "", f_scope: str = "") -> str:
                  SUM(CASE WHEN mf.audio_languages IS NULL THEN 1 ELSE 0 END) AS unprobed,
                  SUM(CASE WHEN COALESCE(mf.subtitle_languages, '') = '' THEN 1 ELSE 0 END) AS nosubs,
                  MIN(mf.relative_path) AS path,
-                 COUNT(*) - COUNT(DISTINCT mf.episode_id) AS extra,
+                 COUNT(*) - COUNT(DISTINCT mf.episode_id || ':' || COALESCE(vfl.library_id, 0)) AS extra,
                  SUM({rr} = 4) AS r4, SUM({rr} = 3) AS r3, SUM({rr} = 2) AS r2, SUM({rr} = 1) AS r1
-            FROM media_files mf JOIN episodes ep ON ep.id = mf.episode_id{f_scope}
+            FROM media_files mf JOIN episodes ep ON ep.id = mf.episode_id
+            LEFT JOIN video_file_libraries vfl ON vfl.media_file_id = mf.id
+                 AND vfl.relative_path = mf.relative_path{f_scope}
            GROUP BY ep.show_id)"""
 
 
@@ -289,6 +298,7 @@ def _build_rows(db, kind: str, server_source, ids: Optional[List[int]] = None) -
     where_sql = (" WHERE " + " AND ".join(where)) if where else ""
     conn = db._get_connection()
     try:
+        members = _memberships(conn, "show" if is_shows else "movie")
         rows = conn.execute(
             f"WITH {ctes} SELECT t.id, t.title, t.sort_title, t.year, t.tmdb_id, t.monitored, "
             f"t.added_at, t.content_rating, t.runtime_minutes, t.rating, t.imdb_rating, "
@@ -312,6 +322,8 @@ def _build_rows(db, kind: str, server_source, ids: Optional[List[int]] = None) -
             "has_poster": bool(r["poster_url"]),
             "quality_profile_id": r["quality_profile_id"],
             "video_library_id": r["video_library_id"],
+            # every library its files sit in (#2501), the main one first
+            "video_library_ids": _libs_of(r["video_library_id"], members.get(int(r["id"]))),
             "locked_fields": _locked(r["locked_fields"]),
             "locked": bool(r["hands_off"]),
             "status": r["status"], "watched": bool(r["plays"]),
@@ -330,6 +342,28 @@ def _build_rows(db, kind: str, server_source, ids: Optional[List[int]] = None) -
         else:
             item.update({"owned": bool(r["has_file"]), "studio": r["studio"]})
         out.append(item)
+    return out
+
+
+def _memberships(conn, kind: str) -> Dict[int, List[int]]:
+    """title id -> the libraries its files sit in (#2501), most files first"""
+    out: Dict[int, List[int]] = {}
+    try:
+        for tid, lid in conn.execute(
+                "SELECT title_id, library_id FROM video_title_memberships WHERE kind = ? "
+                "ORDER BY title_id, files DESC, library_id", (kind,)).fetchall():
+            out.setdefault(int(tid), []).append(int(lid))
+    except sqlite3.OperationalError:   # a database from before #2501
+        pass
+    return out
+
+
+def _libs_of(main: Any, members: Optional[List[int]]) -> List[int]:
+    """the main library first, then the others its files sit in"""
+    out = [int(main)] if main else []
+    for lid in members or ():
+        if lid not in out:
+            out.append(lid)
     return out
 
 
@@ -477,7 +511,8 @@ def _compile(args: Dict[str, Any], watched: Optional[set]):
     tests: List[Any] = []
     vlib = _int(args.get("video_library"))
     if vlib:
-        tests.append(lambda r: r.get("video_library_id") == vlib)
+        # in every library its files sit in (#2501), not just its main one
+        tests.append(lambda r: vlib in (r.get("video_library_ids") or [r.get("video_library_id")]))
     search = str(args.get("search") or "").strip().lower()
     if search:
         # the original and picked country's names find it too (#2401)
@@ -772,7 +807,12 @@ def _file_rows(db, kind: str, server_source, title_ids: Optional[List[int]] = No
            "mf.audio_codec, mf.release_source, mf.quality, mf.runtime_seconds, mf.audio_channels, "
            "mf.dynamic_range, mf.atmos, mf.audio_languages, mf.subtitle_languages, mf.added_at, "
            "t.id, t.title, COALESCE(t.sort_title, t.title), t.year, " + extra + ", "
-           "t.video_library_id, t.quality_profile_id FROM " + src
+           # the file's own library (#2501): a 4K file of a movie that is in
+           # Movies too is a Movies 4K file
+           "CASE WHEN vfl.media_file_id IS NULL THEN t.video_library_id ELSE vfl.library_id END, "
+           "t.quality_profile_id FROM " + src
+           + " LEFT JOIN video_file_libraries vfl ON vfl.media_file_id = mf.id "
+             "AND vfl.relative_path = mf.relative_path"
            + ((" WHERE " + " AND ".join(where)) if where else ""))
     conn = db._get_connection()
     try:
@@ -1044,6 +1084,7 @@ def facets(db, kind: str, *, server_source=None, watcher: Any = None) -> Dict[st
                ("subtitle_languages", lambda r: r["subtitle_languages"]),
                ("genres", lambda r: r["genres"]))
     drives: Dict[str, Dict[str, int]] = {}
+    libraries: Dict[int, int] = {}             # titles in each library (#2501)
     needs = dict.fromkeys(NEEDS, 0)
     size = files_n = owned = 0
     for row in rows:                                   # the whole library, once
@@ -1055,6 +1096,8 @@ def facets(db, kind: str, *, server_source=None, watcher: Any = None) -> Dict[st
             for value in values_of(row):
                 if value:
                     tally[value] = tally.get(value, 0) + 1
+        for lid in row.get("video_library_ids") or ():
+            libraries[lid] = libraries.get(lid, 0) + 1
         if row.get("drive"):
             d = drives.setdefault(row["drive"], {"count": 0, "size_bytes": 0})
             d["count"] += 1
@@ -1083,6 +1126,7 @@ def facets(db, kind: str, *, server_source=None, watcher: Any = None) -> Dict[st
         "subtitle_languages": counted("subtitle_languages"),
         "genres": counted("genres", 60),
         "drives": [{"value": k, **v} for k, v in sorted(drives.items())],
+        "library_counts": {str(k): v for k, v in libraries.items()},
         "needs": needs,
     }
     if version:

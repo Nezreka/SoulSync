@@ -448,7 +448,9 @@ function FileCard({
                 {f.edition}
               </span>
             ) : null}
-            {f.best ? <span className={s.best}>Best copy</span> : null}
+            {f.best ? (
+              <span className={s.best}>{f.library ? `Best in ${f.library}` : 'Best copy'}</span>
+            ) : null}
             {extra && !f.best ? <span className={s.extra}>Extra copy</span> : null}
           </div>
           <div className={s.fileSub}>
@@ -935,6 +937,11 @@ function MovieView({
             {plural(data.files.length, 'copy', 'copies')} · {formatBytes(data.summary.size_bytes)}
             {data.copies.roots.length > 1 ? ` on ${data.copies.roots.length} drives` : ''}
           </span>
+          {(data.libraries?.length ?? 0) > 1 ? (
+            <span className={s.libFact} data-libraries="">
+              In {(data.libraries ?? []).map((l) => l.name).join(' and ')}
+            </span>
+          ) : null}
           <span className={s.libFact} data-tone={q.meets === false ? 'warn' : 'ok'}>
             {q.meets === false
               ? (q.reasons?.find((r) => !r.ok)?.text ?? `Below your ${q.cutoff_label} target`)

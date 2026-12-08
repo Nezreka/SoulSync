@@ -228,9 +228,13 @@ def movie_library(db, movie_id: int, *, disk: Optional[_Disk] = None,
     detail = db.movie_detail(movie_id, watcher=watcher) or {}
     disk = disk or _Disk(db)
     files = [disk.describe(r) for r in db.library_title_files("movie", movie_id)]
+    libraries = _with_libraries(db, files)
     best = _best(files)
+    # the best of each library is kept (#2501): a movie in Movies and Movies
+    # 4K has a best in each
+    tops = {id(_best(group)) for group in _by_library([files])}
     for f in files:
-        f["best"] = best is not None and f["id"] == best["id"]
+        f["best"] = best is not None and (f["id"] == best["id"] or (len(libraries) > 1 and id(f) in tops))
     profile = _profile(db, detail.get("quality_profile_id"))["profile"]
     cutoff = profile.get("cutoff_resolution")
     for f in files:
@@ -239,7 +243,9 @@ def movie_library(db, movie_id: int, *, disk: Optional[_Disk] = None,
     _attach_sources(db, "movie", ident.get("tmdb_id"), files)
     return {
         "kind": "movie", "id": movie_id, "title": ident.get("title"), "year": ident.get("year"),
-        "extra_copies": _extras([files]),
+        "extra_copies": _extras(_by_library([files])),
+        # every library its files sit in (#2501)
+        "libraries": libraries,
         "identity": _identity(db, "movie", movie_id),
         "summary": {"files": len(files), "size_bytes": sum(f["size_bytes"] for f in files),
                     "watched": bool(detail.get("watched")), "play_count": detail.get("play_count"),
@@ -277,6 +283,38 @@ def _attach_sources(db, kind: str, tmdb_id, files: List[dict]) -> None:
         if g:
             f["source"] = {"release": g.get("release_title"), "via": g.get("source"),
                            "indexer": g.get("username"), "at": g.get("completed_at")}
+
+
+def _with_libraries(db, files: List[dict]) -> List[Dict[str, Any]]:
+    """mark each file with the library it sits in (#2501) and return the
+    libraries the title is in, in order: [{id, name}]"""
+    try:
+        from core.video.libraries import file_libraries, list_libraries
+        lib_of = file_libraries(db, files, id_key="id", path_key="path")
+        names = {x["id"]: x["name"] for x in list_libraries(db)}
+    except Exception:   # noqa: BLE001 - no libraries: one group, as before
+        return []
+    seen: List[Dict[str, Any]] = []
+    for f in files:
+        lid = lib_of.get(int(f["id"])) if f.get("id") is not None else None
+        f["library_id"] = lid
+        f["library"] = names.get(lid) if lid is not None else None
+        if lid is not None and not any(x["id"] == lid for x in seen):
+            seen.append({"id": lid, "name": names.get(lid) or "Library"})
+    return seen
+
+
+def _by_library(groups: Iterable[List[dict]]) -> List[List[dict]]:
+    """each group split by library (#2501): a 1080p file in Movies and a 4K
+    file in Movies 4K are two versions kept on purpose, never each other's
+    extra copy, and each library has its own best"""
+    out: List[List[dict]] = []
+    for group in groups:
+        parts: Dict[Any, List[dict]] = {}
+        for f in group:
+            parts.setdefault(f.get("library_id"), []).append(f)
+        out.extend(parts.values())
+    return out
 
 
 def _extras(groups: Iterable[List[dict]]) -> Dict[str, int]:
@@ -411,6 +449,7 @@ def show_library(db, show_id: int, *, season: Optional[int] = None,
         s["title"] = "Specials" if sn == 0 else "Season %s" % sn
         season_list.append(s)
     all_files = list(by_file.values())
+    _with_libraries(db, all_files)
     best = _best(all_files)
     prof = _profile(db, detail_meta.get("quality_profile_id"))
     cutoff = prof["profile"].get("cutoff_resolution")
@@ -419,11 +458,11 @@ def show_library(db, show_id: int, *, season: Optional[int] = None,
         f["language_miss"] = language_miss(prof["profile"], f.get("audio_languages"))
     for s_ in season_list:
         s_["below_cutoff"] = sum(1 for e in s_["episodes"] for f in e["files"] if f.get("below_cutoff"))
-        s_["extra_copies"] = _extras(e["files"] for e in s_["episodes"])
+        s_["extra_copies"] = _extras(_by_library(e["files"] for e in s_["episodes"]))
         for e in s_["episodes"]:
-            top = _best(e["files"])
+            tops = {id(_best(group)) for group in _by_library([e["files"]])}
             for f in e["files"]:
-                f["best"] = len(e["files"]) > 1 and f is top
+                f["best"] = len(e["files"]) > 1 and id(f) in tops
     _attach_sources(db, "show", ident.get("tmdb_id"), all_files)
     real_seasons = [s for s in season_list if s["season_number"] != 0]
     return {
@@ -449,7 +488,7 @@ def show_library(db, show_id: int, *, season: Optional[int] = None,
         },
         "quality": dict(_quality_block(db, detail_meta.get("quality_profile_id"), best),
                         below_cutoff=sum(1 for f in all_files if f.get("below_cutoff"))),
-        "extra_copies": _extras(files_by_ep.values()),
+        "extra_copies": _extras(_by_library(files_by_ep.values())),
         "seasons": season_list,
         "detail_season": season,
         "locked": db.is_hands_off("show", show_id),

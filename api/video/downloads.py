@@ -2150,6 +2150,18 @@ def register_routes(bp):
             res = grab(source, body.get("download_url"), fallback_magnet=body.get("magnet_uri"),
                        **{k: route[k] for k in ("category", "save_path", "client_id") if route.get(k)})
             if not res.get("ok"):
+                if res.get("unsafe"):
+                    # a program or shortcut in the .torrent (#2502): never pick it again
+                    try:
+                        db.add_video_blocklist({
+                            "kind": common.get("kind"), "title": common.get("title"),
+                            "media_id": common.get("media_id"), "media_source": common.get("media_source"),
+                            "season_number": ctx.get("season"), "episode_number": ctx.get("episode"),
+                            "username": body.get("username"),
+                            "filename": body.get("release_title") or body.get("filename") or body.get("title"),
+                            "release_title": common.get("release_title"), "reason": res.get("error")})
+                    except Exception:   # noqa: BLE001 - an assist, never the answer
+                        logger.debug("unsafe release blocklist write failed", exc_info=True)
                 return jsonify({"ok": False, "error": res.get("error") or "The download client refused it."}), 502
             dl_id = _add_client_row(db, common, body, source, res["ref"], route)
         _grab_started(common, ctx, source)

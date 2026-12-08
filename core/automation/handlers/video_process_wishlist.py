@@ -1258,6 +1258,22 @@ def _effective_pack_min_missing(config: Dict[str, Any], profile: Optional[Dict[s
         return MIN_SEASON_PACK_EPISODES
 
 
+def _blocklist_unsafe(item: Dict[str, Any], best: Dict[str, Any], media_type: str, reason) -> None:
+    """put a release refused for unsafe files (#2502) on the blocklist, keyed
+    the way its download row would have been (indexer, release title)"""
+    try:
+        from api.video import get_video_db
+        get_video_db().add_video_blocklist({
+            "kind": media_type, "title": item.get("title") or item.get("show_title"),
+            "media_id": item.get("tmdb_id") or item.get("show_tmdb_id"), "media_source": "tmdb",
+            "season_number": item.get("season_number"), "episode_number": item.get("episode_number"),
+            "username": best.get("username"), "filename": best.get("title") or best.get("filename"),
+            "release_title": best.get("title") or best.get("filename"),
+            "reason": reason or "Unsafe files"})
+    except Exception:   # noqa: BLE001 - the blocklist is an assist, never a blocker
+        logger.debug("unsafe release blocklist write failed", exc_info=True)
+
+
 def _default_enqueue(item: Dict[str, Any], best: Dict[str, Any], candidates: List[Dict[str, Any]],
                      media_type: str, target_dir: str) -> Dict[str, Any]:
     """Start the slskd transfer + write the download row (exactly like the manual flow),
@@ -1301,6 +1317,9 @@ def _default_enqueue(item: Dict[str, Any], best: Dict[str, Any], candidates: Lis
                    **{k: route[k] for k in ("category", "save_path", "client_id") if route.get(k)})
         if not res.get("ok"):
             logger.warning("video hybrid: %s grab refused for %s: %s", source, name, res.get("error"))
+            if res.get("unsafe"):
+                # a program or shortcut in the .torrent (#2502): never pick it again
+                _blocklist_unsafe(item, best, media_type, res.get("error"))
             return {"ok": False, "error": res.get("error") or "the download client refused it"}
         best = {**best, "_client_ref": res["ref"], "_client_id": route.get("client_id"),
                 "_routing_key": route.get("routing_key")}

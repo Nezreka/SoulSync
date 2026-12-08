@@ -45,9 +45,13 @@ def extra_copies_plan(db, kind: str, item_id: int, *, disk: Optional[_Disk] = No
     highest resolution, then the biggest: the same one the tab marks."""
     rows = db.library_title_files(kind, item_id)
     disk = disk or _Disk(db)
+    # one best per library (#2501): a 1080p file in Movies and a 4K file in
+    # Movies 4K are two versions kept on purpose, never each other's extra
+    from core.video.libraries import file_libraries
+    lib_of = file_libraries(db, rows)
     by_item: Dict[Any, List[dict]] = {}
     for r in rows:
-        by_item.setdefault(r["item_id"], []).append(r)
+        by_item.setdefault((r["item_id"], lib_of.get(int(r["file_id"]))), []).append(r)
     groups, files, size, blocked = [], 0, 0, 0
     for group in by_item.values():
         if len(group) < 2:

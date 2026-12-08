@@ -109,6 +109,15 @@ def load(db) -> dict:
         # A usenet/torrent download the client failed: blocklist that release
         # and grab the next one the profile ranks, arr style. On by default.
         "redownload_failed": (db.get_setting("redownload_failed") or "1") != "0",
+        # #2502 (Cleanuparr parity): a .torrent holding a program or shortcut
+        # is refused before it reaches the client. On by default: it only
+        # ever refuses a download
+        "block_unsafe_files": (db.get_setting("block_unsafe_files") or "1") != "0",
+        # a download under this speed (KB/s), or with an ETA past this many
+        # hours, for half an hour straight goes to the next release. 0 = off
+        # (both default off)
+        "slow_min_kbps": _norm_slow(db.get_setting("slow_min_kbps"), 100000),
+        "slow_max_eta_hours": _norm_slow(db.get_setting("slow_max_eta_hours"), 24 * 30),
         # off: Specials (season 0) are not hunted, except a show that is all
         # specials. see VideoDatabase._apply_specials_policy
         "monitor_specials": (db.get_setting("monitor_specials") or "1") != "0",
@@ -116,6 +125,15 @@ def load(db) -> dict:
         # (TMDB's per-country titles, #2367). empty = off
         "alt_title_countries": normalize_countries(db.get_setting("alt_title_countries")),
     }
+
+
+def _norm_slow(value: Any, cap: int) -> int:
+    """a whole number from 0 (off) to ``cap``"""
+    try:
+        n = int(float(value))
+    except (TypeError, ValueError):
+        return 0
+    return max(0, min(cap, n))
 
 
 def save(db, body: Any) -> dict:
@@ -140,6 +158,12 @@ def save(db, body: Any) -> dict:
                        remove_completed.normalize(body.get("usenet_remove_completed")))
     if "redownload_failed" in body:
         db.set_setting("redownload_failed", "1" if body.get("redownload_failed") else "0")
+    if "block_unsafe_files" in body:
+        db.set_setting("block_unsafe_files", "1" if body.get("block_unsafe_files") else "0")
+    if "slow_min_kbps" in body:
+        db.set_setting("slow_min_kbps", str(_norm_slow(body.get("slow_min_kbps"), 100000)))
+    if "slow_max_eta_hours" in body:
+        db.set_setting("slow_max_eta_hours", str(_norm_slow(body.get("slow_max_eta_hours"), 24 * 30)))
     if "alt_title_countries" in body:
         db.set_setting("alt_title_countries",
                        json.dumps(normalize_countries(body.get("alt_title_countries"))))
