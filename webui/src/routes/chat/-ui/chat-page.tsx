@@ -20,6 +20,7 @@ import {
   threadsFor,
   typingLine,
 } from '../-chat.logic';
+import { chatProtocol } from '../-chat.protocol';
 import { problemShown, reconnecting } from '../-chat.store';
 import { store, useChat, type UseChatOptions } from '../-use-chat';
 import { ChatComposer, type ChatComposerHandle } from './chat-composer';
@@ -27,6 +28,10 @@ import { ChatMessages, type LineHandlers } from './chat-messages';
 import styles from './chat-page.module.css';
 import { uploadedMeta } from './chat-tools';
 import { ChatUserCard } from './chat-user-card';
+
+function toast(message: string, type: 'success' | 'error' = 'success') {
+  (globalThis as { showToast?: (m: string, t?: string) => void }).showToast?.(message, type);
+}
 
 function initials(name: string): string {
   return (
@@ -151,6 +156,36 @@ export function ChatView(props: { options?: UseChatOptions; mediaApi?: ChatMedia
       onRetry: (m) => actions.retry(m),
       onDiscard: (m) => actions.discard(m),
       onUser: (name) => setCardUser(name),
+      onPin: (m, text) => {
+        void actions
+          .sendProtocol({
+            k: 'pin.add',
+            u: String(m.username ?? ''),
+            ts: String(m.timestamp ?? ''),
+            x: text.slice(0, 140),
+          })
+          .then((ok) =>
+            toast(ok ? '📌 Pinned for the room' : 'Not pinned', ok ? 'success' : 'error'),
+          );
+      },
+      onHide: (m) => {
+        void actions
+          .sendProtocol({
+            k: 'mod.hide',
+            u: String(m.username ?? ''),
+            ts: String(m.timestamp ?? ''),
+          })
+          .then((ok) =>
+            toast(ok ? '🚫 Hidden for the room' : 'Not hidden', ok ? 'success' : 'error'),
+          );
+      },
+      onUnhide: (m) =>
+        void actions.sendProtocol({
+          k: 'mod.unhide',
+          u: String(m.username ?? ''),
+          ts: String(m.timestamp ?? ''),
+        }),
+      onReveal: (key) => setRevealed((r) => new Set(r).add(key)),
       onJumpReply: (u, x) => {
         const el = [...document.querySelectorAll<HTMLElement>('.chat-scroll .chat-line')].find(
           (n) => {
@@ -169,9 +204,36 @@ export function ChatView(props: { options?: UseChatOptions; mediaApi?: ChatMedia
     [actions],
   );
 
+  // the bus folds, with chat-protocol.js's own reducers (moderator events only)
+  const cp = chatProtocol();
+  const isMod = !!cp && !!selfName && cp.isModerator(selfName);
+  const hidden = useMemo(
+    () => (cp && isRoom ? cp.reduceHidden(state.protocol) : {}),
+    [cp, isRoom, state.protocol],
+  );
+  const pins = useMemo(
+    () => (cp && isRoom ? cp.reducePins(state.protocol) : []),
+    [cp, isRoom, state.protocol],
+  );
+  const topic = useMemo(
+    () => (cp && isRoom ? cp.reduceTopic(state.protocol) : null),
+    [cp, isRoom, state.protocol],
+  );
+  const [revealed, setRevealed] = useState<ReadonlySet<string>>(() => new Set());
+  const [pinsOpen, setPinsOpen] = useState(false);
+  const [topicDraft, setTopicDraft] = useState<string | null>(null);
+
   const caps = useMemo(
-    () => ({ isRoom, canSend: state.canSend, selfName, canThread: channelled && !state.thread }),
-    [isRoom, state.canSend, selfName, channelled, state.thread],
+    () => ({
+      isRoom,
+      canSend: state.canSend,
+      selfName,
+      canThread: channelled && !state.thread,
+      isMod,
+      hidden,
+      revealed,
+    }),
+    [isRoom, state.canSend, selfName, channelled, state.thread, isMod, hidden, revealed],
   );
 
   // what a send goes out as, said where you type (the head button flips it)
@@ -432,11 +494,50 @@ export function ChatView(props: { options?: UseChatOptions; mediaApi?: ChatMedia
             ) : (
               <>
                 <span className="chat-head-title">#{channelled ? state.channel : room}</span>
-                <span className="chat-head-sub">
-                  {!state.home || room === state.home
-                    ? 'the SoulSync community room on Soulseek'
-                    : 'a public Soulseek room'}
-                </span>
+                {topicDraft !== null ? (
+                  <input
+                    className="chat-head-search-in"
+                    aria-label="Room topic"
+                    placeholder="Set the room topic (SoulSync clients see it)"
+                    maxLength={160}
+                    autoFocus
+                    value={topicDraft}
+                    onChange={(e) => setTopicDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        void actions.sendProtocol({ k: 'topic.set', t: topicDraft.trim() });
+                        setTopicDraft(null);
+                      }
+                      if (e.key === 'Escape') setTopicDraft(null);
+                    }}
+                    onBlur={() => setTopicDraft(null)}
+                  />
+                ) : (
+                  <span
+                    className={`chat-head-sub${topic ? ' chat-head-sub--topic' : ''}`}
+                    title={topic ? `topic set by ${topic.by}` : undefined}
+                  >
+                    {topic
+                      ? topic.t
+                      : !state.home || room === state.home
+                        ? 'the SoulSync community room on Soulseek'
+                        : 'a public Soulseek room'}
+                    {state.canSend ? (
+                      <>
+                        {' '}
+                        <button
+                          type="button"
+                          className="chat-topic-edit"
+                          title="Set the room topic (SoulSync clients only)"
+                          aria-label="Set the room topic"
+                          onClick={() => setTopicDraft(topic?.t ?? '')}
+                        >
+                          ✎
+                        </button>
+                      </>
+                    ) : null}
+                  </span>
+                )}
               </>
             )}
             {isRoom ? (
@@ -481,6 +582,18 @@ export function ChatView(props: { options?: UseChatOptions; mediaApi?: ChatMedia
             {isRoom ? (
               <button
                 type="button"
+                className={`chat-filter-btn${pinsOpen ? ' chat-filter-btn--on' : ''}`}
+                title="Pinned messages"
+                aria-label={pins.length ? `Pinned messages, ${pins.length}` : 'Pinned messages'}
+                aria-expanded={pinsOpen}
+                onClick={() => setPinsOpen((v) => !v)}
+              >
+                📌{pins.length ? ` ${pins.length}` : ''}
+              </button>
+            ) : null}
+            {isRoom ? (
+              <button
+                type="button"
                 className={`chat-filter-btn${ssOnly ? ' chat-filter-btn--on' : ''}`}
                 aria-pressed={ssOnly}
                 title={
@@ -494,6 +607,41 @@ export function ChatView(props: { options?: UseChatOptions; mediaApi?: ChatMedia
               </button>
             ) : null}
           </div>
+          {pinsOpen && isRoom ? (
+            <div className="chat-pinbar" role="region" aria-label="Pinned messages">
+              <div className="chat-pins-title">📌 Pinned messages</div>
+              {pins.length ? (
+                pins
+                  .slice()
+                  .reverse()
+                  .map((pin) => (
+                    <div key={pin.key} className="chat-pin-row">
+                      <span className="chat-pin-text">
+                        <b>{pin.u}</b> {pin.x}
+                      </span>
+                      <span className="chat-pin-by">pinned by {pin.by}</span>
+                      {state.canSend && isMod ? (
+                        <button
+                          type="button"
+                          className="chat-pin-del"
+                          title="Unpin"
+                          aria-label={`Unpin ${pin.u}'s message`}
+                          onClick={() =>
+                            void actions.sendProtocol({ k: 'pin.del', u: pin.u, ts: pin.ts })
+                          }
+                        >
+                          ×
+                        </button>
+                      ) : null}
+                    </div>
+                  ))
+              ) : (
+                <div className="chat-side-none">
+                  {isMod ? 'Nothing pinned yet, hover a message and hit 📌' : 'Nothing pinned yet'}
+                </div>
+              )}
+            </div>
+          ) : null}
           {state.search ? (
             <div className={styles.searchBar} role="status">
               {state.search.results === null

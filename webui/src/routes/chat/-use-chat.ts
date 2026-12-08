@@ -11,6 +11,7 @@ import {
   plainMode,
   type ChatFileMeta,
 } from './-chat.logic';
+import { mergeProtocol } from './-chat.protocol';
 import { chatReducer, initialChatState, reactionKey } from './-chat.store';
 
 /** the vanilla page's cadence: 4s, and only while the page is on screen */
@@ -89,7 +90,8 @@ export function useChat(opts: UseChatOptions = {}) {
   stateRef.current = state;
   const atBottomRef = useRef(true);
   const lastTypingSent = useRef(0);
-  const seenProtocol = useRef(new Set<string>());
+  // the open room's bus log, kept here so two quick arrivals can't race
+  const protoRef = useRef<{ room: string; log: ChatProtocolEvent[] }>({ room: '', log: [] });
   const typingArmedAt = useRef(0);
   const ssOnlyRef = useRef(store.get('chat_ss_only') === '1');
 
@@ -103,7 +105,7 @@ export function useChat(opts: UseChatOptions = {}) {
   const openRoom = useCallback((name: string) => {
     if (!name) return;
     typingArmedAt.current = Date.now() + 1500; // archive replays aren't live typing
-    seenProtocol.current = new Set();
+    protoRef.current = { room: name, log: [] };
     dispatch({
       type: 'openRoom',
       room: name,
@@ -157,11 +159,12 @@ export function useChat(opts: UseChatOptions = {}) {
 
   const ingestProtocol = useCallback(
     (roomName: string, events: ChatProtocolEvent[] | undefined) => {
-      for (const ev of events ?? []) {
-        if (!ev?.p || typeof ev.p.k !== 'string') continue;
-        const key = `${roomName}|${ev.username}|${ev.timestamp}|${ev.p.k}`;
-        if (seenProtocol.current.has(key)) continue;
-        seenProtocol.current.add(key);
+      if (protoRef.current.room !== roomName) return;
+      const { log, fresh } = mergeProtocol(protoRef.current.log, events);
+      if (!fresh.length) return;
+      protoRef.current = { room: roomName, log };
+      dispatch({ type: 'protocol', room: roomName, log });
+      for (const ev of fresh) {
         if (ev.p.k === 'typ' && Date.now() > typingArmedAt.current) {
           dispatch({ type: 'typing', user: String(ev.username ?? ''), at: Date.now() });
         }
@@ -476,6 +479,22 @@ export function useChat(opts: UseChatOptions = {}) {
     [api, channelled],
   );
 
+  /** a bus event into the open room (pin, hide, topic...); its echo folds it in */
+  const sendProtocol = useCallback(
+    async (p: { k: string; [key: string]: unknown }): Promise<boolean> => {
+      const s = stateRef.current;
+      if (s.view?.kind !== 'room' || !s.canSend) return false;
+      try {
+        await api.protocol(s.view.room, p);
+        void refresh();
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [api, refresh],
+  );
+
   const runSearch = useCallback(
     async (text: string) => {
       const s = stateRef.current;
@@ -516,6 +535,7 @@ export function useChat(opts: UseChatOptions = {}) {
       loadOlder,
       send,
       sendShared,
+      sendProtocol,
       retry,
       discard,
       react,
@@ -536,6 +556,7 @@ export function useChat(opts: UseChatOptions = {}) {
       loadOlder,
       send,
       sendShared,
+      sendProtocol,
       retry,
       discard,
       react,

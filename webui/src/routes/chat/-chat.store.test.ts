@@ -285,6 +285,17 @@ describe('chatReducer', () => {
     expect(s.pmMsgs.some((x) => x._pending)).toBe(false);
   });
 
+  it("a room's bus events never land in another room, and a new room starts clean", () => {
+    let s = open();
+    const log = [{ username: 'amy', timestamp: '1', p: { k: 'topic.set', t: 'hi' } }];
+    s = chatReducer(s, { type: 'protocol', room: 'Elsewhere', log });
+    expect(s.protocol).toEqual([]);
+    s = chatReducer(s, { type: 'protocol', room: 'SoulSync', log });
+    expect(s.protocol).toEqual(log);
+    s = chatReducer(s, { type: 'openRoom', room: 'Other', newMarker: null, chanSeen: {} });
+    expect(s.protocol).toEqual([]);
+  });
+
   it('search results for an older query are ignored', () => {
     let s = chatReducer(open(), { type: 'search', q: 'a' });
     s = chatReducer(s, { type: 'search', q: 'ab' });

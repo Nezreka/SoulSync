@@ -14,6 +14,7 @@ import {
   withPendingReactions,
   type ListItem,
 } from '../-chat.logic';
+import { hideKey } from '../-chat.protocol';
 import { fileCardHtml, handleCardClick, isFileMessage } from './chat-cards';
 import { ChatText } from './chat-text';
 
@@ -53,6 +54,12 @@ export interface LineCaps {
   selfName: string;
   /** threads can start here (the SoulSync room, not inside a thread) */
   canThread: boolean;
+  /** we're a moderator (chat-protocol.js isModerator): pin and hide */
+  isMod?: boolean;
+  /** author|timestamp of messages a moderator hid for the room */
+  hidden?: Readonly<Record<string, true>>;
+  /** hidden messages this reader chose to see anyway */
+  revealed?: ReadonlySet<string>;
 }
 
 export interface LineHandlers {
@@ -64,6 +71,10 @@ export interface LineHandlers {
   onDiscard: (m: ChatMessage) => void;
   onUser: (name: string) => void;
   onJumpReply: (u: string, x: string) => void;
+  onPin?: (m: ChatMessage, text: string) => void;
+  onHide?: (m: ChatMessage) => void;
+  onUnhide?: (m: ChatMessage) => void;
+  onReveal?: (key: string) => void;
 }
 
 function Avatar({ user, av }: { user: string; av?: number }) {
@@ -114,6 +125,37 @@ const Line = memo(function Line({
     !m._editOrphan &&
     !(m.file && m.file.n) &&
     editsLeft(m, edits) > 0;
+
+  // a moderator hid this for the room: a stub, click to view anyway
+  const hk = hideKey(m.username, m.timestamp);
+  if (caps.isRoom && caps.hidden?.[hk] && !caps.revealed?.has(hk)) {
+    return (
+      <div
+        className="chat-line chat-line--hidden"
+        role="button"
+        tabIndex={0}
+        title="Click to view anyway"
+        data-key={msgKey(m)}
+        onClick={(e) => {
+          if (!(e.target as HTMLElement).closest('button')) h.onReveal?.(hk);
+        }}
+        onKeyDown={(e) => e.key === 'Enter' && h.onReveal?.(hk)}
+      >
+        🚫{' '}
+        <span>
+          Message from <b>{m.username}</b> hidden by a moderator
+        </span>
+        {caps.isMod && caps.canSend ? (
+          <>
+            {' '}
+            <button type="button" className="chat-line-reply" onClick={() => h.onUnhide?.(m)}>
+              unhide
+            </button>
+          </>
+        ) : null}
+      </div>
+    );
+  }
 
   return (
     <div
@@ -242,6 +284,28 @@ const Line = memo(function Line({
             >
               🧵
             </button>
+          ) : null}
+          {canAct && caps.isMod ? (
+            <>
+              <button
+                type="button"
+                className="chat-line-reply"
+                title="Pin to the room board"
+                aria-label="Pin to the room board"
+                onClick={() => h.onPin?.(m, text)}
+              >
+                📌
+              </button>
+              <button
+                type="button"
+                className="chat-line-reply"
+                title="Hide for everyone (moderator)"
+                aria-label="Hide for everyone"
+                onClick={() => h.onHide?.(m)}
+              >
+                🚫
+              </button>
+            </>
           ) : null}
         </span>
       ) : null}

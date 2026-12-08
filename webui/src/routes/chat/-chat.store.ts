@@ -5,6 +5,7 @@
 import type {
   ChatConversation,
   ChatMessage,
+  ChatProtocolEvent,
   ChatRoomRef,
   ChatRoomResponse,
   ChatStatus,
@@ -60,6 +61,8 @@ export interface ChatState {
   newMarker: string | null;
   /** archive search: null when not searching */
   search: { q: string; results: ChatMessage[] | null; error?: string } | null;
+  /** the open room's bus events (pins, hides, topic...), oldest first */
+  protocol: ChatProtocolEvent[];
 }
 
 export const initialChatState: ChatState = {
@@ -89,6 +92,7 @@ export const initialChatState: ChatState = {
   typing: {},
   newMarker: null,
   search: null,
+  protocol: [],
 };
 
 export type ChatAction =
@@ -119,7 +123,8 @@ export type ChatAction =
   | { type: 'typing'; user: string; at: number }
   | { type: 'typingExpire'; now: number }
   | { type: 'search'; q: string | null }
-  | { type: 'searchResults'; q: string; results: ChatMessage[]; error?: string };
+  | { type: 'searchResults'; q: string; results: ChatMessage[]; error?: string }
+  | { type: 'protocol'; room: string; log: ChatProtocolEvent[] };
 
 function isRoomView(s: ChatState, room?: string): boolean {
   return s.view?.kind === 'room' && (room === undefined || s.view.room === room);
@@ -171,6 +176,7 @@ export function chatReducer(s: ChatState, a: ChatAction): ChatState {
         typing: {},
         newMarker: a.newMarker,
         search: null,
+        protocol: [],
       };
     case 'openPm':
       if (s.view?.kind === 'pm' && s.view.user === a.user) return s;
@@ -330,6 +336,10 @@ export function chatReducer(s: ChatState, a: ChatAction): ChatState {
     }
     case 'search':
       return { ...s, search: a.q === null ? null : { q: a.q, results: null } };
+    case 'protocol':
+      // events for a room we've left never reach this room's folds
+      if (!isRoomView(s, a.room)) return s;
+      return { ...s, protocol: a.log };
     case 'searchResults':
       if (!s.search || s.search.q !== a.q) return s;
       return { ...s, search: { q: a.q, results: a.results, error: a.error } };
