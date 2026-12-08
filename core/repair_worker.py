@@ -702,8 +702,11 @@ def _retag_preview_rows(details: dict, tags: Optional[dict]) -> Optional[list]:
     rows = []
     stored = details.get('diff')
     if stored:
-        # the job compared the file itself and kept both sides
-        diff = [d for d in stored if d.get('changed')]
+        # the job compared the file itself and kept both sides. a difference
+        # the settings leave alone is shown only if it will be written (#2476)
+        quiet = retag.quiet_fields(details)
+        diff = [d for d in stored if d.get('changed')
+                and ('artist' if d.get('file_key') == 'artists' else d.get('file_key')) not in quiet]
     else:
         validation = details.get('validation') or {}
         reference = validation.get('reference')
@@ -741,6 +744,10 @@ RETAG_NEEDS_EDITION = (
 #: a bulk run over the tag scan's findings only fills blank tags
 RETAG_REPLACE_ACTION = 'replace_differences'
 
+RETAG_ONLY_QUIET = (
+    "The only differences here are ones your Library Re-tag settings leave alone "
+    "(Flag Year or Genre Differences is off), so there's nothing to write."
+)
 RETAG_DIFFERS_REVIEW = (
     "This file's tags differ from the library's. Fix All only fills blank tags, so this "
     "one waits for you: open it to see both values, then apply or dismiss it."
@@ -5346,7 +5353,14 @@ class RepairWorker:
         from core.library2 import retag
         options = retag.retag_options(details['retag_options']) if details.get('retag_options') is not None else None
         left_for_review = []
-        if options is None and not details.get('diff'):
+        if options is None and details.get('diff'):
+            # filed by the Re-tag job with the rows it showed: a difference the
+            # settings leave alone (Flag Year Differences off) is not written,
+            # the same rule as below (#2476)
+            options = retag.stored_diff_options(details)
+            if options is not None and not options['fields']:
+                return {'success': False, 'skipped_by_design': True, 'error': RETAG_ONLY_QUIET}
+        elif options is None:
             # filed by the tag scan: it writes the fields it flagged, never
             # the whole tag set (scan_finding_options)
             #

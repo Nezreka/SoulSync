@@ -120,6 +120,27 @@ def scan_finding_parts(details: Dict[str, Any]) -> Dict[str, list]:
     return {name: sorted(fields) for name, fields in parts.items()}
 
 
+def quiet_fields(details: Dict[str, Any]) -> set:
+    """The tag fields this finding saw differ and the settings leave alone
+    ('differs': Flag Year / Genre Differences off), as tag field names."""
+    checks = (details.get('validation') or {}).get('checks') or {}
+    return {_CHECK_FIELDS[k] for k, v in checks.items() if v == 'differs' and k in _CHECK_FIELDS}
+
+
+def stored_diff_options(details: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The write a job-filed finding (one with a stored ``diff``) is allowed
+    when that diff holds a difference the settings leave alone (#2476): the
+    rows it showed, minus those. None when nothing in it is quiet, so the
+    finding writes as it always did."""
+    quiet = quiet_fields(details)
+    rows = [d for d in details.get('diff') or () if d.get('changed')]
+    keys = {'artist' if d.get('file_key') == 'artists' else d.get('file_key') for d in rows}
+    if not quiet or not keys & quiet:
+        return None
+    return retag_options({'fields': sorted(k for k in keys - quiet if k),
+                          'cover_art': 'fill_missing', 'lyrics': 'skip'})
+
+
 def scan_finding_options(details: Dict[str, Any], *, fill_only: bool = False) -> Optional[Dict[str, Any]]:
     """The write a scan-made finding is allowed: the fields it flagged.
 

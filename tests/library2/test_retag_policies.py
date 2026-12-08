@@ -614,3 +614,54 @@ def test_the_original_date_keeps_the_files_precision_and_settles(native_audio, l
     assert first['failed'] == 0 and read_file_tags(n.path)['original_date'] == after
     again = retag.write_tags(n.db, [n.track], embed_cover=False)
     assert again['written'] == 0, again
+
+
+def _job_finding(n, checks, keys):
+    """a finding the Re-tag job filed: its checks and the rows it showed"""
+    return {'validation': {'file_id': n.file_id, 'checks': checks},
+            'diff': [{'file_key': k, 'field': k, 'changed': True} for k in keys],
+            'file_ids': [n.file_id], '_explicit_single_fix': True}
+
+
+def test_2476_a_job_finding_leaves_a_quiet_year_alone(native_audio):
+    """Flag Year Differences off: the year 'differs' and is kept, though the
+    job's stored rows list it. the rest of what it showed is written"""
+    n = native_audio
+    audio = File(n.path)
+    audio['date'] = ['2015-12-15']
+    audio.save()
+    worker = object.__new__(RepairWorker)
+    worker.db, worker._config_manager, worker.transfer_folder = n.db, n.cfg, None
+    details = _job_finding(n, {'year': 'differs', 'title': 'mismatch'}, ['year', 'title'])
+    result = worker._fix_library_retag('track', f'lib2:{n.track}', n.path, details)
+    assert result['success'], result
+    assert File(n.path)['title'] == ['One Dance']
+    assert File(n.path)['date'] == ['2015-12-15']
+
+
+def test_2476_a_job_finding_with_only_a_quiet_year_writes_nothing(native_audio):
+    n = native_audio
+    worker = object.__new__(RepairWorker)
+    worker.db, worker._config_manager, worker.transfer_folder = n.db, n.cfg, None
+    details = _job_finding(n, {'year': 'differs', 'title': 'correct'}, ['year'])
+    result = worker._fix_library_retag('track', f'lib2:{n.track}', n.path, details)
+    assert result.get('skipped_by_design') and 'leave alone' in result['error'], result
+    assert File(n.path)['title'] == ['Handwritten file title']
+
+
+def test_2476_nothing_quiet_writes_as_before():
+    assert retag.stored_diff_options({'validation': {'checks': {'year': 'mismatch'}},
+                                      'diff': [{'file_key': 'year', 'changed': True}]}) is None
+    opts = retag.stored_diff_options({
+        'validation': {'checks': {'genre': 'differs', 'total_discs': 'mismatch'}},
+        'diff': [{'file_key': 'genre', 'changed': True}, {'file_key': 'total_discs', 'changed': True},
+                 {'file_key': 'SPOTIFY_ARTIST_ID', 'changed': True}, {'file_key': 'title', 'changed': False}]})
+    assert opts['fields'] == ['SPOTIFY_ARTIST_ID', 'total_discs']
+
+
+def test_2476_the_preview_hides_a_quiet_row():
+    from core.repair_worker import _retag_preview_rows
+    details = {'validation': {'checks': {'year': 'differs', 'total_discs': 'mismatch'}},
+               'diff': [{'file_key': 'year', 'field': 'Year', 'changed': True, 'file_value': '2016-06'},
+                        {'file_key': 'total_discs', 'field': 'Disc total', 'changed': True}]}
+    assert [r['key'] for r in _retag_preview_rows(details, None)] == ['total_discs']

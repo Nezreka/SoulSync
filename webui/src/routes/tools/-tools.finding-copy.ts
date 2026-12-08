@@ -313,7 +313,13 @@ const WRITERS: Record<string, Writer> = {
       title: s.track,
       sub: joinSub(s.artist, s.album),
       problem: spelled || sentences.join(' '),
-      fix: `${verb} writes the library's ${listWords([...wrong, ...missing].map((word) => word.toLowerCase()))} into the file. Nothing else in it changes.`,
+      // #2476: what the fix writes, from the rows it will write when the
+      // finding has them, so the sentence and the table agree
+      fix: `${verb} writes the library's ${listWords(
+        changes.length
+          ? [...new Set(changes.map((change) => tagChangeLabel(change).toLowerCase()))]
+          : [...wrong, ...missing].map((word) => word.toLowerCase()),
+      )} into the file. Nothing else in it changes.`,
     };
   },
 
