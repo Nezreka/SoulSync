@@ -52,6 +52,8 @@ from utils.logging_config import get_logger
 logger = get_logger("library2.path_repoint")
 
 BATCH = 500
+#: old/new folder pairs the scan already told the log about, this process
+_TOLD: set = set()
 #: groups listed in a preview; anything past this is counted under "other"
 MAX_GROUPS = 40
 EXAMPLES = 3
@@ -576,6 +578,9 @@ def repoint_scanned(database, rows: List[Dict[str, Any]], *,
                 key = (str(verdict.old_root or ""), str(verdict.new_root or ""))
                 waiting[key] = waiting.get(key, 0) + 1
         for (old_root, new_root), count in waiting.items():
+            if (old_root, new_root) in _TOLD:
+                continue
+            _TOLD.add((old_root, new_root))
             # the scan never follows a folder that still holds files (it may be
             # a second copy), but it used to say nothing, and the records kept
             # the old folder forever with no hint where the fix is (storm:

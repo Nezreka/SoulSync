@@ -134,8 +134,18 @@ def _copy_release_audio_to_transfer(source_path: str, transfer_dir: str) -> Opti
         if not src.exists() or not src.is_file():
             return None
         parent = release_copies_dir(transfer_dir)
-        os.makedirs(parent, exist_ok=True)
-        dest = Path(tempfile.mkdtemp(prefix="copy-", dir=parent)) / src.name
+        if parent:
+            dest = Path(tempfile.mkdtemp(prefix="copy-", dir=parent)) / src.name
+        else:
+            # staging unusable (logged with the folder and its owner): the old
+            # direct copy, so the download still goes through
+            dest_dir = Path(transfer_dir)
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            dest = dest_dir / src.name
+            counter = 1
+            while dest.exists():
+                dest = dest_dir / f"{src.stem}_release_{counter}{src.suffix}"
+                counter += 1
         shutil.copy2(src, dest)
         return str(dest)
     except Exception as exc:
@@ -717,9 +727,11 @@ def run_post_processing_worker(task_id: str, batch_id: str, deps: PostProcessDep
                     if not context.get('_pipeline_import_succeeded'):
                         _discard_unused_release_copy(found_file)
                     else:
-                        # the import moved it out: its own staging folder goes
-                        from core.downloads.atomic_album_publish import drop_release_copy_folder
-                        drop_release_copy_folder(found_file)
+                        # the import moved it out, or kept the library's own
+                        # file and left it: either way the copy and its
+                        # staging folder go (the release still has the original)
+                        from core.downloads.atomic_album_publish import discard_unused_copy
+                        discard_unused_copy(found_file, original=release_album[1].path)
                 album_tracks_ok = True
                 if release_album and context.get('_pipeline_import_succeeded') and deps.process_release_file:
                     # The requested track is done and its task completed. The

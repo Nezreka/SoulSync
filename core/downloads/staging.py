@@ -633,8 +633,16 @@ def try_staging_match(task_id, batch_id, track, deps: StagingDeps):
         import tempfile
         from core.downloads.atomic_album_publish import release_copies_dir
         copies = release_copies_dir(transfer_dir)
-        os.makedirs(copies, exist_ok=True)
-        dest_path = os.path.join(tempfile.mkdtemp(prefix="staged-", dir=copies), dest_filename)
+        if copies:
+            dest_path = os.path.join(tempfile.mkdtemp(prefix="staged-", dir=copies), dest_filename)
+        else:
+            # staging unusable (logged with the folder and its owner): the old
+            # direct copy, so the match still imports
+            os.makedirs(transfer_dir, exist_ok=True)
+            dest_path = os.path.join(transfer_dir, dest_filename)
+            if os.path.exists(dest_path):
+                base, ext = os.path.splitext(dest_filename)
+                dest_path = os.path.join(transfer_dir, f"{base}_staging{ext}")
 
         import shutil
         # held before the copy lands: the folder watcher leaves it to the
@@ -833,10 +841,14 @@ def try_staging_match(task_id, batch_id, track, deps: StagingDeps):
         try:
             deps.post_process_matched_download_with_verification(context_key, context, dest_path, task_id, batch_id)
         finally:
-            # the import moved it out (or kept it for a retry): its own folder
-            # goes once it is empty
-            from core.downloads.atomic_album_publish import drop_release_copy_folder
-            drop_release_copy_folder(dest_path)
+            # the import moved it out, kept the library's own file, or failed.
+            # a copy it didn't take goes with its folder, but only while the
+            # original is still in the import folder: a private album bundle
+            # removed its original above, and then the copy is the only one
+            # (the startup sweep moves a leftover to the recycle bin, never
+            # deletes it)
+            from core.downloads.atomic_album_publish import discard_unused_copy
+            discard_unused_copy(dest_path, original=best_match['full_path'])
         return True
 
     except Exception as e:

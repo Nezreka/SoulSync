@@ -42,20 +42,58 @@ def test_two_copies_of_one_name_never_collide(tmp_path):
     assert all(os.path.basename(c) == "01 - Song.flac" for c in copies)   # no _release_1
 
 
-def test_startup_removes_copies_a_stopped_import_left(tmp_path):
+def _leftover(tmp_path, library, name="01 - Song.flac", body=b"audio"):
+    release = tmp_path / "release" / name
+    release.parent.mkdir(exist_ok=True)
+    release.write_bytes(body)
+    return pp._copy_release_audio_to_transfer(str(release), str(library)), release
+
+
+def test_startup_moves_old_leftover_copies_to_the_recycle_bin(tmp_path):
+    """a restart mid-import leaves copies; one can be the only copy (a private
+    album bundle removes its original once claimed), so they are moved to the
+    deleted files folder, restorable, never deleted"""
+    import time
     from core.downloads.atomic_album_publish import STAGING_DIRNAME, sweep_release_copies
+    from core.library.deleted_quarantine import list_entries
     library = tmp_path / "music"
-    release = tmp_path / "release" / "01 - Song.flac"
-    release.parent.mkdir()
-    release.write_bytes(b"audio")
-    pp._copy_release_audio_to_transfer(str(release), str(library))
+    copy, release = _leftover(tmp_path, library)
+    release.unlink()                                     # the copy is the only one now
+    rejected = copy + ".rejected"                       # a rejected file set aside, kept on purpose
+    os.replace(copy, rejected)
     batch = library / STAGING_DIRNAME / "batch-1" / "A" / "B"
     batch.mkdir(parents=True)
     (batch / "01.flac").write_bytes(b"staged album")
-    assert sweep_release_copies(str(library)) == 1
-    assert not (library / STAGING_DIRNAME / ".release-copies").exists()
-    assert (batch / "01.flac").exists()                  # an album batch is recovery's, never swept
+
+    later = time.time() + 7 * 3600
+    assert sweep_release_copies(str(library), now=later) == 1
+    assert not os.path.exists(rejected)
+    kept = list_entries(str(library))
+    assert [(e["name"], e["source"]) for e in kept["entries"]] == [
+        (os.path.basename(rejected), "release_copy_leftover")], kept
+    assert (batch / "01.flac").exists()                 # an album batch is recovery's, never swept
+    assert sweep_release_copies(str(library), now=later) == 0
+
+
+def test_a_fresh_copy_is_never_swept(tmp_path):
+    """another process on the same library (a second container, a test
+    server) may still be importing it"""
+    from core.downloads.atomic_album_publish import sweep_release_copies
+    library = tmp_path / "music"
+    copy, _release = _leftover(tmp_path, library)
     assert sweep_release_copies(str(library)) == 0
+    assert os.path.isfile(copy)
+
+
+def test_an_unwritable_staging_folder_falls_back_to_the_old_copy(tmp_path):
+    """an old root-owned staging folder after a PUID change must not fail
+    every release import: the copy goes where it used to, with a warning"""
+    from core.downloads.atomic_album_publish import STAGING_DIRNAME
+    library = tmp_path / "music"
+    (library / STAGING_DIRNAME).mkdir(parents=True)
+    (library / STAGING_DIRNAME / ".release-copies").write_bytes(b"not a folder")
+    copy, _release = _leftover(tmp_path, library)
+    assert copy == str(library / "01 - Song.flac")
 
 
 def test_orphan_recovery_never_publishes_a_release_copy(tmp_path):

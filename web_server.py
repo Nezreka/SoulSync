@@ -27364,17 +27364,33 @@ def start_runtime_services():
                 live_batch_ids=set(download_batches.keys()),
                 enabled=bool(config_manager.get('album_downloads.atomic_recover_orphans', True)),
             )
-            # release copies a stopped import left behind: each original is
-            # still in the client's folder and its track still wanted
+            # copies a stopped import left in a library's hidden staging folder
+            # go to the recycle bin (never deleted: one can be the only copy),
+            # and only once they are hours old. every root a copy is made
+            # under: the shared and own libraries, the lidarr imports folder,
+            # the secondary library and the audiobook folder
             from core.downloads.atomic_album_publish import sweep_release_copies
-            for _library in _libraries:
+            _copy_roots = list(_libraries)
+            for _root_fn in ('core.imports.paths:lidarr_transfer_root',
+                             'core.library_rules:secondary_root',
+                             'core.audiobook_routing:audiobook_root'):
                 try:
-                    _copies = sweep_release_copies(_library) if _library else 0
-                    if _copies:
-                        logger.info("[Startup] Removed %d leftover release cop%s from %s",
-                                    _copies, "y" if _copies == 1 else "ies", _library)
+                    _mod, _fn = _root_fn.split(':')
+                    _extra = getattr(__import__(_mod, fromlist=[_fn]), _fn)()
+                    if _extra:
+                        _copy_roots.append(_extra)
+                except Exception as _root_err:  # noqa: BLE001
+                    logger.debug("[Startup] %s unavailable: %s", _root_fn, _root_err)
+            _swept_roots = set()
+            for _library in _copy_roots:
+                _key = os.path.normcase(os.path.normpath(str(_library or '')))
+                if not _library or _key in _swept_roots:
+                    continue
+                _swept_roots.add(_key)
+                try:
+                    sweep_release_copies(_library)
                 except Exception as _copy_err:  # noqa: BLE001
-                    logger.debug("[Startup] Release copy sweep failed for %s: %s", _library, _copy_err)
+                    logger.debug("[Startup] Leftover copy sweep failed for %s: %s", _library, _copy_err)
             if _recovery.get('scanned'):
                 logger.warning(
                     "[Startup] Atomic staging reconciliation: %d tree(s) scanned, "

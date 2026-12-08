@@ -168,13 +168,64 @@ def test_quarantined_dispatch_stays_open_for_existing_approve_flow(tmp_path):
             download_tasks.pop(task_id, None)
 
 
+def _work(transfer):
+    """where an acquisition's working copy lives: the library's hidden staging
+    folder, never its root (a media server scanning the root saw it)"""
+    folder = transfer / ".soulsync_atomic_staging" / ".acquisition"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def test_the_working_copy_is_never_in_the_library_root(tmp_path):
+    source = tmp_path / "source" / "song.flac"
+    source.parent.mkdir()
+    source.write_bytes(b"original-bytes")
+    transfer = tmp_path / "transfer"
+    staged = _stage_working_copy(source, transfer_dir=str(transfer), import_id="import-6",
+                                 track_id=606, copier=_copy)
+    assert staged == str(_work(transfer) / "import-6_606_song.flac")
+    assert [p.name for p in transfer.iterdir()] == [".soulsync_atomic_staging"]
+    # a resume finds the same copy by its fixed name (FI-03)
+    again = _stage_working_copy(source, transfer_dir=str(transfer), import_id="import-6",
+                                track_id=606, copier=_copy)
+    assert again == staged
+
+
+def test_an_old_root_working_copy_of_ours_is_cleared(tmp_path):
+    """a copy an earlier version left in the library root, with our marker:
+    it goes, and the import restarts in staging from the original"""
+    source = tmp_path / "source" / "song.flac"
+    source.parent.mkdir()
+    source.write_bytes(b"original-bytes")
+    transfer = tmp_path / "transfer"
+    transfer.mkdir()
+    legacy = transfer / "import-7_707_song.flac"
+    legacy.write_bytes(b"retagged")
+    (transfer / ("import-7_707_song.flac" + MPB.PROVENANCE_SUFFIX)).write_text(
+        '{"import_id": "import-7", "track_id": 707}', encoding="utf-8")
+    foreign = transfer / "import-8_808_song.flac"
+    foreign.write_bytes(b"somebody-elses")
+    staged = _stage_working_copy(source, transfer_dir=str(transfer), import_id="import-7",
+                                 track_id=707, copier=_copy)
+    assert not legacy.exists()
+    assert not (transfer / ("import-7_707_song.flac" + MPB.PROVENANCE_SUFFIX)).exists()
+    assert open(staged, "rb").read() == b"original-bytes"
+    assert foreign.read_bytes() == b"somebody-elses"     # not ours: never touched
+
+
+def _copy(src, dst):
+    import shutil
+    shutil.copy2(src, dst)
+    return True
+
+
 def test_existing_working_copy_is_reused_only_when_content_matches(tmp_path):
     source = tmp_path / "source" / "same.flac"
     source.parent.mkdir()
     source.write_bytes(b"same-content")
     transfer = tmp_path / "transfer"
     transfer.mkdir()
-    destination = transfer / "import-1_101_same.flac"
+    destination = _work(transfer) / "import-1_101_same.flac"
     destination.write_bytes(b"same-content")
 
     staged = _stage_working_copy(
@@ -196,7 +247,7 @@ def test_existing_same_size_working_copy_with_other_content_is_rejected(tmp_path
     source.write_bytes(b"track-one")
     transfer = tmp_path / "transfer"
     transfer.mkdir()
-    destination = transfer / "import-2_202_collision.flac"
+    destination = _work(transfer) / "import-2_202_collision.flac"
     destination.write_bytes(b"track-two")
 
     with pytest.raises(ValueError, match="different content"):
@@ -377,7 +428,7 @@ def test_a_foreign_file_on_the_working_path_still_collides(tmp_path):
     source.write_bytes(b"original-bytes")
     transfer = tmp_path / "transfer"
     transfer.mkdir()
-    foreign = transfer / "import-4_404_song.flac"
+    foreign = _work(transfer) / "import-4_404_song.flac"
     foreign.write_bytes(b"somebody-elses")
 
     with pytest.raises(ValueError, match="different content"):
@@ -396,9 +447,9 @@ def test_another_imports_marker_does_not_authorise_a_replacement(tmp_path):
     source.write_bytes(b"original-bytes")
     transfer = tmp_path / "transfer"
     transfer.mkdir()
-    destination = transfer / "import-5_505_song.flac"
+    destination = _work(transfer) / "import-5_505_song.flac"
     destination.write_bytes(b"someone-elses")
-    (transfer / ("import-5_505_song.flac" + MPB.PROVENANCE_SUFFIX)).write_text(
+    (_work(transfer) / ("import-5_505_song.flac" + MPB.PROVENANCE_SUFFIX)).write_text(
         json.dumps({"import_id": "a-different-import", "track_id": 505}))
 
     with pytest.raises(ValueError, match="different content"):

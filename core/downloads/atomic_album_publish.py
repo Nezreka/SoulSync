@@ -57,26 +57,36 @@ logger = get_logger("downloads.atomic_album_publish")
 # and a private that three modules import is not private.
 STAGING_DIRNAME = ".soulsync_atomic_staging"
 
-# A torrent/usenet release's wanted track is COPIED out of the client's folder
-# (the original keeps seeding) and handed to the import. The copy used to land
-# loose in the library root under its raw name, so the media server and the
-# folder watcher saw "/music/02 Song.flac" for as long as the import took, and
-# a library row for it stayed behind as a ghost once the import moved it. Each
+# A torrent/usenet release's wanted track (and a track matched in the import
+# folder) is COPIED out and handed to the import. The copy used to land loose
+# in the library root under its raw name, so the media server and the folder
+# watcher saw "/music/02 Song.flac" for as long as the import took, and a
+# library row for it stayed behind as a ghost once the import moved it. Each
 # copy now gets its own folder here instead. Dot-prefixed, so orphan recovery
 # never mistakes it for an album batch to publish.
 RELEASE_COPIES_DIRNAME = ".release-copies"
+
+# A Library v2 acquisition's working copy: deterministic on purpose (a resumed
+# import finds its own half-done copy by name, FI-03), so it gets a folder of
+# its own that no sweep ever touches.
+ACQUISITION_DIRNAME = ".acquisition"
 
 # Media servers mostly skip dot-folders on their own, but not all of them, not
 # always: Jellyfin has no hidden-folder rule (it honours .ignore), Navidrome
 # skips them unless Scanner.IgnoreDotFolders is turned off (an empty .ndignore
 # ignores the folder either way), and Plex's scanner is closed source
-# (.plexignore is its documented way). One of each in the staging folder means
+# (.plexignore is its documented way; its wildcards don't cross folders, so
+# every depth staging uses is listed). One of each in the staging folder means
 # nothing staged is ever indexed, whatever the server's settings.
 STAGING_IGNORE_FILES = {
     ".ignore": "",
     ".ndignore": "",
-    ".plexignore": "*\n*/*\n*/*/*\n*/*/*/*\n*/*/*/*/*\n",
+    ".plexignore": "".join("/".join(["*"] * depth) + "\n" for depth in range(1, 13)),
 }
+
+#: a leftover copy younger than this is never swept: another process on the
+#: same library (a second container, a test server) may still be importing it
+SWEEP_MIN_AGE_S = 6 * 3600
 
 
 def prepare_staging_parent(transfer_dir: str) -> str:
@@ -98,9 +108,46 @@ def prepare_staging_parent(transfer_dir: str) -> str:
     return parent
 
 
-def release_copies_dir(transfer_dir: str) -> str:
-    """Where a release's audio is copied for its import (see RELEASE_COPIES_DIRNAME)."""
-    return os.path.join(prepare_staging_parent(transfer_dir), RELEASE_COPIES_DIRNAME)
+def _owner_of(path: str) -> str:
+    try:
+        uid = os.stat(path).st_uid
+    except OSError:
+        return "unknown"
+    try:
+        import pwd  # noqa: PLC0415 - posix only
+        return f"{pwd.getpwuid(uid).pw_name} (uid {uid})"
+    except Exception:  # noqa: BLE001 - windows, or a uid with no name
+        return f"uid {uid}"
+
+
+def staging_subdir(transfer_dir: str, name: str) -> Optional[str]:
+    """``<library>/.soulsync_atomic_staging/<name>``, created and writable, or
+    None. None is never fatal: the caller goes back to the old direct path
+    (visible to the media server for a moment) rather than fail the download.
+    The usual cause is a staging folder left owned by another user after a
+    PUID change, so the warning names the folder and its owner."""
+    folder = os.path.join(os.path.normpath(transfer_dir), STAGING_DIRNAME, name)
+    try:
+        prepare_staging_parent(transfer_dir)
+        os.makedirs(folder, exist_ok=True)
+        if os.access(folder, os.W_OK):
+            return folder
+        raise PermissionError("not writable")
+    except OSError as exc:
+        blocker = folder if os.path.exists(folder) else os.path.join(
+            os.path.normpath(transfer_dir), STAGING_DIRNAME)
+        logger.warning(
+            "[Staging] Can't use %s (%s, owned by %s). Importing straight into the "
+            "library folder instead: your media server may see the file before it is "
+            "finished. Give SoulSync's user write access to that folder (or remove it) "
+            "to fix this.", folder, exc, _owner_of(blocker))
+        return None
+
+
+def release_copies_dir(transfer_dir: str) -> Optional[str]:
+    """Where a release's audio is copied for its import (see
+    RELEASE_COPIES_DIRNAME); None when it can't be used (see staging_subdir)."""
+    return staging_subdir(transfer_dir, RELEASE_COPIES_DIRNAME)
 
 
 def drop_release_copy_folder(copy_path: Optional[str]) -> None:
@@ -118,21 +165,87 @@ def drop_release_copy_folder(copy_path: Optional[str]) -> None:
         pass
 
 
-def sweep_release_copies(transfer_dir: str) -> int:
-    """Remove the release copies a stopped process left behind; returns how
-    many files went. Only safe while no import runs (startup): every copy's
-    original is still in the client's download folder, and the track is still
-    wanted, so nothing is lost."""
-    import shutil
+def discard_unused_copy(copy_path: Optional[str], *, original: Optional[str] = None) -> bool:
+    """Remove a release copy the import didn't take (it kept the library's own
+    file, or failed) and its folder. Only a file in a release-copy folder, and
+    when ``original`` is given only while the original is still there: a copy
+    that became the only one (a private album bundle removes its original once
+    claimed) is left for the sweep's recycle bin. True when it went."""
+    if not copy_path or not os.path.isfile(copy_path):
+        drop_release_copy_folder(copy_path)
+        return False
+    folder = os.path.dirname(os.path.normpath(str(copy_path)))
+    if os.path.basename(os.path.dirname(folder)) != RELEASE_COPIES_DIRNAME:
+        return False
+    if original is not None and not os.path.isfile(original):
+        return False
+    try:
+        os.remove(copy_path)
+    except OSError as exc:
+        logger.warning("[Staging] Could not remove the unused copy %s: %s", copy_path, exc)
+        return False
+    drop_release_copy_folder(copy_path)
+    return True
+
+
+def _newest_mtime(folder: str) -> float:
+    newest = 0.0
+    for dirpath, _dirs, files in os.walk(folder):
+        for name in [dirpath] + [os.path.join(dirpath, f) for f in files]:
+            try:
+                newest = max(newest, os.path.getmtime(name))
+            except OSError:
+                pass
+    return newest
+
+
+def sweep_release_copies(transfer_dir: str, *, min_age_s: float = SWEEP_MIN_AGE_S,
+                         now: Optional[float] = None) -> int:
+    """Move the release copies a stopped import left behind into the deleted
+    files folder (restorable from the recycle bin, never deleted here), and
+    return how many files went. A copy can be the only one left: a private
+    album bundle removes its original once a task claims it, and a rejected
+    file set aside as ``.rejected`` is kept on purpose. A copy folder touched
+    in the last ``min_age_s`` seconds is left alone, so a second process on
+    the same library never takes a live import's file."""
+    import time
 
     folder = os.path.join(os.path.normpath(transfer_dir), STAGING_DIRNAME, RELEASE_COPIES_DIRNAME)
     if not os.path.isdir(folder):
         return 0
-    removed = 0
-    for _dirpath, _dirs, files in os.walk(folder):
-        removed += len(files)
-    shutil.rmtree(folder, ignore_errors=True)
-    return removed
+    from core.library.deleted_quarantine import quarantine_mover
+    move = quarantine_mover(transfer_dir, "release_copy_leftover")
+    now = time.time() if now is None else now
+    moved = 0
+    try:
+        entries = sorted(os.listdir(folder))
+    except OSError:
+        return 0
+    for name in entries:
+        copy_folder = os.path.join(folder, name)
+        if not os.path.isdir(copy_folder):
+            continue
+        if now - _newest_mtime(copy_folder) < min_age_s:
+            continue
+        for dirpath, _dirs, files in os.walk(copy_folder):
+            for file_name in files:
+                try:
+                    move(os.path.join(dirpath, file_name))
+                    moved += 1
+                except Exception as exc:  # noqa: BLE001 - leave it, never delete it
+                    logger.warning("[Staging] Leftover copy %s stays where it is: %s",
+                                   os.path.join(dirpath, file_name), exc)
+        for dirpath, _dirs, _files in sorted(os.walk(copy_folder), key=lambda w: len(w[0]), reverse=True):
+            try:
+                os.rmdir(dirpath)
+            except OSError:
+                pass
+    if moved:
+        logger.warning("[Staging] %d file(s) a stopped import left in %s moved to the deleted "
+                       "files folder (restore them from the recycle bin if you need them)",
+                       moved, folder)
+    return moved
+
 
 _AUDIO_EXTS = {'.flac', '.mp3', '.m4a', '.mp4', '.ogg', '.oga', '.opus',
                '.wav', '.aiff', '.aif', '.wma', '.alac'}
@@ -153,7 +266,9 @@ def contains_staging_segment(path: str) -> bool:
     root a path belongs to. Callers deciding whether a file is safe to treat as
     PUBLISHED often do not -- a completion callback holds a path and nothing
     else -- and for that question the directory name alone is conclusive: the
-    only thing that ever creates this component is staging_root_for_batch."""
+    only things that ever create this component are staging_root_for_batch
+    and the staging subfolders (release copies, acquisition working copies,
+    album upgrades): none of those is a published file either."""
     if not path:
         return False
     try:
@@ -187,6 +302,11 @@ def split_staged_path(path: str) -> Optional[Tuple[str, str, str]]:
         return None
     # <transfer>/<staging>/<batch>/<rel...> -- need at least a batch and one rel part
     if len(parts) < idx + 3:
+        return None
+    # a dot folder in the batch's place (release copies, acquisition working
+    # copies, album upgrades) is not a batch: its files have no library path
+    # inside it, and mapping one would put a raw copy into the library
+    if parts[idx + 1].startswith('.'):
         return None
     # A path whose FIRST component is the staging dir has no library above it,
     # so there is no transfer dir to report. Returning os.sep here would name

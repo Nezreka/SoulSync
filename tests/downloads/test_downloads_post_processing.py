@@ -893,9 +893,11 @@ def test_an_imported_usenet_track_hands_its_job_to_remove_completed(tmp_path, mo
     handed = _handed(monkeypatch)
     deps = _release_task(tmp_path, monkeypatch, source)
     pp.run_post_processing_worker('t1', 'b1', deps)
-    # the stand-in import leaves the file where it got it: in staging, not the root
-    assert [c.name for c in _release_copies(tmp_path / 'transfer')] == ['02 - Money.flac']
+    # the stand-in import "succeeded" without moving it (the library kept its
+    # own file): the copy and its staging folder go, nothing in the root
+    assert _release_copies(tmp_path / 'transfer') == []
     assert not (tmp_path / 'transfer' / '02 - Money.flac').exists()
+    assert (tmp_path / 'release' / '02 - Money.flac').exists()
     # one job per usenet track grab; a torrent keeps seeding and is never handed over
     assert handed == (['release-9'] if source == 'usenet' else [])
 
@@ -936,9 +938,11 @@ def test_a_remove_completed_error_never_breaks_the_import(tmp_path, monkeypatch)
     monkeypatch.setattr(usenet, 'remove_imported_usenet_job', boom)
     deps = _release_task(tmp_path, monkeypatch, 'usenet')
     pp.run_post_processing_worker('t1', 'b1', deps)
-    # the stand-in import leaves the file where it got it: in staging, not the root
-    assert [c.name for c in _release_copies(tmp_path / 'transfer')] == ['02 - Money.flac']
+    # the stand-in import "succeeded" without moving it (the library kept its
+    # own file): the copy and its staging folder go, nothing in the root
+    assert _release_copies(tmp_path / 'transfer') == []
     assert not (tmp_path / 'transfer' / '02 - Money.flac').exists()
+    assert (tmp_path / 'release' / '02 - Money.flac').exists()
     assert download_tasks['t1']['status'] == 'completed'
 
 

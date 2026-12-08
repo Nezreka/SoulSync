@@ -19,6 +19,10 @@ from core.runtime_state import (
 # Fixtures + fakes
 # ---------------------------------------------------------------------------
 
+#: what the stand-in import was handed: (path, bytes) at the moment of the call
+_HANDED = []
+
+
 def _claimed(root):
     """names of the files a staging match handed to the import: each copy in
     its own folder under the library's hidden staging folder, none loose in
@@ -26,25 +30,30 @@ def _claimed(root):
     from pathlib import Path
     root = Path(root)
     assert not [p.name for p in root.glob('*') if p.is_file() and not p.name.startswith('.')
-                and p.name.endswith(('.flac', '.mp3', '.m4a', '.ogg', '.opus', '.wav'))
-                and p.name not in _ROOT_BEFORE.get(str(root), ())], 'loose in the library root'
-    return sorted(p.name for p in (root / '.soulsync_atomic_staging' / '.release-copies').glob('*/*'))
+                and p.suffix.lower() in ('.flac', '.mp3', '.m4a', '.ogg', '.opus', '.wav')
+                and p.name != 'Hello.flac'], 'loose in the library root'
+    copies = os.path.join(str(root), '.soulsync_atomic_staging', '.release-copies')
+    return sorted(os.path.basename(path) for path, _data in _HANDED
+                  if os.path.dirname(os.path.dirname(path)) == copies)
 
 
-def _claimed_path(root, name):
-    from pathlib import Path
-    hits = list((Path(root) / '.soulsync_atomic_staging' / '.release-copies').glob(f'*/{name}'))
+def _handed_bytes(name):
+    hits = [data for path, data in _HANDED if os.path.basename(path) == name]
     assert len(hits) == 1, hits
     return hits[0]
 
 
-_ROOT_BEFORE = {}
+def _record_handed(*args, **_kwargs):
+    path = args[2]
+    with open(path, 'rb') as handle:
+        _HANDED.append((path, handle.read()))
 
 
 @pytest.fixture(autouse=True)
 def reset_state():
     download_tasks.clear()
     matched_downloads_context.clear()
+    _HANDED.clear()
     yield
     download_tasks.clear()
     matched_downloads_context.clear()
@@ -96,7 +105,8 @@ def _build_deps(
         matching_engine=_FakeMatchingEngine(),
         get_staging_file_cache=lambda batch_id: staging_files or [],
         docker_resolve_path=lambda p: p,  # passthrough
-        post_process_matched_download_with_verification=lambda *a, **kw: post_process_calls.append((a, kw)),
+        post_process_matched_download_with_verification=lambda *a, **kw: (
+            _record_handed(*a, **kw), post_process_calls.append((a, kw))),
         get_batch_field=get_batch_field,
     )
     deps._post_process_calls = post_process_calls
@@ -179,8 +189,9 @@ def test_exact_match_copies_to_transfer_and_marks_post_processing(tmp_path):
     # held for the pipeline: the folder watcher leaves it alone until
     # post-processing lets go (core/imports/in_flight.py)
     from core.imports import in_flight
-    assert in_flight.is_held(str(_claimed_path(transfer_dir, 'Hello.flac')))
-    in_flight.release(str(_claimed_path(transfer_dir, 'Hello.flac')))
+    handed = _HANDED[0][0]
+    assert in_flight.is_held(handed)
+    in_flight.release(handed)
     # Task transitioned to post_processing
     assert download_tasks['t4']['status'] == 'post_processing'
     assert download_tasks['t4']['username'] == 'staging'
@@ -221,6 +232,42 @@ def test_private_album_bundle_staging_source_is_removed_after_claim(tmp_path):
     assert _claimed(transfer_dir) == ['Hello.flac']
     assert not src_file.exists()
     assert download_tasks['t_private']['username'] == 'torrent'
+    # the import didn't take it and its original is gone: the copy is the only
+    # one now, so it stays (a restart moves a leftover to the recycle bin)
+    assert os.path.isfile(_HANDED[0][0])
+
+
+def test_a_copy_the_import_did_not_take_goes_while_its_original_is_there(tmp_path):
+    """the import kept the library's own file (or failed): the copy in the
+    hidden staging folder goes with its folder, the import folder keeps its
+    original for a retry"""
+    src_file = tmp_path / 'staging' / 'Hello.flac'
+    src_file.parent.mkdir()
+    src_file.write_bytes(b'fake audio')
+    transfer_dir = tmp_path / 'transfer'
+    deps = _build_deps(transfer_path=str(transfer_dir), staging_files=[
+        {'full_path': str(src_file), 'title': 'Hello', 'artist': 'Artist One'}])
+    _seed_task('t_kept')
+    assert ds.try_staging_match('t_kept', 'b_kept', _Track(), deps) is True
+    copy = _HANDED[0][0]
+    assert not os.path.exists(copy) and not os.path.exists(os.path.dirname(copy))
+    assert src_file.read_bytes() == b'fake audio'
+
+
+def test_an_unwritable_staging_folder_falls_back_instead_of_failing(tmp_path):
+    """a staging folder another user owns (an old root-owned one after a PUID
+    change) must not take the match down: the copy goes where it used to"""
+    src_file = tmp_path / 'staging' / 'Hello.flac'
+    src_file.parent.mkdir()
+    src_file.write_bytes(b'fake audio')
+    transfer_dir = tmp_path / 'transfer'
+    (transfer_dir / '.soulsync_atomic_staging').mkdir(parents=True)
+    (transfer_dir / '.soulsync_atomic_staging' / '.release-copies').write_bytes(b'not a folder')
+    deps = _build_deps(transfer_path=str(transfer_dir), staging_files=[
+        {'full_path': str(src_file), 'title': 'Hello', 'artist': 'Artist One'}])
+    _seed_task('t_fallback')
+    assert ds.try_staging_match('t_fallback', 'b_fallback', _Track(), deps) is True
+    assert _HANDED[0][0] == str(transfer_dir / 'Hello.flac')
 
 
 def test_public_staging_source_is_kept_after_match(tmp_path):
@@ -242,7 +289,7 @@ def test_public_staging_source_is_kept_after_match(tmp_path):
     assert src_file.exists()
 
 
-def test_existing_file_in_transfer_gets_staging_suffix(tmp_path):
+def test_a_file_already_in_the_library_is_left_and_the_copy_keeps_its_name(tmp_path):
     """If destination already exists, suffix '_staging' added to avoid overwrite."""
     src_file = tmp_path / 'staging' / 'Hello.flac'
     src_file.parent.mkdir()
@@ -270,7 +317,7 @@ def test_existing_file_in_transfer_gets_staging_suffix(tmp_path):
     # the new copy waits in its own staging folder under its own name: no
     # "_staging" twin beside the library's file
     assert not (transfer_dir / 'Hello_staging.flac').exists()
-    assert _claimed_path(transfer_dir, 'Hello.flac').read_bytes() == b'new audio'
+    assert _handed_bytes('Hello.flac') == b'new audio'
 
 
 # ---------------------------------------------------------------------------

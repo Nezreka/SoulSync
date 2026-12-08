@@ -16,35 +16,14 @@ import os
 from dataclasses import dataclass
 
 from core.downloads import staging as ds
-from tests.downloads.test_downloads_staging import (  # noqa: F401 - reset_state is an autouse fixture
+from tests.downloads.test_downloads_staging import (
+    _claimed,  # noqa: F401 - reset_state is an autouse fixture
     _build_deps,
     _seed_task,
     reset_state,
 )
 
 TITLE = 'Der mysteriöse neue Schüler'
-
-
-def _claimed(root):
-    """names of the files a staging match handed to the import: each copy in
-    its own folder under the library's hidden staging folder, none loose in
-    the library root (storm: navidrome kept ghosts of root copies)"""
-    from pathlib import Path
-    root = Path(root)
-    assert not [p.name for p in root.glob('*') if p.is_file() and not p.name.startswith('.')
-                and p.name.endswith(('.flac', '.mp3', '.m4a', '.ogg', '.opus', '.wav'))
-                and p.name not in _ROOT_BEFORE.get(str(root), ())], 'loose in the library root'
-    return sorted(p.name for p in (root / '.soulsync_atomic_staging' / '.release-copies').glob('*/*'))
-
-
-def _claimed_path(root, name):
-    from pathlib import Path
-    hits = list((Path(root) / '.soulsync_atomic_staging' / '.release-copies').glob(f'*/{name}'))
-    assert len(hits) == 1, hits
-    return hits[0]
-
-
-_ROOT_BEFORE = {}
 
 
 @dataclass

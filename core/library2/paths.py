@@ -177,10 +177,13 @@ def resolve_lib2_ancestor(file_path: Any, config_manager: Any = None) -> Optiona
 
 def _populated(path: str) -> bool:
     """An empty directory is what an unmounted share's mount point looks like,
-    so it is no evidence that the storage behind it is reachable."""
+    so it is no evidence that the storage behind it is reachable. Dot entries
+    don't count: SoulSync's own hidden staging folder (with its ignore files)
+    can be created on the bare mount point while the share is away, and a
+    .DS_Store proves nothing either."""
     try:
         with os.scandir(path) as entries:
-            return any(True for _ in entries)
+            return any(not entry.name.startswith(".") for entry in entries)
     except OSError:
         return False
 
