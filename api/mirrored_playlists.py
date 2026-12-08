@@ -879,10 +879,6 @@ def update_mirrored_playlist_preferences_endpoint(playlist_id):
             from core.playlists import user_playlists as _up
             if _up.is_user_playlist(playlist):
                 return jsonify({"error": "Your own playlists are always yours to arrange"}), 400
-            if database.set_mirrored_playlist_curation(
-                    playlist_id, profile_id=profile_id, curated=curated,
-                    keep_removed=keep_removed) != 'ok':
-                return jsonify({"error": "Failed to update preferences"}), 500
 
         # Both fields are validated and written in ONE transaction: a rejected
         # Quality Profile used to leave the already-committed organize toggle
@@ -896,6 +892,8 @@ def update_mirrored_playlist_preferences_endpoint(playlist_id):
             rotating=rotating,
             allow_uncatalogued=allow_uncatalogued,
             private_plays=private_plays,
+            curated=curated,
+            keep_removed=keep_removed,
         )
         if allow_uncatalogued is not None and outcome == 'ok':
             from core.playlists import uncatalogued

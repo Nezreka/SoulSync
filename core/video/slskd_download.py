@@ -15,6 +15,9 @@ from urllib.parse import quote
 
 import requests
 from core.slskd_transfer import acknowledged_transfer_id
+from utils.logging_config import get_logger
+
+logger = get_logger("video.slskd_download")
 
 
 def _conn():
@@ -57,10 +60,24 @@ def list_downloads():
         return []
     try:
         r = requests.get(base + "/api/v0/transfers/downloads", headers=headers, timeout=30)
-        if not r.ok:
-            return None
-        data = r.json()
+    except requests.Timeout:
+        return None          # slow, still there: unknown this tick
+    except requests.ConnectionError as e:
+        # slskd isn't running: the downloads really can't go on, so they're
+        # missed as before and fail over to the next release
+        logger.warning("slskd refused the connection (%s): video soulseek downloads count as gone", e)
+        return []
     except Exception:   # noqa: BLE001 - unreadable this tick, not empty
+        return None
+    if r.status_code >= 500:
+        return None          # busy or restarting: unknown this tick
+    if not r.ok:
+        logger.warning("slskd answered %s for the download list (check its API key): "
+                       "video soulseek downloads count as gone", r.status_code)
+        return []
+    try:
+        data = r.json()
+    except Exception:   # noqa: BLE001 - a half answer is unreadable, not empty
         return None
     return flatten_downloads(data)
 

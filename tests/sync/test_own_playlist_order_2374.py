@@ -124,8 +124,9 @@ def test_the_reconcile_sync_asks_for_the_order_only_for_soulsync_playlists(monke
     service._get_active_media_client = lambda: (client, "plex")
     monkeypatch.setattr(po, "follows_its_order", lambda sync_id, profile_id=None, db=None: own)
     seen = []
+    monkeypatch.setattr(po, "is_curated_mirror", lambda *a, **k: False)
     monkeypatch.setattr(po, "align_after_sync",
-                        lambda server, c, name, desired, playlist_id=None:
+                        lambda server, c, name, desired, playlist_id=None, **_kw:
                         seen.append((server, name, desired)) or "aligned")
     tracks = [SimpleNamespace(id="s1", name="One", artists=["A"], album="X", duration_ms=1000),
               SimpleNamespace(id="s2", name="Two", artists=["A"], album="X", duration_ms=1000)]
@@ -134,3 +135,50 @@ def test_the_reconcile_sync_asks_for_the_order_only_for_soulsync_playlists(monke
     assert not result.errors
     client.reconcile_playlist.assert_called_once()
     assert seen == ([("plex", "Mine", ["b", "a"])] if own else [])
+
+
+@pytest.mark.parametrize("mode,curated,writer,aligned", [
+    ("append", True, "append_to_playlist", True),       # a late match goes in its place
+    ("append", False, "append_to_playlist", False),     # a plain append stays an append
+    ("replace", True, "reconcile_playlist", True),      # kept in place, not recreated
+    ("replace", False, "update_playlist", False),
+    ("reconcile", True, "reconcile_playlist", True),
+])
+def test_a_curated_mirror_follows_its_order_in_every_mode(monkeypatch, mode, curated, writer, aligned):
+    """#2506: the server playlist follows a curated mirror's order whatever
+    the sync mode, and a song added on the server keeps its place"""
+    import core.wishlist_service as wishlist_module
+    from services.sync_service import PlaylistSyncService
+    monkeypatch.setattr(wishlist_module, "get_wishlist_service", lambda: Mock())
+    service = PlaylistSyncService.__new__(PlaylistSyncService)
+    service.syncing_playlists = set()
+    service._update_progress = Mock()
+    service.clear_progress_callback = Mock()
+    server_tracks = {"One": SimpleNamespace(ratingKey="b", title="One"),
+                     "Two": SimpleNamespace(ratingKey="a", title="Two")}
+    service._find_track_in_media_server = AsyncMock(
+        side_effect=lambda t, *a, **k: (server_tracks[t.name], 1.0))
+    service._resolve_mirrored_server_playlist_id = Mock(return_value=None)
+    client = Mock()
+    client.is_connected.return_value = True
+    for w in ("append_to_playlist", "reconcile_playlist", "update_playlist"):
+        getattr(client, w).return_value = True
+    client.last_playlist_write_refusal = None
+    client._last_validated_write_skipped = []
+    service._get_active_media_client = lambda: (client, "plex")
+    monkeypatch.setattr(po, "follows_its_order", lambda *a, **k: True)
+    monkeypatch.setattr(po, "is_curated_mirror", lambda *a, **k: curated)
+    seen = []
+    monkeypatch.setattr(po, "align_after_sync",
+                        lambda server, c, name, desired, playlist_id=None, extras_in_place=False:
+                        seen.append(extras_in_place) or "aligned")
+    tracks = [SimpleNamespace(id="s1", name="One", artists=["A"], album="X", duration_ms=1000),
+              SimpleNamespace(id="s2", name="Two", artists=["A"], album="X", duration_ms=1000)]
+    playlist = SimpleNamespace(id="mirrored_5", name="Mine", tracks=tracks)
+    result = asyncio.run(service.sync_playlist(playlist, sync_mode=mode))
+    assert not result.errors
+    getattr(client, writer).assert_called_once()
+    if aligned:
+        assert seen == [curated]
+    else:
+        assert seen == []

@@ -377,7 +377,7 @@ export function MusicNaming({ store }: { store: SettingsStore }) {
     disc === 'none'
       ? // every disc shares one folder: two discs' same-named tracks would
         // land on one file name, and the second is kept out as a duplicate
-        'No disc folders: every disc lands in the album folder, so keep $disc or $track in the file name.'
+        'No disc folders: every disc lands in the album folder, so keep $disc in the file name (two discs can each have a track 1 called Intro).'
       : on && preview && 'data' in preview
         ? preview.data.disc_label_used
           ? discAnswer.path

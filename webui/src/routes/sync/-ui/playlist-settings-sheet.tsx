@@ -387,7 +387,8 @@ export function PlaylistSettingsSheet({
                 <div className={styles.rowDesc}>
                   Add songs from your library or by name, put them anywhere and reorder the list.
                   Refreshing keeps your songs and your order, and still brings in what the source
-                  adds. Your server playlist follows this order
+                  adds. Your server playlist follows this order in any sync mode; with Append only,
+                  songs you add on the server stay next to the song they followed
                 </div>
               </div>
               <label className={styles.switch}>

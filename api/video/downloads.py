@@ -1944,7 +1944,7 @@ def register_routes(bp):
             raw, live = sres["hits"], True
         elif source == "extto":
             from core.video.extto_search import extto_search
-            eres = extto_search(custom_query(body) or title, limit=25, timeout=EXTTO_PAGE_TIMEOUT_SECONDS,
+            eres = extto_search(custom_query(body) or _search_words(title), limit=25, timeout=EXTTO_PAGE_TIMEOUT_SECONDS,
                                  resolve_magnets=False, max_candidates=1)
             if not eres.get("configured"):
                 return jsonify({"scope": scope, "results": [], "queries": queries, "error": "EXT.to requires FlareSolverr — set flaresolverr.url."})

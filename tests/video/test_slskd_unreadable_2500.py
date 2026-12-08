@@ -32,17 +32,27 @@ def _reset(monkeypatch):
     mon._misses.clear()
 
 
-def test_an_unreadable_slskd_is_not_an_empty_one(monkeypatch):
+def test_a_slow_slskd_is_unknown_and_a_stopped_one_is_empty(monkeypatch):
+    """slow (a timeout, a 5xx) is unknown: the rows wait. stopped (refused)
+    or refusing us (401) is not slow: they're missed as before and fail over"""
     class _Resp:
-        ok = False
+        def __init__(self, code):
+            self.status_code = code
+            self.ok = code < 400
     monkeypatch.setattr(sd, "_conn", lambda: ("http://slskd", {}))
-    monkeypatch.setattr(sd.requests, "get", lambda *a, **k: _Resp())
-    assert sd.list_downloads() is None
 
-    def _timeout(*a, **k):
-        raise sd.requests.Timeout("slow")
-    monkeypatch.setattr(sd.requests, "get", _timeout)
-    assert sd.list_downloads() is None
+    def answers(fn):
+        monkeypatch.setattr(sd.requests, "get", fn)
+        return sd.list_downloads()
+
+    def raise_(exc):
+        def f(*a, **k):
+            raise exc
+        return f
+    assert answers(raise_(sd.requests.Timeout("slow"))) is None
+    assert answers(lambda *a, **k: _Resp(503)) is None
+    assert answers(raise_(sd.requests.ConnectionError("refused"))) == []
+    assert answers(lambda *a, **k: _Resp(401)) == []
 
 
 def test_rows_keep_their_state_while_slskd_cant_be_read(monkeypatch):

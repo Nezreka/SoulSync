@@ -24,6 +24,9 @@ from core.video.slskd_search import build_query, search_words
     ("Law & Order: SVU", "Law & Order SVU"),
     ("“Weird Al” Yankovic", "Weird Al Yankovic"),
     ("進撃の巨人: The Final Season", "進撃の巨人 The Final Season"),
+    ("進撃の巨人：The Final Season", "進撃の巨人 The Final Season"),     # fullwidth colon
+    ("名探偵コナン（劇場版）", "名探偵コナン 劇場版"),
+    ("!!!", "!!!"),                                                          # all punctuation: as it is
     ("", ""),
     (None, ""),
 ])
@@ -48,3 +51,12 @@ def test_a_typed_query_drops_the_colon_too():
     from api.video.downloads import custom_query
     assert custom_query({"query": "Avengers: Endgame 2019"}) == "Avengers Endgame 2019"
     assert custom_query({"query": "  "}) is None
+
+
+def test_the_ext_to_manual_search_drops_the_colon_too():
+    import inspect
+
+    import api.video.downloads as d
+    src = inspect.getsource(d)
+    assert "extto_search(custom_query(body) or title" not in src
+    assert "extto_search(typed or title" not in src

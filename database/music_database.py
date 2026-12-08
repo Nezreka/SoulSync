@@ -27868,33 +27868,6 @@ class MusicDatabase:
         return merge_refresh(current, tracks, keep_removed=bool(row['keep_removed']),
                              hidden=hidden if isinstance(hidden, list) else [])
 
-    def set_mirrored_playlist_curation(self, playlist_id: int, *, profile_id: Optional[int] = None,
-                                       curated: Optional[bool] = None,
-                                       keep_removed: Optional[bool] = None) -> str:
-        """turn curation (#2506) on or off. off makes the mirror its source's
-        again on the next refresh; your own rows go then."""
-        sets, params = [], []
-        if curated is not None:
-            sets.append("curated=?")
-            params.append(1 if curated else 0)
-        if keep_removed is not None:
-            sets.append("keep_removed=?")
-            params.append(1 if keep_removed else 0)
-        if not sets:
-            return 'ok'
-        try:
-            with self._get_connection() as conn:
-                owner_sql, owner_params = self._mirror_owner_clause(profile_id)
-                cur = conn.execute(
-                    "UPDATE mirrored_playlists SET " + ", ".join(sets)
-                    + ", updated_at=CURRENT_TIMESTAMP WHERE id=?" + owner_sql,
-                    [*params, int(playlist_id), *owner_params])
-                conn.commit()
-                return 'ok' if cur.rowcount else 'not_found'
-        except Exception as e:
-            logger.error("Error setting curation on mirrored playlist %s: %s", playlist_id, e)
-            return 'error'
-
     def hide_curated_source_track(self, playlist_id: int, source_track_id: str) -> None:
         """a source song you removed from a curated mirror stays out (#2506)."""
         sid = str(source_track_id or '').strip()
@@ -28319,6 +28292,9 @@ class MusicDatabase:
             import re
             upstream_id = re.sub(r'_req_[a-f0-9]+$', '', str(upstream_id))
 
+        # a copy starts as a plain list: where a curated row came from
+        # (#2506) belongs to the playlist it was curated in
+        tracks = [{k: v for k, v in t.items() if k != 'origin'} for t in tracks or []]
         return self.mirror_playlist(
             source=original_source,
             source_playlist_id=new_source_playlist_id,
@@ -28576,6 +28552,8 @@ class MusicDatabase:
         rotating: Optional[bool] = None,
         allow_uncatalogued: Optional[bool] = None,
         private_plays: Optional[bool] = None,
+        curated: Optional[bool] = None,
+        keep_removed: Optional[bool] = None,
     ) -> str:
         """Atomically update the per-playlist download preferences.
 
@@ -28626,6 +28604,18 @@ class MusicDatabase:
                 if private_plays is not None:
                     assignments.append("private_plays=?")
                     params.append(1 if private_plays else 0)
+
+                # #2506: curation, in the same statement as the rest
+                if curated is not None:
+                    assignments.append("curated=?")
+                    params.append(1 if curated else 0)
+                    if not curated:
+                        # handed back to its source: what you removed goes with it
+                        assignments.append("curated_hidden=NULL")
+
+                if keep_removed is not None:
+                    assignments.append("keep_removed=?")
+                    params.append(1 if keep_removed else 0)
 
                 if not assignments:
                     return 'ok'

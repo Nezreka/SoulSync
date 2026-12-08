@@ -228,6 +228,10 @@ def _write(
     image_url: Optional[str] = None,
     description: Optional[str] = None,
 ) -> None:
+    if not is_curated_mirror(playlist):
+        # only a curated mirror keeps where its rows came from (#2506): a copy
+        # into your own playlist (Copy to My Playlists, Duplicate) starts plain
+        tracks = [{k: v for k, v in t.items() if k != 'origin'} for t in tracks]
     # the mirror upsert keeps the row's image_url / description when these are
     # not passed, so a cover or description set on the playlist survives every
     # add, remove and reorder. duplicate_playlist passes them for the new row.
@@ -240,6 +244,8 @@ def _write(
         profile_id=int(playlist.get('profile_id') or 1),
         image_url=image_url,
         description=description,
+        # the upsert takes owner as given: a curated mirror keeps its source's
+        owner=playlist.get('owner'),
         edit=True,
     )
     if saved is None:

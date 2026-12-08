@@ -103,3 +103,30 @@ def test_the_scan_completion_check_waits_on_an_unreadable_state():
     mgr._current_server_type = "plex"
     mgr._engine = SimpleNamespace(client=lambda _t: bad)
     assert mgr._server_still_scanning() is True
+
+
+def test_a_real_scan_activity_type_counts():
+    """plex reports a library scan as library.update.section"""
+    server = XmlServer({
+        "/library/sections": sections_xml([("1", "artist", "Music", "0")]),
+        "/activities": activities_xml([("library.update.section", "Scanning Music", "1")]),
+    })
+    assert _client(server, music_library=_cached(1, False)).is_library_scanning() is True
+    server.responses["/activities"] = activities_xml([("media.generate.bif", "Thumbnails", "1")])
+    assert _client(server, music_library=_cached(1, False)).is_library_scanning() is False
+
+
+def test_a_recreated_library_is_found_by_its_name():
+    """deleted and made again: a new key, the same name"""
+    server = XmlServer({
+        "/library/sections": sections_xml([("7", "artist", "Music", "1")]),
+    })
+    assert _client(server, music_library=_cached(1, False)).is_library_scanning() is True
+
+
+def test_two_sections_with_the_name_and_no_key_match_is_unknown():
+    server = XmlServer({
+        "/library/sections": sections_xml([("7", "artist", "Music", "0"), ("8", "artist", "Music", "0")]),
+    })
+    with pytest.raises(LookupError):
+        _client(server, music_library=_cached(1, False)).is_library_scanning()

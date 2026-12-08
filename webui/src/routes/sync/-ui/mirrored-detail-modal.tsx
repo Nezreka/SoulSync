@@ -322,8 +322,11 @@ function TrackRow({
   onPlay,
   serverType,
   addedBy,
+  showOrigin,
 }: {
   track: MirroredTrack;
+  /** a curated mirror (#2506): tag the rows you put in or kept */
+  showOrigin?: boolean;
   /** who put it there, on a shared playlist. null: someone no longer here */
   addedBy?: ProfileFace | null;
   edit?: EditProps;
@@ -419,7 +422,7 @@ function TrackRow({
           <span className="mm-row-artist-name">
             {track.hidden ? 'Explicit, hidden for this profile' : track.artist_name}
           </span>
-          {track.origin === 'manual' || track.origin === 'kept' ? (
+          {showOrigin && (track.origin === 'manual' || track.origin === 'kept') ? (
             <span
               className="mm-row-st"
               data-st={track.origin}
@@ -1454,6 +1457,7 @@ export function MirroredDetailModal({
                 key={`${track.position ?? index}-${track.track_name ?? ''}`}
                 track={track}
                 serverType={data.server_type}
+                showOrigin={Boolean(data.curated)}
                 addedBy={own && shared ? faceOf(track.added_by_profile_id) : undefined}
                 onPlay={() => void runPlay('play', index)}
                 edit={

@@ -1944,10 +1944,15 @@ class PlexClient(MediaServerBase):
         if self._all_libraries_mode:
             return dirs
         key = getattr(self.music_library, 'key', None) if self.music_library is not None else None
-        if key is not None:
-            chosen = [d for d in dirs if str(d.get('key')) == str(key)]
-        else:
-            chosen = [d for d in dirs if (d.get('title') or '').lower() == library_name.lower()]
+        chosen = [d for d in dirs if str(d.get('key')) == str(key)] if key is not None else []
+        if not chosen:
+            # no key cached, or the library was deleted and made again (a new
+            # key, the same name): the music section by its name, when only
+            # one has it
+            title = (getattr(self.music_library, 'title', None) if self.music_library is not None
+                     else None) or library_name
+            named = [d for d in dirs if (d.get('title') or '').lower() == str(title).lower()]
+            chosen = named if len(named) == 1 else []
         if not chosen:
             raise LookupError(f"Plex music section {key or library_name!r} not in /library/sections")
         return chosen
@@ -1993,7 +1998,10 @@ class PlexClient(MediaServerBase):
             logger.debug(f"Could not check Plex activities: {activities_error}")
             return False
         for activity in feed.iter('Activity'):
-            if activity.get('type') not in ('library.scan', 'library.refresh'):
+            # a scan reports library.update.section, a metadata refresh
+            # library.refresh.items; older servers library.scan / library.refresh
+            if not str(activity.get('type') or '').startswith(
+                    ('library.update', 'library.refresh', 'library.scan')):
                 continue
             context = activity.find('Context')
             section_id = context.get('librarySectionID') if context is not None else None

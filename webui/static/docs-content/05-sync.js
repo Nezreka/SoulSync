@@ -297,8 +297,9 @@ A mirror normally is its source: every refresh puts it back in the source's orde
 - A song the source adds goes in after the song before it in the source, and after anything you put right behind that one
 - Remove a song the source still lists and it stays gone
 - **Keep songs the source drops**: a song that leaves the source, or goes missing from its catalogue, stays (marked **Kept**) until you remove it
-- Your server playlist follows this order after every sync, in place, so a song matched late lands in its spot, not at the end
-- Turning it off hands the playlist back to its source on the next refresh: your songs go and the source's order comes back
+- Your server playlist follows this order after every sync, whatever the sync mode, and in place: it keeps its identity and artwork (Replace keeps the playlist too), and a song matched late lands in its spot, not at the end
+- Songs you add only on the server: with **Append only** they stay, right after the song they followed there. Reconcile and Replace take them off as usual
+- Turning it off hands the playlist back to its source on the next refresh: your songs go, the source's order comes back, and the songs you removed are forgotten
 
 ## Bootlegs, edits and unofficial remixes
 

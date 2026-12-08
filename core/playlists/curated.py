@@ -27,15 +27,21 @@ ORIGIN_KEPT = 'kept'
 ORIGINS = (ORIGIN_SOURCE, ORIGIN_MANUAL, ORIGIN_KEPT)
 
 
+def _sid(track: Dict[str, Any]) -> str:
+    """the id the row is stored under: the source's own, or for an id-less
+    track (a file import, an itunes song) the ``file:`` id mirror_playlist
+    gives it, so an incoming id-less song and its stored row agree"""
+    from core.playlists.source_refs import stable_source_track_id
+    return stable_source_track_id(track)
+
+
 def track_identity(track: Dict[str, Any]) -> Tuple[str, str]:
-    """what makes two rows the same song: the source's id, else the song's
-    name and artist (the deterministic id an id-less track gets is made from
-    those too)."""
-    sid = str(track.get('source_track_id') or '').strip()
+    """what makes two rows the same song: the id it's stored under, else
+    (no title at all) its artist."""
+    sid = _sid(track)
     if sid:
         return ('id', sid)
-    return ('name', ' '.join(str(track.get('artist_name') or '').lower().split())
-            + '␟' + ' '.join(str(track.get('track_name') or '').lower().split()))
+    return ('name', ' '.join(str(track.get('artist_name') or '').lower().split()))
 
 
 def _is_source(row: Dict[str, Any]) -> bool:
@@ -62,7 +68,7 @@ def merge_refresh(current: List[Dict[str, Any]], incoming: List[Dict[str, Any]],
     hidden_ids: Set[str] = {str(h) for h in (hidden or []) if str(h or '').strip()}
 
     def is_hidden(t: Dict[str, Any]) -> bool:
-        sid = str(t.get('source_track_id') or '').strip()
+        sid = _sid(t)
         return bool(sid) and sid in hidden_ids
 
     fresh = [dict(t, origin=ORIGIN_SOURCE) for t in (incoming or []) if not is_hidden(t)]

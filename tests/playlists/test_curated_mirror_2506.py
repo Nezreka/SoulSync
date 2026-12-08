@@ -30,7 +30,7 @@ def names(db, pid):
 
 
 def curate(db, pid, **kw):
-    assert db.set_mirrored_playlist_curation(pid, profile_id=1, curated=True, **kw) == 'ok'
+    assert db.update_mirrored_playlist_preferences(pid, profile_id=1, curated=True, **kw) == 'ok'
     return db.get_mirrored_playlist(pid)
 
 
@@ -85,7 +85,7 @@ def test_turning_curation_off_hands_the_list_back_to_the_source(db):
     pid = mirror(db, 'A', 'B')
     pl = curate(db, pid)
     up.add_tracks(db, pl, [{'track_name': 'X', 'artist_name': 'Local'}], at=1)
-    db.set_mirrored_playlist_curation(pid, profile_id=1, curated=False)
+    db.update_mirrored_playlist_preferences(pid, profile_id=1, curated=False)
     mirror(db, 'A', 'B')
     assert names(db, pid) == ['A', 'B']
 
@@ -97,3 +97,56 @@ def test_an_own_playlist_still_edits_as_before(db):
     up.add_tracks(db, db.get_mirrored_playlist(pid), [{'track_name': 'C', 'artist_name': 'x'}], at=2)
     assert rows(db, pid) == [('A', None), ('C', None), ('B', None)]
     assert db.get_mirrored_playlist(pid)['source'] == 'soulsync'
+
+
+def test_an_id_less_source_matches_its_own_rows(db):
+    """a file import or an itunes song has no id: it's stored under a file:
+    id, and a refresh must find it there, not add it again (the review
+    reproduced [A, B, A kept, B kept, X] after one refresh)"""
+    def idless(*n):
+        return [{'track_name': x, 'artist_name': 'Band', 'album_name': ''} for x in n]
+
+    pid = db.mirror_playlist('file', 'list.m3u', 'Import', idless('A', 'B'), profile_id=1)
+    pl = curate(db, pid, keep_removed=True)
+    up.add_tracks(db, pl, [{'track_name': 'X', 'artist_name': 'Local'}])
+    for _ in range(3):
+        db.mirror_playlist('file', 'list.m3u', 'Import', idless('A', 'B'), profile_id=1)
+    assert rows(db, pid) == [('A', None), ('B', None), ('X', 'manual')]
+    up.remove_track(db, db.get_mirrored_playlist(pid), 1)          # take A out
+    db.mirror_playlist('file', 'list.m3u', 'Import', idless('A', 'B'), profile_id=1)
+    assert names(db, pid) == ['B', 'X']
+
+
+def test_a_rejected_preference_saves_none_of_it(db):
+    """curation goes in the same statement as the rest: a bad quality
+    profile in the same request leaves it off"""
+    pid = mirror(db, 'A')
+    out = db.update_mirrored_playlist_preferences(pid, profile_id=1, curated=True, quality_profile_id=99999)
+    assert out == 'unknown_quality_profile'
+    assert not db.get_mirrored_playlist(pid)['curated']
+
+
+def test_handing_it_back_forgets_what_you_removed(db):
+    pid = mirror(db, 'A', 'B')
+    up.remove_track(db, curate(db, pid), 1)
+    assert db.get_mirrored_playlist(pid)['curated_hidden']
+    db.update_mirrored_playlist_preferences(pid, profile_id=1, curated=False)
+    assert db.get_mirrored_playlist(pid)['curated_hidden'] is None
+
+
+def test_an_edit_keeps_the_mirrors_owner(db):
+    pid = db.mirror_playlist('apple_music', 'pl.1', 'Mine', src('A'), profile_id=1, owner='Apple Music')
+    up.add_tracks(db, curate(db, pid), [{'track_name': 'X', 'artist_name': 'Local'}])
+    assert db.get_mirrored_playlist(pid)['owner'] == 'Apple Music'
+
+
+def test_a_copy_starts_plain(db):
+    """where a curated row came from belongs to that playlist: a copy into
+    My Playlists or a request list carries no origin"""
+    pid = mirror(db, 'A')
+    up.add_tracks(db, curate(db, pid), [{'track_name': 'X', 'artist_name': 'Local'}])
+    copied = up.copy_mirror(db, db.get_mirrored_playlist(pid), 1)
+    new_id = copied.get('id') or copied.get('playlist_id')
+    assert [o for _n, o in rows(db, new_id)] == [None, None]
+    req = db.copy_to_request_list(pid, profile_id=1)
+    assert [o for _n, o in rows(db, req)] == [None, None]
