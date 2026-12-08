@@ -1481,6 +1481,8 @@ registerDocsSection({
 
 **Status** reads one word whatever the provider calls it: **Airing** (a season is mid-run: an episode came out in the last 14 days and the next one is due within 14), **Returning** (renewed or continuing, between seasons), **Upcoming** (planned, in production or nothing out yet), **Ended**, **Canceled**, and **Released** for movies. TMDB's "Returning Series" and TVDB's "continuing" both read as Returning, so a layer shown only when Status is Returning appears on every such show. Airing is worked out from the episodes' air dates each time overlays are applied, so a banner moves from Airing to Returning on its own when a season ends. The stored status is never changed.
 
+**Rendered** (over the canvas) shows the poster as it gets written: a layer whose rule doesn't match the sample or the real title you picked, and a badge with nothing to show (no Rotten Tomatoes score, say), are hidden instead of faded. They stay in the Layers panel and nothing about the template changes. **On real titles** draws your template on a few library posters with each title's own data, the way it's applied; switch it to **Sample values** to fill what a title doesn't have and see the whole design. Gallery cards use sample values.
+
 When you want the originals back, the **cleanup** tool removes overlays again.
 
 > [!WARNING]

@@ -68,6 +68,7 @@
 }
 .voe-btn--primary:hover { filter: brightness(1.08); background: rgb(var(--a)); transform: translateY(-1px); }
 .voe-btn--primary:disabled, .voe-btn:disabled { opacity: .45; cursor: default; box-shadow: none; filter: none; transform: none; }
+.voe-btn--on, .voe-btn--on:hover { color: rgb(var(--a)); background: rgba(var(--a),.14); border-color: rgba(var(--a),.5); }
 .voe-btn--ghost { background: transparent; border-color: transparent; color: var(--fg-a60); }
 .voe-btn--ghost:hover { background: var(--elev-a08); color: var(--text-1); }
 
@@ -290,6 +291,9 @@
     box-shadow: 0 0 0 1px var(--shadow-a40);
 }
 .voe-layer--hidden { display: none; }
+/* #2494 rendered preview: skipped as apply skips it; the selected one stays faintly so it can be edited */
+.voe-layer--off { display: none; }
+.voe-layer--off.voe-layer--sel { display: block; opacity: .22; }
 .voe-layer-row--locked .voe-lr-grip { opacity: .3; pointer-events: none; }
 /* inspector arrange toolbar */
 .voe-arrange { display: flex; align-items: center; gap: 3px; margin-bottom: 14px; }
@@ -579,6 +583,7 @@ select.voe-input option { background: rgb(var(--c22-rgb)); }
 /* ── filmstrip: template on real posters ─────────────────────────────────── */
 .voe-filmstrip-modal { width: min(860px, 94vw); }
 .voe-fs-sub { font-size: 12px; font-weight: 500; color: var(--fg-a45); margin-left: 8px; }
+.voe-fs-modes { display: flex; gap: 8px; margin: 4px 0 14px; }
 .voe-filmstrip { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px;
     margin: 16px 0 6px; max-height: 62vh; overflow-y: auto; padding: 2px; }
 .voe-fs-card { margin: 0; }

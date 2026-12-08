@@ -106,9 +106,11 @@ def fetch_clean_base(db, kind: str, item_id: int, *, external=None, tmdb=None, s
     return server()
 
 
-def _render_for_item(db, definition: dict, pick: dict) -> bytes | None:
+def _render_for_item(db, definition: dict, pick: dict, *, real_only: bool = False) -> bytes | None:
     """Render a template onto one real title's clean TMDB poster with that title's
-    real data (representative fallbacks fill gaps). None if the title has no art."""
+    real data. Representative fallbacks fill its gaps unless ``real_only``: then
+    a value the title doesn't have stays missing and its badge isn't drawn,
+    exactly as apply writes it (#2495). None if the title has no art."""
     from .compositor import _THUMB_SAMPLE, render_overlay
     if not pick or not pick.get("tmdb_id"):
         return None
@@ -122,10 +124,14 @@ def _render_for_item(db, definition: dict, pick: dict) -> bytes | None:
     base = _fetch_external(posters[0].get("thumb") or posters[0].get("full"))
     if not base:
         return None
-    sample = dict(_THUMB_SAMPLE)
-    for k, v in (db.overlay_sample_data(pick["kind"], pick["id"]) or {}).items():
-        if v not in (None, ""):
-            sample[k] = v          # real values win; representative defaults fill gaps
+    real = db.overlay_sample_data(pick["kind"], pick["id"]) or {}
+    if real_only:
+        sample = dict(real)
+    else:
+        sample = dict(_THUMB_SAMPLE)
+        for k, v in real.items():
+            if v not in (None, ""):
+                sample[k] = v      # real values win; representative defaults fill gaps
     try:
         return render_overlay(base, definition or {}, sample)
     except Exception:
@@ -139,16 +145,19 @@ def preview_thumbnail(db, definition: dict) -> bytes | None:
     return _render_for_item(db, definition, db.random_overlay_preview_item())
 
 
-def preview_filmstrip(db, definition: dict, n: int = 4) -> list:
+def preview_filmstrip(db, definition: dict, n: int = 4, *, real_only: bool = True) -> list:
     """Render a template onto N distinct real titles (base64 data URIs + titles) so
     the editor can show it holds across varying real data — a 4K blockbuster with
-    every badge, an SD show with almost none. Skips titles that fail to render."""
+    every badge, an SD show with almost none. Skips titles that fail to render.
+    ``real_only`` (the default) draws only what each title really has, as apply
+    does; off, sample values fill its gaps to show off the design (#2495)."""
     import base64
     frames = []
     for pick in (db.random_overlay_preview_items(n) or []):
-        data = _render_for_item(db, definition, pick)
+        data = _render_for_item(db, definition, pick, real_only=real_only)
         if data:
             frames.append({"title": pick.get("title"), "kind": pick.get("kind"),
+                           "real_only": real_only,
                            "data_uri": "data:image/jpeg;base64," + base64.b64encode(data).decode("ascii")})
     return frames
 

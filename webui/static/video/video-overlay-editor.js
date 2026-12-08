@@ -785,7 +785,8 @@
             '<div class="voe-card-canvas">' +
                 '<span class="voe-card-empty-ic">🎬</span>' +
                 '<img class="voe-card-thumb" src="/api/video/overlays/templates/' + t.id + '/thumb?v=' + encodeURIComponent(t.updated_at || '') + '"' +
-                ' alt="" loading="lazy" onload="this.classList.add(\'voe-card-thumb--on\')" onerror="this.remove()">' +
+                ' alt="" title="On a poster from your library, with sample values where that title has none (On real titles in the editor shows its own data)"' +
+                ' loading="lazy" onload="this.classList.add(\'voe-card-thumb--on\')" onerror="this.remove()">' +
                 '<div class="voe-card-actions">' +
                     '<div class="voe-card-act" data-voe-dupe="' + t.id + '" title="Duplicate">' + I.copy + '</div>' +
                     '<div class="voe-card-act voe-card-act--danger" data-voe-del="' + t.id + '" data-voe-delname="' + esc(t.name) + '" title="Delete">' + I.trash + '</div>' +
@@ -1029,11 +1030,23 @@
 
     // Render the current (unsaved) template onto several real library posters so you
     // can check it holds across varying data — different resolutions, missing ratings.
+    // Real data by default (#2495): each title's own values only, a badge it has no
+    // value for left off, the way apply writes it. Sample values fill the gaps to
+    // show the whole design instead.
+    var FS_SUB = {
+        real: 'their own data, as it gets written to your server',
+        sample: 'sample values fill what a title doesn\u2019t have'
+    };
     function openFilmstrip() {
+        var mode = 'real';
         var back = document.createElement('div');
         back.className = 'voe-confirm-back';
         back.innerHTML = '<div class="voe-starter-modal voe-filmstrip-modal">' +
-            '<div class="voe-starter-h">On real titles <span class="voe-fs-sub">your template on random library posters</span></div>' +
+            '<div class="voe-starter-h">On real titles <span class="voe-fs-sub" data-fs-sub>' + FS_SUB.real + '</span></div>' +
+            '<div class="voe-fs-modes" role="group" aria-label="Values">' +
+                '<button class="voe-btn voe-btn--on" data-fs-mode="real" aria-pressed="true">Real data</button>' +
+                '<button class="voe-btn" data-fs-mode="sample" aria-pressed="false">Sample values</button>' +
+            '</div>' +
             '<div class="voe-filmstrip" data-voe-fs></div>' +
             '<div class="voe-confirm-row"><button class="voe-btn" data-fs-more>' + I.dice + ' Shuffle</button>' +
             '<button class="voe-btn voe-btn--primary" data-fs-close>Done</button></div></div>';
@@ -1043,7 +1056,7 @@
         function load() {
             var strip = back.querySelector('[data-voe-fs]');
             strip.innerHTML = '<div class="voe-fs-loading">Rendering on your library…</div>';
-            api('POST', '/api/video/overlays/preview/filmstrip', { definition: definition(), n: 5 }).then(function (d) {
+            api('POST', '/api/video/overlays/preview/filmstrip', { definition: definition(), n: 5, real: mode === 'real' }).then(function (d) {
                 var frames = (d && d.frames) || [];
                 strip.innerHTML = frames.length ? frames.map(function (f) {
                     return '<figure class="voe-fs-card"><img src="' + f.data_uri + '" alt="" loading="lazy">' +
@@ -1053,7 +1066,17 @@
         }
         back.addEventListener('click', function (e) {
             if (e.target === back || e.target.closest('[data-fs-close]')) { done(); return; }
-            if (e.target.closest('[data-fs-more]')) load();
+            if (e.target.closest('[data-fs-more]')) { load(); return; }
+            var pick = e.target.closest('[data-fs-mode]');
+            if (pick && pick.getAttribute('data-fs-mode') !== mode) {
+                mode = pick.getAttribute('data-fs-mode');
+                back.querySelectorAll('[data-fs-mode]').forEach(function (b) {
+                    var on = b.getAttribute('data-fs-mode') === mode;
+                    b.classList.toggle('voe-btn--on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
+                });
+                back.querySelector('[data-fs-sub]').textContent = FS_SUB[mode];
+                load();
+            }
         });
         load();
     }
@@ -1267,6 +1290,8 @@
                         '<button class="voe-btn voe-icon-btn" data-voe-random title="Surprise me — a random title">' + I.dice + '</button>' +
                         '<button class="voe-btn" data-voe-sampledata>' + I.info + ' Sample data ' + I.chev + '</button>' +
                         '<button class="voe-btn voe-icon-btn" data-voe-filmstrip title="Preview on real titles">' + I.film + '</button>' +
+                        '<button class="voe-btn' + (renderedPreview() ? ' voe-btn--on' : '') + '" data-voe-rendered aria-pressed="' + (renderedPreview() ? 'true' : 'false') + '"' +
+                            ' title="Show the poster as it gets written: layers whose rule doesn\u2019t match, and badges with nothing to show, are hidden">' + I.eye + ' Rendered</button>' +
                         '<div class="voe-zoomctl">' +
                             '<button class="voe-btn voe-icon-btn" data-voe-zoomout title="Zoom out (−)">&minus;</button>' +
                             '<button class="voe-btn voe-zoomlabel" data-voe-zoomlabel data-voe-zoomfit title="Reset zoom (0)">100%</button>' +
@@ -1309,6 +1334,7 @@
         overlay.querySelector('[data-voe-preview]').addEventListener('click', function (e) { openPreviewPop(e.currentTarget); });
         overlay.querySelector('[data-voe-random]').addEventListener('click', loadRandomPreview);
         overlay.querySelector('[data-voe-filmstrip]').addEventListener('click', openFilmstrip);
+        overlay.querySelector('[data-voe-rendered]').addEventListener('click', function () { setRenderedPreview(!renderedPreview()); });
         overlay.querySelector('[data-voe-sampledata]').addEventListener('click', function (e) { openSamplePop(e.currentTarget); });
         overlay.querySelector('[data-voe-undo]').addEventListener('click', undo);
         overlay.querySelector('[data-voe-redo]').addEventListener('click', redo);
@@ -2142,8 +2168,34 @@
     }
     // In the editor a conditional layer stays visible+editable, but is marked when it
     // wouldn't render for the current sample title (the burn respects the rule).
+    // Rendered preview (#2494) hides it instead, and a badge with nothing to show,
+    // the way apply skips both: the stage is the poster that gets written. The
+    // layers stay in the Layers panel, and nothing saved changes.
     function markConditional(node, l) {
-        node.classList.toggle('voe-layer--cond', !!(l.when && l.when.field) && !whenPasses(l, ed.sample));
+        var skipped = !!(l.when && l.when.field) && !whenPasses(l, ed.sample);
+        var rendered = renderedPreview();
+        node.classList.toggle('voe-layer--cond', skipped && !rendered);
+        node.classList.toggle('voe-layer--off', rendered && (skipped || layerEmpty(l)));
+    }
+    // nothing to draw for this sample: a bound badge (or every field of a row)
+    // with no value, or a title-logo image with no logo
+    function layerEmpty(l) {
+        var sample = ed.sample || {};
+        function none(field) { var f = FIELDS[field]; return !f || f.fmt(sample[field]) == null; }
+        if (l.type === 'row') return !(l.fields || []).some(function (k) { return !none(k); });
+        if (l.type === 'image' && l.logo) return !sample.logo_url;
+        if (l.binding && l.binding.field) return none(l.binding.field);
+        return false;
+    }
+    var RENDERED_KEY = 'voe:rendered-preview';
+    function renderedPreview() {
+        try { return localStorage.getItem(RENDERED_KEY) === '1'; } catch (e) { return false; }
+    }
+    function setRenderedPreview(on) {
+        try { localStorage.setItem(RENDERED_KEY, on ? '1' : '0'); } catch (e) { /* private mode */ }
+        var btn = overlay && overlay.querySelector('[data-voe-rendered]');
+        if (btn) { btn.classList.toggle('voe-btn--on', on); btn.setAttribute('aria-pressed', on ? 'true' : 'false'); }
+        ed.layers.forEach(function (l) { refreshLayer(l.id); });
     }
 
     function refreshLayer(id) {
