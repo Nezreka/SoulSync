@@ -171,3 +171,39 @@ class CacheEvictorJob(RepairJob):
             finally:
                 conn.close()
         db_housekeeping.checkpoint(db_path)
+
+
+# ── Clean up now, while the repair worker can't take it (#2478) ─────────────
+# during a library upgrade the repair worker is either not started yet or
+# held quiet, and a queued run waits for the upgrade to finish. clearing the
+# metadata cache never touches the catalogue, so the button runs it here, in
+# its own short thread: phases 1-5 now, the database housekeeping still
+# waits for upgrade work to end (_housekeeping skips it)
+import threading as _threading
+
+_direct_lock = _threading.Lock()
+_direct_thread = None
+
+
+def run_cleanup_now(db, *, metadata_cache=None, config_manager=None) -> bool:
+    """start the cleanup in a background thread; False when one is running"""
+    global _direct_thread
+    with _direct_lock:
+        if _direct_thread is not None and _direct_thread.is_alive():
+            return False
+        if metadata_cache is None:
+            from core.metadata.cache import get_metadata_cache
+            metadata_cache = get_metadata_cache()
+        context = JobContext(db=db, transfer_folder='', config_manager=config_manager,
+                             metadata_cache=metadata_cache, manual=True)
+
+        def _run():
+            try:
+                result = CacheEvictorJob().scan(context)
+                logger.info("Clean up now (direct): removed %d cache entries", result.auto_fixed)
+            except Exception:  # noqa: BLE001 - a cleanup that fails is logged, nothing else
+                logger.exception("Clean up now (direct) failed")
+
+        _direct_thread = _threading.Thread(target=_run, name='cache-cleanup-now', daemon=True)
+        _direct_thread.start()
+        return True

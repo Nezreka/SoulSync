@@ -52,3 +52,40 @@ def test_housekeeping_waits_while_upgrade_work_runs(monkeypatch, tmp_path):
     assert calls == []
     job._housekeeping(ctx, SimpleNamespace(auto_fixed=0, scanned=0))
     assert calls == ["prune", "optimize", "checkpoint"]
+
+
+def test_clean_up_now_really_clears_the_cache_while_the_worker_is_held(tmp_path, monkeypatch):
+    """the bypass alone only removed the 409: the run was queued on a worker
+    held for the upgrade (or not started), so nothing was cleared. the click
+    runs the cleanup itself now, and the expired rows are gone"""
+    import time
+
+    import core.metadata.cache as C
+    from api import repair as repair_api
+    from core.repair_jobs import cache_evictor
+    from database.music_database import MusicDatabase
+    from tests.test_metadata_cache_swr import _store
+
+    db = MusicDatabase(str(tmp_path / "m.db"))
+    cache = C.MetadataCache()
+    monkeypatch.setattr(cache, "_get_db", lambda: db)
+    monkeypatch.setattr(C, "get_metadata_cache", lambda: cache)
+    _store(cache, db, "spotify", "album", "old", days_old=400)
+    _store(cache, db, "spotify", "album", "fresh", days_old=1)
+
+    def queued(*_a, **_k):
+        pytest.fail("queued on a held worker")
+
+    held = SimpleNamespace(_held=True, db=db, run_job_now=queued)
+    monkeypatch.setattr(repair_api, "_repair_worker", lambda: held)
+    route = getattr(repair_api.repair_job_run, "__wrapped__", repair_api.repair_job_run)
+    with web_server.app.test_request_context("/api/repair/jobs/cache_evictor/run", method="POST"):
+        with migration_gate.migration_activity():          # an upgrade is running
+            body, status = route("cache_evictor")
+            assert status == 200 and body.get_json()["direct"] is True
+            end = time.time() + 10
+            while cache_evictor._direct_thread.is_alive() and time.time() < end:
+                time.sleep(0.05)
+    with db._get_connection() as conn:
+        left = {r[0] for r in conn.execute("SELECT entity_id FROM metadata_cache_entities")}
+    assert left == {"fresh"}
