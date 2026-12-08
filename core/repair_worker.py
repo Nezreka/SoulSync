@@ -153,7 +153,7 @@ DESTRUCTIVE_FINDING_TYPES = frozenset({
 #   verb: the button label — say what will HAPPEN, not "Fix"
 #   dry_run_capable: the owning job supports a dry-run/preview mode
 FINDING_TYPE_META = {
-    'dead_file':                {'label': 'Dead Files', 'verb': 'Re-download'},
+    'dead_file':                {'label': 'Dead Files', 'verb': 'Re-download or remove'},   # it asks which (#2505)
     'library_unreachable':      {'label': 'Unreachable Library', 'verb': 'They are gone',
                                  'confirm': ('Every file that still cannot be reached is marked missing '
                                              'and listed under Dead Files. Cancel if a drive is '
