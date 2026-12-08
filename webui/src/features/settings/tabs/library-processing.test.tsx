@@ -15,6 +15,7 @@ import {
   MusicTags,
   artList,
   fillEmptyTags,
+  normalizeLyricsSources,
   postProcessingSummary,
   whisperLyricsLanguageOptions,
   whisperLyricsModelOptions,
@@ -69,6 +70,25 @@ describe('the rules', () => {
     expect(artList(['itunes', 'bogus', 'itunes', 'caa'], ['caa', 'deezer'])).toEqual({
       order: ['itunes', 'caa', 'deezer'],
       enabled: { itunes: true, caa: true, deezer: false },
+    });
+    expect(
+      normalizeLyricsSources({
+        order: ['paxsenix', 'bogus'],
+        enabled: { musixmatch: true },
+        prefer_word_synced: false,
+      }),
+    ).toMatchObject({
+      order: [
+        'paxsenix',
+        'lrclib',
+        'lyricsplus',
+        'betterlyrics',
+        'lrcred',
+        'netease',
+        'musixmatch',
+      ],
+      enabled: { lrclib: true, paxsenix: false, musixmatch: true },
+      prefer_word_synced: false,
     });
   });
 });

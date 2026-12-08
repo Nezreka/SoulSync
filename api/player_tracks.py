@@ -332,10 +332,9 @@ def subtitle(item_type, item_id):
 @requires_any("music.access")
 @device_playback
 def lyrics(track_id):
-    """a library track's lyrics: synced (LRC) and plain, the same answer as
-    the music side's lyrics route (its local sidecar and tags first, then
-    LRCLib). asked by track id: the server finds the file itself, so a
-    client never sends a path. a track this profile can't play has none."""
+    """a library track's lyrics: synced (LRC), enhanced (word-by-word ELRC), and plain.
+    checks local sidecars/tags first, then walks enabled online providers (ISRC-first,
+    ±2s duration matched, preferring word > line > plain)."""
     from api.stats import lyrics_answer
     from core.player.playable import Refused, resolve
     try:
@@ -345,21 +344,176 @@ def lyrics(track_id):
     from database.music_database import get_database
     with get_database()._get_connection() as conn:
         row = conn.execute(
-            "SELECT t.title, COALESCE(NULLIF(t.track_artist, ''), ar.name), al.title, t.duration "
+            "SELECT t.title, COALESCE(NULLIF(t.track_artist, ''), ar.name), al.title, t.duration, t.isrc "
             "FROM lib2_tracks t JOIN lib2_albums al ON al.id = t.album_id "
             "LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id WHERE t.id = ?",
             (int(track_id),)).fetchone()
-    if not row:
-        return jsonify({"success": False, "error": "not_found", "message": "No such track."}), 404
-    title, artist, album, duration_ms = row
-    local = source.path if source.mode == "file" else None
-    try:
-        out, status = lyrics_answer(title or "", artist or "", album or None,
-                                    int((duration_ms or 0) / 1000) or None, local)
-    except Exception:  # noqa: BLE001
-        logger.exception("player lyrics failed for track %s", track_id)
-        return jsonify({"success": False, "error": "failed", "message": "Couldn't get the lyrics."}), 500
+        if not row:
+            return jsonify({"success": False, "error": "not_found", "message": "No such track."}), 404
+        title, artist, album, duration_ms, isrc = row
+        local = source.path if source.mode == "file" else None
+        source_override = (request.args.get("source") or "").strip() or None
+        skip_cache = request.args.get("refresh") in ("1", "true", "yes")
+        try:
+            out, status = lyrics_answer(
+                title or "",
+                artist or "",
+                album or None,
+                int((duration_ms or 0) / 1000) or None,
+                local,
+                isrc=isrc or None,
+                multi_source=True,
+                source_override=source_override,
+                skip_cache=skip_cache,
+                db_conn=conn,
+            )
+        except Exception:  # noqa: BLE001
+            logger.exception("player lyrics failed for track %s", track_id)
+            return jsonify({"success": False, "error": "failed", "message": "Couldn't get the lyrics."}), 500
     return jsonify(out), status
+
+
+@bp.route("/api/player/lyrics/sources", methods=["GET"])
+@requires_any("music.access")
+@device_playback
+def lyrics_sources_status():
+    """Return configured lyrics provider order/toggles and AI translation status."""
+    from core import lyrics_providers, lyrics_translate
+    from core.settings import config_manager
+
+    return jsonify({
+        "success": True,
+        **lyrics_providers.provider_catalog(config_manager),
+        "ai": lyrics_translate.ai_public_status(config_manager),
+    })
+
+
+@bp.route("/api/player/lyrics/track/<int:track_id>/translate", methods=["POST"])
+@requires_any("music.access")
+@device_playback
+def lyrics_translate_route(track_id):
+    """Translate and/or romanise a track's lyrics, cached per track + language."""
+    from core import lyrics_enhanced as LE
+    from core import lyrics_local as LL
+    from core import lyrics_translate as LT
+    from core.player.playable import Refused, resolve
+    from core.settings import config_manager
+    from database.music_database import get_database
+
+    try:
+        source = resolve("track", str(track_id))
+    except Refused as e:
+        return jsonify({"success": False, "error": e.code, "message": e.message}), e.status
+
+    body = request.get_json(silent=True) or {}
+    mode = str(body.get("mode") or "translate").strip().lower()
+    target_language = (body.get("target_language") or "").strip() or None
+    force = bool(body.get("force", False))
+    lines = body.get("lines")
+
+    if not isinstance(lines, list) or not lines:
+        local = LL.read_local_rich(source.path if source.mode == "file" else None)
+        if local["synced"]:
+            lines = [entry["text"] for entry in LE.parse_enhanced_lrc(local["synced"])]
+        elif local["plain"]:
+            lines = [ln.strip() for ln in local["plain"].splitlines() if ln.strip()]
+        else:
+            return jsonify({"success": False, "error": "No lyrics available to translate"}), 400
+
+    clean_lines = [str(ln or "") for ln in lines[:500]]
+    with get_database()._get_connection() as conn:
+        res = LT.translate_or_romanise_lyrics(
+            clean_lines,
+            track_id=int(track_id),
+            target_language=target_language,
+            mode=mode,
+            config_manager=config_manager,
+            db_conn=conn,
+            force=force,
+        )
+    status = 200 if res.get("success") else (400 if res.get("configured") is False else 502)
+    return jsonify(res), status
+
+
+@bp.route("/api/player/lyrics/track/<int:track_id>/offset", methods=["POST"])
+@requires_any("music.access")
+def lyrics_offset_route(track_id):
+    """Shift a track's synced/enhanced lyrics timing offset and save to file + .lrc/.elrc."""
+    from core import lyrics_editor
+    from core.player.playable import Refused, resolve
+    from core.profile_context import is_admin_request
+    from core.settings import config_manager
+    from database.music_database import get_database
+
+    if not is_admin_request():
+        return jsonify({"success": False, "error": "Admin access required"}), 403
+    try:
+        resolve("track", str(track_id))
+    except Refused as e:
+        return jsonify({"success": False, "error": e.code, "message": e.message}), e.status
+
+    body = request.get_json(silent=True) or {}
+    try:
+        offset_ms = int(body.get("offset_ms", 0))
+    except (TypeError, ValueError):
+        return jsonify({"success": False, "error": "offset_ms must be an integer"}), 400
+    if abs(offset_ms) > 600_000:
+        return jsonify({"success": False, "error": "offset_ms out of range"}), 400
+
+    with get_database()._get_connection() as conn:
+        res = lyrics_editor.shift_track_lyrics_offset(
+            conn,
+            int(track_id),
+            offset_ms,
+            config_manager=config_manager,
+            fallback_synced=body.get("synced"),
+            fallback_enhanced=body.get("enhanced"),
+        )
+    if res.get("not_found"):
+        return jsonify(res), 404
+    if res.get("locked"):
+        return jsonify(res), 423
+    return jsonify(res), (200 if res.get("success") else 400)
+
+
+@bp.route("/api/player/lyrics/track/<int:track_id>", methods=["PUT"])
+@requires_any("music.access")
+def lyrics_edit_route(track_id):
+    """Save edited synced / enhanced / plain lyrics (with optional offset_ms) to file + sidecars."""
+    from core import lyrics_editor
+    from core.player.playable import Refused, resolve
+    from core.profile_context import is_admin_request
+    from core.settings import config_manager
+    from database.music_database import get_database
+
+    if not is_admin_request():
+        return jsonify({"success": False, "error": "Admin access required"}), 403
+    try:
+        resolve("track", str(track_id))
+    except Refused as e:
+        return jsonify({"success": False, "error": e.code, "message": e.message}), e.status
+
+    body = request.get_json(silent=True) or {}
+    try:
+        offset_ms = int(body.get("offset_ms", 0) or 0)
+    except (TypeError, ValueError):
+        return jsonify({"success": False, "error": "offset_ms must be an integer"}), 400
+
+    with get_database()._get_connection() as conn:
+        res = lyrics_editor.save_track_lyrics(
+            conn,
+            int(track_id),
+            synced=body.get("synced"),
+            enhanced=body.get("enhanced"),
+            plain=body.get("plain"),
+            offset_ms=offset_ms,
+            config_manager=config_manager,
+        )
+    if res.get("not_found"):
+        return jsonify(res), 404
+    if res.get("locked"):
+        return jsonify(res), 423
+    return jsonify(res), (200 if res.get("success") else 400)
 
 
 @bp.route("/api/player/loudness", methods=["GET"])

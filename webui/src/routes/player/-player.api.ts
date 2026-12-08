@@ -1102,14 +1102,57 @@ export const reminderEdits = {
 
 // ── lyrics ─────────────────────────────────────────────────────────────
 
+export type LyricsSourceId =
+  | 'sidecar'
+  | 'embedded'
+  | 'lrclib'
+  | 'paxsenix'
+  | 'lyricsplus'
+  | 'betterlyrics'
+  | 'lrcred'
+  | 'netease'
+  | 'musixmatch'
+  | 'whisper';
+
 export interface Lyrics {
   success: boolean;
   synced: string | null;
+  enhanced?: string | null;
   plain: string | null;
-  /** sidecar: a .lrc beside the file; embedded: the file's tags; lrclib: lrclib.net */
-  source: 'sidecar' | 'embedded' | 'lrclib' | null;
+  sync_type?: 'word' | 'line' | 'plain' | 'none';
+  source: LyricsSourceId | null;
   error?: string;
   retryable?: boolean;
+}
+
+export interface LyricsSourcesResponse {
+  success: boolean;
+  providers: Array<{ id: string; label: string; word_sync: boolean; enabled: boolean }>;
+  order: string[];
+  enabled: Record<string, boolean>;
+  prefer_word_synced: boolean;
+  ai: {
+    enabled: boolean;
+    configured: boolean;
+    model: string;
+    target_language: string;
+  };
+}
+
+export interface LyricsTranslateLine {
+  index: number;
+  translation?: string;
+  romanisation?: string;
+}
+
+export interface LyricsTranslateResponse {
+  success: boolean;
+  lines?: LyricsTranslateLine[];
+  target_language?: string;
+  mode?: string;
+  cached?: boolean;
+  provider?: string;
+  error?: string;
 }
 
 export const lyricsQuery = (trackId: string) =>
@@ -1126,6 +1169,43 @@ export const lyricsQuery = (trackId: string) =>
     // a busy lrclib says so: try again later, not on every render
     retry: (n, e) => n < 1 && !!e,
   });
+
+export const lyricsSourcesQuery = () =>
+  queryOptions({
+    queryKey: ['player', 'lyrics', 'sources'],
+    queryFn: async (): Promise<LyricsSourcesResponse> => {
+      const res = await apiClient.get('player/lyrics/sources', {
+        throwHttpErrors: false,
+        timeout: 15_000,
+      });
+      return (await res.json()) as LyricsSourcesResponse;
+    },
+    staleTime: 60_000,
+  });
+
+export async function translateTrackLyrics(
+  trackId: string,
+  payload: { lines: string[]; mode: 'translate' | 'romanise' | 'both'; target_language?: string },
+): Promise<LyricsTranslateResponse> {
+  const res = await apiClient.post(`player/lyrics/track/${trackId}/translate`, {
+    json: payload,
+    throwHttpErrors: false,
+    timeout: 60_000,
+  });
+  return (await res.json()) as LyricsTranslateResponse;
+}
+
+export async function saveTrackLyricsOffset(
+  trackId: string,
+  payload: { offset_ms: number; synced?: string | null; enhanced?: string | null },
+): Promise<Lyrics & { offset_ms?: number }> {
+  const res = await apiClient.post(`player/lyrics/track/${trackId}/offset`, {
+    json: payload,
+    throwHttpErrors: false,
+    timeout: 20_000,
+  });
+  return (await res.json()) as Lyrics & { offset_ms?: number };
+}
 
 // ── video ──────────────────────────────────────────────────────────────
 

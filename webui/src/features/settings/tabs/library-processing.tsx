@@ -25,9 +25,11 @@ import {
   NumberField,
   OrderList,
   Row,
+  SecretField,
   SectionLabel,
   Select,
   Switch,
+  TextField,
 } from '../ui';
 import s from '../ui/settings.module.css';
 import { GenresCard } from './downloads/filtering-view';
@@ -179,6 +181,129 @@ function ArtSources({ store }: { store: SettingsStore }) {
     </div>
   );
 }
+
+// ── lyrics sources (Wave 1) ──
+
+export const LYRICS_SOURCES = [
+  { id: 'lrclib', name: 'LRCLIB', wordSync: false },
+  { id: 'paxsenix', name: 'Paxsenix (Apple Music / QQ)', wordSync: true },
+  { id: 'lyricsplus', name: 'LyricsPlus', wordSync: true },
+  { id: 'betterlyrics', name: 'BetterLyrics', wordSync: true },
+  { id: 'lrcred', name: 'lrc.red', wordSync: true },
+  { id: 'netease', name: 'NetEase Cloud Music', wordSync: true },
+  { id: 'musixmatch', name: 'Musixmatch', wordSync: false },
+] as const;
+
+const DEFAULT_LYRICS_ENABLED: Record<string, boolean> = {
+  lrclib: true,
+  paxsenix: false,
+  lyricsplus: false,
+  betterlyrics: false,
+  lrcred: false,
+  netease: false,
+  musixmatch: false,
+};
+
+const lyricsSourceName = (id: string) => LYRICS_SOURCES.find((src) => src.id === id)?.name ?? id;
+
+export function normalizeLyricsSources(saved: unknown): {
+  order: string[];
+  enabled: Record<string, boolean>;
+  prefer_word_synced: boolean;
+} {
+  const valid = new Set<string>(LYRICS_SOURCES.map((src) => src.id));
+  const raw = (saved && typeof saved === 'object' ? saved : {}) as {
+    order?: unknown;
+    enabled?: Record<string, unknown>;
+    prefer_word_synced?: unknown;
+  };
+  const order: string[] = [];
+  for (const id of Array.isArray(raw.order) ? raw.order : []) {
+    if (typeof id === 'string' && valid.has(id) && !order.includes(id)) order.push(id);
+  }
+  for (const src of LYRICS_SOURCES) {
+    if (!order.includes(src.id)) order.push(src.id);
+  }
+  const enabled: Record<string, boolean> = { ...DEFAULT_LYRICS_ENABLED };
+  if (raw.enabled && typeof raw.enabled === 'object') {
+    for (const src of LYRICS_SOURCES) {
+      if (src.id in raw.enabled) enabled[src.id] = raw.enabled[src.id] === true;
+    }
+  }
+  return {
+    order,
+    enabled,
+    prefer_word_synced: raw.prefer_word_synced !== false,
+  };
+}
+
+function LyricsSources({ store }: { store: SettingsStore }) {
+  const settings = useSettings(store);
+  const meta = (settings.metadata_enhancement || {}) as Section_;
+  const current = normalizeLyricsSources(meta.lyrics_sources);
+
+  const commit = (next: {
+    order: string[];
+    enabled: Record<string, boolean>;
+    prefer_word_synced: boolean;
+  }) => {
+    store.set('metadata_enhancement', 'lyrics_sources', next);
+  };
+
+  return (
+    <div id="lyrics-source-list">
+      <OrderList
+        label="Lyrics sources, first tried first"
+        items={current.order.map((id) => ({
+          id,
+          name: lyricsSourceName(id),
+          mark: <Mark icon="link" size="sm" />,
+          keepAction: true,
+          action: (
+            <Switch
+              aria-label={`Use ${lyricsSourceName(id)} for lyrics`}
+              data-lyrics-toggle={id}
+              checked={current.enabled[id] === true}
+              onChange={(event) =>
+                commit({
+                  ...current,
+                  enabled: { ...current.enabled, [id]: event.target.checked },
+                })
+              }
+            />
+          ),
+        }))}
+        role={(id, _index, order) => {
+          if (current.enabled[id] !== true) return 'Off: not asked';
+          const place = order.filter((x) => current.enabled[x] === true).indexOf(id);
+          return place === 0
+            ? 'Asked first'
+            : `Asked ${place + 1}${['nd', 'rd'][place - 1] ?? 'th'}`;
+        }}
+        dropText={(_id, index) => `Drop here: place ${index + 1}`}
+        afterText={(order) => {
+          const first = order.find((id) => current.enabled[id] === true);
+          return first ? `${lyricsSourceName(first)} is asked first.` : 'None is switched on.';
+        }}
+        onChange={(order) => commit({ ...current, order })}
+        minItems={current.order.length}
+        keepText="Switch it off instead"
+      />
+    </div>
+  );
+}
+
+const AI_TARGET_LANGUAGES: Array<{ value: string; label: string }> = [
+  { value: 'en', label: 'English' },
+  { value: 'es', label: 'Spanish' },
+  { value: 'fr', label: 'French' },
+  { value: 'de', label: 'German' },
+  { value: 'pt', label: 'Portuguese' },
+  { value: 'it', label: 'Italian' },
+  { value: 'ja', label: 'Japanese' },
+  { value: 'ko', label: 'Korean' },
+  { value: 'zh', label: 'Chinese' },
+];
 
 // ── tag embedding ──
 
@@ -515,6 +640,17 @@ export function MusicTags({ store }: { store: SettingsStore }) {
   const meta = (settings.metadata_enhancement || {}) as Section_;
   const post = (settings.post_processing || {}) as Section_;
   const loudness = (settings.loudness || {}) as Section_;
+  const lyricsAi = (settings.lyrics_ai || {}) as Section_;
+  const lyricsAiEnabled = loads ? lyricsAi.enabled === true : false;
+  const lyricsSrcCfg = normalizeLyricsSources(meta.lyrics_sources);
+  const aiBaseUrl = useLoadedDraft(
+    store,
+    text(lyricsAi.base_url || 'http://localhost:11434/v1'),
+    (val) => store.set('lyrics_ai', 'base_url', val.trim()),
+  );
+  const aiModel = useLoadedDraft(store, text(lyricsAi.model || 'llama3.2'), (val) =>
+    store.set('lyrics_ai', 'model', val.trim()),
+  );
   const [whisperStatus, setWhisperStatus] = useState<{
     available: boolean;
     active_model?: string | null;
@@ -644,7 +780,7 @@ export function MusicTags({ store }: { store: SettingsStore }) {
           <Row
             label="Save lyrics the player finds beside library songs"
             htmlFor="lrclib-cache-player"
-            help="When the player finds lyrics on LRClib for a library song, it saves them next to the file as .lrc or .txt. An existing lyrics file is never overwritten."
+            help="When the player finds lyrics online for a library song, it saves them next to the file as .lrc (and .elrc for word-by-word) or .txt. Existing files are never overwritten."
           >
             <Switch
               id="lrclib-cache-player"
@@ -652,6 +788,101 @@ export function MusicTags({ store }: { store: SettingsStore }) {
               onChange={(event) => setMeta('lrclib_cache_player')(event.target.checked)}
             />
           </Row>
+          <Row
+            stack
+            label="Online lyrics sources"
+            help="Local .elrc/.lrc files and embedded tags always come first. Only LRCLIB is on by default; extra word-sync services are opt-in. Each enabled source receives song title, artist, album, duration, and ISRC when a song has no local lyrics. Whisper stays the last resort."
+          >
+            <LyricsSources store={store} />
+          </Row>
+          <Row
+            label="Prefer word-by-word synced lyrics"
+            htmlFor="lyrics-prefer-word-sync"
+            help="When an earlier source only has line-synced lyrics, also check word-sync providers for karaoke highlighting."
+          >
+            <Switch
+              id="lyrics-prefer-word-sync"
+              checked={lyricsSrcCfg.prefer_word_synced}
+              onChange={(event) =>
+                setMeta('lyrics_sources')({
+                  ...lyricsSrcCfg,
+                  prefer_word_synced: event.target.checked,
+                })
+              }
+            />
+          </Row>
+          <Row
+            label="AI lyrics translation"
+            htmlFor="lyrics-ai-enabled"
+            help="Translate lyrics on demand using any OpenAI-compatible endpoint (including local Ollama) and cache the result per track and language."
+          >
+            <Switch
+              id="lyrics-ai-enabled"
+              checked={lyricsAiEnabled}
+              onChange={(event) => store.set('lyrics_ai', 'enabled', event.target.checked)}
+            />
+          </Row>
+          {lyricsAiEnabled && (
+            <>
+              <Row
+                field
+                label="OpenAI-compatible endpoint URL"
+                htmlFor="lyrics-ai-base-url"
+                help="Defaults to local Ollama (http://localhost:11434/v1). Also works with OpenAI, OpenRouter, or LM Studio."
+              >
+                <TextField
+                  id="lyrics-ai-base-url"
+                  wide
+                  mono
+                  value={aiBaseUrl.value}
+                  placeholder="http://localhost:11434/v1"
+                  onChange={(event) => aiBaseUrl.onChange(event.target.value)}
+                />
+              </Row>
+              <Row
+                field
+                label="API key (optional for local Ollama)"
+                htmlFor="lyrics-ai-api-key"
+                help="Stored encrypted. Leave blank when using a local Ollama server."
+              >
+                <SecretField
+                  id="lyrics-ai-api-key"
+                  value={text(lyricsAi.api_key)}
+                  placeholder="sk-..."
+                  onChange={(val) => store.set('lyrics_ai', 'api_key', val)}
+                />
+              </Row>
+              <Row
+                field
+                label="Model name"
+                htmlFor="lyrics-ai-model"
+                help="Model sent to /chat/completions (for example llama3.2, qwen2.5, or gpt-4o-mini)."
+              >
+                <TextField
+                  id="lyrics-ai-model"
+                  mono
+                  value={aiModel.value}
+                  placeholder="llama3.2"
+                  onChange={(event) => aiModel.onChange(event.target.value)}
+                />
+              </Row>
+              <Row
+                field
+                label="Target language"
+                htmlFor="lyrics-ai-language"
+                help="Language used when you click Translate in the player."
+              >
+                <Select
+                  id="lyrics-ai-language"
+                  value={text(lyricsAi.target_language || 'en')}
+                  options={AI_TARGET_LANGUAGES}
+                  onChange={(event) =>
+                    store.set('lyrics_ai', 'target_language', event.target.value)
+                  }
+                />
+              </Row>
+            </>
+          )}
           <Row
             label="Generate synced lyrics locally with Whisper"
             htmlFor="whisper-lyrics-enabled"

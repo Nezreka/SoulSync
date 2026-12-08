@@ -145,6 +145,8 @@ class ConfigManager:
         'giveback.musicbrainz_auth',
         'giveback.musicbrainz_pending',
         'giveback.musicbrainz_client_secret',
+        # AI lyrics translation (OpenAI-compatible / Ollama)
+        'lyrics_ai.api_key',
     })
 
     def _get_fernet(self) -> Fernet:
@@ -1004,6 +1006,29 @@ class ConfigManager:
                 # the player saves an LRClib hit beside a library song as a
                 # .lrc / .txt (core.lyrics_local), never over an existing one
                 "lrclib_cache_player": True,
+                # Multi-source lyrics resolver priority, per-source toggles,
+                # and word-by-word preference (core.lyrics_providers)
+                "lyrics_sources": {
+                    "order": [
+                        "lrclib",
+                        "paxsenix",
+                        "lyricsplus",
+                        "betterlyrics",
+                        "lrcred",
+                        "netease",
+                        "musixmatch",
+                    ],
+                    "enabled": {
+                        "lrclib": True,
+                        "paxsenix": False,
+                        "lyricsplus": False,
+                        "betterlyrics": False,
+                        "lrcred": False,
+                        "netease": False,
+                        "musixmatch": False,
+                    },
+                    "prefer_word_synced": True,
+                },
                 # Opt-in local Whisper fallback when LRClib has no lyrics (#2427)
                 "whisper_lyrics_enabled": False,
                 "whisper_lyrics_model": "",
@@ -1048,6 +1073,13 @@ class ConfigManager:
                     # tagging the way they always have
                     "write_multi_artist": True,
                 },
+            },
+            "lyrics_ai": {
+                "enabled": False,
+                "base_url": "http://localhost:11434/v1",
+                "api_key": "",
+                "model": "llama3.2",
+                "target_language": "en",
             },
             "musicbrainz": {
                 "base_url": "https://musicbrainz.org/ws/2",
