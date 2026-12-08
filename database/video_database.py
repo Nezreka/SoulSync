@@ -6649,6 +6649,10 @@ class VideoDatabase:
                      "WHERE s.server_source=? AND s.server_id=?)")
             stale = [sid for sid in stale if not (
                 str(sid).startswith("ss:") and self._owned_files_there(conn, owner, (server_source, sid)))]
+            # titles an admin chose to keep stay, whatever this scan's size or
+            # trust, until the server lists them again (release_held) (#2488)
+            kept_ids = set(self._kept(conn).get("%s:%s" % (table, server_source)) or ())
+            stale = [sid for sid in stale if str(sid) not in kept_ids]
             out.update(existing=len(existing), stale=len(stale))
             big = (len(stale) > len(existing) * self.PRUNE_HOLD_SHARE
                    and len(existing) > self.PRUNE_HOLD_MIN_ROWS)
@@ -6672,9 +6676,11 @@ class VideoDatabase:
             self._hold_prune(conn, table, server_source, [], len(existing), None)
             conn.commit()
             out["removed"] = len(stale)
-            return out
         finally:
             conn.close()
+        if out["removed"]:
+            self._sweep_overlay_assets()
+        return out
 
     def _held(self, conn) -> dict:
         row = conn.execute("SELECT value FROM video_settings WHERE key=?", (self._HELD_KEY,)).fetchone()
@@ -6769,9 +6775,11 @@ class VideoDatabase:
             conn.commit()
             logger.info("Video library: an admin confirmed removing %d %s no longer on %s",
                         removed, table, server_source)
-            return removed
         finally:
             conn.close()
+        if removed:
+            self._sweep_overlay_assets()
+        return removed
 
     def dismiss_held_prune(self, table: str, server_source: str) -> None:
         """Keep the titles a scan held back for good: later scans keep them
@@ -6821,16 +6829,24 @@ class VideoDatabase:
     @staticmethod
     def _sweep_overlay_ledger(conn) -> None:
         """the overlay ledger keeps no foreign key: rows for titles, seasons or
-        episodes that are gone are dropped with them (#2488), and so are their
-        stored base and backup posters, which a new title reusing the id would
-        otherwise pick up"""
+        episodes that are gone are dropped with them (#2488)"""
         for kind, table in (("movie", "movies"), ("show", "shows"),
                             ("season", "seasons"), ("episode", "episodes")):
             conn.execute(f"DELETE FROM overlay_apply WHERE kind=? AND item_id NOT IN (SELECT id FROM {table})",
                          (kind,))
+
+    def _sweep_overlay_assets(self) -> None:
+        """the stored base and backup posters of titles that are gone, which a
+        new title reusing the id would otherwise pick up. after the removal is
+        committed, on a connection of its own: a failed commit never costs a
+        poster, and the folder listing never runs under the write lock"""
         try:
             from core.video.overlays.assets import sweep_orphan_assets
-            sweep_orphan_assets(conn)
+            conn = self._get_connection()
+            try:
+                sweep_orphan_assets(conn)
+            finally:
+                conn.close()
         except Exception:   # noqa: BLE001 - the rows went; the files go on the next sweep
             logger.debug("overlay asset sweep failed", exc_info=True)
 
@@ -8807,7 +8823,9 @@ class VideoDatabase:
         conn = self._get_connection()
         try:
             if scope == "season":
-                where = ["seasons.server_id IS NOT NULL", "seasons.server_id <> ''"]
+                # not on a server yet (an ss: id): nowhere to push a poster
+                where = ["seasons.server_id IS NOT NULL", "seasons.server_id <> ''",
+                         "seasons.server_id NOT LIKE 'ss:%'", "COALESCE(shows.server_id,'') NOT LIKE 'ss:%'"]
                 params = []
                 if server_source:
                     where.append("shows.server_source = ?")
@@ -8825,7 +8843,8 @@ class VideoDatabase:
                     params).fetchall()
                 return [dict(r) for r in rows]
             if scope == "episode":
-                where = ["episodes.server_id IS NOT NULL", "episodes.server_id <> ''"]
+                where = ["episodes.server_id IS NOT NULL", "episodes.server_id <> ''",
+                         "episodes.server_id NOT LIKE 'ss:%'", "COALESCE(shows.server_id,'') NOT LIKE 'ss:%'"]
                 params = []
                 if server_source:
                     where.append("episodes.server_source = ?")
@@ -8845,7 +8864,10 @@ class VideoDatabase:
             table = {"movie": "movies", "show": "shows"}.get(scope)
             if not table:
                 return []
-            where = [f"{table}.server_id IS NOT NULL", f"{table}.server_id <> ''"]
+            # a title soulsync placed that no server has scanned yet (ss:, every
+            # title of a disk-only library) has nowhere to push a poster
+            where = [f"{table}.server_id IS NOT NULL", f"{table}.server_id <> ''",
+                     f"{table}.server_id NOT LIKE 'ss:%'"]
             params = []
             if server_source:
                 where.append(f"{table}.server_source = ?")

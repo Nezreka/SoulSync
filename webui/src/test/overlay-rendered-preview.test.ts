@@ -35,6 +35,8 @@ function load(): Api {
     "rt: { fmt: function (v) { return v == null ? null : v + '%'; } },",
     "imdb: { fmt: function (v) { return v == null ? null : 'IMDb ' + v; } },",
     '};',
+    "var RATING_LOGO_PROVIDERS = ['rt', 'rt_critic', 'rt_audience', 'imdb', 'tmdb', 'metacritic', 'trakt', 'tvmaze', 'anilist'];",
+    "function ratingProviderInfo() { return { defFmt: 'decimal', scale: 10 }; }",
     'var overlay = null;',
     'var ed = { sample: {}, layers: [] };',
     "var RENDERED_KEY = 'voe:rendered-preview';",
@@ -42,6 +44,7 @@ function load(): Api {
       'templateNamesAiring',
       'whenPasses',
       'markConditional',
+      'formatRatingBadgeScore',
       'ratingBadgeProvider',
       'ratingBadgeRaw',
       'layerEmpty',
@@ -118,6 +121,16 @@ describe('rendered preview mirrors the compositor for rating and logo badges', (
     api.setSample({ imdb: null, tmdb: 7.1 });
     expect(off({ type: 'rating_badge', field: 'tmdb' })).toBe(false);
     expect(off({ type: 'rating_badge' })).toBe(true);
+  });
+
+  it('hides a rating badge whose score the compositor would not draw, or with no logo', () => {
+    for (const imdb of [0, -1, 'N/A']) {
+      api.setSample({ imdb });
+      expect(off({ type: 'rating_badge', provider: 'imdb' })).toBe(true);
+    }
+    api.setSample({ imdb: 7.9, letterboxd: 4.1 });
+    expect(off({ type: 'rating_badge', provider: 'imdb' })).toBe(false);
+    expect(off({ type: 'rating_badge', provider: 'letterboxd' })).toBe(true);
   });
 
   it('hides stars with no rating and a logo badge with no value', () => {

@@ -2204,6 +2204,8 @@
     // a rating badge's provider and value, as the compositor reads them
     // (_rating_badge_tile): its provider, else its field, else imdb, and a
     // rotten tomatoes score under either of its two names
+    // the providers core/video/overlays/logos.rating_logo_ref has a logo for
+    var RATING_LOGO_PROVIDERS = ['rt', 'rt_critic', 'rt_audience', 'imdb', 'tmdb', 'metacritic', 'trakt', 'tvmaze', 'anilist'];
     function ratingBadgeProvider(l) { return String(l.provider || l.field || 'imdb').trim().toLowerCase(); }
     function ratingBadgeRaw(l, sample) {
         var s = sample || {}, prov = ratingBadgeProvider(l), raw = s[prov];
@@ -2221,7 +2223,13 @@
         function none(field) { var f = FIELDS[field]; return !f || f.fmt(sample[field]) == null; }
         if (l.type === 'row') return !(l.fields || []).some(function (k) { return !none(k); });
         if (l.type === 'image' && l.logo) return !sample.logo_url;
-        if (l.type === 'rating_badge') return blank(ratingBadgeRaw(l, sample));
+        if (l.type === 'rating_badge') {
+            // as _rating_badge_tile: no score worth showing (missing, 0, below 0,
+            // not a number), or a provider with no logo, draws nothing
+            var rbp = ratingBadgeProvider(l);
+            if (formatRatingBadgeScore(rbp, ratingBadgeRaw(l, sample), l.format || 'auto') == null) return true;
+            return RATING_LOGO_PROVIDERS.indexOf(rbp) < 0;
+        }
         if (l.type === 'rating') {
             var rv = sample[l.field || 'imdb'];
             return blank(rv) || isNaN(parseFloat(rv));

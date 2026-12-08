@@ -175,3 +175,51 @@ def test_keep_them_lasts(db):
         assert "m3" not in set(db._kept(conn).get("movies:plex") or ())
     finally:
         conn.close()
+
+
+def _keep_246(db):
+    _seed(db)
+    VideoLibraryScanner(db).scan_sync(lambda: Source(_movies(3), None), mode="deep")
+    db.dismiss_held_prune("movies", "plex")
+
+
+def test_kept_titles_survive_a_trusted_scan(db):
+    _keep_246(db)
+    st = VideoLibraryScanner(db).scan_sync(lambda: Source(_movies(3), 3), mode="deep")
+    assert _count(db) == 249 and st["removed"] == 0
+
+
+def test_kept_titles_survive_once_the_library_grows(db):
+    """246 kept of 249; the server's library grows past 492, so the same
+    titles are no longer more than half: they must still stay"""
+    _keep_246(db)
+    grown = _movies(3) + _movies(300, start=1000)
+    st = VideoLibraryScanner(db).scan_sync(lambda: Source(grown, None), mode="deep")
+    assert st["removed"] == 0 and _count(db) == 549
+
+
+def test_kept_titles_dont_count_toward_a_big_removal(db):
+    """kept titles plus two really gone: the two go, nothing is held"""
+    _keep_246(db)
+    st = VideoLibraryScanner(db).scan_sync(lambda: Source(_movies(1), None), mode="deep")
+    assert st["removed"] == 2 and db.held_prunes() == []
+
+
+def test_the_asset_sweep_runs_after_the_removal_is_committed(db, monkeypatch):
+    import sqlite3
+
+    seen = {}
+
+    def sweep(conn, store=None):
+        outside = sqlite3.connect(str(db.database_path))
+        try:
+            rows = outside.execute("SELECT COUNT(*) FROM movies").fetchone()[0]
+        finally:
+            outside.close()
+        seen.setdefault("rows", rows)            # the first sweep is the one that counts
+        seen.setdefault("in_tx", conn.in_transaction)
+        return 0
+    monkeypatch.setattr("core.video.overlays.assets.sweep_orphan_assets", sweep)
+    _seed(db, 10)
+    VideoLibraryScanner(db).scan_sync(lambda: Source(_movies(4), None), mode="deep")
+    assert seen == {"rows": 4, "in_tx": False}

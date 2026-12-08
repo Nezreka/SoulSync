@@ -355,3 +355,21 @@ def test_a_row_says_when_its_poster_carries_an_overlay(db):
     assert alien["overlay_at"]   # versions the poster's address
     assert overlay_of("movies", "The Matrix") is False
     assert overlay_of("shows", "Severance") is True
+
+
+
+def test_a_title_no_server_has_yet_is_never_an_overlay_target(db):
+    """a disk-only library's titles (and a placed title not scanned in yet)
+    carry an ss: id: nowhere to push a poster, so an overlay run that took
+    them would fail on them every night"""
+    database, ids = db
+    conn = database._get_connection()
+    conn.execute("UPDATE movies SET server_id='ss:movie:1' WHERE title='Alien'")
+    conn.execute("UPDATE shows SET server_id='ss:show:1' WHERE id=?", (ids["Severance"],))
+    conn.commit()
+    conn.close()
+    movies = {r["title"] for r in database.overlay_scope_items("movie")}
+    assert "Alien" not in movies and "The Matrix" in movies
+    assert database.overlay_scope_items("show") == []
+    assert database.overlay_scope_items("season") == []
+    assert database.overlay_scope_items("episode") == []
