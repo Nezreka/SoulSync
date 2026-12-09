@@ -21,6 +21,7 @@ import { LogsTab } from '../logs-tab';
 import { ServerActivitySettingsCard } from '../server-activity-settings';
 import { SecurityView } from '../system-security';
 import { ApiView, DeveloperView, GeneralView, MaintenanceView, useLogLevel } from '../system-tab';
+import { BackgroundWorkCard } from './background-work-card';
 import { BackupsView } from './backups-view';
 import { TasksView } from './tasks-view';
 
@@ -52,6 +53,7 @@ export function SystemPage({ store, opened }: SettingsTabProps) {
         <BackupsView shown={here && view === 'backups'} opened={opened} />
       </ViewPanel>
       <ViewPanel tab={TAB} view="tasks" open={view === 'tasks'}>
+        <BackgroundWorkCard shown={here && view === 'tasks'} />
         <TasksView shown={here && view === 'tasks'} />
       </ViewPanel>
       <ViewPanel tab={TAB} view="activity" open={view === 'activity'}>
