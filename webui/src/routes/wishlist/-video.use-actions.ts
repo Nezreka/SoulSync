@@ -266,6 +266,8 @@ export function useVideoWishlistActions(media: VideoMedia) {
   };
 
   return {
+    /** #2517: everyone's wishlist is a look; changes are made on your own. */
+    readOnly: false as boolean,
     isBusy,
     searchNow,
     retry,

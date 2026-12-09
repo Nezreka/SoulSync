@@ -82,7 +82,7 @@ export function WishlistPage() {
   const search = Route.useSearch();
   // the video tabs ask for the video wishlist's permission, not the music one
   useReactPageShell('wishlist', isVideoMedia(search.media) ? `?media=${search.media}` : undefined);
-  const { profileId } = useProfile();
+  const { profileId, isAdmin } = useProfile();
   const navigate = useNavigate({ from: Route.fullPath });
 
   if (isVideoMedia(search.media)) {
@@ -91,6 +91,7 @@ export function WishlistPage() {
         <div className="pgf-page">
           <VideoWishlist
             profileId={profileId}
+            canSeeEveryone={Boolean(isAdmin)}
             media={search.media}
             query={search.q}
             failing={search.failing}
