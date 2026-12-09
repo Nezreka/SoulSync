@@ -888,6 +888,7 @@ export function MonitorToggle({
   discNumber,
   title,
   prominent = false,
+  owned = false,
 }: {
   entity: 'artists' | 'albums' | 'tracks';
   id: number | null;
@@ -897,6 +898,8 @@ export function MonitorToggle({
   discNumber?: number;
   title?: string;
   prominent?: boolean;
+  /** #2551: the track has its file. kept, not waiting on the Wishlist */
+  owned?: boolean;
 }) {
   const mutation = useMonitorMutation();
   const canWish = useLibraryV2CanWish();
@@ -906,13 +909,21 @@ export function MonitorToggle({
   const canWrite = entity === 'artists' ? canWatch : canWish;
   if (entity === 'artists' && !canWatch) return null;
   const nextMonitored = !monitored;
+  // #2551: a song you have isn't waiting on the Wishlist. the heart says it's
+  // kept (got again if the file goes, upgraded if its profile wants better)
+  const kept = entity === 'tracks' && owned && monitored;
   return (
     <span className={styles.monitorControl} onClick={(e) => e.stopPropagation()}>
       <button
         type="button"
-        className={`${styles.monitorBtn} ${monitored ? styles.monitorOn : ''} ${prominent ? styles.monitorProminent : ''}`}
+        className={`${styles.monitorBtn} ${monitored ? styles.monitorOn : ''} ${kept ? styles.monitorKept : ''} ${prominent ? styles.monitorProminent : ''}`}
+        data-kept={kept ? '' : undefined}
         aria-pressed={monitored}
-        aria-label={listToggleLabel(entity, monitored, mutation.isPending)}
+        aria-label={
+          kept && !mutation.isPending
+            ? 'Stop keeping this song'
+            : listToggleLabel(entity, monitored, mutation.isPending)
+        }
         title={
           mutation.isError
             ? `Could not update your ${entity === 'artists' ? 'Watchlist' : 'Wishlist'}. Click to try again`
@@ -920,11 +931,13 @@ export function MonitorToggle({
               ? 'On your Watchlist. Click to remove this artist (files and wishlisted tracks stay as they are)'
               : entity === 'artists'
                 ? 'Add this artist to your Watchlist'
-                : // the wishlist also drives quality upgrades, so an owned file on it
-                  // keeps getting upgraded to its quality profile
-                  monitored
-                  ? 'On your Wishlist. SoulSync keeps upgrading it to its quality profile. Click to remove it'
-                  : 'Add to your Wishlist. SoulSync gets it and keeps upgrading it to its quality profile'
+                : kept
+                  ? "Kept. You have this song, so it isn't on your Wishlist. SoulSync gets it again if the file goes missing, and upgrades it only if its quality profile allows upgrades. Click to stop keeping it"
+                  : monitored && entity === 'albums'
+                    ? 'On your Wishlist. SoulSync gets the songs it is missing. Click to remove it'
+                    : monitored
+                      ? 'On your Wishlist. Click to remove it'
+                      : 'Add to your Wishlist. SoulSync gets it, then keeps it'
         }
         data-requires-write=""
         disabled={mutation.isPending || !canWrite}
@@ -4406,6 +4419,7 @@ export function ManageTracksDuplicatesTab({ artistId }: { artistId: number }) {
                       entity="tracks"
                       id={p.single.track_id}
                       monitored={p.single.monitored}
+                      owned={Boolean(p.single.file)}
                     />
                   </td>
                   <td className={styles.qualityText}>
@@ -4418,6 +4432,7 @@ export function ManageTracksDuplicatesTab({ artistId }: { artistId: number }) {
                       entity="tracks"
                       id={p.album.track_id}
                       monitored={p.album.monitored}
+                      owned={Boolean(p.album.file)}
                     />
                   </td>
                   <td className={styles.trackActions}>
@@ -13919,6 +13934,7 @@ function TrackRow(props: TrackRowProps) {
             entity="tracks"
             id={track.id}
             monitored={track.monitored}
+            owned={!missing}
             albumId={entityBase.albumId}
             trackNumber={track.track_number ?? undefined}
             discNumber={track.disc_number ?? undefined}

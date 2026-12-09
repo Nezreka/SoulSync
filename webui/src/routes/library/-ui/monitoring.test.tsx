@@ -65,6 +65,24 @@ describe('library v2 monitoring mutations', () => {
     );
   });
 
+  // #2551: a song you have isn't on the Wishlist, the heart says it's kept
+  it('an owned wishlisted song reads as kept, not on the Wishlist', () => {
+    renderWithQueryClient(<MonitorToggle entity="tracks" id={42} monitored owned />);
+    const toggle = screen.getByRole('button', { name: 'Stop keeping this song' });
+    expect(toggle).toHaveAttribute('data-kept');
+    expect(toggle.getAttribute('title')).toMatch(
+      /^Kept\. You have this song, so it isn't on your Wishlist/,
+    );
+    expect(toggle.getAttribute('title')).not.toMatch(/keeps upgrading/);
+  });
+
+  it('a wanted song without its file is still on the Wishlist', () => {
+    renderWithQueryClient(<MonitorToggle entity="tracks" id={42} monitored owned={false} />);
+    const toggle = screen.getByRole('button', { name: 'Remove from Wishlist' });
+    expect(toggle).not.toHaveAttribute('data-kept');
+    expect(toggle).toHaveAttribute('title', 'On your Wishlist. Click to remove it');
+  });
+
   it('shows a monitor-toggle failure and lets the same action retry', async () => {
     let attempts = 0;
     server.use(

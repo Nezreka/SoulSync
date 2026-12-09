@@ -358,6 +358,11 @@
   color: var(--accent-ink);
 }
 
+/* #2551: kept, you have it. on, but quieter than a song still wanted */
+.monitorKept {
+  color: var(--fg-a50);
+}
+
 .monitorOn svg:not([data-list-icon]) {
   fill: currentColor;
   stroke: none;
