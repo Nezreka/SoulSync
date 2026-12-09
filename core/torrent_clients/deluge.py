@@ -21,6 +21,9 @@ import requests as http_requests
 from core.settings import config_manager
 from core.async_utils import run_control
 from core.torrent_clients.base import TorrentStatus, normalize_client_url, tracker_host
+from core.torrent_clients.status_board import (
+    SharedClient, board_of, chunks, drop_session, ensure_login, forget_torrent,
+    shared_client)
 from utils.logging_config import get_logger
 
 logger = get_logger("torrent.deluge")
@@ -88,8 +91,16 @@ class DelugeAdapter:
             config_manager.get('torrent_client.category', 'soulsync') or 'soulsync'
         ).strip() or 'soulsync'
         self._save_path = config_manager.get('torrent_client.save_path', '') or ''
+        # every adapter for this client shares one batched status read (#2527)
+        self._shared = shared_client('deluge', self._url, '', self._password)
         with self._session_lock:
             self._session = None
+
+    def _auth(self):
+        """where the session lives: the client's shared one (#2527), or this
+        adapter's own when it was built without __init__ (tests)"""
+        shared = getattr(self, '_shared', None)
+        return shared if isinstance(shared, SharedClient) else self
 
     def reload_settings(self) -> None:
         self._load_config()
@@ -106,7 +117,8 @@ class DelugeAdapter:
         return await run_control(self._check_connection_sync)
 
     def _check_connection_sync(self) -> bool:
-        sess = self._ensure_session_sync()
+        # the user asked: try now, even if a login just failed
+        sess = self._ensure_session_sync(retry_failed=True)
         if sess is None:
             return False
         # web.connected() returns True iff the WebUI's daemon link is up.
@@ -118,33 +130,57 @@ class DelugeAdapter:
         # Fall back to a generic auth probe.
         return self._rpc_sync('auth.check_session', []) is not None
 
-    def _ensure_session_sync(self) -> Optional[http_requests.Session]:
-        with self._session_lock:
-            if self._session is not None:
-                return self._session
-            sess = http_requests.Session()
-            self._session = sess
-        # Log in. auth.login takes the password as a single positional arg.
-        result = self._rpc_sync('auth.login', [self._password])
+    def _ensure_session_sync(self, *, retry_failed: bool = False) -> Optional[http_requests.Session]:
+        """the client's logged in session. the session is shared process wide
+        (#2527), so it is only handed out once auth.login said yes: a bare
+        one published early answered "Not authenticated" to every call
+        everywhere. one login at a time, a failed one remembered briefly"""
+        return ensure_login(self._auth(), self._login_sync,
+                            wait=self.DEFAULT_TIMEOUT + 5, retry_failed=retry_failed)
+
+    def _login_sync(self) -> Optional[http_requests.Session]:
+        sess = http_requests.Session()
+        # auth.login takes the password as a single positional arg.
+        result, _err = self._post_sync(sess, 'auth.login', [self._password])
         if result is not True:
             logger.error("Deluge auth.login returned %r", result)
-            with self._session_lock:
-                self._session = None
             return None
-        with self._session_lock:
-            return self._session
+        return sess
+
+    @staticmethod
+    def _is_auth_error(err: Any) -> bool:
+        # deluge's web api answers code 1 "Not authenticated" once the
+        # session cookie has expired (2 is unknown method, 3 anything else)
+        if isinstance(err, dict):
+            if err.get('code') == 1:
+                return True
+            err = err.get('message')
+        return 'not authenticated' in str(err or '').lower()
 
     def _rpc_sync(self, method: str, params: list) -> Any:
         if not self._url:
             return None
-        with self._session_lock:
-            sess = self._session
+        sess = self._ensure_session_sync()
         if sess is None:
-            # Bootstrap a session container; auth.login will populate it.
-            with self._session_lock:
-                if self._session is None:
-                    self._session = http_requests.Session()
-                sess = self._session
+            return None
+        result, err = self._post_sync(sess, method, params)
+        if err is not None and self._is_auth_error(err):
+            # the session expired: drop it only if it is still the one in use
+            # (another caller may have logged in already), log in once, retry once
+            drop_session(self._auth(), sess)
+            sess = self._ensure_session_sync()
+            if sess is None:
+                return None
+            result, err = self._post_sync(sess, method, params)
+        if err is not None:
+            # Code 1 = not authenticated, 2 = unknown method, 3 = other.
+            logger.warning("Deluge %s error: %r", method, err)
+            return None
+        return result
+
+    def _post_sync(self, sess: http_requests.Session, method: str, params: list):
+        """one JSON-RPC call on ``sess``: (result, error). a call that never
+        got an answer is (None, None) and logged here"""
         payload = {
             'id': next(self._id_counter),
             'method': method,
@@ -158,18 +194,12 @@ class DelugeAdapter:
             )
             if not resp.ok:
                 logger.warning("Deluge %s returned HTTP %s", method, resp.status_code)
-                return None
+                return None, None
             data = resp.json()
-            err = data.get('error')
-            if err:
-                # Code 1 = unknown method, 2 = bad params, etc.
-                # Code 'No Auth' surfaces as a string in some versions.
-                logger.warning("Deluge %s error: %r", method, err)
-                return None
-            return data.get('result')
+            return data.get('result'), data.get('error') or None
         except Exception as e:
             logger.error("Deluge %s call failed: %s", method, e)
-            return None
+            return None, None
 
     async def add_torrent(
         self,
@@ -285,12 +315,23 @@ class DelugeAdapter:
         return await run_control(self._get_status_sync, torrent_id)
 
     def _get_status_sync(self, torrent_id: str) -> Optional[TorrentStatus]:
-        result = self._rpc_sync('core.get_torrent_status', [torrent_id, self._STATUS_FIELDS])
-        if not isinstance(result, dict) or not result:
-            return None
-        # core.get_torrent_status doesn't echo back the hash — patch it in.
-        result.setdefault('hash', torrent_id)
-        return self._parse_status(result)
+        return board_of(self).get(torrent_id)
+
+    def _fetch_many_sync(self, ids: List[str]) -> Optional[List[TorrentStatus]]:
+        """One get_torrents_status filtered to the watched hashes (the
+        board's fetch); None when the daemon couldn't be read."""
+        out: List[TorrentStatus] = []
+        for part in chunks(ids, 200):
+            if not part:
+                continue
+            result = self._rpc_sync('core.get_torrents_status', [{'id': part}, self._STATUS_FIELDS])
+            if not isinstance(result, dict):
+                return None
+            for hash_id, item in result.items():
+                if isinstance(item, dict):
+                    item.setdefault('hash', hash_id)
+                    out.append(self._parse_status(item))
+        return out
 
     async def get_all(self) -> List[TorrentStatus]:
         return await run_control(self._get_all_sync)
@@ -362,6 +403,7 @@ class DelugeAdapter:
 
     def _remove_sync(self, torrent_id: str, delete_files: bool) -> bool:
         result = self._rpc_sync('core.remove_torrent', [torrent_id, bool(delete_files)])
+        forget_torrent(self, torrent_id)   # out of the batched read (#2527)
         return result is True
 
     async def pause(self, torrent_id: str) -> bool:
@@ -369,7 +411,9 @@ class DelugeAdapter:
 
     def _pause_sync(self, torrent_id: str) -> bool:
         # Deluge 2.x core.pause_torrent takes a list of hashes.
-        return self._rpc_sync('core.pause_torrent', [[torrent_id]]) is not None
+        ok = self._rpc_sync('core.pause_torrent', [[torrent_id]]) is not None
+        forget_torrent(self, torrent_id)   # the next poll reads it paused, not the old snapshot
+        return ok
 
     async def resume(self, torrent_id: str) -> bool:
         return await run_control(self._resume_sync, torrent_id)

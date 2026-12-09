@@ -9394,3 +9394,47 @@ a.vd-rt:hover { transform: translateY(-1px); border-color: var(--line-a35); }
     .vd-page[data-vd-backdrop-size="short"] .vd-billboard { min-height: 32vh; }
     .vd-customize span { display: none; }
 }
+
+/* ── Play in the SoulSync player (#2525, video/video-play.js) ───────────────
+   an owned, playable card trades the details arrow for a Play that shows on
+   hover or keyboard focus (always on touch). the card itself still opens the
+   details page. */
+.vplay-card {
+    position: absolute; left: 50%; top: 50%; z-index: 5;
+    width: 52px; height: 52px; border-radius: var(--radius-circle);
+    display: inline-flex; align-items: center; justify-content: center;
+    border: 1px solid var(--line-a32); cursor: pointer; padding: 0;
+    background: rgba(var(--vd-accent-rgb), 0.92); color: var(--text-1);
+    box-shadow: 0 10px 28px var(--shadow-a55);
+    transform: translate(-50%, -50%) scale(0.6); opacity: 0;
+    transition: transform var(--dur-slow) var(--ease-emphasized), opacity var(--dur-moderate) ease;
+}
+.vplay-card[hidden], .vplay-main[hidden] { display: none; }
+.vplay-card svg { display: block; margin-left: 3px; }
+.vplay-card.is-resume::after {
+    content: ''; position: absolute; inset: -4px; border-radius: inherit;
+    border: 2px solid rgba(var(--vd-accent-rgb), 0.55);
+}
+.vsr-card:hover .vplay-card,
+.vsr-card:focus-within .vplay-card,
+.vplay-card:focus-visible { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+.vsr-card .vplay-card:hover { transform: translate(-50%, -50%) scale(1.08); }
+.vplay-card:focus-visible { outline: 2px solid var(--text-1); outline-offset: 3px; }
+.vsr-poster:has(.vplay-card:not([hidden])) .vsr-peek { display: none; }
+@media (hover: none) {
+    .vplay-card { transform: translate(-50%, -50%) scale(0.85); opacity: 0.95; }
+}
+@media (prefers-reduced-motion: reduce) { .vplay-card { transition: none; } }
+.vplay-main:focus-visible { outline: 2px solid var(--text-1); outline-offset: 3px; }
+/* beside soulsync's own Play, the media server's goes quiet */
+.vplay-main:not([hidden]) ~ .vd-play-btn {
+    background: var(--elev-a10); border-color: var(--line-a20); box-shadow: none;
+}
+/* the episode thumb's ▶ is a real Play once the show can play (#2525) */
+.vd-ep-thumb-play {
+    background: none; border: 0; padding: 0; cursor: pointer; font: inherit; font-size: 20px;
+    width: 44px; height: 44px; border-radius: var(--radius-circle);
+}
+.vd-ep-thumb-play:focus-visible { opacity: 1; transform: scale(1); outline: 2px solid var(--text-1); outline-offset: 2px; }
+.vd-ep:focus-within .vd-ep-thumb-play { opacity: 1; transform: scale(1); }
+@media (hover: none) { .vd-ep-thumb-play { opacity: 0.9; transform: scale(1); } }

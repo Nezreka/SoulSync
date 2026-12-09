@@ -500,8 +500,9 @@ export function VideoImport() {
           help="Replaced copies, cleaned-up YouTube episodes and dismissed imports go to a recycle folder instead of being deleted."
           more={
             <>
-              An <code>ss_recycle</code> folder inside the library: a safety net if something is
-              replaced by mistake. Copies are kept for torrents.
+              A hidden <code>.ss_recycle</code> folder inside the library (Plex, Jellyfin and
+              Navidrome are told to skip it): a safety net if something is replaced by mistake.
+              Copies are kept for torrents.
             </>
           }
         />
@@ -528,13 +529,13 @@ export function VideoImport() {
           off={!recycle}
           label="Recycle folder"
           htmlFor="vo-recycle-path"
-          help="Optional. One folder for everything; keep it on the same drive as your libraries so moves are instant. Empty uses an ss_recycle folder per library."
+          help="Optional. One folder for everything; keep it on the same drive as your libraries so moves are instant, and outside any folder your media server scans. Empty uses a hidden .ss_recycle folder per library."
         >
           <TextField
             full
             mono
             id="vo-recycle-path"
-            placeholder="empty: ss_recycle inside each library"
+            placeholder="empty: .ss_recycle inside each library"
             value={recyclePath.value}
             onChange={(event) => recyclePath.onChange(event.target.value)}
           />

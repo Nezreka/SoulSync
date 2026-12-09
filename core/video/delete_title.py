@@ -79,8 +79,9 @@ def _foreign_media(folder: str, ours: set) -> bool:
     i.e. it is NOT the title's own folder and must not go as a whole. The
     title's Plex extras (a trailers/ folder, a -trailer file) are its own."""
     from core.video.importer import VIDEO_EXTS
+    from core.video.recycle import SOULSYNC_FOLDER_NAMES
     for base, dirs, files in os.walk(folder):
-        dirs[:] = [d for d in dirs if d != "ss_recycle" and d.lower() not in EXTRAS_DIRS]
+        dirs[:] = [d for d in dirs if d.lower() not in SOULSYNC_FOLDER_NAMES and d.lower() not in EXTRAS_DIRS]
         for name in files:
             if os.path.splitext(name)[1].lower() in VIDEO_EXTS and not _is_extra(name) and \
                     _norm(os.path.join(base, name)) not in ours:

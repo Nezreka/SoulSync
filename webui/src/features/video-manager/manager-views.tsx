@@ -4,6 +4,12 @@ import clsx from 'clsx';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { cardGridStyle } from '@/components/card-size';
+import {
+  movieHref,
+  openInPlayer,
+  showHref,
+  usePlayable,
+} from '@/features/video-library/play-in-player';
 import { cardFadeIn } from '@/routes/library/-ui/card-fade';
 
 import type { Facets, FileRow, ShelfLife, Side, Sort, TitleRow } from './types';
@@ -232,6 +238,10 @@ export function PosterGrid({
   /** #2492: where SoulSync's own quality badge shows */
   badge?: PosterBadge;
 }) {
+  // Play / Resume in soulsync's player for the owned ones this profile can play (#2525)
+  const playable = usePlayable(
+    rows.filter((r) => r.owned).map((r) => ({ kind: r.kind, id: r.id })),
+  );
   return (
     <div
       className={clsx(s.grid, loading && s.dim)}
@@ -240,6 +250,7 @@ export function PosterGrid({
     >
       {rows.map((row, index) => {
         const picked = selected.has(row.id);
+        const play = !selecting ? playable.get(`${row.kind}:${row.id}`) : undefined;
         const owned = row.episodes_owned ?? 0;
         const total = row.episodes_total ?? 0;
         return (
@@ -279,6 +290,21 @@ export function PosterGrid({
                 </span>
               ) : null}
             </a>
+            {play?.play ? (
+              <button
+                type="button"
+                className={clsx(s.cardPlay, play.resume && s.cardPlayResume)}
+                aria-label={`${play.resume ? 'Resume' : 'Play'} ${row.title} in the player`}
+                title={`${play.resume ? 'Resume' : 'Play'} in the SoulSync player`}
+                onClick={() =>
+                  openInPlayer(row.kind === 'movie' ? movieHref(row.id) : showHref(row.id))
+                }
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M8 5.5v13l11-6.5z" fill="currentColor" />
+                </svg>
+              </button>
+            ) : null}
             <span className={s.cardCheck}>
               <Check
                 checked={picked}

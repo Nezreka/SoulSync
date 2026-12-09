@@ -681,6 +681,7 @@ Plus a background YouTube upload-date enricher.
 - Trailer-backed heroes with one primary action (Play / Resume on your server, else Get) and everything else in one More menu.
 - Every rating, cast and crew, where to watch, collections and acquisition history.
 - Four season views, and season tools: grab, search, wishlist, monitor.
+- **Play in SoulSync's player** from the manager: owned movies and shows get a **Play / Resume** button on Discover, Search and Library grid cards (on hover or keyboard focus) and on their detail pages; a show plays what's up next, a season its first unwatched episode, an episode itself. Only for titles with a file your profile may watch.
 - **Your library** on every movie and show: each copy you own with its quality, codecs, audio languages, size, folder and subtitles (beside it or inside it), whether its name matches your template, and file actions (rename to template, delete to the recycle bin). Shows get every season with counts, size, a resolution mix and a monitored switch, plus the folders a show is split across.
 - **Fix match** that sticks: re-point a title to the right TMDB entry and scans can't switch it back.
 - Person, studio, channel and playlist pages.

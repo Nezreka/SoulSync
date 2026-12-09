@@ -11786,6 +11786,69 @@ class VideoDatabase:
         finally:
             conn.close()
 
+    def titles_in_soulsync_folders(self) -> dict:
+        """Movie and show rows whose every file sits in one of soulsync's own
+        folders (the recycle bin, quarantine, staging): a recycled title a
+        media server indexed as if it were media, like the "Ss Recycle" show
+        of #2526. Only the rows; the files are never touched here.
+
+        The LIKE prefilter keeps this to the handful of rows with a bin-ish
+        segment, so it's cheap to run after every scan."""
+        from core.video.recycle import in_soulsync_folder
+        like = ("relative_path LIKE '%recycle%' OR relative_path LIKE '%quarantine%' "
+                "OR relative_path LIKE '%soulsync_atomic_staging%' OR relative_path LIKE '%.deleted%'")
+        conn = self._get_connection()
+        try:
+            out: dict = {"movie": [], "show": []}
+            movie_ids = {r[0] for r in conn.execute(
+                f"SELECT DISTINCT movie_id FROM media_files WHERE movie_id IS NOT NULL AND ({like})")}
+            for mid in movie_ids:
+                paths = [r[0] for r in conn.execute(
+                    "SELECT relative_path FROM media_files WHERE movie_id=?", (mid,))]
+                if paths and all(in_soulsync_folder(p) for p in paths):
+                    out["movie"].append(int(mid))
+            show_ids = {r[0] for r in conn.execute(
+                "SELECT DISTINCT e.show_id FROM media_files f JOIN episodes e ON e.id=f.episode_id "
+                f"WHERE f.episode_id IS NOT NULL AND ({like.replace('relative_path', 'f.relative_path')})")}
+            for sid in show_ids:
+                paths = [r[0] for r in conn.execute(
+                    "SELECT f.relative_path FROM media_files f JOIN episodes e ON e.id=f.episode_id "
+                    "WHERE e.show_id=?", (sid,))]
+                if paths and all(in_soulsync_folder(p) for p in paths):
+                    out["show"].append(int(sid))
+            return out
+        finally:
+            conn.close()
+
+    def drop_files_in_soulsync_folders(self) -> int:
+        """Forget the file rows that point into soulsync's own folders (a copy
+        of a kept title the server indexed in the recycle bin, #2526). A movie
+        or episode left with no file is marked fileless, as a scan would find
+        it. Rows only: the files in the bin stay restorable."""
+        from core.video.recycle import in_soulsync_folder
+        like = ("relative_path LIKE '%recycle%' OR relative_path LIKE '%quarantine%' "
+                "OR relative_path LIKE '%soulsync_atomic_staging%' OR relative_path LIKE '%.deleted%'")
+        conn = self._get_connection()
+        try:
+            rows = [r for r in conn.execute(
+                f"SELECT id, movie_id, episode_id, relative_path FROM media_files WHERE {like}")
+                if in_soulsync_folder(r[3])]
+            if not rows:
+                return 0
+            for at in range(0, len(rows), 500):
+                chunk = [r[0] for r in rows[at:at + 500]]
+                conn.execute(f"DELETE FROM media_files WHERE id IN ({','.join('?' * len(chunk))})", chunk)
+            for mid in {r[1] for r in rows if r[1] is not None}:
+                conn.execute("UPDATE movies SET has_file=0, updated_at=datetime('now') WHERE id=? AND NOT "
+                             "EXISTS (SELECT 1 FROM media_files WHERE movie_id=?)", (mid, mid))
+            for eid in {r[2] for r in rows if r[2] is not None}:
+                conn.execute("UPDATE episodes SET has_file=0 WHERE id=? AND NOT "
+                             "EXISTS (SELECT 1 FROM media_files WHERE episode_id=?)", (eid, eid))
+            conn.commit()
+            return len(rows)
+        finally:
+            conn.close()
+
     def drop_title_rows(self, kind: str, row_ids) -> int:
         """forget the title's library rows; seasons, episodes and file rows go
         with them (ON DELETE CASCADE). what the next deep scan would do once

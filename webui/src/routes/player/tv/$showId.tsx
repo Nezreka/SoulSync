@@ -8,6 +8,7 @@ import { resumeFrom } from '../-engine/resume';
 import { remaining, shortDate } from '../-lib/format';
 import { backdropSet, remoteImage, stillSet, WIDE_SIZES } from '../-lib/images';
 import { episodeItems } from '../-lib/play-items';
+import { arrivalEpisode, playSearch, usePlayOnArrival } from '../-lib/play-on-arrival';
 import { backdropUrl, fraction, moreLikeThis, posterUrl, proxiedImage } from '../-lib/rails';
 import { rankVersions, resolutionLabel } from '../-lib/video';
 import {
@@ -61,12 +62,16 @@ import { CastRow, VersionPicker } from '../-ui/video-parts';
 import { WatchlistButton } from '../-ui/watchlist';
 
 export const Route = createFileRoute('/player/tv/$showId')({
-  validateSearch: (search: Record<string, unknown>): { season?: number; episode?: number } => {
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { season?: number; episode?: number; play?: true } => {
     const sNum = Number(search.season);
     const eNum = Number(search.episode);
     return {
       ...(Number.isInteger(sNum) && sNum >= 0 ? { season: sNum } : {}),
       ...(Number.isInteger(eNum) && eNum >= 0 ? { episode: eNum } : {}),
+      // ?play=1: the manager's Play button (#2525); with ?season= it plays that season
+      ...playSearch(search),
     };
   },
   component: ShowPage,
@@ -514,7 +519,7 @@ function EpisodeRow({
 function ShowPage() {
   const sections = useSections();
   const id = Number(Route.useParams().showId);
-  const { season: wanted, episode: targetEpisode } = Route.useSearch();
+  const { season: wanted, episode: targetEpisode, play: playNow } = Route.useSearch();
   const navigate = useNavigate({ from: '/player/tv/$showId' });
   const ok = sections.tv && Number.isFinite(id);
   const detail = useQuery({ ...showDetailQuery(id), enabled: ok, retry: false });
@@ -568,6 +573,21 @@ function ShowPage() {
     ...progressLookupQuery('episode', episodeIds),
     enabled: ok && episodeIds.length > 0,
   });
+
+  // the manager's Play (#2525): a season plays its first unwatched episode,
+  // the show plays what's up next
+  const arrival =
+    detail.data && playNow ? arrivalEpisode(seasons, wanted, upNextEpisode) : undefined;
+  usePlayOnArrival(
+    playNow,
+    detail.data && arrival !== undefined
+      ? () => {
+          const queue = episodeItems(detail.data!, seasons, arrival);
+          if (queue.length) playItems(queue, 0);
+        }
+      : undefined,
+    !sections.tv || detail.isError || (!!detail.data && arrival === undefined),
+  );
 
   const filesByEpisode = useMemo(() => {
     const map = new Map<number, VideoFile[]>();
