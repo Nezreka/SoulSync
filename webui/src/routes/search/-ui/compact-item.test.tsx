@@ -153,6 +153,14 @@ describe('TrackRow', () => {
     it('the number under it never takes the click', () => {
       expect(rule('.trackNum')).toContain('pointer-events: none;');
     });
+
+    it('a screen with no hover shows play, never an unseen button', () => {
+      const at = CSS.indexOf('@media (hover: none) {');
+      expect(at, 'no hover: none block').toBeGreaterThan(-1);
+      const block = CSS.slice(at, CSS.indexOf('\n}\n', at));
+      expect(block).toMatch(/\.trackPlay \{\s*opacity: 1;/);
+      expect(block).toMatch(/\.trackNum \{\s*opacity: 0;/);
+    });
   });
 });
 

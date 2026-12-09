@@ -748,6 +748,18 @@
   opacity: 1;
 }
 
+/* #2547: a touch tablet wider than a phone never hovers: play shows for good
+   there too, so a tap on it is never a tap on something unseen */
+@media (hover: none) {
+  .trackNum {
+    opacity: 0;
+  }
+
+  .trackPlay {
+    opacity: 1;
+  }
+}
+
 .thumb {
   position: relative;
   width: 40px;
