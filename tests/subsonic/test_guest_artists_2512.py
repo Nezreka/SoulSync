@@ -99,6 +99,36 @@ def test_a_guest_only_on_a_song_with_no_file_is_not_listed(env):
         _cleanup(env, tid, solo, nofile)
 
 
+def test_the_artist_list_reads_the_snapshot_once_not_per_artist(env, monkeypatch):
+    """getArtists with many artists: one snapshot read for the list, not one
+    or two per artist (each read is a query, and a scan can swap snapshots
+    mid-request)"""
+    creds, bm, ec, single, tid, solo = _setup(env)
+    extra = []
+    for i in range(12):
+        ar = env._x("INSERT INTO lib2_artists (name) VALUES (?)", ("Many %d %s" % (i, env.tag),))
+        env.lib2["lib2_artists"].append(ar)
+        al = env._x("INSERT INTO lib2_albums (primary_artist_id, title, year) VALUES (?, ?, 2020)",
+                    (ar, "Many Album %d %s" % (i, env.tag)))
+        env.lib2["lib2_albums"].append(al)
+        t, _ = env.track("Many Song %d %s" % (i, env.tag), album=al)
+        extra.append(t)
+    L.forget_snapshots()
+    reads = []
+    real = L.snapshot
+
+    def counting(*a, **k):
+        reads.append(1)
+        return real(*a, **k)
+
+    monkeypatch.setattr(L, "snapshot", counting)
+    try:
+        body(call("getArtists", creds))
+        assert len(reads) < 6, len(reads)
+    finally:
+        _cleanup(env, tid, solo, *extra)
+
+
 def test_an_unknown_artist_is_still_not_found(env):
     creds, *_rest = _setup(env)
     try:

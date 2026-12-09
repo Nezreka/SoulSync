@@ -600,15 +600,17 @@ def _search_songs(ctx, songs: List[int]) -> List[Dict[str, Any]]:
 @method("search3")
 def search3(ctx):
     artists, albums, songs = _search(ctx)
-    return {"searchResult3": {"artist": [ctx.lib.artist_id3(a) for a in artists],
+    snap = ctx.lib.snap()           # one snapshot for the whole answer (#2512)
+    return {"searchResult3": {"artist": [ctx.lib.artist_id3(a, snap=snap) for a in artists],
                               "album": ctx.lib.albums(albums), "song": _search_songs(ctx, songs)}}
 
 
 @method("search2")
 def search2(ctx):
     artists, albums, songs = _search(ctx)
+    snap = ctx.lib.snap()
     return {"searchResult2": {
-        "artist": [{"id": L.sid(L.ARTIST, a), "name": ctx.lib.artist_id3(a)["name"],
+        "artist": [{"id": L.sid(L.ARTIST, a), "name": ctx.lib.artist_id3(a, snap=snap)["name"],
                     "starred": ctx.lib.starred.get((L.ARTIST, a))} for a in artists],
         "album": ctx.lib.albums(albums, as_dir=True), "song": _search_songs(ctx, songs)}}
 
@@ -866,7 +868,8 @@ def _starred(ctx):
 @method("getStarred")
 def get_starred(ctx):
     artists, albums, songs = _starred(ctx)
-    return {"starred": {"artist": [{"id": L.sid(L.ARTIST, a), "name": ctx.lib.artist_id3(a)["name"],
+    snap = ctx.lib.snap()
+    return {"starred": {"artist": [{"id": L.sid(L.ARTIST, a), "name": ctx.lib.artist_id3(a, snap=snap)["name"],
                                     "starred": ctx.lib.starred.get((L.ARTIST, a))} for a in artists],
                         "album": ctx.lib.albums(albums, as_dir=True), "song": songs}}
 
@@ -874,7 +877,8 @@ def get_starred(ctx):
 @method("getStarred2")
 def get_starred2(ctx):
     artists, albums, songs = _starred(ctx)
-    return {"starred2": {"artist": [ctx.lib.artist_id3(a) for a in artists], "album": ctx.lib.albums(albums),
+    snap = ctx.lib.snap()
+    return {"starred2": {"artist": [ctx.lib.artist_id3(a, snap=snap) for a in artists], "album": ctx.lib.albums(albums),
                          "song": songs}}
 
 
@@ -1632,10 +1636,12 @@ def _artist_info(ctx, id3: bool):
            "lastFmUrl": R.Text(about["bio_url"]) if "last.fm" in str(about.get("bio_url") or "") else None,
            "smallImageUrl": R.Text(image) if image else None, "mediumImageUrl": R.Text(image) if image else None,
            "largeImageUrl": R.Text(image) if image else None}
+    snap = ctx.lib.snap()
     if id3:
-        out["similarArtist"] = [ctx.lib.artist_id3(a) for a in similar]
+        out["similarArtist"] = [ctx.lib.artist_id3(a, snap=snap) for a in similar]
     else:
-        out["similarArtist"] = [{"id": L.sid(L.ARTIST, a), "name": ctx.lib.artist_id3(a)["name"]} for a in similar]
+        out["similarArtist"] = [{"id": L.sid(L.ARTIST, a), "name": ctx.lib.artist_id3(a, snap=snap)["name"]}
+                                for a in similar]
     return out
 
 
