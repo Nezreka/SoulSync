@@ -29,11 +29,18 @@ def _fmt_gb(b: int) -> str:
 
 
 def _default_purge():
-    """(count, bytes_freed) for the real bin."""
+    """(count, bytes_freed) for the real bin, and the recycle folders the
+    orphaned downloads cleanup made in download folders (#2502)."""
     from api.video import get_video_db
-    from core.video import organization, recycle
+    from core.video import orphan_downloads, organization, recycle
     db = get_video_db()
-    return recycle.purge_old_detailed(organization.load(db), db)
+    settings = organization.load(db)
+    removed, freed = recycle.purge_old_detailed(settings, db)
+    extra = orphan_downloads.trash_dirs(db)
+    if extra:
+        more, more_freed = recycle.purge_old_detailed(settings, db, roots_hint=extra)
+        removed, freed = removed + more, freed + more_freed
+    return removed, freed
 
 
 def auto_video_purge_recycle_bin(

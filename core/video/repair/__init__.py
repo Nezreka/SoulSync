@@ -20,6 +20,7 @@ _JOB_MODULES = [
     "watched_cleanup",
     "shelf_life",
     "leaving_soon_job",
+    "orphaned_downloads_job",
     "naming_conformance",
     "missing_subtitles",
     "media_info",

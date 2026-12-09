@@ -2162,7 +2162,13 @@ def register_routes(bp):
             # the client instance, save path and category of the library it
             # files into (#2029, #2336)
             route = client_routing(db, target, body.get("kind"), source)
+            from core.video import download_ignore
+            on_ignore_list = download_ignore.matches(
+                download_ignore.load(db),
+                names=(body.get("release_title"), body.get("filename"), body.get("title")),
+                trackers=(body.get("username"), body.get("indexer")), category=route.get("category"))
             res = grab(source, body.get("download_url"), fallback_magnet=body.get("magnet_uri"),
+                       refuse_unsafe=False if on_ignore_list else None,
                        **{k: route[k] for k in ("category", "save_path", "client_id") if route.get(k)})
             if not res.get("ok"):
                 if res.get("unsafe"):

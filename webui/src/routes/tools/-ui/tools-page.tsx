@@ -14,6 +14,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import type { ToolsMedia } from '../-tools.media';
 
 import { setToolsMedia, ToolsMediaContext } from '../-tools.media';
+import { DownloadCleanupCard } from './download-cleanup';
 import { FileLocationsCard } from './file-locations-card';
 import {
   BlacklistCard,
@@ -211,6 +212,7 @@ function ToolsPageBody({ media, isAdmin }: { media: ToolsMedia; isAdmin: boolean
                     <VideoBackupsCard />
                     <VideoMassRenameCard />
                     <LeavingSoonCard />
+                    <DownloadCleanupCard />
                   </ToolsSection>
                 </>
               ) : null}

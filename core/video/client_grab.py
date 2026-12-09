@@ -116,7 +116,7 @@ def _refuse_unsafe() -> bool:
 
 def grab(source: str, url: Any, *, save_path: Optional[str] = None,
          fallback_magnet: Optional[str] = None, category: Optional[str] = None,
-         client_id: Optional[str] = None) -> dict:
+         client_id: Optional[str] = None, refuse_unsafe: Optional[bool] = None) -> dict:
     """Dispatch a grab by source (torrent | usenet)."""
     extra: dict[str, Any] = {}
     if category:
@@ -124,8 +124,10 @@ def grab(source: str, url: Any, *, save_path: Optional[str] = None,
     if client_id:
         extra["client_id"] = client_id
     if str(source).lower() == "torrent":
+        # None: the setting; a caller says False for a release on the ignore list
         return grab_torrent(url, save_path=save_path, fallback_magnet=fallback_magnet,
-                            refuse_unsafe=_refuse_unsafe(), **extra)
+                            refuse_unsafe=_refuse_unsafe() if refuse_unsafe is None else refuse_unsafe,
+                            **extra)
     if str(source).lower() == "usenet":
         return grab_usenet(url, save_path=save_path, **extra)
     return {"ok": False, "error": "Unsupported source %r" % source}

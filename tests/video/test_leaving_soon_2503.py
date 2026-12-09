@@ -343,3 +343,173 @@ def test_the_cleanup_fields_compile(db):
     out = ls.preview(db, rule={"name": "x", "kind": "movie",
                                "definition": {"rules": [{"field": "size_gb", "op": "gte", "value": 6}]}}, now=NOW)
     assert out["new"] == []
+
+
+@pytest.fixture(autouse=True)
+def _nobody_playing(monkeypatch):
+    # nothing is playing on the media server unless a test says so
+    monkeypatch.setattr(ls, "_playing", lambda db: set())
+
+
+# ── review: one library's version, one pass at a time, who asked ─────────────
+
+def test_a_rule_on_one_library_leaves_the_other_version(db, monkeypatch, tmp_path):
+    import core.video.libraries as libs
+    from core.video import delete_title, file_ops, organization
+    db.set_setting("movies_path", "/media/movies")
+    db.set_setting("movies_4k_enabled", "1")
+    db.set_setting("movies_4k_path", "/media/movies-4k")
+    mid = db.upsert_movie("plex", {"server_id": "z", "title": "Zoo", "tmdb_id": 7, "files": [
+        {"relative_path": "/media/movies/Zoo/Zoo.1080p.mkv", "resolution": "1080p", "size_bytes": 5},
+        {"relative_path": "/media/movies-4k/Zoo/Zoo.2160p.mkv", "resolution": "2160p", "size_bytes": 50}]})
+    _set(db, "UPDATE movies SET has_file = 1 WHERE id = ?", (mid,))
+    libs.attribute_files(db)
+    main = next(x["id"] for x in libs.list_libraries(db, "movie") if x["builtin"] == "main")
+    monkeypatch.setattr(organization, "load", lambda db: {"recycle_deletes": True})
+    gone = []
+    monkeypatch.setattr(file_ops, "delete_to_recycle", lambda db, fid, **k: gone.append(fid) or {
+        "success": True, "trash_path": f"/bin/{fid}"})
+    monkeypatch.setattr(delete_title, "run", lambda *a, **k: pytest.fail("the whole title must not go"))
+    rule = {"definition": {"match": "all", "rules": [{"field": "library", "op": "in", "value": [main]}]}}
+    res = ls.act_on(db, {"kind": "movie", "item_id": mid, "action": "recycle", "tmdb_id": 7, "_rule": rule})
+    files = {r["file_id"]: r["relative_path"] for r in db.library_title_files("movie", mid)}
+    assert res["success"] and [files[f] for f in gone] == ["/media/movies/Zoo/Zoo.1080p.mkv"]
+    assert res["trash_entries"] == [f"/bin/{gone[0]}"]
+
+
+def test_two_passes_at_once_act_once(db):
+    import threading
+    _movie(db, "a", 1, title="Alpha")
+    _rule(db)
+    ls.set_enabled(db, True)
+    ls.run(db, now=NOW, sync=lambda db: None)
+    started, release, acted = threading.Event(), threading.Event(), []
+
+    def slow_act(db, row):
+        acted.append(row["id"])
+        started.set()
+        release.wait(5)
+        return {"success": True, "trash_entries": ["/bin/a"]}
+    t = threading.Thread(target=lambda: ls.run(db, now=NOW + 15 * DAY, act=slow_act, sync=lambda db: None))
+    t.start()
+    started.wait(5)
+    second = ls.run(db, now=NOW + 15 * DAY, act=slow_act, sync=lambda db: None)
+    release.set()
+    t.join(5)
+    assert second.get("busy") is True and len(acted) == 1
+
+
+def test_a_row_is_claimed_once(db, acted):
+    seen, act = acted
+    _movie(db, "a", 1, title="Alpha")
+    _scheduled(db, act)
+    conn = db._get_connection()
+    try:
+        rid = conn.execute("SELECT id FROM video_leaving_soon").fetchone()[0]
+    finally:
+        conn.close()
+    assert ls._claim(db, rid, NOW) is True and ls._claim(db, rid, NOW) is False
+
+
+def test_the_request_gate_reads_the_requesters_own_watching(db, acted):
+    seen, act = acted
+    mid = _movie(db, "a", 1, title="Alpha", watched="2029-06-01 10:00:00")   # the owner watched it
+    _set(db, "INSERT INTO video_requests (profile_id, requester_name, kind, tmdb_id, title, status, created_at) "
+             "VALUES (2, 'Sam', 'movie', 1, 'Alpha', 'approved', '2029-01-01 10:00:00')")
+    rule = {"name": "x", "kind": "movie", "definition": {"rules": [{"field": "year", "op": "lte", "value": 3000}]}}
+    _set(db, "UPDATE movies SET year = 2000 WHERE id = ?", (mid,))
+    # someone else watching it doesn't count: Sam hasn't
+    assert ls.preview(db, rule=rule, now=NOW)["new"] == []
+    _set(db, "INSERT INTO video_watch_state (profile_id, kind, item_id, play_count, last_viewed_at) "
+             "VALUES (2, 'movie', ?, 1, '2029-02-01 10:00:00')", (mid,))
+    assert [n["title"] for n in ls.preview(db, rule=rule, now=NOW)["new"]] == ["Alpha"]
+
+
+def test_someone_watching_right_now_keeps_it(db, acted, monkeypatch):
+    seen, act = acted
+    mid = _movie(db, "a", 1, title="Alpha")
+    _scheduled(db, act)
+    monkeypatch.setattr(ls, "_playing", lambda db: {("movie", mid)})
+    ls.run(db, now=NOW + 15 * DAY, act=act, sync=lambda db: None)
+    assert _status(db)["Alpha"] == ("rescued", "someone is watching it right now") and seen == []
+
+
+def test_a_server_that_cant_be_asked_makes_it_wait(db, acted, monkeypatch):
+    seen, act = acted
+    _movie(db, "a", 1, title="Alpha")
+    _scheduled(db, act)
+    monkeypatch.setattr(ls, "_playing", lambda db: None)
+    ls.run(db, now=NOW + 15 * DAY, act=act, sync=lambda db: None)
+    assert _status(db)["Alpha"][0] == "pending" and seen == []
+
+
+def test_a_new_grace_period_moves_the_dates(db, acted):
+    seen, act = acted
+    mid = _movie(db, "a", 1, title="Alpha")
+    _scheduled(db, act)
+    rule = ls.list_rules(db)[0]
+    ls.save_rule(db, {**rule, "grace_days": 30}, rule["id"])
+    assert ls.for_title(db, "movie", mid)["leaves_at"] == NOW + 30 * DAY
+
+
+def test_undo_puts_back_the_wishes_and_says_when_nothing_could(db, monkeypatch, tmp_path):
+    from core.video import recycle
+    _movie(db, "a", 1, title="Alpha")
+    _rule(db)
+    ls.set_enabled(db, True)
+    ls.run(db, now=NOW, sync=lambda db: None)
+    wish = {"profile_id": 3, "kind": "movie", "tmdb_id": 1, "title": "Alpha", "status": "wanted"}
+    ls.run(db, now=NOW + 15 * DAY, sync=lambda db: None, act=lambda db, row: {
+        "success": True, "trash_entries": [str(tmp_path / ".bin" / "x_Alpha")],
+        "restore": {"video_wishlist": [wish]}})
+    conn = db._get_connection()
+    try:
+        rid = conn.execute("SELECT id FROM video_leaving_soon").fetchone()[0]
+    finally:
+        conn.close()
+    monkeypatch.setattr(recycle, "restore_entry", lambda d, n, s, db: {"success": False, "error": "No such bin entry."})
+    res = ls.undo(db, rid)
+    assert res["success"] is False and "keeps things" in res["error"]
+    monkeypatch.setattr(recycle, "restore_entry", lambda d, n, s, db: {"success": True})
+    assert ls.undo(db, rid)["success"]
+    conn = db._get_connection()
+    try:
+        assert conn.execute("SELECT 1 FROM video_wishlist WHERE tmdb_id = 1 AND profile_id = 3").fetchone()
+    finally:
+        conn.close()
+
+
+def test_a_removal_that_stopped_part_way_can_be_undone(db, monkeypatch, tmp_path):
+    from core.video import recycle
+    _movie(db, "a", 1, title="Alpha")
+    _rule(db)
+    ls.set_enabled(db, True)
+    ls.run(db, now=NOW, sync=lambda db: None)
+    ls.run(db, now=NOW + 15 * DAY, sync=lambda db: None, act=lambda db, row: {
+        "success": False, "error": "only some of its files went", "trash_entries": ["/bin/1"]})
+    conn = db._get_connection()
+    try:
+        rid = conn.execute("SELECT id FROM video_leaving_soon").fetchone()[0]
+    finally:
+        conn.close()
+    monkeypatch.setattr(recycle, "restore_entry", lambda d, n, s, db: {"success": True})
+    assert ls.undo(db, rid)["success"] and _status(db)["Alpha"][0] == "undone"
+
+
+def test_switching_off_takes_our_collection_off_the_server(db, monkeypatch):
+    import core.video.collections.sync as csync
+    ls.set_enabled(db, True)
+    did = int(db.get_setting("leaving_soon_collection_movie"))
+    assert next(d for d in db.list_collection_definitions() if d["id"] == did)["name"] == "Leaving Soon (SoulSync)"
+    db.record_collection_sync(did, server_source="plex", server_id="99", members_sig="x", member_count=0)
+    deleted = []
+
+    class Src:
+        server_name = "plex"
+
+        def delete_collection(self, sid):
+            deleted.append(sid)
+            return {"ok": True}
+    monkeypatch.setattr(csync, "get_collection_source", lambda: Src())
+    ls.set_enabled(db, False)
+    assert deleted == ["99"] and db.get_collection_sync(did) is None

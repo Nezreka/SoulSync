@@ -92,6 +92,14 @@ export function historyText(row: LeavingRow): string {
   return `didn't leave: ${row.reason ?? 'it failed'}`;
 }
 
+/** a title can be put back when it left, or when its removal stopped part
+ *  way with something already in the recycle bin. a cleared wishlist can't */
+export function canUndo(row: LeavingRow): boolean {
+  if (row.action === 'unwish') return false;
+  if (row.status === 'done') return true;
+  return row.status === 'failed' && (row.result?.trash_entries?.length ?? 0) > 0;
+}
+
 function optionLabel(o: string | number | LeavingFieldOption): string {
   return typeof o === 'object' ? o.label : String(o);
 }
@@ -431,7 +439,10 @@ export function RuleDialog({
       </label>
       <p className={s.muted}>
         Anyone watching, starting or requesting a title in its grace period keeps it. Locked titles,
-        titles marked Keep and ones someone is part-way through are never picked.
+        titles marked Keep and ones someone is part-way through are never picked. A rule limited to
+        one library takes only that library's version. The recycle bin keeps what goes for as long
+        as Settings says (7 days unless you changed it), and Undo puts it back. Taking a show off
+        the wishlist leaves it followed; Stop following is its own action.
       </p>
       {error ? <p className={s.error}>{error}</p> : null}
       {preview ? <PreviewList preview={preview} /> : null}
@@ -667,7 +678,7 @@ export function LeavingSoonCard() {
                     {row.year ? ` (${row.year})` : ''}
                   </span>
                   <span className={s.when}>{historyText(row)}</span>
-                  {row.status === 'done' && row.action !== 'unwish' ? (
+                  {canUndo(row) ? (
                     <span className={s.rowActions}>
                       <button
                         type="button"

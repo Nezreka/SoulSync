@@ -386,6 +386,8 @@ export interface LeavingRow {
   status: 'pending' | 'rescued' | 'done' | 'failed' | 'undone';
   reason: string | null;
   done_at: number | null;
+  /** what the action did: recycle bin entries, for undo */
+  result?: { trash_entries?: string[] } | null;
 }
 
 export interface LeavingSoonState {
@@ -470,3 +472,68 @@ export const LEAVING_ACTIONS: Record<LeavingAction, string> = {
   unmonitor: 'Stop following it',
   unwish: 'Take it off the wishlist',
 };
+
+// ── Download cleanup (#2502): the ignore list and orphaned downloads ─────────
+
+export interface DownloadIgnore {
+  names: string[];
+  trackers: string[];
+  categories: string[];
+  hashes: string[];
+}
+
+export interface OrphanItem {
+  path: string;
+  name: string;
+  folder: string;
+  size_bytes: number;
+  age_days: number;
+}
+
+export interface OrphanRecycled {
+  trash_path: string;
+  original: string;
+  at: number;
+  size_bytes: number;
+}
+
+const CLEANUP = '/api/video/repair/download-cleanup';
+
+export function fetchDownloadCleanup(): Promise<{
+  ignore?: DownloadIgnore;
+  recycled?: OrphanRecycled[];
+} | null> {
+  return getJson(CLEANUP);
+}
+
+export function saveDownloadIgnore(
+  ignore: DownloadIgnore,
+): Promise<{ ignore?: DownloadIgnore; error?: string }> {
+  return sendJson(`${CLEANUP}/ignore`, 'POST', ignore);
+}
+
+export function findOrphans(olderThanDays: number): Promise<{
+  items?: OrphanItem[];
+  folders?: string[];
+  skipped?: string[];
+  error?: string;
+}> {
+  return sendJson(`${CLEANUP}/orphans`, 'POST', { older_than_days: olderThanDays });
+}
+
+export function recycleOrphans(
+  paths: string[],
+  olderThanDays: number,
+): Promise<{
+  moved?: number;
+  size_bytes?: number;
+  skipped?: string[];
+  errors?: string[];
+  error?: string;
+}> {
+  return sendJson(`${CLEANUP}/orphans/recycle`, 'POST', { paths, older_than_days: olderThanDays });
+}
+
+export function putBackOrphan(trashPath: string): Promise<{ success?: boolean; error?: string }> {
+  return sendJson(`${CLEANUP}/orphans/put-back`, 'POST', { trash_path: trashPath });
+}

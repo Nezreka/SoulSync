@@ -1060,9 +1060,9 @@ def attribute_title(db, kind: Any, title_id: Any) -> None:
             conn.executemany("INSERT INTO video_title_memberships (kind, title_id, library_id, files) "
                              "VALUES (?, ?, ?, ?)", [(k, tid, lid, n) for lid, n in counts.items()])
             main = best[1] if k == "movie" else (max(counts, key=lambda x: counts[x]) if counts else None)
-            if files:
-                conn.execute("UPDATE %s SET video_library_id = ? WHERE id = ?"
-                             % ("movies" if k == "movie" else "shows"), (main, tid))
+            # the last file gone: no main library either
+            conn.execute("UPDATE %s SET video_library_id = ? WHERE id = ?"
+                         % ("movies" if k == "movie" else "shows"), (main, tid))
             conn.commit()
         finally:
             conn.close()

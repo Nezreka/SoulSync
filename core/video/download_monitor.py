@@ -2354,6 +2354,13 @@ def _tick(db) -> bool:
     organizer = _make_organizer(db)
     pack_importer = _make_pack_importer(db, organizer)
     slow_rule = _slow_rule(db)
+    try:
+        from core.video import download_ignore
+        ignore = download_ignore.load(db)
+    except Exception:   # noqa: BLE001 - unreadable: nothing ignored, as before
+        ignore = None
+    # forget the downloads that are gone
+    _slow_seen.intersection_update(d["id"] for d in active)
     live_ids = set()
     completed_now = 0
     from core.video.client_download import process_active_client_download
@@ -2414,7 +2421,11 @@ def _tick(db) -> bool:
         # too slow for too long (#2502, off unless a floor or an ETA limit is
         # set): a torrent / usenet job that keeps crawling goes to the next
         # release, the way a stalled one does
-        evaluating = bool(slow_rule) and _st == "downloading" and dl.get("source") in ("torrent", "usenet") \
+        # on the ignore list (#2502): never given up on as slow or stalled
+        ignored = bool(ignore) and dl.get("source") in ("torrent", "usenet") and bool(
+            download_ignore.matches_download(ignore, dl, upd))
+        evaluating = not ignored and bool(slow_rule) and _st == "downloading" \
+            and dl.get("source") in ("torrent", "usenet") \
             and not upd.get("_client_queued") and not upd.get("_client_paused")
         if evaluating:
             from core.video.download_rules import slow_verdict
@@ -2440,7 +2451,7 @@ def _tick(db) -> bool:
             # waiting in the torrent client's own queue. hold the clock at now so
             # the half hour starts when it actually begins downloading
             upd["progress_at"] = _now()
-        elif stall.tracks_stall(_st):
+        elif stall.tracks_stall(_st) and not ignored:
             # A completed-but-unplaceable row carries progress and NO status; the old
             # branch only looked at queued/downloading, so it fell through every guard
             # and spun at 100% forever. That is what a path-mapping failure looks like.

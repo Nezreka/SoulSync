@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { LeavingRow, LeavingSoonState } from '../-video-tools.api';
 
-import { blankRule, historyText, LeavingSoonCard, RuleDialog } from './leaving-soon';
+import { blankRule, canUndo, historyText, LeavingSoonCard, RuleDialog } from './leaving-soon';
 
 const NOW = 1_900_000_000;
 
@@ -111,6 +111,14 @@ describe('helpers', () => {
       "didn't leave: the recycle bin is off",
     );
     expect(historyText(row({ status: 'undone' }))).toBe('put back, and marked Keep');
+  });
+
+  it('offers undo where something can come back', () => {
+    expect(canUndo(row({ status: 'done' }))).toBe(true);
+    expect(canUndo(row({ status: 'done', action: 'unwish' }))).toBe(false);
+    expect(canUndo(row({ status: 'failed', result: { trash_entries: ['/bin/a'] } }))).toBe(true);
+    expect(canUndo(row({ status: 'failed', result: null }))).toBe(false);
+    expect(canUndo(row({ status: 'rescued' }))).toBe(false);
   });
 
   it('starts a new rule off', () => {

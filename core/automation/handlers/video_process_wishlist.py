@@ -1263,6 +1263,21 @@ def _effective_pack_min_missing(config: Dict[str, Any], profile: Optional[Dict[s
         return MIN_SEASON_PACK_EPISODES
 
 
+def _ignored(best: Dict[str, Any], route: Dict[str, Any]) -> bool:
+    """a release on the download ignore list (#2502): the unsafe-file check
+    leaves it alone"""
+    try:
+        from api.video import get_video_db
+        from core.video import download_ignore
+        return bool(download_ignore.matches(
+            download_ignore.load(get_video_db()),
+            names=(best.get("title"), best.get("filename")),
+            trackers=(best.get("username"), best.get("indexer")),
+            category=route.get("category"), info_hash=best.get("info_hash")))
+    except Exception:   # noqa: BLE001 - unreadable: nothing ignored
+        return False
+
+
 def _blocklist_unsafe(item: Dict[str, Any], best: Dict[str, Any], media_type: str, reason) -> None:
     """put a release refused for unsafe files (#2502) on the blocklist, keyed
     the way its download row would have been (indexer, release title)"""
@@ -1319,6 +1334,7 @@ def _default_enqueue(item: Dict[str, Any], best: Dict[str, Any], candidates: Lis
         # into (#2029, #2336)
         route = client_routing(get_video_db(), target_dir, media_type, transport_source)
         res = grab(transport_source, best.get("download_url"), fallback_magnet=best.get("magnet_uri"),
+                   refuse_unsafe=False if _ignored(best, route) else None,
                    **{k: route[k] for k in ("category", "save_path", "client_id") if route.get(k)})
         if not res.get("ok"):
             logger.warning("video hybrid: %s grab refused for %s: %s", source, name, res.get("error"))

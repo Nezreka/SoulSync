@@ -101,6 +101,11 @@ def process_client_download(dl: dict, *, get_status: Callable[[str, str], Any],
             patch["_client_paused"] = True
         if getattr(status, "speed_known", True) is False:
             patch["_speed_unknown"] = True
+        # for the ignore list (#2502): what the client calls it
+        if getattr(status, "category", None):
+            patch["_category"] = status.category
+        if getattr(status, "tracker", None):
+            patch["_tracker"] = status.tracker
         return patch
     # the client is still moving the finished files out of its incomplete /
     # temp folder (qbittorrent's 'moving'). content_path still names the temp

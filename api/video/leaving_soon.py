@@ -73,8 +73,10 @@ def register_routes(bp):
 
     @bp.route("/repair/leaving-soon/rules/<int:rule_id>", methods=["DELETE"])
     def video_leaving_soon_rule_delete(rule_id):
-        if not ls.delete_rule(_db(), rule_id):
+        db = _db()
+        if not ls.delete_rule(db, rule_id):
             return jsonify({"error": "No such rule."}), 404
+        ls.sync_soon(db)
         return jsonify({"success": True})
 
     @bp.route("/repair/leaving-soon/preview", methods=["POST"])
@@ -91,7 +93,10 @@ def register_routes(bp):
         db = _db()
         if not ls.is_enabled(db):
             return jsonify({"error": "Switch Leaving Soon on first."}), 409
-        return jsonify(ls.run(db))
+        out = ls.run(db)
+        if out.get("busy"):
+            return jsonify({"error": "A pass is already running; try again in a minute."}), 409
+        return jsonify(out)
 
     @bp.route("/repair/leaving-soon/<int:row_id>/keep", methods=["POST"])
     def video_leaving_soon_keep(row_id):
@@ -101,7 +106,50 @@ def register_routes(bp):
             return jsonify({"error": "No such title on the list."}), 404
         from core.profile_context import get_current_profile_id
         ls.keep(db, row["kind"], row["tmdb_id"], by=get_current_profile_id())
+        ls.sync_soon(db)
         return jsonify({"success": True})
+
+    # ── download cleanup (#2502): the ignore list and orphaned downloads ──
+    @bp.route("/repair/download-cleanup", methods=["GET"])
+    def video_download_cleanup():
+        from core.video import download_ignore, orphan_downloads
+        db = _db()
+        return jsonify({"ignore": download_ignore.load(db), "recycled": orphan_downloads.recycled(db)[:50]})
+
+    @bp.route("/repair/download-cleanup/ignore", methods=["POST"])
+    def video_download_ignore_save():
+        from core.video import download_ignore
+        return jsonify({"ignore": download_ignore.save(_db(), request.get_json(silent=True) or {})})
+
+    @bp.route("/repair/download-cleanup/orphans", methods=["POST"])
+    def video_download_orphans():
+        """the preview: what would be recycled. touches nothing"""
+        from core.video import orphan_downloads
+        body = request.get_json(silent=True) or {}
+        try:
+            days = max(1, int(body.get("older_than_days") or orphan_downloads.DEFAULT_DAYS))
+        except (TypeError, ValueError):
+            days = orphan_downloads.DEFAULT_DAYS
+        return jsonify(orphan_downloads.find(_db(), older_than_days=days))
+
+    @bp.route("/repair/download-cleanup/orphans/recycle", methods=["POST"])
+    def video_download_orphans_recycle():
+        from core.video import orphan_downloads
+        body = request.get_json(silent=True) or {}
+        paths = [str(p) for p in (body.get("paths") or []) if p]
+        if not paths:
+            return jsonify({"error": "Pick what to recycle."}), 400
+        try:
+            days = max(1, int(body.get("older_than_days") or orphan_downloads.DEFAULT_DAYS))
+        except (TypeError, ValueError):
+            days = orphan_downloads.DEFAULT_DAYS
+        return jsonify(orphan_downloads.recycle(_db(), paths, older_than_days=days))
+
+    @bp.route("/repair/download-cleanup/orphans/put-back", methods=["POST"])
+    def video_download_orphans_put_back():
+        from core.video import orphan_downloads
+        res = orphan_downloads.put_back(_db(), str((request.get_json(silent=True) or {}).get("trash_path") or ""))
+        return jsonify(res), (200 if res.get("success") else 400)
 
     @bp.route("/repair/leaving-soon/<int:row_id>/undo", methods=["POST"])
     def video_leaving_soon_undo(row_id):

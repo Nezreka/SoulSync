@@ -561,7 +561,7 @@ def _leaving_soon(ctx: Ctx, out: Dict[str, int], findings: Optional[List[Dict[st
         try:
             from core.video import leaving_soon
             if leaving_soon.is_enabled(ctx.vdb):
-                for p in leaving_soon.preview(ctx.vdb)["pending"]:
+                for p in leaving_soon.pending_rows(ctx.vdb):
                     findings.append({"details": {"kind": p["kind"], "item_id": p["item_id"],
                                                  "title": p["title"]}})
                     dated[(p["kind"], int(p["item_id"]))] = float(p["leaves_at"])
