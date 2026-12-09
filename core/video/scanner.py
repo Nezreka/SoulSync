@@ -26,6 +26,7 @@ import time
 from datetime import datetime
 
 from utils.logging_config import get_logger
+from core.video.recycle import is_recycled_path
 
 logger = get_logger("video_scanner")
 
@@ -267,6 +268,8 @@ class VideoLibraryScanner:
                 for item in source.iter_movies(incremental=incremental, since=since):
                     if self._cancel:
                         return self._finish_cancelled(movies, 0, 0)
+                    if is_recycled_path(item.get("file_path")):
+                        continue
                     sid = str(item["server_id"])
                     # Known already: re-upsert it anyway (don't skip) so a metadata
                     # change on an existing movie — e.g. a Plex re-match that fixed a bad
@@ -319,6 +322,23 @@ class VideoLibraryScanner:
                 for show in source.iter_shows(incremental=incremental, since=since):
                     if self._cancel:
                         return self._finish_cancelled(movies, shows, episodes)
+                    if is_recycled_path(show.get("folder_path")) or is_recycled_path(show.get("file_path")):
+                        continue
+                    seasons = show.get("seasons")
+                    if seasons:
+                        had_eps = any(s.get("episodes") for s in seasons)
+                        filtered_seasons = []
+                        for s in seasons:
+                            eps = [e for e in (s.get("episodes") or []) if not is_recycled_path(e.get("file_path"))]
+                            if eps:
+                                filtered_seasons.append({**s, "episodes": eps})
+                        if had_eps and not filtered_seasons:
+                            continue
+                        if len(filtered_seasons) != len(seasons) or any(
+                            len(fs["episodes"]) != len(orig.get("episodes") or [])
+                            for fs, orig in zip(filtered_seasons, seasons)
+                        ):
+                            show = {**show, "seasons": filtered_seasons}
                     sid = str(show["server_id"])
                     # In DELTA mode the source only returned shows that changed since the
                     # last scan, so re-upsert every one (apply the change). Only the

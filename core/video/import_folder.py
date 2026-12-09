@@ -86,9 +86,12 @@ def save_settings(db, body: Dict[str, Any]) -> Dict[str, Any]:
 
 # ── reading the folder ───────────────────────────────────────────────────────
 
+_SKIP_SYSTEM_DIRS = frozenset(("ss_recycle", "ss_quarantine"))
+
+
 def _walk_files(path: str):
     for dirpath, dirs, files in os.walk(path):
-        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d.lower() not in _SKIP_SYSTEM_DIRS]
         for f in files:
             yield os.path.join(dirpath, f)
 
@@ -114,7 +117,7 @@ def scan(root: str, *, lister: Callable = os.listdir, isdir: Callable = os.path.
     out = []
     for name in sorted(lister(root), key=lambda n: str(n).lower()):
         name = str(name)
-        if name.startswith("."):
+        if name.startswith(".") or name.lower() in _SKIP_SYSTEM_DIRS:
             continue
         path = os.path.join(root, name)
         is_dir = bool(isdir(path))

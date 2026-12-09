@@ -40,6 +40,31 @@ from utils.logging_config import get_logger
 logger = get_logger("video.recycle")
 
 TRASH_DIRNAME = "ss_recycle"
+_IGNORE_MARKERS = (
+    (".plexignore", "*\n"),
+    (".ignore", ""),
+)
+
+
+def is_recycled_path(path: Optional[str]) -> bool:
+    """Return True if ``path`` resides inside a SoulSync recycle directory (``ss_recycle``)."""
+    if not path:
+        return False
+    parts = str(path).replace("\\", "/").split("/")
+    return any(p.lower() == TRASH_DIRNAME for p in parts)
+
+
+def _ensure_ignore_markers(trash: str) -> None:
+    """Write ``.plexignore`` and ``.ignore`` inside ``trash`` so Plex/Jellyfin/Emby skip it."""
+    for filename, content in _IGNORE_MARKERS:
+        marker = os.path.join(trash, filename)
+        if os.path.exists(marker):
+            continue
+        try:
+            with open(marker, "w", encoding="utf-8") as fh:
+                fh.write(content)
+        except OSError:
+            logger.debug("recycle: could not write ignore marker %s", marker)
 
 def _library_roots(db) -> list:
     """the folders a recycled file can have a trash folder in: the library
@@ -99,6 +124,7 @@ def _move_to_trash(path: str, trash: str, settings: Dict[str, Any], db, reason: 
     where it came from. a failed move leaves it where it was."""
     try:
         os.makedirs(trash, exist_ok=True)
+        _ensure_ignore_markers(trash)
         stamp = datetime.fromtimestamp(time.time()).strftime("%Y%m%d_%H%M%S")
         dest = os.path.join(trash, f"{stamp}_{os.path.basename(path)}")
         n = 2
@@ -350,7 +376,7 @@ def list_entries(settings: Dict[str, Any], db) -> list:
             continue
         manifest = _manifest_read(trash)
         for name in os.listdir(trash):
-            if name == _MANIFEST or name.endswith(".tmp"):
+            if name == _MANIFEST or name in {m for m, _ in _IGNORE_MARKERS} or name.endswith(".tmp"):
                 continue
             fp = os.path.join(trash, name)
             if not _is_entry(fp):

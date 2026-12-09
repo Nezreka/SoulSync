@@ -425,3 +425,59 @@ def test_the_clients_pane_stops_polling_when_you_leave_the_page():
     ).read_text(encoding="utf-8")
     assert "setInterval(() => void reload(), CLIENTS_POLL_MS)" in src
     assert "return () => clearInterval(timer);" in src
+
+
+def test_discard_writes_media_server_ignore_markers(db, tmp_path):
+    f = _mkfile(tmp_path / "Movies" / "A" / "a.mkv")
+    res = recycle.discard(str(f), _settings(), db)
+    assert res["ok"] and res["recycled"]
+    trash = Path(res["trash_path"]).parent
+    assert (trash / ".plexignore").read_text(encoding="utf-8") == "*\n"
+    assert (trash / ".ignore").exists()
+    entries = recycle.list_entries(_settings(), db)
+    assert [e["name"] for e in entries] == [Path(res["trash_path"]).name]
+
+
+def test_ss_recycle_excluded_from_disk_import_and_scanner(db, tmp_path):
+    from core.video import disk_source, import_folder
+    from core.video.scanner import VideoLibraryScanner
+
+    assert recycle.is_recycled_path("/media/TV/ss_recycle/20260101_000000_ep.mkv")
+    assert recycle.is_recycled_path(r"D:\TV\SS_RECYCLE\Show\ep.mkv")
+    assert not recycle.is_recycled_path("/media/TV/Show/S01E01.mkv")
+
+    assert disk_source._SKIP_DIRS.search("ss_recycle")
+    assert disk_source._SKIP_DIRS.search("ss_quarantine")
+
+    _mkfile(tmp_path / "ss_recycle" / "recycled.mkv")
+    _mkfile(tmp_path / "GoodMovie" / "good.mkv")
+    scanned = import_folder.scan(str(tmp_path))
+    assert [entry["name"] for entry in scanned] == ["GoodMovie"]
+
+    class _FakeSource:
+        server_name = "plex"
+        def iter_movies(self, incremental=False, since=None):
+            yield {"server_id": "m-recycle", "title": "Recycled", "file_path": "/movies/ss_recycle/old.mkv"}
+            yield {"server_id": "m-good", "title": "Good", "file_path": "/movies/Good (2024)/good.mkv"}
+        def iter_shows(self, incremental=False, since=None):
+            yield {
+                "server_id": "s-recycle",
+                "title": "Ss Recycle",
+                "seasons": [{"season_number": 1, "episodes": [
+                    {"server_id": "e-1", "episode_number": 1, "title": "Old", "file_path": "/tv/ss_recycle/ep.mkv"}
+                ]}],
+            }
+            yield {
+                "server_id": "s-good",
+                "title": "Good Show",
+                "seasons": [{"season_number": 1, "episodes": [
+                    {"server_id": "e-2", "episode_number": 1, "title": "Pilot", "file_path": "/tv/Good Show/S01E01.mkv"},
+                    {"server_id": "e-3", "episode_number": 2, "title": "Trash", "file_path": "/tv/ss_recycle/S01E02.mkv"},
+                ]}],
+            }
+
+    scanner = VideoLibraryScanner(db)
+    summary = scanner.scan_sync(lambda: _FakeSource(), mode="full", media_type="all")
+    assert summary["movies"] == 1
+    assert summary["shows"] == 1
+    assert summary["episodes"] == 1
