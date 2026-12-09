@@ -79,6 +79,26 @@ def test_the_collab_stays_on_their_page_once_they_have_their_own_album(env):
         _cleanup(env, tid, solo)
 
 
+def test_a_guest_only_on_a_song_with_no_file_is_not_listed(env):
+    """the snapshot's own rule: a song this profile can't play (no file in
+    its library) doesn't make its guest an artist the profile can see"""
+    creds, bm, ec, single, tid, solo = _setup(env)
+    ghost = env._x("INSERT INTO lib2_artists (name) VALUES (?)", ("Ghost Guest %s" % env.tag,))
+    env.lib2["lib2_artists"].append(ghost)
+    nofile, _ = env.track("No File %s" % env.tag, album=single, path=False)
+    env._x("INSERT INTO lib2_track_artists (track_id, artist_id, role, position) VALUES (?, ?, 'primary', 1)",
+           (nofile, ghost))
+    L.forget_snapshots()
+    try:
+        idx = body(call("getArtists", creds))["artists"]["index"]
+        names = [a["name"] for g in idx for a in g["artist"] if env.tag in a["name"]]
+        assert "Ghost Guest %s" % env.tag not in names
+        r = body(call("getArtistInfo2", creds, id=L.sid(L.ARTIST, ghost)))
+        assert r.get("error", {}).get("code") == 70
+    finally:
+        _cleanup(env, tid, solo, nofile)
+
+
 def test_an_unknown_artist_is_still_not_found(env):
     creds, *_rest = _setup(env)
     try:

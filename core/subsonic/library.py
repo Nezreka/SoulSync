@@ -210,6 +210,13 @@ class Snapshot:
     # artist (a guest, a collab partner): id -> {name, sort_name, albums,
     # folded}. worked out the first time something asks (#2512)
     guests: Optional[Dict[int, Dict[str, Any]]] = None
+    # every credited artist -> the albums they have a playable song on, from
+    # the same pass: an artist's page and the artist list count the same albums
+    credited: Optional[Dict[int, set]] = None
+    # album artist -> own albums plus the ones they're credited on
+    page_counts: Optional[Dict[int, int]] = None
+    # one build of the guest list per snapshot: a second asker waits for it
+    guests_lock: threading.Lock = field(default_factory=threading.Lock)
 
     def ordered(self, how: str) -> List[Album]:
         with self.lock:
@@ -606,18 +613,45 @@ class Library:
         snap = self.snap()
         if snap.guests is not None:
             return snap.guests
+        with snap.guests_lock:
+            if snap.guests is None:
+                credited, guests = self._build_guests(snap)
+                own: Dict[int, set] = {}
+                for a in snap.albums:
+                    if a.artist_id is not None:
+                        own.setdefault(a.artist_id, set()).add(a.id)
+                snap.page_counts = {aid: len(ids | credited.get(aid, set())) for aid, ids in own.items()}
+                snap.credited = credited
+                snap.guests = guests
+        return snap.guests
+
+    def credited_albums(self, artist_id: int) -> set:
+        """the visible albums with a playable song credited to this artist"""
+        self.guest_artists()
+        return set((self.snap().credited or {}).get(int(artist_id), set()))
+
+    def _build_guests(self, snap: "Snapshot") -> Tuple[Dict[int, set], Dict[int, Dict[str, Any]]]:
         from core.library2.song_search import fold
         album_ids = json.dumps([a.id for a in snap.albums])
+        # only songs this profile may play, the snapshot's own rule: a guest
+        # on a song it can't play (no file in its library, hidden explicit)
+        # isn't an artist it can see
         pairs = self.conn.execute(
-            """SELECT COALESCE(ar.canonical_artist_id, ar.id) AS aid, t.album_id
-                 FROM lib2_tracks t
-                 JOIN lib2_track_artists ta ON ta.track_id = t.id
-                 JOIN lib2_artists ar ON ar.id = ta.artist_id
-                WHERE t.album_id IN (SELECT value FROM json_each(?))
-                GROUP BY aid, t.album_id""", (album_ids,)).fetchall()
+            f"""SELECT COALESCE(ar.canonical_artist_id, ar.id) AS aid, t.album_id
+                  FROM lib2_tracks t
+                  JOIN lib2_albums al ON al.id = t.album_id
+                  JOIN lib2_track_artists ta ON ta.track_id = t.id
+                  JOIN lib2_artists ar ON ar.id = ta.artist_id
+                 WHERE t.album_id IN (SELECT value FROM json_each(?))
+                   AND {owned_track_sql('t')}{self._hidden()}
+                 GROUP BY aid, t.album_id""", (album_ids,)).fetchall()
+        credited: Dict[int, set] = {}
         counts: Dict[int, int] = {}
-        for aid, _album in pairs:
-            if aid is not None and int(aid) not in snap.artists:
+        for aid, album in pairs:
+            if aid is None:
+                continue
+            credited.setdefault(int(aid), set()).add(int(album))
+            if int(aid) not in snap.artists:
                 counts[int(aid)] = counts.get(int(aid), 0) + 1
         guests: Dict[int, Dict[str, Any]] = {}
         if counts:
@@ -628,24 +662,41 @@ class Library:
                 if name.strip():
                     guests[int(r[0])] = {"name": name, "sort_name": r[2], "albums": counts[int(r[0])],
                                          "folded": fold(name)}
-        with snap.lock:
-            if snap.guests is None:
-                snap.guests = guests
-        return snap.guests
+        return credited, guests
 
     def is_artist(self, artist_id: int) -> bool:
-        """an album's own artist, or one credited only on songs (#2512)"""
+        """an album's own artist, or one credited only on songs (#2512). an
+        album artist never builds the guest list"""
         return int(artist_id) in self.snap().artists or int(artist_id) in self.guest_artists()
 
     def artist_page_album_ids(self, artist_id: int) -> List[int]:
         """getArtist's albums: the artist's own first, then the albums they're
         credited on under another album artist, so a collab never leaves their
         page once they have an album of their own (#2512)"""
+        snap = self.snap()
+
+        def in_order(ids):
+            return [a.id for a in sorted((snap.by_id[i] for i in ids if i in snap.by_id),
+                                         key=lambda a: (a.year or 0, sort_key(a.title), a.id))]
+
+        credited = self.credited_albums(artist_id)
+        if int(artist_id) not in snap.artists:
+            # a guest: the albums they have a playable song on (the same
+            # albums the artist list counts), else the old appears-on answer
+            return in_order(credited) if credited else self.artist_album_ids(artist_id)
         own = self.artist_album_ids(artist_id)
-        if int(artist_id) not in self.snap().artists:
-            return own                  # a guest: artist_album_ids is already appears-on
-        seen = set(own)
-        return own + [a for a in self.appears_on(artist_id) if a not in seen]
+        return own + in_order(credited - set(own))
+
+    def page_album_count(self, artist_id: int) -> int:
+        """how many albums the artist's page lists: own plus credited, the
+        number getArtists and getArtist both give (#2512)"""
+        self.guest_artists()
+        snap = self.snap()
+        counts = snap.page_counts or {}
+        if int(artist_id) in counts:
+            return counts[int(artist_id)]
+        meta = snap.artists.get(int(artist_id)) or (snap.guests or {}).get(int(artist_id)) or {}
+        return int(meta.get("albums") or 0)
 
     def artist_id3(self, artist_id: int, info: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         snap = self.snap()
@@ -654,7 +705,8 @@ class Library:
         meta = snap.artists.get(int(artist_id)) or guest or {}
         name = (info or {}).get("name") or meta.get("name") or ""
         if own or guest:
-            album_count = int(meta.get("albums") or 0)
+            # the same count getArtists gives and getArtist lists (#2512)
+            album_count = self.page_album_count(artist_id)
         else:
             album_count = len(self.appears_on(artist_id))
         return {"id": sid(ARTIST, artist_id), "name": name, "coverArt": sid(ARTIST, artist_id),
@@ -678,7 +730,7 @@ class Library:
             items = sorted(groups[letter], key=lambda x: (x[0], x[1]))
             out.append({"name": letter, "artist": [{
                 "id": sid(ARTIST, aid), "name": meta.get("name") or "", "coverArt": sid(ARTIST, aid),
-                "albumCount": int(meta.get("albums") or 0), "starred": self.starred.get((ARTIST, aid)),
+                "albumCount": self.page_album_count(aid), "starred": self.starred.get((ARTIST, aid)),
                 "userRating": self.ratings.get((ARTIST, aid)), "sortName": key} for key, aid, meta in items]})
         return out
 

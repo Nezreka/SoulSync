@@ -1812,17 +1812,23 @@ def get_top_songs(ctx):
     count = _int("count", 50, 1, MAX_LIST)
     snap = ctx.lib.snap()
     by_id = _one("id", "")
-    guests = ctx.lib.guest_artists()
     if by_id:
         _, aid = L.parse_id(by_id, L.ARTIST)
-        if aid not in snap.artists and aid not in guests:
-            raise R.not_found("Artist")
-        name = (snap.artists.get(aid) or guests.get(aid) or {}).get("name") or ""
+        if aid in snap.artists:
+            name = snap.artists[aid].get("name") or ""
+        else:
+            # only a guest needs the guest list built (#2512)
+            guest = ctx.lib.guest_artists().get(aid)
+            if not guest:
+                raise R.not_found("Artist")
+            name = guest.get("name") or ""
     else:
         name = _required("artist")
         # an album artist first, then one credited only on songs (#2512)
-        aid = next((a for a, meta in list(snap.artists.items()) + list(guests.items())
-                    if fold(meta.get("name") or "") == fold(name)), None)
+        aid = next((a for a, meta in snap.artists.items() if fold(meta.get("name") or "") == fold(name)), None)
+        if aid is None:
+            aid = next((a for a, meta in ctx.lib.guest_artists().items()
+                        if fold(meta.get("name") or "") == fold(name)), None)
     if aid is None:
         return {"topSongs": {}}
     # the artist's own albums, plus the songs credited to them on anyone
@@ -1836,8 +1842,11 @@ def get_top_songs(ctx):
         "FROM lib2_tracks t WHERE t.id IN ("
         " SELECT o.id FROM lib2_tracks o WHERE o.album_id IN (SELECT value FROM json_each(?))"
         " UNION SELECT ta.track_id FROM lib2_track_artists ta JOIN lib2_tracks c ON c.id = ta.track_id"
+        "  JOIN lib2_albums al ON al.id = c.album_id"
         "  WHERE ta.artist_id IN (SELECT value FROM json_each(?))"
-        "    AND c.album_id IN (SELECT value FROM json_each(?))) "
+        "    AND c.album_id IN (SELECT value FROM json_each(?))"
+        # only songs this profile may play: a file in its library, explicit rule
+        f"    AND {L.owned_track_sql('c')}{ctx.lib._hidden('c', 'al')}) "
         "ORDER BY COALESCE(t.play_count, 0) DESC, t.id",
         (json.dumps(own_albums), json.dumps(ctx.lib.artist_alias_ids(aid)),
          json.dumps(visible))).fetchall()
