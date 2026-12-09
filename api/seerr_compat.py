@@ -284,6 +284,41 @@ def _sync_loop():
             _sync_state["again"] = False
 
 
+STATUS_EVERY_S = 20 * 60
+_status_loop = {"started": False}
+
+
+def status_tick() -> None:
+    """one round of telling seerr what changed and checking what it was told
+    (#2516): a decision or a landing whose event was missed is said on the
+    next round, and an "available" seerr undid is said again."""
+    if not enabled() or seerr_remote() is None:
+        return
+    br = bridge()
+    br.sync()
+    br.verify()
+
+
+def start_status_loop(every_s: int = STATUS_EVERY_S) -> bool:
+    """the background round, once per process (web_server's runtime start).
+    the events stay the quick path; this is the net under them."""
+    with _sync_guard:
+        if _status_loop["started"]:
+            return False
+        _status_loop["started"] = True
+
+    def loop():
+        while True:
+            time.sleep(every_s)
+            try:
+                status_tick()
+            except Exception:  # noqa: BLE001 - the next round tries again
+                logger.exception("seerr compat: status round failed")
+
+    threading.Thread(target=loop, name="seerr-status-loop", daemon=True).start()
+    return True
+
+
 def on_video_event(etype, _data=None):
     """an approval, a decline or a finished download may be news for seerr:
     one sync at a time in the background, another after it when more came."""
